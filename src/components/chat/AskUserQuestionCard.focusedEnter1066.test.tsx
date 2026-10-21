@@ -1,6 +1,6 @@
 // #1066 Required behavior 2/4/5 and keyboard acceptance; CHECK2 Scope A F1.
 // Enter confirms the focused, still-unanswered final option. Its answer is
-// explicit, never the recommendation or an auto_default answer. Real card,
+// explicit, never a substituted recommendation or an automatic answer. Real card,
 // catalogued controls, answer builder and stores; only socket.send is doubled.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -70,7 +70,7 @@ describe('#1066 direct Enter on an unanswered final option', () => {
       answers: [{ header: 'Area', selected: ['Sales'] }, { header: 'Apply', selected: [label] }],
     }
     // Exact frame and call list reject recommendation substitution, extra
-    // auto_default/cancel flags, missing first answers and duplicate sends.
+    // unexpected flags, missing first answers and duplicate sends.
     expect(send.mock.calls).toEqual([[expected]])
   })
 })

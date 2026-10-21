@@ -1,14 +1,11 @@
-// AskUserQuestionCard.test.tsx — askuserquestion-tool-spec v3 test 9
-// (component half): tabs/advance/badge/underline/countdown/collapsed/
-// composer-lock note/hostile-markdown inertness, plus the client-fired
-// 5-minute grace auto-submit (US-3 S3).
-// Amended for #1066 Required behavior 4 / CHECK F1: single-choice selection
-// no longer advances by itself. Explicit confirmation replaces only that
-// superseded interaction; answer/frame/free-text/grace/negative oracles stay.
+// AskUserQuestionCard.test.tsx — manual-only answers (founder 2026-10-21).
+// Tabs, explicit confirmation, recommendations, free text, collapsed records,
+// composer-lock note and hostile-markdown inertness remain covered.
+// Idle drafts and obsolete automatic-answer metadata must never send answers.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
-import { AskUserQuestionCard, AskUserQuestionThreadTail, ASK_GRACE_MS } from './AskUserQuestionCard'
+import { AskUserQuestionCard, AskUserQuestionThreadTail } from './AskUserQuestionCard'
 import { useChatStore } from '@/store/chat'
 import type { AskUserQuestionCard as AskUserCard, AskUserAnswerFrame } from '@/lib/api/generated/asyncapi-types'
 
@@ -124,67 +121,61 @@ describe('AskUserQuestionCard — pending card', () => {
     expect(sendSpy).toHaveBeenCalledWith({ card_id: 'ask_1', session_id: 's1', cancel: true })
   })
 
-  it('renders the countdown on a default-safe question', () => {
-    const card = makeCard({
-      default_safe_at: '2026-09-06T12:30:00Z',
-      questions: [
-        {
-          header: 'Sending',
-          question: 'Draft or send directly?',
-          options: [{ label: 'Draft only' }, { label: 'Send directly' }],
-          recommended: 'Draft only',
-          default_safe: true,
-        },
-      ],
-    })
-    render(<AskUserQuestionCard card={card} />)
-    const countdown = screen.getByTestId('ask-user-countdown')
-    expect(countdown).toHaveTextContent(/No answer in \d+:\d{2}/)
-    expect(countdown).toHaveTextContent('"Draft only" is chosen automatically')
-  })
-
-  it('marks a server-auto-resolved question answered and submits it auto_default on grace expiry', () => {
+  it('has no countdown UI, even with obsolete timing metadata on an in-memory card', () => {
     vi.useFakeTimers()
     try {
-      const card = makeCard({
-        auto_resolved: ['Sending'],
-        questions: [
-          {
-            header: 'Scope',
-            question: 'Which emails?',
-            options: [{ label: 'Only unanswered' }, { label: 'All' }],
-            recommended: 'Only unanswered',
-          },
-          {
-            header: 'Sending',
-            question: 'Draft or send?',
-            options: [{ label: 'Draft only' }, { label: 'Send directly' }],
-            recommended: 'Draft only',
-            default_safe: true,
-          },
-        ],
-      })
+      vi.setSystemTime(new Date('2026-10-21T12:00:00Z'))
+      // Adversarial extra properties, not a valid wire fixture: removed
+      // metadata must not revive automatic-answer UI or behavior.
+      const question = { ...makeCard().questions[0], default_safe: true }
+      const card = {
+        ...makeCard({ questions: [question] }),
+        default_safe_at: '2026-10-21T12:30:00Z',
+      }
       render(<AskUserQuestionCard card={card} />)
-      // One human answer on Scope; Sending is auto-resolved → all answered.
-      fireEvent.click(screen.getAllByTestId('ask-user-option')[0])
-      expect(screen.getByTestId('ask-user-progress')).toHaveTextContent('2 / 2 answered')
-
-      // Client-fired grace auto-submit after 5 minutes without interaction.
-      act(() => {
-        vi.advanceTimersByTime(ASK_GRACE_MS + 6000)
-      })
-      expect(sendSpy).toHaveBeenCalledTimes(1)
-      expect(sendSpy).toHaveBeenCalledWith({
-        card_id: 'ask_1',
-        session_id: 's1',
-        answers: [
-          { header: 'Scope', selected: ['Only unanswered'] },
-          { header: 'Sending', selected: ['Draft only'], auto_default: true },
-        ],
-      })
+      expect(screen.queryByTestId('ask-user-countdown')).toBeNull()
+      expect(screen.queryByText(/chosen automatically/i)).toBeNull()
+      act(() => { vi.advanceTimersByTime(30 * 60 * 1000) })
+      expect(screen.queryByTestId('ask-user-countdown')).toBeNull()
+      expect(screen.getByTestId('ask-user-progress')).toHaveTextContent('0 / 1 answered')
+      expect(screen.getByTestId('ask-user-submit')).toBeDisabled()
+      expect(sendSpy.mock.calls).toEqual([])
     } finally {
       vi.useRealTimers()
     }
+  })
+
+  it('never substitutes a recommendation for an untouched question when Answer is attempted', () => {
+    // Deliberately inject a retired property outside the wire contract to
+    // prove it cannot mark an untouched question answered or supply a choice.
+    const card = {
+      ...makeCard({ questions: [makeCard().questions[0], { ...makeCard().questions[1], recommended: 'Draft only' }] }),
+      auto_resolved: ['Sending'],
+    }
+    render(<AskUserQuestionCard card={card} />)
+    fireEvent.click(screen.getAllByTestId('ask-user-option')[0])
+    expect(screen.getByTestId('ask-user-progress')).toHaveTextContent('1 / 2 answered')
+    expect(screen.getByTestId('ask-user-submit')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('ask-user-submit'))
+    expect(sendSpy.mock.calls).toEqual([])
+
+    fireEvent.click(screen.getByTestId('ask-user-tab-1'))
+    expect(screen.queryByTestId('ask-user-auto-resolved')).toBeNull()
+    for (const option of screen.getAllByTestId('ask-user-option')) {
+      expect(option).toHaveAttribute('aria-pressed', 'false')
+    }
+    fireEvent.click(screen.getAllByTestId('ask-user-option')[1])
+    expect(screen.getByTestId('ask-user-submit')).toBeEnabled()
+    expect(sendSpy.mock.calls).toEqual([])
+    fireEvent.click(screen.getByTestId('ask-user-submit'))
+    expect(sendSpy.mock.calls).toEqual([[{
+      card_id: 'ask_1',
+      session_id: 's1',
+      answers: [
+        { header: 'Scope', selected: ['Only unanswered'] },
+        { header: 'Sending', selected: ['Send directly'] },
+      ],
+    }]])
   })
 
   it('renders hostile markdown context INERT through the sanitized chat pipeline', () => {
@@ -211,9 +202,7 @@ describe('AskUserQuestionCard — pending card', () => {
   })
 })
 
-// Split the two grace regressions out of the oversized callback. Keep the
-// same suite label, per-case setup and every test body/assertion unchanged.
-describe('AskUserQuestionCard — pending card', () => {
+describe('AskUserQuestionCard — idle drafts require explicit submission', () => {
   let sendSpy: ReturnType<typeof vi.fn<(answer: Omit<AskUserAnswerFrame, 'type'>) => void>>
 
   beforeEach(() => {
@@ -221,84 +210,67 @@ describe('AskUserQuestionCard — pending card', () => {
     useChatStore.setState({ sendAskUserAnswer: sendSpy })
   })
 
-  // Stale-closure regression: the grace interval used to be keyed on
-  // `allAnswered` and captured that render's drafts — once all questions were
-  // first answered, a LATER edit changed the drafts but not the interval's
-  // closure, so the grace timer submitted the discarded pre-edit answer.
-  it('grace auto-submit sends the EDITED answer when one is changed after all were answered', () => {
+  it('never submits a filled card left idle past five minutes; Answer sends the latest choices', () => {
     vi.useFakeTimers()
     try {
       render(<AskUserQuestionCard card={makeCard()} />)
-      // #1066: answer both questions with explicit confirmation between them.
-      fireEvent.click(screen.getAllByTestId('ask-user-option')[0]) // Scope: Only unanswered
-      act(() => {
-        vi.runOnlyPendingTimers()
-      })
-      expect(screen.getByText('Which emails should this goal cover?')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: /^(next|confirm|continue)(?: question| selection| answer)?$/i }))
-      fireEvent.click(screen.getAllByTestId('ask-user-option')[0]) // Sending: Draft only
-      act(() => {
-        vi.runOnlyPendingTimers()
-      })
-      expect(screen.getByTestId('ask-user-progress')).toHaveTextContent('2 / 2 answered')
-
-      // EDIT: go back to the first question and pick the OTHER option.
+      fireEvent.click(screen.getAllByTestId('ask-user-option')[0])
+      fireEvent.click(screen.getByTestId('ask-user-next'))
+      fireEvent.click(screen.getAllByTestId('ask-user-option')[0])
       fireEvent.click(screen.getByTestId('ask-user-tab-0'))
-      fireEvent.click(screen.getAllByTestId('ask-user-option')[1]) // All customer email
+      fireEvent.click(screen.getAllByTestId('ask-user-option')[1])
+      expect(screen.getByTestId('ask-user-progress')).toHaveTextContent('2 / 2 answered')
+      expect(screen.getByTestId('ask-user-submit')).toBeEnabled()
+      expect(sendSpy.mock.calls).toEqual([])
 
-      // Let the grace window expire with no further interaction.
-      act(() => {
-        vi.advanceTimersByTime(ASK_GRACE_MS + 6000)
-      })
-      expect(sendSpy).toHaveBeenCalledTimes(1)
-      expect(sendSpy).toHaveBeenCalledWith({
+      // Founder removed the five-minute trigger: test either side of that
+      // former boundary and well beyond it (thirty minutes), using fake time.
+      const fiveMinutes = 5 * 60 * 1000
+      let elapsed = 0
+      for (const checkpoint of [fiveMinutes - 1, fiveMinutes, fiveMinutes + 1, 30 * 60 * 1000]) {
+        act(() => { vi.advanceTimersByTime(checkpoint - elapsed) })
+        elapsed = checkpoint
+        expect(sendSpy.mock.calls, `no submission after ${checkpoint}ms`).toEqual([])
+      }
+      expect(screen.getByTestId('ask-user-question-card')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('ask-user-submit'))
+      expect(sendSpy.mock.calls).toEqual([[{
         card_id: 'ask_1',
         session_id: 's1',
         answers: [
           { header: 'Scope', selected: ['All customer email'] },
           { header: 'Sending', selected: ['Draft only'] },
         ],
-      })
+      }]])
     } finally {
       vi.useRealTimers()
     }
   })
 
-  // Same stale-closure family, free-text flavor: typing a free-text answer
-  // over an earlier option selection must be what the grace timer submits.
-  it('grace auto-submit sends free text typed AFTER all questions were answered', () => {
+  it('keeps edited free text unsent after thirty idle minutes until Answer is chosen', () => {
     vi.useFakeTimers()
     try {
       render(<AskUserQuestionCard card={makeCard()} />)
       fireEvent.click(screen.getAllByTestId('ask-user-option')[0])
-      act(() => {
-        vi.runOnlyPendingTimers()
-      })
-      expect(screen.getByText('Which emails should this goal cover?')).toBeInTheDocument()
-      fireEvent.click(screen.getByRole('button', { name: /^(next|confirm|continue)(?: question| selection| answer)?$/i }))
+      fireEvent.click(screen.getByTestId('ask-user-next'))
       fireEvent.click(screen.getAllByTestId('ask-user-option')[0])
-      act(() => {
-        vi.runOnlyPendingTimers()
-      })
-
-      // EDIT the second question's answer into free text.
-      fireEvent.click(screen.getByTestId('ask-user-tab-1'))
       fireEvent.change(screen.getByTestId('ask-user-free-text'), {
         target: { value: 'draft, but flag urgent ones' },
       })
+      expect(screen.getByTestId('ask-user-submit')).toBeEnabled()
+      act(() => { vi.advanceTimersByTime(30 * 60 * 1000) })
+      expect(sendSpy.mock.calls).toEqual([])
+      expect(screen.getByTestId('ask-user-free-text')).toHaveValue('draft, but flag urgent ones')
 
-      act(() => {
-        vi.advanceTimersByTime(ASK_GRACE_MS + 6000)
-      })
-      expect(sendSpy).toHaveBeenCalledTimes(1)
-      expect(sendSpy).toHaveBeenCalledWith({
+      fireEvent.click(screen.getByTestId('ask-user-submit'))
+      expect(sendSpy.mock.calls).toEqual([[{
         card_id: 'ask_1',
         session_id: 's1',
         answers: [
           { header: 'Scope', selected: ['Only unanswered'] },
           { header: 'Sending', free_text: 'draft, but flag urgent ones' },
         ],
-      })
+      }]])
     } finally {
       vi.useRealTimers()
     }
@@ -310,7 +282,7 @@ describe('AskUserQuestionCard — collapsed record', () => {
     useChatStore.setState({ sendAskUserAnswer: vi.fn() })
   })
 
-  it('renders the answered record with auto-default markers from the registry record', () => {
+  it('renders explicit answers from the registry record without automatic-origin markers', () => {
     const card = makeCard({
       status: 'answered',
       answers: [
@@ -318,13 +290,11 @@ describe('AskUserQuestionCard — collapsed record', () => {
           header: 'Scope',
           question: 'Which emails should this goal cover?',
           selected: ['Only unanswered'],
-          auto_default: false,
         },
         {
           header: 'Sending',
           question: 'Draft or send directly?',
           selected: ['Draft only'],
-          auto_default: true,
         },
       ],
     })
@@ -333,10 +303,9 @@ describe('AskUserQuestionCard — collapsed record', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveTextContent('Which emails should this goal cover?')
     expect(rows[0]).toHaveTextContent('Only unanswered')
-    // Auto-defaulted answers are marked so they're never mistaken for a
-    // human choice; human answers are not.
-    expect(rows[0].querySelector('[data-testid="ask-user-auto-marker"]')).toBeNull()
-    expect(rows[1].querySelector('[data-testid="ask-user-auto-marker"]')).not.toBeNull()
+    expect(rows[1]).toHaveTextContent('Draft or send directly?')
+    expect(rows[1]).toHaveTextContent('Draft only')
+    expect(screen.queryByTestId('ask-user-auto-marker')).toBeNull()
     // The question zone is gone.
     expect(screen.queryByTestId('ask-user-question-card')).toBeNull()
   })

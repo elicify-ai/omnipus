@@ -12,16 +12,15 @@ import {
   WsFrame,
   WsFrameType,
 } from '@/lib/api/generated/schemas'
-import { ClientFrameTypes } from '@/lib/api/generated/asyncapi-types'
+import { WsFrame as EdgeWsFrame } from '@/lib/api/generated/ws-schemas'
+import { ClientFrameTypes, type AskUserQuestionCard as AskCard } from '@/lib/api/generated/asyncapi-types'
 
-const validCard = {
+const validCard: AskCard = {
   card_id: 'ask_1',
   session_id: 's1',
   agent_id: 'mia',
   status: 'pending',
   created_at: '2026-09-06T12:00:00Z',
-  default_safe_at: '2026-09-06T12:30:00Z',
-  auto_resolved: ['Sending'],
   questions: [
     {
       header: 'Scope',
@@ -38,7 +37,6 @@ const validCard = {
       question: 'Draft or send directly?',
       options: [{ label: 'Draft only' }, { label: 'Send directly' }],
       recommended: 'Draft only',
-      default_safe: true,
       multi_select: true,
     },
   ],
@@ -64,13 +62,11 @@ describe('ask_user_question frame (server → client)', () => {
             header: 'Scope',
             question: 'Which emails should this goal cover?',
             selected: ['Only unanswered'],
-            auto_default: false,
           },
           {
             header: 'Sending',
             question: 'Draft or send directly?',
             free_text: 'my own plan',
-            auto_default: true,
           },
         ],
       },
@@ -93,6 +89,50 @@ describe('ask_user_question frame (server → client)', () => {
     const frame = { type: 'ask_user_question', card: validCard, extra: true }
     expect(AskUserQuestionFrame.safeParse(frame).success).toBe(false)
   })
+
+  it.each([
+    { field: 'default_safe_at', value: '2026-10-21T12:30:00Z' },
+    { field: 'auto_resolved', value: ['Sending'] },
+  ])('rejects the retired card property $field, with a valid manual control', ({ field, value }) => {
+    const control = { type: 'ask_user_question', card: validCard }
+    const frame = { ...control, card: { ...validCard, [field]: value } }
+    for (const schema of [AskUserQuestionFrame, WsFrame, EdgeWsFrame]) {
+      expect(schema.parse(control)).toEqual(control)
+      expect(schema.safeParse(frame)).toMatchObject({
+        success: false,
+        error: { issues: [{ code: 'unrecognized_keys', keys: [field], path: ['card'] }] },
+      })
+    }
+  })
+
+  it('rejects the retired question property default_safe, with a valid manual control', () => {
+    const control = { type: 'ask_user_question', card: validCard }
+    const frame = {
+      ...control,
+      card: { ...validCard, questions: [{ ...validCard.questions[0], default_safe: true }, validCard.questions[1]] },
+    }
+    for (const schema of [AskUserQuestionFrame, WsFrame, EdgeWsFrame]) {
+      expect(schema.parse(control)).toEqual(control)
+      expect(schema.safeParse(frame)).toMatchObject({
+        success: false,
+        error: { issues: [{ code: 'unrecognized_keys', keys: ['default_safe'], path: ['card', 'questions', 0] }] },
+      })
+    }
+  })
+
+  it('rejects automatic-origin metadata on a terminal answer, with a valid manual control', () => {
+    const answer = { header: 'Scope', question: validCard.questions[0].question, selected: ['Only unanswered'] }
+    const card: AskCard = { ...validCard, status: 'answered', answers: [answer] }
+    const control = { type: 'ask_user_question', card }
+    const frame = { ...control, card: { ...card, answers: [{ ...answer, auto_default: true }] } }
+    for (const schema of [AskUserQuestionFrame, WsFrame, EdgeWsFrame]) {
+      expect(schema.parse(control)).toEqual(control)
+      expect(schema.safeParse(frame)).toMatchObject({
+        success: false,
+        error: { issues: [{ code: 'unrecognized_keys', keys: ['auto_default'], path: ['card', 'answers', 0] }] },
+      })
+    }
+  })
 })
 
 describe('ask_user_answer frame (client → server)', () => {
@@ -110,7 +150,7 @@ describe('ask_user_answer frame (client → server)', () => {
         answers: [
           { header: 'Scope', selected: ['Only unanswered'] },
           { header: 'Sending', free_text: 'something else' },
-          { header: 'Extra', selected: ['Draft only'], auto_default: true },
+          { header: 'Extra', selected: ['Draft only'] },
         ],
       }).success,
     ).toBe(true)
@@ -122,6 +162,19 @@ describe('ask_user_answer frame (client → server)', () => {
         cancel: true,
       }).success,
     ).toBe(true)
+  })
+
+  it.each([false, true])('rejects the retired submission property auto_default=%s, with a valid manual control', (autoDefault) => {
+    const answer = { header: 'Scope', selected: ['Only unanswered'] }
+    const control = { type: 'ask_user_answer', card_id: 'ask_1', session_id: 's1', answers: [answer] }
+    const frame = { ...control, answers: [{ ...answer, auto_default: autoDefault }] }
+    for (const schema of [AskUserAnswerFrame, WsFrame, EdgeWsFrame]) {
+      expect(schema.parse(control)).toEqual(control)
+      expect(schema.safeParse(frame)).toMatchObject({
+        success: false,
+        error: { issues: [{ code: 'unrecognized_keys', keys: ['auto_default'], path: ['answers', 0] }] },
+      })
+    }
   })
 
   it('rejects a frame without card_id/session_id', () => {
@@ -141,5 +194,36 @@ describe('session_state pending_asks snapshot', () => {
     expect(SessionStateFrame.safeParse(base).success).toBe(true)
     expect(SessionStateFrame.safeParse({ ...base, pending_asks: [validCard] }).success).toBe(true)
     expect(SessionStateFrame.safeParse({ ...base, pending_asks: [{ bogus: true }] }).success).toBe(false)
+  })
+
+  it.each([
+    { field: 'default_safe_at', card: { ...validCard, default_safe_at: '2026-10-21T12:30:00Z' }, path: ['pending_asks', 0] },
+    { field: 'auto_resolved', card: { ...validCard, auto_resolved: ['Sending'] }, path: ['pending_asks', 0] },
+    { field: 'default_safe', card: { ...validCard, questions: [{ ...validCard.questions[0], default_safe: true }] }, path: ['pending_asks', 0, 'questions', 0] },
+    {
+      field: 'auto_default',
+      card: {
+        ...validCard,
+        status: 'answered',
+        answers: [{ header: 'Scope', question: validCard.questions[0].question, selected: ['Only unanswered'], auto_default: true }],
+      },
+      path: ['pending_asks', 0, 'answers', 0],
+    },
+  ])('rejects retired $field metadata in reconnect snapshots, with a valid manual control', ({ field, card, path }) => {
+    const control = {
+      type: 'session_state',
+      user_id: 'daniel',
+      pending_approvals: [],
+      emitted_at: '2026-10-21T12:00:00Z',
+      pending_asks: [validCard],
+    }
+    const frame = { ...control, pending_asks: [card] }
+    for (const schema of [SessionStateFrame, WsFrame, EdgeWsFrame]) {
+      expect(schema.parse(control)).toEqual(control)
+      expect(schema.safeParse(frame)).toMatchObject({
+        success: false,
+        error: { issues: [{ code: 'unrecognized_keys', keys: [field], path }] },
+      })
+    }
   })
 })

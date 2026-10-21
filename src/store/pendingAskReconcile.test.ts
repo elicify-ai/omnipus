@@ -49,9 +49,9 @@ describe('reconcilePendingAsks — hydrate from snapshot', () => {
     expect(changes).toEqual({ s1: c1, s2: c2 })
   })
 
-  it('the server copy wins over a stale local pending copy of the same card (e.g. new auto_resolved)', () => {
+  it('the server copy wins over a stale local pending copy of the same card', () => {
     const local = makeCard()
-    const server = makeCard({ auto_resolved: ['Scope'] })
+    const server = makeCard({ questions: [{ ...local.questions[0], context: 'Updated scope details' }] })
     const changes = reconcilePendingAsks([server], { s1: { pendingAsk: local } })
     expect(changes.s1).toBe(server)
   })
