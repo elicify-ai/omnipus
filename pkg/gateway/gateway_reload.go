@@ -1189,6 +1189,9 @@ func setupConfigWatcherPolling(
 					time.Sleep(500 * time.Millisecond)
 
 					// Re-stat after the debounce; the file may have changed again.
+					// prevModTime/prevSize are what to go back to if the hand-off
+					// below is refused (#1743).
+					prevModTime, prevSize := lastModTime, lastSize
 					lastModTime = getFileModTime(configPath)
 					lastSize = getFileSize(configPath)
 
@@ -1269,7 +1272,15 @@ func setupConfigWatcherPolling(
 					select {
 					case configChan <- change:
 					default:
-						logger.Warn("⚠ Previous config reload still in progress, skipping")
+						// The buffer already holds an earlier edit that no reload has
+						// taken yet. Do NOT mark this edit as seen: forget the stat
+						// recorded above, so the next tick finds the file changed
+						// again, re-reads it and offers its CURRENT content once the
+						// buffer is free (#1743). A file that failed to load or
+						// validate (the `continue`s above) stays marked as seen, so a
+						// broken file is reported once and does not loop.
+						lastModTime, lastSize = prevModTime, prevSize
+						logger.Warn("⚠ Previous config reload still in progress; this edit will be offered again")
 					}
 				}
 			case <-stop:
