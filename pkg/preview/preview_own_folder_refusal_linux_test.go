@@ -24,6 +24,8 @@ package preview
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -365,6 +367,11 @@ func t131MarkerExists(root string) (bool, error) {
 	found := false
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
+			// SUGGESTION PROBE: a call folder the service removed between the
+			// parent listing and the descent is absent, not unreadable.
+			if path != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
 		if !d.IsDir() && d.Name() == t131ConverterMarkerName {
