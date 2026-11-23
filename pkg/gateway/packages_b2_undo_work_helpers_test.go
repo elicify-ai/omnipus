@@ -1,0 +1,160 @@
+package gateway
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/stretchr/testify/require"
+)
+
+// b2SummaryPath is the end-of-chat summary file of agent id in workspace ws.
+func b2SummaryPath(home, ws, id string) string {
+	return filepath.Join(home, "workspaces", ws, ".omnipus", "carry-forward", id+".md")
+}
+
+// b2DelegationRows lists the elements of a workspace's delegation record as the
+// compact JSON each was stored with, in stored order. An absent record is a
+// complete, empty graph.
+func b2DelegationRows(t *testing.T, home, ws string) []string {
+	t.Helper()
+	path, err := workspace.DelegationStorePath(home, ws)
+	require.NoError(t, err)
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return []string{}
+	}
+	require.NoError(t, err)
+	var doc struct {
+		Delegation []json.RawMessage `json:"delegation"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	rows := make([]string, 0, len(doc.Delegation))
+	for _, row := range doc.Delegation {
+		var compact bytes.Buffer
+		require.NoError(t, json.Compact(&compact, row))
+		rows = append(rows, compact.String())
+	}
+	return rows
+}
+
+// b2RowsWithout keeps the delegation elements that do not name agent id. A new
+// agent ID is a UUID, so a row names it exactly when its text contains it.
+func b2RowsWithout(rows []string, id string) []string {
+	kept := []string{}
+	for _, row := range rows {
+		if !strings.Contains(row, id) {
+			kept = append(kept, row)
+		}
+	}
+	return kept
+}
+
+// b2TreeImage hashes every file under root.
+func b2TreeImage(t *testing.T, root string) map[string]string {
+	t.Helper()
+	image := map[string]string{}
+	require.NoError(t, filepath.WalkDir(root, func(path string, e fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if e.IsDir() {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		image[path] = sha256hex(raw)
+		return nil
+	}))
+	return image
+}
+
+// b2PlantBroken writes a file that is not valid JSON and returns its bytes.
+func b2PlantBroken(t *testing.T, path string) string {
+	t.Helper()
+	body := "{ this is not valid JSON"
+	b2ForeignFile(t, path, body)
+	return body
+}
+
+// b2UsedRun applies a bundle of count agents whose publication of agent 2
+// fails once agent 1 is published. prepare runs before the apply (it creates a
+// second workspace); setup runs at the pause, with agent 1's new ID, and may
+// use only lock-free direct writes. The run's audit entries are returned.
+func b2UsedRun(t *testing.T, count int, prepare func(*testing.T, *b2UndoRun), setup func(*testing.T, *b2UndoRun, string)) (*b2UndoRun, *[]b2AuditEntry) {
+	t.Helper()
+	var audit *[]b2AuditEntry
+	r := b2RunUndo(t, b2UndoOpts{count: count, failAt: 2,
+		prepare: func(t *testing.T, r *b2UndoRun) {
+			audit = b2RecordAudit(t)
+			if prepare != nil {
+				prepare(t, r)
+			}
+		},
+		hook: func(t *testing.T, r *b2UndoRun, published []string) {
+			require.Len(t, published, 1, "the pause is after agent 1's publication")
+			setup(t, r, published[0])
+		}})
+	return r, audit
+}
+
+// b2RemovedWorkAny returns the removed_with_work row of agent id whatever its
+// reason.
+func b2RemovedWorkAny(t *testing.T, undo map[string]any, id string) map[string]any {
+	t.Helper()
+	rows, _ := undo["removed_with_work"].([]any)
+	for _, raw := range rows {
+		row := raw.(map[string]any)
+		if row["new_id"] == id {
+			return row
+		}
+	}
+	require.Failf(t, "agent missing from removed_with_work", "agent %s not in %v", id, rows)
+	return nil
+}
+
+// b2RequireRemovedWithWork checks what every removal-with-work run shares:
+// 500 import_rolled_back, the record undone with agent 1 removed and the rest
+// not_added, agent 1's record and prompt gone, its team entries gone, a
+// removed_with_work row with the reason, and an audit entry carrying the
+// removed_with_work field that names the agent and the reason. More than one
+// reason accepted means the spec leaves the reason open for that fixture.
+func b2RequireRemovedWithWork(t *testing.T, r *b2UndoRun, audit *[]b2AuditEntry, whys ...string) (string, map[string]any) {
+	t.Helper()
+	er := requirePackageStatus(t, r.got, http.StatusInternalServerError, "import_rolled_back")
+	require.Equal(t, b2ApplyID, packageDetail(er, "import_id"), "details.import_id")
+	doc := r.doc(t)
+	require.Equal(t, "undone", doc["state"])
+	got := b2Outcomes(t, doc)
+	require.NotEmpty(t, got, "the record lists its items")
+	want := []string{"removed"}
+	for i := 1; i < len(got); i++ {
+		want = append(want, "not_added")
+	}
+	require.Equal(t, want, got)
+	id := r.ids(t)[0]
+	var row map[string]any
+	if len(whys) == 1 {
+		row = b2RemovedWork(t, r.undo(t), id, whys[0])
+	} else {
+		row = b2RemovedWorkAny(t, r.undo(t), id)
+		require.Contains(t, whys, row["why"], "the reason of the removal")
+	}
+	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(r.api.homePath), id+".json"))
+	require.NoFileExists(t, filepath.Join(r.api.homePath, "agents", id, "SOUL.md"))
+	b2RequireOnNoTeam(t, r.api.homePath, id)
+	entry := b2AuditWork(t, audit)
+	require.Contains(t, entry, id, "the audit entry names the agent removed with its work")
+	require.Contains(t, entry, fmt.Sprint(row["why"]), "and why")
+	return id, row
+}
