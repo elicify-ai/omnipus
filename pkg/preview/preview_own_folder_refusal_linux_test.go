@@ -371,6 +371,11 @@ func t131MarkerExists(root string) (bool, error) {
 			found = true
 			return filepath.SkipAll
 		}
+		// PROBE (triage only, never landed): widen the window between the
+		// parent listing and the descent into a call folder.
+		if d.IsDir() && filepath.Base(filepath.Dir(path)) == "preview-calls" {
+			time.Sleep(50 * time.Millisecond)
+		}
 		return nil
 	})
 	return found, walkErr
