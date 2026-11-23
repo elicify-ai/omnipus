@@ -5,9 +5,12 @@ Usage: python3 -I tests/b2_red/run_selected.py <scratch-root> <selection.json> <
 Every selection row has scenario, package, test and optional subtest. Nonzero
 leaf statuses remain nonzero in both receipts and this runner's exit status.
 This is not a suite discovery mechanism and never selects all package tests.
+The leaf runs on the default placement of the pod heavy wrapper; set the
+environment variable B2_RED_HEAVY_LOCAL=1 to use a local pod slot instead.
 """
 import datetime
 import json
+import os
 import pathlib
 import re
 import shlex
@@ -27,12 +30,20 @@ for row in rows:
         pattern += "/^" + re.escape(sub) + "$"
     slug = re.sub(r"[^a-zA-Z0-9_.-]", "_", test + ("-" + sub if sub else ""))
     log = logdir / (slug + ".log")
-    command = ["heavy", "--local", "env", "CGO_ENABLED=0", "go", "-C", str(scratch),
-               "test", "-tags", "goolm,stdjson", "-p", "1", "-count=1", "-v", "-run", pattern, row["package"]]
+    go_test = ["test", "-tags", "goolm,stdjson", "-p", "1", "-count=1", "-v", "-run", pattern, row["package"]]
+    if os.environ.get("B2_RED_HEAVY_LOCAL") == "1":
+        # A pod slot: the scratch tree is named with -C.
+        command = ["heavy", "--local", "env", "CGO_ENABLED=0", "go", "-C", str(scratch)] + go_test
+        workdir = None
+    else:
+        # The default placement of the pod wrapper (a build runner): the job is
+        # the git worktree of the working directory, so the scratch tree is the cwd.
+        command = ["heavy", "env", "CGO_ENABLED=0", "go"] + go_test
+        workdir = str(scratch)
     with log.open("w") as stream:
-        stream.write("COMMAND: " + shlex.join(command) + "\nBASE: " + base + "\nUTC: " + datetime.datetime.now(datetime.timezone.utc).isoformat() + "\n")
+        stream.write("COMMAND: " + shlex.join(command) + "\nCWD: " + (workdir or os.getcwd()) + "\nBASE: " + base + "\nUTC: " + datetime.datetime.now(datetime.timezone.utc).isoformat() + "\n")
         stream.flush()
-        rc = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=False).returncode
+        rc = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=False, cwd=workdir).returncode
         stream.write("\nRAW_EXIT: " + str(rc) + "\n")
     log.with_suffix(".exit").write_text(str(rc) + "\n")
     output = log.read_text()
