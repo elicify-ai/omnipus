@@ -51,6 +51,25 @@ func b2RecState(rec map[string]any) string {
 	return state
 }
 
+// b2RequireListedUnresolved asserts that the list route carries the import in its
+// unresolved array with the given state (DB2-15: every record in applying,
+// undoing, needs_attention or unreadable is listed there, with no count limit).
+func b2RequireListedUnresolved(t *testing.T, api *restAPI, id, state string) {
+	t.Helper()
+	got := b2Request(t, api, http.MethodGet, "/api/v1/packages/imports", "")
+	require.Equal(t, http.StatusOK, got.Code, "the list route; body=%s", got.Body)
+	rows, ok := b2JSON(t, got.Body)["unresolved"].([]any)
+	require.True(t, ok, "the list carries unresolved")
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if row["import_id"] == id {
+			require.Equal(t, state, row["state"], "the unresolved row of the import")
+			return
+		}
+	}
+	require.Failf(t, "import missing from unresolved", "import %s is not in %v", id, rows)
+}
+
 // b2RecItem is item i of a parsed operation record, nil when it has none.
 func b2RecItem(rec map[string]any, i int) map[string]any {
 	items, _ := rec["items"].([]any)
@@ -346,6 +365,7 @@ func TestPackagesB2StartupUndoNeedsDurableUndoing(t *testing.T) {
 			require.FileExists(t, filepath.Join(agentstore.RecordsDir(f.api.homePath), f.itemID(2)+".pending"), "nothing was discarded")
 			require.DirExists(t, filepath.Join(f.api.homePath, "agents", f.itemID(2)))
 			require.Equal(t, "undoing", f.read(t)["state"], "the next start begins from the bytes the failed write left")
+			b2RequireListedUnresolved(t, f.api, f.id, "undoing")
 
 			stop()
 			if variant == "agent_edited" {
