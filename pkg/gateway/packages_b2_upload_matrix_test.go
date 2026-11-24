@@ -391,8 +391,8 @@ func b2D2Rows() []b2D2Row {
 		return b2D2Row{name: name, status: status, code: "package_too_large",
 			details: map[string]string{"limit": which}, build: build, manifest: manifest}
 	}
-	precedence := unsafe("D2_16b_unlisted_unicode_clash", "omnipus/x/café", "case_or_unicode_clash",
-		b2D2Extra(tarPart{name: "omnipus/x/café", body: body}, tarPart{name: "omnipus/x/café", body: body}))
+	precedence := unsafe("D2_16b_unlisted_unicode_clash", "omnipus/x/cafe\u0301", "case_or_unicode_clash",
+		b2D2Extra(tarPart{name: "omnipus/x/caf\u00e9", body: body}, tarPart{name: "omnipus/x/cafe\u0301", body: body}))
 	precedence.noControl = "a precedence control refused by design: the clash is immediate and wins over the deferred listing check; row 16 is its direct control, row 17c the non-colliding counterpart"
 	malformed := b2D2Row{name: "D2_22b_declared_5_body_1500", status: unprocessable, code: "not_a_package", build: b2D2Malformed,
 		noControl: "a malformed archive: the spec lists no accepted control"}

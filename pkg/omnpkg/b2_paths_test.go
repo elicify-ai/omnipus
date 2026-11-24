@@ -53,7 +53,7 @@ func TestB2PathsCanonicalClashes(t *testing.T) {
 		directory                   bool
 	}{
 		{"D2_15_case", "omnipus/agents/b2-agent-00/SOUL.md", "omnipus/agents/b2-agent-00/soul.md", "case_or_unicode_clash", false},
-		{"D2_16b_NFC_NFD", "omnipus/x/café", "omnipus/x/café", "case_or_unicode_clash", false},
+		{"D2_16b_NFC_NFD", "omnipus/x/caf\u00e9", "omnipus/x/cafe\u0301", "case_or_unicode_clash", false},
 		{"D2_17_file_prefix", "omnipus/agents/a/x", "omnipus/agents/a/x/y", "file_directory_conflict", false},
 		{"D2_18_directory_file", "omnipus/agents/a/x/", "omnipus/agents/a/x", "file_directory_conflict", true},
 	} {
