@@ -1,6 +1,7 @@
 package omnpkg_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"testing"
@@ -65,6 +66,35 @@ func b2Bundle(t *testing.T, count, version int) []byte {
 	t.Helper()
 	entries, doc := b2ArchiveParts(t, count, version)
 	return b2RenderArchive(t, entries, doc)
+}
+
+// b2SameLengthAltered returns a copy of body with one byte changed. Length,
+// and so the tar header size and the manifest's recorded size, stay the same:
+// the only property that differs from the manifest is the SHA-256. A refusal of
+// such an entry can come from the hash comparison alone (CHECK F3: a body of a
+// different length is also refused by the size comparison, with the same code,
+// so it cannot show that the hash is checked).
+func b2SameLengthAltered(t *testing.T, body []byte) []byte {
+	t.Helper()
+	require.NotEmpty(t, body)
+	altered := bytes.Clone(body)
+	altered[0] ^= 0x01
+	require.Len(t, altered, len(body), "same length: only the digest may differ")
+	require.NotEqual(t, sha256hex(body), sha256hex(altered), "the altered bytes must hash differently")
+	return altered
+}
+
+// b2RequireOnlyDigestDiffers asserts, on the rendered manifest document, that
+// the entry's bytes match the manifest's recorded SIZE but not its recorded
+// SHA-256, so a refusal of the entry can only be the hash check.
+func b2RequireOnlyDigestDiffers(t *testing.T, doc map[string]any, entry tarEntry) {
+	t.Helper()
+	files, ok := doc["files"].(map[string]any)
+	require.True(t, ok, "manifest files map")
+	info, ok := files[entry.Name].(map[string]any)
+	require.True(t, ok, "manifest lists %s", entry.Name)
+	require.Equal(t, len(entry.Body), info["size"], "size recorded in the manifest equals the entry's length")
+	require.NotEqual(t, sha256hex(entry.Body), info["sha256"], "the manifest's digest is not the entry's digest")
 }
 
 func b2WantError(t *testing.T, err error, code string, details map[string]string) {

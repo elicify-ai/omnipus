@@ -87,8 +87,10 @@ func TestPackagesB2ExtractPermissions(t *testing.T) {
 
 func TestPackagesB2ExtractExclusiveCreate(t *testing.T) {
 	// A random staging ID is allocated inside the real handler. No callback in
-	// the release exposes its payload root before the first O_EXCL open.
-	t.Fatal("BLOCKED: pre-extraction file-creation hook not implemented — required by B2-S-038 (pre-create a payload file; assert upload refuses and preserves its original bytes)")
+	// the release exposes its payload root before the first O_EXCL open (the same
+	// missing hook as TestPackagesB2ExtractCreationTrace; test-disputes.md D28).
+	t.Fatal("BLOCKED: pre-extraction file-creation hook and payload-root seam not implemented — required by B2-S-038 " +
+		"(pre-create a payload file; assert upload refuses and preserves its original bytes); test-disputes.md D28")
 }
 
 func TestPackagesB2ExtractFreeDisk(t *testing.T) {

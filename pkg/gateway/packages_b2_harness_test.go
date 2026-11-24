@@ -16,11 +16,42 @@ import (
 // format acceptance must not mask the missing multi-agent apply behaviour.
 func b2GatewayBundle(t *testing.T, names []string, version int) []byte {
 	t.Helper()
+	parts, doc := b2GatewayParts(t, names, version)
+	return b2GatewayRender(t, parts, doc)
+}
+
+// b2GatewayRender writes the manifest document into the first part and
+// returns the compressed bundle. A test changes parts or doc between
+// b2GatewayParts and b2GatewayRender to build one hostile variant.
+func b2GatewayRender(t *testing.T, parts []tarPart, doc map[string]any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(doc)
+	require.NoError(t, err)
+	parts[0].body = raw
+	return zstdTar(t, parts)
+}
+
+// b2GatewayParts is b2GatewayBundle without the last step: the tar parts
+// (manifest first) and the manifest document, agents named b2-source-NN.
+func b2GatewayParts(t *testing.T, names []string, version int) ([]tarPart, map[string]any) {
+	t.Helper()
+	ids := make([]string, len(names))
+	for i := range names {
+		ids[i] = fmt.Sprintf("b2-source-%02d", i)
+	}
+	return b2GatewayPartsFor(t, ids, names, version)
+}
+
+// b2GatewayPartsFor builds the parts and document for agents with the given
+// source IDs (the D2 rows name the agent folder: `a`, `CONX`).
+func b2GatewayPartsFor(t *testing.T, ids, names []string, version int) ([]tarPart, map[string]any) {
+	t.Helper()
+	require.Len(t, ids, len(names))
 	parts := []tarPart{{name: "manifest.json"}}
 	files := map[string]any{}
 	elements := []map[string]any{}
 	for i, name := range names {
-		id := fmt.Sprintf("b2-source-%02d", i)
+		id := ids[i]
 		record := mainRecord(id, name, "B2 test agent")
 		rec, err := json.Marshal(record)
 		require.NoError(t, err)
@@ -45,10 +76,12 @@ func b2GatewayBundle(t *testing.T, names []string, version int) []byte {
 	doc := map[string]any{"format": "omnpkg", "format_version": version, "scope": scope,
 		"source_build": "v0.1.1-b2-test", "created_at": "2026-11-23T00:00:00Z",
 		"includes_sessions": false, "elements": elements, "counts": map[string]int{"agent": len(names)}, "files": files}
-	raw, err := json.Marshal(doc)
-	require.NoError(t, err)
-	parts[0].body = raw
-	return zstdTar(t, parts)
+	if version >= 2 {
+		// FR-014: the writer's format 2 also carries left_out and selection.
+		doc["left_out"] = []any{}
+		doc["selection"] = map[string]any{"scope": "agents", "agent_ids": ids}
+	}
+	return parts, doc
 }
 
 func b2JSON(t *testing.T, raw []byte) map[string]any {

@@ -114,24 +114,51 @@ func TestB2ReaderCaps(t *testing.T) {
 	})
 }
 
+// B2-S-041 / D2 row 32: the SHA-256 is checked on the bytes written. The
+// first variant is the one that proves the hash comparison: the altered SOUL.md
+// has the SAME length as the original, so the tar header size and the
+// manifest's recorded size both still match and only the digest differs. The
+// second keeps the earlier different-length body, which is also refused with
+// the same code (by the size comparison) and so cannot show the hash is checked
+// (CHECK F3: with the hash comparison disabled the old test stayed green).
 func TestB2ReaderHashWrittenBytes(t *testing.T) {
-	entries, doc := b2ArchiveParts(t, 1, 1)
-	_, err := omnpkg.Verify(bytes.NewReader(b2RenderArchive(t, entries, doc)))
-	require.NoError(t, err, "B2-S-041 checksum positive control")
-	entries[2].Body = []byte("not the manifest's SOUL.md bytes")
-	_, err = omnpkg.Verify(bytes.NewReader(b2RenderArchive(t, entries, doc)))
-	b2WantError(t, err, "checksum_mismatch", map[string]string{"file": entries[2].Name})
+	t.Run("same_length_altered_bytes", func(t *testing.T) {
+		entries, doc := b2ArchiveParts(t, 1, 1)
+		_, err := omnpkg.Verify(bytes.NewReader(b2RenderArchive(t, entries, doc)))
+		require.NoError(t, err, "B2-S-041 checksum positive control")
+		entries[2].Body = b2SameLengthAltered(t, entries[2].Body)
+		b2RequireOnlyDigestDiffers(t, doc, entries[2])
+		_, err = omnpkg.Verify(bytes.NewReader(b2RenderArchive(t, entries, doc)))
+		b2WantError(t, err, "checksum_mismatch", map[string]string{"file": entries[2].Name})
+	})
+	t.Run("different_length_bytes", func(t *testing.T) {
+		entries, doc := b2ArchiveParts(t, 1, 1)
+		_, err := omnpkg.Verify(bytes.NewReader(b2RenderArchive(t, entries, doc)))
+		require.NoError(t, err, "B2-S-041 checksum positive control")
+		entries[2].Body = []byte("not the manifest's SOUL.md bytes")
+		_, err = omnpkg.Verify(bytes.NewReader(b2RenderArchive(t, entries, doc)))
+		b2WantError(t, err, "checksum_mismatch", map[string]string{"file": entries[2].Name})
+	})
 }
 
 func TestB2ReaderModes(t *testing.T) {
 	t.Run("inspect_accepts_bad_payload_verify_refuses", func(t *testing.T) {
-		entries, doc := b2ArchiveParts(t, 1, 1)
-		entries[2].Body = []byte("changed")
-		raw := b2RenderArchive(t, entries, doc)
-		_, err := omnpkg.Inspect(bytes.NewReader(raw))
-		require.NoError(t, err, "B2-S-043: Inspect makes no payload claim")
-		_, err = omnpkg.Verify(bytes.NewReader(raw))
-		b2WantError(t, err, "checksum_mismatch", map[string]string{"file": entries[2].Name})
+		for _, variant := range []string{"same_length", "different_length"} {
+			t.Run(variant, func(t *testing.T) {
+				entries, doc := b2ArchiveParts(t, 1, 1)
+				if variant == "same_length" {
+					entries[2].Body = b2SameLengthAltered(t, entries[2].Body)
+					b2RequireOnlyDigestDiffers(t, doc, entries[2])
+				} else {
+					entries[2].Body = []byte("changed")
+				}
+				raw := b2RenderArchive(t, entries, doc)
+				_, err := omnpkg.Inspect(bytes.NewReader(raw))
+				require.NoError(t, err, "B2-S-043: Inspect makes no payload claim")
+				_, err = omnpkg.Verify(bytes.NewReader(raw))
+				b2WantError(t, err, "checksum_mismatch", map[string]string{"file": entries[2].Name})
+			})
+		}
 	})
 	t.Run("inspect_checks_manifest_relationships", func(t *testing.T) {
 		entries, doc := b2ArchiveParts(t, 1, 1)
