@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 // operation-record table, not a hand-written gateway carrier.
 type b2RecoveryFixture struct {
 	api    *restAPI
+	home   string // the data folder; api.homePath for an API fixture, the booted home for a real start-up fixture
 	ws, id string
 	doc    map[string]any
 	items  []map[string]any
@@ -40,7 +42,7 @@ func b2RecoverySeed(t *testing.T, count, pendings, published int) *b2RecoveryFix
 	api := packageAPI(t)
 	usePackageSeams(t)
 	ws := createWorkspaceViaAPI(t, api, "B2 recovery", "")
-	f := &b2RecoveryFixture{api: api, ws: ws, id: "33333333-3333-4333-8333-333333333333"}
+	f := &b2RecoveryFixture{api: api, home: api.homePath, ws: ws, id: "33333333-3333-4333-8333-333333333333"}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	store := agentstore.New(api.homePath)
 	edges := []workspace.DelegationEdge{{FromAgent: "foreign-x", ToAgent: "foreign-y"}}
@@ -86,7 +88,7 @@ func b2RecoverySeed(t *testing.T, count, pendings, published int) *b2RecoveryFix
 
 func (f *b2RecoveryFixture) write(t *testing.T) {
 	t.Helper()
-	b2PutJSON(t, b2OperationPath(f.api.homePath, f.id), f.doc)
+	b2PutJSON(t, b2OperationPath(f.home, f.id), f.doc)
 }
 func (f *b2RecoveryFixture) itemID(i int) string { return f.items[i]["new_id"].(string) }
 func (f *b2RecoveryFixture) commit(t *testing.T) {
@@ -100,7 +102,7 @@ func (f *b2RecoveryFixture) boot(t *testing.T) {
 }
 func (f *b2RecoveryFixture) read(t *testing.T) map[string]any {
 	t.Helper()
-	return b2ReadOperation(t, f.api.homePath, f.id)
+	return b2ReadOperation(t, f.home, f.id)
 }
 
 func b2Outcomes(t *testing.T, doc map[string]any) []string {
@@ -117,11 +119,11 @@ func b2Outcomes(t *testing.T, doc map[string]any) []string {
 func b2RequireGone(t *testing.T, f *b2RecoveryFixture, i int) {
 	t.Helper()
 	id := f.itemID(i)
-	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(f.api.homePath), id+".json"))
-	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(f.api.homePath), id+".pending"))
-	require.NoDirExists(t, filepath.Join(f.api.homePath, "agents", id))
-	require.NotContains(t, workspaceTeam(t, f.api.homePath, f.ws), id)
-	b2RequireNoEdges(t, f.api.homePath, f.ws, id)
+	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(f.home), id+".json"))
+	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(f.home), id+".pending"))
+	require.NoDirExists(t, filepath.Join(f.home, "agents", id))
+	require.NotContains(t, workspaceTeam(t, f.home, f.ws), id)
+	b2RequireNoEdges(t, f.home, f.ws, id)
 }
 
 // b2RequireNoEdges asserts that no delegation row of the workspace names the
@@ -156,26 +158,68 @@ func b2DeleteThroughAPI(t *testing.T, f *b2RecoveryFixture, i int) {
 	require.FileExists(t, filepath.Join(f.api.homePath, "agents", id, "AGENT.md"), "normal delete preserves instructions")
 }
 
+// b2SurvivorImage is the exact on-disk image of the survivors named by indexes:
+// the SHA-256 of each agent's record, SOUL.md and AGENT.md, the exact JSON of
+// every delegation row that is the agent's own (from and to both name it), and
+// the agent's place among the survivors in W's core_team (CHECK F4, B2-S-136:
+// "<id>.json, SOUL.md, AGENT.md, core_team entries and self-rows are
+// byte-identical"). A survivor must be on the team; a survivor without a
+// self-row has an empty self-row entry, so a row that appears or disappears
+// changes the image either way.
 func b2SurvivorImage(t *testing.T, f *b2RecoveryFixture, indexes ...int) map[string]string {
 	t.Helper()
 	image := map[string]string{}
+	survivors := map[string]bool{}
 	for _, i := range indexes {
 		id := f.itemID(i)
-		for _, path := range []string{filepath.Join(agentstore.RecordsDir(f.api.homePath), id+".json"), filepath.Join(f.api.homePath, "agents", id, "SOUL.md"), filepath.Join(f.api.homePath, "agents", id, "AGENT.md")} {
+		survivors[id] = true
+		for _, path := range []string{filepath.Join(agentstore.RecordsDir(f.home), id+".json"), filepath.Join(f.home, "agents", id, "SOUL.md"), filepath.Join(f.home, "agents", id, "AGENT.md")} {
 			raw, err := os.ReadFile(path)
 			require.NoError(t, err)
 			image[path] = sha256hex(raw)
 		}
-		require.Contains(t, workspaceTeam(t, f.api.homePath, f.ws), id)
+		require.Contains(t, workspaceTeam(t, f.home, f.ws), id)
+		image["self_rows:"+id] = strings.Join(b2OwnRows(t, f.home, f.ws, id), "\n")
 	}
+	order := []string{}
+	for _, member := range workspaceTeam(t, f.home, f.ws) {
+		if survivors[member] {
+			order = append(order, member)
+		}
+	}
+	image["core_team:survivors_in_order"] = strings.Join(order, ",")
 	return image
+}
+
+// b2OwnRows returns, as canonical JSON in stored order, every delegation row of
+// workspace ws whose two ends are both id (the agent's own self-delegation rows).
+func b2OwnRows(t *testing.T, home, ws, id string) []string {
+	t.Helper()
+	path, err := workspace.DelegationStorePath(home, ws)
+	require.NoError(t, err)
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return []string{}
+	}
+	require.NoError(t, err)
+	rows, _ := b2JSON(t, raw)["delegation"].([]any)
+	out := []string{}
+	for _, row := range rows {
+		edge := row.(map[string]any)
+		if edge["from_agent"] == id && edge["to_agent"] == id {
+			enc, err := json.Marshal(row)
+			require.NoError(t, err)
+			out = append(out, string(enc))
+		}
+	}
+	return out
 }
 
 func (f *b2RecoveryFixture) saveEdges(t *testing.T) {
 	t.Helper()
 	unlock := workspace.LockID(f.ws)
 	defer unlock()
-	require.NoError(t, workspace.SaveDelegation(f.api.homePath, f.ws, f.edges))
+	require.NoError(t, workspace.SaveDelegation(f.home, f.ws, f.edges))
 }
 
 type b2AuditEntry struct {

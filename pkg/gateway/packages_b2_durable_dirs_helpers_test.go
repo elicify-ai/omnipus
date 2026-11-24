@@ -53,6 +53,9 @@ type b2SyncLog struct {
 	pending map[int]int      // goroutine -> index of its sync that has not been seen to return
 	obs     b2Observer       // what the recorder could not observe
 	hold    func(dir string) // instrument tests only: runs inside a successful call, after it is recorded
+	// failWhile makes every sync of a directory it names fail, each time: a
+	// persistent fault that a retry inside the same run does not heal (B2-S-136 run 1).
+	failWhile func(dir string) bool
 }
 
 // b2GoroutineID is the ID of the calling goroutine, read from its own stack
@@ -168,6 +171,14 @@ func (l *b2SyncLog) setHold(hold func(dir string)) {
 	l.hold = hold
 }
 
+// setFailWhile installs the persistent fault: every strict sync of a directory
+// that fn names returns an error, for as long as fn says so (nil removes it).
+func (l *b2SyncLog) setFailWhile(fn func(dir string) bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.failWhile = fn
+}
+
 // requireObserved fails the test when the recorder could not read an operation
 // record or a goroutine stack: an unobserved event is not a clean one (F7).
 func (l *b2SyncLog) requireObserved(t *testing.T) {
@@ -210,6 +221,11 @@ func b2InstallSyncSeam(t *testing.T, home, importID string, probe func(dir strin
 			failed := hit && failFirst && !failedOnce
 			if failed {
 				failedOnce = true
+			}
+			if !failed && log.failWhile != nil && log.failWhile(dir) {
+				failed = true
+			}
+			if failed {
 				fault = errors.New("B2 fault: directory sync failed")
 			}
 			log.record(b2SyncEvent{dir: dir, hit: hit, failed: failed})

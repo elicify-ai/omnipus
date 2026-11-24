@@ -122,9 +122,12 @@ func TestPackagesB2ForwardMissingAgentOwnedOnly(t *testing.T) {
 	}
 }
 
-// B2-S-128 (byte-identity part): recovery never restores a permission the
-// operator revoked after the commit point. The agent-loop denial check of the
-// scenario needs a seam in package agent and is not part of this pack.
+// B2-S-128 (byte-identity part, REST fixture): recovery never restores a
+// permission the operator revoked after the commit point. The scenario's other
+// half, the real delegation check denying agent 1 delegating to itself, needs no
+// seam in package agent: the registered delegate tool carries the real checker.
+// It is asserted, through the real start-up, by
+// TestPackagesB2BootRecoveryRespectsRevocation.
 func TestPackagesB2ForwardRespectsRevocation(t *testing.T) {
 	for _, how := range []string{"restart", "finish_cleanup"} {
 		t.Run(how, func(t *testing.T) {
