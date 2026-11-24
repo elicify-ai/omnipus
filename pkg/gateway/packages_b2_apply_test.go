@@ -180,6 +180,7 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 	usePackageSeams(t)
 	packageT5.Reload = func() (bool, error) { return true, nil }
 	ws := createWorkspaceViaAPI(t, api, "Destination", "")
+	dataset := b2PlantD6(t, api.homePath, len(names)) // CHECK F4/M14: the record is scanned for them
 	prev := b2Preview(t, api, names...)
 	opPath := b2OperationPath(api.homePath, b2ApplyID)
 	opDir := filepath.Dir(opPath)
@@ -194,12 +195,13 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 	// cannot be read is never the same as "nothing was written".
 	obs := &b2Observer{}
 	var w1 map[string]any
+	var w1Raw []byte
 	var w1Records, w1Agents, w1Team []string
 	t.Cleanup(fileutil.SetDirSyncFaultForTest(func(dir string) error {
 		if dir != opDir || w1 != nil {
 			return nil
 		}
-		doc, present, err := b2ReadJSONIfPresent(opPath)
+		doc, raw, present, err := b2ReadRawJSONIfPresent(opPath)
 		obs.note(err)
 		if !present {
 			return nil // not written yet: the sync of the operation folder before the record
@@ -210,11 +212,12 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 		obs.note(err)
 		team, err := workspaceTeamObserved(api.homePath, ws)
 		obs.note(err)
-		w1, w1Records, w1Agents, w1Team = doc, listedRecords, listedAgents, team
+		w1, w1Raw, w1Records, w1Agents, w1Team = doc, raw, listedRecords, listedAgents, team
 		return nil
 	}))
 
 	var w2 map[string]any
+	var w2Raw []byte
 	var w2First, w2Folder string
 	var w2Mode, w2DirMode os.FileMode
 	var w2Entries []string
@@ -223,12 +226,12 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 			return nil
 		}
 		w2First = strings.TrimSuffix(filepath.Base(from), ".pending")
-		doc, present, err := b2ReadJSONIfPresent(opPath)
+		doc, raw, present, err := b2ReadRawJSONIfPresent(opPath)
 		obs.note(err)
 		if !present {
 			return nil
 		}
-		w2, w2Folder = doc, filepath.Dir(opPath)
+		w2, w2Raw, w2Folder = doc, raw, filepath.Dir(opPath)
 		info, err := os.Stat(opPath)
 		obs.note(err)
 		if err == nil {
@@ -279,6 +282,14 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 	require.Equal(t, os.FileMode(0o600), w2Mode, "the operation record is private")
 	require.Equal(t, os.FileMode(0o700), w2DirMode, "the operation folder is private")
 	require.Equal(t, []string{"operation.json"}, w2Entries, "the operation folder holds no other file")
+
+	// B2-S-058 / D6: the record holds no canary at W1, at W2 or when the apply is
+	// done (CHECK F4, M14). The scan reads the exact bytes the assertions above read,
+	// and trips on a canary planted into the same bytes (b2RequireNoD6).
+	finalRaw, err := os.ReadFile(opPath)
+	require.NoError(t, err, "the final operation record is readable")
+	b2RequireNoD6(t, dataset, map[string][]byte{"W1": w1Raw, "W2": w2Raw, "the final record": finalRaw},
+		[]string{"W1", "W2", "the final record"})
 }
 
 // workspaceTeamObserved is workspaceTeam for use inside a seam: no assertions;

@@ -59,17 +59,25 @@ func b2DirNames(t *testing.T, dir string) []string {
 // decoded is an error, never "absent". It never fails a test, so a seam callback
 // can call it.
 func b2ReadJSONIfPresent(path string) (doc map[string]any, present bool, err error) {
-	raw, err := os.ReadFile(path)
+	doc, _, present, err = b2ReadRawJSONIfPresent(path)
+	return doc, present, err
+}
+
+// b2ReadRawJSONIfPresent is b2ReadJSONIfPresent that also returns the exact bytes
+// the document was decoded from, so a scan for a secret reads the same bytes the
+// assertions read (CHECK F4, B2-S-058: the operation record holds no D6 canary).
+func b2ReadRawJSONIfPresent(path string) (doc map[string]any, raw []byte, present bool, err error) {
+	raw, err = os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, nil
+		return nil, nil, false, nil
 	}
 	if err != nil {
-		return nil, false, fmt.Errorf("read %s: %w", path, err)
+		return nil, nil, false, fmt.Errorf("read %s: %w", path, err)
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, false, fmt.Errorf("decode %s: %w", path, err)
+		return nil, nil, false, fmt.Errorf("decode %s: %w", path, err)
 	}
-	return doc, true, nil
+	return doc, raw, true, nil
 }
 
 // not-wire-format: bookkeeping of observations made inside seam callbacks.
