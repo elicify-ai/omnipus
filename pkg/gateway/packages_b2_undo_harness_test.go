@@ -144,9 +144,22 @@ func b2RequireNoRemovedWork(t *testing.T, undo map[string]any) {
 	require.Empty(t, rows, "an agent on the light path has no removed_with_work entry")
 }
 
+// b2OtherAgent is the second agent a shared chat names (a session shared by two
+// agents, DB2-35 safety rule: a shared session is kept, never deleted).
+const b2OtherAgent = "b2-other-agent"
+
 // b2UseChat creates a chat naming agent id through the live session store and
 // returns the session folder. With shared set, the identity file also names a
-// second agent (a session shared by two agents).
+// second agent AND the live store's cached entry is dropped, so the store's own
+// listing (the call the cleanup makes, session.UnifiedStore.ListSessionsFiltered)
+// reloads the edited identity file and sees one session shared by two agents.
+//
+// CHECK F1: NewSession caches the one-agent record, and the listing does not
+// reread a cached identity, so editing meta.json alone left the live store
+// reporting an own (unshared) chat: the fixture passed for a session the cleanup
+// would delete. The fixture now asserts, through the live store and before it
+// returns, exactly which agents the session names; a cache that still lists one
+// agent fails here, not later as a mysterious count.
 func b2UseChat(t *testing.T, api *restAPI, id string, shared bool) string {
 	t.Helper()
 	store := api.agentLoop.GetSessionStore()
@@ -154,13 +167,24 @@ func b2UseChat(t *testing.T, api *restAPI, id string, shared bool) string {
 	meta, err := store.NewSession(session.SessionTypeChat, "webchat", id)
 	require.NoError(t, err)
 	dir := filepath.Join(store.BaseDir(), meta.ID)
+	want := []string{id}
 	if shared {
 		identity := filepath.Join(dir, "meta.json")
 		var doc map[string]any
 		require.NoError(t, json.Unmarshal(fileBytes(t, identity), &doc))
-		doc["agent_ids"] = []any{id, "b2-other-agent"}
+		doc["agent_ids"] = []any{id, b2OtherAgent}
 		b2PutJSON(t, identity, doc)
+		// The live store's own exported call: flush any pending counters, then
+		// drop the cached entry; the next listing reloads it from the edited file.
+		require.NoError(t, store.FlushAndEvictSessionMeta(meta.ID))
+		want = []string{id, b2OtherAgent}
 	}
+	listed, err := store.ListSessionsFiltered(func(m *session.UnifiedMeta) bool { return m.ID == meta.ID })
+	require.NoError(t, err)
+	require.Len(t, listed, 1, "the live store lists the fixture chat %s", meta.ID)
+	require.Equal(t, want, listed[0].AgentIDs,
+		"fixture: the live store's listing names exactly these agents for chat %s (shared=%v); "+
+			"the cleanup keeps a session only when this list is not exactly one agent", meta.ID, shared)
 	return dir
 }
 

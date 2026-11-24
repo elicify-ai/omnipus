@@ -25,7 +25,7 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		_, row := b2RequireRemovedWithWork(t, r, audit, "used")
 		require.NoDirExists(t, dir, "the session whose only agent was removed is deleted")
 		require.NoFileExists(t, upload, "with its uploads")
-		require.EqualValues(t, 1, b2WorkCount(t, row, "sessions_deleted"))
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"sessions_deleted": 1}))
 	})
 	t.Run("session_shared_with_another_agent", func(t *testing.T) {
 		var dir string
@@ -36,26 +36,38 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		})
 		_, row := b2RequireRemovedWithWork(t, r, audit, "used")
 		require.Equal(t, before, b2TreeImage(t, dir), "the shared session is byte-identical")
-		require.EqualValues(t, 1, b2WorkCount(t, row, "sessions_kept_shared"))
-		require.EqualValues(t, 0, b2WorkCount(t, row, "sessions_deleted"))
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"sessions_kept_shared": 1}))
 	})
 	t.Run("edge_from_another_agent_in_W_D3_row_7", func(t *testing.T) {
 		// The import's own self-row is dropped first (a person deleted it), so
 		// the one line the removal counts is the foreign edge: whether the
 		// import's own self-row is counted in delegation_lines_removed is not
 		// stated by the spec (disputes D9).
+		//
+		// CHECK F2: the pause is inside agent 2's publication, so agent 2 has
+		// already joined and W also holds agent 2's own self-row (b2PauseGraph
+		// asserts that graph before any edit). Agent 2 is never published: its
+		// own join compensation removes its team entry and its self-row, so
+		// the record ends as the rows that name neither import agent, plus the
+		// unrelated row: nothing else, and byte-identical.
 		var want []string
 		r, audit := b2UsedRun(t, 2, nil, func(t *testing.T, r *b2UndoRun, id string) {
 			home := r.api.homePath
+			agent2, before := b2PauseGraph(t, r, id)
 			b2DropSelfRow(t, home, r.ws, id)
 			b2AddEdge(t, home, r.ws, b2Edge("b2-agent-x", id))
 			b2AddEdge(t, home, r.ws, b2Edge("b2-agent-p", "b2-agent-q"))
-			want = b2RowsWithout(b2DelegationRows(t, home, r.ws), id)
-			require.Len(t, want, 1, "fixture: one unrelated element")
+			rows := b2DelegationRows(t, home, r.ws)
+			require.Len(t, b2RowsNaming(rows, id), 1, "fixture: one line names agent 1, the foreign edge")
+			require.Len(t, b2RowsNaming(rows, agent2), 1, "fixture: agent 2's own self-row is still in W at the pause")
+			unrelated := b2RowsNaming(rows, "b2-agent-p")
+			require.Len(t, unrelated, 1, "fixture: one unrelated element")
+			want = append(b2RowsWithout(b2RowsWithout(before, id), agent2), unrelated...)
 		})
 		_, row := b2RequireRemovedWithWork(t, r, audit, "used")
-		require.Equal(t, want, b2DelegationRows(t, r.api.homePath, r.ws), "every other element is byte-identical")
-		require.EqualValues(t, 1, b2WorkCount(t, row, "delegation_lines_removed"))
+		require.Equal(t, want, b2DelegationRows(t, r.api.homePath, r.ws),
+			"every element that names neither imported agent is byte-identical, and no element names agent 1 or agent 2")
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"delegation_lines_removed": 1}))
 	})
 	t.Run("task_assigned_D3_row_12", func(t *testing.T) {
 		var path string
@@ -66,7 +78,7 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		doc := b2JSON(t, fileBytes(t, path))
 		require.Empty(t, doc["agent_id"], "the task stays, with no assignee")
 		require.Equal(t, "B2 task", doc["title"])
-		require.EqualValues(t, 1, b2WorkCount(t, row, "tasks_unassigned"))
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"tasks_unassigned": 1}))
 	})
 	t.Run("task_created_by_the_agent_D3_row_13", func(t *testing.T) {
 		var path string
@@ -77,7 +89,7 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		})
 		_, row := b2RequireRemovedWithWork(t, r, audit, "used")
 		require.Equal(t, string(before), string(fileBytes(t, path)), "a task it only created is unchanged")
-		require.EqualValues(t, 0, b2WorkCount(t, row, "tasks_unassigned"))
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"tasks_unassigned": 0}))
 	})
 	t.Run("member_of_another_workspace_D3_row_14", func(t *testing.T) {
 		var v string
@@ -87,8 +99,12 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 			addTeamMember(t, r.api.homePath, v, id)
 			require.Contains(t, workspaceTeam(t, r.api.homePath, v), id, "fixture: agent 1 is on V's team")
 		})
-		id, _ := b2RequireRemovedWithWork(t, r, audit, "used")
+		id, row := b2RequireRemovedWithWork(t, r, audit, "used")
 		require.NotContains(t, workspaceTeam(t, r.api.homePath, v), id, "agent 1 is no longer on V's core_team")
+		// The spec does not say how workspaces_updated counts the import's own team
+		// entry (disputes D23); V's record was certainly updated, so at least one.
+		b2RequireWorkCounts(t, row, b2WorkExpect(nil))
+		require.GreaterOrEqual(t, b2WorkCount(t, row, "workspaces_updated"), float64(1), "V's record was updated")
 	})
 	t.Run("edge_in_another_workspace_D3_row_15", func(t *testing.T) {
 		var v string
@@ -103,7 +119,7 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		})
 		_, row := b2RequireRemovedWithWork(t, r, audit, "used")
 		require.Equal(t, want, b2DelegationRows(t, r.api.homePath, v), "every other element is byte-identical")
-		require.EqualValues(t, 1, b2WorkCount(t, row, "delegation_lines_removed"))
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"delegation_lines_removed": 1}))
 	})
 	t.Run("carry_forward_summary_D3_row_16", func(t *testing.T) {
 		var v, own, sibling string
@@ -118,7 +134,7 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		_, row := b2RequireRemovedWithWork(t, r, audit, "used")
 		require.NoFileExists(t, own, "the summary file is deleted")
 		require.Equal(t, "another agent's summary", string(fileBytes(t, sibling)), "other agents' summaries stay")
-		require.EqualValues(t, 1, b2WorkCount(t, row, "summaries_removed"))
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"summaries_removed": 1}))
 	})
 	t.Run("extra_file_in_own_folder_D3_row_17", func(t *testing.T) {
 		var notes string
@@ -126,10 +142,11 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 			notes = filepath.Join(r.api.homePath, "agents", id, "notes.txt")
 			b2ForeignFile(t, notes, "a person's notes")
 		})
-		id, _ := b2RequireRemovedWithWork(t, r, audit, "used")
+		id, row := b2RequireRemovedWithWork(t, r, audit, "used")
 		require.Equal(t, "a person's notes", string(fileBytes(t, notes)), "notes.txt is byte-identical")
 		require.DirExists(t, filepath.Join(r.api.homePath, "agents", id), "the folder is kept")
 		require.Equal(t, []string{"files"}, b2LeftInPlace(r.wire(t), id))
+		b2RequireWorkCounts(t, row, b2WorkExpect(nil)) // the used source is the file, not a chat, task or summary
 	})
 	t.Run("positive_control_no_use_takes_the_light_path", func(t *testing.T) {
 		r := b2RunUndo(t, b2UndoOpts{count: 2, failAt: 2})
@@ -151,8 +168,9 @@ func TestPackagesB2UncheckableAgentRemovedAndReported(t *testing.T) {
 			broken = filepath.Join(store.BaseDir(), "b2-broken-session", "meta.json")
 			body = b2PlantBroken(t, broken)
 		})
-		b2RequireRemovedWithWork(t, r, audit, "not_checked")
+		_, row := b2RequireRemovedWithWork(t, r, audit, "not_checked")
 		require.Equal(t, body, string(fileBytes(t, broken)), "the unreadable identity file is left as it was")
+		b2RequireWorkCounts(t, row, b2WorkExpect(nil)) // the readable session names another agent: nothing of agent 1's was found
 	})
 	t.Run("task_file_invalid_D3_row_18", func(t *testing.T) {
 		var broken, body string
@@ -161,8 +179,9 @@ func TestPackagesB2UncheckableAgentRemovedAndReported(t *testing.T) {
 			broken = filepath.Join(r.api.homePath, "tasks", "b2-broken.json")
 			body = b2PlantBroken(t, broken)
 		})
-		b2RequireRemovedWithWork(t, r, audit, "not_checked")
+		_, row := b2RequireRemovedWithWork(t, r, audit, "not_checked")
 		require.Equal(t, body, string(fileBytes(t, broken)), "the unreadable task file is left as it was")
+		b2RequireWorkCounts(t, row, b2WorkExpect(nil)) // the readable task belongs to another agent: nothing of agent 1's was found
 	})
 	t.Run("workspace_record_invalid_D3_row_19", func(t *testing.T) {
 		var broken, body string
@@ -170,8 +189,9 @@ func TestPackagesB2UncheckableAgentRemovedAndReported(t *testing.T) {
 			broken = filepath.Join(r.api.homePath, "workspaces", "b2-broken.json")
 			body = b2PlantBroken(t, broken)
 		})
-		b2RequireRemovedWithWork(t, r, audit, "not_checked")
+		_, row := b2RequireRemovedWithWork(t, r, audit, "not_checked")
 		require.Equal(t, body, string(fileBytes(t, broken)), "the unreadable workspace record is left as it was")
+		b2RequireWorkCounts(t, row, b2WorkExpect(nil))
 	})
 	t.Run("other_workspace_delegation_store_invalid_D3_row_20", func(t *testing.T) {
 		var v, path string
@@ -180,9 +200,10 @@ func TestPackagesB2UncheckableAgentRemovedAndReported(t *testing.T) {
 		}, func(t *testing.T, r *b2UndoRun, id string) {
 			path = b2DelegationRecord(t, r.api.homePath, v, "malformed")
 		})
-		id, _ := b2RequireRemovedWithWork(t, r, audit, "not_checked")
+		id, row := b2RequireRemovedWithWork(t, r, audit, "not_checked")
 		require.Equal(t, "{", string(fileBytes(t, path)), "V's delegation file is byte-identical")
 		require.Contains(t, b2LeftInPlace(r.wire(t), id), "delegation_not_edited")
+		b2RequireWorkCounts(t, row, b2WorkExpect(nil))
 	})
 }
 
@@ -228,17 +249,27 @@ func TestPackagesB2WorkRemovalKeepsTheSafetyRules(t *testing.T) {
 		v = createWorkspaceViaAPI(t, r.api, "Other", "")
 	}, func(t *testing.T, r *b2UndoRun, id string) {
 		home := r.api.homePath
+		// CHECK F2: the pause is inside agent 2's publication, so W also holds
+		// agent 2's own self-row (asserted first, before any edit). Agent 2 is
+		// never published: its join compensation removes its team entry and its
+		// self-row, so W ends as the rows naming neither agent, plus the
+		// unrelated row.
+		agent2, before := b2PauseGraph(t, r, id)
 		ownChat = b2UseChat(t, r.api, id, false)
 		upload = filepath.Join(home, "uploads", filepath.Base(ownChat), "b2.txt")
 		b2ForeignFile(t, upload, "an upload")
-		sharedChat = b2UseChat(t, r.api, id, true)
+		sharedChat = b2UseChat(t, r.api, id, true) // asserts, through the live store, that two agents are named
 		sharedBefore = b2TreeImage(t, sharedChat)
 		taskPath = b2UseTask(t, r.api, r.ws, id, false)
 		addTeamMember(t, home, v, id)
 		b2AddEdge(t, home, r.ws, b2Edge(id, "b2-agent-y"))
 		b2AddEdge(t, home, r.ws, b2Edge("b2-agent-p", "b2-agent-q"))
-		wKeep = b2RowsWithout(b2DelegationRows(t, home, r.ws), id)
-		require.Len(t, wKeep, 1, "fixture: one unrelated element in W")
+		rows := b2DelegationRows(t, home, r.ws)
+		require.Len(t, b2RowsNaming(rows, id), 2, "fixture: two lines name agent 1 in W: its own self-row and the edge agent 1 -> Y")
+		require.Len(t, b2RowsNaming(rows, agent2), 1, "fixture: agent 2's own self-row is still in W at the pause")
+		unrelated := b2RowsNaming(rows, "b2-agent-p")
+		require.Len(t, unrelated, 1, "fixture: one unrelated element in W")
+		wKeep = append(b2RowsWithout(b2RowsWithout(before, id), agent2), unrelated...)
 		path, err := workspace.DelegationStorePath(home, v)
 		require.NoError(t, err)
 		vDelegation = path
@@ -260,7 +291,8 @@ func TestPackagesB2WorkRemovalKeepsTheSafetyRules(t *testing.T) {
 	task := b2JSON(t, fileBytes(t, taskPath))
 	require.Empty(t, task["agent_id"], "the task exists, unassigned")
 	require.Equal(t, "B2 task", task["title"])
-	require.Equal(t, wKeep, b2DelegationRows(t, home, r.ws), "in W the edge naming agent 1 is removed and every other element is byte-identical")
+	require.Equal(t, wKeep, b2DelegationRows(t, home, r.ws),
+		"in W the edge naming agent 1 is removed and every other element is byte-identical; nothing names agent 2, which was never published")
 	require.Equal(t, vBefore, string(fileBytes(t, vDelegation)), "V's delegation record (incomplete) is byte-identical")
 	require.NoFileExists(t, summary, "the summary in V is deleted")
 	require.Equal(t, "a person's notes", string(fileBytes(t, notes)))
@@ -269,10 +301,14 @@ func TestPackagesB2WorkRemovalKeepsTheSafetyRules(t *testing.T) {
 	left := b2LeftInPlace(r.wire(t), id)
 	require.Contains(t, left, "files")
 	require.Contains(t, left, "delegation_not_edited", "X -> agent 1 stays in V and is reported")
-	require.EqualValues(t, 1, b2WorkCount(t, row, "sessions_deleted"))
-	require.EqualValues(t, 1, b2WorkCount(t, row, "sessions_kept_shared"))
-	require.EqualValues(t, 1, b2WorkCount(t, row, "tasks_unassigned"))
-	require.EqualValues(t, 1, b2WorkCount(t, row, "summaries_removed"))
+	b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{
+		"sessions_deleted": 1, "sessions_kept_shared": 1, "tasks_unassigned": 1, "summaries_removed": 1}))
+	// W: the edge agent 1 -> Y is certainly counted; whether the import's own self-row is
+	// counted too is not stated (disputes D9), so one or two. V is not edited, so its line
+	// X -> agent 1 is not counted: three or more would be a miscount.
+	lines := b2WorkCount(t, row, "delegation_lines_removed")
+	require.GreaterOrEqual(t, lines, float64(1), "the edge agent 1 -> Y in W is counted")
+	require.LessOrEqual(t, lines, float64(2), "only W's two lines naming agent 1 can be counted; V's record was not edited")
 }
 
 // B2-S-140 (the seam log).

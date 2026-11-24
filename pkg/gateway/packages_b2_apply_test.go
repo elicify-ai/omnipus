@@ -181,26 +181,36 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 	packageT5.Reload = func() (bool, error) { return true, nil }
 	ws := createWorkspaceViaAPI(t, api, "Destination", "")
 	prev := b2Preview(t, api, names...)
-	opDir := filepath.Dir(b2OperationPath(api.homePath, b2ApplyID))
+	opPath := b2OperationPath(api.homePath, b2ApplyID)
+	opDir := filepath.Dir(opPath)
 	records, agents := agentstore.RecordsDir(api.homePath), filepath.Join(api.homePath, "agents")
-	beforeRecords, beforeAgents, beforeTeam := b2DirNames(records), b2DirNames(agents), workspaceTeamQuiet(api.homePath, ws)
+	beforeRecords, beforeAgents := b2DirNames(t, records), b2DirNames(t, agents)
+	beforeTeam, err := workspaceTeamObserved(api.homePath, ws)
+	require.NoError(t, err, "the team could be observed before the import")
 
+	// CHECK F7: the two observation points below run inside seams, where a
+	// failed require would be on the wrong goroutine. They note what they could not
+	// read and the test asserts it right after the apply; a record or store that
+	// cannot be read is never the same as "nothing was written".
+	obs := &b2Observer{}
 	var w1 map[string]any
 	var w1Records, w1Agents, w1Team []string
 	t.Cleanup(fileutil.SetDirSyncFaultForTest(func(dir string) error {
 		if dir != opDir || w1 != nil {
 			return nil
 		}
-		raw, err := os.ReadFile(b2OperationPath(api.homePath, b2ApplyID))
-		if err != nil {
-			return nil
+		doc, present, err := b2ReadJSONIfPresent(opPath)
+		obs.note(err)
+		if !present {
+			return nil // not written yet: the sync of the operation folder before the record
 		}
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) != nil {
-			return nil
-		}
-		w1, w1Records, w1Agents = doc, b2DirNames(records), b2DirNames(agents)
-		w1Team = workspaceTeamQuiet(api.homePath, ws)
+		listedRecords, err := b2ListDir(records)
+		obs.note(err)
+		listedAgents, err := b2ListDir(agents)
+		obs.note(err)
+		team, err := workspaceTeamObserved(api.homePath, ws)
+		obs.note(err)
+		w1, w1Records, w1Agents, w1Team = doc, listedRecords, listedAgents, team
 		return nil
 	}))
 
@@ -213,27 +223,30 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 			return nil
 		}
 		w2First = strings.TrimSuffix(filepath.Base(from), ".pending")
-		path := b2OperationPath(api.homePath, b2ApplyID)
-		raw, err := os.ReadFile(path)
-		if err != nil {
+		doc, present, err := b2ReadJSONIfPresent(opPath)
+		obs.note(err)
+		if !present {
 			return nil
 		}
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) != nil {
-			return nil
-		}
-		w2, w2Folder = doc, filepath.Dir(path)
-		if info, statErr := os.Stat(path); statErr == nil {
+		w2, w2Folder = doc, filepath.Dir(opPath)
+		info, err := os.Stat(opPath)
+		obs.note(err)
+		if err == nil {
 			w2Mode = info.Mode().Perm()
 		}
-		if info, statErr := os.Stat(w2Folder); statErr == nil {
-			w2DirMode = info.Mode().Perm()
+		dirInfo, err := os.Stat(w2Folder)
+		obs.note(err)
+		if err == nil {
+			w2DirMode = dirInfo.Mode().Perm()
 		}
-		w2Entries = b2DirNames(w2Folder)
+		listed, err := b2ListDir(w2Folder)
+		obs.note(err)
+		w2Entries = listed
 		return nil
 	}
 	got := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
 	require.Equal(t, http.StatusOK, got.Code, "body=%s", got.Body)
+	obs.require(t, "the operation record, the stores and the team at W1 and W2")
 
 	require.NotNil(t, w1, "W1: the record was durable (renamed and synced) at some point")
 	require.Equal(t, "applying", w1["state"], "W1: the first durable record reads applying")
@@ -268,18 +281,20 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 	require.Equal(t, []string{"operation.json"}, w2Entries, "the operation folder holds no other file")
 }
 
-// workspaceTeamQuiet is workspaceTeam for use inside a seam: no assertions, nil
-// on any read problem (a seam must not fail the test goroutine's require).
-func workspaceTeamQuiet(home, ws string) []string {
-	raw, err := os.ReadFile(filepath.Join(home, "workspaces", ws+".json"))
+// workspaceTeamObserved is workspaceTeam for use inside a seam: no assertions;
+// any read problem is returned (a seam must not fail the test goroutine's require,
+// and an unreadable record must never read as an empty team). CHECK F7.
+func workspaceTeamObserved(home, ws string) ([]string, error) {
+	path := filepath.Join(home, "workspaces", ws+".json")
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read the workspace record %s: %w", path, err)
 	}
 	var doc map[string]any
-	if json.Unmarshal(raw, &doc) != nil {
-		return nil
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("decode the workspace record %s: %w", path, err)
 	}
-	return teamFrom(doc)
+	return teamFrom(doc), nil
 }
 
 // B2-S-062: the first agent is refused by the create rules (a tool-policy

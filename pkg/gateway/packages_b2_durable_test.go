@@ -27,22 +27,24 @@ func b2OpFolderFault(t *testing.T, home, id string, limit int, when func(rec map
 	path := b2OperationPath(home, id)
 	opDir := filepath.Dir(path)
 	faults = new(int)
+	// CHECK F7: a record that exists but cannot be read or decoded is noted and
+	// fails the test at cleanup; only a record that does not exist yet means "no
+	// fault to inject".
+	obs := &b2Observer{}
 	stop = fileutil.SetDirSyncFaultForTest(func(dir string) error {
 		if filepath.Clean(dir) != opDir || (limit > 0 && *faults >= limit) {
 			return nil
 		}
-		raw, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return nil
-		}
-		var rec map[string]any
-		if json.Unmarshal(raw, &rec) != nil || !when(rec) {
+		rec, present, readErr := b2ReadJSONIfPresent(path)
+		obs.note(readErr)
+		if !present || !when(rec) {
 			return nil
 		}
 		*faults++
 		return errors.New("B2 fault: directory sync of the operation folder failed")
 	})
 	t.Cleanup(stop)
+	t.Cleanup(func() { obs.check(t, "b2OpFolderFault: the operation record") })
 	return faults, stop
 }
 
@@ -169,7 +171,7 @@ func TestPackagesB2RecordCreationFailure(t *testing.T) {
 				faults, stop = b2OpFolderFault(t, api.homePath, b2ApplyID, 0, func(map[string]any) bool { return true })
 			}
 			before := b2StoresOutsideImports(t, api.homePath)
-			records := b2DirNames(agentstore.RecordsDir(api.homePath))
+			records := b2DirNames(t, agentstore.RecordsDir(api.homePath))
 			team := workspaceTeam(t, api.homePath, ws)
 
 			got := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
@@ -179,7 +181,7 @@ func TestPackagesB2RecordCreationFailure(t *testing.T) {
 				require.Positive(t, *faults, "the fault was reached: a record write was followed by a sync of its folder")
 			}
 			require.Equal(t, before, b2StoresOutsideImports(t, api.homePath), "no store byte changed and no file appeared")
-			require.Equal(t, records, b2DirNames(agentstore.RecordsDir(api.homePath)), "no .pending or .json record exists for any item")
+			require.Equal(t, records, b2DirNames(t, agentstore.RecordsDir(api.homePath)), "no .pending or .json record exists for any item")
 			require.Equal(t, team, workspaceTeam(t, api.homePath, ws), "the team is unchanged")
 			b2RequireStagingReady(t, api, prev.StagingId)
 			if faults != nil {

@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -23,24 +22,27 @@ import (
 // goroutine and never fails a sync, so fn may use require.
 func b2OnFirstRecord(t *testing.T, api *restAPI, fn func(doc map[string]any)) {
 	t.Helper()
-	opDir := filepath.Dir(b2OperationPath(api.homePath, b2ApplyID))
+	opPath := b2OperationPath(api.homePath, b2ApplyID)
+	opDir := filepath.Dir(opPath)
 	fired := false
+	// CHECK F7: only "the record does not exist yet" lets a sync pass unobserved; a
+	// record that exists and cannot be read or decoded is noted and fails the test
+	// at cleanup instead of silently skipping fn.
+	obs := &b2Observer{}
 	t.Cleanup(fileutil.SetDirSyncFaultForTest(func(dir string) error {
 		if dir != opDir || fired {
 			return nil
 		}
-		raw, err := os.ReadFile(b2OperationPath(api.homePath, b2ApplyID))
-		if err != nil {
-			return nil
-		}
-		var doc map[string]any
-		if json.Unmarshal(raw, &doc) != nil {
+		doc, present, err := b2ReadJSONIfPresent(opPath)
+		obs.note(err)
+		if !present {
 			return nil
 		}
 		fired = true
 		fn(doc)
 		return nil
 	}))
+	t.Cleanup(func() { obs.check(t, "b2OnFirstRecord: the operation record") })
 }
 
 // b2DocItemID is the new_id of item i (0-based) of a stored operation record.
@@ -164,16 +166,3 @@ func b2EditPrompt(t *testing.T, api *restAPI, id string) {
 // b2CurrentAgent is the agent whose publication a PublishRename hook runs
 // for: the harness appends it to calls before the hook.
 func (r *b2UndoRun) current() string { return r.calls[len(r.calls)-1] }
-
-// b2AuditWork returns the removed_with_work field of the audit entry that
-// carries one, whichever kind the entry is written under.
-func b2AuditWork(t *testing.T, entries *[]b2AuditEntry) string {
-	t.Helper()
-	for _, entry := range *entries {
-		if value, ok := entry.fields["removed_with_work"]; ok {
-			return value
-		}
-	}
-	require.Fail(t, "no audit entry carries removed_with_work", "entries=%v", *entries)
-	return ""
-}

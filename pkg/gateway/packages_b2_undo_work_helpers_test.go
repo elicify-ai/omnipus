@@ -3,7 +3,6 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
@@ -56,6 +55,52 @@ func b2RowsWithout(rows []string, id string) []string {
 		}
 	}
 	return kept
+}
+
+// b2RowsNaming keeps the delegation elements that name agent id (the counterpart
+// of b2RowsWithout).
+func b2RowsNaming(rows []string, id string) []string {
+	named := []string{}
+	for _, row := range rows {
+		if strings.Contains(row, id) {
+			named = append(named, row)
+		}
+	}
+	return named
+}
+
+// b2RequireSelfRow asserts, through the typed loader, that workspace ws's
+// delegation record holds agent id's own self-row (id -> id) exactly once.
+func b2RequireSelfRow(t *testing.T, home, ws, id string) {
+	t.Helper()
+	edges, ok := workspace.LoadDelegation(home, ws)
+	require.True(t, ok, "fixture: the delegation record of %s is readable", ws)
+	own := 0
+	for _, e := range edges {
+		if e.FromAgent == id && e.ToAgent == id {
+			own++
+		}
+	}
+	require.Equal(t, 1, own, "fixture: the join seeded agent %s's own self-row in %s exactly once (spec apply step 5)", id, ws)
+}
+
+// b2PauseGraph asserts the delegation record of the import workspace at the
+// pause every removal fixture uses: inside agent 2's publication, in the join
+// helper's lock hold (spec apply step 5, "join, self-row within live settings,
+// sync, rename ... in one LockID(ws) hold"). Agent 1 is published; agent 2 has
+// already joined and has its own self-row; each of the two is named by exactly
+// that one row. It returns agent 2's ID and the record's rows as stored.
+// CHECK F2: a fixture that counts only the rows naming agent 1 misses agent 2's.
+func b2PauseGraph(t *testing.T, r *b2UndoRun, agent1 string) (agent2 string, rows []string) {
+	t.Helper()
+	agent2 = r.current()
+	require.NotEqual(t, agent1, agent2, "fixture: the pause is inside the second agent's publication")
+	b2RequireSelfRow(t, r.api.homePath, r.ws, agent1)
+	b2RequireSelfRow(t, r.api.homePath, r.ws, agent2)
+	rows = b2DelegationRows(t, r.api.homePath, r.ws)
+	require.Len(t, b2RowsNaming(rows, agent1), 1, "fixture: before any edit one row names agent 1 (its self-row): %v", rows)
+	require.Len(t, b2RowsNaming(rows, agent2), 1, "fixture: before any edit one row names agent 2 (its self-row): %v", rows)
+	return agent2, rows
 }
 
 // b2TreeImage hashes every file under root.
@@ -153,8 +198,6 @@ func b2RequireRemovedWithWork(t *testing.T, r *b2UndoRun, audit *[]b2AuditEntry,
 	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(r.api.homePath), id+".json"))
 	require.NoFileExists(t, filepath.Join(r.api.homePath, "agents", id, "SOUL.md"))
 	b2RequireOnNoTeam(t, r.api.homePath, id)
-	entry := b2AuditWork(t, audit)
-	require.Contains(t, entry, id, "the audit entry names the agent removed with its work")
-	require.Contains(t, entry, fmt.Sprint(row["why"]), "and why")
+	b2RequireWorkAudit(t, audit, id, row)
 	return id, row
 }
