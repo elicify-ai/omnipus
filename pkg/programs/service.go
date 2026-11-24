@@ -386,7 +386,7 @@ func (s *Service) launchLocked(entry ProgramEntry, conn Connection) {
 		// S-139: test-build-only pause point, outside s.mu and before any
 		// store read or process start; a no-op outside the s1seams build.
 		testseam.BeforeCheckLaunch(entry.ID, r.generation)
-		result := s.runCheck(ctx, entry, r, timeout)
+		result := s.runCheck(ctx, entry, timeout)
 		s.finish(entry.ID, r, result)
 	}()
 }
