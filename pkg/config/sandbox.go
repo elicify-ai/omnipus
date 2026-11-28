@@ -19,7 +19,7 @@ const (
 	SkillTrustBlockUnverified SkillTrustLevel = "block_unverified"
 	// SkillTrustWarnUnverified warns but allows unverified installs (default).
 	SkillTrustWarnUnverified SkillTrustLevel = "warn_unverified"
-	// SkillTrustAllowAll skips all hash verification. omnipus doctor warns when set.
+	// SkillTrustAllowAll skips all hash verification.
 	SkillTrustAllowAll SkillTrustLevel = "allow_all"
 )
 
@@ -502,7 +502,7 @@ type OmnipusSandboxConfig struct {
 	// allow, ask (also the meaning of an empty value) or deny. A legacy
 	// value (block_unverified, warn_unverified, allow_all) is rewritten once
 	// on load (MigrateLegacySkillTrust). allow turns off the check for
-	// unverified skills and triggers an omnipus doctor warning.
+	// unverified skills.
 	SkillTrust SkillTrustLevel `json:"skill_trust,omitempty"`
 
 	// SkillPolicies is the global permission of every skill, keyed by the
