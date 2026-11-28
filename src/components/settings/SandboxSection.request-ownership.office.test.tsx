@@ -392,3 +392,272 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
     } finally { editor.close() }
   })
 })
+
+// Expectations were recorded before execution in the part-50d author plan.
+// FR-015a at 9e577f5a4 is the oracle; fault injection belongs to fresh CHECK.
+describe('FR-015a U9e quoted-path identification (F-1)', () => {
+  it('F1-Q1: recovers the sole exact quoted draft, not its prefix or substring siblings', async () => {
+    const prefix = '/srv/office-request/quoted'
+    const substring = '/office-request/quoted-child'
+    const exact = '/srv/office-request/quoted-child'
+    const response = `The path "${exact}" is refused for this Save.`
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      await stage(prefix)
+      await stage(substring)
+      await stage(exact)
+      expect(listState(), 'instrument: both substring decoys precede the sole exact draft').toEqual({
+        paths: [SAVED, prefix, substring, exact], ssrf: [], pathInput: '', ssrfInput: null,
+      })
+      expect(screen.getByText('1 unsaved change'), 'FR-021: this list is one changed field, not three').toBeVisible()
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave())
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { allowed_paths: [SAVED, prefix, substring, exact] }, 'office-consent-A',
+      ])
+      await act(async () => { request.reject(new ApiError(400, response)) })
+      await waitFor(() => expect(listState(), 'FR-015a: quoted matching is exact, not substring matching').toEqual({
+        paths: [SAVED, prefix, substring], ssrf: [], pathInput: exact, ssrfInput: null,
+      }))
+      expectInputReason('path', response)
+      for (const survivor of [SAVED, prefix, substring]) {
+        expect(within(listRow('path', survivor)).queryByText(response), 'only the recovered input owns the reason').toBeNull()
+      }
+      expect(screen.getByText('1 change could not be saved')).toBeVisible()
+      expect(screen.queryByText(/^Saved at /), 'FR-020: refusal is never a saved outcome').toBeNull()
+      expect(updateSandboxConfig, 'recovery does not automatically resend a surviving draft').toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+
+  it('F1-Q0: a quoted path with only a prefix draft match moves nothing and stays configuration-scoped', async () => {
+    const prefix = '/srv/office-request/quoted'
+    const response = 'The path "/srv/office-request/quoted-child" is refused for this Save.'
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      await stage(prefix)
+      await stage(VALID)
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave())
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { allowed_paths: [SAVED, prefix, VALID] }, 'office-consent-A',
+      ])
+      await act(async () => { request.reject(new ApiError(400, response)) })
+      expect(await screen.findByText('1 change could not be saved')).toBeVisible()
+      expect(listState(), 'FR-015a: zero exact new-draft matches never moves a prefix match').toEqual({
+        paths: [SAVED, prefix, VALID], ssrf: [], pathInput: '', ssrfInput: null,
+      })
+      expectConfigurationReason('path', prefix, response, response)
+      for (const survivor of [SAVED, VALID]) expect(within(listRow('path', survivor)).queryByText(response)).toBeNull()
+      expect(screen.queryByText(/^Saved at /)).toBeNull()
+      expect(updateSandboxConfig).toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+
+  it('F1-Q2: a refusal quoting two new drafts across both lists moves neither and labels only the configuration', async () => {
+    vi.mocked(fetchSandboxConfig).mockResolvedValue({ ...CONFIG, ssrf: { allow_internal: [SAVED_ADDRESS] } })
+    const response = `The entries "${A}" and "${ADDRESS_A}" are refused for this Save.`
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      await stage(A)
+      await stageEntry('ssrf', ADDRESS_A)
+      expect(screen.getByText('2 unsaved changes')).toBeVisible()
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave(['Allowed folders', 'Internal network addresses']))
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { allowed_paths: [SAVED, A], ssrf: { allow_internal: [SAVED_ADDRESS, ADDRESS_A] } }, 'office-consent-A',
+      ])
+      await act(async () => { request.reject(new ApiError(400, response)) })
+      await waitFor(() => expect(within(configuration()).getAllByText(response)[0]).toBeVisible())
+      expect(listState(), 'FR-015a: ambiguity is counted across both lists, never first-match-wins').toEqual({
+        paths: [SAVED, A], ssrf: [SAVED_ADDRESS, ADDRESS_A], pathInput: '', ssrfInput: '',
+      })
+      expect(screen.getByText('2 changes could not be saved')).toBeVisible()
+      expectConfigurationReason('path', A, response, response)
+      expectConfigurationReason('ssrf', ADDRESS_A, response, response)
+      expect(within(listRow('path', SAVED)).queryByText(response)).toBeNull()
+      expect(within(listRow('ssrf', SAVED_ADDRESS)).queryByText(response)).toBeNull()
+      expect(screen.queryByText(/^Saved at /)).toBeNull()
+      expect(updateSandboxConfig, 'ambiguous recovery cannot send another request').toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+
+  it('F1-Q3: a refusal quoting a new and an already-saved path recovers only the new draft', async () => {
+    const response = `The new path "${A}" is refused; the saved path "${SAVED}" stays unchanged.`
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      await stage(A)
+      await stage(VALID)
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave())
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { allowed_paths: [SAVED, A, VALID] }, 'office-consent-A',
+      ])
+      await act(async () => { request.reject(new ApiError(400, response)) })
+      await waitFor(() => expect(listState(), 'FR-015a: saved quotes do not make a unique new-draft match ambiguous').toEqual({
+        paths: [SAVED, VALID], ssrf: [], pathInput: A, ssrfInput: null,
+      }))
+      expectInputReason('path', response)
+      expect(within(listRow('path', SAVED)).queryByText(response), 'the saved quote is not a refused new draft').toBeNull()
+      expect(within(listRow('path', VALID)).queryByText(response), 'the unrelated new draft survives unlabelled').toBeNull()
+      expect(screen.getByText('1 change could not be saved')).toBeVisible()
+      expect(screen.queryByText(/^Saved at /)).toBeNull()
+      expect(updateSandboxConfig).toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+})
+
+describe('FR-015a U9e folded network refusals (F-2)', () => {
+  it('F2-N: a refused new network draft reopens folded Advanced and recovers to its visible own Add input', async () => {
+    vi.mocked(fetchSandboxConfig).mockResolvedValue({ ...CONFIG, ssrf: { allow_internal: [SAVED_ADDRESS] } })
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      const advanced = screen.getByRole('button', { name: 'Advanced (custom list)' })
+      expect(advanced).toHaveAttribute('aria-expanded', 'true')
+      await stageEntry('ssrf', ADDRESS_A)
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave(['Internal network addresses']))
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { ssrf: { allow_internal: [SAVED_ADDRESS, ADDRESS_A] } }, 'office-consent-A',
+      ])
+      fireEvent.click(advanced)
+      expect(advanced, 'instrument: Advanced is genuinely folded before the refusal arrives').toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('textbox', { name: 'New SSRF allow entry' })).toBeNull()
+      const reason = `The new network entry ${ADDRESS_A} is refused.`
+      await refuse(request, reason, 1, 'ssrf.allow_internal')
+      expect(advanced, 'FR-015a: new-entry recovery reopens Advanced without a manual click').toHaveAttribute('aria-expanded', 'true')
+      const recovered = screen.getByRole('textbox', { name: 'New SSRF allow entry' })
+      expect(recovered).toBeVisible()
+      expect(recovered).toHaveValue(ADDRESS_A)
+      expect(listState(), 'the rejected new address leaves its list and never enters the folder Add box').toEqual({
+        paths: [SAVED], ssrf: [SAVED_ADDRESS], pathInput: '', ssrfInput: ADDRESS_A,
+      })
+      expectInputReason('ssrf', reason)
+      expect(within(addArea('path')).queryByText(reason, { exact: false })).toBeNull()
+      expect(screen.queryByTestId('settings-save-bar'), 'FR-015a: recovered Add text is not a staged field').toBeNull()
+      expectInputReason('ssrf', reason)
+      expect(updateSandboxConfig).toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+
+  it('F2-S: a refused saved network entry reopens folded Advanced and keeps its visible row error', async () => {
+    vi.mocked(fetchSandboxConfig).mockResolvedValue({ ...CONFIG, ssrf: { allow_internal: [SAVED_ADDRESS, ADDRESS_A] } })
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      const advanced = screen.getByRole('button', { name: 'Advanced (custom list)' })
+      expect(advanced).toHaveAttribute('aria-expanded', 'true')
+      expect(listRow('ssrf', ADDRESS_A), 'instrument: the refused entry was already saved').toBeVisible()
+      await stageEntry('ssrf', VALID_ADDRESS)
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave(['Internal network addresses']))
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { ssrf: { allow_internal: [SAVED_ADDRESS, ADDRESS_A, VALID_ADDRESS] } }, 'office-consent-A',
+      ])
+      fireEvent.click(advanced)
+      expect(advanced, 'instrument: the saved row is folded away before its refusal').toHaveAttribute('aria-expanded', 'false')
+      expect(screen.queryByRole('button', { name: `Delete SSRF entry ${ADDRESS_A}` })).toBeNull()
+      expect(screen.queryByRole('textbox', { name: 'New SSRF allow entry' })).toBeNull()
+      const reason = `The already-saved network entry ${ADDRESS_A} is refused.`
+      await refuse(request, reason, 1, 'ssrf.allow_internal')
+      expect(advanced, 'FR-015a: the saved-entry error becomes visible without a manual Advanced click').toHaveAttribute('aria-expanded', 'true')
+      expect(listState(), 'saved refusals keep every row and leave their Add input empty').toEqual({
+        paths: [SAVED], ssrf: [SAVED_ADDRESS, ADDRESS_A, VALID_ADDRESS], pathInput: '', ssrfInput: '',
+      })
+      expect(within(listRow('ssrf', ADDRESS_A)).getByText(reason)).toBeVisible()
+      expect(within(listRow('ssrf', VALID_ADDRESS)).queryByText(reason, { exact: false })).toBeNull()
+      expect(within(addArea('ssrf')).queryByText(reason, { exact: false })).toBeNull()
+      expect(within(addArea('path')).queryByText(reason, { exact: false })).toBeNull()
+      expect(screen.getByText('1 change could not be saved')).toBeVisible()
+      expect(updateSandboxConfig).toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+})
+
+describe('FR-015a U9e isolated guard and residual count (F-3, F-4)', () => {
+  it('F3-N: only newer network Add text blocks network recovery while the folder Add box is empty', async () => {
+    vi.mocked(fetchSandboxConfig).mockResolvedValue({ ...CONFIG, ssrf: { allow_internal: [SAVED_ADDRESS] } })
+    const newer = 'unadded.office.internal'
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      const staged = await stageEntry('ssrf', ADDRESS_A)
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave(['Internal network addresses']))
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { ssrf: { allow_internal: [SAVED_ADDRESS, ADDRESS_A] } }, 'office-consent-A',
+      ])
+      fireEvent.change(staged.input, { target: { value: newer } })
+      expect(listState(), 'instrument: only the network Add input can trip this guard').toEqual({
+        paths: [SAVED], ssrf: [SAVED_ADDRESS, ADDRESS_A], pathInput: '', ssrfInput: newer,
+      })
+      const reason = `The sent network entry ${ADDRESS_A} is refused, not the newer input.`
+      const response = await refuse(request, reason, 1, 'ssrf.allow_internal')
+      expect(listState(), 'FR-015a: newer network text cannot be overwritten by the refused older draft').toEqual({
+        paths: [SAVED], ssrf: [SAVED_ADDRESS, ADDRESS_A], pathInput: '', ssrfInput: newer,
+      })
+      expectConfigurationReason('ssrf', ADDRESS_A, reason, response)
+      expect(screen.getByText('1 change could not be saved')).toBeVisible()
+      expect(updateSandboxConfig).toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+
+  it('F4-C: recovery leaves one failed list change when its remaining length matches saved but its content differs', async () => {
+    vi.mocked(fetchSandboxConfig).mockResolvedValue({ ...CONFIG, allowed_paths: [SAVED, B] })
+    const request = deferred<SandboxConfigResponse>()
+    vi.mocked(updateSandboxConfig).mockImplementationOnce(() => request.promise)
+    const editor = await mountEditor()
+    try {
+      // Independent arithmetic: two saved rows; delete B, add VALID and A.
+      // Removing refused A leaves two rows again, but VALID is still unsaved.
+      expect(listRow('path', B), 'instrument: B was saved before this change').toBeVisible()
+      fireEvent.click(screen.getByRole('button', { name: `Delete path ${B}` }))
+      await stage(VALID)
+      await stage(A)
+      expect(screen.getByText('1 unsaved change'), 'FR-021: deletion and additions change one list field').toBeVisible()
+      expect(updateSandboxConfig).not.toHaveBeenCalled()
+      await confirm(await openSave())
+      await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
+      expect(vi.mocked(updateSandboxConfig).mock.calls[0]).toEqual([
+        { allowed_paths: [SAVED, VALID, A] }, 'office-consent-A',
+      ])
+      const reason = `The new path ${A} is refused; the replacement remains a draft.`
+      await refuse(request, reason, 2)
+      expect(listState(), 'FR-015a: recovery preserves the deletion and surviving new row, not just the old list length').toEqual({
+        paths: [SAVED, VALID], ssrf: [], pathInput: A, ssrfInput: null,
+      })
+      expectInputReason('path', reason)
+      expect(within(listRow('path', VALID)).queryByText(reason, { exact: false })).toBeNull()
+      const bar = screen.getByTestId('settings-save-bar')
+      expect(within(bar).queryByText(/^\d+ changes? could not be saved$/)?.textContent,
+        'FR-015a: equal length does not make a different list saved; exactly one field still failed').toBe('1 change could not be saved')
+      expect(updateSandboxConfig).toHaveBeenCalledTimes(1)
+      expect(reAuth).toHaveBeenCalledTimes(1)
+    } finally { editor.close() }
+  })
+})
