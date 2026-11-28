@@ -940,6 +940,12 @@ func prepareNativeD10Install(t *testing.T, h *nativeSkillHarness, in d10RawInput
 	manager := skills.NewRegistryManager()
 	manager.AddRegistry(&nativeD10Registry{body: in.currentBody, verified: in.verified})
 	installer := tools.NewInstallSkillTool(manager, filepath.Join(h.api.homePath, "skills"))
+	// Part T: the agent loop wires the live trust setting into the install_skill it
+	// registers (pkg/agent/loop_wire.go). This tool is built by hand, has no such
+	// source, and since round 19 refuses an unverified skill. Give it the same
+	// source the loop gives the real one: the live config's trust, which every
+	// D10 install row (#23 to #26) stores as Ask. No assertion of this table changed.
+	installer.SetSkillTrust(func() config.SkillTrustLevel { return h.api.agentLoop.GetConfig().Sandbox.EffectiveSkillTrust() })
 	if _, ok := any(installer).(tools.ApprovalPreparer); !ok {
 		t.Fatal("BLOCKED: native install pre-card staging is not implemented — required by C-12 rows 6–8/D10#23–26; no seeded approval or fake installer")
 	}

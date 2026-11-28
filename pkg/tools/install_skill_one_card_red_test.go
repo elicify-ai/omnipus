@@ -42,6 +42,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/tests/helpers/nativebinding"
 
@@ -89,7 +90,14 @@ func newOneCardTool(t *testing.T) (*InstallSkillTool, *mutableSkillRegistry, str
 	reg := &mutableSkillRegistry{body: "the reviewed revision"}
 	mgr := skills.NewRegistryManager()
 	mgr.AddRegistry(reg)
-	return NewInstallSkillTool(mgr, globalSkills), reg, globalSkills
+	tool := NewInstallSkillTool(mgr, globalSkills)
+	// Part T: the agent loop wires the live trust setting into install_skill in
+	// production (pkg/agent/loop_wire.go); a tool built by hand has no source and,
+	// since round 19, refuses an unverified skill. This fixture's scenario is
+	// C-12 rows 6 and 8, trust Ask (the config above), so the source answers Ask.
+	// No assertion of this test changed.
+	tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAsk })
+	return tool, reg, globalSkills
 }
 
 func TestInstallSkill_OneCard(t *testing.T) {

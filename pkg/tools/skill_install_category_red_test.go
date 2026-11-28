@@ -40,6 +40,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/tests/helpers/nativebinding"
 
@@ -73,6 +74,9 @@ func TestInstallSkillCategoryParity(t *testing.T) {
 		registryMgr := skills.NewRegistryManager()
 		registryMgr.AddRegistry(fakeSkillRegistry{}) // installs the slug's SKILL.md
 		tool := NewInstallSkillTool(registryMgr, globalSkills)
+		// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+		// because this test is about the category, not about trust. No assertion changed.
+		tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 		res := tool.Execute(context.Background(), map[string]any{
 			"slug":     "weather",
 			"registry": "fake",
@@ -101,6 +105,9 @@ func TestInstallSkillCategoryParity(t *testing.T) {
 		registryMgr := skills.NewRegistryManager()
 		registryMgr.AddRegistry(fakeSkillRegistry{})
 		tool := NewInstallSkillTool(registryMgr, globalSkills)
+		// Part T: the trust source production wires; Allow, so that the refusal this
+		// test reads is the category's and no other. No assertion changed.
+		tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 		res := tool.Execute(context.Background(), map[string]any{
 			"slug":     "weather",
 			"registry": "fake",
