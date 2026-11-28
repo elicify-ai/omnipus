@@ -12143,24 +12143,6 @@ func (e SkillTrustUpdateResponseAppliedLevel) Valid() bool {
 	}
 }
 
-// Defines values for SkillUpgradeUnfinishedAgentReason.
-const (
-	SkillUpgradeUnfinishedAgentReasonUnreadable  SkillUpgradeUnfinishedAgentReason = "unreadable"
-	SkillUpgradeUnfinishedAgentReasonWriteFailed SkillUpgradeUnfinishedAgentReason = "write_failed"
-)
-
-// Valid indicates whether the value is a known member of the SkillUpgradeUnfinishedAgentReason enum.
-func (e SkillUpgradeUnfinishedAgentReason) Valid() bool {
-	switch e {
-	case SkillUpgradeUnfinishedAgentReasonUnreadable:
-		return true
-	case SkillUpgradeUnfinishedAgentReasonWriteFailed:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for SlashCommandDelivery.
 const (
 	SlashCommandDeliveryAgent  SlashCommandDelivery = "agent"
@@ -23885,9 +23867,6 @@ type PermissionSettings struct {
 	// SkillVisibility Global level of every installed and project skill (sandbox.skill_visibility), keyed like skill_policies.
 	SkillVisibility map[string]ModelVisibility `json:"skill_visibility"`
 
-	// UpgradeUnfinished Skills & Tools spec C-2, C-19 "The notice" (ruling spec-gaps-1): the agents the one-time skill-permissions upgrade has not finished for, read from the upgrade ledger on every request. Absent when there is nothing to list. Not part of PermissionSettingsPatch.
-	UpgradeUnfinished *[]SkillUpgradeUnfinishedAgent `json:"upgrade_unfinished,omitempty"`
-
 	// Visibility Global level of every tool (sandbox.tool_visibility): static tool names and mcp_<server>_* keys; an exact tool key overrides its server key.
 	Visibility map[string]ModelVisibility `json:"visibility"`
 }
@@ -28102,18 +28081,6 @@ type SkillTrustUpdateResponse struct {
 
 // SkillTrustUpdateResponseAppliedLevel The skill trust level now active.
 type SkillTrustUpdateResponseAppliedLevel string
-
-// SkillUpgradeUnfinishedAgent Skills & Tools spec C-19 "The notice" (ruling spec-gaps-1): one agent the one-time skill-permissions upgrade has not finished for. write_failed = its record could not be saved (it stays pending and the next start retries it); unreadable = its record could not be read at the snapshot, listed only while the record file still exists.
-type SkillUpgradeUnfinishedAgent struct {
-	// AgentId The agent's id.
-	AgentId string `json:"agent_id"`
-
-	// Reason Why the upgrade has not finished for this agent.
-	Reason SkillUpgradeUnfinishedAgentReason `json:"reason"`
-}
-
-// SkillUpgradeUnfinishedAgentReason Why the upgrade has not finished for this agent.
-type SkillUpgradeUnfinishedAgentReason string
 
 // SlashCommand A single slash command available on a given surface, as returned by GET /api/v1/commands. The web chat palette renders these. Aliases and deprecated command names are NOT returned as separate entries.
 type SlashCommand struct {

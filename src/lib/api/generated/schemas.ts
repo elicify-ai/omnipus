@@ -1932,11 +1932,6 @@ type PermissionSettings = {
   visibility: {};
   skill_visibility: {};
   skill_trust: ToolPolicy;
-  upgrade_unfinished?: Array<SkillUpgradeUnfinishedAgent> | undefined;
-};
-type SkillUpgradeUnfinishedAgent = {
-  agent_id: string;
-  reason: "write_failed" | "unreadable";
 };
 type PermissionSettingsPatch = Partial<{
   policies: {};
@@ -5430,18 +5425,12 @@ export const ToolApprovalResponse: z.ZodType<ToolApprovalResponse> = z
     not_applied_reason: z.string().min(1).max(500).optional(),
   })
   .passthrough();
-export const SkillUpgradeUnfinishedAgent: z.ZodType<SkillUpgradeUnfinishedAgent> =
-  z.object({
-    agent_id: z.string(),
-    reason: z.enum(["write_failed", "unreadable"]),
-  });
 export const PermissionSettings: z.ZodType<PermissionSettings> = z.object({
   policies: z.record(ToolPolicy),
   skill_policies: z.record(ToolPolicy),
   visibility: z.record(ModelVisibility),
   skill_visibility: z.record(ModelVisibility),
   skill_trust: ToolPolicy,
-  upgrade_unfinished: z.array(SkillUpgradeUnfinishedAgent).optional(),
 });
 export const PermissionSettingsPatch: z.ZodType<PermissionSettingsPatch> = z
   .object({

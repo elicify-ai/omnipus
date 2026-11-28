@@ -10266,8 +10266,6 @@ export interface components {
             };
             /** @description What happens with unverified skills (sandbox.skill_trust): allow = install and load follow the skill's own permission; ask = a person approves each new version; deny = unverified skills are refused. */
             skill_trust: components["schemas"]["ToolPolicy"];
-            /** @description Skills & Tools spec C-2, C-19 "The notice" (ruling spec-gaps-1): the agents the one-time skill-permissions upgrade has not finished for, read from the upgrade ledger on every request. Absent when there is nothing to list. Not part of PermissionSettingsPatch. */
-            readonly upgrade_unfinished?: components["schemas"]["SkillUpgradeUnfinishedAgent"][];
         };
         /**
          * PermissionSettingsPatch
@@ -10317,23 +10315,6 @@ export interface components {
             };
             /** @description The new trust choice for unverified skills (allow, ask or deny). */
             skill_trust?: components["schemas"]["ToolPolicy"];
-        };
-        /**
-         * SkillUpgradeUnfinishedAgent
-         * @description Skills & Tools spec C-19 "The notice" (ruling spec-gaps-1): one agent the one-time skill-permissions upgrade has not finished for. write_failed = its record could not be saved (it stays pending and the next start retries it); unreadable = its record could not be read at the snapshot, listed only while the record file still exists.
-         */
-        SkillUpgradeUnfinishedAgent: {
-            /**
-             * @description The agent's id.
-             * @example mia
-             */
-            agent_id: string;
-            /**
-             * @description Why the upgrade has not finished for this agent.
-             * @example write_failed
-             * @enum {string}
-             */
-            reason: "write_failed" | "unreadable";
         };
         /**
          * AgentSkillsCfg
@@ -31127,7 +31108,6 @@ export type ModelVisibility = components["schemas"]["ModelVisibility"];
 export type SkillCategory = components["schemas"]["SkillCategory"];
 export type PermissionSettings = components["schemas"]["PermissionSettings"];
 export type PermissionSettingsPatch = components["schemas"]["PermissionSettingsPatch"];
-export type SkillUpgradeUnfinishedAgent = components["schemas"]["SkillUpgradeUnfinishedAgent"];
 export type AgentSkillsCfg = components["schemas"]["AgentSkillsCfg"];
 export type AgentSkillEntry = components["schemas"]["AgentSkillEntry"];
 export type AgentSkillPermission = components["schemas"]["AgentSkillPermission"];
