@@ -1,8 +1,7 @@
-// SkillsToolsPage.states.test.tsx — order 30 (S-66, S-67, S-131, S-132; C-16,
-// C-19 "The notice", FR-050, FR-084). The page's loading, failure and empty
-// states, driven through the imported page with the network edge doubled
-// (CHECK round 1 finding 2: the earlier file held only a file-existence
-// guard):
+// SkillsToolsPage.states.test.tsx — order 30 (S-66, S-67, S-132; C-16, FR-050,
+// FR-084). The page's loading, failure and empty states, driven through the
+// imported page with the network edge doubled (CHECK round 1 finding 2: the
+// earlier file held only a file-existence guard):
 //   S-66: while the skills request is unanswered, "Loading skills…" and
 //         skeleton rows show, the count reads "…", and search, filters and
 //         badges are disabled;
@@ -10,30 +9,22 @@
 //         is enabled;
 //   empty catalogue control: no rows and no error — the page renders its
 //         empty state rather than a failure;
-//   S-131 (added in fix round 4, Part F, after spec amendment b27c64109):
-//         the Skills tab names the agents the upgrade has not finished, from
-//         the read-only `upgrade_unfinished` list that GET and every PATCH
-//         of /security/permissions serve (C-2). Expected text is the spec's
-//         own sentence; the list is a literal wire fixture;
-//   S-132 (same): the Omnipus tools load and the permissions do not — rows
-//         show their GET /tools levels, read-only; "Permissions could not be
-//         loaded." with Retry; after a successful Retry the badges work.
+//   S-132 (added in fix round 4, Part F, after spec amendment b27c64109):
+//         the Omnipus tools load and the permissions do not — rows show their
+//         GET /tools levels, read-only; "Permissions could not be loaded."
+//         with Retry; after a successful Retry the badges work.
 //
-// RED, shown by a run: saved run fix4f8-02 (the frontend head f69d7a7b7 plus this file and the
-// permissions double; 7 failed | 7 passed; ta/fix4-ts-fix4f8-02.log). Seven fail for the reason the
-// amendment implies: six S-131 notice tests ("Unable to find an element with the text: /The upgrade has not
-// finished for/": the page renders no notice) and the S-132 test "Permissions could not be loaded." (the
-// sentence is nowhere on the page). Seven pass: S-66, S-67 and the empty-catalogue control (they existed
-// before this round), plus four that hold on the dev page today and are controls, not product proof: "an
-// empty list: no notice" and "after Jim's record is deleted: the member is absent: no notice" (both pass
-// trivially while no notice exists at all; what keeps them honest is a CHECK mutant that always shows the
-// notice), and the two S-132 tests that rows show the levels GET /tools gave them with no write possible and
-// that the badges work after a successful Retry.
+// S-131 (the Skills-tab notice "The upgrade has not finished for <n> agents",
+// read from `PermissionSettings.upgrade_unfinished`) is RETIRED: the founder's
+// rule of 2026-11-28 removes every trace of an upgrade (spec C-19 "Nothing is
+// left behind", test 67 retired, test 30 rewritten). Its six notice cases, the
+// helpers only they used and the `upgrade_unfinished` double were deleted in
+// the Part U round; no replacement exists because nothing is shown any more.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { RegistryTool, Skill } from '@/lib/api'
+import type { RegistryTool } from '@/lib/api'
 import { ApiError } from '@/lib/api-error'
 // The pack's BLOCKED seam (support.tsx::requireModule convention): the
 // missing module is a named, loud failure — the acceptance oracles are the
@@ -151,48 +142,14 @@ describe('SkillsToolsPage — states (order 30)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// S-131 and S-132 — added in Skills & Tools fix round 4, Part F, for the spec
-// amendment of 2026-11-25 (commit b27c64109, ruling spec-gaps-1 on gaps (a)
-// and (b)). Expected values are the spec's own sentences and the D-set's
-// literals; none was read from the page. They cannot pass on a tree whose
-// page lacks the notice or the partial state, and that is the point.
+// S-132 — added in Skills & Tools fix round 4, Part F, for the spec amendment
+// of 2026-11-25 (commit b27c64109, ruling spec-gaps-1 on gap (b)). Expected
+// values are the spec's own sentences and the D-set's literals; none was read
+// from the page. They cannot pass on a tree whose page lacks the partial
+// state, and that is the point.
 // ---------------------------------------------------------------------------
 
 const PERMISSION_WORDS = /^(allow|ask|deny)$/i
-
-// A row of GET /agents, with the members the notice reads.
-function agentRow(id: string, name: string) {
-  return { id, name, type: 'custom', status: 'active' }
-}
-function serveAgents(...rows: Array<ReturnType<typeof agentRow>>) {
-  vi.mocked(api.fetchAgents).mockResolvedValue(rows as unknown as Awaited<ReturnType<typeof api.fetchAgents>>)
-}
-
-// C-2 row `PermissionSettings.upgrade_unfinished`: a read-only list the server serves on GET and on every
-// PATCH of /security/permissions. It goes on the stored settings the permissions double serves, as the
-// server's JSON carries it. The generated types do not have the member until the backend regenerates them,
-// so it is set without declaring a wire type here.
-function serveUpgradeUnfinished(list: Array<{ agent_id: string; reason: string }> | undefined) {
-  const stored = permissions().stored as unknown as Record<string, unknown>
-  if (list === undefined) delete stored.upgrade_unfinished
-  else stored.upgrade_unfinished = list
-}
-
-function skill(id: string): Skill {
-  return {
-    has_local_changes: false,
-    id,
-    name: id,
-    description: `Skill ${id}.`,
-    source: 'global',
-    status: 'active',
-    verified: true,
-    version: '1.0.0',
-    revision: 'a'.repeat(64),
-    category: 'tools',
-    trust_approved: false,
-  }
-}
 
 function tool(name: string, category: string, visibility: RegistryTool['visibility']): RegistryTool {
   return {
@@ -232,133 +189,6 @@ function levelButton(row: HTMLElement, word: string): HTMLElement {
 }
 
 const permissionReads = () => permissions().seen.filter(({ method }) => method === 'GET').length
-
-// The page, rendered and given time to show what the first permissions read answered.
-async function renderSettled() {
-  render(<SkillsToolsPage />, { wrapper: pageWrapper })
-  await screen.findByRole('tab', { name: /^skills/i })
-  await waitFor(() => expect(permissionReads(), 'instrument: the page read the permissions').toBeGreaterThan(0))
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  })
-}
-
-const NOTICE_WORDS = /The upgrade has not finished for/
-
-// The notice is one callout (C-19 "The notice": "Callout: ..."). A second copy of the words outside any
-// callout (a screen-reader announcement, say) is not a second notice, so only callouts are counted.
-async function findNotice(): Promise<HTMLElement> {
-  const found = await screen.findAllByText(NOTICE_WORDS)
-  const callouts = new Set<HTMLElement>()
-  for (const element of found) {
-    const callout = element.closest('[data-slot="callout"]') as HTMLElement | null
-    if (callout) callouts.add(callout)
-  }
-  expect(callouts.size, 'the notice sits in one callout (C-19 "The notice": "Callout: ...")').toBe(1)
-  return [...callouts][0]
-}
-
-describe('SkillsToolsPage — the unfinished-upgrade notice (S-131; C-19 "The notice"; C-2 upgrade_unfinished)', () => {
-  // S-131's Given and Then: Mia's write failed and Jim's record was skipped as unreadable.
-  const S131_LIST = [
-    { agent_id: 'mia', reason: 'write_failed' },
-    { agent_id: 'jim', reason: 'unreadable' },
-  ]
-  // S-131, verbatim.
-  const S131_SENTENCE =
-    'The upgrade has not finished for 2 agents: Mia (its settings file could not be saved), Jim (its settings file could not be read). Their old skill limits still apply.'
-
-  it('S-131: Mia (write_failed) and Jim (unreadable) are named in the spec sentence on the Skills tab', async () => {
-    serveUpgradeUnfinished(S131_LIST)
-    serveAgents(agentRow('mia', 'Mia'), agentRow('jim', 'Jim'))
-    await renderSettled()
-
-    expect(await findNotice()).toHaveTextContent(S131_SENTENCE)
-  })
-
-  it('names each agent by its name from GET /agents, not by its id', async () => {
-    serveUpgradeUnfinished([{ agent_id: 'research-bot', reason: 'write_failed' }])
-    serveAgents(agentRow('research-bot', 'Research Bot'))
-    await renderSettled()
-
-    const notice = await findNotice()
-    expect(notice).toHaveTextContent('Research Bot (its settings file could not be saved)')
-    expect(notice, 'the id is shown only for an agent GET /agents does not know').not.toHaveTextContent('research-bot')
-  })
-
-  it('names an agent GET /agents does not know by its agent_id', async () => {
-    serveUpgradeUnfinished([{ agent_id: 'ghost', reason: 'unreadable' }])
-    serveAgents(agentRow('mia', 'Mia'))
-    await renderSettled()
-
-    expect(await findNotice()).toHaveTextContent('ghost (its settings file could not be read)')
-  })
-
-  it('counts the entries: three entries read "for 3 agents" and each is named with its reason words', async () => {
-    serveUpgradeUnfinished([
-      { agent_id: 'mia', reason: 'write_failed' },
-      { agent_id: 'jim', reason: 'unreadable' },
-      { agent_id: 'ray', reason: 'write_failed' },
-    ])
-    serveAgents(agentRow('mia', 'Mia'), agentRow('jim', 'Jim'), agentRow('ray', 'Ray'))
-    await renderSettled()
-
-    const notice = await findNotice()
-    expect(notice).toHaveTextContent('The upgrade has not finished for 3 agents:')
-    expect(notice).toHaveTextContent('Mia (its settings file could not be saved)')
-    expect(notice).toHaveTextContent('Jim (its settings file could not be read)')
-    expect(notice).toHaveTextContent('Ray (its settings file could not be saved)')
-    expect(notice).toHaveTextContent('Their old skill limits still apply.')
-  })
-
-  it('S-131 after Mia is retried: only Jim is listed and Mia is not named', async () => {
-    serveUpgradeUnfinished([{ agent_id: 'jim', reason: 'unreadable' }])
-    serveAgents(agentRow('mia', 'Mia'), agentRow('jim', 'Jim'))
-    await renderSettled()
-
-    // The wording for one agent is not fixed by the spec's template, so the sentence is not pinned whole.
-    const notice = await findNotice()
-    expect(notice).toHaveTextContent('Jim (its settings file could not be read)')
-    expect(notice).toHaveTextContent('Their old skill limits still apply.')
-    expect(notice).not.toHaveTextContent('Mia')
-  })
-
-  it.each([
-    ['S-131 after Jim\'s record is deleted: the member is absent', undefined],
-    ['an empty list', []],
-  ] as const)('%s: no notice', async (_why, list) => {
-    serveUpgradeUnfinished(list === undefined ? undefined : [...list])
-    serveAgents(agentRow('mia', 'Mia'), agentRow('jim', 'Jim'))
-    await renderSettled()
-
-    expect(screen.queryByText(NOTICE_WORDS), 'the callout is gone').toBeNull()
-  })
-
-  // C-2: the list is "served by GET and by every PATCH response", and S-131 ends with the callout gone once the
-  // member is. Inferred: the page takes the member from the answer to each save as well as from the first read.
-  it('follows the latest answer: still shown after a save that the server still lists it in, gone after one it does not', async () => {
-    vi.mocked(api.fetchSkills).mockResolvedValue([skill('weather')])
-    serveUpgradeUnfinished([{ agent_id: 'jim', reason: 'unreadable' }])
-    serveAgents(agentRow('jim', 'Jim'))
-    const user = userEvent.setup()
-    await renderSettled()
-    await findNotice()
-    await openGroup(/^tools/i)
-    const row = await screen.findByTestId('skill-row-weather')
-
-    await user.click(within(row).getByRole('button', { name: /^allow$/i }))
-    await waitFor(() => expectPermissionPatches(permissions(), { skill_policies: { weather: 'allow' } }))
-    await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument())
-    expect(await findNotice(), 'the server still lists Jim in the answer to the save').toHaveTextContent('Jim (its settings file could not be read)')
-
-    serveUpgradeUnfinished(undefined) // Jim's record file was deleted
-    await user.click(within(screen.getByTestId('skill-row-weather')).getByRole('button', { name: /^ask$/i }))
-    await waitFor(() =>
-      expectPermissionPatches(permissions(), { skill_policies: { weather: 'allow' } }, { skill_policies: { weather: 'ask' } }),
-    )
-    await waitFor(() => expect(screen.queryByText(NOTICE_WORDS), 'the answer to the save no longer lists Jim').toBeNull(), { timeout: 3000 })
-  })
-})
 
 describe('SkillsToolsPage — Omnipus tools load but permissions fail (S-132; FR-050)', () => {
   // S-132's Given: GET /tools answers; GET /security/permissions fails with "Omnipus did not respond".

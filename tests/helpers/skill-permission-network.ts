@@ -108,8 +108,8 @@ export class SkillPermissionNetwork {
       return Response.json(failure.body, { status: failure.status })
     }
     this.stored = {
-      // Read-only members this fixture does not model (C-2 `upgrade_unfinished`) stay as the server holds
-      // them: every PATCH answer carries the whole stored state, those members included.
+      // Members this fixture does not model stay as the server holds them: every PATCH answer carries the
+      // whole stored state. (The read-only `upgrade_unfinished` list is gone: founder rule 2026-11-28, C-2.)
       ...this.stored,
       policies: { ...this.stored.policies, ...patch.policies },
       skill_policies: { ...this.stored.skill_policies, ...patch.skill_policies },
