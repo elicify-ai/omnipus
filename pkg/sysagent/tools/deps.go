@@ -310,6 +310,10 @@ type Deps struct {
 	// non-empty summary when the session could not be stopped, which keeps the
 	// session and the agent record. Nil means no stop is available (tests).
 	StopSessionForDelete func(sessionID string) string
+	// EndAgentAllowances drops a deleted agent's timed allowances and
+	// revokes its live egress tokens (Skills & Tools C-26). Nil means the
+	// loop is not wired (tests).
+	EndAgentAllowances func(agentID string)
 	// MCPStatus reports live per-server connection status so mcp tool results
 	// can be honest about whether a server actually connected rather than
 	// just echoing the config write. status is one of "connected", "error",
@@ -709,16 +713,23 @@ func successJSON(v any) string {
 
 // errorJSON returns a consistent error response per D.10.1.
 func errorJSON(code, message, suggestion string) string {
-	b, err := json.MarshalIndent(map[string]any{
+	// The text is read by the model and shown to a person: keep "&", "<"
+	// and ">" as written (no HTML escaping), so a pinned refusal such as
+	// "Skills & Tools" arrives verbatim.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(map[string]any{
 		"success": false,
 		"error": map[string]any{
 			"code":       code,
 			"message":    message,
 			"suggestion": suggestion,
 		},
-	}, "", "  ")
+	})
 	if err != nil {
 		return `{"success":false,"error":{"code":"` + code + `","message":"` + message + `"}}`
 	}
-	return string(b)
+	return strings.TrimSuffix(buf.String(), "\n")
 }

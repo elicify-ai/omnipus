@@ -116,10 +116,14 @@ type restAPI struct {
 	// cannot form below the facade.
 	mailSessions     *email.MailSessions
 	mailSessionsOnce sync.Once
-	configMu         sync.Mutex          // guards safeUpdateConfigJSON (read-modify-write cycle)
-	packages         packageState        // agent package staging registry and audit fallback (rest_packages.go)
-	taskStore        *task.Store         // unified task persistence
-	taskExecutor     *agent.TaskExecutor // task execution engine
+	configMu         sync.Mutex   // guards safeUpdateConfigJSON (read-modify-write cycle)
+	packages         packageState // agent package staging registry and audit fallback (rest_packages.go)
+	// applyFailed lists hot-reloaded keys whose last save did not apply
+	// since boot (Settings redesign #1519, FR-062); read by
+	// HandlePendingRestart. Zero value is ready to use.
+	applyFailed  applyFailedRegistry
+	taskStore    *task.Store         // unified task persistence
+	taskExecutor *agent.TaskExecutor // task execution engine
 
 	// outboundDedicatedWrite is true only while applyOutboundChange's save
 	// runs (guarded by configMu): the outbound guard then keeps the
@@ -413,6 +417,8 @@ type restAPI struct {
 	// to end (see TestCreateAgent_ReloadFailure_ReturnsWarning). Always nil
 	// in production.
 	testForceFastUpsertErr error
+	// installReviews holds the C-13 install reviews (rest_skills_review.go).
+	installReviews installReviews
 }
 
 // ssrfChk returns the SSRF checker as a providers_pkg.URLChecker interface.
@@ -652,13 +658,22 @@ func jsonCreated(w http.ResponseWriter, body any) { writeJSON(w, http.StatusCrea
 // operations that have been accepted and dispatched but not yet completed.
 func jsonAccepted(w http.ResponseWriter, body any) { writeJSON(w, http.StatusAccepted, body) }
 
+// errorEncoder encodes error bodies with the text as written: an
+// application/json body needs no HTML escaping, and the spec's texts
+// ("Skills & Tools") reach clients unchanged.
+func errorEncoder(w http.ResponseWriter) *json.Encoder {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	return enc
+}
+
 // jsonErr writes an ErrorResponse with the given status. Like writeJSON it sets
 // Content-Type before WriteHeader so error bodies are never served as text/plain
 // (#96). It does not call writeJSON to avoid recursion on a marshal failure.
 func jsonErr(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(gen.ErrorResponse{Error: msg}); err != nil {
+	if err := errorEncoder(w).Encode(gen.ErrorResponse{Error: msg}); err != nil {
 		slog.Debug("rest: write error response failed", "error", err)
 	}
 }
@@ -669,7 +684,7 @@ func jsonErr(w http.ResponseWriter, status int, msg string) {
 func jsonErrCode(w http.ResponseWriter, status int, msg, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(gen.ErrorResponse{Error: msg, Code: &code}); err != nil {
+	if err := errorEncoder(w).Encode(gen.ErrorResponse{Error: msg, Code: &code}); err != nil {
 		slog.Debug("rest: write error response failed", "error", err)
 	}
 }
@@ -865,6 +880,10 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// authenticated user (A2/G-02 — not admin-only because recap and retention
 	// settings are non-sensitive operational knobs without blast-radius risk).
 	rae.cm.RegisterHTTPHandler("/api/v1/settings/memory", rae.a.withAuth(rae.a.HandleMemorySettings))
+	// Retention settings (Settings redesign #1519, C-3): the only write path
+	// for storage.retention. withAuth + RequireNotBypass (adminWrap) because
+	// these values delete data on a schedule; no password step.
+	rae.cm.RegisterHTTPHandler("/api/v1/settings/retention", rae.a.adminWrap(rae.a.HandleRetentionSettings))
 	// Settings -> Third-party agents (tool-parity spec r17 §3.3): signed-in
 	// person only, behind the shared T11 slice A check — no session 401, a
 	// CLI token or a non-person identity 403, no password step — and, for
@@ -900,7 +919,6 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// ruling 6).
 	rae.cm.RegisterHTTPHandler("/api/v1/gateway/god-mode", rae.a.adminWrap(rae.a.HandleGodMode))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/audit-log", rae.a.adminWrap(rae.a.HandleSandboxAuditLog))
-	rae.cm.RegisterHTTPHandler("/api/v1/security/skill-trust", rae.a.adminWrap(rae.a.HandleSkillTrust))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/prompt-guard", rae.a.adminWrap(rae.a.HandlePromptGuard))
 	// /api/v1/security/rate-limits handles GET (read state — the response carries
 	// the live daily-cost meter and current cap config, sensitive observability)
@@ -912,7 +930,6 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	rae.cm.RegisterHTTPHandler("/api/v1/security/rate-limits", rae.a.adminWrap(rae.a.HandleRateLimits))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/sandbox-config", rae.a.adminWrap(rae.a.HandleSandboxConfig))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/session-scope", rae.a.adminWrap(rae.a.HandleSessionScope))
-	rae.cm.RegisterHTTPHandler("/api/v1/security/retention", rae.a.adminWrap(rae.a.HandleRetention))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/retention/sweep", rae.a.adminWrap(rae.a.HandleRetentionSweep))
 	rae.cm.RegisterHTTPHandler("/api/v1/performance", rae.a.adminWrap(rae.a.HandlePerformance))
 	// #904 D11: read-only lowering preview — the same gate as GET
@@ -924,16 +941,22 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// /api/v1/security/sandbox-config is registered above with adminWrap — do NOT
 	// re-register here; Go ServeMux takes the last registration, and a lighter
 	// wrapper here would silently drop the dev_mode_bypass gate.
-	// GET/PUT /api/v1/security/tool-policies — readable and writable by the
-	// single authenticated account (PUT authorization enforced inside
-	// HandleToolPolicies).
-	rae.cm.RegisterHTTPHandler("/api/v1/security/tool-policies", rae.a.withAuth(rae.a.HandleToolPolicies))
+	// The legacy skill-trust and tool-policies routes are retired (Skills &
+	// Tools C-22 row 6): PATCH /security/permissions below is their writer.
+	// GET/PATCH /api/v1/security/permissions (Skills & Tools C-2): every
+	// global permission and level in one model, changed key by key; the
+	// PATCH needs a fresh re-auth (rest_permissions.go).
+	rae.cm.RegisterHTTPHandler("/api/v1/security/permissions", rae.a.withAuth(rae.a.HandlePermissionSettings))
 	// GET /api/v1/credentials — even though plaintext is not returned, the
 	// credential ref names reveal what integrations exist, so this is gated
 	// behind authentication.
-	// Chain: withAuth (verifies token) → handler.
-	rae.cm.RegisterHTTPHandler("/api/v1/credentials", rae.a.withAuth(rae.a.HandleCredentials))
-	rae.cm.RegisterHTTPHandler("/api/v1/credentials/", rae.a.withAuth(rae.a.HandleCredentials))
+	// Chain: withAuth (verifies token) → credentialDeleteBypassGate → handler.
+	// DELETE of a stored key needs no password (FR-056 / C-5) but keeps the
+	// dev-mode-bypass exclusion (RequireNotBypass → 503).
+	rae.cm.RegisterHTTPHandler("/api/v1/credentials",
+		rae.a.withAuth(credentialDeleteBypassGate(rae.a.HandleCredentials)))
+	rae.cm.RegisterHTTPHandler("/api/v1/credentials/",
+		rae.a.withAuth(credentialDeleteBypassGate(rae.a.HandleCredentials)))
 	// Agent packages (epic #1094 S1a, FR-045): local mode only.
 	if config.EditionAuthMode() == config.AuthModeLocal {
 		rae.a.registerPackageRoutes(rae.cm)

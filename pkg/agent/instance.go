@@ -41,6 +41,10 @@ type AgentInstance struct {
 	Name      string
 	Model     string
 	Fallbacks []string
+	// fullSkillTokens is the Full skills charge of the agent's latest turn
+	// (Skills & Tools C-14), part of the pinned overhead every budget site
+	// subtracts (agentContextBudget).
+	fullSkillTokens atomic.Int64
 	// FallbackModels is the provider-aware fallback chain (FR-005 / FR-007).
 	// Each entry carries its own Provider so a fallback can route through a
 	// different provider than the primary — when set, Fallbacks (the legacy
@@ -409,8 +413,9 @@ func (nai *newAgentInstance) prepareIdentity() {
 	// #657: a default install has the manifest system active but MCP
 	// discovery off, so the old gate rendered no discovery guidance at all.
 	nai.contextBuilder = NewContextBuilder(nai.workspace).
-		WithToolDiscovery(nai.cfg.Tools.Manifest.Compressed).
-		WithSplitOnMarker(nai.cfg.Agents.Defaults.SplitOnMarker)
+		WithToolDiscovery(nai.cfg.Tools.Manifest.Compressed || nai.cfg.Sandbox.ToolVisibility != nil).
+		WithSplitOnMarker(nai.cfg.Agents.Defaults.SplitOnMarker).
+		WithLoadedSandbox(&nai.cfg.Sandbox)
 
 	if nai.agentCfg != nil {
 		nai.contextBuilder.WithAgentInfo(nai.agentID, nai.agentName)
@@ -441,6 +446,10 @@ func (nai *newAgentInstance) prepareIdentity() {
 	// control to change it, because the per-agent permissions screen lists the
 	// execution registry. The gate went with the sentinel — whether an agent may
 	// remember is its tool policy, like every other tool.
+	// FR-050: recall reads reflections as far back as retention keeps them.
+	if mem := nai.contextBuilder.Memory(); mem != nil {
+		mem.SetRetroRecallWindow(nai.cfg.Storage.Retention)
+	}
 	memAdapter := NewMemoryStoreAdapter(nai.contextBuilder.Memory())
 	nai.toolsRegistry.Register(tools.NewRememberTool(memAdapter, nil))
 	nai.toolsRegistry.Register(tools.NewRecallMemoryTool(memAdapter))

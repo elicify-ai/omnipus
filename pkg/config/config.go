@@ -206,35 +206,6 @@ type Config struct {
 	agentEnvValues []string
 }
 
-// OmnipusStorageConfig holds storage-related settings per Appendix E §E.5.4.
-type OmnipusStorageConfig struct {
-	Retention OmnipusRetentionConfig `json:"retention,omitempty"`
-}
-
-// OmnipusRetentionConfig controls session transcript retention per Appendix E §E.5.4.
-type OmnipusRetentionConfig struct {
-	// SessionDays is how many days transcript partitions are kept. 0 = use default (90 days).
-	SessionDays int `json:"session_days,omitempty"`
-	// Disabled means transcripts are kept forever (no retention enforcement).
-	// This is orthogonal to SessionDays: setting Disabled=true suppresses deletion
-	// regardless of what SessionDays says.
-	Disabled bool `json:"disabled,omitempty"`
-	// ArchiveBeforeDelete compresses old partitions to .jsonl.gz before deletion.
-	ArchiveBeforeDelete bool `json:"archive_before_delete,omitempty"`
-	// MemoryRetrosDays is how many days of retrospective files to keep per
-	// agent. 0 = use default (30 days). Used by MemoryStore.SweepRetros.
-	// Spec v7 FR-034.
-	MemoryRetrosDays int `json:"memory_retros_days,omitempty"`
-}
-
-// OmnipusCompactionConfig holds context compression settings per Appendix E §E.5.3.
-type OmnipusCompactionConfig struct {
-	Enabled        bool `json:"enabled,omitempty"`
-	ReserveTokens  int  `json:"reserve_tokens,omitempty"`
-	PreserveRecent int  `json:"preserve_recent,omitempty"`
-	MemoryFlush    bool `json:"memory_flush,omitempty"`
-}
-
 // OmnipusChannelPolicy holds per-channel Omnipus-specific policies.
 // Stored in config.json under channel_policies.<channel-name>.
 type OmnipusChannelPolicy struct {
@@ -743,6 +714,17 @@ type AgentType string
 type AgentToolsCfg struct {
 	Builtin AgentBuiltinToolsCfg `json:"builtin,omitempty"`
 	MCP     AgentMCPToolsCfg     `json:"mcp,omitempty"`
+	// Skills holds the agent's sparse per-skill overrides (Skills & Tools
+	// C-4). nil = none stored; every writer that does not name skills keeps
+	// the stored value (C-21).
+	Skills *AgentSkillsCfg `json:"skills,omitempty"`
+}
+
+// AgentSkillsCfg is the agent's own skill permissions: sparse overrides
+// keyed by C-23 skill key, only ever tightening below the global value at
+// run time (strictest wins). No backfill (Hard Constraint 6).
+type AgentSkillsCfg struct {
+	Policies map[string]ToolPolicy `json:"policies"`
 }
 
 // ToolPolicy defines the access policy for a tool on a specific agent.
@@ -1966,7 +1948,8 @@ type ToolsConfig struct {
 type ManifestConfig struct {
 	// Compressed controls whether the manifest optimization is active.
 	// Default: true (enabled). When false, every tool is sent full (legacy behavior).
-	// Controlled at runtime via PUT /api/v1/performance (tools_on_demand field).
+	// No write path sets it (Skills & Tools C-22): PUT /api/v1/config and
+	// set_config refuse a change, and PUT /api/v1/performance no longer takes it.
 	Compressed bool `json:"compressed" yaml:"compressed,omitempty"`
 
 	// PreviewAllLazy reverts ADR-071 D3's three-tier visibility split: when
@@ -2771,6 +2754,13 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// synthetic Users[] row. One-shot, best-effort, idempotent — see
 	// migrateCLITokenOutOfUsers in cli_token_migration.go.
 	migrateCLITokenOutOfUsers(cfg, path, onSelfHeal)
+
+	// Skills & Tools C-2: the skill-map self-heal, the skills twin of
+	// ReconcileToolPolicyCeiling, runs on every load once the C-19 upgrade
+	// is done (see skill_map_heal.go).
+	if err := healSkillMapsOnLoad(cfg, path, onSelfHeal); err != nil {
+		return nil, err
+	}
 
 	// Single-account diagnostic (single-user model follow-up): advisory
 	// only — every configured Gateway.Users account authenticates fine

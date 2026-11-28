@@ -299,6 +299,32 @@ func (al *AgentLoop) wireMemoryRateLimiterOn(registry *AgentRegistry, limiter *t
 	}
 }
 
+// wireRetroRecallSourceOn points every agent's recall window at the running
+// config's retention setting (FR-050, B2 / CR-08): the window is read on
+// each recall search, so a retention change applies to agents that are
+// already built. Re-applied to every registry the loop publishes.
+func (al *AgentLoop) wireRetroRecallSourceOn(registry *AgentRegistry) {
+	if registry == nil {
+		return
+	}
+	source := func() (config.OmnipusRetentionConfig, bool) {
+		cfg := al.GetConfig()
+		if cfg == nil {
+			return config.OmnipusRetentionConfig{}, false
+		}
+		return cfg.Storage.Retention, true
+	}
+	for _, agentID := range registry.ListAgentIDs() {
+		agentInst, ok := registry.GetAgent(agentID)
+		if !ok || agentInst.ContextBuilder == nil {
+			continue
+		}
+		if mem := agentInst.ContextBuilder.Memory(); mem != nil {
+			mem.SetRetroRecallSource(source)
+		}
+	}
+}
+
 // resolveBoolWithDefault returns the bool value from a *bool, falling back to
 // defaultVal when the pointer is nil. Used by WireTier13Deps for config fields
 // that default true when absent.
@@ -437,7 +463,7 @@ func registerSharedTools(
 		// ALWAYS registered unconditionally — regardless of cfg.Tools.Manifest.Compressed
 		// or MCP discovery settings. Registration is cheap and harmless when unused.
 		//
-		// Why unconditional: the tools_on_demand PUT endpoint flips Compressed live via
+		// Why unconditional: a config reload can change Compressed live via
 		// SwapConfig without re-running agent registration. If ToolSearch was only registered
 		// when Compressed=true at boot, a false→true live toggle would leave ToolSearch absent
 		// from the registry, causing Get("ToolSearch") to return !ok in buildCompressedToolDefs
@@ -669,7 +695,14 @@ func (rw *registerSharedToolsWire3) registerHandoffAndSkills(agentID string, age
 		// globalSkillsDir's doc comment in context.go) — never
 		// agent.Home, so a skill installed by one agent is discoverable
 		// by every other agent.
-		agent.Tools.RegisterReplacing(tools.NewInstallSkillTool(registryMgr, globalSkillsDir()))
+		installSkill := tools.NewInstallSkillTool(registryMgr, globalSkillsDir())
+		// C-3: under Deny an unverified skill is refused, read from the live
+		// config at call time like the screen and REST install.
+		al := rw.rs.al
+		installSkill.SetSkillTrust(func() config.SkillTrustLevel {
+			return al.GetConfig().Sandbox.EffectiveSkillTrust()
+		})
+		agent.Tools.RegisterReplacing(installSkill)
 		// remove_skill is retired (skills spec r15 §5.1): a skill is deleted with
 		// edit_skill action=delete. Do not register a removal tool here.
 	}
@@ -1326,6 +1359,8 @@ func (rw *registerSharedToolsWire3) registerToolSearch(agentID string, agent *Ag
 			}
 
 			toolsTool := tools.NewToolsTool(agent.Tools, ttl, maxResults)
+			toolsTool.SetSkillSearch(omnipusHome(), rw.rs.al.skillSearchInputs)
+			toolsTool.SetLevelSource(rw.rs.al.readTurnToolSurface)
 			toolsTool.SetResolver(
 				// canLoad returns (true, "") when name is a policy-allowed LAZY tool for
 				// the calling agent. Full/infra tools are handled before this call (they
@@ -1362,7 +1397,7 @@ func (rw *registerSharedToolsWire3) registerToolSearch(agentID string, agent *Ag
 					// If policy allows a full-tier tool, return the sentinel
 					// "already available — just call it directly" reason so execLoad can
 					// treat it as a no-op success rather than a load.
-					if tools.ToolManifestTier(name) != tools.ManifestLazy {
+					if rw.rs.al.readTurnToolSurface().TierOf(name) != tools.ManifestLazy {
 						for _, t := range policyFiltered {
 							if t.Name() == name {
 								// Policy-allowed full-tier: signal as "already available"
@@ -1604,6 +1639,9 @@ func (rw *registerSharedToolsWire3) registerSkillTool(agentID string, agent *Age
 				// the SAME per-shelf grant model `load` consults, exposed
 				// separately so the search path can filter the ranked
 				// match list without loading every candidate's full body.
+				// A granted skill whose C-11 outcome is deny is not found
+				// (C-11 E3): the search reads the one decision
+				// (resolvedSkillDecision), never its own.
 				func(ctx context.Context, slug string) bool {
 					callerID := tools.ToolAgentID(ctx)
 					if callerID == "" {
@@ -1614,8 +1652,17 @@ func (rw *registerSharedToolsWire3) registerSkillTool(agentID string, agent *Age
 						return false
 					}
 					workspaceID := tools.ToolWorkspaceID(ctx)
-					_, resolvedOK := callerAgent.ContextBuilder.ResolveSkillFullForWorkspace(workspaceID, slug)
-					return resolvedOK
+					resolved, resolvedOK := callerAgent.ContextBuilder.ResolveSkillFullForWorkspace(workspaceID, slug)
+					if !resolvedOK {
+						return false
+					}
+					d, decided, err := rw.rs.al.resolvedSkillDecision(callerID, workspaceID, resolved)
+					if err != nil {
+						logger.ErrorCF("agent", "skill search: decision unreadable; the skill is left out of the results",
+							map[string]any{"agent_id": callerID, "skill": resolved.Slug, "error": err.Error()})
+						return false
+					}
+					return !decided || d.Outcome != tools.SkillOutcomeDeny
 				},
 				// corpus returns every installed skill's slug+description
 				// across every shelf visible to the acting agent's

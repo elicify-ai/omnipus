@@ -84,7 +84,7 @@ Only a plain program name, such as `python3`, is checked. Anything else, for exa
 
 Agents change a skill with the ordinary file tools (`write_file`, `edit_file`, `append_file`) and with `edit_skill`. `edit_skill` does four things only: `copy` a skill, `delete_file` (remove one file), `delete` (remove the whole skill) and `restore` (bring back an older version). There is no `create_skill` or `remove_skill` any more. To create a skill, an agent writes `<new-name>/SKILL.md`. To delete one, it uses `edit_skill` with `action=delete`.
 
-One setting decides all of it: the `edit_skill` permission, in **Settings** under tool permissions (see [tools](tools.md)).
+Skill changes are governed by the `edit_skill` permission together with the file tool's permission. The installation-wide tool-permission editor is temporarily unavailable in the web app until the Skills & Tools update lands; it is not in the new Settings, and Skills & Tools has no replacement editor yet. An agent's own **Tools & Permissions** panel can tighten that agent's access, but cannot loosen the global ceiling (see [tools](tools.md)).
 
 | Setting | What happens |
 |---|---|
@@ -126,7 +126,7 @@ Omnipus also removes built-in skills it has retired, together with their names i
 Every change to a skill you own is saved as a version of the whole folder. The history is kept under Omnipus's own data, outside the skill folder, where agents cannot reach it.
 
 - **Undo.** Each change an agent makes reports the version it can go back to. An agent restores an old version with `edit_skill` and `action=restore`; it can read the list of versions with `get_skill`, asking for the `versions` field. A deleted skill can be brought back the same way.
-- **How long.** The retention setting you already use for sessions (**Settings**, Data tab, 90 days by default) now covers skill versions too. The clock starts when a version stopped being the live one, not when it was created. A skill you delete stays restorable for the full window counted from the deletion, however old it was.
+- **How long.** The retention setting you already use for sessions (**Settings → Data & retention**, 90 days by default) now covers skill versions too. The clock starts when a version stopped being the live one, not when it was created. A skill you delete stays restorable for the full window counted from the deletion, however old it was.
 - **Outside changes.** If a program or your own editor changes a skill folder, Omnipus notices at the next load or change. It records the new state as a version marked "changed outside Omnipus".
 - **Not every version can be restored.** A version taken from a broken state (no valid `SKILL.md`), or one that holds a stored secret value, is kept but refused on restore. The refusal says why.
 - **Built-ins** have no history. They are put back at every start.
@@ -201,6 +201,8 @@ The explicit description wins over body text. If you rely on the fallback instea
 
 A skill that lives in a folder mounted into a workspace (`.omnipus/skills` or `.claude/skills`) is a project skill. Agents in that workspace can load it. Omnipus does not change project skills: `edit_skill` and the file-tool rules above apply to your own skills folder only. Edit a project skill in the repository itself. A project skill cannot replace a skill you granted under the same name; your grant wins.
 
+A project skill has its own permission in each workspace, separate from an installed skill with the same name. When a project skill is set to Deny, an agent's load is refused with a message that names the project skill and its workspace, for example: "The project skill `notes` in workspace "Docs" is set to Deny in Skills & Tools. Change its permission there to use it."
+
 `list_skills` with `scope=management` and a `workspace_id` shows a workspace's project skills; only Omnipus may name a workspace other than the current one. `list_skills` is now a plain list and no longer takes a skill name. To read one skill, an agent uses `get_skill` with its `id` and a `fields` list that names what it wants (`instructions`, `files`, `versions` and so on, or `all`).
 
 A skill installed from a GitHub link takes its folder name from the link. That name must be a valid skill name: letters, digits and single hyphens, at most 64 characters, not a reserved Windows device name such as `CON`. Otherwise the install is refused before anything is written. A link that hides a slash or backslash in percent-encoding (`%2F`, `%5C`, or a double-encoded form) is refused outright, before anything is downloaded.
@@ -210,7 +212,7 @@ A skill installed from a GitHub link takes its folder name from the link. That n
 - Installing is not granting. A new skill sits unused until you grant it to an agent, and a new agent starts with no skills at all.
 - If you delete a skill and later create a new one with the same name, the new skill starts with no grants. An agent that held the old skill does not get the new one. Grant it again. The agent's Skills tab marks such a skill **stale grant**; untick and tick it, then save, to grant the current skill.
 - A skill that never fires looks identical to a skill nobody needed. The "Last used" row on each card is the only signal.
-- Registry installs are checked against a published checksum; file installs cannot be. The setting lives in Settings, under Security: **Block unverified** refuses installs with no checksum to check, **Warn unverified** allows them with a warning (the default), and **Allow all** turns checking off.
+- Registry installs are checked against a published checksum; file installs cannot be. The unverified-skill trust control is temporarily unavailable in the web app until the Skills & Tools update lands. Its existing configured value still applies; there is no replacement control in the new Settings or in Skills & Tools yet. **Block unverified** refuses installs with no checksum to check, **Warn unverified** allows them with a warning (the default), and **Allow all** turns checking off.
 - A `bash` command may read or run files of a skill the agent can load (for example `cat`, `sh <skill>/scripts/x.sh`, or `cd` into the folder followed only by `./` script runs and read-only commands such as `cat` or `ls` that stay inside it: an operand with a `..` segment is refused). A command that could change a skill file (an output redirect, `rm`, `cp`, `mv`, `chmod` and similar, also after a `cd` into the folder) is refused with a message that points to the file tools. A path with a wildcard (`*`, `?`, `[`) never counts as a skill path, and `rg --pre` is not treated as a read. Skills the agent cannot load, and Omnipus's own skill bookkeeping folders, stay closed to `bash`.
 - Skill scripts run under the agent's normal `bash` permission. With the sandbox on (macOS and Linux), a script can read and run skill folders but cannot change them. Where there is no sandbox, only Omnipus's own checks protect them. On Linux kernels older than 6.2 a script can still empty an existing skill file, because Landlock cannot block truncation there. Landlock does not restrict `chmod` either, so on Linux a script you approved can change a skill file's permissions (mode) even with the sandbox on. See [security](security.md#skill-folders-are-protected-by-mode).
 - Each skill in a session's menu adds its name and description to later requests. Omnipus captures the menu when it first builds a request for the session and reuses it. Changes made during a session may not show in that session's menu; start a new conversation to be sure. The menu is not an access grant: current permissions still govern loading a skill and running its tools.
@@ -221,4 +223,4 @@ A skill installed from a GitHub link takes its folder name from the link. That n
 - [agents](agents.md) — creating agents and choosing each one's skills.
 - [library](library.md) — mounting a folder into a workspace, which is how a repository's own skills arrive.
 - [memory](memory.md) — what your agents remember across conversations — different from a procedure you teach once.
-- [settings](settings.md) — the skill trust setting and the rest of the app's configuration.
+- [settings](settings.md) — the app's configuration, including the current absence of the installation-wide permission editor and skill-trust control.

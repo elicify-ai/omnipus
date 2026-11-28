@@ -98,7 +98,7 @@ func NewConfigSetTool(d *Deps) *ConfigSetTool   { return &ConfigSetTool{deps: d}
 func (t *ConfigSetTool) Name() string           { return "set_config" }
 func (t *ConfigSetTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *ConfigSetTool) Description() string {
-	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port', 'sandbox.tool_policies'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. Writable sections are limited to: gateway., agents., sandbox., channels., tools., providers, workspace_path — everything else is refused. Within those, several security-critical subtrees are refused too, even though their prefix is writable: the whole sandbox.* namespace, gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id — each refusal names where the setting actually belongs. Credential/API-key-shaped values (api_key, secret, token, password in the name) are always refused here — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
+	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port', 'sandbox.tool_policies'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. Writable sections are limited to: gateway., agents., sandbox., channels., tools., providers, workspace_path — everything else is refused. Within those, several security-critical subtrees are refused too, even though their prefix is writable: the whole sandbox.* namespace, gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id — each refusal names where the setting actually belongs. The Performance value agents.defaults.max_tool_iterations is refused too: it is changed only in Settings → Limits. tools.manifest.compressed, tools.manifest.preview_all_lazy and an MCP server's deferred are refused: they were replaced by levels in Skills & Tools. Credential/API-key-shaped values (api_key, secret, token, password in the name) are always refused here — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
 }
 
 func (t *ConfigSetTool) Parameters() map[string]any {
@@ -155,6 +155,12 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 		// marker are Settings → Performance only. Key-level refusal first,
 		// in any case spelling, so the caller is told where the setting
 		// lives; the section-write case is caught after dotSet below.
+		// Skills & Tools C-22: the retired tool-loading keys are refused
+		// first, with the one text that says what replaced them.
+		if err := validateRetiredConfigKey(cfg, key); err != nil {
+			denyErr = err
+			return fmt.Errorf("INVALID_KEY: %w", err)
+		}
 		if err := validatePerformanceOnlyConfigKey(cfg, key); err != nil {
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)
@@ -901,39 +907,136 @@ const performanceOnlyConfigReason = "the global tool-iteration limit (max tool c
 // default_agent_id, …) unwritable. A section write is instead checked by
 // value, after the merge (checkPerformanceOnlyConfigUnchanged). Reads stay
 // open — the limit is not secret.
-var performanceOnlyConfigKeys = []string{
-	string(config.AgentsDefaultsMaxToolIterations),
-	string(config.AgentsDefaultsMaxToolIterationsEnvImported),
+var performanceOnlyConfigKeys = []struct {
+	key    string
+	reason string
+}{
+	{string(config.AgentsDefaultsMaxToolIterations), performanceOnlyConfigReason},
+	{string(config.AgentsDefaultsMaxToolIterationsEnvImported), performanceOnlyConfigReason},
 }
 
-// validatePerformanceOnlyConfigKey refuses a key at or under a
-// performance-only key, in any case spelling.
-func validatePerformanceOnlyConfigKey(cfg *config.Config, key string) error {
-	for _, k := range performanceOnlyConfigKeys {
-		if configKeyCovers(cfg, key, k) {
-			return fmt.Errorf("config key %q is not writable via this tool: %s", key, performanceOnlyConfigReason)
+// retiredToolLoadingText is the C-22 refusal of the tool-loading keys the
+// levels replaced (ST-Q4 B).
+const retiredToolLoadingText = "This setting was replaced by levels in Skills & Tools."
+
+// retiredToolLoadingKeys are refused by set_config at or under the key
+// (C-22): the old tool-loading switches are no longer read after the
+// one-time conversion.
+var retiredToolLoadingKeys = []string{
+	"tools.manifest.compressed",
+	"tools.manifest.preview_all_lazy",
+	"tools.mcp.servers." + configWildcardSegment + ".deferred",
+}
+
+// validateRetiredConfigKey refuses a key at or under a retired
+// tool-loading key, in any case spelling.
+func validateRetiredConfigKey(cfg *config.Config, key string) error {
+	for _, retired := range retiredToolLoadingKeys {
+		if configKeyCovers(cfg, key, retired) {
+			return fmt.Errorf("config key %q is not writable via this tool: %s", key, retiredToolLoadingText)
 		}
 	}
 	return nil
 }
 
-// performanceOnlyConfig is the value of the performance-only fields.
+// manifestCompressedConfigKey is the retired tool-loading switch (Skills &
+// Tools C-6, C-22): the levels replaced it, so no write path sets it. A write
+// at its parent tools.manifest, or a section write that would change it, is
+// refused with retiredToolLoadingText.
+const (
+	manifestCompressedConfigKey     = "tools.manifest.compressed"
+	manifestPreviewAllLazyConfigKey = "tools.manifest.preview_all_lazy"
+	manifestConfigKey               = "tools.manifest"
+)
+
+// validatePerformanceOnlyConfigKey refuses a key at or under a
+// performance-only key, in any case spelling. A write AT tools.manifest, the
+// parent of the retired tools.manifest.compressed, is refused too, whatever
+// the value carries, with retiredToolLoadingText (C-22); a write at the tools
+// section is checked by value after the merge
+// (checkPerformanceOnlyConfigUnchanged).
+func validatePerformanceOnlyConfigKey(cfg *config.Config, key string) error {
+	for _, k := range performanceOnlyConfigKeys {
+		if configKeyCovers(cfg, key, k.key) {
+			return fmt.Errorf("config key %q is not writable via this tool: %s", key, k.reason)
+		}
+	}
+	if configKeyCovers(cfg, key, manifestConfigKey) && configKeyCovers(cfg, manifestConfigKey, key) {
+		return fmt.Errorf("config key %q is not writable via this tool: %s", key, retiredToolLoadingText)
+	}
+	return nil
+}
+
+// performanceOnlyConfig is the value of the performance-only fields and of
+// the retired tool-loading keys.
 type performanceOnlyConfig struct {
 	maxToolIterations int
 	envImported       bool
+	retired           retiredToolLoadingConfig
+}
+
+// retiredToolLoadingConfig is the stored state of the three retired
+// tool-loading keys (C-22). A server's deferred is kept as its tri-state
+// value ("" unset, "true", "false").
+type retiredToolLoadingConfig struct {
+	manifestCompressed     bool
+	manifestPreviewAllLazy bool
+	serverDeferred         map[string]string
+}
+
+// changedFrom reports which retired key, if any, a write changed. A server
+// that is no longer in the config has no deferred left to change; a server
+// that stays or is added must keep the stored deferred, or leave it unset.
+func (r retiredToolLoadingConfig) changedFrom(before retiredToolLoadingConfig) (string, bool) {
+	if r.manifestCompressed != before.manifestCompressed {
+		return manifestCompressedConfigKey, true
+	}
+	if r.manifestPreviewAllLazy != before.manifestPreviewAllLazy {
+		return manifestPreviewAllLazyConfigKey, true
+	}
+	ids := make([]string, 0, len(r.serverDeferred))
+	for id := range r.serverDeferred {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		if r.serverDeferred[id] != before.serverDeferred[id] {
+			return "tools.mcp.servers." + id + ".deferred", true
+		}
+	}
+	return "", false
 }
 
 func snapshotPerformanceOnlyConfig(cfg *config.Config) performanceOnlyConfig {
+	deferred := make(map[string]string, len(cfg.Tools.MCP.Servers))
+	for id, server := range cfg.Tools.MCP.Servers {
+		deferred[id] = ""
+		if server.Deferred != nil {
+			deferred[id] = strconv.FormatBool(*server.Deferred)
+		}
+	}
 	return performanceOnlyConfig{
 		maxToolIterations: cfg.Agents.Defaults.MaxToolIterations,
 		envImported:       cfg.Agents.Defaults.MaxToolIterationsEnvImported,
+		retired: retiredToolLoadingConfig{
+			manifestCompressed:     cfg.Tools.Manifest.Compressed,
+			manifestPreviewAllLazy: cfg.Tools.Manifest.PreviewAllLazy,
+			serverDeferred:         deferred,
+		},
 	}
 }
 
 // checkPerformanceOnlyConfigUnchanged refuses a write that changed a
-// performance-only field through an ancestor key.
+// performance-only field or a retired tool-loading key through an ancestor
+// key.
 func checkPerformanceOnlyConfigUnchanged(key string, before performanceOnlyConfig, cfg *config.Config) error {
-	if snapshotPerformanceOnlyConfig(cfg) == before {
+	after := snapshotPerformanceOnlyConfig(cfg)
+	if retiredKey, changed := after.retired.changedFrom(before.retired); changed {
+		return fmt.Errorf("config key %q is not writable via this tool with this value: it would change %s (%s); "+
+			"leave it out of the object",
+			key, retiredKey, retiredToolLoadingText)
+	}
+	if after.maxToolIterations == before.maxToolIterations && after.envImported == before.envImported {
 		return nil
 	}
 	return fmt.Errorf("config key %q is not writable via this tool with this value: it would change %s — %s; "+
@@ -1184,6 +1287,13 @@ func isRestartRequired(key string) bool {
 		if strings.HasPrefix(key, prefix) || key == strings.TrimSuffix(prefix, ".") {
 			return true
 		}
+	}
+	// #1519 FR-036: the shell network proxy is read when the agent loop is
+	// built, so it is restart-gated too — including a write at its parent
+	// object (tools.exec), which carries it.
+	const execProxyKey = "tools.exec.enable_proxy"
+	if strings.HasPrefix(key, execProxyKey) || strings.HasPrefix(execProxyKey, key+".") {
+		return true
 	}
 	return false
 }
