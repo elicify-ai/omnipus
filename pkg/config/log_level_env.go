@@ -27,10 +27,10 @@ const LogLevelEnvRefusal = "The log level is set by the " + EnvLogLevel +
 // write that would change the saved log level is refused while it is true —
 // a saved change would persist and change nothing at runtime.
 //
-// "Set" is os.LookupEnv's answer, empty value included: env.Parse (the
-// loader) applies a present-but-empty OMNIPUS_LOG_LEVEL too (it has no
-// envDefault), so an empty value still outranks the saved one.
+// "Set" means present with a non-empty value, the loader's own rule: env.Parse
+// assigns only a non-empty variable, so an empty OMNIPUS_LOG_LEVEL leaves the
+// saved level in force and does not lock it (security review of round S,
+// finding 4).
 func LogLevelEnvLocked() bool {
-	_, ok := os.LookupEnv(EnvLogLevel)
-	return ok
+	return os.Getenv(EnvLogLevel) != ""
 }
