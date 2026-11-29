@@ -39,6 +39,14 @@ import "testing"
 //	   config.json: the stored document read inside the lock keeps the other
 //	   writer's change, the unknown members and the converted skill values, the
 //	   live config equals the stored file afterwards, and the later commit wins.
+//	F2 setconfig upgrade_delayed_writer_setconfig_red_test.go
+//	   Items (f3a) and (f7) of the row: set_config as a named operation. The
+//	   typed copy decides what the written key becomes, the stored document keeps
+//	   every member the typed copy cannot carry (an unknown member, a stored
+//	   text allow_from, a default the load filled in), a null changes exactly
+//	   what today's tool changes, and a changed providers list or a type change
+//	   the typed copy cannot carry is refused with the spec's two sentences and
+//	   leaves the file byte-identical.
 //
 // Shared kit of every group: upgrade_delayed_writer_kit_red_test.go.
 //
@@ -50,4 +58,5 @@ func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("C_config_json_delayed_writers", dwConfigGroup)
 	t.Run("R_agent_record_delayed_writers", dwRecordGroup)
 	t.Run("F1_system_agent_operations", dwSysagentGroup)
+	t.Run("F2_set_config_shapes", dwxSetConfigGroup)
 }
