@@ -19,7 +19,6 @@ import {
   fetchSandboxStatus,
   fetchSandboxConfig,
   updateSandboxConfig,
-  getErrorMessage,
 } from '@/lib/api'
 import type { SandboxStatus, SandboxConfigResponse } from '@/lib/api'
 import { Callout, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
@@ -31,6 +30,7 @@ import { AllowedPathsEditor } from './AllowedPathsEditor'
 import { SsrfEditor, SSRF_PRESETS } from './SsrfEditor'
 import { settingsRow } from './settingsSections'
 import { SectionLoading } from './SectionLoading'
+import { errorCause } from './errorCause'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -1086,7 +1086,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
         <Callout variant="error" data-testid="sandbox-config-error">
           <CalloutTitle>The sandbox settings could not be loaded</CalloutTitle>
           <CalloutDescription>
-            {getErrorMessage(configError, 'The gateway did not answer.')} Check that the gateway is running, then retry.
+            {errorCause(configError, 'The gateway did not answer.')} Check that the gateway is running, then retry.
           </CalloutDescription>
           <Button variant="outline" size="sm" onClick={() => void configRefetch()}>
             Retry
