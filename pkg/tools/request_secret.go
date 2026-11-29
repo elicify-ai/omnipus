@@ -62,10 +62,17 @@ func (t *RequestSecretTool) Execute(ctx context.Context, args map[string]any) *T
 		return ErrorResult("secret request service is unavailable")
 	}
 	text := func(key string) string { value, _ := args[key].(string); return value }
+	// The raising turn's provenance is stored on the request so the
+	// continuation after submit keeps it (unresolved stores none).
+	origins := ToolTurnProvenance(ctx).Origins()
+	raisedFrom := make([]string, 0, len(origins))
+	for _, origin := range origins {
+		raisedFrom = append(raisedFrom, string(origin))
+	}
 	rec, err := reg.Create(ctx, ToolTranscriptSessionID(ctx), ToolAgentID(ctx), ToolChatID(ctx), ToolTurnOrigin(ctx).Label(), secretrequest.Input{
 		Purpose: text("purpose"), Endpoint: text("endpoint"), Provider: text("provider"), Server: text("server"), EnvKey: text("env_key"), Instance: text("instance"), Field: text("field"),
 		Variable: text("variable"), WorkspaceID: text("workspace_id"), AgentID: text("agent_id"), Program: text("program"),
-	})
+	}, raisedFrom...)
 	if err != nil {
 		auditRefusal("request_refused")
 		return ErrorResult(err.Error())
