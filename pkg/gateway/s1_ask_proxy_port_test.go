@@ -46,7 +46,8 @@ func TestS1AskProxyPort_GatewayRender(t *testing.T) {
 	require.Equal(t, reflect.TypeFor[uint16](), field.Type())
 	field.SetUint(port) // bash owns the live proxy and supplies this per-call fact
 	policy := sandbox.DeriveKernelPolicy(fspolicy.FSPolicy{WorkDir: filepath.Join(home, "work")}, in)
-	gotConnect, gotBind := []uint16{}, []uint16{}
+	gotConnect := make([]uint16, 0, len(policy.ConnectPortRules))
+	gotBind := make([]uint16, 0, len(policy.BindPortRules))
 	for _, rule := range policy.ConnectPortRules {
 		gotConnect = append(gotConnect, rule.Port)
 	}
