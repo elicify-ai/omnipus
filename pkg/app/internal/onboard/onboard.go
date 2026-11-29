@@ -40,7 +40,6 @@ package onboard
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -59,7 +58,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/datamodel"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/onboarding"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -901,113 +899,106 @@ func applyInput(in Input, wio wizardIO) error {
 // the admin section is skipped entirely there; see the package doc for why
 // no code path may write gateway.users on that edition).
 func mutateConfigFile(path string, in Input, credRef, passwordHash, tokenHash string) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
-	var m map[string]any
-	if unmarshalErr := json.Unmarshal(raw, &m); unmarshalErr != nil {
-		return fmt.Errorf("parse: %w", unmarshalErr)
-	}
+	// One read-change-replace through the one config.json writer (Skills &
+	// Tools C-19).
+	if _, err := config.UpdateConfigFile(path, func(m map[string]any) error {
 
-	// --- Providers ---
-	providerList, _ := m["providers"].([]any)
-	if providerList == nil {
-		providerList = []any{}
-	}
-	newEntry := map[string]any{
-		"model_name":  in.Model,
-		"provider":    in.ProviderID,
-		"model":       in.Model,
-		"api_key_ref": credRef,
-	}
-	found := false
-	for i, entry := range providerList {
-		em, ok := entry.(map[string]any)
-		if !ok {
-			continue
+		// --- Providers ---
+		providerList, _ := m["providers"].([]any)
+		if providerList == nil {
+			providerList = []any{}
 		}
-		if em["provider"] == in.ProviderID && em["model"] == in.Model {
-			em["api_key_ref"] = credRef
-			delete(em, "api_key")
-			delete(em, "api_keys")
-			em["model_name"] = in.Model
-			providerList[i] = em
-			found = true
-			break
+		newEntry := map[string]any{
+			"model_name":  in.Model,
+			"provider":    in.ProviderID,
+			"model":       in.Model,
+			"api_key_ref": credRef,
 		}
-	}
-	if !found {
-		providerList = append(providerList, newEntry)
-	}
-	m["providers"] = providerList
-
-	// --- Default model ---
-	agentsMap, _ := m["agents"].(map[string]any)
-	if agentsMap == nil {
-		agentsMap = map[string]any{}
-	}
-	defaultsMap, _ := agentsMap["defaults"].(map[string]any)
-	if defaultsMap == nil {
-		defaultsMap = map[string]any{}
-	}
-	// ADR-068 D14.1: the default model is the exact (provider, model) pair.
-	delete(defaultsMap, "model_name")
-	defaultsMap["default_model"] = map[string]any{
-		"provider": in.ProviderID,
-		"model":    in.Model,
-	}
-	agentsMap["defaults"] = defaultsMap
-	m["agents"] = agentsMap
-
-	// --- Admin user (LOCAL MODE ONLY, WP1.5b, ADR-0010) ---
-	//
-	// passwordHash is empty in platform mode (applyInput never computes it
-	// there), and that emptiness is exactly the gate: this section must never
-	// run on that edition, because gateway.users belongs to the platform
-	// sign-in path alone — see the package doc for the one-way-door reasoning
-	// (a CLI-seeded row with a different username permanently refuses the
-	// first platform sign-in).
-	if config.EditionAuthMode() == config.AuthModeLocal {
-		gatewayMap, _ := m["gateway"].(map[string]any)
-		if gatewayMap == nil {
-			gatewayMap = map[string]any{}
-		}
-		users, _ := gatewayMap["users"].([]any)
-		if users == nil {
-			users = []any{}
-		}
-		updated := false
-		for i, u := range users {
-			um, ok := u.(map[string]any)
+		found := false
+		for i, entry := range providerList {
+			em, ok := entry.(map[string]any)
 			if !ok {
 				continue
 			}
-			if um["username"] == in.Username {
-				um["password_hash"] = passwordHash
-				um["token_hash"] = tokenHash
-				users[i] = um
-				updated = true
+			if em["provider"] == in.ProviderID && em["model"] == in.Model {
+				em["api_key_ref"] = credRef
+				delete(em, "api_key")
+				delete(em, "api_keys")
+				em["model_name"] = in.Model
+				providerList[i] = em
+				found = true
 				break
 			}
 		}
-		if !updated {
-			users = append(users, map[string]any{
-				"username":      in.Username,
-				"password_hash": passwordHash,
-				"token_hash":    tokenHash,
-			})
+		if !found {
+			providerList = append(providerList, newEntry)
 		}
-		gatewayMap["users"] = users
-		m["gateway"] = gatewayMap
-	}
+		m["providers"] = providerList
 
-	// Serialize + atomic write.
-	out, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return fmt.Errorf("serialize: %w", err)
-	}
-	if err := fileutil.WriteFileAtomic(path, out, 0o600); err != nil {
+		// --- Default model ---
+		agentsMap, _ := m["agents"].(map[string]any)
+		if agentsMap == nil {
+			agentsMap = map[string]any{}
+		}
+		defaultsMap, _ := agentsMap["defaults"].(map[string]any)
+		if defaultsMap == nil {
+			defaultsMap = map[string]any{}
+		}
+		// ADR-068 D14.1: the default model is the exact (provider, model) pair.
+		delete(defaultsMap, "model_name")
+		defaultsMap["default_model"] = map[string]any{
+			"provider": in.ProviderID,
+			"model":    in.Model,
+		}
+		agentsMap["defaults"] = defaultsMap
+		m["agents"] = agentsMap
+
+		// --- Admin user (LOCAL MODE ONLY, WP1.5b, ADR-0010) ---
+		//
+		// passwordHash is empty in platform mode (applyInput never computes it
+		// there), and that emptiness is exactly the gate: this section must never
+		// run on that edition, because gateway.users belongs to the platform
+		// sign-in path alone — see the package doc for the one-way-door reasoning
+		// (a CLI-seeded row with a different username permanently refuses the
+		// first platform sign-in).
+		if config.EditionAuthMode() == config.AuthModeLocal {
+			gatewayMap, _ := m["gateway"].(map[string]any)
+			if gatewayMap == nil {
+				gatewayMap = map[string]any{}
+			}
+			users, _ := gatewayMap["users"].([]any)
+			if users == nil {
+				users = []any{}
+			}
+			updated := false
+			for i, u := range users {
+				um, ok := u.(map[string]any)
+				if !ok {
+					continue
+				}
+				if um["username"] == in.Username {
+					um["password_hash"] = passwordHash
+					um["token_hash"] = tokenHash
+					users[i] = um
+					updated = true
+					break
+				}
+			}
+			if !updated {
+				users = append(users, map[string]any{
+					"username":      in.Username,
+					"password_hash": passwordHash,
+					"token_hash":    tokenHash,
+				})
+			}
+			gatewayMap["users"] = users
+			m["gateway"] = gatewayMap
+		}
+		return nil
+	}); err != nil {
 		return fmt.Errorf("write: %w", err)
 	}
 	return nil

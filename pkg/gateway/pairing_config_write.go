@@ -7,11 +7,9 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
 func (a *restAPI) pairingOrderStore() *channels.PairingAttempts {
@@ -24,42 +22,56 @@ func (a *restAPI) pairingOrderStore() *channels.PairingAttempts {
 	return nil
 }
 
-// prepareConfigJSONLocked reads the ACTUAL saved state, including after a
-// durable save whose live refresh failed. It performs no pairing or disk effect.
-func (a *restAPI) prepareConfigJSONLocked(mutate func(map[string]any) error) ([]byte, *config.Config, *config.Config, error) {
-	raw, err := os.ReadFile(a.configPath())
+// decodeChannelWrite applies mutate to doc (the guarded channel mutation and
+// the version stamp) and returns doc decoded before and after it. It is
+// pure: it reads and writes doc only.
+func (a *restAPI) decodeChannelWrite(doc map[string]any, mutate func(map[string]any) error) (*config.Config, *config.Config, error) {
+	before, err := decodeConfigDocument(doc)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("read config: %w", err)
-	}
-	var doc map[string]any
-	var before config.Config
-	if err = json.Unmarshal(raw, &doc); err != nil {
-		return nil, nil, nil, fmt.Errorf("parse config: %w", err)
-	}
-	if err = json.Unmarshal(raw, &before); err != nil {
-		return nil, nil, nil, fmt.Errorf("parse config: %w", err)
+		return nil, nil, fmt.Errorf("parse config: %w", err)
 	}
 	// FR-018: the outbound guard runs on every channel save step, before
 	// the file is written (T-8).
 	if err = guardedConfigMutate(mutate, a.outboundDedicatedWrite)(doc); err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
-	if v, ok := doc["version"].(float64); !ok || int(v) < config.CurrentVersion {
-		doc["version"] = config.CurrentVersion
-	}
-	out, err := json.MarshalIndent(doc, "", "  ")
+	stampConfigVersion(doc)
+	candidate, err := decodeConfigDocument(doc)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("serialize config: %w", err)
+		return nil, nil, fmt.Errorf("parse candidate config: %w", err)
 	}
-	var candidate config.Config
-	if err := json.Unmarshal(out, &candidate); err != nil {
-		return nil, nil, nil, fmt.Errorf("parse candidate config: %w", err)
+	return before, candidate, nil
+}
+
+// decodeConfigDocument decodes a raw config document the way its written
+// bytes decode.
+func decodeConfigDocument(doc map[string]any) (*config.Config, error) {
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
 	}
-	candidate.CopyChannelOrderFrom(a.agentLoop.GetConfig())
-	if store := a.pairingOrderStore(); store != nil {
-		store.CarrySavedConfigOrders(&candidate)
+	var cfg config.Config
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return nil, err
 	}
-	return out, &before, &candidate, nil
+	return &cfg, nil
+}
+
+// previewChannelWrite runs mutate on the converted view of the stored
+// config.json, outside the writer lock, to learn which channel orders the
+// write needs. The authoritative read happens again inside the writer lock;
+// PreparePairingConfig refuses the save if that read changes a channel the
+// held orders do not cover.
+func (a *restAPI) previewChannelWrite(mutate func(map[string]any) error) (*config.Config, *config.Config, error) {
+	view, err := config.ReadConfigView(a.configPath())
+	if err != nil {
+		return nil, nil, fmt.Errorf("read config: %w", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(view, &doc); err != nil {
+		return nil, nil, fmt.Errorf("parse config: %w", err)
+	}
+	return a.decodeChannelWrite(doc, mutate)
 }
 
 func (a *restAPI) publishWrittenConfig(candidate, source *config.Config, exactWrite bool) error {
@@ -84,7 +96,15 @@ func (a *restAPI) publishWrittenConfig(candidate, source *config.Config, exactWr
 
 // orderedConfigJSONLocked is the common local commit for channel settings,
 // routing, bulk/cascade writes and single-channel enable/disable. The config
-// write lock is already held. Fixed orders belong to the caller's admission.
+// write lock (a.configMu) is already held. Fixed orders belong to the
+// caller's admission.
+//
+// Skills & Tools C-19 lock order (B14b): the agent-loop read (the live
+// channel order, copied) and the channel-order locks are taken here under
+// configMu, before config.UpdateConfigFile; inside its change only the
+// authoritative disk read, the channel-order check (PreparePairingConfig)
+// and the mutation run, so the config.json writer lock stays a leaf. The
+// channel commit runs after persistence.
 func (a *restAPI) orderedConfigJSONLocked(store *channels.PairingAttempts, fixed []*channels.PairingOrder, reservations map[string]string, mutate func(map[string]any) error, exclusiveDeletes ...string) error {
 	if store == nil {
 		out, err := a.writeConfigJSONLocked(mutate)
@@ -93,26 +113,40 @@ func (a *restAPI) orderedConfigJSONLocked(store *channels.PairingAttempts, fixed
 		}
 		return a.applyWrittenConfigLocked(out)
 	}
-	out, before, candidate, err := a.prepareConfigJSONLocked(mutate)
-	if err != nil {
-		return err
-	}
+	orderSource := &config.Config{}
+	orderSource.CopyChannelOrderFrom(a.agentLoop.GetConfig())
 	orders := fixed
 	if orders == nil {
-		orders = store.LockChannels(channels.ChannelConfigChanges(before, candidate))
+		previewBefore, previewCandidate, err := a.previewChannelWrite(mutate)
+		if err != nil {
+			return err
+		}
+		orders = store.LockChannels(channels.ChannelConfigChanges(previewBefore, previewCandidate))
 		defer func() {
 			for i := len(orders) - 1; i >= 0; i-- {
 				orders[i].Unlock()
 			}
 		}()
 	}
-	commit, err := channels.PreparePairingConfig(before, candidate, orders, reservations)
+	var commit *channels.PairingConfigCommit
+	var candidate *config.Config
+	out, err := commitConfigUpdate(a.configPath(), func(doc map[string]any) error {
+		before, next, err := a.decodeChannelWrite(doc, mutate)
+		if err != nil {
+			return err
+		}
+		next.CopyChannelOrderFrom(orderSource)
+		store.CarrySavedConfigOrders(next)
+		prepared, err := channels.PreparePairingConfig(before, next, orders, reservations)
+		if err != nil {
+			return err
+		}
+		prepared.ProtectDeletes(exclusiveDeletes...)
+		commit, candidate = prepared, next
+		return nil
+	})
 	if err != nil {
-		return err
-	}
-	commit.ProtectDeletes(exclusiveDeletes...)
-	if err = fileutil.WriteFileAtomic(a.configPath(), out, 0o600); err != nil {
-		return err // no ready/revoke transition before persistence
+		return err // not saved: no ready/revoke transition
 	}
 	err = a.applyWrittenConfigLocked(out, candidate)
 	progress := commit.Commit(err == nil)
