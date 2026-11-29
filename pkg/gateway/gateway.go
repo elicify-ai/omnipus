@@ -34,6 +34,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	_ "github.com/elicify-ai/omnipus/pkg/channels/dingtalk"
@@ -899,6 +900,10 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 		slog.Warn("gateway: skills start-up audit lines were not all written", "error", replayErr)
 	}
 	skillsBootReport = skills.SyncReport{}
+
+	// Skills & Tools C-3: the old trust word this start's load converted
+	// gets its one audit entry now that the audit logger is open.
+	rc.auditOldTrustConversion()
 
 	// ADR-068 FR-046: an agent-path OAuth refresh (providers'
 	// NewStoreOAuthTokenSource, invoked mid-turn) mints a NEW access+refresh
@@ -2318,5 +2323,26 @@ func runBrowserCacheTrimSchedule(ctx context.Context, pool browserCacheTrimSched
 			}
 		}()
 		last = time.Now()
+	}
+}
+
+// auditOldTrustConversion writes the one audit entry of an old
+// sandbox.skill_trust word that this start's config load converted
+// (Skills & Tools C-3, S-33): resource sandbox.skill_trust, the old word,
+// the new value, actor system. It reads the conversion the boot load kept in
+// memory (config.Config.TrustConversion) and stores nothing, so a second
+// start finds no old word and writes none. A failed write is logged at
+// Error; the converted value stands either way. With the audit log off
+// there is no entry, as for every setting change.
+func (rc *runContextWithOptions) auditOldTrustConversion() {
+	from, to, ok := rc.cfg.TrustConversion()
+	if !ok || rc.agentLoop == nil {
+		return
+	}
+	logger := rc.agentLoop.AuditLogger() // nil when the audit log is off: no entry
+	ctx := context.WithValue(context.Background(), ctxkey.UserContextKey{}, "system")
+	if err := audit.EmitSecuritySettingChange(ctx, logger, "sandbox.skill_trust", from, to); err != nil {
+		slog.Error("gateway: the skill trust conversion audit entry was not written",
+			"from", from, "to", to, "error", err)
 	}
 }
