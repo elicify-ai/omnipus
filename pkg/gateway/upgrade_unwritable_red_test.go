@@ -69,4 +69,14 @@ func TestUpgrade_UnwritableFileKeepsOldLimits(t *testing.T) {
 	t.Run("D13 row 22 system agent add_mcp_server updates the last deferred server", uwRowAddToolKeepsDeferred)
 	t.Run("D13 row 22 W5-01 a secret change on the last deferred server writes nothing", uwRowRefusedWritesNoSecretFirst)
 	t.Run("D13 row 22 N5-01 the list of workspaces cannot be read", uwRowRefusedListUnreadable)
+
+	// The other load-time repairs under row 10's write fault (slice D), each with
+	// an unfaulted control, and the two writer sub-rows of row 70.
+	for _, repair := range uwRepairs() {
+		t.Run("D13 row 10 control, no fault: "+repair.name+" lands in the one start", uwRowRepairControl(repair))
+		t.Run("D13 row 10 with "+repair.name+" pending", uwRowRepairFaulted(repair))
+	}
+	t.Run("D13 row 22 any other writer through UpdateConfigFile", uwRowOtherWriterProbe)
+	t.Run("D13 row 22 command-line writer", uwRowCommandLineWriter)
+	t.Run("D13 row 22 load-time repair of another feature", uwRowLoadRepairOfAnotherFeature)
 }
