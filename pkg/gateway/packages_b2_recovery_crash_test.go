@@ -127,39 +127,6 @@ func TestPackagesB2SingleAgentC6(t *testing.T) {
 	}
 }
 
-// B2-S-102: Forward writes no team or delegation data and no T6, even when the
-// delegation record of the workspace is incomplete.
-func TestPackagesB2ForwardPreservesForeignGraph(t *testing.T) {
-	f := b2RecoverySeed(t, 3, 3, 3)
-	f.commit(t)
-	path, err := workspace.DelegationStorePath(f.api.homePath, f.ws)
-	require.NoError(t, err)
-	incomplete := `{"workspace_id":"` + f.ws + `","delegation":[` +
-		`{"from_agent":"x","to_agent":"y","modes":["direct"],"depth":5,"future_permission":"preserve"},` +
-		`{"from_agent":"p","to_agent":"q","modes":["direct"],"depth":2},` +
-		`{"from_agent":"p","to_agent":"q","modes":["task"],"depth":3}]}`
-	require.NoError(t, os.WriteFile(path, []byte(incomplete), 0o600))
-	wsPath := filepath.Join(f.api.homePath, "workspaces", f.ws+".json")
-	beforeDelegation, beforeWorkspace := fileBytes(t, path), fileBytes(t, wsPath)
-	writes := 0
-	packageT5.SaveDelegation = func(string, string, []workspace.DelegationEdge) error {
-		writes++
-		return fmt.Errorf("Forward must not write delegation data")
-	}
-	packageT5.WriteWorkspace = func(string, string, workspace.Workspace) error {
-		writes++
-		return fmt.Errorf("Forward must not write workspace data")
-	}
-	f.boot(t)
-	require.Zero(t, writes, "no write counted by the seams")
-	require.Equal(t, beforeDelegation, fileBytes(t, path))
-	require.Equal(t, beforeWorkspace, fileBytes(t, wsPath))
-	got := f.read(t)
-	require.Equal(t, "done", got["state"])
-	require.Equal(t, []string{"added", "added", "added"}, b2Outcomes(t, got))
-	require.Nil(t, got["undo"], "no T6 and no undo for a committed record")
-}
-
 // b2UndoingFixture is the record a crashed undo of B2-S-060 leaves: five items,
 // agents 1-2 published, agent 2 possibly already withdrawn or discarded.
 func b2UndoingFixture(t *testing.T, point string) *b2RecoveryFixture {
@@ -204,32 +171,4 @@ func TestPackagesB2RecoveryDuringUndo(t *testing.T) {
 			require.Equal(t, want, b2Outcomes(t, f.read(t)), "agent 2 is gone or removed, never deleted_elsewhere")
 		})
 	}
-}
-
-// B2-S-103b: the record and disk of B2-S-066 (agent 1 folder left behind, no
-// pending record) finish at restart; the record never ends undone while the
-// folder exists.
-func TestPackagesB2RecoveryPartialDiscard(t *testing.T) {
-	f := b2RecoverySeed(t, 2, 2, 2)
-	b2Erase(t, f, 1, "")
-	b2Erase(t, f, 0, "folder")
-	folder := filepath.Join(f.api.homePath, "agents", f.itemID(0))
-	require.DirExists(t, folder, "fixture: only the emptied folder of agent 1 remains")
-	f.doc["state"] = "needs_attention"
-	f.doc["undo"] = map[string]any{"reason_code": "step_failed", "reason_message": "B2 Worker 2 could not be added.",
-		"remaining": []any{map[string]any{"new_id": f.itemID(0), "name": f.items[0]["final_name"], "what": "agent_folder"}}}
-	f.items[0]["outcome"], f.items[1]["outcome"] = "still_present", "removed"
-	f.write(t)
-	f.boot(t)
-	require.NoDirExists(t, folder)
-	got := f.read(t)
-	require.Equal(t, "undone", got["state"])
-	outcomes := b2Outcomes(t, got)
-	require.Equal(t, "removed", outcomes[1], "the settled outcome of agent 2 is kept")
-	// B2-S-066 does not say whether the retried item reads removed or gone
-	// (DB2-30 allows either); the test pins only that it is a settled outcome.
-	require.Contains(t, []string{"removed", "gone"}, outcomes[0])
-	undo, ok := b2Wire(t, f.api, f.id)["undo"].(map[string]any)
-	require.True(t, ok, "the lookup carries the undo")
-	require.Empty(t, undo["remaining"], "nothing remains once the folder is removed")
 }

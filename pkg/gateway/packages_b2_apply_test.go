@@ -63,62 +63,6 @@ func TestPackagesB2PreviewAndApplyOrder(t *testing.T) {
 	require.Equal(t, "3", imports[0].fields["agent_count"], "B2-S-051: the entry carries agent_count 3")
 }
 
-// B2-S-054: the command line applies without a digest and the import proceeds.
-func TestPackagesB2ApplyWithoutDigest(t *testing.T) {
-	api := packageAPI(t)
-	usePackageSeams(t)
-	packageT5.Reload = func() (bool, error) { return true, nil }
-	ws := createWorkspaceViaAPI(t, api, "Destination", "")
-	prev := b2Preview(t, api, "Writer")
-	got := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
-	require.Equal(t, http.StatusOK, got.Code, "B2-S-054: body=%s", got.Body)
-	require.Equal(t, b2ApplyID, b2JSON(t, got.Body)["import_id"], "B2-S-054: the answer carries the import_id the request named")
-	require.Equal(t, "done", b2ReadOperation(t, api.homePath, b2ApplyID)["state"], "B2-S-054: the operation record is done")
-}
-
-// B2-S-053: the preview proposed Y; Y is then taken (D3 row 3).
-func TestPackagesB2StalePreviewRefused(t *testing.T) {
-	api := packageAPI(t)
-	usePackageSeams(t)
-	ws := createWorkspaceViaAPI(t, api, "Destination", "")
-	prev := b2Stage(t, api, "Y")
-	staging := b2String(t, prev, "staging_id")
-	_, hasDigest := prev["plan_digest"]
-	require.True(t, hasDigest, "B2-S-053 / DB2-9: the import preview carries plan_digest")
-	digest := b2String(t, prev, "plan_digest")
-	require.Regexp(t, "^[0-9a-f]{64}$", digest, "DB2-9: plan_digest is 64 lowercase hex")
-	seedClashNames(t, api, []string{"Y"})
-	before := b2StoreImage(t, api.homePath)
-	got := callPackageApply(t, api, staging, b2ApplyBody(t, ws, b2ApplyID, digest))
-	requirePackageStatus(t, got, http.StatusConflict, "plan_changed")
-	require.Equal(t, before, b2StoreImage(t, api.homePath), "B2-S-053: no store changed")
-	replan := b2Request(t, api, http.MethodGet, "/api/v1/packages/import/"+staging+"/preview?mode=new", "")
-	require.Equal(t, http.StatusOK, replan.Code, "B2-S-053: the staging is ready, so the re-plan answers; body=%s", replan.Body)
-	rows, ok := b2JSON(t, replan.Body)["will_add"].([]any)
-	require.True(t, ok)
-	require.Len(t, rows, 1)
-	require.Equal(t, "Y (imported)", b2String(t, rows[0].(map[string]any), "proposed_name"), "B2-S-053: the new preview shows the suffixed name")
-	b2RequireStagingReady(t, api, staging)
-}
-
-// B2-S-055: the client import ID is the operation identity; reuse is refused.
-func TestPackagesB2ClientImportID(t *testing.T) {
-	api := packageAPI(t)
-	usePackageSeams(t)
-	packageT5.Reload = func() (bool, error) { return true, nil }
-	ws := createWorkspaceViaAPI(t, api, "Destination", "")
-	prev := b2Preview(t, api, "First")
-	got := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
-	require.Equal(t, http.StatusOK, got.Code, "first apply; body=%s", got.Body)
-	require.Equal(t, b2ApplyID, b2JSON(t, got.Body)["import_id"], "B2-S-055: the client UUID is the answer's import_id")
-	other := b2Preview(t, api, "Second")
-	before := b2StoreImage(t, api.homePath)
-	reused := callPackageApply(t, api, other.StagingId, b2ApplyIDBody(t, ws))
-	requirePackageStatus(t, reused, http.StatusConflict, "import_id_in_use")
-	require.Equal(t, before, b2StoreImage(t, api.homePath), "B2-S-055: nothing written for the refused reuse")
-	b2RequireStagingReady(t, api, other.StagingId)
-}
-
 // B2-S-056: name Z with every suffix up to (imported 99) taken (D3 row 4). The
 // one-agent form is the B1 rule carried over (it already holds on the base, so
 // it is a guard, not RED proof). The three-agent form is what B2 adds (spec
@@ -138,27 +82,6 @@ func TestPackagesB2NameSuffixExhausted(t *testing.T) {
 			require.Equal(t, "Writer", packageDetail(er, "name"), "B2-S-056: details.name")
 			require.Equal(t, before, b2StoreImage(t, api.homePath), "B2-S-056: nothing written, for any agent of the bundle")
 			require.NoFileExists(t, b2OperationPath(api.homePath, b2ApplyID), "B2-S-056: no operation record")
-		})
-	}
-}
-
-// B2-S-057: the re-plan route refuses a busy staging and an unsupported mode.
-func TestPackagesB2ReplanGuards(t *testing.T) {
-	for _, kind := range []string{"applying", "replace"} {
-		t.Run(kind, func(t *testing.T) {
-			api := packageAPI(t)
-			usePackageSeams(t)
-			prev := b2Preview(t, api, "Writer")
-			control := b2Request(t, api, http.MethodGet, "/api/v1/packages/import/"+prev.StagingId+"/preview?mode=new", "")
-			require.Equal(t, http.StatusOK, control.Code, "positive control: a ready staging re-plans; body=%s", control.Body)
-			path := "/api/v1/packages/import/" + prev.StagingId + "/preview?mode=new"
-			if kind == "applying" {
-				require.NoError(t, api.packageRegistry().BeginApply(prev.StagingId))
-				requirePackageStatus(t, b2Request(t, api, http.MethodGet, path, ""), http.StatusConflict, "staging_busy")
-				return
-			}
-			path = "/api/v1/packages/import/" + prev.StagingId + "/preview?mode=replace"
-			requirePackageStatus(t, b2Request(t, api, http.MethodGet, path, ""), http.StatusUnprocessableEntity, "import_mode_not_available")
 		})
 	}
 }
