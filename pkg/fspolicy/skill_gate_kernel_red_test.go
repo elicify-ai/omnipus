@@ -33,6 +33,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -62,7 +63,7 @@ func newProjectGateFixture(t *testing.T) projectGateFixture {
 	cfg := config.DefaultConfig()
 	cfg.Agents.List = []config.AgentConfig{mia}
 	cfg.Sandbox.ToolPolicies["edit_skill"] = "deny"
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	// Literal new-spec input persists even before its Go fields exist. It is
 	// consumed only by production code, never translated to a test verdict.
 	raw, err := os.ReadFile(filepath.Join(home, "config.json"))
