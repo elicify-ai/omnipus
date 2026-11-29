@@ -919,11 +919,13 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	if err != nil {
 		return "", err
 	}
-	if secretID != "" {
+	if secretID != "" || strings.HasPrefix(msg.Sender.CanonicalID, parentWakeSenderPrefix) {
 		// A secret-resume wake's input is the continuation of the turn that
 		// raised the card: dispatchSecretResume stamped msg.Provenance from
-		// the request's stored origin (missing or empty stays unresolved).
-		// Every other wake keeps the reconstructed (unresolved) input.
+		// the request's stored origin. A child-to-parent wake carries the
+		// reporting helper's saved origin (WakeParentAlways). Missing or
+		// empty stays unresolved. Every other wake keeps the reconstructed
+		// (unresolved) input.
 		ts.opts.InputOrigin = inputOrigin{provenance: msg.Provenance}
 	}
 

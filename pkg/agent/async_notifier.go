@@ -503,6 +503,11 @@ func (n *asyncNotifierImpl) allowWake(debounceKey string) bool {
 	return true
 }
 
+// parentWakeSenderPrefix is the sender id Notify composes ("async:" +
+// SourceKind) for the child-to-parent wakes; the woken turn reads the wake's
+// provenance only for these (loop_inbound.go::processSteeredSystemWake).
+const parentWakeSenderPrefix = "async:message_parent:"
+
 // WakeParent is the legacy bus-consumer wake path
 // (session_messaging_wire.go::fireWakeForBusMessage). It is NOT an
 // implementation of tools.MessageParentWaker: ADR-091 deleted that interface
@@ -541,9 +546,10 @@ func (n *asyncNotifierImpl) WakeParent(ctx context.Context, kind string, event t
 	}
 
 	return n.Notify(ctx, AsyncNotifyEvent{
-		// A child-to-parent wake carries no provenance of its own yet:
-		// unresolved, so the woken turn never gains program access (I-2).
-		Provenance:          bus.UnresolvedProvenance(),
+		// A child-to-parent wake carries the reporting helper's saved origin
+		// (its caller fills it from wakeProvenance); a zero value stays
+		// unresolved, so a missing lineage never gains program access (I-2).
+		Provenance:          event.Provenance,
 		Channel:             event.Channel,
 		ChatID:              event.ChatID,
 		AgentID:             event.AgentID,
@@ -571,9 +577,10 @@ func (n *asyncNotifierImpl) WakeParentAlways(ctx context.Context, kind string, e
 			event.Channel, event.ChatID)
 	}
 	return n.Notify(ctx, AsyncNotifyEvent{
-		// A child-to-parent wake carries no provenance of its own yet:
-		// unresolved, so the woken turn never gains program access (I-2).
-		Provenance:          bus.UnresolvedProvenance(),
+		// A child-to-parent wake carries the reporting helper's saved origin
+		// (its caller fills it from wakeProvenance); a zero value stays
+		// unresolved, so a missing lineage never gains program access (I-2).
+		Provenance:          event.Provenance,
 		Channel:             event.Channel,
 		ChatID:              event.ChatID,
 		AgentID:             event.AgentID,

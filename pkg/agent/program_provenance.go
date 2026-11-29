@@ -43,6 +43,12 @@ func storedProvenance(origins []string) bus.Provenance {
 	return bus.NewProvenance(conv...)
 }
 
+// StoredProvenance is storedProvenance for a durable record read outside this
+// package (the gateway's question-card resume): same rule, empty is unresolved.
+func StoredProvenance(origins []string) bus.Provenance {
+	return storedProvenance(origins)
+}
+
 // sessionLineageProvenance returns the stored provenance a turn of sessionID
 // must join (I-2 "a turn's provenance"): lineage is true for a lineage
 // session, whose stored provenance is joined into every turn; false for a
