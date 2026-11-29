@@ -286,6 +286,104 @@ class SessionKindLabels1931Test(unittest.TestCase):
                         copy_function=shutil.copy2)
         self.assertEqual(before, snapshot(self.home), "FIRST complete backup restores pre-script state")
 
+    # Code-review round (grill-code MIN-1..MIN-3); each test ships with its fix.
+
+    def load_module(self):
+        spec = importlib.util.spec_from_file_location("oneoff_1931_review", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_lone_surrogate_is_rewritten_with_value_kept(self):  # MIN-1
+        self.seed(corrupt=False)
+        path = self.home / "sessions" / "s20" / "meta.json"
+        path.parent.mkdir()
+        # Valid JSON whose string holds a lone surrogate: not encodable as UTF-8.
+        path.write_bytes(b'{"id": "s20", "type": "main", "title": "a\\udc00b", "channel": "main"}')
+        code, output = self.invoke("--home", self.home, "--apply", "--backup-dir", self.backup)
+        self.assertEqual(0, code, output)
+        self.assertNotIn("Traceback", output)
+        data = json.loads(path.read_bytes())
+        self.assertEqual("", data["channel"])
+        self.assertEqual("a\udc00b", data["title"], "the surrogate value is unchanged")
+        self.assertIn(b"\\udc00", path.read_bytes(), "written back as the same escape")
+        self.assertEqual(b'{"id": "s20", "type": "main", "title": "a\\udc00b", "channel": "main"}',
+                         (self.backup / "sessions" / "s20" / "meta.json").read_bytes())
+
+    def test_any_rewrite_failure_takes_exit_3(self):  # MIN-1: not only OSError
+        self.seed(corrupt=False)
+        originals = self.originals()
+        module = self.load_module()
+        real_replace = os.replace
+        failed_path = self.home / "sessions" / SELECTED[1] / "meta.json"
+
+        def fail_second(source, destination, *args, **kwargs):
+            if Path(destination) == failed_path:
+                raise ValueError("injected non-OSError failure")
+            return real_replace(source, destination, *args, **kwargs)
+
+        captured = io.StringIO()
+        with mock.patch.object(module.os, "replace", side_effect=fail_second):
+            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+                code = module.main(["--home", str(self.home), "--apply", "--backup-dir", str(self.backup)])
+        output = captured.getvalue()
+        self.assertEqual(3, code, output)
+        self.assertIn("injected non-OSError failure", output)
+        self.assertIn("Do not start the instance", output)
+        for sid in SELECTED[1:]:
+            self.assertEqual(originals[sid], (self.home / "sessions" / sid / "meta.json").read_bytes())
+        self.assert_complete_backup(self.backup, originals)
+        leftovers = [p for p in (self.home / "sessions").rglob(".meta.json.1931-*")]
+        self.assertEqual([], leftovers, "temporary file removed")
+
+    def test_apply_keeps_owner_and_refuses_another_user(self):  # MIN-2
+        self.seed(corrupt=False)
+        owners = {sid: (self.home / "sessions" / sid / "meta.json").stat() for sid in SELECTED}
+        module = self.load_module()
+        other = os.stat(self.home).st_uid + 1 or 1
+        before = snapshot(self.root)
+        captured = io.StringIO()
+        with mock.patch.object(module.os, "geteuid", return_value=other):
+            with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+                refused = module.main(["--home", str(self.home), "--apply", "--backup-dir", str(self.backup)])
+                dry = module.main(["--home", str(self.home)])
+        self.assertEqual(2, refused, captured.getvalue())
+        self.assertIn("instance user", captured.getvalue())
+        self.assertEqual(0, dry, "a dry run reads only and is allowed for any user")
+        self.assertEqual(before, snapshot(self.root), "refusal writes nothing")
+        code, output = self.invoke("--home", self.home, "--apply", "--backup-dir", self.backup)
+        self.assertEqual(0, code, output)
+        for sid, old in owners.items():
+            for path in (self.home / "sessions" / sid / "meta.json",
+                         self.backup / "sessions" / sid / "meta.json"):
+                new = path.stat()
+                self.assertEqual((old.st_uid, old.st_gid), (new.st_uid, new.st_gid), f"owner kept: {path}")
+
+    def test_symlinked_meta_or_session_folder_is_refused(self):  # MIN-3
+        self.seed(corrupt=False)
+        outside = self.root / "outside"
+        outside.mkdir()
+        target_file = outside / "meta.json"
+        target_file.write_text('{"type": "main", "channel": "main"}', encoding="utf-8")
+        linked_dir = outside / "linked-session"
+        linked_dir.mkdir()
+        (linked_dir / "meta.json").write_text('{"type": "main", "channel": "main"}', encoding="utf-8")
+        (self.home / "sessions" / "s21").mkdir()
+        (self.home / "sessions" / "s21" / "meta.json").symlink_to(target_file)
+        (self.home / "sessions" / "s22").symlink_to(linked_dir, target_is_directory=True)
+        outside_before = snapshot(outside)
+        originals = self.originals()
+        code, output = self.invoke("--home", self.home, "--apply", "--backup-dir", self.backup)
+        self.assertEqual(1, code, output)
+        self.assertIn("s21", output)
+        self.assertIn("s22", output)
+        self.assertTrue((self.home / "sessions" / "s21" / "meta.json").is_symlink(), "symlink not replaced")
+        self.assertTrue((self.home / "sessions" / "s22").is_symlink())
+        self.assertEqual(outside_before, snapshot(outside), "symlink targets untouched")
+        self.assertFalse((self.backup / "sessions" / "s21").exists())
+        self.assertFalse((self.backup / "sessions" / "s22").exists())
+        self.assert_complete_backup(self.backup, originals)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
