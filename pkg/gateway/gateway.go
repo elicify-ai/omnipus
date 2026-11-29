@@ -32,6 +32,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
@@ -52,6 +53,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/cron"
 	"github.com/elicify-ai/omnipus/pkg/email"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/health"
 	"github.com/elicify-ai/omnipus/pkg/heartbeat"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -642,13 +644,14 @@ func (rc *runContextWithOptions) initializeLoggingAndDataModel() (error, bool) {
 
 // loadConfigAndProvider loads credentials and configuration, seeds agents, and installs the provider catalog.
 func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
-	// Skills & Tools C-19: the one-time skill-permissions upgrade rewrites
-	// config.json and the agent records, so it runs before config is loaded
-	// and therefore before the agent loop can start any turn. A failed agent
-	// write is logged by the upgrade naming the agent; that agent stays
-	// pending and the next boot retries it.
-	if err := skillperm.Run(rc.homePath, skillperm.Options{}); err != nil {
-		slog.Error("gateway: skill permissions upgrade did not finish", "error", err)
+	// Skills & Tools C-19 step A: each agent record that still holds a
+	// per-agent Skill value converts itself in one write, before config is
+	// loaded (step B runs inside that load) and therefore before the agent
+	// loop can start any turn. A record that cannot be written is logged
+	// naming its file, keeps applying its old values through the read
+	// overlay, and is tried again at the next start.
+	if _, err := skillperm.ConvertAgentRecords(rc.homePath, agentstore.New(rc.homePath)); err != nil {
+		slog.Error("gateway: some agent records keep their old skill permissions until the next start", "error", err)
 	}
 
 	// Construct and unlock the credential store BEFORE loading config, per the
@@ -897,6 +900,10 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 		slog.Warn("gateway: skills start-up audit lines were not all written", "error", replayErr)
 	}
 	skillsBootReport = skills.SyncReport{}
+
+	// Skills & Tools C-3: the old trust word this start's load converted
+	// gets its one audit entry now that the audit logger is open.
+	rc.auditOldTrustConversion()
 
 	// ADR-068 FR-046: an agent-path OAuth refresh (providers'
 	// NewStoreOAuthTokenSource, invoked mid-turn) mints a NEW access+refresh
@@ -1522,8 +1529,10 @@ func (rc *runContextWithOptions) wireSystemTools() {
 		ConfigPath:   rc.configPath,
 		GetCfg:       rc.agentLoop.GetConfig,
 		MutateConfig: rc.agentLoop.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error {
-			return config.SaveConfig(rc.configPath, c)
+		// Skills & Tools C-19: system-agent saves are named operations,
+		// each one config.UpdateConfigFile call.
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			return config.UpdateConfigFile(rc.configPath, change, opts...)
 		},
 		// omnipus-system-agent FR-085: tool writes to providers, MCP servers
 		// and channel instances take the Settings config write lock first
@@ -2316,5 +2325,26 @@ func runBrowserCacheTrimSchedule(ctx context.Context, pool browserCacheTrimSched
 			}
 		}()
 		last = time.Now()
+	}
+}
+
+// auditOldTrustConversion writes the one audit entry of an old
+// sandbox.skill_trust word that this start's config load converted
+// (Skills & Tools C-3, S-33): resource sandbox.skill_trust, the old word,
+// the new value, actor system. It reads the conversion the boot load kept in
+// memory (config.Config.TrustConversion) and stores nothing, so a second
+// start finds no old word and writes none. A failed write is logged at
+// Error; the converted value stands either way. With the audit log off
+// there is no entry, as for every setting change.
+func (rc *runContextWithOptions) auditOldTrustConversion() {
+	from, to, ok := rc.cfg.TrustConversion()
+	if !ok || rc.agentLoop == nil {
+		return
+	}
+	logger := rc.agentLoop.AuditLogger() // nil when the audit log is off: no entry
+	ctx := context.WithValue(context.Background(), ctxkey.UserContextKey{}, "system")
+	if err := audit.EmitSecuritySettingChange(ctx, logger, "sandbox.skill_trust", from, to); err != nil {
+		slog.Error("gateway: the skill trust conversion audit entry was not written",
+			"from", from, "to", to, "error", err)
 	}
 }

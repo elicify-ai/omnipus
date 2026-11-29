@@ -295,6 +295,9 @@ func (s *Store) MutateStateWithAgentMD(id, expectedRevision string, mutate func(
 			if readErr != nil {
 				return readErr
 			}
+			if convErr := s.convertedState(id, current, oldEntity); convErr != nil {
+				return convErr
+			}
 			if current.Revision != expectedRevision {
 				return fmt.Errorf("%w: expected %s, current %s", ErrRevisionConflict, expectedRevision, current.Revision)
 			}

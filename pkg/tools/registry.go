@@ -244,8 +244,8 @@ func (r *ToolRegistry) RegisterMCP(tool Tool) {
 }
 
 // RegisterHiddenMCP is RegisterMCP's RegisterHidden counterpart: the
-// hardened entry point for a deferred/hidden MCP tool registration
-// (serverIsDeferred in pkg/agent/loop_mcp.go). See RegisterMCP for the
+// hardened entry point for a hidden MCP tool registration (MCP discovery
+// on, pkg/agent/loop_mcp.go::registerServerTools). See RegisterMCP for the
 // full rationale.
 func (r *ToolRegistry) RegisterHiddenMCP(tool Tool) {
 	r.mu.Lock()

@@ -25,7 +25,6 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	"github.com/elicify-ai/omnipus/pkg"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -40,6 +39,10 @@ const CurrentVersion = 1
 
 // Config is the current config structure with version support
 type Config struct {
+	// trustFrom and trustTo carry the old trust word the boot load converted
+	// (C-3); in memory only (TrustConversion).
+	trustFrom, trustTo string
+
 	Version  int                              `json:"version"             yaml:"-"` // schema version for migration
 	Agents   AgentsConfig                     `json:"agents"              yaml:"-"`
 	Bindings []AgentBinding                   `json:"bindings,omitempty"  yaml:"-"`
@@ -500,8 +503,8 @@ type AgentsConfig struct {
 	// ever re-inject the roster into config.json, no matter how populated
 	// this field is at the time of the call. Before this fix, the field's
 	// ordinary `json:"list,omitempty"` tag meant ANY config.json write
-	// (e.g. a bare `system.config.set gateway.log_level`, or
-	// SaveConfigLocked) re-serialized the ENTIRE live roster back into
+	// (e.g. a bare `system.config.set gateway.log_level`, or a struct-based
+	// save) re-serialized the ENTIRE live roster back into
 	// config.json, silently degrading ADR-054's headline guarantee
 	// ("config.json no longer carries the roster") from a structural
 	// property into a best-effort self-healing loop.
@@ -725,7 +728,24 @@ type AgentToolsCfg struct {
 // run time (strictest wins). No backfill (Hard Constraint 6).
 type AgentSkillsCfg struct {
 	Policies map[string]ToolPolicy `json:"policies"`
+
+	// kept is the agent's old per-agent Skill value while its record keeps
+	// its old form (C-19 inventory rule, W-02): the agent's value of every
+	// skill without its own override. In memory only, never serialized.
+	kept ToolPolicy
 }
+
+// KeptSkillPolicy is the agent's kept old Skill value, "" when none.
+func (c *AgentSkillsCfg) KeptSkillPolicy() ToolPolicy {
+	if c == nil {
+		return ""
+	}
+	return c.kept
+}
+
+// SetKeptSkillPolicy installs the kept old Skill value on a record read
+// with its converted view (pkg/skillperm read overlay).
+func (c *AgentSkillsCfg) SetKeptSkillPolicy(v ToolPolicy) { c.kept = v }
 
 // ToolPolicy defines the access policy for a tool on a specific agent.
 // TODO(#70): Consolidate with policy.ToolPolicy to avoid duplicate type definitions.
@@ -1932,46 +1952,6 @@ type ToolsConfig struct {
 	// not rename the JSON tag or existing deployments will silently lose their
 	// duration bounds on next restart.
 	ServeWorkspace ServeWorkspaceConfig `json:"serve_workspace,omitempty" yaml:"-"`
-
-	// Manifest controls the tool-manifest optimization (v0.1.0). When
-	// Compressed is true (the default), only the high-frequency "full" tools
-	// plus ToolSearch are sent as callable defs each turn; all other
-	// allowed tools appear in a compact manifest block in the system context
-	// and are made callable on demand via ToolSearch. When false, every tool is
-	// sent as a full callable def every turn (legacy behavior; backward-compat
-	// kill-switch).
-	Manifest ManifestConfig `json:"manifest" yaml:"manifest,omitempty"`
-}
-
-// ManifestConfig holds settings for the tool-manifest optimization.
-// Maps to config.json: tools.manifest.*
-type ManifestConfig struct {
-	// Compressed controls whether the manifest optimization is active.
-	// Default: true (enabled). When false, every tool is sent full (legacy behavior).
-	// No write path sets it (Skills & Tools C-22): PUT /api/v1/config and
-	// set_config refuse a change, and PUT /api/v1/performance no longer takes it.
-	Compressed bool `json:"compressed" yaml:"compressed,omitempty"`
-
-	// PreviewAllLazy reverts ADR-071 D3's three-tier visibility split: when
-	// true, tools.ToolManifestVisibility returns ManifestPreviewed for EVERY
-	// ManifestLazy tool, restoring the pre-D3 behavior where the whole lazy
-	// catalog (Tier 2 + Tier 3) appears as preview lines in the compressed
-	// manifest block. Default: false (the three-tier split — 17 always-listed,
-	// 8 previewed, 63 search-only — is active on a fresh install and on every
-	// upgrade). It does NOT revert User Story 1's permission filtering of
-	// ToolSearch results, nor the per-(agent,session) scoping of the loaded-
-	// tool set (ADR-071 §4.6) — those hold regardless of this flag.
-	//
-	// This is a stored-configuration dial, not an environment variable and
-	// not a settings-screen control, read live inside ToolManifestVisibility
-	// on every turn (no restart needed to flip it). It is explicitly
-	// time-boxed (FR-043): it exists only to survive the operator observation
-	// window for the omnipus_toolsearch_zero_result_total and
-	// omnipus_toolsearch_no_followup_total detection counters
-	// (pkg/gateway/metrics.go) — once those counters have produced enough
-	// data to validate the split or motivate a widened Tier 2, this field
-	// MUST be deleted in the same change that acts on that data.
-	PreviewAllLazy bool `json:"preview_all_lazy,omitempty" yaml:"preview_all_lazy,omitempty"`
 }
 
 // RunInWorkspaceConfig holds dev-mode configuration for the web_serve tool.
@@ -2404,10 +2384,6 @@ type SearchCacheConfig struct {
 type MCPServerConfig struct {
 	// Enabled indicates whether this MCP server is active
 	Enabled bool `json:"enabled"`
-	// Deferred controls whether this server's tools are registered as hidden (deferred/discovery mode).
-	// When nil, the global Discovery.Enabled setting applies.
-	// When explicitly set to true or false, it overrides the global setting for this server only.
-	Deferred *bool `json:"deferred,omitempty"`
 	// Command is the executable to run (e.g., "npx", "python", "/path/to/server")
 	Command string `json:"command"`
 	// Args are the arguments to pass to the command
@@ -2577,8 +2553,7 @@ func freshInstallConfig() (*Config, error) {
 func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealWriteHook) (*Config, error) {
 	logger.Debugf("loading config from %s", path)
 
-	data, err := os.ReadFile(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			logger.WarnF("config file not found, using default config", map[string]any{"path": path})
 			return freshInstallConfig()
@@ -2586,7 +2561,65 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		logger.Errorf("failed to read config file: %v", err)
 		return nil, err
 	}
+	data, conversion, err := loadConvertedConfigBytes(path, onSelfHeal)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := decodeConfigData(data, path, onSelfHeal)
+	if err != nil {
+		return nil, err
+	}
+	cfg.applyLoadConversion(conversion)
+	return cfg, nil
+}
 
+// DecodeDocument decodes a config.json document the way the load decodes
+// the converted view: the same decoders, defaults, normalisation and checks.
+// It is pure: no file access, no lock, no repair write and no load warning
+// (Skills & Tools C-19 named operations), so a change callback may call it
+// on the document read inside the writer lock.
+func DecodeDocument(m map[string]any) (*Config, error) {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("config: encode document: %w", err)
+	}
+	return decodeConfigData(data, "", nil)
+}
+
+// DecodeConfigView decodes stored config.json bytes (a ConfigWrite.Bytes)
+// into the config the turns use: the converted view of the bytes, with the
+// deferred-file projection and its kept old Skill value, decoded as
+// DecodeDocument does. path names the file whose home holds the skills, for
+// the skill list an old-shape file needs. It takes no lock and writes
+// nothing; the trust-conversion audit belongs to the boot load only.
+func DecodeConfigView(path string, stored []byte) (*Config, error) {
+	m, err := decodeConfigObject(stored)
+	if err != nil {
+		return nil, err
+	}
+	var inv SkillInventory
+	if hasOldShapeConfig(m) {
+		inv = readSkillInventory(filepath.Dir(path))
+	}
+	view, conv, err := ConvertConfigJSON(stored, inv)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := decodeConfigData(view, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	conv.TrustFrom, conv.TrustTo = "", ""
+	cfg.applyLoadConversion(conv)
+	return cfg, nil
+}
+
+// decodeConfigData is the load's decode of the converted view data. path ""
+// is the pure decode (DecodeDocument): the load-time repairs change only the
+// decoded config, never the file, and the boot-only work and load warnings
+// are skipped.
+func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*Config, error) {
+	var err error
 	// First, try to detect config version by reading the version field.
 	// A POINTER so an absent "version" key is distinguishable from an
 	// explicit "version": 0 — the two need different errors (a missing field
@@ -2623,7 +2656,11 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		// Remove unsupported SearXNG settings and roles from the persisted
 		// file before later load-time repairs read it again. A failed rewrite
 		// is a visible load error, not an in-memory-only correction.
-		if err := scrubSearXNGConfig(cfg, path, data, onSelfHeal); err != nil {
+		if path == "" {
+			if _, _, err := scrubSearXNGBytes(cfg, data); err != nil {
+				return nil, err
+			}
+		} else if err := scrubSearXNGConfig(cfg, path, onSelfHeal); err != nil {
 			return nil, err
 		}
 
@@ -2733,7 +2770,9 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// omnipus-system-agent FR-120 / K17: there is no default agent. A
 	// leftover agents.defaults.default_agent_id is ignored, with a warning on
 	// every load and reload, never migrated.
-	warnIgnoredDefaultAgentKey(data)
+	if path != "" {
+		warnIgnoredDefaultAgentKey(data)
+	}
 
 	// ADR-029 FR-029/OBS-001: enforce the two-representation rule. A channel
 	// instance that carries BOTH a bound representation (WorkspaceID + Identity)
@@ -2755,13 +2794,6 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// migrateCLITokenOutOfUsers in cli_token_migration.go.
 	migrateCLITokenOutOfUsers(cfg, path, onSelfHeal)
 
-	// Skills & Tools C-2: the skill-map self-heal, the skills twin of
-	// ReconcileToolPolicyCeiling, runs on every load once the C-19 upgrade
-	// is done (see skill_map_heal.go).
-	if err := healSkillMapsOnLoad(cfg, path, onSelfHeal); err != nil {
-		return nil, err
-	}
-
 	// Single-account diagnostic (single-user model follow-up): advisory
 	// only — every configured Gateway.Users account authenticates fine
 	// today (checkBearerAuth/authenticateWS/withOptionalAuth in
@@ -2775,7 +2807,9 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// package doc for why a destructive self-heal here is unsafe (it would
 	// race a second account's own in-flight login). Runs on every load,
 	// all config versions.
-	warnAboutExtraUsers(cfg.Gateway.Users)
+	if path != "" {
+		warnAboutExtraUsers(cfg.Gateway.Users)
+	}
 
 	// Auto-detect gateway.public_url from $DEVPOD_PREVIEW_URL when unset — see
 	// seedPublicURLFromEnv for the full rationale (Constraint #1 / ADR-044).
@@ -2797,7 +2831,6 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	if err := validateBootConfig(cfg); err != nil {
 		return nil, err
 	}
-
 	return cfg, nil
 }
 
@@ -2839,44 +2872,6 @@ func (c *Config) migrateChannelConfigs() {
 			c.Channels[id] = inst
 		}
 	}
-}
-
-func SaveConfig(path string, cfg *Config) error {
-	if cfg.Version < CurrentVersion {
-		cfg.Version = CurrentVersion
-	}
-
-	// Verify the target directory already exists. SaveConfig is a "save to an
-	// existing location" operation — it does not provision new directory trees.
-	// Callers that need to create a new config path must ensure the directory
-	// exists first (e.g., the first-run gateway path via os.MkdirAll).
-	dir := filepath.Dir(path)
-	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("failed to create directory: directory does not exist: %s", dir)
-	}
-
-	// Filter out virtual models before serializing to config file
-	nonVirtualModels := make([]*ModelConfig, 0, len(cfg.Providers))
-	for _, m := range cfg.Providers {
-		if !m.isVirtual {
-			nonVirtualModels = append(nonVirtualModels, m)
-		}
-	}
-	// Temporarily replace ModelList with filtered version for serialization
-	originalModelList := cfg.Providers
-	cfg.Providers = nonVirtualModels
-
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	// Restore original ModelList after serialization regardless of outcome.
-	cfg.Providers = originalModelList
-	if err != nil {
-		return err
-	}
-	logger.Infof("saving config to %s", path)
-	if err := fileutil.WriteFileAtomic(path, data, 0o600); err != nil {
-		return err
-	}
-	return nil
 }
 
 func (c *Config) AgentHomeBasePath() string {

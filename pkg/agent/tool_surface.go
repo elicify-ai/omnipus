@@ -21,14 +21,15 @@ import (
 // readTurnToolSurface returns the tool levels of the loaded config for one
 // turn (C-15, C-16: a saved change applies to running agents once the config
 // is reloaded). A loop without a loaded config reads the stored levels; an
-// unreadable file then keeps the pre-conversion tiers and is logged.
+// unreadable file is logged and every tool then has its fresh-install
+// starting level.
 func (al *AgentLoop) readTurnToolSurface() tools.ToolSurface {
 	if cfg := al.GetConfig(); cfg != nil {
 		return tools.ToolSurface{Levels: cfg.Sandbox.ToolVisibility}
 	}
 	surface, err := tools.ReadToolSurface(omnipusHome())
 	if err != nil {
-		logger.ErrorCF("agent", "stored tool levels unreadable; this turn keeps the pre-conversion tiers",
+		logger.ErrorCF("agent", "stored tool levels unreadable; this turn uses the fresh-install starting levels",
 			map[string]any{"error": err.Error()})
 		return tools.ToolSurface{}
 	}
@@ -36,10 +37,11 @@ func (al *AgentLoop) readTurnToolSurface() tools.ToolSurface {
 }
 
 // manifestCompressed reports whether this turn sends only part of the
-// catalog with a "More tools" block: always once levels are stored, else
-// the pre-conversion switch.
+// catalog with a "More tools" block: whenever a config is loaded or levels
+// were read (the levels are the only control, C-6). A loop with neither
+// sends every tool.
 func (ts *turnState) manifestCompressed(cfg *config.Config) bool {
-	return ts.toolSurface.Leveled() || (cfg != nil && cfg.Tools.Manifest.Compressed)
+	return ts.toolSurface.Leveled() || cfg != nil
 }
 
 // pruneAdvertisedTools drops every remembered definition that is no longer

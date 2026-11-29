@@ -87,7 +87,7 @@ func ResolveSkillDecision(in SkillDecisionInput) SkillDecision {
 	}
 	d := SkillDecision{Outcome: SkillOutcomeAllow, PermissionOpen: merged == config.ToolPolicyAsk}
 	if !in.Verified {
-		switch trust, _ := config.MigrateLegacySkillTrust(string(in.Trust)); config.SkillTrustLevel(trust) {
+		switch config.SkillTrustOf(string(in.Trust)) {
 		case config.SkillTrustDeny:
 			return SkillDecision{Outcome: SkillOutcomeDeny, Reason: SkillDenyTrust}
 		case config.SkillTrustAsk:
@@ -126,15 +126,27 @@ func ProjectSkillRefusalText(skill, workspace string, reason SkillDenyReason) st
 		"\" is set to Deny in Skills & Tools. Change its permission there to use it."
 }
 
-// SkillPolicyValues returns the stored global value of key and the agent's
-// own override ("" when absent).
+// SkillPolicyValues returns the global value of key and the agent's own
+// override. Where a skill has no global value of its own, the kept old Skill
+// value of a config.json whose conversion is deferred applies, else Ask
+// (C-19, W-02); where the agent has no override, its kept old Skill value
+// applies, else none ("").
 func SkillPolicyValues(cfg *config.Config, agentSkills *config.AgentSkillsCfg, key string) (global, agent config.ToolPolicy) {
 	key = config.NormalizeSkillKey(key)
 	if cfg != nil {
 		global = config.ToolPolicy(cfg.Sandbox.SkillPolicies[key])
+		if global == "" {
+			global = cfg.Sandbox.KeptSkillPolicy()
+		}
+		if global == "" {
+			global = config.ToolPolicyAsk
+		}
 	}
 	if agentSkills != nil {
 		agent = agentSkills.Policies[key]
+		if agent == "" {
+			agent = agentSkills.KeptSkillPolicy()
+		}
 	}
 	return global, agent
 }

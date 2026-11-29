@@ -33,7 +33,7 @@ func (al *AgentLoop) storeNewProjectSkillKeys(ts *turnState) {
 	}
 	cfg := al.GetConfig()
 	if cfg == nil || cfg.Sandbox.SkillPolicies == nil {
-		return // not upgraded yet: the C-19 upgrade gives the keys
+		return // no skill map yet: the load's conversion and heal give the keys
 	}
 	missing := []string{}
 	for slug := range shelf {
@@ -46,7 +46,7 @@ func (al *AgentLoop) storeNewProjectSkillKeys(ts *turnState) {
 		return
 	}
 	err := al.MutateConfig(func(live *config.Config) error {
-		policies, visibility, _, err := skillperm.HealIfUpgraded(configFilePath())
+		policies, visibility, err := skillperm.HealConfigFile(configFilePath())
 		if err != nil {
 			return err
 		}

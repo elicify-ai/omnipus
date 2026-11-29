@@ -21,14 +21,11 @@
 package config
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -204,8 +201,7 @@ func MigrateWebSearchRoles(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 	}
 	web := &cfg.Tools.Web
 
-	raw, err := os.ReadFile(cfgPath)
-	if err != nil {
+	if _, err := os.Stat(cfgPath); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			// A fresh install has no config.json yet: the defaults already
 			// ship the roles and the marker ("the install timestamp"), so
@@ -218,30 +214,62 @@ func MigrateWebSearchRoles(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 		})
 		return
 	}
-	var m map[string]any
-	if err = json.Unmarshal(raw, &m); err != nil {
-		logger.WarnF("web-search roles migration could not parse config.json; retrying next boot", map[string]any{
+	var tavilyDepth, glmSize string
+	ran := false
+	res, err := updateConfigFile(cfgPath, func(m map[string]any) error {
+		ran = decideWebSearchRoles(m, web, &tavilyDepth, &glmSize)
+		return nil
+	})
+	if err != nil && loadRepairRefused("web_search_roles", cfgPath, err) {
+		return
+	}
+	if err != nil {
+		logger.WarnF("failed to persist web-search roles migration to config.json; runtime behavior is still correct "+
+			"(in-memory state is migrated), but the next boot will retry", map[string]any{
 			"path":  cfgPath,
 			"error": err.Error(),
 		})
 		return
 	}
-	tools, _ := m["tools"].(map[string]any)
-	if tools == nil {
-		tools = map[string]any{}
-		m["tools"] = tools
+	if !ran {
+		return
 	}
+	if res.written && onSelfHeal != nil {
+		onSelfHeal(res.Bytes)
+	}
+
+	// Step 7 logging — after the write, with the values actually written.
+	if tavilyDepth != "" {
+		logger.InfoCF("config", "web-search roles migration wrote tavily.search_depth", map[string]any{
+			"value":  tavilyDepth,
+			"reason": "TavilySearchProvider hardcodes search_depth=advanced today; recording advanced preserves today's bill exactly",
+		})
+	}
+	if glmSize != "" {
+		logger.InfoCF("config", "web-search roles migration wrote glm_search.content_size", map[string]any{
+			"value":  glmSize,
+			"reason": "GLMSearchProvider hardcodes content_size=medium today; recording medium preserves today's behavior",
+		})
+	}
+}
+
+// decideWebSearchRoles is the roles decision on the document read inside the
+// config.json writer lock. It reports false, leaving m as it is, when the
+// file's tools.web already records its roles or the decision is deferred.
+func decideWebSearchRoles(m map[string]any, web *WebToolsConfig, tavilyDepth, glmSize *string) bool {
+	// tools and tools.web are attached to m only once the roles are written,
+	// so a gated or deferred decision leaves the document unchanged.
+	tools, _ := m["tools"].(map[string]any)
 	w, _ := tools["web"].(map[string]any)
 	if w == nil {
 		w = map[string]any{}
-		tools["web"] = w
 	}
 
 	// THE GATE — on the FILE, not the overlaid struct (see the header
 	// comment). An explicit empty marker still counts as unmigrated: only a
 	// non-empty string is a completed migration.
 	if webRolesAlreadyDecided(w) {
-		return
+		return false
 	}
 
 	// Step 2: DEFER on the ambiguous install, evaluated BEFORE any mutation.
@@ -250,7 +278,7 @@ func MigrateWebSearchRoles(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 			"recording roles now could cement a broken key; retrying on the next boot", map[string]any{
 			"hint": "store the credential or disable the provider; the pre-migration selection path keeps working meanwhile",
 		})
-		return
+		return false
 	}
 
 	winner := web.migrationWinnerID()
@@ -302,33 +330,13 @@ func MigrateWebSearchRoles(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 		})
 	}
 
-	var tavilyDepth, glmSize string
-	written, err := writeMigratedConfig(cfgPath, m, w, web, step9, step8, &tavilyDepth, &glmSize)
-	if err != nil {
-		logger.WarnF("failed to persist web-search roles migration to config.json; runtime behavior is still correct "+
-			"(in-memory state is migrated), but the next boot will retry", map[string]any{
-			"path":  cfgPath,
-			"error": err.Error(),
-		})
-		return
+	if tools == nil {
+		tools = map[string]any{}
+		m["tools"] = tools
 	}
-	if onSelfHeal != nil {
-		onSelfHeal(written)
-	}
-
-	// Step 7 logging — after the write, with the values actually written.
-	if tavilyDepth != "" {
-		logger.InfoCF("config", "web-search roles migration wrote tavily.search_depth", map[string]any{
-			"value":  tavilyDepth,
-			"reason": "TavilySearchProvider hardcodes search_depth=advanced today; recording advanced preserves today's bill exactly",
-		})
-	}
-	if glmSize != "" {
-		logger.InfoCF("config", "web-search roles migration wrote glm_search.content_size", map[string]any{
-			"value":  glmSize,
-			"reason": "GLMSearchProvider hardcodes content_size=medium today; recording medium preserves today's behavior",
-		})
-	}
+	tools["web"] = w
+	patchMigratedConfig(w, web, step9, step8, tavilyDepth, glmSize)
+	return true
 }
 
 // setKeyedEnabled flips one keyed provider's Enabled flag in memory.
@@ -340,8 +348,8 @@ func setKeyedEnabled(web *WebToolsConfig, id string, on bool) {
 	}
 }
 
-// writeMigratedConfig patches the raw-JSON map with the migration's output
-// and rewrites config.json atomically — cli_token_migration.go's technique:
+// patchMigratedConfig patches the raw-JSON map with the migration's output;
+// the caller writes it through UpdateConfigFile — cli_token_migration.go's technique:
 // unmarshal into map[string]any, mutate, re-emit with json.MarshalIndent.
 // What it preserves is UNMODELLED keys; whitespace and key order are NOT
 // preserved (this is not a byte patch).
@@ -351,16 +359,14 @@ func setKeyedEnabled(web *WebToolsConfig, id string, on bool) {
 // values are synced into the in-memory struct so memory and disk cannot
 // disagree after a successful write. The out-params carry what was written
 // so the caller can log with its reason.
-func writeMigratedConfig(
-	path string,
-	m map[string]any,
+func patchMigratedConfig(
 	w map[string]any,
 	web *WebToolsConfig,
 	step9ID string,
 	step8 bool,
 	tavilyDepthOut *string,
 	glmSizeOut *string,
-) ([]byte, error) {
+) {
 	w["default_provider"] = web.DefaultProvider
 	w["fallback_provider"] = web.FallbackProvider
 	w["roles_migrated_at"] = web.RolesMigratedAt
@@ -408,12 +414,4 @@ func writeMigratedConfig(
 		}
 	}
 
-	out, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("serialize config for web-roles migration: %w", err)
-	}
-	if err := fileutil.WriteFileAtomic(path, out, 0o600); err != nil {
-		return nil, fmt.Errorf("write config for web-roles migration: %w", err)
-	}
-	return out, nil
 }

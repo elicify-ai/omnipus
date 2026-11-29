@@ -12143,24 +12143,6 @@ func (e SkillTrustUpdateResponseAppliedLevel) Valid() bool {
 	}
 }
 
-// Defines values for SkillUpgradeUnfinishedAgentReason.
-const (
-	SkillUpgradeUnfinishedAgentReasonUnreadable  SkillUpgradeUnfinishedAgentReason = "unreadable"
-	SkillUpgradeUnfinishedAgentReasonWriteFailed SkillUpgradeUnfinishedAgentReason = "write_failed"
-)
-
-// Valid indicates whether the value is a known member of the SkillUpgradeUnfinishedAgentReason enum.
-func (e SkillUpgradeUnfinishedAgentReason) Valid() bool {
-	switch e {
-	case SkillUpgradeUnfinishedAgentReasonUnreadable:
-		return true
-	case SkillUpgradeUnfinishedAgentReasonWriteFailed:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for SlashCommandDelivery.
 const (
 	SlashCommandDeliveryAgent  SlashCommandDelivery = "agent"
@@ -18854,10 +18836,10 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id).
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id). "skills_not_listable" is a 409 from PATCH /security/permissions, DELETE /mcp-servers/{id} and PATCH /mcp-servers/{id}: nothing was saved, because config.json still holds a skill permission from before the upgrade and the skills it applies to can't be listed right now, so saving would lose it (details.reason, details.workspace_id; the error text says what to do).
 	Code *string `json:"code,omitempty"`
 
-	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
+	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart. For `skills_not_listable`: `reason`, one of `mount_unavailable` (a workspace folder mount isn't available), `mount_record_unreadable` (a workspace's folder list can't be read), `skills_folder_unreadable` (the skills folder can't be read) and `workspace_list_unreadable` (the list of workspaces can't be read); and `workspace_id`, present when one workspace is the cause.
 	Details *map[string]interface{} `json:"details,omitempty"`
 
 	// Error Human-readable error message.
@@ -23885,9 +23867,6 @@ type PermissionSettings struct {
 	// SkillVisibility Global level of every installed and project skill (sandbox.skill_visibility), keyed like skill_policies.
 	SkillVisibility map[string]ModelVisibility `json:"skill_visibility"`
 
-	// UpgradeUnfinished Skills & Tools spec C-2, C-19 "The notice" (ruling spec-gaps-1): the agents the one-time skill-permissions upgrade has not finished for, read from the upgrade ledger on every request. Absent when there is nothing to list. Not part of PermissionSettingsPatch.
-	UpgradeUnfinished *[]SkillUpgradeUnfinishedAgent `json:"upgrade_unfinished,omitempty"`
-
 	// Visibility Global level of every tool (sandbox.tool_visibility): static tool names and mcp_<server>_* keys; an exact tool key overrides its server key.
 	Visibility map[string]ModelVisibility `json:"visibility"`
 }
@@ -28102,18 +28081,6 @@ type SkillTrustUpdateResponse struct {
 
 // SkillTrustUpdateResponseAppliedLevel The skill trust level now active.
 type SkillTrustUpdateResponseAppliedLevel string
-
-// SkillUpgradeUnfinishedAgent Skills & Tools spec C-19 "The notice" (ruling spec-gaps-1): one agent the one-time skill-permissions upgrade has not finished for. write_failed = its record could not be saved (it stays pending and the next start retries it); unreadable = its record could not be read at the snapshot, listed only while the record file still exists.
-type SkillUpgradeUnfinishedAgent struct {
-	// AgentId The agent's id.
-	AgentId string `json:"agent_id"`
-
-	// Reason Why the upgrade has not finished for this agent.
-	Reason SkillUpgradeUnfinishedAgentReason `json:"reason"`
-}
-
-// SkillUpgradeUnfinishedAgentReason Why the upgrade has not finished for this agent.
-type SkillUpgradeUnfinishedAgentReason string
 
 // SlashCommand A single slash command available on a given surface, as returned by GET /api/v1/commands. The web chat palette renders these. Aliases and deprecated command names are NOT returned as separate entries.
 type SlashCommand struct {

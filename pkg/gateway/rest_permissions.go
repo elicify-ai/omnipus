@@ -29,7 +29,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/security"
-	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -122,6 +121,11 @@ func (a *restAPI) patchPermissionSettings(w http.ResponseWriter, r *http.Request
 	}
 	a.configMu.Unlock()
 	if err != nil {
+		// Skills & Tools C-19: a save refused because the skill list is
+		// incomplete is 409 skills_not_listable, never the generic 500.
+		if writeSkillListRefusal(w, err) {
+			return
+		}
 		slog.Error("rest: write permission settings", "error", err)
 		jsonErr(w, http.StatusInternalServerError, permNotSaved)
 		return
@@ -357,7 +361,7 @@ func permissionChanges(stored sandboxSection, req permissionPatch) []permissionC
 		}
 	}
 	if req.trust != nil {
-		old, _ := config.MigrateLegacySkillTrust(stored.SkillTrust)
+		old := string(config.SkillTrustOf(stored.SkillTrust))
 		if old != *req.trust || stored.SkillTrust != *req.trust {
 			out = append(out, permissionChange{field: "skill_trust", old: old, new: *req.trust})
 		}
@@ -396,11 +400,14 @@ type sandboxSection struct { // not-wire-format: the server reads its own config
 }
 
 // readSandboxSection reads the stored values from config.json.
+//
+// It reads the converted view (config.ReadConfigView, Skills & Tools C-19
+// B17), so GET and the PATCH compare see the same values as the turns.
 func readSandboxSection(path string) (sandboxSection, error) {
 	var doc struct {
 		Sandbox sandboxSection `json:"sandbox"`
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := config.ReadConfigView(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return doc.Sandbox, nil
 	}
@@ -425,7 +432,7 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	if err != nil {
 		return gen.PermissionSettings{}, fmt.Errorf("list installed skills: %w", err)
 	}
-	trust, _ := config.MigrateLegacySkillTrust(stored.SkillTrust)
+	trust := string(config.SkillTrustOf(stored.SkillTrust))
 	out := gen.PermissionSettings{
 		Policies:        map[string]gen.ToolPolicy{},
 		SkillPolicies:   map[string]gen.ToolPolicy{},
@@ -448,22 +455,6 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	}
 	for k, v := range stored.SkillVisibility {
 		out.SkillVisibility[k] = gen.ModelVisibility(v)
-	}
-	// C-19 "The notice" (ruling spec-gaps-1): the agents the upgrade has not
-	// finished for, read from the ledger on every request; absent when none.
-	unfinished, err := skillperm.UnfinishedAgents(a.homePath)
-	if err != nil {
-		return gen.PermissionSettings{}, fmt.Errorf("read the skill permissions upgrade ledger: %w", err)
-	}
-	if len(unfinished) > 0 {
-		list := make([]gen.SkillUpgradeUnfinishedAgent, 0, len(unfinished))
-		for _, u := range unfinished {
-			list = append(list, gen.SkillUpgradeUnfinishedAgent{
-				AgentId: u.AgentID,
-				Reason:  gen.SkillUpgradeUnfinishedAgentReason(u.Reason),
-			})
-		}
-		out.UpgradeUnfinished = &list
 	}
 	return out, nil
 }

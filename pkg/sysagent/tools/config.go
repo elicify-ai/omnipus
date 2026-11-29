@@ -131,10 +131,9 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 
 	// Capture prevValue before mutation (under the same lock as the mutation),
 	// and observe what the config actually holds afterwards. Everything happens
-	// inside the one WithConfig closure so the "did it land" answer is read from
-	// the same config the write mutated, under the same lock — and so a failed
-	// check rides WithConfig's own rollback (deps.go: fn error restores the
-	// pre-mutation snapshot and never calls SaveConfigLocked).
+	// inside the one set_config operation (setConfigOperation, under the
+	// config.json lock) so the "did it land" answer is read from the same
+	// typed copy the write mutated — and so a failed check writes nothing.
 	//
 	// validateConfigKey (the deny/allow-list gate) runs INSIDE this closure now,
 	// not before it. It used to be a lock-free pre-check, which was fine while
@@ -148,7 +147,10 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	var denyErr, schemaErr, setErr, landErr, inputErr error
 	var prevValue, storedValue any
 	var normalised []string
-	err := t.deps.withGenericConfigWrite(key, value, func(cfg *config.Config) error {
+	// Skills & Tools C-19 named operation: today's checks and dotSet run on
+	// a typed copy of the document read inside the config.json lock; only
+	// the key's subtree is written back, rebuilt member by member.
+	typedSet := func(cfg *config.Config) error {
 		// Validate that the key refers to a known, non-security-critical
 		// config path to prevent arbitrary injection and privilege escalation.
 		// #904 D15/D21: the global tool-iteration limit and its env-import
@@ -213,7 +215,14 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			return fmt.Errorf("WRITE_NOT_APPLIED: %w", landErr)
 		}
 		return nil
+	}
+	err := t.deps.withGenericConfigWrite(key, value, func(m map[string]any) error {
+		return setConfigOperation(m, key, typedSet)
 	})
+	var unshown *config.UnshownFieldsError
+	if errors.As(err, &unshown) {
+		return tools.ErrorResult(errorJSON("NOT_SAVED", unshown.Error(), ""))
+	}
 	if denyErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_KEY", denyErr.Error(),
 			"Use get_config to inspect available config keys"))
@@ -939,15 +948,10 @@ func validateRetiredConfigKey(cfg *config.Config, key string) error {
 	return nil
 }
 
-// manifestCompressedConfigKey is the retired tool-loading switch (Skills &
-// Tools C-6, C-22): the levels replaced it, so no write path sets it. A write
-// at its parent tools.manifest, or a section write that would change it, is
-// refused with retiredToolLoadingText.
-const (
-	manifestCompressedConfigKey     = "tools.manifest.compressed"
-	manifestPreviewAllLazyConfigKey = "tools.manifest.preview_all_lazy"
-	manifestConfigKey               = "tools.manifest"
-)
+// manifestConfigKey is the parent of the retired tool-loading switches
+// (Skills & Tools C-6, C-22): the levels replaced them, so a write at
+// tools.manifest is refused by its name with retiredToolLoadingText.
+const manifestConfigKey = "tools.manifest"
 
 // validatePerformanceOnlyConfigKey refuses a key at or under a
 // performance-only key, in any case spelling. A write AT tools.manifest, the
@@ -967,75 +971,25 @@ func validatePerformanceOnlyConfigKey(cfg *config.Config, key string) error {
 	return nil
 }
 
-// performanceOnlyConfig is the value of the performance-only fields and of
-// the retired tool-loading keys.
+// performanceOnlyConfig is the value of the performance-only fields. The
+// retired tool-loading keys are refused by name only (C-22): no struct field
+// holds them, so nothing compares their values.
 type performanceOnlyConfig struct {
 	maxToolIterations int
 	envImported       bool
-	retired           retiredToolLoadingConfig
-}
-
-// retiredToolLoadingConfig is the stored state of the three retired
-// tool-loading keys (C-22). A server's deferred is kept as its tri-state
-// value ("" unset, "true", "false").
-type retiredToolLoadingConfig struct {
-	manifestCompressed     bool
-	manifestPreviewAllLazy bool
-	serverDeferred         map[string]string
-}
-
-// changedFrom reports which retired key, if any, a write changed. A server
-// that is no longer in the config has no deferred left to change; a server
-// that stays or is added must keep the stored deferred, or leave it unset.
-func (r retiredToolLoadingConfig) changedFrom(before retiredToolLoadingConfig) (string, bool) {
-	if r.manifestCompressed != before.manifestCompressed {
-		return manifestCompressedConfigKey, true
-	}
-	if r.manifestPreviewAllLazy != before.manifestPreviewAllLazy {
-		return manifestPreviewAllLazyConfigKey, true
-	}
-	ids := make([]string, 0, len(r.serverDeferred))
-	for id := range r.serverDeferred {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		if r.serverDeferred[id] != before.serverDeferred[id] {
-			return "tools.mcp.servers." + id + ".deferred", true
-		}
-	}
-	return "", false
 }
 
 func snapshotPerformanceOnlyConfig(cfg *config.Config) performanceOnlyConfig {
-	deferred := make(map[string]string, len(cfg.Tools.MCP.Servers))
-	for id, server := range cfg.Tools.MCP.Servers {
-		deferred[id] = ""
-		if server.Deferred != nil {
-			deferred[id] = strconv.FormatBool(*server.Deferred)
-		}
-	}
 	return performanceOnlyConfig{
 		maxToolIterations: cfg.Agents.Defaults.MaxToolIterations,
 		envImported:       cfg.Agents.Defaults.MaxToolIterationsEnvImported,
-		retired: retiredToolLoadingConfig{
-			manifestCompressed:     cfg.Tools.Manifest.Compressed,
-			manifestPreviewAllLazy: cfg.Tools.Manifest.PreviewAllLazy,
-			serverDeferred:         deferred,
-		},
 	}
 }
 
 // checkPerformanceOnlyConfigUnchanged refuses a write that changed a
-// performance-only field or a retired tool-loading key through an ancestor
-// key.
+// performance-only field through an ancestor key.
 func checkPerformanceOnlyConfigUnchanged(key string, before performanceOnlyConfig, cfg *config.Config) error {
 	after := snapshotPerformanceOnlyConfig(cfg)
-	if retiredKey, changed := after.retired.changedFrom(before.retired); changed {
-		return fmt.Errorf("config key %q is not writable via this tool with this value: it would change %s (%s); "+
-			"leave it out of the object",
-			key, retiredKey, retiredToolLoadingText)
-	}
 	if after.maxToolIterations == before.maxToolIterations && after.envImported == before.envImported {
 		return nil
 	}

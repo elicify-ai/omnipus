@@ -11,8 +11,14 @@ package skillperm
 // workspace no longer exists, or every mount of the workspace was read in
 // full and none holds the slug. A workspace whose mounts cannot be read in
 // full keeps its keys.
+//
+// The config maps are edited inside UpdateConfigFile. Agent records are
+// cleaned afterwards, record by record through agentstore.Store.UpdateRaw:
+// inside each record's own lock the gone keys are checked again, so a key
+// whose skill came back, or an override stored meanwhile, stays (W4-02).
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -20,6 +26,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -75,9 +82,17 @@ func goneProjectKeys(home string, keys []string) (map[string]struct{}, error) {
 // workspaceProjectKeys lists the project keys of workspace w's mounts.
 // complete is false when a mount record or a mount could not be read in full.
 func workspaceProjectKeys(home, w string) (map[string]struct{}, bool) {
+	keys, reason, _ := workspaceProjectKeysChecked(home, w)
+	return keys, reason == ""
+}
+
+// workspaceProjectKeysChecked lists the project keys of workspace w's
+// mounts. reason is empty when the answer is complete; otherwise it is
+// mount_record_unreadable or mount_unavailable, with the observed cause.
+func workspaceProjectKeysChecked(home, w string) (keys map[string]struct{}, reason, cause string) {
 	mounts, ok, dropped := workspace.LoadMountsWithDropStatus(home, w)
 	if !ok || dropped {
-		return nil, false
+		return nil, config.SkillListMountRecordUnreadable, "the folder list of workspace " + w + " can't be read"
 	}
 	pm := make([]skills.ProjectMount, 0, len(mounts))
 	for _, m := range mounts {
@@ -87,13 +102,13 @@ func workspaceProjectKeys(home, w string) (map[string]struct{}, bool) {
 	if err != nil {
 		logger.WarnCF(logComponent, "project skill keys: a mount could not be read in full; its workspace keeps its keys",
 			map[string]any{"workspace_id": w, "error": err.Error()})
-		return nil, false
+		return nil, config.SkillListMountUnavailable, "a folder of workspace " + w + " isn't available (" + err.Error() + ")"
 	}
 	out := make(map[string]struct{}, len(shelf))
 	for _, ps := range shelf {
 		out[config.ProjectSkillKey(w, ps.ID)] = struct{}{}
 	}
-	return out, true
+	return out, "", ""
 }
 
 func keySetRaw(names []string) map[string]struct{} {
@@ -117,9 +132,9 @@ func removeKeys(m map[string]any, gone map[string]struct{}) bool {
 	return removed
 }
 
-// agentRecordFiles lists the agent record files of home, sorted.
-func agentRecordFiles(home string) ([]string, error) {
-	dir := filepath.Join(home, "entities", "agents")
+// agentRecordIDs lists the agent record ids of home, sorted.
+func agentRecordIDs(home string) ([]string, error) {
+	dir := agentstore.RecordsDir(home)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -129,50 +144,19 @@ func agentRecordFiles(home string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") || strings.HasPrefix(e.Name(), ".") {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasPrefix(name, ".") {
 			continue
 		}
-		out = append(out, filepath.Join(dir, e.Name()))
+		out = append(out, strings.TrimSuffix(name, ".json"))
 	}
 	sort.Strings(out)
 	return out, nil
 }
 
-// agentProjectKeys reads each agent record's skills.policies keys. A record
-// that cannot be read or parsed is left out: the C-19 notice reports such
-// records, and the heal changes nothing in them.
-func agentProjectKeys(home string) (map[string]map[string]any, error) {
-	files, err := agentRecordFiles(home)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]map[string]any{}
-	for _, path := range files {
-		rec, err := readJSONMap(path)
-		if err != nil {
-			logger.WarnCF(logComponent, "project skill keys: agent record unreadable; its keys are left as they are",
-				map[string]any{"path": path, "error": err.Error()})
-			continue
-		}
-		out[path] = rec
-	}
-	return out, nil
-}
-
-// agentPolicies returns the tools.skills.policies map of a raw agent record,
-// or nil when it has none.
-func agentPolicies(rec map[string]any) map[string]any {
-	return childMap(childMap(childMap(rec, "tools"), "skills"), "policies")
-}
-
-// removeGoneProjectKeys removes the gone project keys from the two raw
-// config maps and from every readable agent record (written at once). It
-// reports whether a config map changed.
-func removeGoneProjectKeys(home string, rawPolicies, rawVisibility map[string]any) (bool, error) {
-	records, err := agentProjectKeys(home)
-	if err != nil {
-		return false, err
-	}
+// removeGoneProjectKeysFromConfig removes the gone project keys from the two
+// raw config maps and reports whether one changed.
+func removeGoneProjectKeysFromConfig(home string, rawPolicies, rawVisibility map[string]any) (bool, error) {
 	var keys []string
 	for k := range rawPolicies {
 		keys = append(keys, k)
@@ -180,30 +164,49 @@ func removeGoneProjectKeys(home string, rawPolicies, rawVisibility map[string]an
 	for k := range rawVisibility {
 		keys = append(keys, k)
 	}
-	for _, rec := range records {
-		for k := range agentPolicies(rec) {
-			keys = append(keys, k)
-		}
-	}
 	gone, err := goneProjectKeys(home, keys)
 	if err != nil || len(gone) == 0 {
 		return false, err
 	}
-	paths := make([]string, 0, len(records))
-	for p := range records {
-		paths = append(paths, p)
-	}
-	sort.Strings(paths)
-	for _, path := range paths {
-		rec := records[path]
-		if !removeKeys(agentPolicies(rec), gone) {
-			continue
-		}
-		if err := writeJSONMap(path, rec); err != nil {
-			return false, fmt.Errorf("skillperm: remove project skill keys from %s: %w", filepath.Base(path), err)
-		}
-	}
 	changed := removeKeys(rawPolicies, gone)
 	changed = removeKeys(rawVisibility, gone) || changed
 	return changed, nil
+}
+
+// removeGoneProjectKeysFromAgents removes, record by record, the project keys
+// whose workspace or folder is gone from each agent's skills.policies. Each
+// record is read and checked inside its own lock; with an incomplete answer
+// nothing is removed from it. A record that cannot be read is left as it is.
+func removeGoneProjectKeysFromAgents(home string) error {
+	ids, err := agentRecordIDs(home)
+	if err != nil {
+		return err
+	}
+	store := agentstore.New(home)
+	var errs []error
+	for _, id := range ids {
+		_, uerr := store.UpdateRaw(id, func(converted []byte) ([]byte, error) {
+			var rec map[string]any
+			if json.Unmarshal(converted, &rec) != nil {
+				return nil, nil
+			}
+			policies := childMap(childMap(childMap(rec, "tools"), "skills"), "policies")
+			keys := make([]string, 0, len(policies))
+			for k := range policies {
+				keys = append(keys, k)
+			}
+			gone, gerr := goneProjectKeys(home, keys)
+			if gerr != nil {
+				return nil, gerr
+			}
+			if !removeKeys(policies, gone) {
+				return converted, nil
+			}
+			return json.MarshalIndent(rec, "", "  ")
+		})
+		if uerr != nil {
+			errs = append(errs, fmt.Errorf("remove project skill keys from %s: %w", filepath.Base(id), uerr))
+		}
+	}
+	return errors.Join(errs...)
 }

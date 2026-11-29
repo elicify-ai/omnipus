@@ -237,7 +237,7 @@ func (al *AgentLoop) resolveToolPolicyAtExec(
 	// it, operator Deny/Ask cannot block execution. Live deny still means
 	// the agent is gone or the tool is unregistered. Goal-forcing withholds
 	// the door via the offered-set gate (toolNotOfferedRefusal), not here.
-	if tools.ToolManifestTier(toolName) == tools.ManifestInfra {
+	if tools.IsInfraManifestTool(toolName) {
 		if livePolicy == "deny" {
 			return "deny"
 		}
@@ -281,7 +281,7 @@ func (al *AgentLoop) resolveSingleToolPolicy(ts *turnState, toolName string) str
 	if !exists {
 		return "deny"
 	}
-	if tools.ToolManifestTier(toolName) == tools.ManifestInfra {
+	if tools.IsInfraManifestTool(toolName) {
 		if current.Tools == nil {
 			return "deny"
 		}

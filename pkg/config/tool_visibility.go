@@ -4,17 +4,19 @@
 
 package config
 
-// The one-time "tool-loading conversion" (Skills & Tools C-6, C-19 step 3,
-// Dataset D7): the old manifest switches become stored model-visibility
-// levels, so what each agent is sent after the conversion equals what it was
-// sent before. After the conversion the old switches are never read again
-// (ST-Q4 B).
+// Starting levels of tools (Skills & Tools C-6, Dataset D7). A fresh install,
+// and the self-heal for a tool or server with no stored level, start from the
+// compression-on rows of D7: the 36 tools below Full, serve_web Name and
+// short description, every other static tool and every MCP server Hidden.
+// The C-19 config.json conversion reads the old manifest switches of an
+// older config.json (compressed, preview_all_lazy, each server's deferred)
+// once, in the same write that removes them, so what each agent is sent
+// after the conversion equals what it was sent before (ST-Q4 B).
 
-// legacyFullManifestToolNames is the pre-conversion "always sent in full"
-// list (ADR-071/ADR-090, pkg/tools/manifest.go at 4e34afa416). It is
-// migration input only: the conversion reads it once to give these tools the
-// full level. It is never consulted at run time.
-var legacyFullManifestToolNames = map[string]struct{}{
+// fullStartingLevelTools start at the full level. It is the list the old
+// manifest sent in full (ADR-071/ADR-090, pkg/tools/manifest.go at
+// 4e34afa416).
+var fullStartingLevelTools = map[string]struct{}{
 	"AskUserQuestion": {}, "Skill": {}, "append_file": {}, "bash": {},
 	"create_plan": {}, "create_task": {}, "delegate": {}, "edit_file": {},
 	"execute_plan": {}, "fetch_url": {}, "get_workspace": {}, "goal_claim": {},
@@ -26,8 +28,8 @@ var legacyFullManifestToolNames = map[string]struct{}{
 	"stop_plan": {}, "update_task": {}, "write_file": {},
 }
 
-// legacyPreviewedToolNames was the one-line "previewed" tier.
-var legacyPreviewedToolNames = map[string]struct{}{"serve_web": {}}
+// nameAndDescriptionStartingTools start at Name and short description.
+var nameAndDescriptionStartingTools = map[string]struct{}{"serve_web": {}}
 
 // VisibilityConversionServer is one MCP server's old state.
 type VisibilityConversionServer struct {
@@ -35,7 +37,7 @@ type VisibilityConversionServer struct {
 	Deferred *bool  `json:"deferred"`
 }
 
-// VisibilityConversionInput is the pre-upgrade state the conversion reads:
+// VisibilityConversionInput is the old state the conversion reads:
 // tools.manifest.compressed, tools.manifest.preview_all_lazy,
 // tools.mcp.discovery.enabled and each server's deferred, plus the static
 // tools, servers and skills to give levels.
@@ -78,10 +80,10 @@ func staticToolStartingLevel(in VisibilityConversionInput, name string) string {
 	if !in.Compressed {
 		return VisibilityFull
 	}
-	if _, ok := legacyFullManifestToolNames[name]; ok {
+	if _, ok := fullStartingLevelTools[name]; ok {
 		return VisibilityFull
 	}
-	if _, ok := legacyPreviewedToolNames[name]; ok {
+	if _, ok := nameAndDescriptionStartingTools[name]; ok {
 		return VisibilityNameAndDescription
 	}
 	if in.PreviewAllLazy {
@@ -138,3 +140,14 @@ func SkillLoadKey(slug string, grantedInstalled bool, projectWorkspace string) s
 	}
 	return ""
 }
+
+// FreshInstallToolLevel is the starting level of a static tool with no
+// stored level (D7 row 18): Full for the 36 tools above and the locked
+// tools, Name and short description for serve_web, Hidden for the rest.
+func FreshInstallToolLevel(name string) string {
+	return staticToolStartingLevel(VisibilityConversionInput{Compressed: true}, name)
+}
+
+// FreshInstallServerLevel is the starting level of an MCP server with no
+// stored level: Hidden.
+func FreshInstallServerLevel() string { return VisibilityHidden }

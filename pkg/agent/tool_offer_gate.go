@@ -89,11 +89,8 @@ func (al *AgentLoop) toolNotOfferedRefusal(
 	if lazy && !goalForce.layer1 && al.sessionLoadedTools(ts.manifestBucket())[toolName] {
 		return "", false
 	}
-	if ts.toolSurface.Leveled() {
-		listed := lazy && listedUnderMoreTools(ts.toolSurface, toolName)
-		return toolNotOfferedMessageListed(toolName, goalForce, lazy, listed), true
-	}
-	return toolNotOfferedMessage(toolName, goalForce, lazy), true
+	listed := lazy && listedUnderMoreTools(ts.toolSurface, toolName)
+	return toolNotOfferedMessageListed(toolName, goalForce, lazy, listed), true
 }
 
 // listedUnderMoreTools reports whether the stored level of name gives it a
@@ -104,13 +101,6 @@ func listedUnderMoreTools(surface tools.ToolSurface, name string) bool {
 		return true
 	}
 	return false
-}
-
-// toolNotOfferedMessage is the tool result a refused not-offered call gets
-// before the tool-loading conversion (pre-conversion tiers).
-func toolNotOfferedMessage(toolName string, goalForce goalForcingDecision, lazy bool) string {
-	listed := lazy && tools.ToolManifestVisibility(toolName) == tools.ManifestPreviewed
-	return toolNotOfferedMessageListed(toolName, goalForce, lazy, listed)
 }
 
 // toolNotOfferedMessageListed builds the refusal text; listed says whether
@@ -127,16 +117,13 @@ func toolNotOfferedMessageListed(toolName string, goalForce goalForcingDecision,
 		msg += " Right now only set_goal can be called: register the goal with set_goal first. " +
 			"Your full tool set comes back once the goal record is registered."
 	case listed:
-		// ManifestPreviewed (Tier 2) tools get a real "  - <name> — ..." line
-		// in the compressed manifest's "More tools" block (BuildCompressedManifest,
-		// pkg/tools/manifest.go) — "listed under More tools" is literally true here.
+		// A tool at name_only or name_and_description gets a real line in
+		// the "More tools" block (ToolSurface.BuildManifest) — "listed under
+		// More tools" is literally true here.
 		msg += " It is listed under More tools: load it with ToolSearch first, then call it."
 	case lazy:
-		// ManifestSearchOnly (Tier 3) tools — the majority of the lazy tier,
-		// e.g. AskUserQuestion, set_goal, find_skills — render ZERO preview
-		// text in that block (ADR-071 D3 §4.4, BuildCompressedManifest's
-		// ManifestVisibility filter): they are invisible until looked up by
-		// name or query. Telling the model it is "listed under More tools"
+		// A hidden tool renders ZERO text in that block (C-1): it is
+		// invisible until looked up by name or query. Telling the model it is "listed under More tools"
 		// here is false and can send it hunting a listing that does not
 		// exist instead of just calling ToolSearch with the name it already
 		// has. Point it at the one thing that actually works: call

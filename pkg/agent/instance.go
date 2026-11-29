@@ -406,14 +406,13 @@ func (nai *newAgentInstance) prepareIdentity() {
 	}
 	nai.sessions = sharedStore
 
-	// WithToolDiscovery gates the "Tool Discovery" prompt section on the
-	// 3-tier tool-manifest system (cfg.Tools.Manifest.Compressed, default ON)
-	// — NOT on the unrelated MCP-discovery config (cfg.Tools.MCP.Discovery.*,
-	// default OFF), which this used to (wrongly) gate on, per finding 1 / GH
-	// #657: a default install has the manifest system active but MCP
-	// discovery off, so the old gate rendered no discovery guidance at all.
+	// WithToolDiscovery turns on the "Tool Discovery" prompt section: the
+	// stored levels always send only part of the catalog (Skills & Tools
+	// C-6), so ToolSearch guidance always applies — NOT gated on the
+	// unrelated MCP-discovery config (cfg.Tools.MCP.Discovery.*), per
+	// finding 1 / GH #657.
 	nai.contextBuilder = NewContextBuilder(nai.workspace).
-		WithToolDiscovery(nai.cfg.Tools.Manifest.Compressed || nai.cfg.Sandbox.ToolVisibility != nil).
+		WithToolDiscovery(true).
 		WithSplitOnMarker(nai.cfg.Agents.Defaults.SplitOnMarker).
 		WithLoadedSandbox(&nai.cfg.Sandbox)
 

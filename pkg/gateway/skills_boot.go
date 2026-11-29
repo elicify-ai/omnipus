@@ -302,15 +302,14 @@ func removeGrantInMemory(a *config.AgentConfig, key string) bool {
 	return changed
 }
 
-// healSkillPolicyMaps runs the C-2 skill-map self-heal and adds the healed
-// keys to the in-memory config. Like the load and turn-start heals it waits
-// for the C-19 upgrade (spec line 154): before the upgrade is done it writes
-// nothing, so a key it stored could not later pass for a person's change.
-// It never stops the gateway: a failure is logged at error level and the
-// heal runs again at the next start (its record of known built-ins is only
-// grown after config.json is written).
-func healSkillPolicyMaps(cfg *config.Config, homePath, configPath string) {
-	policies, visibility, _, err := skillperm.HealIfUpgradedIn(homePath, configPath, skills.DefaultSkillNames())
+// healSkillPolicyMaps runs the C-2 skill-map self-heal through the one
+// config.json writer (after the built-in sync) and adds the healed keys to
+// the in-memory config. The heal is skipped while config.json still holds an
+// old-shape value. It never stops the gateway: a failure is logged at error
+// level and the heal runs again at the next start (its record of known
+// built-ins is only grown after config.json is written).
+func healSkillPolicyMaps(cfg *config.Config, _, configPath string) {
+	policies, visibility, err := skillperm.HealConfigFile(configPath)
 	if err != nil {
 		slog.Error("gateway: skill permission self-heal did not finish; it runs again at the next start", "error", err)
 		return

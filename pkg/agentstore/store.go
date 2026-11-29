@@ -254,7 +254,7 @@ func (s *Store) Update(id string, mutate func(*config.AgentConfig) error) (*conf
 	var updated *config.AgentConfig
 	err := s.withSkillsLock(func() error {
 		var updateErr error
-		updated, updateErr = s.inner.Update(id, s.bindingMutate(mutate))
+		updated, updateErr = s.updateConverted(id, s.bindingMutate(mutate))
 		return updateErr
 	})
 	if err != nil {

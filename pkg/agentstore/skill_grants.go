@@ -60,7 +60,7 @@ func (s *Store) RemoveSkillGrant(id, name string) (changed bool, err error) {
 		return false, nil
 	}
 	key := skills.SkillKey(name)
-	updated, err := s.inner.Update(id, func(agent *config.AgentConfig) error {
+	updated, err := s.updateConverted(id, func(agent *config.AgentConfig) error {
 		kept := agent.Skills[:0:0]
 		for _, granted := range agent.Skills {
 			if skills.SkillKey(granted) == key {
@@ -104,7 +104,7 @@ func (s *Store) AddSkillBindings(id string, add map[string]string) (map[string]s
 		return map[string]string{}, nil
 	}
 	var added map[string]string
-	updated, err := s.inner.Update(id, func(agent *config.AgentConfig) error {
+	updated, err := s.updateConverted(id, func(agent *config.AgentConfig) error {
 		added = missingBindings(agent, add)
 		if len(added) == 0 {
 			return nil
