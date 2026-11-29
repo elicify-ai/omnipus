@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -231,7 +232,7 @@ func applyConfigReload(t *testing.T, api *restAPI, mutate func(*config.Config)) 
 	var edited config.Config
 	require.NoError(t, json.Unmarshal(raw, &edited))
 	mutate(&edited)
-	require.NoError(t, config.SaveConfig(path, &edited))
+	require.NoError(t, cfgfile.Save(path, &edited))
 	candidate, err := config.LoadConfig(path)
 	require.NoError(t, err, "the reload loads the edited config.json")
 	require.NoError(t, populateAgentsListFromEntityStoreStrict(candidate, api.homePath),

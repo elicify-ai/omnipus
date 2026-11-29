@@ -17,6 +17,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +53,7 @@ func wu3SharedLockProbe(t *testing.T, verb string) {
 		cfg.Channels = map[string]config.ChannelInstanceConfig{"telegram": {Type: "telegram", Enabled: true}}
 		cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"notion": {Type: "stdio", Command: "inert", Enabled: false}}
 		cfg.Providers = []*config.ModelConfig{{Provider: "ollama", Model: "fixture-model", APIBase: server.URL + "/v1"}}
-		return config.SaveConfig(api.configPath(), cfg)
+		return cfgfile.Save(api.configPath(), cfg)
 	}))
 	readName, array, key, id, typeName := "list_channels", "channels", "id", "telegram", "ChannelDisableTool"
 	args := map[string]any{"id": "telegram"}
@@ -146,7 +147,7 @@ func TestWU3MCPSettingsEditInvalidatesConfirmedToolRevision(t *testing.T) {
 	api := wu3WiredAPI(t, nil)
 	require.NoError(t, api.agentLoop.MutateConfig(func(cfg *config.Config) error {
 		cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"notion": {Type: "stdio", Command: "inert-command", Enabled: false}}
-		return config.SaveConfig(api.configPath(), cfg)
+		return cfgfile.Save(api.configPath(), cfg)
 	}))
 	list := wu3RegisteredTool(t, api, "list_mcp_servers").Execute(context.Background(), nil)
 	var data map[string]any

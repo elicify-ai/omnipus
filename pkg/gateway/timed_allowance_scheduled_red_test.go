@@ -206,8 +206,8 @@ func newScheduledAllowanceHarnessAs(t *testing.T, global, own string, verified b
 	cfg.Sandbox.SkillTrust = config.SkillTrustLevel("allow")
 	cfg.Sandbox.ToolPolicies["Skill"] = "allow"
 	cfg.Sandbox.AuditLog = true
-	cfg.Tools.Manifest.Compressed = false // Discovery is not the permission boundary.
-	cfg.Planning.GoalMaxRounds = 1        // a task run ends after its one scripted tool call (runRealTask).
+	everyToolFull(cfg)             // Discovery is not the permission boundary.
+	cfg.Planning.GoalMaxRounds = 1 // a task run ends after its one scripted tool call (runRealTask).
 	require.NoError(t, json.Unmarshal([]byte(`{"skill_policies":{"weather":"`+global+`"}}`), &cfg.Sandbox))
 	store := agentstore.New(home)
 	for _, id := range []string{"mia", "ray"} {

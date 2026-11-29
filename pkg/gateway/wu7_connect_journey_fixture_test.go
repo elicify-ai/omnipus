@@ -13,6 +13,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -71,9 +72,9 @@ func newWU7LiveFixture(t *testing.T) *wu7LiveFixture {
 		ConfigPath:   w.f1277.configPath,
 		GetCfg:       w.al.GetConfig,
 		MutateConfig: w.al.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error {
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 			f.saves.Add(1)
-			return config.SaveConfig(w.f1277.configPath, c)
+			return cfgfile.UpdateLocked(w.f1277.configPath, w.al.GetConfig)(change, opts...)
 		},
 		LockConfigWrites: func() func() { return lockConfigWrites(w.svc) },
 		CredStore:        w.store,

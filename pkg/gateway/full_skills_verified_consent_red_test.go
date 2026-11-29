@@ -52,6 +52,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/elicify-ai/omnipus/tests/helpers/sandboxkeys"
 	"github.com/stretchr/testify/require"
 )
@@ -106,7 +107,7 @@ func newD9ConsentHarness(t *testing.T, in d9ConsentRow) *nativeSkillHarness {
 // allowlist and grants, a harness binding that the reload rebuilds away.
 func d9ReloadPublisher(h *nativeSkillHarness) func(*config.Config) error {
 	return func(next *config.Config) error {
-		if err := config.SaveConfig(filepath.Join(h.api.homePath, "config.json"), next); err != nil {
+		if err := cfgfile.Save(filepath.Join(h.api.homePath, "config.json"), next); err != nil {
 			return fmt.Errorf("persist the candidate config: %w", err)
 		}
 		if err := h.api.agentLoop.ReloadProviderAndConfig(context.Background(), h.script, next); err != nil {

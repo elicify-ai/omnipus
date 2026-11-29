@@ -126,9 +126,9 @@ func newExactActionHarness(t *testing.T, row exactActionRow) *exactActionHarness
 	cfg.Sandbox.GodMode = false
 	cfg.Sandbox.ToolPolicies[row.tool] = "ask"
 	// Make the five scripted calls callable before exercising Ask; discovery
-	// is not this test's subject. GREEN replaces this retired manifest
-	// fixture with a stored Full level when C-6 lands.
-	cfg.Tools.Manifest.Compressed = false
+	// is not this test's subject. A stored Full level (C-6) is what offers a
+	// tool on turn 1: nothing else decides what a request advertises.
+	everyToolFull(cfg, row.tool)
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	script := &exactActionScript{row: row}

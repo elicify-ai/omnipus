@@ -20,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // Only the paid-model boundary is controlled. Cancellation is observed on the
@@ -111,10 +112,10 @@ func fix1HeldConfigStop(t *testing.T, holdDuringSave bool) {
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(resume) }) }
 	if holdDuringSave {
-		d.SaveConfigLocked = func(cfg *config.Config) error {
+		d.UpdateConfigLocked = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 			close(held)
 			<-resume
-			return config.SaveConfig(f.f1277.configPath, cfg)
+			return cfgfile.UpdateLocked(f.f1277.configPath, f.al.GetConfig)(change, opts...)
 		}
 	} else {
 		// Control: the real transaction already owns config-write + channel

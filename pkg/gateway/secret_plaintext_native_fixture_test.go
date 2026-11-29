@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -221,9 +222,12 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 			defer mutationMu.Unlock()
 			return fn(al.GetConfig())
 		},
-		SaveConfigLocked: func(c *config.Config) error { f.saves++; return config.SaveConfig(f.configPath, c) },
-		ReloadFunc:       func() error { f.reloads++; return nil },
-		ReconcileMCP:     func(context.Context) error { f.reconciles++; return nil },
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			f.saves++
+			return cfgfile.UpdateLocked(f.configPath, al.GetConfig)(change, opts...)
+		},
+		ReloadFunc:   func() error { f.reloads++; return nil },
+		ReconcileMCP: func(context.Context) error { f.reconciles++; return nil },
 		ListProviderModels: func(ctx context.Context, p catalog.Protocol, base, key string, checker providers.URLChecker) ([]string, error) {
 			f.listings++
 			return q3OfflineListing(ctx, p, base, key, checker)
@@ -237,7 +241,7 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 	f.sid = main.ID
 	owner := "wu4b-q3-owner"
 	require.NoError(t, al.GetSessionStore().SetMeta(main.ID, session.MetaPatch{Owner: &owner}))
-	require.NoError(t, config.SaveConfig(f.configPath, al.GetConfig()))
+	require.NoError(t, cfgfile.Save(f.configPath, al.GetConfig()))
 	f.memoryBefore, err = json.Marshal(al.GetConfig())
 	require.NoError(t, err)
 	f.configBefore, err = os.ReadFile(f.configPath)

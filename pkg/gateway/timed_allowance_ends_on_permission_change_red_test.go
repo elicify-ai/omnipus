@@ -41,6 +41,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -145,7 +146,7 @@ func newPermissionChangeAPI(t *testing.T) *restAPI {
 		require.NoError(t, agentstore.New(home).Create(id, &record))
 		cfg.Agents.List = append(cfg.Agents.List, record)
 	}
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})

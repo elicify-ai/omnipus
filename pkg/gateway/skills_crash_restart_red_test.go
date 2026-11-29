@@ -24,6 +24,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -200,7 +201,7 @@ func TestSkillsCrash_ActualRestartMenuSeenDetectionAndAudit(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(path, raw, 0o600))
 			require.NoError(t, json.Unmarshal(raw, &cfg.Agents.List[0]))
-			require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+			require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 			exe, err := os.Executable()
 			require.NoError(t, err)
 			cmd := exec.Command(exe, "-test.run=^TestSkillsCrash_ActualRestartMenuSeenDetectionAndAudit$", "-test.v", "--", "--skills-crash-inner")

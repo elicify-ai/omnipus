@@ -301,7 +301,7 @@ func newNativeGatewayFixture(t *testing.T) *nativeGatewayFixture {
 	cfg.Agents.Defaults.MaxToolIterations = 3
 	cfg.Sandbox.AutoApprove, cfg.Sandbox.GodMode = false, false
 	cfg.Sandbox.ToolPolicies["delete_task"] = "ask"
-	cfg.Tools.Manifest.Compressed = false // Do not turn discovery into the subject.
+	everyToolFull(cfg) // Do not turn discovery into the subject.
 	cfg.Agents.List = nil
 	for _, id := range []string{"test-agent", "peer-agent"} {
 		record := config.AgentConfig{ID: id, Name: id, Type: config.AgentTypeCustom, Tools: coreagent.NewCustomAgentToolsCfg()}

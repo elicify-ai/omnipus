@@ -88,8 +88,8 @@ func newS113Gateway(t *testing.T) *s113Gateway {
 	cfg.Sandbox.SkillTrust = config.SkillTrustLevel("ask")
 	cfg.Sandbox.ToolPolicies["Skill"] = "allow"
 	cfg.Sandbox.AuditLog = true
-	cfg.Tools.Manifest.Compressed = false // Discovery is not the permission boundary.
-	cfg.Planning.GoalMaxRounds = 1        // a task run ends after its one scripted tool call (runRealTask).
+	everyToolFull(cfg)             // Discovery is not the permission boundary.
+	cfg.Planning.GoalMaxRounds = 1 // a task run ends after its one scripted tool call (runRealTask).
 	require.NoError(t, json.Unmarshal([]byte(`{"skill_policies":{"`+s113Skill+`":"ask"}}`), &cfg.Sandbox))
 	store := agentstore.New(home)
 	for _, id := range []string{"mia", "ray"} {
