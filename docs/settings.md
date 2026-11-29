@@ -450,6 +450,7 @@ The gateway token, under Gateway → Access, is used by apps and programs to sig
 - **Backup and Restore has been removed** from Settings → Data & retention and the API. Existing backup files on disk are not deleted. Use the [Export & Import](export-import.md) page (or the command line) to move agents between installations; packages are not a full backup of the data folder.
 - A sign-in can expire. The provider row shows the state, and signing in again the same way restores it.
 - Changes in Limits apply on the next turn, with no restart; gateway port changes do need a restart.
+- When an agent changes a setting from a chat (with `set_config`, `configure_provider`, or the tools for MCP servers and channels), only that setting is written. Everything else in `config.json` stays exactly as saved, including settings Omnipus does not show. Sometimes `set_config` cannot change a setting without losing saved values that Omnipus does not show. Then nothing is saved, and the agent tells you: "Not saved: some saved settings in `<key>` can't be carried over by this change, so saving it would delete or change them. Change `<key>` in config.json while Omnipus is stopped." For the provider list, the second sentence is "Use configure_provider to change one provider, or edit config.json while Omnipus is stopped."
 - Your Profile display settings stay in this browser. The workspace context, by contrast, lives on the server, so every browser and agent sees the same text.
 
 ## Related pages
