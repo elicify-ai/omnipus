@@ -99,7 +99,18 @@ func CleanEndStateProblems(files map[string][]byte, names []string) []string {
 	return problems
 }
 
+// upgradeWord returns the forbidden word a path is named after, or "". A file
+// inside a ".git" folder is not looked at: the real workspace mount creates a
+// hidden evidence repository there (component gitevidence, with a file named
+// omnipus-gitevidence.marker) that belongs to the workspace, not to the
+// upgrade. Only a whole path segment equal to ".git" counts, so a folder such
+// as ".github" or "not.git" is still looked at.
 func upgradeWord(name string) string {
+	for _, segment := range strings.Split(filepath.ToSlash(name), "/") {
+		if segment == ".git" {
+			return ""
+		}
+	}
 	lower := strings.ToLower(filepath.Base(name))
 	for _, word := range upgradeFileWords {
 		if strings.Contains(lower, word) {

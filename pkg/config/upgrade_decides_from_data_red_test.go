@@ -285,11 +285,14 @@ func dfdConfigIncompleteList(t *testing.T) {
 		Complete:   false,
 		Incomplete: "the mount W1 could not be read",
 	}
+	// own is a skill's explicit value in the file, different from the old Skill value.
+	own := map[string]string{"deny": "allow", "ask": "deny", "allow": "deny"}
 	for _, old := range []string{"deny", "ask", "allow"} {
 		t.Run("old Skill "+old+" with a trigger", func(t *testing.T) {
 			in := dfdDoc(t, func(doc map[string]any) {
 				upgradefix.Set(doc, true, "tools", "manifest", "compressed")
 				upgradefix.Set(doc, old, "sandbox", "tool_policies", "Skill")
+				upgradefix.Set(doc, own[old], "sandbox", "skill_policies", "deep-research")
 			})
 			before := bytes.Clone(in)
 			res, err := convert(in, incomplete)
@@ -297,9 +300,25 @@ func dfdConfigIncompleteList(t *testing.T) {
 			assert.True(t, res.Deferred,
 				"C-19: a file holding Skill (any value, allow too) with an incomplete list is deferred as a whole")
 			assert.Equal(t, before, in, "the pure entry must not change its input bytes")
+
+			// What the spec fixes about the in-memory view of a deferred file (C-19, W-02):
+			// the old Skill value is taken out of the tool-policy maps because the Skill tool
+			// is fixed Allow at run time, it never becomes a different value, and an explicit
+			// per-skill value in the file wins over it. WHERE the view carries the old value
+			// for a skill that has no value of its own is not fixed by the spec (question
+			// Q-DEF), so this test does not ask for one shape; that effect (Deny stays Deny,
+			// Allow stays Allow, never Ask) is asserted through the readers on real files in
+			// TestUpgrade_UnwritableFileKeepsOldLimits (Dataset D13 rows 14, 16, 19, 21).
 			view := dfdParse(t, "view of a deferred config", res.Out)
-			assert.True(t, dfdStillApplies(view, "plan", old),
-				"C-19 W-02: the old Skill value %s keeps applying to a skill (through its own value or the old master); got view %s", old, res.Out)
+			master := dfdGet(view, "sandbox.tool_policies.Skill")
+			assert.True(t, master == nil || master == "allow",
+				"C-19 W-02: the old Skill value %s is taken out of the tool policies (the Skill tool is fixed Allow), got %v", old, master)
+			assert.Equal(t, own[old], dfdGet(view, "sandbox.skill_policies.deep-research"),
+				"C-19 W-02: an explicit per-skill value in the file wins over the old Skill value %s", old)
+			if value, has := upgradefix.Child(upgradefix.Child(view, "sandbox"), "skill_policies")["plan"]; has {
+				assert.Equal(t, old, value,
+					"C-19 W-02: when the view gives plan a value it is the old Skill value, never a looser or stricter one")
+			}
 		})
 	}
 	t.Run("a trust word alone needs no list", func(t *testing.T) {
@@ -313,17 +332,6 @@ func dfdConfigIncompleteList(t *testing.T) {
 		assert.False(t, res.Deferred, "C-19: the file holds no Skill value, so it needs no skill list")
 		assert.Equal(t, "ask", dfdGet(dfdParse(t, "converted config", res.Out), "sandbox.skill_trust"), "C-3: warn_unverified becomes ask")
 	})
-}
-
-// dfdStillApplies reports whether a view still gives a skill the old value:
-// through the skill's own global value, or, when the view has none, through the
-// old Skill master. The spec fixes the effect (a stored Deny never becomes Ask, a
-// stored Allow never becomes Ask), not which of the two the view uses.
-func dfdStillApplies(view map[string]any, skill, value string) bool {
-	if own, has := upgradefix.Child(upgradefix.Child(view, "sandbox"), "skill_policies")[skill]; has {
-		return own == value
-	}
-	return dfdGet(view, "sandbox.tool_policies.Skill") == value
 }
 
 // ---- Dataset D7: the starting levels the conversion stores (C-6) ----

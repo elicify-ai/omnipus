@@ -89,6 +89,26 @@ func dfdWriteCount(writes []upgradefix.WriteRecord, rel string) int {
 	return n
 }
 
+// dfdKnownBuiltinsRel is the one record besides config.json that the spec lets
+// a load write: "the heal's side effects outside config.json - growing
+// system/known-builtin-skills.json and removing gone project keys from agent
+// records - are idempotent and run ... after UpdateConfigFile returned" (C-19,
+// "Lock order"). Its name carries no upgrade word.
+const dfdKnownBuiltinsRel = "system/known-builtin-skills.json"
+
+// dfdOtherWrites lists the written paths that are neither config.json nor the
+// known-built-in-skills record. The test homes hold no agent record and no
+// workspace, so the heal's agent-record cleanup has nothing to write.
+func dfdOtherWrites(writes []upgradefix.WriteRecord) []string {
+	var other []string
+	for _, w := range writes {
+		if w.Path != upgradefix.ConfigRel && w.Path != dfdKnownBuiltinsRel {
+			other = append(other, w.Path)
+		}
+	}
+	return other
+}
+
 // dfdHome is a data folder with two installed non-built-in skills and no
 // workspaces (no workspaces folder lists as empty and complete: C-19).
 func dfdHome(t *testing.T) *upgradefix.Home {
@@ -107,6 +127,7 @@ type dfdAgentCase struct {
 	name      string
 	raw       []byte
 	complete  bool
+	project   []string          // the project skills of the agent's workspaces the inventory lists (nil: none)
 	overrides map[string]string // the exact stored overrides afterwards
 }
 
@@ -115,28 +136,29 @@ func dfdAgentChangedCases(t testing.TB) []dfdAgentCase {
 	all := func(value string) map[string]string {
 		return map[string]string{dfdAlpha: value, dfdBeta: value, dfdProject: value}
 	}
+	withProject := []string{dfdProject}
 	noGrants := upgradefix.ParseObject(t, "record", dfdRecord(t, "ask", nil))
 	noGrants["skills"] = []any{}
 	delete(noGrants, "skill_grants")
 	return []dfdAgentCase{
 		{name: "Skill ask, list complete: one override per granted skill and project skill",
-			raw: dfdRecord(t, "ask", nil), complete: true, overrides: all("ask")},
+			raw: dfdRecord(t, "ask", nil), complete: true, project: withProject, overrides: all("ask")},
 		{name: "Skill deny, list complete: one override per granted skill and project skill",
-			raw: dfdRecord(t, "deny", nil), complete: true, overrides: all("deny")},
+			raw: dfdRecord(t, "deny", nil), complete: true, project: withProject, overrides: all("deny")},
 		{name: "Skill allow, list complete: removed and not copied",
-			raw: dfdRecord(t, "allow", nil), complete: true, overrides: map[string]string{}},
+			raw: dfdRecord(t, "allow", nil), complete: true, project: withProject, overrides: map[string]string{}},
 		{name: "Skill allow, list incomplete: needs no list and is still removed",
-			raw: dfdRecord(t, "allow", nil), complete: false, overrides: map[string]string{}},
+			raw: dfdRecord(t, "allow", nil), complete: false, project: withProject, overrides: map[string]string{}},
 		{name: "Skill ask with nothing granted and no project skill: removed, nothing added",
-			raw: []byte(upgradefix.Marshal(t, noGrants)), complete: true, overrides: map[string]string{}},
+			raw: []byte(upgradefix.Marshal(t, noGrants)), complete: true, project: nil, overrides: map[string]string{}},
 		{name: "Skill ask, an override that exists is kept",
-			raw: dfdRecord(t, "ask", map[string]string{dfdAlpha: "deny"}), complete: true,
+			raw: dfdRecord(t, "ask", map[string]string{dfdAlpha: "deny"}), complete: true, project: withProject,
 			overrides: map[string]string{dfdAlpha: "deny", dfdBeta: "ask", dfdProject: "ask"}},
 		{name: "Skill deny, a looser override that exists is kept",
-			raw: dfdRecord(t, "deny", map[string]string{dfdBeta: "allow"}), complete: true,
+			raw: dfdRecord(t, "deny", map[string]string{dfdBeta: "allow"}), complete: true, project: withProject,
 			overrides: map[string]string{dfdAlpha: "deny", dfdBeta: "allow", dfdProject: "deny"}},
 		{name: "Skill deny, an override of another skill is kept",
-			raw: dfdRecord(t, "deny", map[string]string{"gamma": "ask"}), complete: true,
+			raw: dfdRecord(t, "deny", map[string]string{"gamma": "ask"}), complete: true, project: withProject,
 			overrides: map[string]string{"gamma": "ask", dfdAlpha: "deny", dfdBeta: "deny", dfdProject: "deny"}},
 	}
 }
@@ -162,11 +184,11 @@ func dfdAgentKeptCases(t testing.TB) []dfdKeepCase {
 
 func dfdAgentEntry(t *testing.T) {
 	convert := upgradefix.ConvertAgentRecordJSON(t)
-	project := []string{dfdProject}
+	project := []string{dfdProject} // the kept-record cases below: the list never matters to them
 	for _, tc := range dfdAgentChangedCases(t) {
 		t.Run("converts: "+tc.name, func(t *testing.T) {
 			before := bytes.Clone(tc.raw)
-			out, changed, err := convert(tc.raw, project, tc.complete)
+			out, changed, err := convert(tc.raw, tc.project, tc.complete)
 			require.NoError(t, err)
 			assert.Equal(t, before, tc.raw, "the pure entry must not change its input bytes")
 			require.True(t, changed, "C-19 step A: a per-agent Skill value is the one old-shape value of a record")
@@ -175,7 +197,7 @@ func dfdAgentEntry(t *testing.T) {
 			assert.Equal(t, tc.overrides, dfdOverrides(doc), "C-19 step A: the stored per-skill overrides afterwards")
 			assert.Equal(t, "deny", dfdGet(doc, "tools.builtin.policies.edit_skill"), "another tool's policy is kept")
 			assert.Equal(t, "mia", doc["id"], "the record's identity is kept")
-			again, againChanged, err := convert(out, project, tc.complete)
+			again, againChanged, err := convert(out, tc.project, tc.complete)
 			require.NoError(t, err)
 			assert.False(t, againChanged, "C-19: a converted record holds no old-shape value and is left alone")
 			assert.Equal(t, string(out), string(again), "C-19: the converted record is returned byte-identical")
@@ -206,8 +228,10 @@ func dfdLoadOneTrigger(t *testing.T, trigger dfdTrigger) {
 	require.NoError(t, err, "config.LoadConfig converts the file it loads")
 	require.NotNil(t, cfg)
 	first := writes()
-	assert.Equal(t, []string{upgradefix.ConfigRel}, upgradefix.WrittenPaths(first),
-		"C-19: one load writes config.json once, as one write, and writes no other file")
+	assert.Equal(t, 1, dfdWriteCount(first, upgradefix.ConfigRel),
+		"C-19: one load writes config.json once, as one write")
+	assert.Empty(t, dfdOtherWrites(first),
+		"C-19 and \"Lock order\": apart from config.json the load writes only the heal's own record %s", dfdKnownBuiltinsRel)
 	assert.Empty(t, upgradefix.WriteProblems(first, upgradefix.WriteRules{}),
 		"C-19: the one write is the whole conversion: a whole valid document with no old-shape value")
 	stored := h.JSON(t, upgradefix.ConfigRel)
@@ -421,6 +445,15 @@ func dfdInstrument(t *testing.T) {
 		assert.Equal(t, map[string]string{dfdAlpha: "ask"},
 			dfdOverrides(dfdParse(t, "record", dfdRecord(t, "", map[string]string{dfdAlpha: "ask"}))), "the override reader sees a stored override")
 	})
+	t.Run("dfdOtherWrites reports a stray file and lets the heal's own record through", func(t *testing.T) {
+		writes := []upgradefix.WriteRecord{
+			{N: 1, Path: upgradefix.ConfigRel}, {N: 2, Path: dfdKnownBuiltinsRel},
+			{N: 3, Path: "entities/agents/mia.json"}, {N: 4, Path: "system/skill-snapshot.json"},
+		}
+		assert.Equal(t, []string{"entities/agents/mia.json", "system/skill-snapshot.json"}, dfdOtherWrites(writes),
+			"positive control: any path but the two allowed ones is reported")
+		assert.Empty(t, dfdOtherWrites(writes[:2]), "negative control: config.json and the known-built-ins record alone report nothing")
+	})
 	t.Run("the dotted-path helpers tell present from absent", func(t *testing.T) {
 		doc := dfdParse(t, "doc", []byte(`{"a":{"b":false,"c":null},"d":"x"}`))
 		assert.True(t, dfdHas(doc, "a.b"), "a false value is present")
@@ -429,15 +462,5 @@ func dfdInstrument(t *testing.T) {
 		assert.False(t, dfdHas(doc, "z.b"), "a missing parent is absent")
 		assert.True(t, dfdHas(doc, "d"), "a top-level member is present")
 		assert.Equal(t, false, dfdGet(doc, "a.b"))
-	})
-	t.Run("dfdStillApplies tells an old value that applies from one that does not", func(t *testing.T) {
-		own := dfdParse(t, "view", []byte(`{"sandbox":{"skill_policies":{"plan":"deny"},"tool_policies":{"Skill":"allow"}}}`))
-		assert.True(t, dfdStillApplies(own, "plan", "deny"), "the skill's own value wins over the master")
-		assert.False(t, dfdStillApplies(own, "plan", "allow"), "a skill's own deny is not allow")
-		master := dfdParse(t, "view", []byte(`{"sandbox":{"tool_policies":{"Skill":"deny"}}}`))
-		assert.True(t, dfdStillApplies(master, "plan", "deny"), "with no own value the master applies")
-		assert.False(t, dfdStillApplies(master, "plan", "ask"), "a master deny is not ask")
-		none := dfdParse(t, "view", []byte(`{"sandbox":{}}`))
-		assert.False(t, dfdStillApplies(none, "plan", "deny"), "a view with neither value does not apply deny")
 	})
 }

@@ -274,6 +274,16 @@ func d13Row8() d13Row {
 }
 
 // d13Row12: everything new, then a person writes compressed: true back by hand.
+//
+// Spec tension (question Q-ROW12-WARN, kept visible on purpose): this row's
+// <diagnostic> cell says "none", so the row asserts no Warn and no Error about
+// the conversion, as the cell is written. Step B (C-19 table, row B) and D13 row 8
+// say a key that already holds a value is kept "logged at Warn". Here the file
+// holds Skill: allow beside three skill values that are Deny, so a conversion that
+// reads Skill: allow as the old global value keeps three stored values and, by the
+// step B rule, logs three Warn lines. Both cells cannot hold for the same data;
+// the assertion follows the cell of THIS row and is not loosened to match what the
+// code logs. A ruling decides which cell changes.
 func d13Row12() d13Row {
 	return d13Row{
 		name: "D13#12 an old key written back by hand",
@@ -615,6 +625,31 @@ func assertUpgradeDetectorInstrument(t *testing.T) {
 		}
 		clean := map[string][]byte{"config.json": []byte(`{"sandbox":{"tool_policies":{"Skill":"allow"},"skill_trust":"ask"}}`)}
 		assert.Empty(t, upgradefix.CleanEndStateProblems(clean, []string{"config.json", "entities/agents/jim.json"}), "negative control")
+	})
+	t.Run("the name check looks past a workspace's own hidden evidence repository, and only past it", func(t *testing.T) {
+		// The real workspace mount creates workspaces/<id>/work/.git/omnipus-gitevidence.marker.
+		// That file is not an upgrade marker, so it must not fail the clean end state; any other
+		// path that carries an upgrade word still must.
+		evidence := "workspaces/w1/work/.git/omnipus-gitevidence.marker"
+		clean := map[string][]byte{"config.json": []byte(`{}`)}
+		assert.Empty(t, upgradefix.CleanEndStateProblems(clean, []string{"config.json", evidence}),
+			"negative control: a marker file inside a .git folder is not named after the upgrade")
+		for _, genuine := range []string{
+			"workspaces/w1/work/upgrade-done",
+			"workspaces/w1/work/omnipus.marker",
+			"workspaces/w1/.github/upgrade-marker",
+			"workspaces/w1/not.git/upgrade-marker",
+			"entities/.skill-permissions-pending.json",
+			"system/skill-ledger.json",
+		} {
+			problems := strings.Join(upgradefix.CleanEndStateProblems(clean, []string{"config.json", evidence, genuine}), "\n")
+			assert.Contains(t, problems, genuine, "positive control: %q is named after the upgrade and must be reported", genuine)
+			assert.NotContains(t, problems, evidence, "the evidence file is still not reported beside %q", genuine)
+		}
+		writes := []upgradefix.WriteRecord{{N: 1, Path: evidence, Payload: []byte(`x`)}, {N: 2, Path: "system/upgrade-done", Payload: []byte(`x`)}}
+		got := strings.Join(upgradefix.WriteProblems(writes, upgradefix.WriteRules{}), "\n")
+		assert.Contains(t, got, "write 2 is to a path named after the upgrade", "positive control for a write")
+		assert.NotContains(t, got, "write 1 is to a path named after the upgrade", "negative control for a write inside .git")
 	})
 	t.Run("UpgradeDiagnostics keeps only Warn and Error lines about the conversion", func(t *testing.T) {
 		lines := []upgradefix.LogLine{
