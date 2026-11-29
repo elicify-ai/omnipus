@@ -47,6 +47,14 @@ import "testing"
 //	   what today's tool changes, and a changed providers list or a type change
 //	   the typed copy cannot carry is refused with the spec's two sentences and
 //	   leaves the file byte-identical.
+//	F3 providers upgrade_delayed_writer_providers_red_test.go
+//	   Items (f5), (f6) and (f8) of the row: the provider rows. configure_provider
+//	   changes every row of one provider on the first try whatever its stored
+//	   spelling, writes the default list only when the file stores no providers,
+//	   writes exactly one row for a stored empty list and appends a new provider
+//	   without touching a stored row; the reorder, equal-rows, removal and
+//	   addition shapes (R5-01, R6-01) lose no stored member, through set_config
+//	   (refused) and through configure_provider behind another writer.
 //
 // Shared kit of every group: upgrade_delayed_writer_kit_red_test.go.
 //
@@ -59,4 +67,5 @@ func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("R_agent_record_delayed_writers", dwRecordGroup)
 	t.Run("F1_system_agent_operations", dwSysagentGroup)
 	t.Run("F2_set_config_shapes", dwxSetConfigGroup)
+	t.Run("F3_provider_row_shapes", dwyProviderRowsGroup)
 }
