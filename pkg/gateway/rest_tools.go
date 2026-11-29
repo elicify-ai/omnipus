@@ -303,6 +303,12 @@ func (rau *restAPIUpdateAgentTools) normalizeBuiltinPolicies() bool {
 	// This also gives the documented 400 for the legacy mode="explicit" +
 	// visible[] shape sent alone, exactly as
 	// contracts/components/schemas/AgentToolsUpdateRequest.yaml describes.
+	// Skills & Tools C-21 row: a submitted Skill allow is not stored, ask
+	// or deny is refused.
+	if err := config.DropSubmittedSkillToolPolicy(rau.builtinPolicies); err != nil {
+		jsonErr(rau.w, http.StatusBadRequest, err.Error())
+		return true
+	}
 	if defects := validateSubmittedBuiltinToolPolicyMap(rau.builtinPolicies); !defects.Empty() {
 		jsonErr(rau.w, http.StatusBadRequest, "builtin.policies "+defects.String())
 		return true

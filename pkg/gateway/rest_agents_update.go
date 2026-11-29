@@ -636,6 +636,12 @@ func (uf *restAPIUpdateAgentFlow) preparePersistence() bool {
 	// seeded global map covers the whole catalog. Reproduced live (UAT
 	// 2026-09-02, batch 4 S83): a PUT omitting `stop_plan` returned 200.
 	if uf.ru.req.ToolsCfg != nil && uf.ru.req.ToolsCfg.Builtin != nil {
+		// Skills & Tools C-21 row: a submitted Skill allow is not stored,
+		// ask or deny is refused.
+		if err := config.DropSubmittedSkillToolPolicy(uf.ru.req.ToolsCfg.Builtin.Policies); err != nil {
+			jsonErr(uf.w, http.StatusBadRequest, err.Error())
+			return true
+		}
 		if defects := validateSubmittedBuiltinToolPolicyMap(uf.ru.req.ToolsCfg.Builtin.Policies); !defects.Empty() {
 			jsonErr(uf.w, http.StatusBadRequest,
 				"tools_cfg.builtin.policies "+defects.String())

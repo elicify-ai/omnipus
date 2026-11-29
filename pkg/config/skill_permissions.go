@@ -10,6 +10,7 @@ package config
 // Dataset D7). Everything here is a pure function of its inputs.
 
 import (
+	"errors"
 	"sort"
 	"strings"
 )
@@ -79,6 +80,37 @@ func LockedToolVisibility(name string) (string, bool) {
 // permissionFixedTools have no Allow / Ask / Deny of their own (C-6): their
 // stored global value is allow and is not editable.
 var permissionFixedTools = map[string]struct{}{"ToolSearch": {}, "Skill": {}}
+
+// SkillToolName is the Skill tool. It has no permission of its own (C-6),
+// so no agent record stores a value for it (C-21 row): a submitted allow is
+// accepted and not stored, ask or deny is refused with
+// AgentSkillToolRefusal. A stored old value is removed only by the C-19
+// conversion.
+const SkillToolName = "Skill"
+
+// AgentSkillToolRefusal is the 400 sentence for a per-agent Skill value
+// other than allow (C-21 row).
+const AgentSkillToolRefusal = "`Skill` has no permission of its own. Set permissions per skill on the Skills tab."
+
+// ErrAgentSkillToolPolicy is returned for a submitted per-agent Skill value
+// other than allow; its text is AgentSkillToolRefusal.
+var ErrAgentSkillToolPolicy = errors.New(AgentSkillToolRefusal)
+
+// DropSubmittedSkillToolPolicy applies the C-21 rule to a submitted
+// per-agent policy map: a Skill value of allow is removed (accepted, not
+// stored); any other Skill value returns ErrAgentSkillToolPolicy and leaves
+// policies unchanged.
+func DropSubmittedSkillToolPolicy[V ~string](policies map[string]V) error {
+	v, ok := policies[SkillToolName]
+	if !ok {
+		return nil
+	}
+	if ToolPolicy(v) != ToolPolicyAllow {
+		return ErrAgentSkillToolPolicy
+	}
+	delete(policies, SkillToolName)
+	return nil
+}
 
 // IsPermissionFixedTool reports whether name is ToolSearch or Skill.
 func IsPermissionFixedTool(name string) bool {
