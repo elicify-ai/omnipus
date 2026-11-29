@@ -54,6 +54,9 @@ var flockOpenedHook func(path string)
 // Errors from fn, flockUnlock, and f.Close are all captured and joined so
 // none are silently discarded.
 func WithFlock(path string, fn func() error) (retErr error) {
+	if flockNoop.Load() {
+		return fn()
+	}
 	f, err := lockCurrentFile(path)
 	if err != nil {
 		return err
@@ -66,7 +69,11 @@ func WithFlock(path string, fn func() error) (retErr error) {
 	}()
 	// Defer unlock so it always runs after fn; capture its error and join with retErr.
 	defer func() {
-		if unlockErr := flockUnlock(f); unlockErr != nil {
+		unlockErr := flockUnlock(f)
+		if unlockErr == nil {
+			unlockErr = unlockFaultFor(path)
+		}
+		if unlockErr != nil {
 			retErr = errors.Join(retErr, fmt.Errorf("fileutil: release flock %q: %w", path, unlockErr))
 		}
 	}()
