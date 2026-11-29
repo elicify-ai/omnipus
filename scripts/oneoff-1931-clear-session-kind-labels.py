@@ -30,10 +30,13 @@ folder, then rename), indented with two spaces, UTF-8, ending in a newline.
 
 Exit codes:
     0  done, no unparseable file
-    1  done, but at least one unparseable meta.json was found (left untouched,
-       listed by session id)
+    1  done, but at least one meta.json could not be processed and was left
+       untouched, listed by session id: unparseable, not a regular file (a
+       symlinked meta.json or session folder is refused, never followed), or
+       not re-encodable
     2  refused, no session identity file changed (bad arguments, missing home
-       or sessions folder, backup folder not empty, backup copy failed; after
+       or sessions folder, --apply not run as the owner of <home> or root,
+       backup folder not empty, backup copy failed; after
        a failed backup copy an incomplete folder without manifest.txt may
        remain: use a new empty folder next time)
     3  --apply failed part-way (see "If --apply exits 3" below)
@@ -41,8 +44,11 @@ Exit codes:
 RUNBOOK (live Mac instance; Fly test gateway too if <home>/sessions holds any
 session, otherwise record "no data")
 
-  Rollout order (FR-026). Never run this script while the instance runs: a
-  running build writes its in-memory value back on its next save.
+  Rollout order (FR-026). Run as the instance user (the user that owns <home>
+  and runs the instance); --apply refuses any other non-root user, and rewritten
+  files and backups keep their original owner and mode. Never run this script
+  while the instance runs: a running build writes its in-memory value back on
+  its next save.
     1. Stop the instance.
     2. Dry run; save the output.
     3. --apply with a NEW backup folder outside <home>/sessions; save output.
@@ -86,9 +92,11 @@ import json
 import os
 import stat
 import sys
+import re
 import tempfile
 
 LEGACY_LABELS = ("main", "scheduled", "verifier", "system", "heartbeat")
+_LONE_SURROGATE = re.compile("[\ud800-\udfff]")
 
 EXIT_DONE = 0
 EXIT_UNPARSEABLE = 1
@@ -135,6 +143,11 @@ def _scan(sessions_dir):
         if not os.path.lexists(path):
             continue  # a folder without meta.json is not a session
         report["scanned"] += 1
+        if os.path.islink(session_dir) or not stat.S_ISREG(os.lstat(path).st_mode):
+            # A symlinked session folder or meta.json (or anything that is not a
+            # regular file) is never followed or replaced: listed, untouched.
+            report["unparseable"].append((name, "not a regular file (symlinks are refused)"))
+            continue
         try:
             with open(path, "rb") as handle:
                 raw = handle.read()
@@ -150,8 +163,27 @@ def _scan(sessions_dir):
             continue
         label = data.get("channel")
         if isinstance(label, str) and label in LEGACY_LABELS:
-            report["selected"].append((name, label, path, data))
+            data["channel"] = ""
+            try:
+                encoded = _encode(data)
+            except Exception as exc:  # never fail later, after the backup
+                report["unparseable"].append((name, "cannot be rewritten: %s" % exc))
+                continue
+            report["selected"].append((name, label, path, encoded))
     return report
+
+
+def _escape_lone_surrogate(match):
+    return "\\u%04x" % ord(match.group(0))
+
+
+def _encode(data):
+    """The new identity file: two-space indent, UTF-8, trailing newline. A lone
+    surrogate (valid JSON as a \\uXXXX escape, but not encodable as UTF-8) is
+    written back as the same escape, so its value is unchanged. Only string
+    contents can hold one, so the substitution never touches JSON syntax."""
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    return _LONE_SURROGATE.sub(_escape_lone_surrogate, text).encode("utf-8")
 
 
 def _print_summary(report, apply):
@@ -181,7 +213,27 @@ def _check_backup_dir(backup_dir, sessions_dir):
 
 
 def _copy_mode(target, source):
-    os.chmod(target, stat.S_IMODE(os.stat(source).st_mode))
+    """Give target the mode of source and, when it differs, its owner. A failed
+    owner change is an error, never a silent owner change."""
+    info = os.stat(source)
+    os.chmod(target, stat.S_IMODE(info.st_mode))
+    _copy_owner(target, info)
+
+
+def _copy_owner(target, info):
+    current = os.lstat(target)
+    if (current.st_uid, current.st_gid) != (info.st_uid, info.st_gid):
+        os.chown(target, info.st_uid, info.st_gid)
+
+
+def _check_owner(home):
+    """--apply runs as the instance user (the owner of <home>), or as root, which
+    keeps every owner. Anyone else would leave rewritten files owned by the
+    wrong user."""
+    euid = os.geteuid()
+    owner = os.stat(home).st_uid
+    if euid != 0 and euid != owner:
+        raise Refusal("run --apply as the instance user (uid %d owns %s; you are uid %d)" % (owner, home, euid))
 
 
 def _backup(selected, sessions_dir, backup_dir):
@@ -213,19 +265,19 @@ def _backup(selected, sessions_dir, backup_dir):
         os.fsync(handle.fileno())
 
 
-def _rewrite(path, data):
-    """Atomically write data with channel "" (temp file in the same folder,
-    original mode, then rename). The temp file is removed on any failure."""
-    data["channel"] = ""
-    encoded = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    mode = stat.S_IMODE(os.stat(path).st_mode)
+def _rewrite(path, encoded):
+    """Atomically write the encoded file (temp file in the same folder, the
+    original mode and owner, then rename). The temp file is removed on any
+    failure."""
+    info = os.stat(path)
     fd, tmp = tempfile.mkstemp(prefix=".meta.json.1931-", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(encoded)
             handle.flush()
             os.fsync(handle.fileno())
-        os.chmod(tmp, mode)
+        os.chmod(tmp, stat.S_IMODE(info.st_mode))
+        _copy_owner(tmp, info)
         os.replace(tmp, path)
     except BaseException:
         if os.path.lexists(tmp):
@@ -243,6 +295,7 @@ def main(argv):
         if not os.path.isdir(sessions_dir):
             raise Refusal("%s does not exist" % sessions_dir)
         if args.apply:
+            _check_owner(home)
             _check_backup_dir(args.backup_dir, sessions_dir)
         report = _scan(sessions_dir)
     except Refusal as exc:
@@ -263,10 +316,10 @@ def main(argv):
                   "use a new empty folder for the next attempt." % args.backup_dir, file=sys.stderr)
             return EXIT_REFUSED
         changed = []
-        for index, (name, _, path, data) in enumerate(selected):
+        for index, (name, _, path, encoded) in enumerate(selected):
             try:
-                _rewrite(path, data)
-            except OSError as exc:
+                _rewrite(path, encoded)
+            except Exception as exc:  # any failure after the backup takes the exit-3 path
                 _print_summary(dict(report, selected=[s for s in selected if s[0] in changed]), True)
                 print("APPLY FAILED PART-WAY.")
                 print("  changed: %s" % (", ".join(changed) if changed else "none"))
