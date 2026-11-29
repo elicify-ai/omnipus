@@ -59,4 +59,14 @@ func TestUpgrade_UnwritableFileKeepsOldLimits(t *testing.T) {
 	t.Run("D13 row 21 a kept master beside explicit per-skill values (W-02)", func(t *testing.T) {
 		uwRunDeferredRow(t, uwScenarioKeptBesideExplicit(t))
 	})
+
+	// An ordinary save that would remove the last old value of a deferred file is
+	// refused (C-19, Q-UPG1; D13 row 22; W5-01; N5-01), one subtest per writer.
+	t.Run("D13 row 22 PATCH security permissions, trust warn_unverified to allow", uwRowRefusedTrustPatch)
+	t.Run("D13 row 22 DELETE mcp-servers, the last deferred server", uwRowRefusedMCPDelete)
+	t.Run("D13 row 22 PATCH mcp-servers, the last deferred server", uwRowRefusedMCPPatch)
+	t.Run("D13 row 22 system agent remove_mcp_server, the last deferred server", uwRowRefusedRemoveTool)
+	t.Run("D13 row 22 system agent add_mcp_server updates the last deferred server", uwRowAddToolKeepsDeferred)
+	t.Run("D13 row 22 W5-01 a secret change on the last deferred server writes nothing", uwRowRefusedWritesNoSecretFirst)
+	t.Run("D13 row 22 N5-01 the list of workspaces cannot be read", uwRowRefusedListUnreadable)
 }
