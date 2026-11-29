@@ -30,9 +30,10 @@ func seed1931Meta(t *testing.T, al *AgentLoop, kind session.UnifiedSessionType, 
 	store := al.GetSessionStore()
 	var meta *session.UnifiedMeta
 	var err error
-	if kind == session.SessionTypeMain {
+	switch kind {
+	case session.SessionTypeMain:
 		meta, err = store.GetOrCreateMainSession("ws-1931", testDefaultAgentID)
-	} else if kind == session.SessionTypeTask {
+	case session.SessionTypeTask:
 		// A task root needs its real origin.task_id; a bare typed session has
 		// no valid lifecycle and would fail before reaching the routing claim.
 		tasks := task.New(filepath.Join(t.TempDir(), "tasks"))
@@ -44,7 +45,7 @@ func seed1931Meta(t *testing.T, al *AgentLoop, kind session.UnifiedSessionType, 
 		id, createErr := executor.createTaskSessionSyncAs(tk, nil)
 		require.NoError(t, createErr)
 		meta, err = store.GetMeta(id)
-	} else {
+	default:
 		meta, err = store.NewSession(kind, "", testDefaultAgentID)
 	}
 	require.NoError(t, err)

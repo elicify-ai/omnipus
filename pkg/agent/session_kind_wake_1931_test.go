@@ -106,7 +106,14 @@ func TestChannelIndex1931_RebuildIndexesOnlyOutsideAddresses(t *testing.T) { // 
 		al.channelSessionIdx.Clear()
 		al.rebuildChannelSessionIndex()
 		got := map[string]string{}
-		al.channelSessionIdx.Range(func(k, v any) bool { got[k.(string)] = v.(string); return true })
+		al.channelSessionIdx.Range(func(k, v any) bool {
+			key, keyOK := k.(string)
+			require.True(t, keyOK, "channel index key must be a string, got %T", k)
+			value, valueOK := v.(string)
+			require.True(t, valueOK, "channel index session id must be a string, got %T", v)
+			got[key] = value
+			return true
+		})
 		require.Equal(t, want, got, "FR-005: full membership, no Main candidate may enter index")
 	})
 	old := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
@@ -131,7 +138,14 @@ func TestChannelIndex1931_RebuildIndexesOnlyOutsideAddresses(t *testing.T) { // 
 			al.channelSessionIdx.Clear()
 			al.rebuildChannelSessionIndex()
 			got := map[string]string{}
-			al.channelSessionIdx.Range(func(k, v any) bool { got[k.(string)] = v.(string); return true })
+			al.channelSessionIdx.Range(func(k, v any) bool {
+				key, keyOK := k.(string)
+				require.True(t, keyOK, "channel index key must be a string, got %T", k)
+				value, valueOK := v.(string)
+				require.True(t, valueOK, "channel index session id must be a string, got %T", v)
+				got[key] = value
+				return true
+			})
 			require.Equal(t, map[string]string{"telegram.1/peer-9": tc.winner}, got, "DS-1b exact winning session")
 		})
 	}
