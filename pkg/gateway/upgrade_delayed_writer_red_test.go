@@ -1,0 +1,30 @@
+package gateway
+
+import "testing"
+
+// TestUpgrade_DelayedWriterKeepsLaterChange is test row 72 of the Skills &
+// Tools spec (rev 13b + amendment 072f09d2a, "Test table", row 72; S-110;
+// NM-01, the one-writer rule on line 412 and the lock order on line 437).
+//
+// The rule under test: every write of config.json or of an agent record is ONE
+// read-convert-change-replace cycle under that file's ordinary writer lock, and
+// each writer hands in only its own change, applied to the document read inside
+// the lock. A writer that was delayed (parked) therefore cannot erase what a
+// later writer saved, and a writer whose work was already done by another one
+// writes nothing.
+//
+// The row is large, so it is built in groups, one file and one commit per group.
+// Each group is a function in its own file named in the list below; the group
+// functions are added to this dispatcher by the commit that adds their file.
+//
+//	Q  once   upgrade_delayed_writer_once_red_test.go
+//	   The Q-ONCE rows (team-lead, 2026-11-29): a REST create and an update over
+//	   a gateway WITH a channel manager answer 201 / 200 and the writer's change
+//	   is applied once.
+//
+// Spec items not yet driven are listed in the commit message of the group that
+// comes next, never silently left out. A seam the spec names that does not
+// exist is a loud t.Fatal("BLOCKED: ..."), never a t.Skip.
+func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
+	t.Run("Q_once_per_write_over_rest", dwOnceGroup)
+}
