@@ -34,8 +34,8 @@ func (l *SkillTrustLevel) UnmarshalJSON(data []byte) error {
 	switch SkillTrustLevel(s) {
 	case SkillTrustAllow, SkillTrustAsk, SkillTrustDeny,
 		SkillTrustBlockUnverified, SkillTrustWarnUnverified, SkillTrustAllowAll:
-		// The legacy values still decode so the C-3 one-time rewrite
-		// (MigrateLegacySkillTrust) can read and replace them.
+		// The old words still decode so the C-19 conversion can read and
+		// replace them (C-3).
 		*l = SkillTrustLevel(s)
 		return nil
 	case "":
@@ -499,10 +499,10 @@ type OmnipusSandboxConfig struct {
 	AuditLogFromDefault bool `json:"-"`
 
 	// SkillTrust decides installs and loads of unverified skills (C-3):
-	// allow, ask (also the meaning of an empty value) or deny. A legacy
-	// value (block_unverified, warn_unverified, allow_all) is rewritten once
-	// on load (MigrateLegacySkillTrust). allow turns off the check for
-	// unverified skills.
+	// allow, ask (also the meaning of an empty value) or deny. An old word
+	// (block_unverified, warn_unverified, allow_all) is converted by the
+	// C-19 config.json conversion; decoding still accepts one. allow turns
+	// off the check for unverified skills.
 	SkillTrust SkillTrustLevel `json:"skill_trust,omitempty"`
 
 	// SkillPolicies is the global permission of every skill, keyed by the
@@ -518,9 +518,10 @@ type OmnipusSandboxConfig struct {
 	// SkillVisibility is what the model sees about each skill (C-1).
 	SkillVisibility map[string]string `json:"skill_visibility,omitempty"`
 
-	// Migrations records one-time upgrades by name (for example
-	// skill_permissions = done, C-19 step 5).
-	Migrations map[string]string `json:"migrations,omitempty"`
+	// keptSkill is the old global Skill value of a config.json whose
+	// conversion waits for a complete skill list (C-19, W-02): the value of
+	// every skill without its own value. In memory only, never serialized.
+	keptSkill ToolPolicy
 
 	// PromptInjectionLevel controls how aggressively the prompt guard
 	// sanitizes untrusted tool results (SEC-25). Valid: "low", "medium"

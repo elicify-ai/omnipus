@@ -21,11 +21,8 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -111,24 +108,30 @@ func migrateCLITokenOutOfUsers(cfg *Config, cfgPath string, onSelfHeal SelfHealW
 // migrated); or there is no "cli"-named entry in gateway.users. On a
 // successful write, returns the exact bytes written (never nil).
 func migrateCLITokenOnDisk(path string) ([]byte, error) {
-	raw, err := os.ReadFile(path)
+	res, err := updateConfigFile(path, relocateCLITokenInDocument)
 	if err != nil {
-		return nil, fmt.Errorf("read config for CLI-token migration: %w", err)
+		return nil, fmt.Errorf("write config for CLI-token migration: %w", err)
 	}
-	var m map[string]any
-	if unmarshalErr := json.Unmarshal(raw, &m); unmarshalErr != nil {
-		return nil, fmt.Errorf("parse config for CLI-token migration: %w", unmarshalErr)
+	if !res.written {
+		return nil, nil
 	}
+	return res.Bytes, nil
+}
+
+// relocateCLITokenInDocument is the relocation on the document read inside
+// the config.json writer lock; it leaves m unchanged when there is nothing
+// to move.
+func relocateCLITokenInDocument(m map[string]any) error {
 	gw, ok := m["gateway"].(map[string]any)
 	if !ok {
-		return nil, nil // no gateway section on disk — nothing to migrate
+		return nil // no gateway section on disk — nothing to migrate
 	}
 	if _, hasCLIToken := gw["cli_token"]; hasCLIToken {
-		return nil, nil // already migrated on disk
+		return nil // already migrated on disk
 	}
 	usersRaw, ok := gw["users"].([]any)
 	if !ok {
-		return nil, nil // no users on disk — nothing to migrate
+		return nil // no users on disk — nothing to migrate
 	}
 
 	idx := -1
@@ -145,7 +148,7 @@ func migrateCLITokenOnDisk(path string) ([]byte, error) {
 		}
 	}
 	if idx == -1 {
-		return nil, nil // no legacy "cli" entry on disk — nothing to migrate
+		return nil // no legacy "cli" entry on disk — nothing to migrate
 	}
 
 	// Build the cli_token entry from whatever token material the legacy row
@@ -173,13 +176,5 @@ func migrateCLITokenOnDisk(path string) ([]byte, error) {
 	newUsers = append(newUsers, usersRaw[:idx]...)
 	newUsers = append(newUsers, usersRaw[idx+1:]...)
 	gw["users"] = newUsers
-
-	out, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("serialize config for CLI-token migration: %w", err)
-	}
-	if writeErr := fileutil.WriteFileAtomic(path, out, 0o600); writeErr != nil {
-		return nil, fmt.Errorf("write config for CLI-token migration: %w", writeErr)
-	}
-	return out, nil
+	return nil
 }

@@ -356,7 +356,7 @@ func permissionChanges(stored sandboxSection, req permissionPatch) []permissionC
 		}
 	}
 	if req.trust != nil {
-		old, _ := config.MigrateLegacySkillTrust(stored.SkillTrust)
+		old := string(config.SkillTrustOf(stored.SkillTrust))
 		if old != *req.trust || stored.SkillTrust != *req.trust {
 			out = append(out, permissionChange{field: "skill_trust", old: old, new: *req.trust})
 		}
@@ -424,7 +424,7 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	if err != nil {
 		return gen.PermissionSettings{}, fmt.Errorf("list installed skills: %w", err)
 	}
-	trust, _ := config.MigrateLegacySkillTrust(stored.SkillTrust)
+	trust := string(config.SkillTrustOf(stored.SkillTrust))
 	out := gen.PermissionSettings{
 		Policies:        map[string]gen.ToolPolicy{},
 		SkillPolicies:   map[string]gen.ToolPolicy{},

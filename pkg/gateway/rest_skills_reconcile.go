@@ -6,7 +6,7 @@ package gateway
 
 // Skills & Tools C-19 / FR-080: GET /skills is a reconcile entry. Once the
 // one-time C-19 upgrade is done it runs the C-2 skill-map self-heal, the
-// heal of the config load and the turn start (skillperm.HealIfUpgraded):
+// heal of the config load and the turn start (skillperm.HealConfigFile):
 // project-skill keys seen for the first time are stored, and the keys of a
 // deleted workspace or a removed project folder leave
 // sandbox.skill_policies, sandbox.skill_visibility and every agent record's
@@ -38,12 +38,9 @@ func (a *restAPI) reconcileSkillKeys() error {
 		return fmt.Errorf("read %s: %w", configPath, err)
 	}
 	heal := func(live *config.Config) error {
-		policies, visibility, _, err := skillperm.HealIfUpgraded(configPath)
+		policies, visibility, err := skillperm.HealConfigFile(configPath)
 		if err != nil {
 			return err
-		}
-		if policies == nil && visibility == nil {
-			return nil // the C-19 upgrade is not done: it runs first
 		}
 		if live == nil {
 			return nil

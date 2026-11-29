@@ -42,7 +42,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -416,38 +415,30 @@ func importMaxToolIterationsEnv(cfg *Config, cfgPath string, onSelfHeal SelfHeal
 }
 
 // importMaxToolIterationsEnvOnDisk sets agents.defaults.max_tool_iterations
-// and agents.defaults.max_tool_iterations_env_imported in config.json,
-// leaving every other key untouched (numbers kept verbatim via UseNumber).
+// and agents.defaults.max_tool_iterations_env_imported in config.json through
+// the one config.json writer, leaving every other key untouched. It returns
+// the bytes written, nil when nothing was written.
 func importMaxToolIterationsEnvOnDisk(path string, value int) ([]byte, error) {
-	raw, err := os.ReadFile(path)
+	res, err := updateConfigFile(path, func(m map[string]any) error {
+		agents, _ := m["agents"].(map[string]any)
+		if agents == nil {
+			agents = map[string]any{}
+			m["agents"] = agents
+		}
+		defaults, _ := agents["defaults"].(map[string]any)
+		if defaults == nil {
+			defaults = map[string]any{}
+			agents["defaults"] = defaults
+		}
+		defaults["max_tool_iterations"] = float64(value)
+		defaults["max_tool_iterations_env_imported"] = true
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("read config for env import: %w", err)
+		return nil, fmt.Errorf("write config for env import: %w", err)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var m map[string]any
-	if decErr := dec.Decode(&m); decErr != nil {
-		return nil, fmt.Errorf("parse config for env import: %w", decErr)
+	if !res.written {
+		return nil, nil
 	}
-	agents, _ := m["agents"].(map[string]any)
-	if agents == nil {
-		agents = map[string]any{}
-		m["agents"] = agents
-	}
-	defaults, _ := agents["defaults"].(map[string]any)
-	if defaults == nil {
-		defaults = map[string]any{}
-		agents["defaults"] = defaults
-	}
-	defaults["max_tool_iterations"] = value
-	defaults["max_tool_iterations_env_imported"] = true
-
-	out, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("serialize config for env import: %w", err)
-	}
-	if writeErr := fileutil.WriteFileAtomic(path, out, 0o600); writeErr != nil {
-		return nil, fmt.Errorf("write config for env import: %w", writeErr)
-	}
-	return out, nil
+	return res.Bytes, nil
 }

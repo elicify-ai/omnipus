@@ -40,11 +40,8 @@
 package config
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
 
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -172,50 +169,45 @@ func stripLegacyAgentsList(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 // fix a `"list": []` fixture byte-for-byte across an unrelated self-heal, so
 // this no-write case must hold exactly.
 func stripAgentsListOnDisk(path string) (coreIDs, customIDs []string, written []byte, err error) {
-	raw, readErr := os.ReadFile(path)
-	if readErr != nil {
-		return nil, nil, nil, fmt.Errorf("read config for agents.list strip: %w", readErr)
-	}
-	var m map[string]any
-	if unmarshalErr := json.Unmarshal(raw, &m); unmarshalErr != nil {
-		return nil, nil, nil, fmt.Errorf("parse config for agents.list strip: %w", unmarshalErr)
-	}
-	agents, ok := m["agents"].(map[string]any)
-	if !ok {
-		return nil, nil, nil, nil // no agents section on disk — nothing to strip
-	}
-	rawList, hasList := agents["list"]
-	if !hasList {
-		return nil, nil, nil, nil // already clean
-	}
-	listArr, isArr := rawList.([]any)
-	if !isArr || len(listArr) == 0 {
-		return nil, nil, nil, nil // empty/non-array list — treated as already clean, matches legacy in-memory gate
-	}
-
-	for _, entry := range listArr {
-		em, isMap := entry.(map[string]any)
-		if !isMap {
-			continue
+	stripped := false
+	res, err := updateConfigFile(path, func(m map[string]any) error {
+		coreIDs, customIDs, stripped = nil, nil, false
+		agents, ok := m["agents"].(map[string]any)
+		if !ok {
+			return nil // no agents section on disk — nothing to strip
 		}
-		id, _ := em["id"].(string)
-		if id == "" {
-			continue
+		rawList, hasList := agents["list"]
+		if !hasList {
+			return nil // already clean
 		}
-		if coreAgentIDs[id] {
-			coreIDs = append(coreIDs, id)
-		} else {
-			customIDs = append(customIDs, id)
+		listArr, isArr := rawList.([]any)
+		if !isArr || len(listArr) == 0 {
+			return nil // empty/non-array list — treated as already clean, matches the earlier in-memory gate
 		}
+		for _, entry := range listArr {
+			em, isMap := entry.(map[string]any)
+			if !isMap {
+				continue
+			}
+			id, _ := em["id"].(string)
+			if id == "" {
+				continue
+			}
+			if coreAgentIDs[id] {
+				coreIDs = append(coreIDs, id)
+			} else {
+				customIDs = append(customIDs, id)
+			}
+		}
+		delete(agents, "list")
+		stripped = true
+		return nil
+	})
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("write config for agents.list strip: %w", err)
 	}
-	delete(agents, "list")
-
-	out, marshalErr := json.MarshalIndent(m, "", "  ")
-	if marshalErr != nil {
-		return nil, nil, nil, fmt.Errorf("serialize config for agents.list strip: %w", marshalErr)
+	if !stripped || !res.written {
+		return nil, nil, nil, nil
 	}
-	if writeErr := fileutil.WriteFileAtomic(path, out, 0o600); writeErr != nil {
-		return nil, nil, nil, fmt.Errorf("write config for agents.list strip: %w", writeErr)
-	}
-	return coreIDs, customIDs, out, nil
+	return coreIDs, customIDs, res.Bytes, nil
 }

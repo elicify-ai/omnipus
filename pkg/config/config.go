@@ -40,6 +40,10 @@ const CurrentVersion = 1
 
 // Config is the current config structure with version support
 type Config struct {
+	// trustFrom and trustTo carry the old trust word the boot load converted
+	// (C-3); in memory only (TrustConversion).
+	trustFrom, trustTo string
+
 	Version  int                              `json:"version"             yaml:"-"` // schema version for migration
 	Agents   AgentsConfig                     `json:"agents"              yaml:"-"`
 	Bindings []AgentBinding                   `json:"bindings,omitempty"  yaml:"-"`
@@ -725,7 +729,24 @@ type AgentToolsCfg struct {
 // run time (strictest wins). No backfill (Hard Constraint 6).
 type AgentSkillsCfg struct {
 	Policies map[string]ToolPolicy `json:"policies"`
+
+	// kept is the agent's old per-agent Skill value while its record keeps
+	// its old form (C-19 inventory rule, W-02): the agent's value of every
+	// skill without its own override. In memory only, never serialized.
+	kept ToolPolicy
 }
+
+// KeptSkillPolicy is the agent's kept old Skill value, "" when none.
+func (c *AgentSkillsCfg) KeptSkillPolicy() ToolPolicy {
+	if c == nil {
+		return ""
+	}
+	return c.kept
+}
+
+// SetKeptSkillPolicy installs the kept old Skill value on a record read
+// with its converted view (pkg/skillperm read overlay).
+func (c *AgentSkillsCfg) SetKeptSkillPolicy(v ToolPolicy) { c.kept = v }
 
 // ToolPolicy defines the access policy for a tool on a specific agent.
 // TODO(#70): Consolidate with policy.ToolPolicy to avoid duplicate type definitions.
@@ -2577,13 +2598,16 @@ func freshInstallConfig() (*Config, error) {
 func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealWriteHook) (*Config, error) {
 	logger.Debugf("loading config from %s", path)
 
-	data, err := os.ReadFile(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			logger.WarnF("config file not found, using default config", map[string]any{"path": path})
 			return freshInstallConfig()
 		}
 		logger.Errorf("failed to read config file: %v", err)
+		return nil, err
+	}
+	data, conversion, err := loadConvertedConfigBytes(path, onSelfHeal)
+	if err != nil {
 		return nil, err
 	}
 
@@ -2623,7 +2647,7 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		// Remove unsupported SearXNG settings and roles from the persisted
 		// file before later load-time repairs read it again. A failed rewrite
 		// is a visible load error, not an in-memory-only correction.
-		if err := scrubSearXNGConfig(cfg, path, data, onSelfHeal); err != nil {
+		if err := scrubSearXNGConfig(cfg, path, onSelfHeal); err != nil {
 			return nil, err
 		}
 
@@ -2755,13 +2779,6 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// migrateCLITokenOutOfUsers in cli_token_migration.go.
 	migrateCLITokenOutOfUsers(cfg, path, onSelfHeal)
 
-	// Skills & Tools C-2: the skill-map self-heal, the skills twin of
-	// ReconcileToolPolicyCeiling, runs on every load once the C-19 upgrade
-	// is done (see skill_map_heal.go).
-	if err := healSkillMapsOnLoad(cfg, path, onSelfHeal); err != nil {
-		return nil, err
-	}
-
 	// Single-account diagnostic (single-user model follow-up): advisory
 	// only — every configured Gateway.Users account authenticates fine
 	// today (checkBearerAuth/authenticateWS/withOptionalAuth in
@@ -2798,6 +2815,7 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		return nil, err
 	}
 
+	cfg.applyLoadConversion(conversion)
 	return cfg, nil
 }
 

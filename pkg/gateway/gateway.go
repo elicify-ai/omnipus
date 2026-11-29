@@ -32,6 +32,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
@@ -642,13 +643,14 @@ func (rc *runContextWithOptions) initializeLoggingAndDataModel() (error, bool) {
 
 // loadConfigAndProvider loads credentials and configuration, seeds agents, and installs the provider catalog.
 func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
-	// Skills & Tools C-19: the one-time skill-permissions upgrade rewrites
-	// config.json and the agent records, so it runs before config is loaded
-	// and therefore before the agent loop can start any turn. A failed agent
-	// write is logged by the upgrade naming the agent; that agent stays
-	// pending and the next boot retries it.
-	if err := skillperm.Run(rc.homePath, skillperm.Options{}); err != nil {
-		slog.Error("gateway: skill permissions upgrade did not finish", "error", err)
+	// Skills & Tools C-19 step A: each agent record that still holds a
+	// per-agent Skill value converts itself in one write, before config is
+	// loaded (step B runs inside that load) and therefore before the agent
+	// loop can start any turn. A record that cannot be written is logged
+	// naming its file, keeps applying its old values through the read
+	// overlay, and is tried again at the next start.
+	if _, err := skillperm.ConvertAgentRecords(rc.homePath, agentstore.New(rc.homePath)); err != nil {
+		slog.Error("gateway: some agent records keep their old skill permissions until the next start", "error", err)
 	}
 
 	// Construct and unlock the credential store BEFORE loading config, per the
