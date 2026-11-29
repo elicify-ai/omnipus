@@ -38,8 +38,8 @@ func TestWSRedirect1931_MainChatRedirectFrameIsAcceptedAndStreamsInChat(t *testi
 	conn := dialTestWS(t, srv)
 	t.Cleanup(func() { _ = conn.Close() }) // soReaderFor also closes on cleanup; close is idempotent.
 	write := func(frame any) {
-		raw, err := json.Marshal(frame)
-		require.NoError(t, err)
+		raw, marshalErr := json.Marshal(frame)
+		require.NoError(t, marshalErr)
 		require.NoError(t, conn.WriteMessage(websocket.TextMessage, raw))
 	}
 	write(generated.AuthFrame{Type: "auth", Token: token})
@@ -62,7 +62,7 @@ func TestWSRedirect1931_MainChatRedirectFrameIsAcceptedAndStreamsInChat(t *testi
 	const instruction = "now just say the word mango"
 	write(generated.RedirectFrame{Type: "redirect", SessionId: main.ID, Instruction: instruction, Origin: origin, ClientFrameId: strPtr("redirect-main-1931")})
 	ack := soWindow(t, conn, 5*time.Second, "error", "send_refused", "command_received")
-	require.NotContains(t, soTypes(ack), "error", "FR-008: legacy Main web redirect must not emit an error: %+v", ack)
+	require1931OnlyStoppedTurnError(t, ack, main.ID)
 	require.NotContains(t, soTypes(ack), "send_refused", "correct chat origin must be accepted")
 	require.Contains(t, soTypes(ack), "command_received", "redirect command accepted in the named Main")
 	// command_received precedes the handler's action: it is NOT evidence that
@@ -78,11 +78,7 @@ waitingForStop:
 			var peek wsTypeOnly
 			require.NoError(t, json.Unmarshal(observed.raw, &peek))
 			ack = append(ack, soFrame{Type: peek.Type, Raw: observed.raw})
-			if peek.Type == "error" {
-				var refused generated.ErrorFrame
-				require.NoError(t, json.Unmarshal(observed.raw, &refused))
-				t.Fatalf("FR-008: legacy Main redirect emitted an error frame: %s", refused.Message)
-			}
+			require1931OnlyStoppedTurnError(t, []soFrame{{Type: peek.Type, Raw: observed.raw}}, main.ID)
 		case <-model.hungUp:
 			break waitingForStop
 		case <-model.finished:
@@ -93,7 +89,7 @@ waitingForStop:
 	}
 	frames := soWindow(t, conn, 8*time.Second)
 	frames = append(ack, frames...)
-	require.NotContains(t, soTypes(frames), "error", "no error on the continued turn")
+	require1931OnlyStoppedTurnError(t, frames, main.ID)
 	var answer strings.Builder
 	for _, frame := range frames {
 		if frame.Type == "token" {
@@ -126,4 +122,28 @@ waitingForStop:
 		}
 	}
 	require.Equal(t, 1, copies, "redirect instruction recorded exactly once in same Main")
+}
+
+// Characterization-test exception sanctioned by team-lead for FR-008/T-20:
+// the release's ordinary web-chat stop emits this notification for the old
+// turn, not a redirect refusal. Every other error (and any duplicate) fails.
+func require1931OnlyStoppedTurnError(t *testing.T, frames []soFrame, sessionID string) {
+	t.Helper()
+	stopped := 0
+	for _, frame := range frames {
+		if frame.Type != "error" {
+			continue
+		}
+		var got generated.ErrorFrame
+		require.NoError(t, json.Unmarshal(frame.Raw, &got))
+		require.NotNil(t, got.Payload, "FR-008: redirect error is not a typed stop notification: %s", frame.Raw)
+		require.Equal(t, "turn_canceled", got.Payload.LlmError.Code, "FR-008: only the stopped turn's error is expected")
+		const message = "This turn was stopped before it finished."
+		require.Equal(t, message, got.Message, "FR-008: no other error message is exempt")
+		require.Equal(t, message, got.Payload.LlmError.Message)
+		require.NotNil(t, got.SessionId)
+		require.Equal(t, sessionID, *got.SessionId, "the stop notification belongs to this Main")
+		stopped++
+	}
+	require.LessOrEqual(t, stopped, 1, "only the original stopped turn's single notification is exempt")
 }
