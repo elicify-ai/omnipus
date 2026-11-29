@@ -40,12 +40,18 @@ func pgRegressionObject(t *testing.T, value any) map[string]any {
 func TestProgramsConfig_GenericWriterRegression(t *testing.T) {
 	for _, row := range []struct {
 		name string
-		body func(*testing.T, map[string]any) map[string]any
+		// webChatOff starts the row with the web-chat setting switched off, so
+		// a bearer write of true is a real attempt to enable it.
+		webChatOff bool
+		body       func(*testing.T, map[string]any) map[string]any
 	}{
-		{"F1_bearer_cannot_enable_web", func(_ *testing.T, _ map[string]any) map[string]any {
+		// Web chat is on by default (FR-009, S-41; Chief Architect record
+		// decisions/2026-11-29-ca-s1-web-chat-default-on.md), so this row
+		// switches it off first through the dedicated Programs writer.
+		{"F1_bearer_cannot_enable_web", true, func(_ *testing.T, _ map[string]any) map[string]any {
 			return map[string]any{"programs": map[string]any{"web_chat_allowed": true}}
 		}},
-		{"F1_bearer_cannot_replace_whole_channel_to_enable", func(t *testing.T, doc map[string]any) map[string]any {
+		{"F1_bearer_cannot_replace_whole_channel_to_enable", false, func(t *testing.T, doc map[string]any) map[string]any {
 			channels := pgRegressionObject(t, doc["channels"])
 			channel := pgRegressionObject(t, channels["telegram"])
 			channel["programs_allowed"] = true
@@ -54,6 +60,17 @@ func TestProgramsConfig_GenericWriterRegression(t *testing.T) {
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			f := pgConfigRegressionFixture(t)
+			if row.webChatOff {
+				require.NoError(t, f.api.safeUpdateProgramsConfigJSON(func(m map[string]any) error {
+					section, _ := m["programs"].(map[string]any)
+					if section == nil {
+						section = map[string]any{}
+					}
+					section["web_chat_allowed"] = false
+					m["programs"] = section
+					return nil
+				}), "instrument: switch web chat off through the dedicated writer")
+			}
 			// Positive instrument: this same bearer passes real auth and may save an
 			// unrelated setting. A generic auth failure cannot explain a refusal.
 			control, _ := pgServe(t, f, http.MethodPut, "/api/v1/config", []byte(`{"tools":{"filter_min_length":37}}`), f.token, false, false)
@@ -63,6 +80,10 @@ func TestProgramsConfig_GenericWriterRegression(t *testing.T) {
 			var doc map[string]any
 			require.NoError(t, json.Unmarshal(before, &doc))
 			require.Equal(t, float64(37), pgRegressionObject(t, doc["tools"])["filter_min_length"])
+			if row.webChatOff {
+				require.Equal(t, false, pgRegressionObject(t, doc["programs"])["web_chat_allowed"],
+					"instrument: web chat is off before the bearer write")
+			}
 			require.Equal(t, false, pgChannelSetting(t, f)["allowed"])
 			body, err := json.Marshal(row.body(t, doc))
 			require.NoError(t, err)

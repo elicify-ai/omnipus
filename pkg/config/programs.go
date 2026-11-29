@@ -15,8 +15,10 @@ type ProgramsConfig struct {
 	Entries []ProgramEntryConfig `json:"entries,omitempty"`
 	// WebChatAllowed lets turns that come from the web chat, or from no
 	// starting message at all, use connected programs (founder Q1 = A).
-	// Absent = false.
-	WebChatAllowed bool `json:"web_chat_allowed,omitempty"`
+	// On by default (DefaultConfig, spec FR-009); a config.json without the
+	// key loads as on. Always written (no omitempty) so a saved false
+	// survives a restart.
+	WebChatAllowed bool `json:"web_chat_allowed"`
 }
 
 // ProgramEntryConfig is one stored program entry.
