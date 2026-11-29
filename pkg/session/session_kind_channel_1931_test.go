@@ -1,7 +1,7 @@
 package session_test
 
 // #1931 T-01: exact FR-001 / DS-1 oracle, derived before implementation.
-// The missing method intentionally fails only this external test build at RED.
+// Team-lead deviation: a missing method fails at runtime, not package compile.
 // GREEN and mutation proof are deferred to CHECK.
 
 import (
@@ -65,7 +65,13 @@ func TestOutsideReplyAddress_Table(t *testing.T) {
 				meta, err = cold.GetMeta(seed.ID)
 				require.NoError(t, err)
 			}
-			channel, chat, instance, ok := meta.OutsideReplyAddress()
+			outside, implemented := any(meta).(interface {
+				OutsideReplyAddress() (channel, chatID, instanceID string, ok bool)
+			})
+			if !implemented {
+				t.Fatal("BLOCKED: OutsideReplyAddress missing")
+			}
+			channel, chat, instance, ok := outside.OutsideReplyAddress()
 			require.Equal(t, tc.ok, ok, "FR-001: eligibility")
 			require.Equal(t, [3]string{tc.wantChannel, tc.wantChat, tc.wantInstance}, [3]string{channel, chat, instance}, "FR-001: exact tuple, including empty strings on refusal")
 		})
