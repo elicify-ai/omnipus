@@ -2,10 +2,10 @@
 // (Skills & Tools redesign, final spec rev 13b, C-19 "each file converts
 // itself, nothing marks the upgrade"; issue 1963). It holds four things:
 //
-//   - the native seams the spec names (seams.go): nil until the backend wires
-//     them in bindings.go, so a test that needs one fails loudly with
-//     "BLOCKED: native binding not implemented ..." instead of failing to
-//     compile or passing on a stand-in;
+//   - the native seams the spec names (seams.go): bound in bindings.go to the
+//     real production functions; a seam left nil (a function that was removed
+//     or renamed) fails a test loudly with "BLOCKED: native binding not
+//     implemented ..." instead of failing to compile or passing on a stand-in;
 //   - the literal S-110 data folder (fixture.go), written by hand from the
 //     spec's Dataset D13 and never produced by production code;
 //   - the raw on-disk observer (tree.go);
@@ -28,9 +28,8 @@ import (
 )
 
 // The seam variables. Each must be assigned ONE direct named production
-// function in bindings.go (written by the backend when the function exists):
-// nativebinding refuses a closure, a method value, a test function or a
-// function of another module. Nil is the loud RED state.
+// function in bindings.go: nativebinding refuses a closure, a method value, a
+// test function or a function of another module. Nil is the loud RED state.
 var (
 	// ConvertAgentRecordsOf is skillperm.ConvertAgentRecords (C-19 step A).
 	ConvertAgentRecordsOf any

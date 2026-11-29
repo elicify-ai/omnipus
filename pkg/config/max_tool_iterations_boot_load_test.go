@@ -111,7 +111,7 @@ func TestMaxToolIterationsEnvImport_FreshInstallPersistsMarker(t *testing.T) {
 		t.Fatalf("fresh install in memory: global=%d marker=%v, want 80/true",
 			cfg.Agents.Defaults.MaxToolIterations, cfg.Agents.Defaults.MaxToolIterationsEnvImported)
 	}
-	if saveErr := SaveConfig(path, cfg); saveErr != nil {
+	if saveErr := saveConfigForTest(path, cfg); saveErr != nil {
 		t.Fatalf("first save: %v", saveErr)
 	}
 	d := readDefaultsMap(t, path)

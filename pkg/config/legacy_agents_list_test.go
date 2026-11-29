@@ -43,7 +43,7 @@ func TestSaveConfig_NeverPersistsAgentsList(t *testing.T) {
 		{ID: "widget-bot", Name: "Widget Bot", Home: "~/.omnipus/workspace/widget-bot"},
 	}
 
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 

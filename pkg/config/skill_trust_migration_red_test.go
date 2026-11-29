@@ -4,91 +4,252 @@
 
 package config
 
-// RED tests — Skills & Tools redesign (#1963, epic #1519 page F), order 4.
-// TestSkillTrustMigration_LegacyValues: the C-3 one-time rewrite of the
-// legacy trust vocabulary to allow / ask / deny.
+// Skills & Tools redesign (#1963, epic #1519 page F), order 4, re-aimed for
+// the upgrade round (founder rule 2026-11-28: the upgrade leaves no upgrade
+// state; C-19 "each file converts itself, nothing marks the upgrade").
 //
-// Oracle: skills-tools-redesign-spec.md C-3 ("On load, a legacy stored value
-// is rewritten once: block_unverified -> deny, warn_unverified -> ask,
-// allow_all -> allow; an empty value is treated as ask. The rewrite writes
-// one audit entry.") and Dataset D3 rows 1–4 and 10 (idempotent: a stored
-// value already in the new vocabulary is not rewritten and writes no audit
-// entry on a second start).
+// The C-3 one-time rewrite of the old trust words is no longer a separate
+// function with a "rewrote" flag (MigrateLegacySkillTrust is deleted). An old
+// word is an old-shape value of config.json and is replaced by the C-19 step B
+// conversion in the same write as every other old value:
+// block_unverified -> deny, warn_unverified -> ask, allow_all -> allow. An
+// empty or absent value is not an old-shape value: nothing is rewritten, no
+// audit entry is written, and it reads as ask.
 //
-// The new vocabulary and the migration do not exist at this commit (today's
-// SkillTrustLevel only knows block_unverified / warn_unverified /
-// allow_all). Per the qa-lead RED rule the test fails LOUD with BLOCKED
-// until the migration lands; migrateLegacySkillTrustOf is the test-local
-// seam the fix wires to. The "one audit entry" half of S-33 belongs to the
-// boot path and is asserted by the integration suite (order 5's batch);
-// this unit test pins the mapping and the "rewrote at all" decision the
-// audit entry is gated on.
+// Oracles: skills-tools-redesign-spec.md C-3 ("Config" paragraph), C-19 step
+// B ("a new-shape file is returned byte-identical"), S-33 (Scenario Outline,
+// revision 13b) and Dataset D3 rows 1-4 and 10. The "one audit entry" half of
+// S-33 is the gateway start's (test 73, TestUpgrade_TrustAuditEntry, in
+// pkg/gateway); this file pins what the conversion and the load decide, which
+// is what that entry is gated on (TrustFrom / TrustTo and
+// (*Config).TrustConversion).
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
-
-	"github.com/elicify-ai/omnipus/tests/helpers/nativebinding"
 )
 
-// migrateLegacySkillTrustOf is the test-local seam for the C-3 one-time
-// trust rewrite. The GREEN step wires it to the production entry point; it
-// stays nil here so the RED run fails with BLOCKED instead of panicking.
-var migrateLegacySkillTrustOf func(stored string) (newValue string, rewrote bool)
+// oldTrustWordsInThisSpec are the three words C-3 retires, spelled out here so
+// the tests never read them from the code under test.
+var oldTrustWordsInThisSpec = []string{"block_unverified", "warn_unverified", "allow_all"}
 
-// TestSkillTrustMigration_LegacyValues drives Dataset D3 rows 1–4 and 10.
-// Traces to: BDD S-33; spec C-3; Dataset D3.
+// storedTrustOf reads sandbox.skill_trust out of config.json bytes; "" when
+// the key is absent or empty.
+func storedTrustOf(t *testing.T, doc []byte) string {
+	t.Helper()
+	var d struct {
+		Sandbox struct {
+			SkillTrust *string `json:"skill_trust"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(doc, &d); err != nil {
+		t.Fatalf("the config.json bytes are not valid JSON: %v\n%s", err, doc)
+	}
+	if d.Sandbox.SkillTrust == nil {
+		return ""
+	}
+	return *d.Sandbox.SkillTrust
+}
+
+// assertNoOldTrustWord fails when an old trust word is still anywhere in the
+// document (founder rule 2026-11-28, S-33: config.json holds no old trust word
+// afterwards).
+func assertNoOldTrustWord(t *testing.T, what string, doc []byte) {
+	t.Helper()
+	for _, w := range oldTrustWordsInThisSpec {
+		if strings.Contains(string(doc), w) {
+			t.Errorf("%s still holds the old trust word %q (C-3, S-33):\n%s", what, w, doc)
+		}
+	}
+}
+
+// TestSkillTrustMigration_LegacyValues drives Dataset D3 rows 1-4 and 10
+// through the pure step B conversion on literal pre-release files.
+// Traces to: BDD S-33; spec C-3, C-19 step B; Dataset D3 rows 1-4 and 10.
 func TestSkillTrustMigration_LegacyValues(t *testing.T) {
-	nativebinding.Require(t, "pkg/config", migrateLegacySkillTrustOf,
-		"C-3/S-33/D3: native trust migration; post-GREEN load/audit-path re-audit required")
 	cases := []struct {
 		name        string
-		stored      string // the value found in sandbox.skill_trust at load
-		wantNew     string // the stored value after load
-		wantRewrite bool   // whether the load rewrote it (gates the audit entry)
+		file        string // the stored config.json
+		wantChanged bool   // whether the conversion rewrites the document
+		wantStored  string // sandbox.skill_trust in the converted bytes ("" = none)
+		wantFrom    string // ConfigConversion.TrustFrom ("" = no trust conversion)
+		wantTo      string // ConfigConversion.TrustTo
+		wantTrust   SkillTrustLevel
 	}{
-		{name: "D3#1 block_unverified -> deny", stored: "block_unverified", wantNew: "deny", wantRewrite: true},
-		{name: "D3#2 warn_unverified -> ask", stored: "warn_unverified", wantNew: "ask", wantRewrite: true},
-		{name: "D3#3 allow_all -> allow", stored: "allow_all", wantNew: "allow", wantRewrite: true},
-		{name: "D3#4 empty -> ask", stored: "", wantNew: "ask", wantRewrite: true},
 		{
-			// D3#10: a value already in the new vocabulary is never rewritten;
-			// starting twice writes no audit entry the second time.
-			name:   "D3#10 stored ask stays ask, no rewrite, no audit",
-			stored: "ask", wantNew: "ask", wantRewrite: false,
+			name:        "D3#1 block_unverified -> deny",
+			file:        `{"version":1,"sandbox":{"skill_trust":"block_unverified"}}`,
+			wantChanged: true, wantStored: "deny", wantFrom: "block_unverified", wantTo: "deny", wantTrust: SkillTrustDeny,
+		},
+		{
+			name:        "D3#2 warn_unverified -> ask",
+			file:        `{"version":1,"sandbox":{"skill_trust":"warn_unverified"}}`,
+			wantChanged: true, wantStored: "ask", wantFrom: "warn_unverified", wantTo: "ask", wantTrust: SkillTrustAsk,
+		},
+		{
+			name:        "D3#3 allow_all -> allow",
+			file:        `{"version":1,"sandbox":{"skill_trust":"allow_all"}}`,
+			wantChanged: true, wantStored: "allow", wantFrom: "allow_all", wantTo: "allow", wantTrust: SkillTrustAllow,
+		},
+		{
+			// D3#4 / S-33 last And: an empty value is not an old-shape value.
+			name:        "D3#4 stored empty is not rewritten and reads as ask",
+			file:        `{"version":1,"sandbox":{"skill_trust":""}}`,
+			wantChanged: false, wantStored: "", wantFrom: "", wantTo: "", wantTrust: SkillTrustAsk,
+		},
+		{
+			// C-3: "An empty or absent value ... is read as ask" (a fresh install stores none).
+			name:        "D3#4 absent value is not rewritten and reads as ask",
+			file:        `{"version":1}`,
+			wantChanged: false, wantStored: "", wantFrom: "", wantTo: "", wantTrust: SkillTrustAsk,
+		},
+		{
+			// D3#10: a value already in the new vocabulary is never rewritten.
+			name:        "D3#10 stored ask is not rewritten",
+			file:        `{"version":1,"sandbox":{"skill_trust":"ask"}}`,
+			wantChanged: false, wantStored: "ask", wantFrom: "", wantTo: "", wantTrust: SkillTrustAsk,
+		},
+		{
+			name:        "C-3 stored allow is not rewritten",
+			file:        `{"version":1,"sandbox":{"skill_trust":"allow"}}`,
+			wantChanged: false, wantStored: "allow", wantFrom: "", wantTo: "", wantTrust: SkillTrustAllow,
+		},
+		{
+			name:        "C-3 stored deny is not rewritten",
+			file:        `{"version":1,"sandbox":{"skill_trust":"deny"}}`,
+			wantChanged: false, wantStored: "deny", wantFrom: "", wantTo: "", wantTrust: SkillTrustDeny,
+		},
+		{
+			// C-3: the old word is replaced "in the same write as every other
+			// old global value".
+			name:        "C-3 an old word converts in the same write as another old value",
+			file:        `{"version":1,"sandbox":{"skill_trust":"warn_unverified"},"tools":{"manifest":{"compressed":true}}}`,
+			wantChanged: true, wantStored: "ask", wantFrom: "warn_unverified", wantTo: "ask", wantTrust: SkillTrustAsk,
+		},
+		{
+			// The file is converted for another old value, but its trust is
+			// already a new word: that word is kept and no trust conversion is
+			// named (the audit entry is only for a converted old word, C-3).
+			name:        "C-3 a new word beside another old value is kept and names no trust conversion",
+			file:        `{"version":1,"sandbox":{"skill_trust":"deny"},"tools":{"manifest":{"compressed":true}}}`,
+			wantChanged: true, wantStored: "deny", wantFrom: "", wantTo: "", wantTrust: SkillTrustDeny,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotNew, rewrote := migrateLegacySkillTrustOf(tc.stored)
-			if gotNew != tc.wantNew {
-				t.Fatalf("stored %q -> %q, want %q (spec C-3, Dataset D3)", tc.stored, gotNew, tc.wantNew)
+			in := []byte(tc.file)
+			inv := SkillInventory{Complete: true}
+			out, conv, err := ConvertConfigJSON(in, inv)
+			if err != nil {
+				t.Fatalf("ConvertConfigJSON(%s) = error %v", tc.file, err)
 			}
-			if rewrote != tc.wantRewrite {
-				t.Fatalf("rewrote = %v, want %v (the rewrite gates the one audit entry, spec C-3)", rewrote, tc.wantRewrite)
+			if conv.Changed != tc.wantChanged {
+				t.Errorf("Changed = %v, want %v (only an old-shape value makes the conversion rewrite the file, C-19)", conv.Changed, tc.wantChanged)
+			}
+			if !tc.wantChanged && !bytes.Equal(out, in) {
+				t.Errorf("a file without an old-shape value must come back byte-identical (C-19 step B):\n got %s\nwant %s", out, in)
+			}
+			if got := storedTrustOf(t, out); got != tc.wantStored {
+				t.Errorf("converted sandbox.skill_trust = %q, want %q (spec C-3, Dataset D3)", got, tc.wantStored)
+			}
+			if conv.TrustFrom != tc.wantFrom || conv.TrustTo != tc.wantTo {
+				t.Errorf("trust conversion = %q -> %q, want %q -> %q (the audit entry of the gateway start is gated on it, C-3)",
+					conv.TrustFrom, conv.TrustTo, tc.wantFrom, tc.wantTo)
+			}
+			if got := SkillTrustOf(storedTrustOf(t, out)); got != tc.wantTrust {
+				t.Errorf("trust enforced after the conversion = %q, want %q (spec C-3, Dataset D3)", got, tc.wantTrust)
+			}
+			assertNoOldTrustWord(t, "the converted config.json", out)
+
+			// Idempotent (D3#10, S-33 "a second start writes none"): the
+			// converted document is new-shape, so a second pass changes nothing.
+			again, conv2, err := ConvertConfigJSON(out, inv)
+			if err != nil {
+				t.Fatalf("second ConvertConfigJSON = error %v", err)
+			}
+			if conv2.Changed || conv2.TrustFrom != "" || conv2.TrustTo != "" {
+				t.Errorf("a second pass changed %+v; the first pass must leave no old-shape value (S-33, D3#10)", conv2)
+			}
+			if !bytes.Equal(again, out) {
+				t.Errorf("a second pass rewrote the document:\n got %s\nwant %s", again, out)
 			}
 		})
 	}
 }
 
-// TestSkillTrustMigration_LoadPathRewritesAndAudits is the native-path binding
-// obligation for migrateLegacySkillTrustOf (CHECK round 4, false-green table
-// row 8). TestSkillTrustMigration_LegacyValues pins the mapping and the
-// "rewrote" flag the audit entry is gated on; this file's own header gives the
-// "one audit entry" half of S-33 to the boot path. Neither half observes that
-// a start rewrites the stored sandbox.skill_trust, so a mapping function only
-// the adapter calls passes it. This can only be checked after GREEN, so it is a
-// loud BLOCKED leaf (never a skip); the test author replaces it at test-side
-// reconciliation with a check that starts a home carrying each legacy value,
-// reads config.json and the audit log back, and starts it twice, and CHECK then
-// mutates the bound function and requires it to fail. No real-path observer of
-// the trust rewrite is cited today: TestSkillPermissionsUpgrade_StopAtEveryStep
-// seeds warn_unverified but its persisted-value assertions do not name
-// sandbox.skill_trust.
-func TestSkillTrustMigration_LoadPathRewritesAndAudits(t *testing.T) {
-	t.Fatal("BLOCKED: starting a home whose config.json carries a legacy " +
-		"sandbox.skill_trust is not shown to rewrite it through the function " +
-		"migrateLegacySkillTrustOf binds to, once, with exactly one audit entry " +
-		"and none on a second start — required by C-3, S-33 and Dataset D3 rows " +
-		"1-4 and 10; a mapping function only this adapter calls must never turn " +
-		"this green")
+// TestSkillTrustMigration_LoadPathRewritesOnce is the load-path observer for
+// the trust half of S-33: loading a config.json that carries an old trust word
+// replaces the word in the stored file, names the conversion in memory on that
+// load only ((*Config).TrustConversion, C-3), and leaves the enforced trust as
+// the exact translation; an empty value is not rewritten; a second load
+// converts nothing and names nothing. The audit entry itself is observed by
+// test 73 (TestUpgrade_TrustAuditEntry), which owns the gateway start.
+// Traces to: BDD S-33; spec C-3, C-19; Dataset D3 rows 1-4 and 10.
+func TestSkillTrustMigration_LoadPathRewritesOnce(t *testing.T) {
+	cases := []struct {
+		name        string
+		file        string
+		wantStored  string // sandbox.skill_trust in the stored file after every load
+		wantFrom    string // the first load's conversion ("" = none)
+		wantTo      string
+		wantEnforce SkillTrustLevel
+	}{
+		{"D3#1 block_unverified -> deny", `{"version":1,"sandbox":{"skill_trust":"block_unverified"}}`, "deny", "block_unverified", "deny", SkillTrustDeny},
+		{"D3#2 warn_unverified -> ask", `{"version":1,"sandbox":{"skill_trust":"warn_unverified"}}`, "ask", "warn_unverified", "ask", SkillTrustAsk},
+		{"D3#3 allow_all -> allow", `{"version":1,"sandbox":{"skill_trust":"allow_all"}}`, "allow", "allow_all", "allow", SkillTrustAllow},
+		{"D3#4 stored empty is not rewritten", `{"version":1,"sandbox":{"skill_trust":""}}`, "", "", "", SkillTrustAsk},
+		{"D3#4 absent value is not rewritten", `{"version":1}`, "", "", "", SkillTrustAsk},
+		{"D3#10 stored ask, start twice", `{"version":1,"sandbox":{"skill_trust":"ask"}}`, "ask", "", "", SkillTrustAsk},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(tc.file), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			cfg, err := LoadConfig(path)
+			if err != nil {
+				t.Fatalf("LoadConfig = error %v", err)
+			}
+			first, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := storedTrustOf(t, first); got != tc.wantStored {
+				t.Errorf("after the first load the stored sandbox.skill_trust = %q, want %q (S-33)", got, tc.wantStored)
+			}
+			assertNoOldTrustWord(t, "config.json after the first load", first)
+			from, to, ok := cfg.TrustConversion()
+			if from != tc.wantFrom || to != tc.wantTo || ok != (tc.wantFrom != "") {
+				t.Errorf("first load TrustConversion() = (%q, %q, %v), want (%q, %q, %v) (C-3: kept in memory for the gateway start's one audit entry)",
+					from, to, ok, tc.wantFrom, tc.wantTo, tc.wantFrom != "")
+			}
+			if got := cfg.Sandbox.EffectiveSkillTrust(); got != tc.wantEnforce {
+				t.Errorf("first load enforces trust %q, want %q (C-3)", got, tc.wantEnforce)
+			}
+
+			cfg2, err := LoadConfig(path)
+			if err != nil {
+				t.Fatalf("second LoadConfig = error %v", err)
+			}
+			second, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := storedTrustOf(t, second); got != tc.wantStored {
+				t.Errorf("after the second load the stored sandbox.skill_trust = %q, want %q (S-33)", got, tc.wantStored)
+			}
+			if from2, to2, ok2 := cfg2.TrustConversion(); ok2 || from2 != "" || to2 != "" {
+				t.Errorf("second load TrustConversion() = (%q, %q, %v), want none: a second start finds no old word and writes no audit entry (S-33, D3#10)", from2, to2, ok2)
+			}
+			if got := cfg2.Sandbox.EffectiveSkillTrust(); got != tc.wantEnforce {
+				t.Errorf("second load enforces trust %q, want %q (C-3)", got, tc.wantEnforce)
+			}
+		})
+	}
 }
