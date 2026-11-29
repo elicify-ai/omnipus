@@ -114,8 +114,8 @@ func TestB2WriterFormatAndOrder(t *testing.T) {
 		el, ok := elements[i].(map[string]any)
 		require.True(t, ok)
 		require.Equal(t, id, el["source_id"])
-		require.Equal(t, "agent:"+id, el["ref"])
-		require.Equal(t, []any{}, el["requires"])
+		require.NotContains(t, el, "ref", "format 2 does not write ref (B3 adds it)")
+		require.NotContains(t, el, "requires", "format 2 does not write requires (B3 adds it)")
 		require.NotContains(t, el, "owner")
 		require.Equal(t, float64(1), el["schema"])
 		for _, path := range []string{recordPath(id), soulPath(id), instructionsPath(id)} {

@@ -65,7 +65,7 @@ func b2GatewayPartsFor(t *testing.T, ids, names []string, version int) ([]tarPar
 		}
 		el := map[string]any{"type": "agent", "schema": 1, "source_id": id, "name": name, "files": paths}
 		if version >= 2 {
-			el["ref"], el["requires"], el["bytes"] = "agent:"+id, []string{}, size
+			el["bytes"] = size
 		}
 		elements = append(elements, el)
 	}

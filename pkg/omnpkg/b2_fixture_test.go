@@ -34,7 +34,7 @@ func b2ArchiveParts(t *testing.T, count, version int) ([]tarEntry, map[string]an
 		}
 		el := map[string]any{"type": "agent", "schema": 1, "source_id": id, "name": rec["name"], "files": owned}
 		if version >= 2 {
-			el["ref"], el["bytes"], el["requires"] = "agent:"+id, size, []string{}
+			el["bytes"] = size
 		}
 		elements = append(elements, el)
 	}
