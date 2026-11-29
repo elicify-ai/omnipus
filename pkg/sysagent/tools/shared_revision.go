@@ -177,10 +177,6 @@ func mcpServerRevision(cfg *config.Config, name string) string {
 	for _, k := range sortedStringKeys(srv.EnvRefs) {
 		refs = append(refs, k+"="+srv.EnvRefs[k])
 	}
-	var deferred string
-	if srv.Deferred != nil {
-		deferred = fmt.Sprint(*srv.Deferred)
-	}
 	return revisionHash(struct {
 		Name       string   `json:"name"`
 		Transport  string   `json:"transport"`
@@ -192,11 +188,10 @@ func mcpServerRevision(cfg *config.Config, name string) string {
 		EnvNames   []string `json:"env_names,omitempty"`
 		Headers    []string `json:"header_names,omitempty"`
 		EnvFile    string   `json:"env_file,omitempty"`
-		Deferred   string   `json:"deferred,omitempty"`
 	}{
 		Name: name, Transport: mcpEffectiveTransport(srv), Command: srv.Command, Args: srv.Args,
 		URL: srv.URL, Enabled: srv.Enabled, References: refs, EnvNames: sortedStringKeys(srv.Env),
-		Headers: sortedStringKeys(srv.Headers), EnvFile: srv.EnvFile, Deferred: deferred,
+		Headers: sortedStringKeys(srv.Headers), EnvFile: srv.EnvFile,
 	})
 }
 

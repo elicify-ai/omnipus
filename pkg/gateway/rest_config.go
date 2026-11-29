@@ -1068,7 +1068,7 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		// #1519 FR-044 / FR-100: refuse, by effect, any merged result that
 		// does not decode or that changes a retention or Performance value;
 		// Skills & Tools C-22: refuse a body that names a retired
-		// tool-loading key with a value other than the stored one.
+		// tool-loading key.
 		if err := checkConfigEffectUnchanged(effectBefore, m, typedBody); err != nil {
 			return err
 		}

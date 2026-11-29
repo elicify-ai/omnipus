@@ -1953,46 +1953,6 @@ type ToolsConfig struct {
 	// not rename the JSON tag or existing deployments will silently lose their
 	// duration bounds on next restart.
 	ServeWorkspace ServeWorkspaceConfig `json:"serve_workspace,omitempty" yaml:"-"`
-
-	// Manifest controls the tool-manifest optimization (v0.1.0). When
-	// Compressed is true (the default), only the high-frequency "full" tools
-	// plus ToolSearch are sent as callable defs each turn; all other
-	// allowed tools appear in a compact manifest block in the system context
-	// and are made callable on demand via ToolSearch. When false, every tool is
-	// sent as a full callable def every turn (legacy behavior; backward-compat
-	// kill-switch).
-	Manifest ManifestConfig `json:"manifest" yaml:"manifest,omitempty"`
-}
-
-// ManifestConfig holds settings for the tool-manifest optimization.
-// Maps to config.json: tools.manifest.*
-type ManifestConfig struct {
-	// Compressed controls whether the manifest optimization is active.
-	// Default: true (enabled). When false, every tool is sent full (legacy behavior).
-	// No write path sets it (Skills & Tools C-22): PUT /api/v1/config and
-	// set_config refuse a change, and PUT /api/v1/performance no longer takes it.
-	Compressed bool `json:"compressed" yaml:"compressed,omitempty"`
-
-	// PreviewAllLazy reverts ADR-071 D3's three-tier visibility split: when
-	// true, tools.ToolManifestVisibility returns ManifestPreviewed for EVERY
-	// ManifestLazy tool, restoring the pre-D3 behavior where the whole lazy
-	// catalog (Tier 2 + Tier 3) appears as preview lines in the compressed
-	// manifest block. Default: false (the three-tier split — 17 always-listed,
-	// 8 previewed, 63 search-only — is active on a fresh install and on every
-	// upgrade). It does NOT revert User Story 1's permission filtering of
-	// ToolSearch results, nor the per-(agent,session) scoping of the loaded-
-	// tool set (ADR-071 §4.6) — those hold regardless of this flag.
-	//
-	// This is a stored-configuration dial, not an environment variable and
-	// not a settings-screen control, read live inside ToolManifestVisibility
-	// on every turn (no restart needed to flip it). It is explicitly
-	// time-boxed (FR-043): it exists only to survive the operator observation
-	// window for the omnipus_toolsearch_zero_result_total and
-	// omnipus_toolsearch_no_followup_total detection counters
-	// (pkg/gateway/metrics.go) — once those counters have produced enough
-	// data to validate the split or motivate a widened Tier 2, this field
-	// MUST be deleted in the same change that acts on that data.
-	PreviewAllLazy bool `json:"preview_all_lazy,omitempty" yaml:"preview_all_lazy,omitempty"`
 }
 
 // RunInWorkspaceConfig holds dev-mode configuration for the web_serve tool.
@@ -2425,10 +2385,6 @@ type SearchCacheConfig struct {
 type MCPServerConfig struct {
 	// Enabled indicates whether this MCP server is active
 	Enabled bool `json:"enabled"`
-	// Deferred controls whether this server's tools are registered as hidden (deferred/discovery mode).
-	// When nil, the global Discovery.Enabled setting applies.
-	// When explicitly set to true or false, it overrides the global setting for this server only.
-	Deferred *bool `json:"deferred,omitempty"`
 	// Command is the executable to run (e.g., "npx", "python", "/path/to/server")
 	Command string `json:"command"`
 	// Args are the arguments to pass to the command

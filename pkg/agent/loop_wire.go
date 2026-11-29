@@ -460,23 +460,14 @@ func registerSharedTools(
 		// is read from the tool ctx at call time, avoiding data races on the shared
 		// instance across concurrent turns on the same agent.
 		//
-		// ALWAYS registered unconditionally — regardless of cfg.Tools.Manifest.Compressed
-		// or MCP discovery settings. Registration is cheap and harmless when unused.
-		//
-		// Why unconditional: a config reload can change Compressed live via
-		// SwapConfig without re-running agent registration. If ToolSearch was only registered
-		// when Compressed=true at boot, a false→true live toggle would leave ToolSearch absent
-		// from the registry, causing Get("ToolSearch") to return !ok in buildCompressedToolDefs
-		// and ensureInfraToolsExecutable — every lazy tool silently unreachable, no error logged.
-		// The "no restart needed" promise the UI makes becomes false.
-		//
-		// When Compressed is OFF at turn time, the per-turn gates (cfg.Tools.Manifest.Compressed
-		// at lines ~5049, ~5115, ~5026) skip the compressed paths entirely: ToolSearch is never
-		// sent to the model and never force-added to policyFiltered. For an agent whose tools
-		// mostly resolve to deny it is also stripped by FilterToolsByPolicy in the uncompressed
-		// path (not in allow-list), so no spurious callable appears. For an agent whose tools
-		// mostly resolve to allow it may appear in the uncompressed defs, which is harmless
-		// (the model has all tools anyway).
+		// ALWAYS registered unconditionally — regardless of the stored tool
+		// levels or MCP discovery settings. Registration is cheap and harmless
+		// when unused, and a level change applies from the next turn without
+		// re-running agent registration (C-15); a ToolSearch registered only
+		// at boot would leave every lazy tool unreachable after a live change.
+		// A loop with no loaded config and no stored levels skips the
+		// compressed paths (turnState.manifestCompressed): ToolSearch is then
+		// never sent and never force-added.
 		//
 		// Guard against double-registration in case the MCP init path already added it.
 		// Derives the name(s) to check from tools.InfraManifestToolNames() rather than a

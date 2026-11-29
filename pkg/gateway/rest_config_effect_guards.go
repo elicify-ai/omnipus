@@ -13,10 +13,8 @@ package gateway
 //   - the three retired tool-loading keys (Skills & Tools C-22 row 3, C-21):
 //     tools.manifest.compressed, tools.manifest.preview_all_lazy and
 //     tools.mcp.servers.<id>.deferred have no write path at all. The refusal
-//     is by name (team-lead ruling 2026-11-28, N83): a body that names one of
-//     them with a value other than the stored one is refused. A body that
-//     repeats the stored value (a whole-config round trip) is accepted, and so
-//     is one that only drops a stored value without naming it.
+//     is by key name only: a body that names one of them is refused, whatever
+//     the value; no struct field holds them, so nothing compares values.
 //
 // blockedPaths cannot do this job: collectPaths sees only the paths present in
 // the body, so {"storage": null} or a replaced storage.retention object would
@@ -59,58 +57,35 @@ type performanceEffect struct {
 	goalStalledCheckinMinutes int
 }
 
-// retiredToolLoadingEffect is the stored state of the three retired
-// tool-loading keys. A server's deferred is kept as its tri-state value
-// ("" unset, "true", "false"): unset and false are different stored values.
-type retiredToolLoadingEffect struct {
-	manifestCompressed     bool
-	manifestPreviewAllLazy bool
-	serverDeferred         map[string]string
-}
-
-// retiredToolLoadingNamed is the value a PUT /config body gives each retired
-// key it names, in the stored effect's form: "true"/"false" for a boolean, ""
-// for a JSON null (which leaves a manifest switch as it is and unsets a
-// server's deferred), and anything else as its JSON text, which no stored
-// value equals.
-type retiredToolLoadingNamed struct {
-	manifestCompressed     *string
-	manifestPreviewAllLazy *string
-	serverDeferred         map[string]string
-}
-
-// namedRetiredToolLoadingKeys walks body the way encoding/json binds it
-// (field names case-folded with jsonFoldKey, server ids exact) and returns
-// the value it gives each retired key it names. The body is read on its own,
-// not through the merge: a case variant of a section key is stored as its
-// own top-level key and would take effect later, so it counts as named.
-func namedRetiredToolLoadingKeys(body map[string]any) retiredToolLoadingNamed {
-	named := retiredToolLoadingNamed{serverDeferred: map[string]string{}}
+// namesRetiredToolLoadingKey reports whether body names a retired
+// tool-loading key, walking it the way encoding/json binds it (field names
+// case-folded with jsonFoldKey). The body is read on its own, not through
+// the merge: a case variant of a section key is stored as its own top-level
+// key and would take effect later, so it counts as named.
+func namesRetiredToolLoadingKey(body map[string]any) bool {
 	for _, tools := range foldedObjects(body, "tools") {
 		for _, manifest := range foldedObjects(tools, "manifest") {
-			for k, v := range manifest {
+			for k := range manifest {
 				switch jsonFoldKey(k) {
-				case jsonFoldKey("compressed"):
-					named.manifestCompressed = namedValue(v)
-				case jsonFoldKey("preview_all_lazy"):
-					named.manifestPreviewAllLazy = namedValue(v)
+				case jsonFoldKey("compressed"), jsonFoldKey("preview_all_lazy"):
+					return true
 				}
 			}
 		}
 		for _, mcp := range foldedObjects(tools, "mcp") {
 			for _, servers := range foldedObjects(mcp, "servers") {
-				for id, v := range servers {
+				for _, v := range servers {
 					server, _ := v.(map[string]any)
-					for k, dv := range server {
+					for k := range server {
 						if jsonFoldKey(k) == jsonFoldKey("deferred") {
-							named.serverDeferred[id] = *namedValue(dv)
+							return true
 						}
 					}
 				}
 			}
 		}
 	}
-	return named
+	return false
 }
 
 // foldedObjects returns every object value of m whose key folds to name.
@@ -127,49 +102,10 @@ func foldedObjects(m map[string]any, name string) []map[string]any {
 	return out
 }
 
-// namedValue renders a body value in the stored effect's form.
-func namedValue(v any) *string {
-	var s string
-	switch x := v.(type) {
-	case nil:
-		s = ""
-	case bool:
-		s = fmt.Sprint(x)
-	default:
-		raw, err := json.Marshal(x)
-		if err != nil {
-			s = fmt.Sprintf("%#v", x)
-		} else {
-			s = string(raw)
-		}
-	}
-	return &s
-}
-
-// changesNamed reports whether the body gives a retired key it names a value
-// other than the stored one. A JSON null leaves a manifest switch as it is.
-func (n retiredToolLoadingNamed) changesNamed(before retiredToolLoadingEffect) bool {
-	if n.manifestCompressed != nil && *n.manifestCompressed != "" &&
-		*n.manifestCompressed != fmt.Sprint(before.manifestCompressed) {
-		return true
-	}
-	if n.manifestPreviewAllLazy != nil && *n.manifestPreviewAllLazy != "" &&
-		*n.manifestPreviewAllLazy != fmt.Sprint(before.manifestPreviewAllLazy) {
-		return true
-	}
-	for id, v := range n.serverDeferred {
-		if v != before.serverDeferred[id] {
-			return true
-		}
-	}
-	return false
-}
-
 // configEffect is what the guards compare before and after a merge.
 type configEffect struct {
 	retention   retentionEffect
 	performance performanceEffect
-	retired     retiredToolLoadingEffect
 }
 
 // decodeConfigEffect decodes m the way config.json is loaded and returns the
@@ -184,13 +120,6 @@ func decodeConfigEffect(m map[string]any) (configEffect, error) {
 		return configEffect{}, err
 	}
 	ret := cfg.Storage.Retention
-	deferred := make(map[string]string, len(cfg.Tools.MCP.Servers))
-	for id, server := range cfg.Tools.MCP.Servers {
-		deferred[id] = ""
-		if server.Deferred != nil {
-			deferred[id] = fmt.Sprint(*server.Deferred)
-		}
-	}
 	maxParallel := cfg.Performance.MaxParallelAgents
 	if maxParallel < 0 {
 		maxParallel = 0 // ≤ 0 means "not configured", like 0
@@ -209,11 +138,6 @@ func decodeConfigEffect(m map[string]any) (configEffect, error) {
 			goalStalledCheckinEnabled: cfg.Planning.EffectiveGoalStalledCheckinEnabled(),
 			goalStalledCheckinMinutes: cfg.Planning.EffectiveGoalStalledCheckinMinutes(),
 		},
-		retired: retiredToolLoadingEffect{
-			manifestCompressed:     cfg.Tools.Manifest.Compressed,
-			manifestPreviewAllLazy: cfg.Tools.Manifest.PreviewAllLazy,
-			serverDeferred:         deferred,
-		},
 	}, nil
 }
 
@@ -230,7 +154,7 @@ func storedConfigEffect(m map[string]any) (configEffect, error) {
 
 // checkConfigEffectUnchanged refuses (400, nothing written) a merged result
 // that does not decode, that changes an effective retention or Performance
-// value, or that changes a retired tool-loading key the body names.
+// value, or whose body names a retired tool-loading key.
 func checkConfigEffectUnchanged(before configEffect, merged, body map[string]any) error {
 	after, err := decodeConfigEffect(merged)
 	if err != nil {
@@ -242,7 +166,7 @@ func checkConfigEffectUnchanged(before configEffect, merged, body map[string]any
 	if after.performance != before.performance {
 		return &requestRefusalError{msg: performanceGuardRefusal}
 	}
-	if namedRetiredToolLoadingKeys(body).changesNamed(before.retired) {
+	if namesRetiredToolLoadingKey(body) {
 		return &requestRefusalError{msg: retiredToolLoadingRefusal}
 	}
 	return nil

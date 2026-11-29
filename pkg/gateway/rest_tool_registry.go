@@ -253,6 +253,7 @@ func (a *restAPI) HandleAgentToolsRegistry(w http.ResponseWriter, r *http.Reques
 		allTools := agentInstance.Tools.GetAll()
 		filtered, policyMap := tools.FilterToolsByPolicy(allTools, agentType, policyCfg)
 
+		surface := tools.ToolSurface{Levels: cfg.Sandbox.ToolVisibility}
 		for _, t := range filtered {
 			name := t.Name()
 			// This fallback is provably dead today: FilterToolsByPolicy always
@@ -273,8 +274,9 @@ func (a *restAPI) HandleAgentToolsRegistry(w http.ResponseWriter, r *http.Reques
 			// configured_policy: what the agent config says.
 			configuredPolicy := resolveConfiguredPolicy(name, toolsCfg, cfg.Sandbox.ToolPolicies)
 
-			// manifest_tier: map tools.ManifestTier to the wire enum.
-			tier := manifestTierToWire(tools.ToolManifestTier(name))
+			// manifest_tier: derived from the tool's stored level (C-6):
+			// full -> full, any other level -> compressed, ToolSearch -> infra.
+			tier := manifestTierToWire(surface.TierOf(name))
 
 			toolEntries = append(toolEntries, toolsEntry{
 				Name:             name,

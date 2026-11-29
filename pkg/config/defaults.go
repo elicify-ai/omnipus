@@ -1074,9 +1074,6 @@ func defaultToolsConfig() ToolsConfig {
 		TaskUpdate: ToolConfig{
 			Enabled: true,
 		},
-		Manifest: ManifestConfig{
-			Compressed: true,
-		},
 	}
 }
 
