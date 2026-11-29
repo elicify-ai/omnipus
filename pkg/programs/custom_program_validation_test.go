@@ -90,8 +90,10 @@ var d2ValidationRows = []struct {
 	{name: "D2_row27_check_timeout_31", mut: func(r *CustomRequest) {
 		r.IdentityCheck = &ProgramIdentityCheck{ProgramWord: "acme", Args: []string{"x"}, TimeoutSeconds: 31}
 	}},
-	{name: "bounds_check_timeout_0", mut: func(r *CustomRequest) {
-		r.IdentityCheck = &ProgramIdentityCheck{ProgramWord: "acme", Args: []string{"x"}, TimeoutSeconds: 0}
+	// Round-2 D / F-3: zero now means the default (covered below and in
+	// TestS1Round2CustomProgramCheckTimeoutDefaultsOnSave); negatives stay invalid.
+	{name: "bounds_check_timeout_negative", mut: func(r *CustomRequest) {
+		r.IdentityCheck = &ProgramIdentityCheck{ProgramWord: "acme", Args: []string{"x"}, TimeoutSeconds: -1}
 	}},
 }
 
@@ -241,7 +243,9 @@ func TestCustomProgram_IndependentBoundaries(t *testing.T) {
 				r := acmeBase()
 				field.set(&r, n)
 				err := ValidateCustomRequest(r, []ProgramEntry{githubPreset()})
-				if n < field.min || n > field.max {
+				// Round-2 D / F-3: the empty timeout is the specified default,
+				// not an out-of-range explicit timeout. Other fields keep their bounds.
+				if (n < field.min && !(field.name == "check_timeout" && n == 0)) || n > field.max {
 					require.Error(t, err, "only %s violates its bound", field.name)
 				} else {
 					require.NoError(t, err, "%s at its independent bound", field.name)

@@ -183,9 +183,9 @@ func TestRequestSecret_ProgramRecipient(t *testing.T) {
 			s1Input(t, map[string]any{"purpose": "ask", "variable": "GH_TOKEN",
 				"workspace_id": "sales", "agent_id": "dev"}))
 		require.Error(t, err, "a variable owned by a switched-on program is refused")
-		require.Contains(t, err.Error(),
-			"GH_TOKEN is used by the program GitHub, which is switched on for this agent. Switch GitHub off first, or use another name.",
-			"the refusal is the spec's private-variable conflict message (got %q)", err.Error())
+		require.Contains(t, err.Error(), "GH_TOKEN", "the refusal identifies the conflicting variable")
+		require.Contains(t, err.Error(), "program=github",
+			"round-2 C / F-4 supersedes the switch-off-only message: give the usable program-token call (got %q)", err.Error())
 	})
 
 	t.Run("S54_submission_generation_and_continuation", func(t *testing.T) {
