@@ -34,7 +34,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
-	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	_ "github.com/elicify-ai/omnipus/pkg/channels/dingtalk"
@@ -54,6 +53,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/cron"
 	"github.com/elicify-ai/omnipus/pkg/email"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/health"
 	"github.com/elicify-ai/omnipus/pkg/heartbeat"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -1529,8 +1529,10 @@ func (rc *runContextWithOptions) wireSystemTools() {
 		ConfigPath:   rc.configPath,
 		GetCfg:       rc.agentLoop.GetConfig,
 		MutateConfig: rc.agentLoop.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error {
-			return config.SaveConfig(rc.configPath, c)
+		// Skills & Tools C-19: system-agent saves are named operations,
+		// each one config.UpdateConfigFile call.
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			return config.UpdateConfigFile(rc.configPath, change, opts...)
 		},
 		// omnipus-system-agent FR-085: tool writes to providers, MCP servers
 		// and channel instances take the Settings config write lock first

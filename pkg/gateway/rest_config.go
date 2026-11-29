@@ -596,8 +596,9 @@ func (a *restAPI) safeUpdateConfigJSON(mutate func(m map[string]any) error) erro
 // fixed callback type for the existing authenticated session-cookie writers.
 func (a *restAPI) safeUpdateConfigWithDeletedChannels(mutate func(m map[string]any) error, exclusiveDeletes ...string) error {
 	// configMu serializes concurrent REST config writes (read-modify-write cycles).
-	// Sysagent mutations go through MutateConfig (al.mu) with SaveConfigLocked,
-	// which does not acquire configMu — so there is no lock ordering conflict.
+	// System-agent shared-resource writes take configMu first too
+	// (LockConfigWrites), then al.mu, then the config.json lock — the one
+	// order (Skills & Tools C-19).
 	store := a.pairingOrderStore()
 	a.configMu.Lock()
 	defer a.configMu.Unlock()

@@ -274,9 +274,10 @@ func (al *AgentLoop) SwapConfig(newCfg *config.Config) {
 //
 // fn must not call GetConfig or SwapConfig — deadlock would result (both take
 // al.mu, which this method holds for the entire call). fn receives a copy, not
-// the live pointer; callers that persist (e.g. systools.Deps.WithConfig)
-// continue to receive that same copy and SaveConfigLocked it directly, then
-// this method publishes it — persisted-disk and live-pointer stay consistent.
+// the live pointer; a caller that persists (systools.Deps.WithConfigOperation)
+// runs its config.UpdateConfigFile call inside fn and installs the stored
+// result into that copy, then this method publishes it — persisted-disk and
+// live-pointer stay consistent.
 //
 // Skills & Tools C-26 point 7: after the new config is live, the running
 // allowances of every tool or skill permission the mutation changed are

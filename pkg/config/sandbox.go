@@ -455,9 +455,8 @@ type OmnipusSandboxConfig struct {
 	// (config.go) serializes via json.MarshalIndent(cfg), which would drop a
 	// false from the file entirely, and the very next load would read the
 	// now-absent key as the seeded `true` and switch audit back on behind
-	// the operator's back. That path is live in production — pkg/gateway
-	// wires SaveConfig in as the sysagent tools' SaveConfigLocked, so any
-	// `system.*` config write would trip it. A default that cannot express
+	// the operator's back. A struct-based write of the whole config would
+	// trip it. A default that cannot express
 	// its own opposite is worse than having no default at all.
 	AuditLog bool `json:"audit_log"`
 

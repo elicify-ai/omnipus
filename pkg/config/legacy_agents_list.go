@@ -104,6 +104,9 @@ var coreAgentIDs = map[string]bool{
 // failure posture in cli_token_migration.go).
 func stripLegacyAgentsList(cfg *Config, cfgPath string, onSelfHeal SelfHealWriteHook) {
 	cfg.Agents.List = nil
+	if cfgPath == "" {
+		return // pure decode (DecodeDocument): no file
+	}
 
 	coreIDs, customIDs, written, err := stripAgentsListOnDisk(cfgPath)
 	if err != nil {

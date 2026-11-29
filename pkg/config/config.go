@@ -25,7 +25,6 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	"github.com/elicify-ai/omnipus/pkg"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -504,8 +503,8 @@ type AgentsConfig struct {
 	// ever re-inject the roster into config.json, no matter how populated
 	// this field is at the time of the call. Before this fix, the field's
 	// ordinary `json:"list,omitempty"` tag meant ANY config.json write
-	// (e.g. a bare `system.config.set gateway.log_level`, or
-	// SaveConfigLocked) re-serialized the ENTIRE live roster back into
+	// (e.g. a bare `system.config.set gateway.log_level`, or a struct-based
+	// save) re-serialized the ENTIRE live roster back into
 	// config.json, silently degrading ADR-054's headline guarantee
 	// ("config.json no longer carries the roster") from a structural
 	// property into a best-effort self-healing loop.
@@ -2566,7 +2565,61 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	if err != nil {
 		return nil, err
 	}
+	cfg, err := decodeConfigData(data, path, onSelfHeal)
+	if err != nil {
+		return nil, err
+	}
+	cfg.applyLoadConversion(conversion)
+	return cfg, nil
+}
 
+// DecodeDocument decodes a config.json document the way the load decodes
+// the converted view: the same decoders, defaults, normalisation and checks.
+// It is pure: no file access, no lock, no repair write and no load warning
+// (Skills & Tools C-19 named operations), so a change callback may call it
+// on the document read inside the writer lock.
+func DecodeDocument(m map[string]any) (*Config, error) {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("config: encode document: %w", err)
+	}
+	return decodeConfigData(data, "", nil)
+}
+
+// DecodeConfigView decodes stored config.json bytes (a ConfigWrite.Bytes)
+// into the config the turns use: the converted view of the bytes, with the
+// deferred-file projection and its kept old Skill value, decoded as
+// DecodeDocument does. path names the file whose home holds the skills, for
+// the skill list an old-shape file needs. It takes no lock and writes
+// nothing; the trust-conversion audit belongs to the boot load only.
+func DecodeConfigView(path string, stored []byte) (*Config, error) {
+	m, err := decodeConfigObject(stored)
+	if err != nil {
+		return nil, err
+	}
+	var inv SkillInventory
+	if hasOldShapeConfig(m) {
+		inv = readSkillInventory(filepath.Dir(path))
+	}
+	view, conv, err := ConvertConfigJSON(stored, inv)
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := decodeConfigData(view, "", nil)
+	if err != nil {
+		return nil, err
+	}
+	conv.TrustFrom, conv.TrustTo = "", ""
+	cfg.applyLoadConversion(conv)
+	return cfg, nil
+}
+
+// decodeConfigData is the load's decode of the converted view data. path ""
+// is the pure decode (DecodeDocument): the load-time repairs change only the
+// decoded config, never the file, and the boot-only work and load warnings
+// are skipped.
+func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*Config, error) {
+	var err error
 	// First, try to detect config version by reading the version field.
 	// A POINTER so an absent "version" key is distinguishable from an
 	// explicit "version": 0 — the two need different errors (a missing field
@@ -2603,7 +2656,11 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		// Remove unsupported SearXNG settings and roles from the persisted
 		// file before later load-time repairs read it again. A failed rewrite
 		// is a visible load error, not an in-memory-only correction.
-		if err := scrubSearXNGConfig(cfg, path, onSelfHeal); err != nil {
+		if path == "" {
+			if _, _, err := scrubSearXNGBytes(cfg, data); err != nil {
+				return nil, err
+			}
+		} else if err := scrubSearXNGConfig(cfg, path, onSelfHeal); err != nil {
 			return nil, err
 		}
 
@@ -2713,7 +2770,9 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// omnipus-system-agent FR-120 / K17: there is no default agent. A
 	// leftover agents.defaults.default_agent_id is ignored, with a warning on
 	// every load and reload, never migrated.
-	warnIgnoredDefaultAgentKey(data)
+	if path != "" {
+		warnIgnoredDefaultAgentKey(data)
+	}
 
 	// ADR-029 FR-029/OBS-001: enforce the two-representation rule. A channel
 	// instance that carries BOTH a bound representation (WorkspaceID + Identity)
@@ -2748,7 +2807,9 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// package doc for why a destructive self-heal here is unsafe (it would
 	// race a second account's own in-flight login). Runs on every load,
 	// all config versions.
-	warnAboutExtraUsers(cfg.Gateway.Users)
+	if path != "" {
+		warnAboutExtraUsers(cfg.Gateway.Users)
+	}
 
 	// Auto-detect gateway.public_url from $DEVPOD_PREVIEW_URL when unset — see
 	// seedPublicURLFromEnv for the full rationale (Constraint #1 / ADR-044).
@@ -2770,8 +2831,6 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	if err := validateBootConfig(cfg); err != nil {
 		return nil, err
 	}
-
-	cfg.applyLoadConversion(conversion)
 	return cfg, nil
 }
 
@@ -2813,44 +2872,6 @@ func (c *Config) migrateChannelConfigs() {
 			c.Channels[id] = inst
 		}
 	}
-}
-
-func SaveConfig(path string, cfg *Config) error {
-	if cfg.Version < CurrentVersion {
-		cfg.Version = CurrentVersion
-	}
-
-	// Verify the target directory already exists. SaveConfig is a "save to an
-	// existing location" operation — it does not provision new directory trees.
-	// Callers that need to create a new config path must ensure the directory
-	// exists first (e.g., the first-run gateway path via os.MkdirAll).
-	dir := filepath.Dir(path)
-	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("failed to create directory: directory does not exist: %s", dir)
-	}
-
-	// Filter out virtual models before serializing to config file
-	nonVirtualModels := make([]*ModelConfig, 0, len(cfg.Providers))
-	for _, m := range cfg.Providers {
-		if !m.isVirtual {
-			nonVirtualModels = append(nonVirtualModels, m)
-		}
-	}
-	// Temporarily replace ModelList with filtered version for serialization
-	originalModelList := cfg.Providers
-	cfg.Providers = nonVirtualModels
-
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	// Restore original ModelList after serialization regardless of outcome.
-	cfg.Providers = originalModelList
-	if err != nil {
-		return err
-	}
-	logger.Infof("saving config to %s", path)
-	if err := fileutil.WriteFileAtomic(path, data, 0o600); err != nil {
-		return err
-	}
-	return nil
 }
 
 func (c *Config) AgentHomeBasePath() string {

@@ -82,6 +82,9 @@ func migrateCLITokenOutOfUsers(cfg *Config, cfgPath string, onSelfHeal SelfHealW
 
 	cfg.Gateway.CLIToken = entry
 	cfg.Gateway.Users = append(cfg.Gateway.Users[:idx], cfg.Gateway.Users[idx+1:]...)
+	if cfgPath == "" {
+		return // pure decode (DecodeDocument): no file
+	}
 
 	written, healErr := migrateCLITokenOnDisk(cfgPath)
 	if healErr != nil {

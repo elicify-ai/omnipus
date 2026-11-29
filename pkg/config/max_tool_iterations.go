@@ -287,7 +287,7 @@ func claimMaxToolIterationsBootLoad(cfgPath string) bool {
 // outside 1..1000 or missing (D13). It never refuses the load (D7, D13).
 func applyMaxToolIterationsOnLoad(cfg *Config, data []byte, cfgPath string, onSelfHeal SelfHealWriteHook) {
 	cfg.Agents.Defaults.MaxToolIterationsKeyMissing = !maxToolIterationsKeyPresent(data)
-	if !claimMaxToolIterationsBootLoad(cfgPath) {
+	if cfgPath == "" || !claimMaxToolIterationsBootLoad(cfgPath) {
 		return
 	}
 	importMaxToolIterationsEnv(cfg, cfgPath, onSelfHeal)

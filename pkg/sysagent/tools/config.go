@@ -131,10 +131,9 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 
 	// Capture prevValue before mutation (under the same lock as the mutation),
 	// and observe what the config actually holds afterwards. Everything happens
-	// inside the one WithConfig closure so the "did it land" answer is read from
-	// the same config the write mutated, under the same lock — and so a failed
-	// check rides WithConfig's own rollback (deps.go: fn error restores the
-	// pre-mutation snapshot and never calls SaveConfigLocked).
+	// inside the one set_config operation (setConfigOperation, under the
+	// config.json lock) so the "did it land" answer is read from the same
+	// typed copy the write mutated — and so a failed check writes nothing.
 	//
 	// validateConfigKey (the deny/allow-list gate) runs INSIDE this closure now,
 	// not before it. It used to be a lock-free pre-check, which was fine while
@@ -148,7 +147,10 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	var denyErr, schemaErr, setErr, landErr, inputErr error
 	var prevValue, storedValue any
 	var normalised []string
-	err := t.deps.withGenericConfigWrite(key, value, func(cfg *config.Config) error {
+	// Skills & Tools C-19 named operation: today's checks and dotSet run on
+	// a typed copy of the document read inside the config.json lock; only
+	// the key's subtree is written back, rebuilt member by member.
+	typedSet := func(cfg *config.Config) error {
 		// Validate that the key refers to a known, non-security-critical
 		// config path to prevent arbitrary injection and privilege escalation.
 		// #904 D15/D21: the global tool-iteration limit and its env-import
@@ -213,7 +215,14 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			return fmt.Errorf("WRITE_NOT_APPLIED: %w", landErr)
 		}
 		return nil
+	}
+	err := t.deps.withGenericConfigWrite(key, value, func(m map[string]any) error {
+		return setConfigOperation(m, key, typedSet)
 	})
+	var unshown *config.UnshownFieldsError
+	if errors.As(err, &unshown) {
+		return tools.ErrorResult(errorJSON("NOT_SAVED", unshown.Error(), ""))
+	}
 	if denyErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_KEY", denyErr.Error(),
 			"Use get_config to inspect available config keys"))
