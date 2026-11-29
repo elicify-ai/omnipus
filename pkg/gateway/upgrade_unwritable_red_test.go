@@ -30,4 +30,28 @@ func TestUpgrade_UnwritableFileKeepsOldLimits(t *testing.T) {
 		t.Run(variant.name, func(t *testing.T) { uwRowRayMalformed(t, variant) })
 	}
 	t.Run("D13 row 11c Ray's record holds an unknown unrelated field, step A keeps it", uwRowRayUnknownFieldStepA)
+
+	// Rows whose conversion is deferred because a skill list is incomplete (C-19).
+	t.Run("D13 row 14 W1's mount folder is unavailable", func(t *testing.T) {
+		uwRunDeferredRow(t, uwScenarioDenyMaster("D13 row 14", uwCauseMountFolder))
+	})
+	t.Run("D13 row 15 W1's mount record cannot be read", func(t *testing.T) {
+		uwRunDeferredRow(t, uwScenarioDenyMaster("D13 row 15", uwCauseMountRecord))
+	})
+	t.Run("D13 row 16 the skills folder cannot be listed", func(t *testing.T) {
+		uwRunDeferredRow(t, uwScenarioDenyMaster("D13 row 16", uwCauseSkillsFolder))
+	})
+	t.Run("D13 row 19 old global Skill allow, the cause of row 14", func(t *testing.T) {
+		uwRunDeferredRow(t, uwScenarioAllowMaster(t, "D13 row 19", uwCauseMountFolder))
+	})
+	t.Run("D13 row 19 old global Skill allow, the cause of row 15", func(t *testing.T) {
+		uwRunDeferredRow(t, uwScenarioAllowMaster(t, "D13 row 19", uwCauseMountRecord))
+	})
+	t.Run("D13 row 19 old global Skill allow, the cause of row 16", func(t *testing.T) {
+		uwRunDeferredRow(t, uwScenarioAllowMaster(t, "D13 row 19", uwCauseSkillsFolder))
+	})
+	t.Run("D13 row 20 row 19 with the cause of row 14, four starts", uwRowRestartBeforeAndAfterRecovery)
+	t.Run("D13 row 21 a kept master beside explicit per-skill values (W-02)", func(t *testing.T) {
+		uwRunDeferredRow(t, uwScenarioKeptBesideExplicit(t))
+	})
 }
