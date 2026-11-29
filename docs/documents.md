@@ -286,10 +286,10 @@ a copy yourself.
   until that access is removed; the preview then says which access is in the
   way.
 - **An entry like that written straight into `config.json`** (for example by
-  editing the file by hand) blocks every save Omnipus makes to that file, not
-  only a save of that entry. Until you remove the entry from `config.json`,
-  each of these is refused with the same `config error: …` text and nothing is
-  saved:
+  editing the file by hand) while Omnipus is running blocks every save Omnipus
+  makes to that file, not only a save of that entry. Until you remove the
+  entry from `config.json`, each of these is refused with the same
+  `config error: …` text and nothing is saved:
   - any settings change, adding or removing a channel, connected (MCP) server
     or mailbox, deleting a provider (the provider stays) or a workspace whose
     channels must be unbound (the workspace stays), rotating the gateway token
@@ -305,6 +305,10 @@ a copy yourself.
     by the same text;
   - **a channel's starting messages**, which instead show
     `config error: config.json holds a write entry that would give agents write access to a document preview program folder; nothing was saved. Saving any other setting shows the entry.`
+
+  After a restart, such an entry counts as access that was already there:
+  saves keep working, and the preview turns the component off and says which
+  access is in the way.
 - A write allowance that names the start of a path rather than a whole folder
   (for example `^/srv/data`, which also matches `/srv/data2`) counts as
   covering the folder it sits in (`/srv`). A pattern Omnipus cannot reduce to
