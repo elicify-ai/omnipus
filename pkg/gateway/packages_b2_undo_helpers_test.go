@@ -82,22 +82,6 @@ func b2LeftInPlace(wire map[string]any, id string) []string {
 	return out
 }
 
-// b2Remaining lists, sorted, the undo.remaining kinds reported for agent id.
-func b2Remaining(wire map[string]any, id string) []string {
-	undo, _ := wire["undo"].(map[string]any)
-	rows, _ := undo["remaining"].([]any)
-	out := []string{}
-	for _, raw := range rows {
-		row, _ := raw.(map[string]any)
-		if row["new_id"] == id {
-			what, _ := row["what"].(string)
-			out = append(out, what)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 // b2WriteImage records size, modification time and content hash of every file
 // under the agent record, agent home and workspace stores. A rewrite of
 // identical bytes still changes the image, which a content-only image misses.

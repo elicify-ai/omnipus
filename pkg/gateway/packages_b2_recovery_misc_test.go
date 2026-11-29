@@ -10,14 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func b2MapKeys(m map[string]any) []string {
-	keys := make([]string, 0, len(m))
-	for key := range m {
-		keys = append(keys, key)
-	}
-	return keys
-}
-
 // B2-S-105: a pre-B2 staging journal is still finished forward, and the orphan
 // sweep keeps every pending record named by an operation record, whatever its
 // state.

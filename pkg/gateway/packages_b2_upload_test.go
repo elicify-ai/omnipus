@@ -1,37 +1,13 @@
 package gateway
 
 import (
-	"archive/tar"
-	"bytes"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 )
-
-func b2AppendTarPart(t *testing.T, raw []byte, part tarPart) []byte {
-	t.Helper()
-	dec, err := zstd.NewReader(bytes.NewReader(raw))
-	require.NoError(t, err)
-	defer dec.Close()
-	tr := tar.NewReader(dec)
-	parts := []tarPart{}
-	for {
-		hdr, err := tr.Next()
-		if err == io.EOF {
-			break
-		}
-		require.NoError(t, err)
-		body, err := io.ReadAll(tr)
-		require.NoError(t, err)
-		parts = append(parts, tarPart{name: hdr.Name, body: body, typeflag: hdr.Typeflag, link: hdr.Linkname})
-	}
-	return zstdTar(t, append(parts, part))
-}
 
 func TestPackagesB2GoldenV1Apply(t *testing.T) {
 	api := packageAPI(t)

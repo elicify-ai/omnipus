@@ -11,7 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/stretchr/testify/require"
 )
 
@@ -121,22 +120,6 @@ func (o *b2Observer) check(t *testing.T, what string) {
 	t.Helper()
 	if err := o.err(); err != nil {
 		t.Errorf("%s could not be observed (an unreadable observation is not a clean one): %v", what, err)
-	}
-}
-
-// b2RequireApplyItemsGone asserts that none of the record's items leaves a
-// record, a pending record, a folder or a team entry behind.
-func b2RequireApplyItemsGone(t *testing.T, api *restAPI, ws string, doc map[string]any) {
-	t.Helper()
-	rows, ok := doc["items"].([]any)
-	require.True(t, ok, "the record lists its items")
-	for _, raw := range rows {
-		id := b2String(t, raw.(map[string]any), "new_id")
-		require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(api.homePath), id+".json"))
-		require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(api.homePath), id+".pending"))
-		require.NoDirExists(t, filepath.Join(api.homePath, "agents", id))
-		require.NotContains(t, workspaceTeam(t, api.homePath, ws), id)
-		b2RequireNoEdges(t, api.homePath, ws, id)
 	}
 }
 

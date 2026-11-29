@@ -53,52 +53,6 @@ func b2FrozenB1VersionCheck(format string, version int) (string, int) {
 	return "", version
 }
 
-// b2RequireSameManifestRefusal asserts the two readers that must agree on a
-// manifest-level row: the full reading mode (Verify) and the manifest-only mode
-// (Inspect) refuse with the same code and details (B2-S-043: D2 rows 23 and
-// 26-31 are manifest-level, so Inspect gives the same refusal).
-func b2RequireSameManifestRefusal(t *testing.T, raw []byte, code string, details map[string]string) {
-	t.Helper()
-	_, err := omnpkg.Verify(bytes.NewReader(raw))
-	b2WantError(t, err, code, details)
-	_, err = omnpkg.Inspect(bytes.NewReader(raw))
-	b2WantError(t, err, code, details)
-}
-
-// b2MemoryBundle is a format-2 bundle of one agent plus one `memory` element
-// that has the agent's source ID (D2 row 28: `memory:A`), owned by owner when
-// owner is not empty.
-func b2MemoryBundle(t *testing.T, owner string) []byte {
-	t.Helper()
-	entries, doc := b2ArchiveParts(t, 1, 2)
-	elements, ok := doc["elements"].([]map[string]any)
-	require.True(t, ok)
-	memory := b2UnknownPart("memory", "b2-agent-00", "memory:b2-agent-00")
-	if owner != "" {
-		memory["owner"] = owner
-	}
-	doc["elements"] = append(elements, memory)
-	doc["counts"] = map[string]int{"agent": 1, "memory": 1}
-	return b2RenderArchive(t, entries, doc)
-}
-
-// b2UnknownPart is a format-2 element of a type this install does not import.
-func b2UnknownPart(typ, source, ref string) map[string]any {
-	return map[string]any{"type": typ, "source_id": source, "name": "future " + source, "schema": 1,
-		"ref": ref, "files": []string{}, "requires": []string{}, "bytes": 0}
-}
-
-// b2RelationshipBundle is a format-2 bundle of two agents (so each has a valid
-// sibling) after mutate has changed its manifest document.
-func b2RelationshipBundle(t *testing.T, mutate func(elements []map[string]any, doc map[string]any) []map[string]any) []byte {
-	t.Helper()
-	entries, doc := b2ArchiveParts(t, 2, 2)
-	elements, ok := doc["elements"].([]map[string]any)
-	require.True(t, ok)
-	doc["elements"] = mutate(elements, doc)
-	return b2RenderArchive(t, entries, doc)
-}
-
 // b2AssertWriterPayload compares what the writer put in the bundle for one
 // agent with what the source held: SOUL.md and AGENT.md are the source's bytes,
 // the record keeps the source's name, and the manifest's per-file table and the

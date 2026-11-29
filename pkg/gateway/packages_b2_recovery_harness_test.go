@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/require"
 )
@@ -143,19 +141,6 @@ func b2RequireNoEdges(t *testing.T, home, ws, id string) {
 		require.NotEqual(t, id, edge["from_agent"], "a delegation row still names the agent")
 		require.NotEqual(t, id, edge["to_agent"], "a delegation row still names the agent")
 	}
-}
-
-func b2DeleteThroughAPI(t *testing.T, f *b2RecoveryFixture, i int) {
-	t.Helper()
-	id := f.itemID(i)
-	rev, err := agentstore.New(f.api.homePath).PeekRevision(id)
-	require.NoError(t, err)
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodDelete, "/api/v1/agents/"+id+"?revision="+rev, nil)
-	f.api.HandleAgents(rec, req)
-	require.Equal(t, http.StatusOK, rec.Code, "real ordinary delete; body=%s", rec.Body)
-	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(f.api.homePath), id+".json"))
-	require.FileExists(t, filepath.Join(f.api.homePath, "agents", id, "AGENT.md"), "normal delete preserves instructions")
 }
 
 // b2SurvivorImage is the exact on-disk image of the survivors named by indexes:
@@ -304,27 +289,6 @@ func (f *b2RecoveryFixture) dropSelfRow(t *testing.T, i int) {
 	f.saveEdges(t)
 }
 
-// b2ExcludeSelfEdge adds ids to the live self-edge exclusion list (the operator
-// data the seed writers read through Config.SelfEdgeExcludeAgentIDSet).
-func b2ExcludeSelfEdge(t *testing.T, api *restAPI, ids ...string) {
-	t.Helper()
-	cfg := api.agentLoop.GetConfig()
-	cfg.WorkspaceSeedDefaults = &config.WorkspaceSeedDefaultsConfig{SelfEdge: config.SelfEdgeSeedDefaults{
-		ExcludeAgentIDs: append(append([]string{}, config.DefaultSelfEdgeExcludeAgentIDs()...), ids...),
-	}}
-}
-
-// b2Chat creates a real chat session naming the agent through the live session
-// store and returns the path of its identity file.
-func b2Chat(t *testing.T, api *restAPI, agentID string) string {
-	t.Helper()
-	store := api.agentLoop.GetSessionStore()
-	require.NotNil(t, store)
-	meta, err := store.NewSession(session.SessionTypeChat, "webchat", agentID)
-	require.NoError(t, err)
-	return filepath.Join(store.BaseDir(), meta.ID, "meta.json")
-}
-
 // b2Edges returns every delegation row of the workspace as canonical JSON, in
 // stored order. An absent file is a complete, empty graph.
 func b2Edges(t *testing.T, home, ws string) []string {
@@ -342,30 +306,6 @@ func b2Edges(t *testing.T, home, ws string) []string {
 		enc, err := json.Marshal(row)
 		require.NoError(t, err)
 		out = append(out, string(enc))
-	}
-	return out
-}
-
-// b2EdgesNaming keeps the rows that name id on either side.
-func b2EdgesNaming(t *testing.T, home, ws, id string, want bool) []string {
-	t.Helper()
-	path, err := workspace.DelegationStorePath(home, ws)
-	require.NoError(t, err)
-	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return []string{}
-	}
-	require.NoError(t, err)
-	rows, _ := b2JSON(t, raw)["delegation"].([]any)
-	out := []string{}
-	for _, row := range rows {
-		edge := row.(map[string]any)
-		names := edge["from_agent"] == id || edge["to_agent"] == id
-		if names == want {
-			enc, err := json.Marshal(row)
-			require.NoError(t, err)
-			out = append(out, string(enc))
-		}
 	}
 	return out
 }

@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,21 +8,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime/pprof"
-	"sort"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
-	"github.com/elicify-ai/omnipus/pkg/onboarding"
-	"github.com/elicify-ai/omnipus/pkg/session"
-	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/require"
 )
@@ -210,139 +202,4 @@ func b2RecoveryAudit(t *testing.T, home string) []audit.Entry {
 		}
 	}
 	return out
-}
-
-// b2StartLoop builds the agent loop of an already booted run context, as the
-// gateway does right after loadConfigAndProvider. It returns a shutdown that is
-// safe to call more than once and is also registered for the end of the test
-// (writers, live limits, then the loop: the order the other boot tests use).
-func b2StartLoop(t *testing.T, rc *runContextWithOptions) (shutdown func()) {
-	t.Helper()
-	rc.provider = &restMockProvider{} // the only model transport; no paid call is made
-	err, stop := rc.initializeAgentLoop()
-	var once sync.Once
-	shutdown = func() {
-		once.Do(func() {
-			stopCtx, cancel := context.WithTimeout(context.Background(), bootBackgroundStopTimeout)
-			defer cancel()
-			rc.stopBootBackgroundWriters(stopCtx)
-			requireBootWritersJoined(t, rc.bootBackgroundDone)
-			if rc.liveLimits != nil {
-				rc.liveLimits.Close()
-				agent.SetLiveWindowLookup(nil)
-			}
-			if rc.agentLoop != nil {
-				rc.agentLoop.Close()
-			}
-		})
-	}
-	t.Cleanup(shutdown)
-	require.NoError(t, err, "the agent loop starts on the recovered roster")
-	require.False(t, stop)
-	return shutdown
-}
-
-// b2StartAPI is a REST API over the booted run context, for the lookup and
-// Finish clean-up routes. It carries what the other package API fixtures carry
-// (newTestRestAPIWithHome, then packageAPI's audit logger) and nothing else.
-func b2StartAPI(t *testing.T, rc *runContextWithOptions) *restAPI {
-	t.Helper()
-	t.Setenv("OMNIPUS_BEARER_TOKEN", packageTestBearer)
-	require.NotNil(t, rc.agentLoop, "b2StartLoop ran before the API is built")
-	api := &restAPI{
-		agentLoop:     rc.agentLoop,
-		allowedOrigin: "http://localhost:3000",
-		onboardingMgr: onboarding.NewManager(rc.homePath),
-		homePath:      rc.homePath,
-		taskStore:     task.New(rc.homePath + "/tasks"),
-		taskLock:      task.TaskFileLock,
-	}
-	wirePackageAuditLogger(t, api)
-	return api
-}
-
-// b2SessionFlushers returns the goroutine ids of the session-store stats
-// flushers running in this process. session.newUnifiedStore starts exactly one
-// per store ("every store gets a running periodic flusher from construction",
-// unified_stats_flush.go::startStatsFlusher) and UnifiedStore.Close stops it, so
-// an id that was absent before a step and is present after it marks a store that
-// step constructed. It is the one observation of "a live session store was
-// constructed" that needs no production seam; a production construction counter
-// is requested in disputes D29. A goroutine that has not run yet shows only its
-// "created by" line, so that line counts too.
-func b2SessionFlushers(t *testing.T) map[string]bool {
-	t.Helper()
-	var dump bytes.Buffer
-	require.NoError(t, pprof.Lookup("goroutine").WriteTo(&dump, 2))
-	ids := map[string]bool{}
-	for _, block := range strings.Split(dump.String(), "\n\n") {
-		block = strings.TrimSpace(block)
-		if !strings.Contains(block, "(*UnifiedStore).runStatsFlusher") && !strings.Contains(block, "(*UnifiedStore).startStatsFlusher") {
-			continue
-		}
-		header, _, _ := strings.Cut(block, "\n")
-		fields := strings.Fields(header)
-		require.True(t, len(fields) >= 2 && fields[0] == "goroutine", "goroutine dump header=%q", header)
-		ids[fields[1]] = true
-	}
-	return ids
-}
-
-// b2NewFlushers lists the flushers running now that were not running in before:
-// the session stores constructed since before was taken.
-func b2NewFlushers(t *testing.T, before map[string]bool) []string {
-	t.Helper()
-	fresh := []string{}
-	for id := range b2SessionFlushers(t) {
-		if !before[id] {
-			fresh = append(fresh, id)
-		}
-	}
-	sort.Strings(fresh)
-	return fresh
-}
-
-// b2SeedChat leaves a chat naming agentID in <home>/sessions, written by a store
-// that belongs to the test and is closed again before the start-up under test,
-// so the home carries the identity file a person's chat leaves while the
-// gateway under test has constructed nothing. It returns the session ID.
-func b2SeedChat(t *testing.T, home, agentID string) string {
-	t.Helper()
-	store, err := session.NewUnifiedStoreWithHome(filepath.Join(home, "sessions"), home)
-	require.NoError(t, err)
-	meta, err := store.NewSession(session.SessionTypeChat, "webchat", agentID)
-	require.NoError(t, err)
-	require.NoError(t, store.Close())
-	require.FileExists(t, filepath.Join(home, "sessions", meta.ID, "meta.json"), "fixture: the chat identity file")
-	return meta.ID
-}
-
-// b2SeedMainChat leaves the main chat of agentID in workspace ws, created by the
-// store's create-or-reuse call the gateway uses for a Main agent, and one
-// message a person sent in it (so the chat counts as used). The store is the
-// test's own and is closed again before the start-up under test. It returns the
-// session ID.
-func b2SeedMainChat(t *testing.T, home, ws, agentID string) string {
-	t.Helper()
-	store, err := session.NewUnifiedStoreWithHome(filepath.Join(home, "sessions"), home)
-	require.NoError(t, err)
-	meta, err := store.GetOrCreateMainSessionOwned(ws, agentID, "b2-person")
-	require.NoError(t, err)
-	require.NoError(t, store.AppendTranscript(meta.ID, session.TranscriptEntry{
-		ID: "b2-person-message-1", Role: "user", Content: "A person wrote this in the main chat.",
-		AgentID: agentID, Timestamp: time.Now().UTC(),
-	}))
-	require.NoError(t, store.Close())
-	require.FileExists(t, filepath.Join(home, "sessions", meta.ID, "meta.json"), "fixture: the main chat identity file")
-	return meta.ID
-}
-
-// b2ChatImage is the exact content of a chat folder (b2TreeImage, keyed by
-// absolute path) with the requirement that the folder holds files, so a
-// "byte-identical" comparison can never pass because both sides are empty.
-func b2ChatImage(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	image := b2TreeImage(t, dir)
-	require.NotEmpty(t, image, "the chat folder %s holds files", dir)
-	return image
 }
