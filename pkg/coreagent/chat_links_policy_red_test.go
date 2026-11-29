@@ -36,18 +36,17 @@ func TestShowToUser_PolicySeed(t *testing.T) {
 	if got := tools.AutoApproveClassOf("show_to_user"); got != tools.AutoRuns {
 		t.Errorf("AutoApproveClassOf(show_to_user) = %s, want runs (FR-019 AutoRuns)", got)
 	}
-	for _, name := range tools.FullManifestToolNames() {
-		if name == "show_to_user" {
-			t.Errorf("show_to_user is in FullManifestToolNames; BS-6.14 says it stays ManifestLazy")
-		}
+	// Skills & Tools C-15 deleted the fixed tier lists; a tool with no stored
+	// level starts at its fresh-install level (Dataset D7 row 18). BS-6.14 says
+	// show_to_user stays lazy and leaves the 36 upfront tools and the one listed
+	// tool unchanged, so it starts Hidden: no definition, no manifest line,
+	// findable through ToolSearch.
+	var fresh tools.ToolSurface
+	if got := fresh.LevelOf("show_to_user"); got != config.VisibilityHidden {
+		t.Errorf("show_to_user starts at level %q, want %q (BS-6.14: stays lazy; D7 row 18)", got, config.VisibilityHidden)
 	}
-	for _, name := range tools.PreviewedLazyToolNames() {
-		if name == "show_to_user" {
-			t.Errorf("show_to_user is in PreviewedLazyToolNames; BS-6.14 keeps the 36-name preview list unchanged")
-		}
-	}
-	if got := tools.ToolManifestTier("show_to_user"); got != tools.ManifestLazy {
-		t.Errorf("ToolManifestTier(show_to_user) = %v, want ManifestLazy", got)
+	if got := fresh.TierOf("show_to_user"); got != tools.ManifestLazy {
+		t.Errorf("TierOf(show_to_user) = %v, want ManifestLazy", got)
 	}
 
 	custom := coreagent.NewCustomAgentToolsCfg()
