@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -88,18 +89,20 @@ func TestADR090_Acceptance_RosterRegistryMatchesNineRoles(t *testing.T) {
 	}
 }
 
-// adr090AssertContextsForRole asserts the TEST007 contract for one role:
-// every policy-allowed FULL-tier tool (the globally upfront tool set) is
-// callable in BOTH the normal and the compressed tool context; the compressed
-// context additionally carries the ToolSearch discovery door while the normal
-// context does not; neither context ever surfaces a name policy did not allow;
-// and a registered-but-denied tool is reachable through none of the surfaces.
+// adr090AssertContextsForRole asserts the TEST007 contract for one role on the
+// fresh-install surface (no levels stored: Dataset D7 row 18): every
+// policy-allowed upfront tool (stored level Full) is a definition in the first
+// request; the request also carries the ToolSearch discovery door (locked Full,
+// C-6); it never surfaces a name policy did not allow; and a
+// registered-but-denied tool is reachable through no surface — not a
+// definition, not a line in the "More tools" block.
 //
-// The two surfaces are built with the EXACT producer expressions a live turn
-// uses (loop_run_turn.go): the normal path is
-// tools.ToolsToProviderDefs(stripInfraToolDefs(policyFilteredTools)) and the
-// compressed path is buildCompressedToolDefs(turnState, policyFilteredTools),
-// both fed the same tools.FilterToolsByPolicy output a turn would compute.
+// The surface is built with the EXACT producer expression a live turn uses
+// (loop_run_turn.go: buildCompressedToolDefs over the tools.FilterToolsByPolicy
+// output). The old second "normal context" (stripInfraToolDefs: no ToolSearch)
+// is not a mode an install can be in any more — an install whose old "Load
+// tools on demand" switch was off now stores every tool Full and is offered
+// ToolSearch too (S-44); adr090AssertEveryFullForRole asks that surface.
 func adr090AssertContextsForRole(t *testing.T, al *AgentLoop, agentID string) {
 	t.Helper()
 	inst, ok := al.registry.GetAgent(agentID)
@@ -112,59 +115,37 @@ func adr090AssertContextsForRole(t *testing.T, al *AgentLoop, agentID string) {
 	var upfront []string
 	for _, tool := range pf {
 		allowed[tool.Name()] = true
-		if tools.ToolManifestTier(tool.Name()) == tools.ManifestFull {
+		if freshSurface.TierOf(tool.Name()) == tools.ManifestFull {
 			upfront = append(upfront, tool.Name())
 		}
 	}
 	// Non-vacuity: if a role allows no full-tier tool at all, the upfront-set
 	// assertions below would pass without testing anything.
 	require.NotEmptyf(t, upfront,
-		"role %q allows no full-tier (upfront) tool — the upfront-set leg would be vacuous", agentID)
+		"role %q allows no Full-level (upfront) tool — the upfront-set leg would be vacuous", agentID)
 
-	normalNames := adr090DefNames(tools.ToolsToProviderDefs(stripInfraToolDefs(pf)))
 	ts := fakeTurnState(inst, "sess-adr090-ctx-"+agentID)
-	compressedNames := adr090DefNames(mustBuildCompressedToolDefs(t, al, ts, pf))
+	names := adr090DefNames(mustBuildCompressedToolDefs(t, al, ts, pf))
 
 	for _, name := range upfront {
-		assert.Truef(t, normalNames[name],
-			"upfront tool %q must be callable in the NORMAL context for %s", name, agentID)
-		assert.Truef(t, compressedNames[name],
-			"upfront tool %q must be callable in the COMPRESSED context for %s", name, agentID)
+		assert.Truef(t, names[name],
+			"upfront tool %q must be callable on the first request for %s", name, agentID)
 	}
 
-	// The discovery door exists only in the compressed context. Driving the
-	// normal-path producer over the COMPRESSED fixture's filtered set (where
-	// ToolSearch is registered and seeded allow) is what makes the strip
-	// assertion meaningful — on an uncompressed fixture the infra tool may not
-	// be registered at all, and stripping nothing proves nothing.
-	assert.Truef(t, compressedNames["ToolSearch"],
-		"the compressed context must carry the ToolSearch discovery door for %s", agentID)
-	assert.Falsef(t, normalNames["ToolSearch"],
-		"the normal context must not carry ToolSearch (infra tier is stripped) for %s", agentID)
+	// The discovery door is locked Full (C-6), so every request carries it.
+	assert.Truef(t, names["ToolSearch"],
+		"the request must carry the ToolSearch discovery door for %s", agentID)
 
-	// Normal context = exactly the policy-allowed set minus infra names.
-	for name := range allowed {
-		if tools.ToolManifestTier(name) == tools.ManifestInfra {
-			continue
-		}
-		assert.Truef(t, normalNames[name],
-			"policy-allowed tool %q must be in the NORMAL context for %s", name, agentID)
-	}
-	for name := range normalNames {
-		assert.Truef(t, allowed[name],
-			"the NORMAL context surfaced %q for %s, which policy did not allow", name, agentID)
-	}
-
-	// Compressed context never surfaces a name outside the allowed set (the
-	// only legal addition is the infra discovery door itself).
-	for name := range compressedNames {
+	// The request never surfaces a name outside the allowed set (the only legal
+	// addition is the infra discovery door itself).
+	for name := range names {
 		assert.Truef(t, allowed[name] || name == "ToolSearch",
-			"the COMPRESSED context surfaced %q for %s, which policy did not allow", name, agentID)
+			"the request surfaced %q for %s, which policy did not allow", name, agentID)
 	}
 
 	// Denied tools remain unavailable: pick the first registered-but-denied
 	// name from the real registry (robust to catalog churn) and assert it is
-	// reachable through neither defs surface nor the manifest note preview.
+	// reachable through neither the definitions nor the manifest note.
 	var deniedExample string
 	for _, tool := range inst.Tools.GetAll() {
 		if !allowed[tool.Name()] {
@@ -174,57 +155,81 @@ func adr090AssertContextsForRole(t *testing.T, al *AgentLoop, agentID string) {
 	}
 	require.NotEmptyf(t, deniedExample,
 		"role %q allows every tool it registers — the denied leg would be vacuous", agentID)
-	assert.Falsef(t, normalNames[deniedExample],
-		"denied tool %q must not surface in the NORMAL context for %s", deniedExample, agentID)
-	assert.Falsef(t, compressedNames[deniedExample],
-		"denied tool %q must not surface in the COMPRESSED context for %s", deniedExample, agentID)
+	assert.Falsef(t, names[deniedExample],
+		"denied tool %q must not surface in the request's definitions for %s", deniedExample, agentID)
 	assert.NotContainsf(t, al.buildToolManifestNote(ts, pf), "  - "+deniedExample,
-		"denied tool %q must not preview in the compressed manifest note for %s", deniedExample, agentID)
+		"denied tool %q must not be listed in the More tools block for %s", deniedExample, agentID)
 }
 
-// TestADR090_Acceptance_UpfrontSetExposedInBothContexts runs the TEST007
-// upfront-set contract across the full nine-role roster through real loop
-// instances. tool_manifest_test.go already covers the tier mechanics for the
-// pre-ADR-090 four-core roster; this adds the current roster, the normal-path
-// producer expression, the deny-by-default spot check per role, and an
-// uncompressed-fixture cross-check for one role.
-func TestADR090_Acceptance_UpfrontSetExposedInBothContexts(t *testing.T) {
+// adr090AssertEveryFullForRole is the surface of an install converted from the
+// old "Load tools on demand: off" switch (every static tool stored Full, Dataset
+// D7 row 9): the request carries exactly the policy-allowed set — set equality
+// in both directions — and also ToolSearch, which the old uncompressed request
+// stripped and S-44 now offers (C-6, D7 row 16: the one named difference). A
+// registered-but-denied tool still surfaces nowhere, and nothing is left to list
+// in the "More tools" block.
+func adr090AssertEveryFullForRole(t *testing.T, alFull *AgentLoop, agentID string) {
+	t.Helper()
+	inst, ok := alFull.registry.GetAgent(agentID)
+	require.Truef(t, ok, "ADR-090 role %q must be registered on the every-Full fixture", agentID)
+	pf, _ := tools.FilterToolsByPolicy(inst.Tools.GetAll(), inst.AgentType, inst.LoadToolPolicy())
+	require.NotEmptyf(t, pf, "role %q resolved an empty policy-filtered tool set", agentID)
+
+	ts := leveledTurnState(alFull, inst, "sess-adr090-every-full-"+agentID)
+	names := adr090DefNames(mustBuildCompressedToolDefs(t, alFull, ts, pf))
+
+	allowed := make(map[string]bool, len(pf))
+	for _, tool := range pf {
+		allowed[tool.Name()] = true
+		assert.Truef(t, names[tool.Name()],
+			"every-Full surface: policy-allowed tool %q must be in the request for %s", tool.Name(), agentID)
+	}
+	for name := range names {
+		assert.Truef(t, allowed[name] || name == "ToolSearch",
+			"every-Full surface: the request surfaced %q for %s, which policy did not allow", name, agentID)
+	}
+	assert.Truef(t, names["ToolSearch"],
+		"S-44: the request of an every-Full install offers ToolSearch for %s (the old uncompressed request stripped it)", agentID)
+	assert.Emptyf(t, alFull.buildToolManifestNote(ts, pf),
+		"every-Full surface: nothing is left to list, so %s gets no More tools block", agentID)
+}
+
+// TestADR090_Acceptance_UpfrontSetExposedOnBothSurfaces runs the TEST007
+// upfront-set contract across the full roster through real loop instances, on
+// the two surfaces that exist now that the levels are the only control (C-6):
+// the fresh-install levels (the upfront set plus the ToolSearch door, the rest
+// reachable only through discovery) and the every-Full levels an install with
+// the old switch off converts to (the whole allowed set, ToolSearch included).
+// tool_manifest_test.go covers the mechanics on the pre-ADR-090 core roster;
+// this adds the current roster, the deny-by-default spot check per role and the
+// set-equality leg of the every-Full surface for every role (the old test
+// cross-checked only mia).
+//
+// Replaces TestADR090_Acceptance_UpfrontSetExposedInBothContexts: its "normal"
+// context, the ToolSearch-free request of an install with the switch off, no
+// longer exists (S-44), so its two assertions about ToolSearch flip on purpose.
+func TestADR090_Acceptance_UpfrontSetExposedOnBothSurfaces(t *testing.T) {
 	cfg := newCompressedCfg(t)
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
 	defer al.Close()
 
-	for _, id := range adr090RosterIDs {
-		t.Run(id, func(t *testing.T) {
-			adr090AssertContextsForRole(t, al, id)
-		})
-	}
-
-	// Cross-check on the UNCOMPRESSED fixture (the actual normal-mode boot
-	// shape): the normal-path producer over its filtered set equals that set
-	// minus infra names — set equality in both directions.
-	cfgOff := newUncompressedCfg(t)
-	alOff := mustNewAgentLoop(t, cfgOff, bus.NewMessageBus(), &mockProvider{})
-	defer alOff.Close()
-	mia, ok := alOff.registry.GetAgent("mia")
-	require.True(t, ok, "mia must be registered on the uncompressed fixture")
-	pfOff, _ := tools.FilterToolsByPolicy(mia.Tools.GetAll(), mia.AgentType, mia.LoadToolPolicy())
-	require.NotEmpty(t, pfOff)
-	namesOff := adr090DefNames(tools.ToolsToProviderDefs(stripInfraToolDefs(pfOff)))
-	allowedOff := make(map[string]bool, len(pfOff))
-	for _, tool := range pfOff {
-		allowedOff[tool.Name()] = true
-	}
-	for name := range allowedOff {
-		if tools.ToolManifestTier(name) == tools.ManifestInfra {
-			continue
+	t.Run("fresh-install levels", func(t *testing.T) {
+		for _, id := range adr090RosterIDs {
+			t.Run(id, func(t *testing.T) {
+				adr090AssertContextsForRole(t, al, id)
+			})
 		}
-		assert.Truef(t, namesOff[name],
-			"uncompressed fixture: policy-allowed tool %q must be in the normal context", name)
-	}
-	for name := range namesOff {
-		assert.Truef(t, allowedOff[name],
-			"uncompressed fixture: the normal context surfaced %q outside the policy-allowed set", name)
-	}
+	})
+
+	alFull := mustNewAgentLoop(t, newEveryToolFullCfg(t), bus.NewMessageBus(), &mockProvider{})
+	defer alFull.Close()
+	t.Run("every static tool Full", func(t *testing.T) {
+		for _, id := range adr090RosterIDs {
+			t.Run(id, func(t *testing.T) {
+				adr090AssertEveryFullForRole(t, alFull, id)
+			})
+		}
+	})
 }
 
 // TestADR090_Acceptance_KnowledgeDeferredRequiresDiscovery proves the
@@ -236,9 +241,9 @@ func TestADR090_Acceptance_UpfrontSetExposedInBothContexts(t *testing.T) {
 //
 // Both verdicts must behave identically at DISCOVERY time (the tool loads and
 // becomes callable); `ask` governs the call, not the load. And the load must
-// be REQUIRED: nothing previewed, nothing callable before ToolSearch runs,
-// including in the manifest note — the knowledge family is search-only lazy
-// (pkg/tools::ToolManifestTier), so it costs zero tokens until discovered.
+// be REQUIRED: nothing listed, nothing callable before ToolSearch runs,
+// including in the manifest note — the knowledge family starts Hidden (Dataset
+// D7 row 18), so it costs zero tokens until discovered.
 func TestADR090_Acceptance_KnowledgeDeferredRequiresDiscovery(t *testing.T) {
 	cfg := newCompressedCfg(t)
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})
@@ -252,10 +257,12 @@ func TestADR090_Acceptance_KnowledgeDeferredRequiresDiscovery(t *testing.T) {
 	require.Equal(t, "ask", verdicts["knowledge_edit"],
 		"precondition: Jim knowledge writes must resolve ask (founder delta)")
 
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("knowledge_read"))
-	require.Equal(t, tools.ManifestSearchOnly, tools.ToolManifestVisibility("knowledge_read"))
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier("knowledge_edit"))
-	require.Equal(t, tools.ManifestSearchOnly, tools.ToolManifestVisibility("knowledge_edit"))
+	for _, name := range []string{"knowledge_read", "knowledge_edit"} {
+		require.Equalf(t, tools.ManifestLazy, freshSurface.TierOf(name),
+			"%s is not an upfront tool: its definition is not sent until loaded", name)
+		require.Equalf(t, config.VisibilityHidden, freshSurface.LevelOf(name),
+			"%s starts Hidden (D7 row 18): no line in the More tools block", name)
+	}
 
 	sess := "sess-adr090-knowledge-deferred"
 	ts := fakeTurnState(jim, sess)
@@ -265,7 +272,7 @@ func TestADR090_Acceptance_KnowledgeDeferredRequiresDiscovery(t *testing.T) {
 		assert.Falsef(t, preNames[name],
 			"deferred tool %q must NOT be callable in the compressed context before discovery", name)
 		assert.NotContainsf(t, note, "  - "+name,
-			"search-only tool %q must not preview in the manifest note", name)
+			"Hidden tool %q must not be listed in the manifest note", name)
 	}
 
 	// Discovery through the real load path: allow AND ask both load.

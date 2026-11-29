@@ -165,7 +165,7 @@ func newE2ECfg(t *testing.T, workspaceDir string) *config.Config {
 			// cfg.Agents.List starts EMPTY.
 		},
 	}
-	cfg.Tools.Manifest.Compressed = true
+	// No levels stored: the fresh-install levels apply (Dataset D7 row 18).
 	// Production always boots with the reconciled global ceiling present
 	// (config.ReconcileToolPolicyCeiling at load/gateway boot). Mirror it
 	// here exactly as newCompressedCfg does: without it, every ceiling-riding

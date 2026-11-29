@@ -58,9 +58,9 @@ func TestToolSearch_LevelsMatchTheTurnWithoutAnEnforcingSandbox(t *testing.T) {
 	search, ok := inst.Tools.Get("ToolSearch")
 	require.True(t, ok, "the real loop registers ToolSearch")
 
-	t.Run("instrument: the turn and the old tiers disagree about the probe tool", func(t *testing.T) {
-		require.Equal(t, tools.ManifestFull, tools.ToolManifestTier(levelProbeTool),
-			"the pre-conversion tiers send the probe tool every turn")
+	t.Run("instrument: the turn and the fresh-install levels disagree about the probe tool", func(t *testing.T) {
+		require.Equal(t, tools.ManifestFull, freshSurface.TierOf(levelProbeTool),
+			"the fresh-install levels send the probe tool every turn, so only the stored level can make the turn withhold it")
 		turn := al.readTurnToolSurface()
 		require.Equal(t, config.VisibilityNameOnly, turn.LevelOf(levelProbeTool), "the turn reads the stored level")
 		require.Equal(t, tools.ManifestLazy, turn.TierOf(levelProbeTool), "the turn does not send the probe tool's definition")

@@ -64,7 +64,7 @@ func TestSkillLoad_AskUnattendedRefused(t *testing.T) {
 			cfg.Sandbox.AutoApprove, cfg.Sandbox.GodMode = row.auto, false
 			cfg.Sandbox.SkillTrust = config.SkillTrustLevel("allow") // C-5: trust is independent of permission.
 			cfg.Sandbox.ToolPolicies["Skill"] = "allow"              // C-0: the infrastructure tool is fixed Allow.
-			cfg.Tools.Manifest.Compressed = false                    // Discovery is not this test's subject.
+			everyToolFull(cfg)                                       // Discovery is not this test's subject.
 			cfg.Planning.GoalMaxRounds = 1                           // the run ends after its one scripted tool call (runRealUnattendedTask).
 			// Literal input through the real config decoder; do not compute an
 			// ask_pending/allowed result in a test adapter. The final assertion

@@ -5,13 +5,18 @@ package agent
 // Order 56 — TestToolSurface_ConversionToolSearch (S-41, S-44; Dataset D7
 // row 16; ST-06's capture rule). Oracle: skills-tools-redesign-spec.md —
 //   D7 row 16 (the switch-off folder): ToolSearch is locked full and is
-//        OFFERED in the normal request after the conversion, ABSENT before.
+//        OFFERED in the normal request after the conversion, absent before.
 //        Before, the old request stripped the infrastructure tools
 //        (pkg/agent/tool_manifest.go::stripInfraToolDefs; ToolSearch is in
 //        pkg/tools/manifest.go::infraManifestToolNames) so ToolSearch was
 //        not offered; after the conversion it is offered. This is the
 //        SC-003/DOC-014 named change (C-6, ST-Q4 B) and it changes no
 //        permission.
+//   C-19 (rev 13b): each file converts itself, nothing marks the upgrade. The
+//        conversion is the config.json conversion that runs inside the one
+//        write every load of an old-shape file makes (config.LoadConfig ->
+//        config.UpdateConfigFile); there is no separate upgrade entry to call
+//        and no marker to wait for.
 //   ST-06: the comparison captures the goal-narrowed first request when there
 //        is one AND the next normal request. A goal-narrowed first request
 //        bypasses the normal tool surface (loop_run_turn.go
@@ -21,42 +26,40 @@ package agent
 // Harness: the package's capturing provider (order 36's capturingProvider,
 // extended test-locally there) for the normal request, and the real goal
 // forcing evaluation (goal_first_move_test.go's helpers) for the narrowed
-// capture. The conversion itself (C-19 step 3) is the one-time
-// skill-permissions upgrade, pkg/skillperm.Run(home, Options{}), which the
-// gateway runs at boot BEFORE it loads the config
-// (pkg/gateway/gateway.go::loadConfigAndProvider) — toolLoadingConversionRunOf
-// below is the seam to it. The "offered after" leg therefore follows the
-// production boot order: the upgrade rewrites the literal pre-upgrade home,
-// config.LoadConfig reads the converted file, and the loop is built from that
-// loaded config. A config built in memory would leave Sandbox.ToolVisibility
-// nil, the turn would read the pre-conversion tiers, and the leg could never
-// observe the conversion. A nil seam keeps a tree without the upgrade loud
-// (BLOCKED), never a skip.
+// capture. The "offered after" leg follows the production load order: the
+// literal pre-upgrade config.json is loaded with config.LoadConfig (which
+// converts and writes it in one call), and the loop is built from that loaded
+// config. A config built in memory would leave Sandbox.ToolVisibility nil, the
+// turn would read the fresh-install levels, and the leg could never observe the
+// conversion of an install whose old switch was off.
 //
-// RED today: the "absent before" leg passes (it pins the pre-conversion half,
-// today's strip); the "offered after the conversion" leg is BLOCKED at the
-// conversion seam — today nothing converts, and the normal request strips
-// ToolSearch whatever a config says.
+// The former "absent before" leg is retired: the state it pinned — an
+// uncompressed normal request that strips ToolSearch — is not a state an
+// install can be in any more. The levels are the only control (C-6), ToolSearch
+// is locked full on every request (S-44), and the only "before" left is the
+// file on disk, which the leg below asserts at the same time as the request.
+//
+// RED at a6f81812d (before the upgrade round): LoadConfig does not convert, so
+// the loaded config stores no ToolSearch level and the normal request of the
+// switch-off install strips ToolSearch.
 import (
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/tests/helpers/nativebinding"
 
 	"github.com/stretchr/testify/require"
 )
 
 // conversionHome writes the literal pre-upgrade home D7 row 16 reads: the
-// loading switch OFF (`tools.manifest.compressed` false/absent), no levels. The
-// file carries the schema version every installed config has, because the
-// "offered after" leg loads it with config.LoadConfig exactly as boot does.
+// loading switch OFF (`tools.manifest.compressed` false), no levels. The file
+// carries the schema version every installed config has, because the leg below
+// loads it with config.LoadConfig exactly as boot does.
 func conversionHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
@@ -66,43 +69,14 @@ func conversionHome(t *testing.T) string {
 }
 
 func TestToolSurface_ConversionToolSearch(t *testing.T) {
-	t.Run("D7#16 absent before: the uncompressed normal request does not offer ToolSearch", func(t *testing.T) {
-		// Positive control pinning the pre-conversion half of row 16.
-		tmp := conversionHome(t)
-		cfg := &config.Config{
-			Agents: config.AgentsConfig{
-				Defaults: config.AgentDefaults{
-					Home:              tmp,
-					DefaultModel:      config.DefaultModel{Model: "conversion-test-model"},
-					MaxTokens:         4096,
-					MaxToolIterations: 2,
-				},
-				List: []config.AgentConfig{{ID: "mia", Home: tmp}},
-			},
-		}
-		provider := &capturingProvider{}
-		al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
-		agentInst := al.registry.primaryChatAgentForTest()
-		require.NotNil(t, agentInst)
-		_, err := al.runAgentLoop(context.Background(), agentInst, processOptions{
-			SessionKey: "session-conversion-1", Channel: "cli", ChatID: "direct",
-			UserMessage: "hello", DefaultResponse: defaultResponse, SendResponse: false,
-		})
-		require.NoError(t, err)
-		require.GreaterOrEqual(t, provider.calls, 1, "the loop must have sent one request")
-		require.NotContains(t, strings.Join(provider.toolNames[0], ","),
-			"ToolSearch",
-			"D7#16: before the conversion ToolSearch is absent from the normal request (the old infra strip)")
-	})
-
-	t.Run("D7#16 offered after: the conversion locks ToolSearch full and the normal request offers it", func(t *testing.T) {
+	t.Run("D7#16 offered after: loading the switch-off file locks ToolSearch full and the normal request offers it", func(t *testing.T) {
 		home := conversionHome(t)
 		t.Setenv(config.EnvHome, home)
-		// Production boot order: the one-time upgrade rewrites config.json, then the
-		// config is loaded from it, then the loop is built from the loaded config.
-		runToolLoadingConversion(t, home)
+		// Production load order: the old-shape config.json is loaded, the load
+		// converts it and writes the result in the same call (C-19), then the loop
+		// is built from the loaded config.
 		cfg, loadErr := config.LoadConfig(filepath.Join(home, "config.json"))
-		require.NoError(t, loadErr, "the converted config.json must load")
+		require.NoError(t, loadErr, "the old-shape config.json must load and convert")
 		cfg.Agents.Defaults.Home = home
 		cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "conversion-test-model"}
 		cfg.Agents.Defaults.MaxTokens = 4096
@@ -158,45 +132,4 @@ func TestToolSurface_ConversionToolSearch(t *testing.T) {
 		require.NotContains(t, strings.Join(names, ","), "ToolSearch",
 			"ST-06: the goal-narrowed first request is exactly the pair — the conversion does not change it")
 	})
-}
-
-// toolLoadingConversionRunOf is the seam to the one-time C-19 upgrade that
-// holds the step-3 tool-loading conversion (reading the old
-// tools.manifest.compressed / preview_all_lazy / mcp discovery keys and each
-// server's deferred, writing the D7 starting levels with ToolSearch locked
-// full): pkg/skillperm.Run(home string, options skillperm.Options) error,
-// the call the gateway makes at boot with zero options.
-//
-// Part L: the earlier seam took a testing.TB, which no production function can
-// have (Go assigns only identical function types), so it could never be
-// bound. The entry's options type cannot be named here — this package's tests
-// must still compile on a tree that has no pkg/skillperm — so the seam is
-// typed any (the same shape as pkg/gateway's skillUpgradeRunOf) and
-// runToolLoadingConversion checks the signature it needs.
-// tool_surface_conversion_bindings_test.go assigns skillperm.Run;
-// tests/helpers/nativebinding refuses a closure or test code, so a test-side
-// stand-in cannot satisfy it. nil keeps the run loud (BLOCKED), never a skip.
-var toolLoadingConversionRunOf any
-
-// runToolLoadingConversion runs the real one-time upgrade once over home,
-// exactly as the gateway boot does (zero options), and fails the test with
-// the upgrade's own error if it returns one.
-func runToolLoadingConversion(t *testing.T, home string) {
-	t.Helper()
-	nativebinding.Require(t, "pkg/skillperm", toolLoadingConversionRunOf,
-		"C-19 step 3/D7#16: the one-time upgrade entry that converts the tool-loading switches (the binding is skillperm.Run); the actual model request remains the observer")
-	fn := reflect.ValueOf(toolLoadingConversionRunOf)
-	ft := fn.Type()
-	errorType := reflect.TypeOf((*error)(nil)).Elem()
-	if ft.NumIn() != 2 || ft.In(0).Kind() != reflect.String || ft.In(1).Kind() != reflect.Struct ||
-		ft.NumOut() != 1 || ft.Out(0) != errorType {
-		t.Fatalf("BLOCKED: the bound conversion entry has the signature %s, want func(home string, options <struct>) error — required by C-19 step 3", ft)
-	}
-	out := fn.Call([]reflect.Value{reflect.ValueOf(home).Convert(ft.In(0)), reflect.New(ft.In(1)).Elem()})
-	if out[0].IsNil() {
-		return
-	}
-	upgradeErr, isError := out[0].Interface().(error)
-	require.True(t, isError, "the conversion entry's one result is an error")
-	require.NoError(t, upgradeErr, "C-19: the one-time upgrade over the pre-upgrade home must finish")
 }

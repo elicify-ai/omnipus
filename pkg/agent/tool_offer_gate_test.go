@@ -31,7 +31,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// manifestNoteHeader is the first line BuildCompressedManifest writes.
+// manifestNoteHeader is the first line ToolSurface.BuildManifest writes.
 const manifestNoteHeader = "# More tools (load before use)"
 
 // offerGateCaptureProvider returns scripted responses in order (then a plain
@@ -85,38 +85,64 @@ func scriptedToolCall(id, name, args string) providers.ToolCall {
 	}
 }
 
-// TestToolNotOfferedMessage_PreviewVsSearchOnlyWording pins the refusal text
-// for the two lazy-tier visibility classes (pkg/tools/manifest.go's
-// ManifestVisibility). BuildCompressedManifest only ever renders a "More
-// tools" preview line for a ManifestPreviewed (Tier 2) name — under ADR-090
-// §5.4 that is exactly serve_web — while a ManifestSearchOnly (Tier 3) name,
-// e.g. find_skills, gets zero preview text. (The former Tier 2/3 split pins
-// here used bash, AskUserQuestion and set_goal — all three were promoted to
-// the upfront full tier by ADR-090 §5.4, so they can no longer reach this
-// refusal path at all: a full-tier tool is offered as a callable def every
-// turn.) Before this fix toolNotOfferedMessage told the model "It is listed
-// under More tools" for BOTH lazy classes, which was false for Tier 3 and
-// could send the model hunting a listing that never existed instead of just
-// calling ToolSearch with the name it already has.
-func TestToolNotOfferedMessage_PreviewVsSearchOnlyWording(t *testing.T) {
-	t.Run("previewed lazy tool is told it is listed under More tools", func(t *testing.T) {
-		require.Equal(t, tools.ManifestPreviewed, tools.ToolManifestVisibility("serve_web"),
-			"test precondition: serve_web must be a Tier 2 previewed lazy tool (ADR-090 §5.4: the only previewed name)")
-		msg := toolNotOfferedMessage("serve_web", goalForcingDecision{}, true)
-		assert.Contains(t, msg, "It is listed under More tools", "serve_web: %q", msg)
-		assert.Contains(t, msg, "load it with ToolSearch first", "serve_web: %q", msg)
-	})
+// TestToolNotOfferedMessage_ListedVsHiddenWording pins the refusal text for the
+// levels a tool that is not sent can have. A tool stored name_only or
+// name_and_description has a line in the "More tools" block, so "It is listed
+// under More tools" is true of it; a Hidden tool has no line there (S-38, C-1,
+// Dataset D2 row 5), so the refusal must not claim one and must point the model
+// straight at ToolSearch with the exact name it already has. The claim is
+// checked against the block the very same turn state renders, not against a
+// constant, so the sentence and the block cannot drift apart.
+//
+// (The former Tier 2 / Tier 3 split pins used bash, AskUserQuestion and
+// set_goal — all upfront since ADR-090 §5.4, so they can never reach this
+// refusal path: a Full tool is offered as a callable definition every turn.
+// Before the original fix toolNotOfferedMessage told the model "It is listed
+// under More tools" for every tool that was not sent, which was false for one
+// with no line and could send the model hunting a listing that never existed.)
+func TestToolNotOfferedMessage_ListedVsHiddenWording(t *testing.T) {
+	al := newCompressedLoopWithServeWeb(t)
+	worker, ok := al.registry.GetAgent("worker")
+	require.True(t, ok, "worker (General Purpose) must be in the seeded roster")
+	policyFiltered, policyMap := tools.FilterToolsByPolicy(worker.Tools.GetAll(), worker.AgentType, worker.LoadToolPolicy())
 
-	t.Run("search-only lazy tool is NOT told it is listed under More tools", func(t *testing.T) {
-		require.Equal(t, tools.ManifestSearchOnly, tools.ToolManifestVisibility("find_skills"),
-			"test precondition: find_skills must be a Tier 3 search-only lazy tool")
-		msg := toolNotOfferedMessage("find_skills", goalForcingDecision{}, true)
-		assert.NotContains(t, msg, "It is listed under More tools",
-			"find_skills has zero preview text in the manifest block — telling the model it is "+
-				"\"listed under More tools\" is false, got %q", msg)
-		assert.Contains(t, msg, "ToolSearch", "must still point the model at ToolSearch, got %q", msg)
-		assert.Contains(t, msg, `"find_skills"`, "must name the exact tool to load, got %q", msg)
-	})
+	ts := fakeTurnState(worker, "sess-not-offered-wording")
+	ts.toolSurface = tools.ToolSurface{Levels: freshInstallLevels(map[string]string{
+		"serve_web":         config.VisibilityNameAndDescription,
+		"environment_setup": config.VisibilityNameOnly,
+		"find_skills":       config.VisibilityHidden,
+	})}
+	note := al.buildToolManifestNote(ts, policyFiltered)
+
+	for _, tc := range []struct {
+		name, level string
+		listed      bool
+	}{
+		{"serve_web", config.VisibilityNameAndDescription, true},
+		{"environment_setup", config.VisibilityNameOnly, true},
+		{"find_skills", config.VisibilityHidden, false},
+	} {
+		t.Run(tc.name+" stored "+tc.level, func(t *testing.T) {
+			require.Equal(t, tc.level, ts.toolSurface.LevelOf(tc.name), "fixture: the stored level")
+			require.Equal(t, tools.ManifestLazy, ts.toolSurface.TierOf(tc.name), "fixture: a tool that is not Full is not sent")
+			_, filtered := policyMap[tc.name]
+			require.True(t, filtered,
+				"fixture: the worker's policy must allow or ask %s, or the gate leaves the call to the exec-time policy", tc.name)
+			require.Equal(t, tc.listed, strings.Contains(note, "  - "+tc.name),
+				"control: the More tools block lists exactly the name_only and name_and_description tools")
+
+			msg, refused := al.toolNotOfferedRefusal(ts, offeredToolSet{}, tc.name, tc.name, policyMap, goalForcingDecision{}, true)
+			require.True(t, refused, "a tool the request did not offer, policy allows and the session never loaded is refused")
+			assert.Equal(t, tc.listed, strings.Contains(msg, "It is listed under More tools"),
+				"%s: the refusal may say it is listed under More tools only when the block really lists it, got %q", tc.name, msg)
+			assert.Contains(t, msg, "ToolSearch", "must point the model at ToolSearch, got %q", msg)
+			if tc.listed {
+				assert.Contains(t, msg, "load it with ToolSearch first", "%s: %q", tc.name, msg)
+			} else {
+				assert.Contains(t, msg, `"`+tc.name+`"`, "must name the exact tool to load, got %q", msg)
+			}
+		})
+	}
 }
 
 func TestGoalTurn_NarrowedRequest_RefusesUnofferedToolsAndOmitsManifestNote(t *testing.T) {
@@ -127,12 +153,12 @@ func TestGoalTurn_NarrowedRequest_RefusesUnofferedToolsAndOmitsManifestNote(t *t
 		},
 	}}}
 	al, _ := newGoalLoopTestLoop(t, provider, func(cfg *config.Config) {
-		cfg.Tools.Manifest.Compressed = true
-		// Preview every lazy tool (ADR-071 §4.3.1(b) revert flag) so the
-		// More tools note is guaranteed non-empty for this agent: without it
-		// the stub probe_lookup is not preview-visible, the note renders as ""
-		// and "no note on the narrowed request" would prove nothing.
-		cfg.Tools.Manifest.PreviewAllLazy = true
+		// List the stub probe_lookup under More tools (name_and_description) so
+		// the note is guaranteed non-empty for this agent: a Hidden tool has no
+		// line, the note would render as "" and "no note on the narrowed
+		// request" would prove nothing. Every other static tool keeps its
+		// fresh-install level.
+		cfg.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{"probe_lookup": config.VisibilityNameAndDescription})
 	})
 	agentInst, ok := al.GetRegistry().GetAgent("native-agent")
 	require.True(t, ok, "native-agent not registered")
@@ -210,7 +236,7 @@ func TestCompressedRequest_UnloadedLazyToolRefusedUntilToolSearchLoadsIt(t *test
 	require.NotNil(t, defaultAgent)
 	realTool, ok := defaultAgent.Tools.Get(lazyTool)
 	require.True(t, ok, "test precondition: %s must be registered", lazyTool)
-	require.Equal(t, tools.ManifestLazy, tools.ToolManifestTier(lazyTool), "test precondition: %s is lazy", lazyTool)
+	require.Equal(t, tools.ManifestLazy, freshSurface.TierOf(lazyTool), "test precondition: %s is lazy", lazyTool)
 	counter := &countingPassthroughTool{Tool: realTool}
 	al.RegisterTool(counter)
 
@@ -222,10 +248,10 @@ func TestCompressedRequest_UnloadedLazyToolRefusedUntilToolSearchLoadsIt(t *test
 	content, found := toolResultFor(afterDirect, "direct-1")
 	require.True(t, found, "the refused direct call must have a paired tool result")
 	assert.Contains(t, content, "is not available in this request")
-	// find_skills is ManifestSearchOnly (Tier 3, not in previewedLazyToolNames):
-	// it renders zero preview text in the "More tools" block, so the refusal
-	// must not claim it is listed there (see TestToolNotOfferedMessage_PreviewVsSearchOnlyWording)
-	// — it must instead point the model straight at ToolSearch with the exact name.
+	// find_skills starts Hidden (Dataset D7 row 18): it has no line in the "More
+	// tools" block, so the refusal must not claim it is listed there (see
+	// TestToolNotOfferedMessage_ListedVsHiddenWording) — it must instead point
+	// the model straight at ToolSearch with the exact name.
 	assert.NotContains(t, content, "It is listed under More tools")
 	assert.Contains(t, content, "ToolSearch")
 	assert.Contains(t, content, `"find_skills"`)

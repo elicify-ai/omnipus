@@ -374,12 +374,11 @@ func expandedGoldenRunSession(t *testing.T, fakeMode string) (*expandedGoldenFak
 			},
 			List: []config.AgentConfig{{ID: "mia", Home: tmp}},
 		},
-		// Fixture pins the uncompressed manifest path explicitly: compressed
-		// mode withholds lazy/unknown names until a ToolSearch loads them,
-		// which would make the probe's wire presence a production-mode
-		// accident instead of a fixture fact. No compressed-mode fallback is
-		// relied on anywhere in this harness.
-		Tools: config.ToolsConfig{Manifest: config.ManifestConfig{Compressed: false}},
+		// Fixture stores every tool Full explicitly: a tool that is not Full is
+		// withheld until a ToolSearch loads it, which would make the probe's wire
+		// presence a production-mode accident instead of a fixture fact. No
+		// fresh-install-levels fallback is relied on anywhere in this harness.
+		Sandbox: config.OmnipusSandboxConfig{ToolVisibility: everyToolFullLevels("expanded_golden_probe")},
 	}
 	fake := &expandedGoldenFakeCache{mode: fakeMode, entries: map[string]int{}}
 	srv := httptest.NewServer(fake.handler())

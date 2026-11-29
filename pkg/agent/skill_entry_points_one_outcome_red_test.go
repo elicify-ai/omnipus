@@ -209,7 +209,7 @@ func newEPWorld(t *testing.T, row epRow, opts epOptions) *epWorld {
 	cfg.Sandbox.AutoApprove, cfg.Sandbox.GodMode = false, row.godMode
 	cfg.Sandbox.AuditLog = true
 	cfg.Sandbox.ToolPolicies["Skill"] = "allow" // C-0: the infrastructure tool is fixed Allow.
-	cfg.Tools.Manifest.Compressed = false       // discovery of tools is not this test's subject.
+	everyToolFull(cfg)                          // discovery of tools is not this test's subject.
 	cfg.Planning.GoalMaxRounds = 1              // a task run ends after its one scripted call.
 	stored := map[string]any{"skill_policies": map[string]string{slug: row.global}, "skill_trust": row.trust}
 	if opts.visibility != "" {
