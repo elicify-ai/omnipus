@@ -36,6 +36,13 @@ var (
 	ConvertAgentRecordsOf any
 	// SetWriteFaultOf is fileutil.SetWriteFaultForTest (test table row 49).
 	SetWriteFaultOf any
+	// ConvertConfigJSONOf is config.ConvertConfigJSON (C-19 step B, the pure
+	// entry; test table row 69). Its signature uses spec types that do not
+	// exist yet, so pure.go reaches it by reflection.
+	ConvertConfigJSONOf any
+	// ConvertAgentRecordJSONOf is config.ConvertAgentRecordJSON (C-19 step A,
+	// the pure entry; test table row 69).
+	ConvertAgentRecordJSONOf any
 )
 
 // ConvertAgentRecords returns the bound step-A entry or fails BLOCKED.
