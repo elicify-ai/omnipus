@@ -21,7 +21,6 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"syscall"
 	"time"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -109,19 +108,21 @@ func (a *restAPI) HandleGatewayRestart(w http.ResponseWriter, r *http.Request) {
 //
 // The executable path is resolved and validated by the handler BEFORE the 202
 // ack (see HandleGatewayRestart), so this function only runs once a valid path
-// is in hand. syscall.Exec returns only on failure; in that case we log the
-// cause clearly and exit non-zero so a supervisor (if any) restarts us. With no
-// supervisor this is still strictly better than a pre-ack failure: the client
-// was already told the gateway is restarting.
+// is in hand. The exec runs on the thread parked before the sandbox was
+// applied (restart_exec_thread.go, S-14), so the new process does not start
+// inside this process's Landlock domain.
+//
+// The exec returns only on failure, and then this process image is unchanged
+// and still serving. S-14: it keeps serving rather than exiting: the
+// documented run mode has no supervisor, so exiting left no gateway at all.
+// The failure is logged at Error; the restart window then reports that the
+// old address still answers and points at the log.
 func reExecProcess(exe string) {
 	argv := os.Args
 	env := os.Environ()
 	slog.Warn("gateway: re-execing process", "executable", exe, "argv", argv)
-	if err := syscall.Exec(exe, argv, env); err != nil {
-		// Exec only returns on failure. Surface the cause clearly; exit non-zero
-		// so a supervisor restarts us.
-		slog.Error("gateway: syscall.Exec failed; exiting for supervisor",
+	if err := execFromRestartThread(exe, argv, env); err != nil {
+		slog.Error("gateway: restart failed: the process could not be re-executed; the running gateway keeps serving",
 			"executable", exe, "error", err)
-		os.Exit(1)
 	}
 }

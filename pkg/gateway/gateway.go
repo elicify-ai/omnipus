@@ -1229,6 +1229,9 @@ func (rc *runContextWithOptions) validateAndApplySandbox() (err error, stop bool
 	// ListenAndServe on the shared HTTP server. During the Apply→Install→listen
 	// window, external TCP probes receive ECONNREFUSED because the socket does
 	// not exist yet.
+	// S-14: park the self-restart's exec thread while every thread is still
+	// unconfined, so a later restart does not inherit the boot Landlock domain.
+	startRestartExecThread()
 	var sandboxErr error
 	rc.sandboxResult, sandboxErr = applySandbox(SandboxApplyOptions{
 		CLIMode:  rc.opts.SandboxMode,
