@@ -18,7 +18,9 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+
 	"github.com/elicify-ai/omnipus/tests/fixtures/t11combined"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,7 +81,7 @@ func t11bSaveRunSettings(t *testing.T, al *AgentLoop, cli, path, preset string) 
 			cfg.Sandbox.ThirdPartyAgents.CLIs = make(map[string]config.ThirdPartyCLIConfig)
 		}
 		cfg.Sandbox.ThirdPartyAgents.CLIs[cli] = config.ThirdPartyCLIConfig{Path: path, PresetArgs: preset}
-		return config.SaveConfig(filepath.Join(omnipusHome(), "config.json"), cfg)
+		return cfgfile.Save(filepath.Join(omnipusHome(), "config.json"), cfg)
 	}))
 }
 

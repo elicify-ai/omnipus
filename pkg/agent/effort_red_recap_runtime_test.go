@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -75,7 +76,7 @@ func recapRuntimeConfig(t *testing.T, source string, values map[string]any) (*co
 	cfg, err := config.LoadConfig(path)
 	require.NoError(t, err)
 	if source == "config-tool" {
-		deps := &systools.Deps{Home: home, ConfigPath: path, GetCfg: func() *config.Config { return cfg }, MutateConfig: func(fn func(*config.Config) error) error { return fn(cfg) }, SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(path, c) }}
+		deps := &systools.Deps{Home: home, ConfigPath: path, GetCfg: func() *config.Config { return cfg }, MutateConfig: func(fn func(*config.Config) error) error { return fn(cfg) }, UpdateConfigLocked: cfgfile.UpdateLocked(path, nil)}
 		reg := tools.NewToolRegistry()
 		reg.Register(systools.NewConfigSetTool(deps))
 		reg.Register(systools.NewConfigGetTool(deps))
