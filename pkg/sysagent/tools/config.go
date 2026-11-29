@@ -145,7 +145,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	// window the lock exists to close: an instance created between the two
 	// reads could flip the deny-list verdict. Both checks now read the SAME
 	// locked cfg.
-	var denyErr, schemaErr, setErr, landErr, inputErr error
+	var denyErr, schemaErr, setErr, landErr, inputErr, envErr error
 	var prevValue, storedValue any
 	var normalised []string
 	err := t.deps.withGenericConfigWrite(key, value, func(cfg *config.Config) error {
@@ -186,6 +186,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			return fmt.Errorf("INVALID_INPUT: %w", inputErr)
 		}
 		prevValue, _ = dotGet(cfg, key)
+		logLevelBefore := cfg.Gateway.LogLevel
 		if err := dotSet(cfg, key, value); err != nil {
 			setErr = err
 			return fmt.Errorf("SET_FAILED: %w", err)
@@ -197,6 +198,12 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 		if err := checkPerformanceOnlyConfigUnchanged(key, protectedBefore, cfg); err != nil {
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)
+		}
+		// S-01: OMNIPUS_LOG_LEVEL outranks the saved log level; refuse and
+		// roll back rather than report a save that never takes effect.
+		if err := checkLogLevelWritable(key, logLevelBefore, cfg); err != nil {
+			envErr = err
+			return fmt.Errorf("SET_BY_ENVIRONMENT: %w", err)
 		}
 		// Truth gate, after the mutation. The schema walk above is a static
 		// check against the config TYPE; this one reads the live config back and
@@ -211,6 +218,10 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	if denyErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_KEY", denyErr.Error(),
 			"Use get_config to inspect available config keys"))
+	}
+	if envErr != nil {
+		return tools.ErrorResult(errorJSON("SET_BY_ENVIRONMENT", envErr.Error(),
+			"Nothing was changed. Tell the user the log level is set by OMNIPUS_LOG_LEVEL"))
 	}
 	if inputErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_INPUT", inputErr.Error(),

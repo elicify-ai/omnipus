@@ -11,6 +11,10 @@ package gateway
 //   - retention (C-3 / FR-044): only PUT /api/v1/settings/retention;
 //   - Performance values (C-7 / #936 / FR-100): only PUT /api/v1/performance.
 //
+// It is also refused when it changes the saved gateway.log_level while
+// OMNIPUS_LOG_LEVEL is set (S-01): the variable outranks the saved value, so
+// the write would be stored and never take effect.
+//
 // blockedPaths cannot do this job: collectPaths sees only the paths present in
 // the body, so {"storage": null} or a replaced storage.retention object would
 // slip through, and updateConfig's one-level merge replaces whole sub-objects.
@@ -52,9 +56,13 @@ type performanceEffect struct {
 }
 
 // configEffect is what the guards compare before and after a merge.
+// logLevel is the SAVED gateway.log_level (decoded without the environment):
+// while OMNIPUS_LOG_LEVEL is set it outranks the saved value, so a change to
+// it is refused (Settings redesign #1519, S-01).
 type configEffect struct {
 	retention   retentionEffect
 	performance performanceEffect
+	logLevel    string
 }
 
 // decodeConfigEffect decodes m the way config.json is loaded and returns the
@@ -88,6 +96,7 @@ func decodeConfigEffect(m map[string]any) (configEffect, error) {
 			goalStalledCheckinMinutes: cfg.Planning.EffectiveGoalStalledCheckinMinutes(),
 			manifestCompressed:        cfg.Tools.Manifest.Compressed,
 		},
+		logLevel: cfg.Gateway.LogLevel,
 	}, nil
 }
 
@@ -103,8 +112,8 @@ func storedConfigEffect(m map[string]any) (configEffect, error) {
 }
 
 // checkConfigEffectUnchanged refuses (400, nothing written) a merged result
-// that does not decode, or that changes an effective retention or
-// Performance value.
+// that does not decode, that changes an effective retention or Performance
+// value, or that changes the saved log level while OMNIPUS_LOG_LEVEL is set.
 func checkConfigEffectUnchanged(before configEffect, merged map[string]any) error {
 	after, err := decodeConfigEffect(merged)
 	if err != nil {
@@ -115,6 +124,9 @@ func checkConfigEffectUnchanged(before configEffect, merged map[string]any) erro
 	}
 	if after.performance != before.performance {
 		return &requestRefusalError{msg: performanceGuardRefusal}
+	}
+	if after.logLevel != before.logLevel && config.LogLevelEnvLocked() {
+		return &requestRefusalError{msg: config.LogLevelEnvRefusal}
 	}
 	return nil
 }

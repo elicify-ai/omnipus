@@ -59,7 +59,37 @@ func (a *restAPI) getConfig(w http.ResponseWriter) {
 	}
 
 	redactConfigForWire(m)
+	addConfigEnvOverrides(m)
 	jsonOK(w, m)
+}
+
+// configLogLevelEnvOverrideKey is ConfigViewGateway.log_level_env_override:
+// read-only, served by GET /api/v1/config, never stored (Settings redesign
+// #1519, S-01).
+const configLogLevelEnvOverrideKey = "log_level_env_override"
+
+// addConfigEnvOverrides adds the read-only env-override flags to a served
+// config map: gateway.log_level_env_override is true while OMNIPUS_LOG_LEVEL
+// outranks the saved log level, so the UI locks the control and names it.
+func addConfigEnvOverrides(m map[string]any) {
+	gw, ok := m["gateway"].(map[string]any)
+	if !ok {
+		gw = map[string]any{}
+		m["gateway"] = gw
+	}
+	gw[configLogLevelEnvOverrideKey] = config.LogLevelEnvLocked()
+}
+
+// dropReadOnlyConfigFields removes the read-only fields GET /api/v1/config
+// adds (addConfigEnvOverrides) from one top-level PUT body value, so a
+// GET round-trip never stores them in config.json.
+func dropReadOnlyConfigFields(key string, parsed any) {
+	if key != "gateway" {
+		return
+	}
+	if gw, ok := parsed.(map[string]any); ok {
+		delete(gw, configLogLevelEnvOverrideKey)
+	}
 }
 
 // redactConfigForWire applies the GET /api/v1/config read policy to a
@@ -1065,6 +1095,8 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 			// literal-value guard above, so anything still standing here is a
 			// placeholder or an empty string.
 			dropRedactedMCPServerHeaderValues(parsed)
+			// S-01: the read-only gateway.log_level_env_override is never stored.
+			dropReadOnlyConfigFields(k, parsed)
 			// Deep merge maps; replace scalars/arrays.
 			if existingMap, ok := m[k].(map[string]any); ok {
 				if newMap, ok := parsed.(map[string]any); ok {
