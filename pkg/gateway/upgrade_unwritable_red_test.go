@@ -29,5 +29,5 @@ func TestUpgrade_UnwritableFileKeepsOldLimits(t *testing.T) {
 	for _, variant := range uwRayVariants {
 		t.Run(variant.name, func(t *testing.T) { uwRowRayMalformed(t, variant) })
 	}
-	t.Run("D13 row 11c step A alone keeps the unknown field", uwRowRayUnknownFieldStepA)
+	t.Run("D13 row 11c Ray's record holds an unknown unrelated field, step A keeps it", uwRowRayUnknownFieldStepA)
 }
