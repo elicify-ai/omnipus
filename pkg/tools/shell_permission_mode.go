@@ -960,30 +960,6 @@ func egressProxyListenerPort(proxy *sandbox.EgressProxy) (uint16, error) {
 	return uint16(port), nil
 }
 
-// applyAutoNetworkPosture is ADR-092 D8/FR-042's original post-processing
-// form of the Auto network posture, WITHOUT the egress proxy port: outbound
-// network denied by default, exactly DefaultConnectPorts once granted, bind
-// rules always cleared. turnKernelPolicy no longer calls it — the posture is
-// now rendered inside sandbox.DeriveKernelPolicy from turnNetwork's per-call
-// input, which also carries the proxy listener port (#1044). It has no
-// production caller; it remains only because TestApplyAutoNetworkPosture
-// still pins it, and goes once that test is reconciled.
-func applyAutoNetworkPosture(policy *sandbox.SandboxPolicy, networkGranted bool) {
-	if policy == nil {
-		return
-	}
-	policy.BindPortRules = nil
-	if !networkGranted {
-		policy.ConnectPortRules = nil
-		return
-	}
-	rules := make([]sandbox.NetPortRule, 0, len(sandbox.DefaultConnectPorts))
-	for _, p := range sandbox.DefaultConnectPorts {
-		rules = append(rules, sandbox.NetPortRule{Port: p})
-	}
-	policy.ConnectPortRules = rules
-}
-
 // bashPrefixMatchInputs resolves a bash tool call's args (as passed to
 // Execute) into the (resolvedBinary, argWords, runInBackground) shape
 // ApprovalGrantStore.IsPrefixAllowed needs — pkg/agent's
