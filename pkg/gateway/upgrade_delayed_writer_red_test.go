@@ -21,10 +21,18 @@ import "testing"
 //	   The Q-ONCE rows (team-lead, 2026-11-29): a REST create and an update over
 //	   a gateway WITH a channel manager answer 201 / 200 and the writer's change
 //	   is applied once.
+//	C  config upgrade_delayed_writer_config_red_test.go
+//	   Items (a), (b) and (e) of the row, plus the named-change twin (a2): a
+//	   delayed config.json writer (a command-line load converting an old file,
+//	   a named change, the real reload loader under a no-op flock) against a
+//	   gateway PATCH of plan to Deny, and a second converter that writes nothing.
+//
+// Shared kit of every group: upgrade_delayed_writer_kit_red_test.go.
 //
 // Spec items not yet driven are listed in the commit message of the group that
 // comes next, never silently left out. A seam the spec names that does not
 // exist is a loud t.Fatal("BLOCKED: ..."), never a t.Skip.
 func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("Q_once_per_write_over_rest", dwOnceGroup)
+	t.Run("C_config_json_delayed_writers", dwConfigGroup)
 }
