@@ -132,7 +132,8 @@ func s1AssertSeatbeltNetwork(t *testing.T, profile string, ports []uint16) {
 			udp = append(udp, line)
 		}
 	}
-	wantTCP, wantUDP := []string{}, []string{}
+	wantTCP := make([]string, 0, len(ports))
+	wantUDP := make([]string, 0, len(ports))
 	for _, port := range ports {
 		wantTCP = append(wantTCP, fmt.Sprintf("(allow network-outbound (remote tcp \"*:%d\"))", port))
 		wantUDP = append(wantUDP, fmt.Sprintf("(allow network-outbound (remote udp \"*:%d\"))", port))
