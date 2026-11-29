@@ -156,26 +156,34 @@ func SeedS110(t testing.TB) *Home {
 	h.InstallSkill(t, "plan", PlanIdentity)
 	h.InstallSkill(t, "deep-research", DeepResearchIdentity)
 	h.Write(t, UnrelatedRel, UnrelatedContent)
+	h.SeedWorkspaceW1(t)
+	return h
+}
 
+// SeedWorkspaceW1 adds workspace W1 (Mia in its core team) with a real mounted
+// project folder, outside the data folder, that holds the project skill notes.
+// Used by the S-110 fixture and by the S-133 comparison, so both start from
+// the same user content.
+func (h *Home) SeedWorkspaceW1(t testing.TB) {
+	t.Helper()
 	mount, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatalf("fixture: resolve the project folder: %v", err)
 	}
 	h.Mount = mount
 	h.AddProjectSkill(t, "notes")
-	if err := workspace.SaveRecord(dir, workspace.Workspace{
+	if err := workspace.SaveRecord(h.Dir, workspace.Workspace{
 		ID: "w1", Name: "W1", Status: "active", CoreTeam: []string{"mia"},
 		CreatedAt: "2026-11-22T00:00:00Z", UpdatedAt: "2026-11-22T00:00:00Z",
 	}); err != nil {
 		t.Fatalf("fixture: save workspace W1: %v", err)
 	}
-	if _, warning, err := workspace.CreateMount(dir, "w1", "project", mount); err != nil || warning != "" {
+	if _, warning, err := workspace.CreateMount(h.Dir, "w1", "project", mount); err != nil || warning != "" {
 		t.Fatalf("fixture: mount W1's project folder: warning=%q err=%v", warning, err)
 	}
-	if roots := workspace.AllowedMountRoots(dir, "w1"); len(roots) != 1 || roots[0] != mount {
+	if roots := workspace.AllowedMountRoots(h.Dir, "w1"); len(roots) != 1 || roots[0] != mount {
 		t.Fatalf("fixture: actual protected workspace mount: got %v, want [%s]", roots, mount)
 	}
-	return h
 }
 
 // InstallSkill writes an installed skill folder with its identity file.
