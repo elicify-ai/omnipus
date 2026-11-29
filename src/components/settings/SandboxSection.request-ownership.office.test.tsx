@@ -120,9 +120,10 @@ function listState() {
 }
 
 function expectInputReason(kind: 'path' | 'ssrf', reason: string) {
-  // FR-015a fixes the literal server reason and its scope, not whether the
-  // wire address prefix is repeated. Either way, no reason text may be lost.
+  // FR-015a / U10-F5: only the recovered Add input owns this server reason;
+  // the wire list/index prefix need not be repeated and no duplicate is shown.
   expect(within(addArea(kind)).getByText(reason, { exact: false }), 'FR-015a: server reason is under this recovered Add input').toBeVisible()
+  expect(screen.getAllByText(reason, { exact: false }), 'U10-F5: no second copy at configuration scope or another entry').toHaveLength(1)
 }
 
 function expectConfigurationReason(kind: 'path' | 'ssrf', rowValue: string, reason: string, response: string) {
@@ -131,20 +132,20 @@ function expectConfigurationReason(kind: 'path' | 'ssrf', rowValue: string, reas
   if (screen.queryByRole('textbox', { name: 'New SSRF allow entry' })) {
     expect(within(addArea('ssrf')).queryByText(reason, { exact: false }), 'FR-015a: newer address input must not inherit the older refusal').toBeNull()
   }
-  const messages = within(configuration()).getAllByText(response)
-  expect(messages.length, 'full server response must remain visible under the whole configuration').toBeGreaterThan(0)
-  for (const message of messages) {
-    expect(message).toBeVisible()
-    expect(message.closest('[data-settings-row]'), 'guarded refusal is not attached to an editable setting').toBeNull()
-  }
+  const message = within(configuration()).getByText(response)
+  expect(message, 'FR-015a fallback: full refusal stays under the whole configuration').toBeVisible()
+  expect(message.closest('[data-settings-row]'), 'guarded refusal is not attached to an editable setting').toBeNull()
+  expect(screen.getAllByText(reason, { exact: false }), 'U10-F5: exactly one configuration owner, no duplicate refusal').toHaveLength(1)
 }
 
-async function refuse(request: ReturnType<typeof deferred<SandboxConfigResponse>>, reason: string, row = 1, family = 'allowed_paths') {
+async function refuse(request: ReturnType<typeof deferred<SandboxConfigResponse>>, reason: string, owner: () => HTMLElement, row = 1, family = 'allowed_paths') {
   const response = `${family}[${row}]: ${reason}`
   await act(async () => { request.reject(new ApiError(400, response)) })
-  // FR-020: receipt of this exact 400 is never a success. Recovery can leave
-  // zero staged fields, so a one-draft headline is not required in that case.
-  await waitFor(() => expect(within(configuration()).getAllByText(response)[0]).toBeVisible())
+  // FR-015a: each case selects its Add input, saved row or named fallback
+  // before this response arrives. A normal inline refusal is not a block error.
+  await waitFor(() => expect(within(owner()).getByText(reason, { exact: false }), 'FR-015a: this request owns its refusal at the specified location').toBeVisible())
+  expect(screen.getAllByText(reason, { exact: false }), 'U10-F5: the refusal has exactly one displayed owner').toHaveLength(1)
+  // FR-020: this exact 400 is never success; recovery can leave zero drafts.
   expect(screen.queryByText(/^Saved at /)).toBeNull()
   return response
 }
@@ -182,7 +183,7 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
       expect(draftPaths(), 'instrument: B joined the newer staged list after A was sent').toEqual([
         `Delete path ${SAVED}`, `Delete path ${A}`, `Delete path ${B}`,
       ])
-      await refuse(first, REASON_A)
+      await refuse(first, REASON_A, () => addArea('path'))
       expect.soft(pendingB.input, 'FR-015a: only the unchanged refused A is recovered; newer B stays staged').toHaveValue(A)
       expect(draftPaths(), 'FR-015a: recover A without rolling back or relabelling the newer B').toEqual([
         `Delete path ${SAVED}`, `Delete path ${B}`,
@@ -202,7 +203,7 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
       expect(tokenB).toBe('office-consent-B')
       const rowB = bodyB.allowed_paths?.indexOf(B) ?? -1
       expect(rowB, 'independent fixture order: saved row, then B; refused A is absent').toBe(1)
-      await refuse(second, REASON_B, 1)
+      await refuse(second, REASON_B, () => addArea('path'), 1)
       expect(pendingB.input, 'SFH-03: B keeps its own recovery metadata after A completed').toHaveValue(B)
       expectInputReason('path', REASON_B)
       expect(screen.queryByRole('button', { name: `Delete path ${A}` })).toBeNull()
@@ -223,7 +224,7 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
       await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
       fireEvent.change(pendingA.input, { target: { value: B } })
       expect(pendingA.input).toHaveValue(B)
-      const response = await refuse(first, REASON_A)
+      const response = await refuse(first, REASON_A, configuration)
       expect(pendingA.input, 'SFH-03: refusal of A cannot discard newer unsubmitted input B').toHaveValue(B)
       expect(listState()).toEqual({ paths: [SAVED, A], ssrf: [], pathInput: B, ssrfInput: null })
       expectConfigurationReason('path', A, REASON_A, response)
@@ -242,7 +243,7 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
       await stage(A)
       await confirm(await openSave())
       await waitFor(() => expect(updateSandboxConfig).toHaveBeenCalledTimes(1))
-      await refuse(first, REASON_A)
+      await refuse(first, REASON_A, () => addArea('path'))
       expect(screen.getByRole('textbox', { name: 'New allowed path' })).toHaveValue(A)
       expectInputReason('path', REASON_A)
       expect(screen.queryByRole('button', { name: `Delete path ${A}` }), 'FR-015a: no manual row-deletion workaround').toBeNull()
@@ -283,7 +284,7 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
         'office-consent-A',
       ])
       const reason = `This Save refused ${refused}; the other staged entry remains valid.`
-      await refuse(first, reason, 1, family)
+      await refuse(first, reason, () => addArea(kind), 1, family)
       expect(staged.input, 'FR-015a: recover exactly the new entry refused by this Save').toHaveValue(refused)
       expect(listState(), 'FR-015a: only the refused entry leaves; the valid same-Save draft and saved entries survive').toEqual({
         paths: kind === 'path' ? [SAVED, VALID] : [SAVED],
@@ -336,7 +337,7 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
       }
       expect(listState(), 'instrument: saved and new entries really differ in their origin').toEqual(expected)
       const reason = `The already-saved ${refused} is refused in this Save.`
-      await refuse(request, reason, 1, family)
+      await refuse(request, reason, () => listRow(kind, refused), 1, family)
       expect(listState(), 'FR-015a: a saved refusal never moves a row back into Add').toEqual(expected)
       expect(within(listRow(kind, refused)).getByText(reason)).toBeVisible()
       expect(within(listRow(kind, valid)).queryByText(reason, { exact: false })).toBeNull()
@@ -384,7 +385,7 @@ describe('Office Settings refusal request ownership (SFH-03)', () => {
       }
       expect(listState(), 'instrument: the guard state exists before the older request rejects').toEqual(expected)
       const reason = `Request A refused ${refused}; this does not describe newer data.`
-      const response = await refuse(request, reason, 1, family)
+      const response = await refuse(request, reason, configuration, 1, family)
       expect(listState(), 'FR-015a: neither list/order nor either input changes on a guarded refusal').toEqual(expected)
       expectConfigurationReason(kind, current, reason, response)
       expect(updateSandboxConfig, 'no automatic resend on the late refusal or newer edits').toHaveBeenCalledTimes(1)
@@ -542,7 +543,7 @@ describe('FR-015a U9e folded network refusals (F-2)', () => {
       expect(advanced, 'instrument: Advanced is genuinely folded before the refusal arrives').toHaveAttribute('aria-expanded', 'false')
       expect(screen.queryByRole('textbox', { name: 'New SSRF allow entry' })).toBeNull()
       const reason = `The new network entry ${ADDRESS_A} is refused.`
-      await refuse(request, reason, 1, 'ssrf.allow_internal')
+      await refuse(request, reason, () => addArea('ssrf'), 1, 'ssrf.allow_internal')
       expect(advanced, 'FR-015a: new-entry recovery reopens Advanced without a manual click').toHaveAttribute('aria-expanded', 'true')
       const recovered = screen.getByRole('textbox', { name: 'New SSRF allow entry' })
       expect(recovered).toBeVisible()
@@ -580,7 +581,7 @@ describe('FR-015a U9e folded network refusals (F-2)', () => {
       expect(screen.queryByRole('button', { name: `Delete SSRF entry ${ADDRESS_A}` })).toBeNull()
       expect(screen.queryByRole('textbox', { name: 'New SSRF allow entry' })).toBeNull()
       const reason = `The already-saved network entry ${ADDRESS_A} is refused.`
-      await refuse(request, reason, 1, 'ssrf.allow_internal')
+      await refuse(request, reason, () => listRow('ssrf', ADDRESS_A), 1, 'ssrf.allow_internal')
       expect(advanced, 'FR-015a: the saved-entry error becomes visible without a manual Advanced click').toHaveAttribute('aria-expanded', 'true')
       expect(listState(), 'saved refusals keep every row and leave their Add input empty').toEqual({
         paths: [SAVED], ssrf: [SAVED_ADDRESS, ADDRESS_A, VALID_ADDRESS], pathInput: '', ssrfInput: '',
@@ -616,7 +617,7 @@ describe('FR-015a U9e isolated guard and residual count (F-3, F-4)', () => {
         paths: [SAVED], ssrf: [SAVED_ADDRESS, ADDRESS_A], pathInput: '', ssrfInput: newer,
       })
       const reason = `The sent network entry ${ADDRESS_A} is refused, not the newer input.`
-      const response = await refuse(request, reason, 1, 'ssrf.allow_internal')
+      const response = await refuse(request, reason, configuration, 1, 'ssrf.allow_internal')
       expect(listState(), 'FR-015a: newer network text cannot be overwritten by the refused older draft').toEqual({
         paths: [SAVED], ssrf: [SAVED_ADDRESS, ADDRESS_A], pathInput: '', ssrfInput: newer,
       })
@@ -647,7 +648,7 @@ describe('FR-015a U9e isolated guard and residual count (F-3, F-4)', () => {
         { allowed_paths: [SAVED, VALID, A] }, 'office-consent-A',
       ])
       const reason = `The new path ${A} is refused; the replacement remains a draft.`
-      await refuse(request, reason, 2)
+      await refuse(request, reason, () => addArea('path'), 2)
       expect(listState(), 'FR-015a: recovery preserves the deletion and surviving new row, not just the old list length').toEqual({
         paths: [SAVED, VALID], ssrf: [], pathInput: A, ssrfInput: null,
       })
