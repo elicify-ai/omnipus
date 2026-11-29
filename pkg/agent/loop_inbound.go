@@ -919,6 +919,13 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	if err != nil {
 		return "", err
 	}
+	if secretID != "" {
+		// A secret-resume wake's input is the continuation of the turn that
+		// raised the card: dispatchSecretResume stamped msg.Provenance from
+		// the request's stored origin (missing or empty stays unresolved).
+		// Every other wake keeps the reconstructed (unresolved) input.
+		ts.opts.InputOrigin = inputOrigin{provenance: msg.Provenance}
+	}
 
 	// A wake is an ENTRY PATH, so it owes the same two checks
 	// steer_launcher.go::dispatchSteeredSessionWithReservation owes, in the
