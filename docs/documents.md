@@ -282,14 +282,17 @@ a copy yourself.
 - Access that was already there is not refused: settings in force when Omnipus
   started, entries a reload leaves unchanged, and a mount or a remembered chat
   approval made before the folder became a program folder. Omnipus checks for
-  these before every preview. Any overlap turns the component off for everyone
-  until that access is removed; the preview then says which access is in the
-  way.
-- **An entry like that written straight into `config.json`** (for example by
-  editing the file by hand) while Omnipus is running blocks every save Omnipus
-  makes to that file, not only a save of that entry. Until you remove the
-  entry from `config.json`, each of these is refused with the same
-  `config error: …` text and nothing is saved:
+  these before every preview. An otherwise usable component whose folder
+  overlaps that access is turned off for everyone until the access is removed;
+  the preview then says which access is in the way. A missing or damaged
+  component keeps its usual message.
+- **If you add one of these entries directly to `config.json`** (for example
+  by editing the file by hand) while Omnipus is running, and it is not already
+  in the settings in force, configuration saves through the flows below are
+  refused with the same `config error: …` text while the entry remains in the
+  configuration being saved. This can block an unrelated change too. Each
+  refused configuration write leaves `config.json` unchanged. The affected
+  actions are:
   - any settings change, adding or removing a channel, connected (MCP) server
     or mailbox, deleting a provider (the provider stays) or a workspace whose
     channels must be unbound (the workspace stays), rotating the gateway token
@@ -306,9 +309,11 @@ a copy yourself.
   - **a channel's starting messages**, which instead show
     `config error: config.json holds a write entry that would give agents write access to a document preview program folder; nothing was saved. Saving any other setting shows the entry.`
 
-  After a restart, such an entry counts as access that was already there:
-  saves keep working, and the preview turns the component off and says which
-  access is in the way.
+  At the next gateway start, an entry still in the file becomes part of the
+  settings in force. Keeping it unchanged no longer causes this save refusal.
+  An otherwise usable preview component is not used when its folder overlaps
+  that write access; the preview names the access. A missing or damaged
+  component keeps its usual message.
 - A write allowance that names the start of a path rather than a whole folder
   (for example `^/srv/data`, which also matches `/srv/data2`) counts as
   covering the folder it sits in (`/srv`). A pattern Omnipus cannot reduce to
