@@ -605,6 +605,22 @@ func (a *restAPI) safeUpdateConfigWithDeletedChannels(mutate func(m map[string]a
 	return a.orderedConfigJSONLocked(store, nil, nil, mutate, exclusiveDeletes...)
 }
 
+// safeUpdateConfigJSONWithSteps is safeUpdateConfigJSON with
+// config.BeforeRename steps: the credential-store work of a write runs
+// inside the config.json lock after mutate and the skill-list check, and
+// its error means not saved (Skills & Tools C-19, W5-01). Nothing undoes a
+// step.
+func (a *restAPI) safeUpdateConfigJSONWithSteps(mutate func(m map[string]any) error, steps ...func(final map[string]any) error) error {
+	opts := make([]config.UpdateOption, 0, len(steps))
+	for _, step := range steps {
+		opts = append(opts, config.BeforeRename(step))
+	}
+	store := a.pairingOrderStore()
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	return a.orderedConfigJSONLockedWith(store, nil, nil, mutate, opts)
+}
+
 // updateConfigJSONLocked is safeUpdateConfigJSON's body with the configMu
 // acquisition factored out. Callers that must validate a candidate config
 // snapshot and persist it as ONE atomic critical section — closing a TOCTOU
@@ -630,14 +646,14 @@ func (a *restAPI) updateConfigJSONLocked(mutate func(m map[string]any) error) er
 // that split to log a write failure's real cause without ever logging
 // credential-derived text. Called while a.configMu is held; mutate must not
 // call an agent-loop accessor (B14b).
-func (a *restAPI) writeConfigJSONLocked(mutate func(m map[string]any) error) ([]byte, error) {
+func (a *restAPI) writeConfigJSONLocked(mutate func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
 	return commitConfigUpdate(a.configPath(), func(m map[string]any) error {
 		if err := guardedConfigMutate(mutate, a.outboundDedicatedWrite)(m); err != nil {
 			return err
 		}
 		stampConfigVersion(m)
 		return nil
-	})
+	}, opts...)
 }
 
 // stampConfigVersion makes sure "version" is stamped before writing back,

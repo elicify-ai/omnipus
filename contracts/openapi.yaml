@@ -9693,6 +9693,16 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '409':
+          description: >
+            Not saved: config.json still holds a skill permission from before
+            the upgrade and the skills it applies to can't be listed right
+            now (code skills_not_listable, details.reason and
+            details.workspace_id). Save again once they can be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     patch:
       operationId: patchMcpServer
       summary: Update an MCP server
@@ -9729,6 +9739,16 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '409':
+          description: >
+            Not saved: config.json still holds a skill permission from before
+            the upgrade and the skills it applies to can't be listed right
+            now (code skills_not_listable, details.reason and
+            details.workspace_id). Save again once they can be read.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /mcp-servers/{id}/test:
     post:
       operationId: testMcpServer

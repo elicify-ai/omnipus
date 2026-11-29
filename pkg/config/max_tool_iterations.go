@@ -401,6 +401,9 @@ func importMaxToolIterationsEnv(cfg *Config, cfgPath string, onSelfHeal SelfHeal
 	d.MaxToolIterationsKeyMissing = false
 
 	written, err := importMaxToolIterationsEnvOnDisk(cfgPath, n)
+	if err != nil && loadRepairRefused("max_tool_iterations_import", cfgPath, err) {
+		return
+	}
 	if err != nil {
 		logger.WarnF("max_tool_iterations: could not save the imported "+MaxToolIterationsEnvVar+
 			" value to config.json; it applies until the config is next reloaded and the import is retried on the next start",

@@ -121,6 +121,11 @@ func (a *restAPI) patchPermissionSettings(w http.ResponseWriter, r *http.Request
 	}
 	a.configMu.Unlock()
 	if err != nil {
+		// Skills & Tools C-19: a save refused because the skill list is
+		// incomplete is 409 skills_not_listable, never the generic 500.
+		if writeSkillListRefusal(w, err) {
+			return
+		}
 		slog.Error("rest: write permission settings", "error", err)
 		jsonErr(w, http.StatusInternalServerError, permNotSaved)
 		return
@@ -395,11 +400,14 @@ type sandboxSection struct { // not-wire-format: the server reads its own config
 }
 
 // readSandboxSection reads the stored values from config.json.
+//
+// It reads the converted view (config.ReadConfigView, Skills & Tools C-19
+// B17), so GET and the PATCH compare see the same values as the turns.
 func readSandboxSection(path string) (sandboxSection, error) {
 	var doc struct {
 		Sandbox sandboxSection `json:"sandbox"`
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := config.ReadConfigView(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return doc.Sandbox, nil
 	}

@@ -481,3 +481,16 @@ func cloneJSONValue(v any) any {
 	}
 	return v
 }
+
+// loadRepairRefused reports whether a load-time repair's write was refused
+// because the file's skill list is incomplete (Q-UPG1 A); the repair is then
+// skipped with an Error and the load goes on with the stored values.
+func loadRepairRefused(repair, path string, err error) bool {
+	var incomplete *SkillListIncompleteError
+	if !errors.As(err, &incomplete) {
+		return false
+	}
+	logger.ErrorCF("config", "a load-time repair of "+filepath.Base(path)+" was skipped: "+incomplete.Error(),
+		map[string]any{"repair": repair, "path": path, "reason": incomplete.Reason, "workspace_id": incomplete.WorkspaceID})
+	return true
+}

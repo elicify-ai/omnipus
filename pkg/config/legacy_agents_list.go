@@ -109,6 +109,9 @@ func stripLegacyAgentsList(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 	}
 
 	coreIDs, customIDs, written, err := stripAgentsListOnDisk(cfgPath)
+	if err != nil && loadRepairRefused("agents_list_strip", cfgPath, err) {
+		return
+	}
 	if err != nil {
 		logger.WarnF("failed to strip legacy agents.list from config.json on disk; runtime "+
 			"behavior is still correct (in-memory state is clean), but the on-disk file could "+

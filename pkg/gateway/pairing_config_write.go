@@ -106,8 +106,16 @@ func (a *restAPI) publishWrittenConfig(candidate, source *config.Config, exactWr
 // and the mutation run, so the config.json writer lock stays a leaf. The
 // channel commit runs after persistence.
 func (a *restAPI) orderedConfigJSONLocked(store *channels.PairingAttempts, fixed []*channels.PairingOrder, reservations map[string]string, mutate func(map[string]any) error, exclusiveDeletes ...string) error {
+	return a.orderedConfigJSONLockedWith(store, fixed, reservations, mutate, nil, exclusiveDeletes...)
+}
+
+// orderedConfigJSONLockedWith is orderedConfigJSONLocked with
+// config.UpdateConfigFile options: a config.BeforeRename step holds the
+// credential-store work that belongs to the write (Skills & Tools C-19,
+// W5-01). The preview runs mutate only, never a step.
+func (a *restAPI) orderedConfigJSONLockedWith(store *channels.PairingAttempts, fixed []*channels.PairingOrder, reservations map[string]string, mutate func(map[string]any) error, opts []config.UpdateOption, exclusiveDeletes ...string) error {
 	if store == nil {
-		out, err := a.writeConfigJSONLocked(mutate)
+		out, err := a.writeConfigJSONLocked(mutate, opts...)
 		if err != nil {
 			return err
 		}
@@ -144,7 +152,7 @@ func (a *restAPI) orderedConfigJSONLocked(store *channels.PairingAttempts, fixed
 		prepared.ProtectDeletes(exclusiveDeletes...)
 		commit, candidate = prepared, next
 		return nil
-	})
+	}, opts...)
 	if err != nil {
 		return err // not saved: no ready/revoke transition
 	}
