@@ -905,7 +905,6 @@ func mutateConfigFile(path string, in Input, credRef, passwordHash, tokenHash st
 	// One read-change-replace through the one config.json writer (Skills &
 	// Tools C-19).
 	if _, err := config.UpdateConfigFile(path, func(m map[string]any) error {
-
 		// --- Providers ---
 		providerList, _ := m["providers"].([]any)
 		if providerList == nil {

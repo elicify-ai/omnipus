@@ -10,7 +10,6 @@ package config
 // Dataset D7). Everything here is a pure function of its inputs.
 
 import (
-	"errors"
 	"sort"
 	"strings"
 )
@@ -94,7 +93,11 @@ const AgentSkillToolRefusal = "`Skill` has no permission of its own. Set permiss
 
 // ErrAgentSkillToolPolicy is returned for a submitted per-agent Skill value
 // other than allow; its text is AgentSkillToolRefusal.
-var ErrAgentSkillToolPolicy = errors.New(AgentSkillToolRefusal)
+var ErrAgentSkillToolPolicy error = agentSkillToolPolicyError{}
+
+type agentSkillToolPolicyError struct{}
+
+func (agentSkillToolPolicyError) Error() string { return AgentSkillToolRefusal }
 
 // DropSubmittedSkillToolPolicy applies the C-21 rule to a submitted
 // per-agent policy map: a Skill value of allow is removed (accepted, not

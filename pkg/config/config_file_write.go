@@ -110,9 +110,10 @@ type SkillMapHeal func(home string, m map[string]any) (changed bool, effects fun
 type SkillInventoryReader func(home string) SkillInventory
 
 var (
-	skillMapHeal    SkillMapHeal
-	skillInventory  SkillInventoryReader
-	configFileLocks sync.Map // cleaned absolute path -> *sync.Mutex
+	skillMapHeal      SkillMapHeal
+	skillInventory    SkillInventoryReader
+	configFileLocksMu sync.Mutex
+	configFileLocks   = map[string]*sync.Mutex{} // cleaned absolute path
 )
 
 // RegisterSkillMapHeal installs the heal UpdateConfigFile runs. It is
@@ -135,8 +136,14 @@ func configFileMutex(path string) *sync.Mutex {
 	if abs, err := filepath.Abs(path); err == nil {
 		key = abs
 	}
-	mu, _ := configFileLocks.LoadOrStore(key, &sync.Mutex{})
-	return mu.(*sync.Mutex)
+	configFileLocksMu.Lock()
+	defer configFileLocksMu.Unlock()
+	mu, ok := configFileLocks[key]
+	if !ok {
+		mu = &sync.Mutex{}
+		configFileLocks[key] = mu
+	}
+	return mu
 }
 
 // updateResult is UpdateConfigFile's full result, for the load.
@@ -227,9 +234,9 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 		if hasOldShapeConfig(stored) {
 			inv = readSkillInventory(home)
 		}
-		view, conv, err := ConvertConfigJSON(raw, inv)
-		if err != nil {
-			return nil, err
+		view, conv, convErr := ConvertConfigJSON(raw, inv)
+		if convErr != nil {
+			return nil, convErr
 		}
 		res.conversion = conv
 		res.view = view
@@ -243,7 +250,7 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 	}
 
 	if change != nil {
-		if err := change(doc); err != nil {
+		if err = change(doc); err != nil {
 			return nil, err
 		}
 	}
@@ -261,7 +268,7 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 	}
 
 	for _, step := range o.beforeRename {
-		if err := step(doc); err != nil {
+		if err = step(doc); err != nil {
 			return nil, err
 		}
 	}
@@ -378,7 +385,7 @@ func CreateConfigFileIfAbsent(path string, data []byte) (created bool, err error
 	mu := configFileMutex(path)
 	mu.Lock()
 	defer mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return false, fmt.Errorf("config: create directory for %s: %w", filepath.Base(path), err)
 	}
 	err = fileutil.WithFlock(fileutil.SidecarLockPath(path), func() error {

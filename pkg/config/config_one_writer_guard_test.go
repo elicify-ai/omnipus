@@ -59,9 +59,9 @@ func TestConfigJSONHasOneWriter(t *testing.T) {
 			}
 		}
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, path, nil, 0)
-		if err != nil {
-			return err
+		file, parseErr := parser.ParseFile(fset, path, nil, 0)
+		if parseErr != nil {
+			return parseErr
 		}
 		inConfig := strings.HasPrefix(rel, "pkg/config/")
 		for _, decl := range file.Decls {

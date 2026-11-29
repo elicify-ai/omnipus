@@ -246,7 +246,7 @@ func memberAt(tree map[string]any, path []string) docMember {
 
 // typeAt is the Go type at path from config.Config, or nil when unknown.
 func typeAt(path []string) reflect.Type {
-	t := reflect.Type(configType)
+	t := configType
 	for _, seg := range path {
 		t = memberType(t, seg)
 		if t == nil {
@@ -331,7 +331,7 @@ func setConfigOperation(m map[string]any, key string, typed func(*config.Config)
 	if err != nil {
 		return err
 	}
-	if err := typed(next); err != nil {
+	if err = typed(next); err != nil {
 		return err
 	}
 	oldTree, err := configToMap(old)
@@ -357,7 +357,7 @@ func setConfigOperation(m map[string]any, key string, typed func(*config.Config)
 	if err != nil {
 		return err
 	}
-	if err := placeMember(candidate, path, got); err != nil {
+	if err = placeMember(candidate, path, got); err != nil {
 		return err
 	}
 	check, err := config.DecodeDocument(candidate)

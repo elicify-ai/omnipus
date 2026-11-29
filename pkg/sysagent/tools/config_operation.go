@@ -60,7 +60,7 @@ func (d *Deps) WithConfigOperation(op func(m map[string]any) error, opts ...conf
 			if err != nil {
 				return err
 			}
-			if err := op(m); err != nil {
+			if err = op(m); err != nil {
 				return err
 			}
 			after, err := config.DecodeDocument(m)
@@ -122,7 +122,7 @@ func docObject(m map[string]any, path ...string) (map[string]any, error) {
 	for i, k := range path {
 		v, ok := cur[k]
 		if !ok || v == nil {
-			return nil, nil
+			return nil, nil //nolint:nilnil // An absent member is a normal result (documented above), not an error.
 		}
 		next, ok := v.(map[string]any)
 		if !ok {

@@ -252,7 +252,7 @@ func (mat *mcpAddToolExecute) persistConfig(checkRevision func(*config.Config) e
 		if err != nil {
 			return err
 		}
-		if err := checkRevision(view); err != nil {
+		if err = checkRevision(view); err != nil {
 			return err
 		}
 		mat.deferRefCheck = true
@@ -550,7 +550,7 @@ func (t *MCPRemoveTool) Execute(ctx context.Context, args map[string]any) (res *
 			if err != nil {
 				return err
 			}
-			if err := checkRevision(view); err != nil {
+			if err = checkRevision(view); err != nil {
 				return err
 			}
 			existing, exists := view.Tools.MCP.Servers[name]

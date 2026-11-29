@@ -136,7 +136,7 @@ func (w *channelWrite) withOperation(op func(m map[string]any) error) error {
 		if err != nil {
 			return err
 		}
-		if err := op(m); err != nil {
+		if err = op(m); err != nil {
 			return err
 		}
 		if w.store == nil {

@@ -169,9 +169,9 @@ func ConvertConfigJSON(raw []byte, inv SkillInventory) (out []byte, change Confi
 
 	skills := inventorySkillKeys(inv)
 	if hasSkill && !deferred && isToolPolicyValue(oldSkill) {
-		skillPolicies, err := jsonObjectAt(sandbox, "skill_policies")
-		if err != nil {
-			return nil, ConfigConversion{}, err
+		skillPolicies, spErr := jsonObjectAt(sandbox, "skill_policies")
+		if spErr != nil {
+			return nil, ConfigConversion{}, spErr
 		}
 		for _, k := range skills {
 			addAbsent(skillPolicies, "sandbox.skill_policies", k, oldSkill)
@@ -296,7 +296,7 @@ func (e *AgentRecordMalformedError) Error() string {
 // *AgentRecordMalformedError and is not changed.
 func ConvertAgentRecordJSON(raw []byte, projectSkills []string, inventoryComplete bool) (out []byte, changed bool, err error) {
 	var rec map[string]any
-	if err := json.Unmarshal(raw, &rec); err != nil {
+	if err = json.Unmarshal(raw, &rec); err != nil {
 		return raw, false, &AgentRecordMalformedError{Cause: "invalid JSON: " + err.Error()}
 	}
 	if rec == nil {

@@ -15,6 +15,16 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
+// asT is a checked type assertion for test documents.
+func asT[T any](t *testing.T, v any) T {
+	t.Helper()
+	got, ok := v.(T)
+	if !ok {
+		t.Fatalf("want %T, got %T", got, v)
+	}
+	return got
+}
+
 func decodeDocT(t *testing.T, s string) map[string]any {
 	t.Helper()
 	var m map[string]any
@@ -44,7 +54,7 @@ func TestSetConfigOperationWritesOnlyTheKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setConfigOperation: %v", err)
 	}
-	gw := m["gateway"].(map[string]any)
+	gw := asT[map[string]any](t, m["gateway"])
 	if gw["log_level"] != "debug" {
 		t.Fatalf("log_level not written: %v", gw)
 	}
@@ -57,7 +67,7 @@ func TestSetConfigOperationWritesOnlyTheKey(t *testing.T) {
 	if _, filled := m["agents"]; filled {
 		t.Fatalf("a member outside the key was written: %v", m)
 	}
-	row := m["providers"].([]any)[0].(map[string]any)
+	row := asT[map[string]any](t, asT[[]any](t, m["providers"])[0])
 	if row["provider"] != " openai " || row["x_row_unknown"] != float64(7) {
 		t.Fatalf("a provider row outside the key changed: %v", row)
 	}
@@ -95,19 +105,19 @@ func TestConfigureProviderRowsEditsMatchingRowsOnly(t *testing.T) {
 	if err := configureProviderRows(m, in); err != nil {
 		t.Fatal(err)
 	}
-	rows := m["providers"].([]any)
+	rows := asT[[]any](t, m["providers"])
 	if len(rows) != 1 {
 		t.Fatalf("rows: %v", rows)
 	}
-	row := rows[0].(map[string]any)
+	row := asT[map[string]any](t, rows[0])
 	if row["api_key_ref"] != "ref_a" || row["provider"] != " openai " || row["x_row_unknown"] != float64(7) {
 		t.Fatalf("row not edited in place: %v", row)
 	}
 	if err := configureProviderRows(m, providerConfigureInput{name: "groq", apiBase: "https://x.example/v1"}); err != nil {
 		t.Fatal(err)
 	}
-	rows = m["providers"].([]any)
-	added := rows[len(rows)-1].(map[string]any)
+	rows = asT[[]any](t, m["providers"])
+	added := asT[map[string]any](t, rows[len(rows)-1])
 	if len(rows) != 2 || added["provider"] != "groq" || added["model"] != "groq" || added["api_base"] != "https://x.example/v1" {
 		t.Fatalf("append: %v", rows)
 	}
@@ -126,7 +136,7 @@ func TestConfigureProviderRowsWritesDefaultsWhenNoList(t *testing.T) {
 	if err := configureProviderRows(empty, providerConfigureInput{name: "openai", apiKeyRef: "ref_a"}); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(empty["providers"].([]any)); n != 1 {
+	if n := len(asT[[]any](t, empty["providers"])); n != 1 {
 		t.Fatalf("an explicit [] must get one row, got %d", n)
 	}
 }
@@ -136,7 +146,7 @@ func TestWriteMCPServerEntryKeepsUnknownMembers(t *testing.T) {
 	if err := writeMCPServerEntry(m, "s", config.MCPServerConfig{Command: "new", Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	s := m["tools"].(map[string]any)["mcp"].(map[string]any)["servers"].(map[string]any)["s"].(map[string]any)
+	s := asT[map[string]any](t, asT[map[string]any](t, asT[map[string]any](t, asT[map[string]any](t, m["tools"])["mcp"])["servers"])["s"])
 	if s["command"] != "new" || s["enabled"] != true || s["deferred"] != true {
 		t.Fatalf("entry: %v", s)
 	}
@@ -184,7 +194,11 @@ func TestWithConfigOperationPublishesStoredViewAfterRefusal(t *testing.T) {
 	}
 
 	err = d.WithConfigOperation(func(m map[string]any) error {
-		m["gateway"].(map[string]any)["log_level"] = "debug"
+		gw, ok := m["gateway"].(map[string]any)
+		if !ok {
+			return errors.New("gateway is not an object")
+		}
+		gw["log_level"] = "debug"
 		return nil
 	})
 	if err != nil {
