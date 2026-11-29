@@ -112,17 +112,16 @@ func (a *restAPI) HandleGatewayRestart(w http.ResponseWriter, r *http.Request) {
 // applied (restart_exec_thread.go, S-14), so the new process does not start
 // inside this process's Landlock domain.
 //
-// The exec returns only on failure, and then this process image is unchanged
-// and still serving. S-14: it keeps serving rather than exiting: the
-// documented run mode has no supervisor, so exiting left no gateway at all.
-// The failure is logged at Error; the restart window then reports that the
-// old address still answers and points at the log.
+// The exec returns only on failure. Then the cause is logged at Error and the
+// process exits non-zero (S-14: never a silent return), so a supervisor, if
+// any, starts it again.
 func reExecProcess(exe string) {
 	argv := os.Args
 	env := os.Environ()
 	slog.Warn("gateway: re-execing process", "executable", exe, "argv", argv)
 	if err := execFromRestartThread(exe, argv, env); err != nil {
-		slog.Error("gateway: restart failed: the process could not be re-executed; the running gateway keeps serving",
+		slog.Error("gateway: restart failed: the process could not be re-executed; exiting",
 			"executable", exe, "error", err)
+		os.Exit(1)
 	}
 }

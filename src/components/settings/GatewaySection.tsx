@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
-import { fetchConfig, updateConfig, rotateGatewayToken, fetchGatewayStatus, getErrorMessage, type Config } from '@/lib/api'
+import { fetchConfig, updateConfig, rotateGatewayToken, fetchGatewayStatus, fetchAboutInfo, getErrorMessage, type Config } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { usePendingRestart } from '@/hooks/restart'
 import { SaveBarPanel, SettingRow } from './SaveBar'
@@ -120,12 +120,17 @@ export function GatewaySection() {
 
   // O49: read the status again every few seconds, so the pill turns Offline
   // when the gateway stops instead of keeping its first answer.
-  const { isSuccess: isOnline } = useQuery({
+  const { isSuccess: statusOk } = useQuery({
     queryKey: ['gateway-status'],
     queryFn: fetchGatewayStatus,
     retry: false,
     refetchInterval: GATEWAY_STATUS_POLL_MS,
   })
+  // O49: the Settings page's own gateway read (About) failing means the page
+  // already says the gateway is down; the pill must not say Online beside it.
+  // This only watches that read (enabled: false never fetches it).
+  const { isError: aboutDown } = useQuery({ queryKey: ['about'], queryFn: fetchAboutInfo, enabled: false })
+  const isOnline = statusOk && !aboutDown
 
   // Every Gateway value waits for Save changes (FR-010, #346: no auto-save).
   const fields = useMemo<SaveBarField[]>(() => {
@@ -299,6 +304,12 @@ export function GatewaySection() {
             <div className="min-w-0">
               <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">Gateway token</p>
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">Apps and programs use it to sign in. Rotating it signs them out.</p>
+              {!config.gateway.token && (
+                // O68: say why Copy is unavailable instead of a silent disabled button.
+                <p id="gateway-token-copy-reason" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+                  Copy is unavailable: no gateway token is saved. Rotate creates one.
+                </p>
+              )}
             </div>
             <div className="flex gap-[var(--space-2)]">
               <Button
@@ -318,12 +329,6 @@ export function GatewaySection() {
               </Button>
             </div>
           </div>
-          {!config.gateway.token && (
-            // O68: say why Copy is unavailable instead of a silent disabled button.
-            <p id="gateway-token-copy-reason" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-              No gateway token is saved, so there is nothing to copy. Rotate creates one.
-            </p>
-          )}
           {config.gateway.token && (
             <p className="font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)] truncate">
               {'••••••••••••'}{config.gateway.token.slice(-4)}

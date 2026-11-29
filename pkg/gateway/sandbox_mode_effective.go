@@ -42,14 +42,21 @@ func (a *restAPI) sandboxModeAfterRestart(cfg *config.Config) (string, bool) {
 	return string(mode), true
 }
 
-// runningSandboxMode is the mode this process resolved at boot (before any
-// kernel degradation, so it compares like for like with
-// sandboxModeAfterRestart). ok is false when it is unknown.
+// runningSandboxMode is the mode this process runs, the same value the
+// sandbox-config reply shows as applied_mode (ApplyState.Mode; the top-level
+// Mode is set alongside it and is the fallback). ok is false when it is
+// unknown.
 func (a *restAPI) runningSandboxMode() (string, bool) {
-	if a.sandboxResult == nil || a.sandboxResult.Mode == "" {
+	if a.sandboxResult == nil {
 		return "", false
 	}
-	return string(a.sandboxResult.Mode), true
+	if mode := a.sandboxResult.ApplyState.Mode; mode != "" {
+		return string(mode), true
+	}
+	if mode := a.sandboxResult.Mode; mode != "" {
+		return string(mode), true
+	}
+	return "", false
 }
 
 // effectiveRestartGatedValues replaces the raw stored (pv) and running (av)

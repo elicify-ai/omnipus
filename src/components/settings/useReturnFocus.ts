@@ -51,6 +51,24 @@ function refind(who: OpenerIdentity): HTMLElement | null {
 // the closing dialog; its opener is then this one.
 let lastOutsideOpener: { el: HTMLElement; who: OpenerIdentity } | null = null
 
+// S-09: the control that last had focus outside any dialog. Radix skips
+// onOpenAutoFocus when a field inside the dialog takes focus first (an
+// autoFocus password or key field), so the opener is then known only from
+// here.
+let lastOutsideFocus: { el: HTMLElement; who: OpenerIdentity } | null = null
+if (typeof document !== 'undefined') {
+  document.addEventListener(
+    'focusin',
+    (event) => {
+      const target = event.target
+      if (target instanceof HTMLElement && target !== document.body && !target.closest(DIALOG)) {
+        lastOutsideFocus = { el: target, who: identify(target) }
+      }
+    },
+    true,
+  )
+}
+
 /**
  * FR-069 focus return for a Settings Sheet or Dialog that opens from state,
  * not from a Radix Trigger. Radix's modal close handler cancels the default
@@ -91,8 +109,11 @@ export function useReturnFocus() {
 
   const onCloseAutoFocus = useCallback(
     (event: Event) => {
-      const opener = openerRef.current
-      const who = identityRef.current
+      // No onOpenAutoFocus ran (focus went straight to a field inside the
+      // dialog): the opener is the control focused last outside a dialog.
+      const fallback = openerRef.current === null ? lastOutsideFocus : null
+      const opener = openerRef.current ?? fallback?.el ?? null
+      const who = identityRef.current ?? fallback?.who ?? null
       openerRef.current = null
       identityRef.current = null
       // Stops Radix's own handler, which would focus an empty trigger ref.

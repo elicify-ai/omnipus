@@ -159,6 +159,13 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)
 		}
+		// S-01: a gateway section write that changes the log level while
+		// OMNIPUS_LOG_LEVEL is set is refused naming the variable, ahead
+		// of the section deny list, which would refuse it without the why.
+		if err := checkLogLevelSectionValue(key, value, cfg.Gateway.LogLevel); err != nil {
+			envErr = err
+			return fmt.Errorf("SET_BY_ENVIRONMENT: %w", err)
+		}
 		if err := validateConfigKey(cfg, key); err != nil {
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)

@@ -57,6 +57,12 @@ export interface FormSavePart { // not-wire-format: one endpoint's share of a se
    * then offers no restart (S-15 F8: the value went back to the running one).
    */
   restartFromReply?: boolean
+  /**
+   * The config key and sent value of each restart-gated change of the last
+   * write, one per restart label (S-15 F8: the shell offers no restart when
+   * every value went back to the one the gateway runs).
+   */
+  restartValues?: () => { key: string; value: unknown }[]
   /** Visible labels of the changed values whose write needs the password (FR-026). */
   passwordLabels?: string[]
   /** Pre-save confirm (FR-016). Resolve false to stop the whole Save. */
@@ -174,6 +180,8 @@ export function useFormSaveBar(parts: FormSavePart[]) {
       const next: Record<string, PartResult> = {}
       let restart = false
       let notInUse = false
+      const values: { key: string; value: unknown }[] = []
+      let allValued = true
       for (const { part, outcome, n } of outcomes) {
         const effect = outcome.kind !== 'changed-elsewhere' ? part.onOutcome?.(outcome) : undefined
         const result = resultOf(outcome, Math.max(0, n - (effect?.recovered ?? 0)))
@@ -181,7 +189,11 @@ export function useFormSaveBar(parts: FormSavePart[]) {
         if (outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use') {
           const replySaysNoRestart = part.restartFromReply === true && outcome.kind === 'saved' &&
             isRecordLike(outcome.body) && outcome.body.requires_restart === false
-          if (part.restartLabels?.length && !replySaysNoRestart) restart = true
+          if (part.restartLabels?.length && !replySaysNoRestart) {
+            restart = true
+            if (part.restartValues) values.push(...part.restartValues())
+            else allValued = false
+          }
           if (outcome.kind === 'saved-not-in-use') {
             notInUse = true
             if (outcome.requiresRestart) restart = true
@@ -196,7 +208,13 @@ export function useFormSaveBar(parts: FormSavePart[]) {
         shell.announce('Changes saved.' + (!restart && notInUse ? ` ${NOT_IN_USE_MESSAGE}` : ''))
       }
       // The shell adds the restart sentence to the announcement when it opens.
-      if (restart) shell.offerRestart(restartLabels, { saved: allSaved && outcomes.length > 0, notApplied: notInUse })
+      if (restart) {
+        shell.offerRestart(restartLabels, {
+          saved: allSaved && outcomes.length > 0,
+          notApplied: notInUse,
+          values: allValued ? values : undefined,
+        })
+      }
     },
     [shell, restartLabels],
   )

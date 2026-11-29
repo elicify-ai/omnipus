@@ -10,6 +10,7 @@
 // (FR-068) and the page's polite live region (FR-018/FR-071).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useBlocker, useRouter } from '@tanstack/react-router'
 import { ArrowClockwise, CaretLeft, CaretRight } from '@phosphor-icons/react'
@@ -598,21 +599,16 @@ export function SettingsScreen({
           onClick={(e) => {
             // FR-068: moves focus without changing the address.
             e.preventDefault()
-            // S-05: in the phone section list the content box is hidden, so
-            // the list is the content: focus its open section's entry.
+            // S-05: in the phone section list the content box is hidden;
+            // show the open section first, so focus lands on visible content.
             const content = contentRef.current
             if (content && window.getComputedStyle(content).display === 'none') {
-              const list = navRef.current
-              const entry =
-                list?.querySelector<HTMLElement>(`[data-testid="settings-nav-${section}"]`) ??
-                list?.querySelector<HTMLElement>('[data-testid^="settings-nav-"]')
-              entry?.focus()
-              return
+              flushSync(() => setPhoneShowsSection(true))
             }
             content?.focus()
           }}
-          // S-13 / FR-070: at least 44 px high while it shows.
-          className="sr-only focus:not-sr-only focus:absolute focus:left-[var(--space-2)] focus:top-[var(--space-2)] focus:z-20 focus:inline-flex focus:items-center focus:min-h-[var(--target-touch-minimum)] focus:rounded-md focus:bg-[var(--color-surface-1)] focus:px-[var(--space-3)] focus:py-[var(--space-2)]"
+          // S-13 / FR-070: a 44 px touch target on a touch screen.
+          className="sr-only focus:not-sr-only focus:absolute focus:left-[var(--space-2)] focus:top-[var(--space-2)] focus:z-20 focus:inline-flex focus:items-center pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] focus:rounded-md focus:bg-[var(--color-surface-1)] focus:px-[var(--space-3)] focus:py-[var(--space-2)]"
         >
           Skip to settings content
         </a>
@@ -714,20 +710,25 @@ export function SettingsScreen({
             // heading; the banner's Restart now (Later's target) is about
             // to disappear with the emptied list.
             if (restartFinishedRef.current) {
-              restartFinishedRef.current = false
+              // The heading takes focus once the window has gone (below):
+              // while it is still on the page its focus trap keeps focus.
               setBannerFocusPending(false)
-              setTimeout(() => headingRef.current?.focus(), 0)
               return
             }
             focusAfterRestartWindow()
           }}
           onRestarted={() => {
             restartFinishedRef.current = true
-            setTimeout(() => headingRef.current?.focus(), 0)
           }}
-          // onClose and onRestarted place focus (FR-035); the window's own
-          // return-to-opener would otherwise move it back to the heading.
-          onCloseAutoFocus={(e) => e.preventDefault()}
+          // onClose places focus after Later (FR-035); the window's own
+          // return-to-opener would otherwise move it back. After a finished
+          // restart the heading takes it here, once the window has closed.
+          onCloseAutoFocus={(e) => {
+            e.preventDefault()
+            if (!restartFinishedRef.current) return
+            restartFinishedRef.current = false
+            headingRef.current?.focus()
+          }}
         />
 
         <ConfirmDialog

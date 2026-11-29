@@ -142,7 +142,7 @@ export function SsrfEditor({
                   </IconButton>
                 </div>
                 {entryErrorId && (
-                  <p id={entryErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)] pl-[var(--space-2)]">{advancedErrors[i]}</p>
+                  <p role="alert" id={entryErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)] pl-[var(--space-2)]">{advancedErrors[i]}</p>
                 )}
               </div>
             )
@@ -176,7 +176,7 @@ export function SsrfEditor({
               </Button>
             </div>
             {ssrfAddError && (
-              <p id={addErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">{ssrfAddError}</p>
+              <p role="alert" id={addErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">{ssrfAddError}</p>
             )}
           </div>
         </div>

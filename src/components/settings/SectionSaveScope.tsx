@@ -37,6 +37,8 @@ function wrap(key: string, latest: React.MutableRefObject<Map<string, FormSavePa
     blocked: snapshot.blocked ? () => now().blocked?.() ?? false : undefined,
     invalidCount: snapshot.invalidCount,
     restartLabels: snapshot.restartLabels,
+    restartFromReply: snapshot.restartFromReply,
+    restartValues: snapshot.restartValues ? () => now().restartValues?.() ?? [] : undefined,
     passwordLabels: snapshot.passwordLabels,
     preSave: snapshot.preSave ? () => now().preSave?.() ?? Promise.resolve(true) : undefined,
     write: (ctx) => now().write(ctx),

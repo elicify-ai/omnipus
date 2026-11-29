@@ -34,3 +34,28 @@ func checkLogLevelWritable(key, before string, cfg *config.Config) error {
 	}
 	return nil
 }
+
+// checkLogLevelSectionValue refuses, before any other key check, a "gateway"
+// section write (any key spelling) whose object value changes log_level while
+// OMNIPUS_LOG_LEVEL is set. Such a write is refused anyway (the whole
+// section is not writable through this tool), but the refusal must name the
+// variable, so the caller learns why the level cannot change (S-01). current
+// is cfg.Gateway.LogLevel.
+func checkLogLevelSectionValue(key string, value any, current string) error {
+	if !config.LogLevelEnvLocked() || !strings.EqualFold(key, "gateway") {
+		return nil
+	}
+	section, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	for field, level := range section {
+		if !strings.EqualFold(field, "log_level") {
+			continue
+		}
+		if text, isText := level.(string); !isText || text != current {
+			return errLogLevelSetByEnv
+		}
+	}
+	return nil
+}

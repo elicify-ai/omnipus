@@ -301,7 +301,7 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
               // history), so Settings and its restart flag go there.
               href={`${change.newAddress}${window.location.pathname}#/settings?tab=gateway&restarted=1`}
               // S-13 / FR-070: a 44 px tall target at 390.
-              className="inline-flex items-center min-h-[var(--target-touch-minimum)] text-[var(--color-accent)] underline-offset-4 hover:underline"
+              className="inline-flex items-center pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] text-[var(--color-accent)] underline-offset-4 hover:underline"
             >
               Open the new address
             </a>

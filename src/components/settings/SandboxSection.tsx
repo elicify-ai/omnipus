@@ -267,6 +267,14 @@ function CapabilitiesPanel({ data }: { data: SandboxStatus }) {
   )
 }
 
+// S-08: with no mode stored the gateway runs its default; the reply's
+// applied_mode names it, so the screen shows that mode instead of none (and
+// no false restart note).
+function shownMode(data: SandboxConfigResponse | undefined): 'enforce' | 'permissive' | 'off' | undefined {
+  const mode = data?.mode || data?.applied_mode || undefined
+  return mode as 'enforce' | 'permissive' | 'off' | undefined
+}
+
 // ── ABI v4 Banner ─────────────────────────────────────────────────────────────
 
 function Abi4Banner({
@@ -346,7 +354,7 @@ export function SandboxSection(): React.ReactElement {
   // `boolean | undefined` on purpose: undefined is not "off", it is "this
   // gateway never told us", and the two render very differently.
   const [currentWorkspaceLimit, setCurrentWorkspaceLimit] = useState<boolean | undefined>()
-  const savedMode = configData?.mode as 'enforce' | 'permissive' | 'off' | undefined
+  const savedMode = shownMode(configData)
   const savedFsModel = configData?.filesystem_model as 'confined' | 'open' | undefined
   const serverWorkspaceLimit = readWorkspaceLimit(configData)
   const savedWorkspaceLimit = serverWorkspaceLimit?.value
@@ -359,7 +367,7 @@ export function SandboxSection(): React.ReactElement {
     configData &&
     configData.applied_mode !== undefined &&
     configData.applied_mode !== '' &&
-    configData.mode !== configData.applied_mode
+    shownMode(configData) !== configData.applied_mode
   )
 
   // ── ABI v4 banner state ────────────────────────────────────────────────────
@@ -421,7 +429,7 @@ export function SandboxSection(): React.ReactElement {
       setSsrfActivePreset(null)
       setSsrfAdvancedOpen(true)
     }
-    setCurrentMode(data.mode as 'enforce' | 'permissive' | 'off' | undefined)
+    setCurrentMode(shownMode(data))
     setCurrentFsModel(data.filesystem_model as 'confined' | 'open' | undefined)
     setCurrentWorkspaceLimit(readWorkspaceLimit(data)?.value)
   }, [])
@@ -524,6 +532,15 @@ export function SandboxSection(): React.ReactElement {
     // S-15 F8: the sandbox reply's requires_restart says whether a saved
     // value still differs from the one running.
     restartFromReply: true,
+    // S-15 F8: the config key and sent value of each restart-gated change,
+    // so the shell can see a value saved back to the one running.
+    restartValues: () => {
+      const sent = sentRef.current
+      if (!sent) return []
+      return Object.entries(sent)
+        .filter(([key]) => key !== 'ssrf')
+        .map(([key, value]) => ({ key: `sandbox.${key}`, value }))
+    },
     // FR-025: every value of this section is password-marked.
     passwordLabels: changedLabels,
     write: ({ reauthToken }) => {
@@ -621,8 +638,9 @@ export function SandboxSection(): React.ReactElement {
         return
       }
       if (outcome.kind !== 'not-saved') return
-      // U10-F5: a refusal this part shows as its own block message is not
-      // repeated as a second block-level alert by the Save.
+      // U10-F5 / FR-015a: every refusal below has one owner, under its row,
+      // its add input or the whole sandbox configuration, so the Save does
+      // not repeat it as a second block-level alert.
       const SHOWN = { recovered: 0, shown: true }
       // FR-015a (release B09): a refusal naming one entry belongs to what
       // this Save sent. A refused entry that was a new draft in this Save
@@ -680,7 +698,7 @@ export function SandboxSection(): React.ReactElement {
           setSsrfAdvancedOpen(true)
           setSsrfAdvancedErrors({ [idx]: reason })
         }
-        return
+        return SHOWN
       }
       if (((key === 'paths' ? drafts.pathInput : drafts.ssrfInput) ?? '') !== '') {
         setSaveError(outcome.message)
@@ -698,7 +716,7 @@ export function SandboxSection(): React.ReactElement {
         setNewSsrfEntry(refused)
         setSsrfAddError(reason)
       }
-      return { recovered: sameList(remaining, saved) ? 1 : 0 }
+      return { recovered: sameList(remaining, saved) ? 1 : 0, shown: true }
     },
     discard: () => {
       if (configData) syncFromServer(configData)
@@ -1107,7 +1125,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                     Restart required.
                   </span>{' '}
                   Saved mode is{' '}
-                  <code className="font-mono">{configData?.mode}</code> but the gateway is
+                  <code className="font-mono">{shownMode(configData)}</code> but the gateway is
                   currently running with{' '}
                   <code className="font-mono">{configData?.applied_mode || 'none'}</code>.
                   Restart the gateway for the change to take effect.
