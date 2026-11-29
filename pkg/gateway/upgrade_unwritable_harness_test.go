@@ -40,8 +40,9 @@ type uwDiag struct {
 // uwStart is one real start of a data folder and the log lines it wrote.
 type uwStart struct {
 	*nsStart
-	home string
-	seen int // lines of the folder's gateway.log before this start
+	home  string
+	seen  int                 // lines of the folder's gateway.log before this start
+	turns *nativeSkillHarness // set by uwBootTurns: the scripted model and the approval path of real turns
 }
 
 func uwLogFile(home string) string { return filepath.Join(home, "logs", "gateway.log") }

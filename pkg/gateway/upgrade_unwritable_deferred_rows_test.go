@@ -52,6 +52,8 @@ type uwScenario struct {
 	miaStoredConverted map[string]string // Mia's stored overrides when her record converts at step A (cause without W1)
 	after              map[string]string // GET after the repair: plan, deep-research, project:w1/notes
 	afterMia           map[string]string // Mia's stored overrides after the repair
+
+	turns []uwTurnWant // the outcome of a real Skill call while the list is incomplete (slice B2)
 }
 
 // uwBefore is what a deferred start must leave byte-identical.
@@ -89,6 +91,13 @@ func uwSettleOtherWriters(t *testing.T, h *upgradefix.Home) {
 	upgradefix.Set(doc, "duckduckgo", "tools", "web", "default_provider")
 	upgradefix.Set(doc, "none", "tools", "web", "fallback_provider")
 	upgradefix.Set(doc, "2026-01-01T00:00:00Z", "tools", "web", "roles_migrated_at")
+	// Slice B2: an Ask is settled without a card where Auto-approve is active (C-12
+	// table, ordinary permission check, R2-Q2 A), and a config with no
+	// sandbox.auto_approve loads as true. The row Outcome sentences name Ask as the
+	// decision a person meets, so Auto-approve is pinned off to make it observable
+	// as a card (Q-AUTO-ASK for the architect: the dataset leaves it unspecified).
+	// No conversion touches this key.
+	upgradefix.Set(doc, false, "sandbox", "auto_approve")
 	h.Write(t, upgradefix.ConfigRel, upgradefix.Marshal(t, doc))
 }
 
@@ -98,6 +107,9 @@ func uwScenarioDenyMaster(row string, cause uwCause) uwScenario {
 		row: row, cause: cause,
 		after:    map[string]string{"plan": "deny", "deep-research": "deny", nsProjectKey: "deny"},
 		afterMia: map[string]string{"plan": "ask", nsProjectKey: "ask"},
+		// Rows 14-16 <effective>: every skill without its own value Deny (the old
+		// global value), Mia Ask on top: the strictest layer decides.
+		turns: []uwTurnWant{{"mia", "plan", uwWantRefused}, {"jim", "deep-research", uwWantRefused}},
 	}
 	if cause.installedListed {
 		sc.globals = map[string]string{"plan": "deny", "deep-research": "deny"}
@@ -121,6 +133,9 @@ func uwScenarioAllowMaster(t *testing.T, row string, cause uwCause) uwScenario {
 		row: row, cause: cause, config: upgradefix.Marshal(t, doc),
 		after:    map[string]string{"plan": "allow", "deep-research": "allow", nsProjectKey: "allow"},
 		afterMia: map[string]string{"plan": "ask", nsProjectKey: "ask"},
+		// Row 19 <effective> Outcome: Mia's plan and notes Ask; every other agent
+		// and skill Allow.
+		turns: []uwTurnWant{{"mia", "plan", uwWantAsk}, {"jim", "deep-research", uwWantAllowed}},
 	}
 	if cause.installedListed {
 		sc.globals = map[string]string{"plan": "allow", "deep-research": "allow"}
@@ -151,6 +166,9 @@ func uwScenarioKeptBesideExplicit(t *testing.T) uwScenario {
 		jimDeepResearch: uwTabWant{global: "deny"},
 		after:           map[string]string{"plan": "allow", "deep-research": "deny", nsProjectKey: "deny"},
 		afterMia:        map[string]string{"plan": "allow", nsProjectKey: "ask"},
+		// Row 21 Outcome: plan runs for Mia (Allow on both layers; the kept Deny
+		// does not remove the Skill tool); deep-research Deny.
+		turns: []uwTurnWant{{"mia", "plan", uwWantAllowed}, {"jim", "deep-research", uwWantRefused}},
 	}
 }
 
@@ -161,7 +179,7 @@ func uwRunDeferredRow(t *testing.T, sc uwScenario) {
 	repair := sc.cause.apply(t, h)
 	for start := 1; start <= 2; start++ {
 		why := fmt.Sprintf("%s (%s), start %d before the repair", sc.row, sc.cause.name, start)
-		st := uwBoot(t, h.Dir)
+		st := uwBootTurns(t, h.Dir)
 		uwCheckDeferredStart(t, h, st, sc, before, why)
 		st.stop()
 	}
@@ -191,6 +209,7 @@ func uwCheckDeferredStart(t *testing.T, h *upgradefix.Home, st *uwStart, sc uwSc
 	if sc.cause.miaDeferred {
 		uwRequireLine(t, "error", diag.errs, why+": "+sc.row+" <diagnostic>, an Error naming Mia's record and the cause", "mia.json", "w1")
 	}
+	uwCheckTurns(t, st, sc.turns, why+": "+sc.row)
 }
 
 // uwCheckDeferredReaders is <effective> through the two screens a person reads:
@@ -255,7 +274,7 @@ func uwRowRestartBeforeAndAfterRecovery(t *testing.T) {
 	for start := 1; start <= 2; start++ {
 		why := fmt.Sprintf("%s (%s), start %d before the folder returns", sc.row, sc.cause.name, start)
 		mark := writes.mark()
-		st := uwBoot(t, h.Dir)
+		st := uwBootTurns(t, h.Dir)
 		uwCheckDeferredStart(t, h, st, sc, before, why)
 		st.stop()
 		made := uwConversionWrites(writes.since(mark))
@@ -269,7 +288,9 @@ func uwRowRestartBeforeAndAfterRecovery(t *testing.T) {
 	repair()
 	uwCheckAfterRepair(t, h, sc)
 	mark := writes.mark()
-	st := uwBoot(t, h.Dir)
+	st := uwBootTurns(t, h.Dir)
+	// Start 4 "as row 19's result": Mia's plan Ask, everyone else Allow.
+	uwCheckTurns(t, st, sc.turns, sc.row+" (after the repair, start 4)")
 	st.stop()
 	assert.Empty(t, uwConversionWrites(writes.since(mark)), "%s: <after_repair>, start 4 makes no conversion write", sc.row)
 }

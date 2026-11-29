@@ -31,6 +31,11 @@ func TestUpgrade_UnwritableFileKeepsOldLimits(t *testing.T) {
 	}
 	t.Run("D13 row 11c Ray's record holds an unknown unrelated field, step A keeps it", uwRowRayUnknownFieldStepA)
 
+	// Instrument check of the real-turn observations (slice B2): the harness must
+	// see Ask and Allow when nothing is deferred, or a red below could be its own.
+	t.Run("D13 row 19 control, no cause: the harness sees Ask and Allow", uwRowTurnControlAllow)
+	t.Run("D13 row 14 control, no cause: the harness sees Deny", uwRowTurnControlDeny)
+
 	// Rows whose conversion is deferred because a skill list is incomplete (C-19).
 	t.Run("D13 row 14 W1's mount folder is unavailable", func(t *testing.T) {
 		uwRunDeferredRow(t, uwScenarioDenyMaster("D13 row 14", uwCauseMountFolder))

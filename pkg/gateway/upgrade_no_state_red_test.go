@@ -59,6 +59,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
 
 	"github.com/stretchr/testify/assert"
@@ -151,6 +152,13 @@ type nsStart struct {
 // skill permissions, then the agent loop), with a mock model transport.
 func nsBoot(t *testing.T, home string) *nsStart {
 	t.Helper()
+	return nsBootWith(t, home, &restMockProvider{})
+}
+
+// nsBootWith is nsBoot with the model transport chosen by the caller (test 70
+// scripts one Skill call per turn to observe the outcome of a real turn).
+func nsBootWith(t *testing.T, home string, model providers.LLMProvider) *nsStart {
+	t.Helper()
 	t.Setenv(config.EnvHome, home)
 	t.Setenv(config.EnvConfig, filepath.Join(home, "config.json"))
 	t.Setenv("HOME", t.TempDir())
@@ -189,7 +197,7 @@ func nsBoot(t *testing.T, home string) *nsStart {
 		t.Fatalf("the start: config, credentials, roster and skill permissions failed (stopped=%v): %v\nstart log:\n%s", stopped, err, st.logs)
 	}
 	rc.cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "test-model"} // in memory only
-	rc.provider = &restMockProvider{}
+	rc.provider = model
 	if err, stopped := rc.initializeAgentLoop(); err != nil || stopped {
 		t.Fatalf("the start: agent loop failed (stopped=%v): %v\nstart log:\n%s", stopped, err, st.logs)
 	}
