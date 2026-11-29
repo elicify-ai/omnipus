@@ -26,6 +26,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // testMutateConfig is a simple mutex-serialized MutateConfig for use in tests
@@ -40,8 +41,11 @@ func testMutateConfig(mu *sync.Mutex, getCfg func() *config.Config) func(fn func
 }
 
 // newTestDeps creates a minimal Deps for agent tool unit tests.
-// GetCfg returns the captured pointer; SaveConfig is a no-op so callers
-// can verify in-memory state without touching disk.
+// GetCfg returns the captured pointer. The config writer is the one the
+// gateway wires (config.UpdateConfigFile) on a config.json in the temp home;
+// before each update the live config is written there when the file lacks it
+// or holds something else, and publication keeps the captured pointer equal to
+// the stored view, so callers verify state through cfg.
 //
 // ADR-054: create_agent/update_agent/delete_agent persist real entity files
 // under Home/entities/agents/ (agentstore) now — Home MUST be an
@@ -56,14 +60,14 @@ func newTestDeps(t *testing.T) (*systools.Deps, *config.Config) {
 	var mu sync.Mutex
 	getCfg := func() *config.Config { return cfg }
 	home := t.TempDir()
+	configPath := filepath.Join(home, "config.json")
 	deps := &systools.Deps{
-		Home:         home,
-		ConfigPath:   filepath.Join(home, "config.json"),
-		GetCfg:       getCfg,
-		MutateConfig: testMutateConfig(&mu, getCfg),
-		// SaveConfig is a no-op in unit tests — we inspect cfg directly.
-		SaveConfigLocked: func(cfg *config.Config) error { return nil },
-		CredStore:        nil,
+		Home:               home,
+		ConfigPath:         configPath,
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfig(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.UpdateLocked(configPath, getCfg),
+		CredStore:          nil,
 	}
 	installLiveSessionStore(t, deps, home)
 	return deps, cfg
@@ -76,18 +80,18 @@ func newTestDepsWithRealSave(t *testing.T) (*systools.Deps, string) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
 	cfg := config.DefaultConfig()
-	if err := config.SaveConfig(cfgPath, cfg); err != nil {
+	if err := cfgfile.Save(cfgPath, cfg); err != nil {
 		t.Fatalf("newTestDepsWithRealSave: seed config: %v", err)
 	}
 	var mu sync.Mutex
 	getCfg := func() *config.Config { return cfg }
 	deps := &systools.Deps{
-		Home:             dir,
-		ConfigPath:       cfgPath,
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return config.SaveConfig(cfgPath, cfg) },
-		CredStore:        nil,
+		Home:               dir,
+		ConfigPath:         cfgPath,
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfig(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.UpdateLocked(cfgPath, getCfg),
+		CredStore:          nil,
 	}
 	return deps, cfgPath
 }
@@ -137,12 +141,12 @@ func newTestDepsWithHome(t *testing.T) (*systools.Deps, string) {
 	var mu sync.Mutex
 	getCfg := func() *config.Config { return cfg }
 	deps := &systools.Deps{
-		Home:             home,
-		ConfigPath:       filepath.Join(home, "config.json"),
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return nil },
-		CredStore:        nil,
+		Home:               home,
+		ConfigPath:         filepath.Join(home, "config.json"),
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfig(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.RefuseWrite("the agent, workspace and session tools that use this fixture never write config.json"),
+		CredStore:          nil,
 	}
 	installLiveSessionStore(t, deps, home)
 	return deps, home
@@ -459,12 +463,12 @@ func TestWithConfig_SerializesReaderWriter(t *testing.T) {
 	getCfg := func() *config.Config { return cfg }
 
 	deps := &systools.Deps{
-		Home:             t.TempDir(),
-		ConfigPath:       filepath.Join(t.TempDir(), "config.json"),
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return nil },
-		CredStore:        nil,
+		Home:               t.TempDir(),
+		ConfigPath:         filepath.Join(t.TempDir(), "config.json"),
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfig(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.RefuseWrite("create_agent writes entity files, never config.json"),
+		CredStore:          nil,
 	}
 	createTool := systools.NewAgentCreateTool(deps)
 
@@ -540,9 +544,12 @@ func TestWithConfig_SerializesReaderWriter(t *testing.T) {
 }
 
 // TestSystemConfigSet_RollbackOnSaveFailure verifies that system.config.set
-// rolls back the in-memory config when SaveConfig fails.
+// leaves the in-memory config as it was when the config write fails before its
+// commit point.
 //
-// Traces to: Blocker 2 — system.config.set must use WithConfig for rollback.
+// Traces to: Blocker 2 — a failed system.config.set must not leave its change
+// in memory. Re-aimed to the named operation (Skills & Tools C-19 "Rejection
+// and publication": a not-saved operation publishes nothing).
 func TestSystemConfigSet_RollbackOnSaveFailure(t *testing.T) {
 	cfg := config.DefaultConfig()
 	originalPort := cfg.Gateway.Port
@@ -550,12 +557,15 @@ func TestSystemConfigSet_RollbackOnSaveFailure(t *testing.T) {
 	getCfg := func() *config.Config { return cfg }
 
 	deps := &systools.Deps{
-		Home:             t.TempDir(),
-		ConfigPath:       filepath.Join(t.TempDir(), "config.json"),
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return errors.New("disk full") },
-		CredStore:        nil,
+		Home:         t.TempDir(),
+		ConfigPath:   filepath.Join(t.TempDir(), "config.json"),
+		GetCfg:       getCfg,
+		MutateConfig: testMutateConfig(&mu, getCfg),
+		// Not committed: the write fails before the rename (C-19 "Commit point").
+		UpdateConfigLocked: func(func(map[string]any) error, ...config.UpdateOption) (config.ConfigWrite, error) {
+			return config.ConfigWrite{}, errors.New("disk full")
+		},
+		CredStore: nil,
 	}
 
 	tool := systools.NewConfigSetTool(deps)
@@ -567,54 +577,20 @@ func TestSystemConfigSet_RollbackOnSaveFailure(t *testing.T) {
 	if !result.IsError {
 		t.Fatal("expected error on save failure, got success")
 	}
-	// Port must be rolled back to original value.
+	// Nothing of the failed write may be published: the port keeps its value.
 	if cfg.Gateway.Port != originalPort {
-		t.Errorf("gateway.port not rolled back: got %v, want %v", cfg.Gateway.Port, originalPort)
+		t.Errorf("gateway.port changed by a failed write: got %v, want %v", cfg.Gateway.Port, originalPort)
 	}
 }
 
-// TestWithConfig_MapFieldRollback verifies that when fn adds a new key to a
-// map field on the config and then returns an error, WithConfig fully removes
-// that key on rollback. This guards against the Go stdlib json.Unmarshal
-// map-merge behavior: Unmarshal into a non-nil map extends it rather than
-// replacing it, so restoreConfig must clear all maps before unmarshaling the
-// snapshot.
-//
-// Traces to: silent-failure-hunter round 3 finding #2.
-func TestWithConfig_MapFieldRollback(t *testing.T) {
-	cfg := config.DefaultConfig()
-	// Ensure the map is initialized but empty before the test.
-	cfg.ChannelPolicies = map[string]config.OmnipusChannelPolicy{}
-
-	var mu sync.Mutex
-	getCfg := func() *config.Config { return cfg }
-	deps := &systools.Deps{
-		Home:         t.TempDir(),
-		ConfigPath:   filepath.Join(t.TempDir(), "config.json"),
-		GetCfg:       getCfg,
-		MutateConfig: testMutateConfig(&mu, getCfg),
-		// SaveConfig is a no-op — we are testing rollback on fn error, not save error.
-		SaveConfigLocked: func(cfg *config.Config) error { return nil },
-		CredStore:        nil,
-	}
-
-	sentinelErr := errors.New("fn deliberately failed")
-	err := deps.WithConfig(func(cfg *config.Config) error {
-		// Add a new key to the map.
-		cfg.ChannelPolicies["injected-channel"] = config.OmnipusChannelPolicy{}
-		return sentinelErr
-	})
-
-	if !errors.Is(err, sentinelErr) {
-		t.Fatalf("expected sentinelErr, got: %v", err)
-	}
-	if _, found := cfg.ChannelPolicies["injected-channel"]; found {
-		t.Error("map key 'injected-channel' survived rollback; restoreConfig map-clear is broken")
-	}
-}
+// TestWithConfig_MapFieldRollback stood here. It guarded the snapshot rollback that
+// Skills & Tools C-19 removed; its defect class (a map key surviving a restore) is
+// asserted on the publication step in deps_restore_test.go
+// (TestWithConfigOperation_RemovedMapKeyDoesNotSurvivePublication and
+// TestWithConfigOperation_RefusedOperationPublishesNothing).
 
 // TestConcurrentRESTAndSysagentConfigWrite exercises the concurrency contract
-// between the REST safeUpdateConfigJSON path and the sysagent WithConfig path.
+// between the REST safeUpdateConfigJSON path and the sysagent WithConfigOperation path.
 // Both paths ultimately write to the same config; the test verifies that
 // concurrent calls complete within a tight deadline (no deadlock) and that the
 // race detector reports no data races.
@@ -632,13 +608,14 @@ func TestConcurrentRESTAndSysagentConfigWrite(t *testing.T) {
 	// restConfigMu simulates the REST layer's configMu.
 	var restConfigMu sync.Mutex
 
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	deps := &systools.Deps{
-		Home:             t.TempDir(),
-		ConfigPath:       filepath.Join(t.TempDir(), "config.json"),
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return nil },
-		CredStore:        nil,
+		Home:               t.TempDir(),
+		ConfigPath:         cfgPath,
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfig(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.UpdateLocked(cfgPath, getCfg),
+		CredStore:          nil,
 	}
 	createTool := systools.NewAgentCreateTool(deps)
 
@@ -657,8 +634,8 @@ func TestConcurrentRESTAndSysagentConfigWrite(t *testing.T) {
 				// Simulate REST safeUpdateConfigJSON: acquires restConfigMu, then
 				// reads and writes cfg fields under mu (via MutateConfig).
 				restConfigMu.Lock()
-				_ = deps.WithConfig(func(cfg *config.Config) error {
-					cfg.Gateway.Port = 8080
+				_ = deps.WithConfigOperation(func(m map[string]any) error {
+					setGatewayPort(m, 8080)
 					return nil
 				})
 				restConfigMu.Unlock()
@@ -666,8 +643,8 @@ func TestConcurrentRESTAndSysagentConfigWrite(t *testing.T) {
 		}
 	}()
 
-	// Sysagent path: acquires mu via MutateConfig (inside createTool.Execute →
-	// WithConfig). Never acquires restConfigMu — no deadlock possible.
+	// Sysagent path: acquires mu via MutateConfig (inside createTool.Execute).
+	// Never acquires restConfigMu — no deadlock possible.
 	for {
 		select {
 		case <-ctx.Done():
@@ -1132,8 +1109,8 @@ func TestAgentDelete_ImmediatelyUnroutableAndUnlisted_NoRestart(t *testing.T) {
 		MutateConfig: func(fn func(*config.Config) error) error {
 			return fn(al.GetConfig())
 		},
-		SaveConfigLocked: func(*config.Config) error { return nil },
-		ReloadFunc:       reloadFunc,
+		UpdateConfigLocked: cfgfile.RefuseWrite("create_agent and delete_agent write entity files, never config.json"),
+		ReloadFunc:         reloadFunc,
 		// The production wiring: the loop's one live session store (DEL-10).
 		DeleteSessionStore: func() systools.AgentSessionStore {
 			if s := al.GetSessionStore(); s != nil {

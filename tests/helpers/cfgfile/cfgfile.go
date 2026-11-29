@@ -22,6 +22,7 @@
 package cfgfile
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -57,20 +58,72 @@ type UpdateFunc = func(change func(m map[string]any) error, opts ...config.Updat
 
 // UpdateLocked returns the system agent's save for a test that builds a
 // systools.Deps by hand: config.UpdateConfigFile on path, as the gateway wires
-// it. A named operation edits the document stored in the file, so the file must
-// hold what the test means the config to be. When no file exists at path at the
-// moment of the first save, seed is written first (when seed is not nil), so
-// the in-memory config a hand-built Deps starts from is also what is stored.
-// A file that already exists is never replaced.
-func UpdateLocked(path string, seed func() *config.Config) UpdateFunc {
+// it (pkg/gateway/gateway.go::wireSystemTools).
+//
+// A named operation edits the document stored in the file, never the live
+// config, so the file must hold what the test means the config to be. The
+// save the tests used before (SaveConfigLocked) wrote the live config, and
+// tests set their starting state by changing that live config in memory; this
+// keeps that working: before each update the live config is written to path
+// when the stored file is absent or its decoded view differs from the live
+// config. After a published update the live config equals the stored view, so
+// nothing is rewritten and what the update wrote (a conversion, the self-heal)
+// is left alone. A file that cannot be read or decoded is not touched here:
+// the update reports it, as in production.
+//
+// live is the Deps.GetCfg of the fixture. A nil live (or a nil config) never
+// writes the file.
+func UpdateLocked(path string, live func() *config.Config) UpdateFunc {
 	return func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
-		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) && seed != nil {
-			if cfg := seed(); cfg != nil {
-				if err := Save(path, cfg); err != nil {
-					return config.ConfigWrite{}, err
-				}
-			}
+		if err := storeLive(path, live); err != nil {
+			return config.ConfigWrite{}, err
 		}
 		return config.UpdateConfigFile(path, change, opts...)
+	}
+}
+
+// storeLive writes the live config to path when the stored file is absent or
+// does not decode to the same config.
+func storeLive(path string, live func() *config.Config) error {
+	if live == nil {
+		return nil
+	}
+	cfg := live()
+	if cfg == nil {
+		return nil
+	}
+	stored, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return Save(path, cfg)
+	case err != nil:
+		return nil // unreadable (a directory, a fault): the update reports it
+	}
+	view, err := config.DecodeConfigView(path, stored)
+	if err != nil {
+		return nil // an invalid stored document is the update's to refuse
+	}
+	want, err := json.Marshal(cfg)
+	if err != nil {
+		return fmt.Errorf("cfgfile: encode the live config: %w", err)
+	}
+	have, err := json.Marshal(view)
+	if err != nil {
+		return fmt.Errorf("cfgfile: encode the stored view: %w", err)
+	}
+	if bytes.Equal(want, have) {
+		return nil
+	}
+	return Save(path, cfg)
+}
+
+// RefuseWrite returns the save for a fixture that has no config.json and whose
+// tools never write one (a read-only report such as get_usage). Reaching the
+// writer is a failure of the test that did not expect it: the call returns an
+// error naming reason instead of writing, so the tool's own result shows it
+// rather than a silent no-op hiding a write.
+func RefuseWrite(reason string) UpdateFunc {
+	return func(func(m map[string]any) error, ...config.UpdateOption) (config.ConfigWrite, error) {
+		return config.ConfigWrite{}, fmt.Errorf("cfgfile.RefuseWrite: this fixture does not write config.json: %s", reason)
 	}
 }
