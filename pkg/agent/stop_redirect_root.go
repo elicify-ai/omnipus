@@ -83,10 +83,7 @@ func (al *AgentLoop) ordinaryRedirectMessage(sessionID, instruction, userID, rep
 	if err != nil || meta == nil {
 		return none, fmt.Errorf("redirect: read session %q: %w", sessionID, errors.Join(err, errNilMeta(meta)))
 	}
-	channel, chatID, instanceID, err := ordinaryRedirectRoute(sessionID, meta, replyChannel, replyChatID)
-	if err != nil {
-		return none, err
-	}
+	channel, chatID, instanceID := ordinaryRedirectRoute(sessionID, meta, replyChannel, replyChatID)
 	agentID := strings.TrimSpace(meta.AgentID)
 	if lifecycle := al.GetSessionLifecycleStore(); lifecycle != nil {
 		if rec, loadErr := lifecycle.Load(sessionID); loadErr == nil && strings.TrimSpace(rec.AgentID) != "" {
@@ -106,27 +103,25 @@ func (al *AgentLoop) ordinaryRedirectMessage(sessionID, instruction, userID, rep
 
 // ordinaryRedirectRoute names where the chat's replies go. A channel the
 // caller states (a channel control typed in that chat) is used with the chat id
-// it states. Otherwise (the web frame states no chat) the channel AND the chat
-// id both come from the session's own metadata, never one from each: a channel
-// chat redirected from the web frame continues on its real channel and peer.
-func ordinaryRedirectRoute(sessionID string, meta *session.UnifiedMeta, replyChannel, replyChatID string) (channel, chatID, instanceID string, err error) {
+// it states. Otherwise (the web frame states no chat) the session's outside
+// reply address is used when it has one (#1931 FR-001/FR-002: a connector
+// conversation redirected from the web frame continues on its real channel and
+// peer); every other session (Main, scheduled, task, verifier, web chat, a
+// connector conversation without a recorded chat id) continues in its own web
+// chat. The stored place alone never refuses a redirect.
+func ordinaryRedirectRoute(sessionID string, meta *session.UnifiedMeta, replyChannel, replyChatID string) (channel, chatID, instanceID string) {
 	channel = strings.TrimSpace(replyChannel)
 	chatID = strings.TrimSpace(replyChatID)
 	if channel != "" && channel != "web" {
 		if chatID == "" {
 			chatID = sessionID
 		}
-		return channel, chatID, "", nil
+		return channel, chatID, ""
 	}
-	channel = strings.TrimSpace(meta.Channel)
-	if channel == "" || channel == "webchat" {
-		return "webchat", sessionID, "", nil
+	if place, peer, instance, ok := meta.OutsideReplyAddress(); ok {
+		return place, peer, instance
 	}
-	chatID = strings.TrimSpace(meta.PeerID)
-	if chatID == "" {
-		return "", "", "", fmt.Errorf("redirect: session %q is a %s chat with no recorded chat id to continue in", sessionID, channel)
-	}
-	return channel, chatID, strings.TrimSpace(meta.InstanceID), nil
+	return "webchat", sessionID, ""
 }
 
 func errNilMeta(meta *session.UnifiedMeta) error {
@@ -172,6 +167,12 @@ func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.Inbo
 			al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("the instruction could not be saved: %w", err))
 			return
 		}
+	}
+	// #1931 FR-028: a Main continued on a connector chat runs its instruction
+	// as a captured request of that chat (admission records the transcript).
+	if al.mainConnectorTurn(msg.Channel, msg.SessionID) {
+		al.continueMainConnectorRedirect(ctx, msg)
+		return
 	}
 	route, _, err := al.resolveMessageRoute(msg)
 	if err != nil {
