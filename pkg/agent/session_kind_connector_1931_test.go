@@ -419,8 +419,8 @@ func TestRedirect1931_MainConnectorRedirectNotStartedIsWithdrawn(t *testing.T) {
 			extraNotice, extraSent := addrDrainOutbound(f.bus)
 			require.False(t, extraSent, "only the not-applied notice is published: %+v", extraNotice)
 			if variant == "withdraw_fails" {
-				raw, err := os.ReadFile(ledgerPath)
-				require.NoError(t, err)
+				raw, readErr := os.ReadFile(ledgerPath)
+				require.NoError(t, readErr)
 				lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 				require.Len(t, lines, 2)
 				require.Equal(t, "unreadable line", lines[0])
@@ -429,8 +429,8 @@ func TestRedirect1931_MainConnectorRedirectNotStartedIsWithdrawn(t *testing.T) {
 				require.Equal(t, id, captured.RequestID)
 				require.Contains(t, out.Content, "could not be withdrawn")
 				require.Contains(t, out.Content, "answer may still arrive")
-				logRaw, err := os.ReadFile(logPath)
-				require.NoError(t, err)
+				logRaw, logReadErr := os.ReadFile(logPath)
+				require.NoError(t, logReadErr)
 				found := false
 				for _, line := range strings.Split(strings.TrimSpace(string(logRaw)), "\n") {
 					var event map[string]any
