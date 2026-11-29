@@ -115,11 +115,16 @@ func TestPendingRestart_IncludesFilesystemModelAndProxy(t *testing.T) {
 
 	t.Run("D4 row 4 positive control: sandbox.workspace_path_guard stays listed", func(t *testing.T) {
 		api := newPendingRestartAPI(t,
-			map[string]any{},
-			map[string]any{"sandbox": map[string]any{"workspace_path_guard": true}})
+			map[string]any{"sandbox": map[string]any{"workspace_path_guard": true}},
+			map[string]any{"sandbox": map[string]any{"workspace_path_guard": false}})
 		w := callPendingRestart(t, api)
-		require.NotNil(t, b2Find(b2Diffs(t, w.Body.Bytes()), "sandbox.workspace_path_guard"),
-			"the badge correction must not drop an existing gate")
+		require.Equal(t, http.StatusOK, w.Code)
+		entry := b2Find(b2Diffs(t, w.Body.Bytes()), "sandbox.workspace_path_guard")
+		require.NotNil(t, entry,
+			"D-4 row 4 requires saved != running: saved false differs from running true and must stay listed; "+
+				"row 11 excludes values saved back to the running value")
+		require.Equal(t, true, entry["applied_value"], "the entry carries the running guard value")
+		require.Equal(t, false, entry["persisted_value"], "the entry carries the different saved guard value")
 	})
 
 	t.Run("D4 row 5 positive control: sandbox.allowed_paths stays listed", func(t *testing.T) {
