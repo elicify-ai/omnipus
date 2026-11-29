@@ -146,10 +146,10 @@ export function DataSection() {
           <Button
             variant="outline"
             size="sm"
-            className="h-8 gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] border-[var(--color-error)]/40 hover:bg-[var(--color-error)]/10"
+            className="h-8 shrink-0 gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] border-[var(--color-error)]/40 hover:bg-[var(--color-error)]/10"
             onClick={() => setClearConfirmOpen(true)}
           >
-            <Trash size={12} />
+            <Trash size={12} className="shrink-0" />
             Clear all chat history
           </Button>
         </Card>

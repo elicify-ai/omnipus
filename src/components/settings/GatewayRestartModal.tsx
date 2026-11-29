@@ -41,6 +41,7 @@ import { usePendingRestart } from '@/hooks/restart'
 import { fetchAboutInfo, fetchPendingRestart, getErrorMessage, gatewayRestart } from '@/lib/api'
 import type { PendingRestartEntry } from '@/lib/api'
 import { useReturnFocus } from './useReturnFocus'
+import { useSettingsShell } from './SettingsShellContext'
 
 const RESTART_TIMEOUT_MS = 60_000
 const POLL_INTERVAL_MS = 1_000
@@ -135,6 +136,7 @@ type RestartPhase = 'idle' | 'restarting' | 'waiting' | 'moved' | 'success' | 'e
 export function GatewayRestartModal({ open, onClose, labels, onRestarted, onCloseAutoFocus }: GatewayRestartModalProps) {
   // FR-069: focus returns to the control that opened the dialog.
   const returnFocus = useReturnFocus()
+  const shell = useSettingsShell()
   const { addToast } = useUiStore()
   // `entries` may be absent from a partial hook stand-in; treat that as no waiting changes.
   const { entries = [], refetch: refetchPending } = usePendingRestart()
@@ -225,9 +227,15 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
     addToast({ message: 'The gateway restarted.', variant: 'success' })
     onRestarted?.()
     setTimeout(() => {
-      if (!abortRef.current) onClose()
+      if (abortRef.current) return
+      onClose()
+      // FR-035 / S-02: after a finished restart focus goes to the open
+      // section's heading, not back to the opener. A host with onRestarted
+      // places it itself; otherwise the window does, after it has closed
+      // (a host may unmount it on close, so no close handler runs).
+      if (!onRestarted) setTimeout(() => shell.focusHeading?.(), 0)
     }, 1_200)
-  }, [entries, change, addToast, refetchPending, onClose, onRestarted])
+  }, [entries, change, addToast, refetchPending, onClose, onRestarted, shell])
 
   const handleLater = useCallback(() => {
     abortRef.current = true
@@ -292,7 +300,8 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
               // The app routes inside the address's #fragment (hash
               // history), so Settings and its restart flag go there.
               href={`${change.newAddress}${window.location.pathname}#/settings?tab=gateway&restarted=1`}
-              className="text-[var(--color-accent)] underline-offset-4 hover:underline"
+              // S-13 / FR-070: a 44 px tall target at 390.
+              className="inline-flex items-center min-h-[var(--target-touch-minimum)] text-[var(--color-accent)] underline-offset-4 hover:underline"
             >
               Open the new address
             </a>

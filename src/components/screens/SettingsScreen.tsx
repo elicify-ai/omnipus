@@ -19,7 +19,8 @@ import { Callout, CalloutActions, CalloutDescription, CalloutTitle } from '@/com
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { SearchField } from '@/components/ui/search-field'
-import { fetchAboutInfo } from '@/lib/api'
+import { fetchAboutInfo, getErrorMessage } from '@/lib/api'
+import { asSentence } from '@/components/settings/errorCause'
 import { usePendingRestart } from '@/hooks/restart'
 import { cn } from '@/lib/utils'
 import { GatewayRestartModal } from '@/components/settings/GatewayRestartModal'
@@ -156,6 +157,16 @@ function replaceUndoStep(step: number, subscribe: (listener: () => void) => () =
   return release
 }
 
+/** Space kept between a focused control and the sticky Save bar (S-07). */
+const SAVE_BAR_FOCUS_GAP_PX = 8
+
+/** A running value from the pending list equals a saved Settings value (8081 and "8081" match). */
+function sameRunningValue(running: unknown, saved: unknown): boolean {
+  if (JSON.stringify(running) === JSON.stringify(saved)) return true
+  const scalar = (v: unknown) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
+  return scalar(running) && scalar(saved) && String(running) === String(saved)
+}
+
 export function SettingsScreen({
   section = 'providers',
   requestedTab,
@@ -174,6 +185,9 @@ export function SettingsScreen({
 
   // ── Restart banner + window (FR-033 to FR-035) ─────────────────────────
   const pending = usePendingRestart()
+  // The pending list as last read, for the restart offer's F8 check.
+  const pendingEntriesRef = useRef(pending.entries)
+  pendingEntriesRef.current = pending.entries
   const [restartLabels, setRestartLabels] = useState<string[] | null>(null)
   const [restartOpen, setRestartOpen] = useState(false)
   const bannerRestartRef = useRef<HTMLButtonElement>(null)
@@ -235,7 +249,17 @@ export function SettingsScreen({
     () => ({
       announce,
       setDraftCount,
-      offerRestart: (labels) => {
+      offerRestart: (labels, opts) => {
+        // S-15 F8: every listed value was saved back to the value the gateway
+        // runs (the pending list read before this Save names that running
+        // value), so nothing waits for a restart and none is offered. Any
+        // value that cannot be matched keeps the offer: a needed restart is
+        // never hidden.
+        const values = opts?.values ?? []
+        const backToRunning = !opts?.notApplied && values.length > 0 && values.length === labels.length &&
+          values.every((v) => pendingEntriesRef.current.some((e) => e.key === v.key && sameRunningValue(e.applied_value, v.value)))
+        if (backToRunning) return
+        if (opts?.saved) announce('Changes saved. Some need a gateway restart.')
         setRestartLabels(labels)
         setRestartOpen(true)
       },
@@ -400,13 +424,31 @@ export function SettingsScreen({
     setTimeout(() => navRef.current?.querySelector<HTMLElement>(`[data-testid="settings-nav-${section}"]`)?.focus(), 0)
   }, [section])
 
+  // S-07 (WCAG 2.4.11, focus not obscured): a control that takes focus
+  // behind the sticky Save bar is scrolled up until it sits above the bar.
+  const keepFocusAboveSaveBar = useCallback((e: React.FocusEvent<HTMLDivElement>) => {
+    const scroller = e.currentTarget
+    const target = e.target
+    if (!(target instanceof HTMLElement)) return
+    const bar = scroller.querySelector<HTMLElement>('[data-testid="settings-save-bar"]')
+    if (!bar || bar.contains(target)) return
+    const overlap = target.getBoundingClientRect().bottom - bar.getBoundingClientRect().top
+    if (overlap > 0) scroller.scrollBy({ top: overlap + SAVE_BAR_FOCUS_GAP_PX })
+  }, [])
+
   // Focus the heading when the open section changes (not on first paint).
+  // S-02 / FR-035: a page opened by "Open the new address" (?restarted=1)
+  // is the end of a finished restart, so its first paint focuses the heading.
   const firstPaint = useRef(true)
   useEffect(() => {
     if (firstPaint.current) {
       firstPaint.current = false
-      return
+      if (!restarted) return
     }
+    // S-10 / FR-005: ?focus=god-mode has one focus target, the God Mode
+    // button (GodModeControl focuses it once its state has loaded); the
+    // heading must not take focus first and win the race.
+    if (focusGodMode) return
     headingRef.current?.focus({ preventScroll: true })
   }, [section])
 
@@ -416,6 +458,8 @@ export function SettingsScreen({
   // Restart now takes it as soon as the banner appears — unless the person
   // has already moved focus elsewhere.
   const [bannerFocusPending, setBannerFocusPending] = useState(false)
+  // Set when the restart window proved a restart complete (onRestarted).
+  const restartFinishedRef = useRef(false)
   const focusAfterRestartWindow = useCallback(() => {
     setTimeout(() => {
       if (bannerRestartRef.current) {
@@ -554,20 +598,32 @@ export function SettingsScreen({
           onClick={(e) => {
             // FR-068: moves focus without changing the address.
             e.preventDefault()
-            contentRef.current?.focus()
+            // S-05: in the phone section list the content box is hidden, so
+            // the list is the content: focus its open section's entry.
+            const content = contentRef.current
+            if (content && window.getComputedStyle(content).display === 'none') {
+              const list = navRef.current
+              const entry =
+                list?.querySelector<HTMLElement>(`[data-testid="settings-nav-${section}"]`) ??
+                list?.querySelector<HTMLElement>('[data-testid^="settings-nav-"]')
+              entry?.focus()
+              return
+            }
+            content?.focus()
           }}
-          className="sr-only focus:not-sr-only focus:absolute focus:left-[var(--space-2)] focus:top-[var(--space-2)] focus:z-20 focus:rounded-md focus:bg-[var(--color-surface-1)] focus:px-[var(--space-3)] focus:py-[var(--space-2)]"
+          // S-13 / FR-070: at least 44 px high while it shows.
+          className="sr-only focus:not-sr-only focus:absolute focus:left-[var(--space-2)] focus:top-[var(--space-2)] focus:z-20 focus:inline-flex focus:items-center focus:min-h-[var(--target-touch-minimum)] focus:rounded-md focus:bg-[var(--color-surface-1)] focus:px-[var(--space-3)] focus:py-[var(--space-2)]"
         >
           Skip to settings content
         </a>
         <ScreenHeader title="Settings" />
-        <div className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom,var(--space-0))]">
+        <div className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom,var(--space-0))]" onFocus={keepFocusAboveSaveBar}>
           <div className="mx-auto max-w-5xl px-[var(--space-3)] py-[var(--space-4)]">
             {gatewayDown && (
               <Callout variant="error" className="mb-[var(--space-3)]" data-testid="settings-gateway-offline">
                 <CalloutTitle>Gateway information could not be loaded</CalloutTitle>
                 <CalloutDescription>
-                  {about.error instanceof Error && about.error.message ? `The gateway did not answer: ${about.error.message}. ` : 'The gateway did not answer. '}
+                  {about.error instanceof Error && about.error.message ? `The gateway did not answer: ${asSentence(getErrorMessage(about.error, ''))} ` : 'The gateway did not answer. '}
                   Values may be out of date. Check that the gateway is running, then retry.
                 </CalloutDescription>
                 <CalloutActions>
@@ -654,9 +710,21 @@ export function SettingsScreen({
           labels={restartLabels ?? undefined}
           onClose={() => {
             setRestartOpen(false)
+            // S-02 / FR-035: after a finished restart focus goes to the
+            // heading; the banner's Restart now (Later's target) is about
+            // to disappear with the emptied list.
+            if (restartFinishedRef.current) {
+              restartFinishedRef.current = false
+              setBannerFocusPending(false)
+              setTimeout(() => headingRef.current?.focus(), 0)
+              return
+            }
             focusAfterRestartWindow()
           }}
-          onRestarted={() => setTimeout(() => headingRef.current?.focus(), 0)}
+          onRestarted={() => {
+            restartFinishedRef.current = true
+            setTimeout(() => headingRef.current?.focus(), 0)
+          }}
           // onClose and onRestarted place focus (FR-035); the window's own
           // return-to-opener would otherwise move it back to the heading.
           onCloseAutoFocus={(e) => e.preventDefault()}

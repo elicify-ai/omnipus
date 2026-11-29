@@ -295,6 +295,10 @@ export function AuditLogViewer({ open, onOpenChange }: AuditLogViewerProps) {
     queryKey: ['audit-log'],
     queryFn: fetchAuditLog,
     enabled: open,
+    // S-15 F10 (US-10 AS4): every opening reads the log again, so an entry
+    // written just before is listed; the app-wide 30 s fresh window would
+    // otherwise show the cached list.
+    staleTime: 0,
     refetchInterval: 30_000,
     retry: false,
   })

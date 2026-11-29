@@ -45,6 +45,9 @@ const LOCAL_ONLY = '127.0.0.1'
 const ALL_INTERFACES = '0.0.0.0'
 const BIND_LABELS: Record<string, string> = { [LOCAL_ONLY]: 'Localhost only', [ALL_INTERFACES]: 'All interfaces' }
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error']
+// S-01 (CA ruling 2026-11-29, option A): while this variable is set it
+// outranks the saved log level, so the control is locked and names it.
+const LOG_LEVEL_ENV_VAR = 'OMNIPUS_LOG_LEVEL'
 
 function validatePort(v: SaveBarValue): string | null {
   const n = typeof v === 'number' ? v : Number(v)
@@ -97,6 +100,8 @@ function UnauthenticatedBanner({ devModeBypass }: UnauthBannerProps) {
   )
 }
 
+const GATEWAY_STATUS_POLL_MS = 10_000
+
 export function GatewaySection() {
   const { addToast } = useUiStore()
   const queryClient = useQueryClient()
@@ -113,10 +118,13 @@ export function GatewaySection() {
     queryFn: fetchConfig,
   })
 
+  // O49: read the status again every few seconds, so the pill turns Offline
+  // when the gateway stops instead of keeping its first answer.
   const { isSuccess: isOnline } = useQuery({
     queryKey: ['gateway-status'],
     queryFn: fetchGatewayStatus,
     retry: false,
+    refetchInterval: GATEWAY_STATUS_POLL_MS,
   })
 
   // Every Gateway value waits for Save changes (FR-010, #346: no auto-save).
@@ -155,7 +163,12 @@ export function GatewaySection() {
         value: g?.log_level ?? 'info',
         kind: 'select',
         options: LOG_LEVELS,
-        description: 'How much detail the gateway writes to its log.',
+        ...(g?.log_level_env_override === true
+          ? {
+              disabled: true,
+              description: `Set by the ${LOG_LEVEL_ENV_VAR} environment variable, which outranks this setting. To change it, change or remove ${LOG_LEVEL_ENV_VAR} and restart Omnipus.`,
+            }
+          : { description: 'How much detail the gateway writes to its log.' }),
       },
     ]
   }, [config])
@@ -288,7 +301,14 @@ export function GatewaySection() {
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">Apps and programs use it to sign in. Rotating it signs them out.</p>
             </div>
             <div className="flex gap-[var(--space-2)]">
-              <Button variant="outline" size="sm" onClick={copyToken} disabled={!config.gateway.token} aria-label="Copy gateway token">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={copyToken}
+                disabled={!config.gateway.token}
+                aria-label="Copy gateway token"
+                aria-describedby={config.gateway.token ? undefined : 'gateway-token-copy-reason'}
+              >
                 {copied ? <CheckCircle size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
                 {copied ? 'Copied' : 'Copy'}
               </Button>
@@ -298,6 +318,12 @@ export function GatewaySection() {
               </Button>
             </div>
           </div>
+          {!config.gateway.token && (
+            // O68: say why Copy is unavailable instead of a silent disabled button.
+            <p id="gateway-token-copy-reason" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+              No gateway token is saved, so there is nothing to copy. Rotate creates one.
+            </p>
+          )}
           {config.gateway.token && (
             <p className="font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)] truncate">
               {'••••••••••••'}{config.gateway.token.slice(-4)}

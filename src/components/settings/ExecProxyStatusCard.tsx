@@ -8,6 +8,7 @@ import { Switch } from '@/components/ui/switch'
 import { fetchExecProxyStatus, updateConfig } from '@/lib/api'
 import { checkFormPart, toWriteResponse, type PartCheck } from './saveOutcome'
 import { useSectionSavePart } from './SectionSaveScope'
+import { RestartBadge } from './SaveBar'
 import type { FormSavePart } from './useFormSaveBar'
 
 const PROXY_LABEL = 'Network proxy for shell commands'
@@ -142,7 +143,9 @@ export function ExecProxyStatusCard(): React.ReactElement {
         {/* Enable toggle row */}
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-[var(--space-2)]">
-            <span className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">Enable SSRF Proxy</span>
+            <span id="exec-proxy-switch-label" className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">Enable SSRF Proxy</span>
+            {/* S-11 / FR-036, FR-037: tools.exec.enable_proxy is restart-gated. */}
+            <RestartBadge />
             {restartPending && (
               <span className="inline-flex items-center gap-[var(--space-1)] px-[var(--space-1)] py-[var(--space-0-5)] rounded text-[length:var(--type-caption-size)] font-medium bg-[color-mix(in_srgb,var(--color-warning)_20%,transparent)] text-[var(--color-warning)] border border-[color-mix(in_srgb,var(--color-warning)_40%,transparent)]">
                 <ArrowCounterClockwise size={10} weight="bold" />
@@ -151,6 +154,7 @@ export function ExecProxyStatusCard(): React.ReactElement {
             )}
           </div>
           <Switch
+            aria-labelledby="exec-proxy-switch-label"
             checked={switchChecked}
             onCheckedChange={(next) => setDraft(next)}
             disabled={isLoading || !data}
@@ -206,7 +210,7 @@ export function ExecProxyStatusCard(): React.ReactElement {
 
         {/* Description */}
         <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] leading-relaxed border-t border-[var(--color-border)] pt-[var(--space-2)]">
-          Routes bash tool child process HTTP/HTTPS traffic through an SSRF-protected loopback proxy (SEC-28).
+          Routes bash tool child process HTTP/HTTPS traffic through an SSRF-protected loopback proxy.
         </p>
       </Card>
 

@@ -88,7 +88,9 @@ function rangeMessage(f: SaveBarField, value: SaveBarValue): string | null {
   const n = /^-?\d+$/.test(text) ? Number(text) : NaN
   const ok = Number.isInteger(n) && (f.min === undefined || n >= f.min) && (f.max === undefined || n <= f.max)
   if (ok) return null
-  return f.rangeText ?? `Enter a whole number${f.min !== undefined ? ` from ${f.min.toLocaleString('en-US')}` : ''}${f.max !== undefined ? ` to ${f.max.toLocaleString('en-US')}` : ''}.`
+  const range = f.rangeText ?? `Enter a whole number${f.min !== undefined ? ` from ${f.min.toLocaleString('en-US')}` : ''}${f.max !== undefined ? ` to ${f.max.toLocaleString('en-US')}` : ''}.`
+  // S-12 (D-1 row 1): an emptied field says so first, then the range.
+  return text === '' ? `This cannot be empty. ${range}` : range
 }
 
 export const NOT_IN_USE_MESSAGE = 'Saved, but not in use yet. Restart the gateway to apply it.'
@@ -358,12 +360,22 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
       const anyError = Object.values(msgs).some((m) => m.tone === 'error')
       if (failed === 0 && unknown.length === 0 && !anyError) {
         setSavedAt(formatTime(new Date()))
-        shell.announce('Changes saved.' + (restartLabels.length ? ' Some need a gateway restart.' : ''))
+        shell.announce('Changes saved.')
       }
       // The restart offer waits until no value of this Save is still unknown.
-      if (restartLabels.length && unknown.length === 0) shell.offerRestart(restartLabels)
+      // The shell leaves it closed when every value went back to the one the
+      // gateway runs (S-15 F8), and adds the restart sentence when it opens.
+      if (restartLabels.length && unknown.length === 0) {
+        const saved = failed === 0 && !anyError
+        const notApplied = Object.values(msgs).some((m) => m.text === NOT_IN_USE_MESSAGE)
+        const values = resolved.flatMap((k) => {
+          const field = byKey.get(k)
+          return field?.restart && field.configKey ? [{ key: field.configKey, value: known[k] }] : []
+        })
+        shell.offerRestart(restartLabels, { saved, notApplied, values })
+      }
     },
-    [onSaved, shell],
+    [onSaved, shell, byKey],
   )
 
   const save = useCallback(async () => {

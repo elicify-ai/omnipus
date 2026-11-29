@@ -58,6 +58,20 @@ function isValidSsrfEntry(entry: string): boolean {
   return hostnameRe.test(trimmed)
 }
 
+/** Why the sandbox is off, from SandboxStatus.disabled_by (S-06). */
+function sandboxOffReason(disabledBy: string | undefined): string {
+  switch (disabledBy) {
+    case 'cli_flag':
+      return 'Omnipus was started with --sandbox=off.'
+    case 'config':
+      return 'The saved sandbox mode is Off.'
+    case 'kernel_unsupported':
+      return 'This system does not support the kernel sandbox.'
+    default:
+      return 'Choose Enforce below and restart the gateway to turn it on.'
+  }
+}
+
 function isWildcardEntry(entry: string): boolean {
   return entry === '0.0.0.0/0' || entry === '::/0'
 }
@@ -381,6 +395,11 @@ export function SandboxSection(): React.ReactElement {
   const [ssrfAddError, setSsrfAddError] = useState<string | null>(null)
   // A refusal of the whole write that names no single row.
   const [saveError, setSaveError] = useState<string | null>(null)
+  // U10-F6: true once the person cleared the add box or removed an entry
+  // after a refused Save; the Save's refusal line then no longer applies.
+  const [refusalCorrected, setRefusalCorrected] = useState(false)
+  const lastSaveRefusedRef = useRef(false)
+  const markRefusalCorrected = () => { if (lastSaveRefusedRef.current) setRefusalCorrected(true) }
 
   // ── Modal state ───────────────────────────────────────────────────────────
   // Both confirms run when the value is picked (wireframe: "asks you to
@@ -502,6 +521,9 @@ export function SandboxSection(): React.ReactElement {
     count: changedLabels.length,
     invalidCount: 0,
     restartLabels,
+    // S-15 F8: the sandbox reply's requires_restart says whether a saved
+    // value still differs from the one running.
+    restartFromReply: true,
     // FR-025: every value of this section is password-marked.
     passwordLabels: changedLabels,
     write: ({ reauthToken }) => {
@@ -586,6 +608,9 @@ export function SandboxSection(): React.ReactElement {
       return result
     },
     onOutcome: (outcome) => {
+      // Every Save outcome is current until the person corrects a refusal (U10-F6).
+      setRefusalCorrected(false)
+      lastSaveRefusedRef.current = outcome.kind === 'not-saved'
       if (outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use') {
         const body = outcome.body as SandboxConfigResponse | undefined
         if (body && typeof body === 'object' && 'mode' in body) queryClient.setQueryData(['sandbox-config'], body)
@@ -596,6 +621,9 @@ export function SandboxSection(): React.ReactElement {
         return
       }
       if (outcome.kind !== 'not-saved') return
+      // U10-F5: a refusal this part shows as its own block message is not
+      // repeated as a second block-level alert by the Save.
+      const SHOWN = { recovered: 0, shown: true }
       // FR-015a (release B09): a refusal naming one entry belongs to what
       // this Save sent. A refused entry that was a new draft in this Save
       // leaves the list and goes back into its own add input with the
@@ -636,14 +664,14 @@ export function SandboxSection(): React.ReactElement {
       }
       if (target === null) {
         setSaveError(outcome.message)
-        return
+        return SHOWN
       }
       const { key, idx, reason } = target
       const { sent: sentList, saved, current } = lists[key]
       const refused = sentList !== undefined && idx < sentList.length && current?.[idx] === sentList[idx] ? sentList[idx] : null
       if (refused === null) {
         setSaveError(outcome.message)
-        return
+        return SHOWN
       }
       if (saved.includes(refused)) {
         if (key === 'paths') {
@@ -656,7 +684,7 @@ export function SandboxSection(): React.ReactElement {
       }
       if (((key === 'paths' ? drafts.pathInput : drafts.ssrfInput) ?? '') !== '') {
         setSaveError(outcome.message)
-        return
+        return SHOWN
       }
       const remaining = (current ?? []).filter((_, i) => i !== idx)
       if (key === 'paths') {
@@ -691,6 +719,9 @@ export function SandboxSection(): React.ReactElement {
   function handleDeletePath(index: number) {
     setPathList((list) => list.filter((_, i) => i !== index))
     setPathRowErrors({})
+    // U10-F6: the person removed the entry; its refusal no longer applies.
+    setSaveError(null)
+    markRefusalCorrected()
   }
 
   function handleAddPath() {
@@ -727,6 +758,8 @@ export function SandboxSection(): React.ReactElement {
 
   function handleDeleteSsrfEntry(idx: number) {
     applySsrf(ssrfList.filter((_, i) => i !== idx))
+    setSaveError(null)
+    markRefusalCorrected()
   }
 
   function handleAddSsrfEntry() {
@@ -794,9 +827,17 @@ export function SandboxSection(): React.ReactElement {
 
   // ── Status display helpers ────────────────────────────────────────────────
 
+  // S-06 (docs/security.md: only Enforce counts as an active kernel
+  // sandbox): a kernel that could sandbox is not the same as a sandbox that
+  // is on. With kernel_sandbox_active false the card shows no green state
+  // and no isolation claim. A gateway that does not send the field keeps
+  // the earlier reading.
+  const kernelSandboxOn = !!statusData?.kernel_level && statusData.kernel_sandbox_active !== false
+
   function resolveDotVariant(): DotVariant {
     if (!statusData) return 'red'
-    if (statusData.kernel_level) return 'green'
+    if (kernelSandboxOn) return 'green'
+    if (statusData.kernel_level) return 'amber'
     if (statusData.available) return 'amber'
     return 'red'
   }
@@ -807,15 +848,21 @@ export function SandboxSection(): React.ReactElement {
   }
 
   function resolveHeaderIcon(): typeof Shield {
-    if (statusData?.kernel_level) return ShieldCheck
+    if (kernelSandboxOn) return ShieldCheck
     if (statusData?.available) return ShieldWarning
     return Shield
   }
 
   function resolveDescription(): string | null {
     if (!statusData) return null
-    if (statusData.kernel_level) {
+    if (kernelSandboxOn) {
       return 'Child processes are restricted at the kernel level using Linux Landlock and seccomp-BPF. This provides strong isolation.'
+    }
+    if (statusData.kernel_level) {
+      if (statusData.mode === 'permissive') {
+        return 'The sandbox is in permissive mode: it records what it would block and blocks nothing, so child processes are not isolated. Only Enforce isolates them.'
+      }
+      return `The sandbox is off, so the operating system does not restrict child processes. ${sandboxOffReason(statusData.disabled_by)}`
     }
     return 'Kernel-level sandboxing is unavailable on this platform. Falling back to cooperative environment-variable enforcement — uncooperative binaries are NOT contained.'
   }
@@ -824,7 +871,7 @@ export function SandboxSection(): React.ReactElement {
   const backendLabel = resolveBackendLabel()
   const HeaderIcon = resolveHeaderIcon()
   const description = resolveDescription()
-  const backendColor = statusData?.kernel_level ? 'var(--color-accent)' : 'var(--color-muted)'
+  const backendColor = kernelSandboxOn ? 'var(--color-accent)' : 'var(--color-muted)'
 
   const hasCapabilities = !!(
     statusData &&
@@ -938,7 +985,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
           <StatusDot variant={dotVariant} />
           <HeaderIcon
             size={14}
-            style={{ color: statusData.kernel_level ? 'var(--color-accent)' : 'var(--color-muted)' }}
+            style={{ color: kernelSandboxOn ? 'var(--color-accent)' : 'var(--color-muted)' }}
             weight="duotone"
           />
           <span className="text-[length:var(--type-body-compact-size)] font-semibold font-mono" style={{ color: backendColor }}>
@@ -1276,7 +1323,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   restartedRows={pathRestartedRows}
                   onDelete={handleDeletePath}
                   newPath={newPath}
-                  onNewPathChange={(v) => { setNewPath(v); setPathAddError(null) }}
+                  onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
                   onAdd={handleAddPath}
                   addError={pathAddError}
                   badges={
@@ -1296,7 +1343,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   advancedErrors={ssrfAdvancedErrors}
                   onDeleteAdvanced={handleDeleteSsrfEntry}
                   newSsrfEntry={newSsrfEntry}
-                  onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null) }}
+                  onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
                   onAddSsrfEntry={handleAddSsrfEntry}
                   ssrfAddError={ssrfAddError}
                   badges={<PasswordBadge />}
@@ -1307,7 +1354,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                     {saveError}
                   </p>
                 )}
-                {sandboxOutcome}
+                {!refusalCorrected && sandboxOutcome}
               </>
             )}
           </div>

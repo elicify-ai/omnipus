@@ -14,8 +14,19 @@ export interface SettingsShellApi { // not-wire-format: React context contract i
   announce: (text: string) => void
   /** Reports how many unsaved drafts one Save bar (owner) holds; the page sums them. */
   setDraftCount: (owner: string, count: number) => void
-  /** Opens the "Restart now?" window naming the settings just saved. */
-  offerRestart: (labels: string[]) => void
+  /**
+   * Opens the "Restart now?" window naming the settings just saved.
+   * S-15 F8: when `values` (config key and saved value of every listed
+   * setting) all equal the value the gateway runs, as the pending-restart
+   * list read before this Save says, no restart is needed and the window
+   * stays closed. `notApplied` (a saved value the gateway could not apply)
+   * always opens it. `saved` says the whole Save succeeded, so opening the
+   * window also announces "Changes saved. Some need a gateway restart."
+   */
+  offerRestart: (
+    labels: string[],
+    opts?: { saved?: boolean; notApplied?: boolean; values?: { key: string; value: unknown }[] },
+  ) => void
   /** Re-reads GET /config/pending-restart for the banner. */
   refreshPendingRestart: () => void
   /**

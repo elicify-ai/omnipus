@@ -58,9 +58,11 @@ import { isReAuthCancelled } from './useReAuthGate'
 import { GatewayRestartModal } from './GatewayRestartModal'
 import { PasswordBadge } from './SaveBar'
 import { settingsRow } from './settingsSections'
+import { useSettingsShell } from './SettingsShellContext'
 
 export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolean } = {}) {
   const { addToast } = useUiStore()
+  const shell = useSettingsShell()
   const stepUp = useStepUp()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -143,6 +145,11 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
         // "Later", same as any other restart-gated setting).
         addToast({ message: 'God-mode authorized — restart the gateway to activate it', variant: 'error' })
         setRestartModalOpen(true)
+      } else if (shell.saveBarVisible) {
+        // S-15 F11: on a phone a toast covers the Save bar and swallows taps
+        // on Discard for its 5 seconds. While the bar shows, the page's own
+        // announcement says it instead; the switch shows the new state.
+        shell.announce(next ? 'God-mode enabled' : 'God-mode disabled')
       } else {
         addToast({
           message: next ? 'God-mode enabled' : 'God-mode disabled',

@@ -21,7 +21,7 @@ A changed value is not stored until you press **Save changes**. As soon as a val
 - Leaving a section, or following a link elsewhere in the app, with unsaved changes asks **Leave without saving 2 changes?** (with your number) first. **Stay** keeps you where you were; **Leave** drops the changes. On a phone the **Settings** back button asks the same. Closing or reloading the tab gets the browser's own question.
 - The same question appears when you use the browser's **Back** or **Forward** button, or type another Settings address into the address bar. **Stay** keeps your changes and returns you to the section you left, without reloading the page. An address that reloads the page or leaves the app gets the browser's own question instead. Two limits, only in browsers that do not offer the Navigation API (the browser feature that tells a page which history entry it is on): a jump of several entries at once through the browser's history list, to or from a typed address, can end on the wrong entry; and after a typed address, a slow device can show the leave question a second time.
 - Settings marked **Password** ask for your password once per Save, listing what the Save stores. If you cancel, nothing is stored and your changes stay on the page. When you sign in through omnipus.ai, a confirmation replaces the password field.
-- Settings marked **Needs restart** are stored at once but used only after a gateway restart. Right after such a Save, **Restart now?** offers to restart. **Later** keeps a banner at the top of every section, "N saved changes wait for a gateway restart", with **Restart now** and **Show changes** (each change with the value running now and the saved value it gets after the restart; "saved, not applied" means the gateway could not apply it).
+- Settings marked **Needs restart** are stored at once but used only after a gateway restart. Right after such a Save, **Restart now?** offers to restart; when the Save put a value back to the one already running, nothing waits for a restart and the window does not open. **Later** keeps a banner at the top of every section, "N saved changes wait for a gateway restart", with **Restart now** and **Show changes** (each change with the value running now and the saved value it gets after the restart; "saved, not applied" means the gateway could not apply it).
 
 A Save ends in one of four ways, shown next to each setting:
 
@@ -156,7 +156,7 @@ Each section and neighbor screen has one job.
 | Settings, Protection | Security health, Auto-approve (saved with **Save changes**, Password badge), the **Turn on God Mode…** button (acts at once, never part of a Save), prompt-injection **Defense level** (Low, Medium or High, saved with **Save changes**; it applies without a restart), per-agent rate limits, the audit log |
 | Settings, Sandbox & network | Sandbox mode, filesystem model, shell workspace limit, allowed folders, internal network addresses (all asking for your password, on one Save), and the network proxy for shell commands (on the same Save, no password, applies after a gateway restart) |
 | Settings, Keys & secrets | The credential vault |
-| Settings, Gateway | Bind address, port, gateway token, preview server, log level; restarting the gateway |
+| Settings, Gateway | Bind address, port, gateway token, preview server, log level (locked when the `OMNIPUS_LOG_LEVEL` environment variable sets it); restarting the gateway |
 | Settings, Data & retention | How long chat history and memory are kept, storage numbers, clearing all chat history |
 | Settings, About | Version and build information, including the **Build commit**, or a line saying it is still loading or could not be read. **Copy** puts the system information on the clipboard, with the build commit when it has loaded |
 | Profile | Your name, timezone, font size, password, workspace context, and Chat display (Verbose chat) |
@@ -449,7 +449,7 @@ These values are written only through Settings (or `GET` / `PUT /api/v1/settings
 
 Adding a key and re-encrypting the vault ask for your password. Deleting a key asks one confirmation, **Delete this key?**, but not the password.
 
-The gateway token, under Gateway → Access, is used by apps and programs to sign in. **Rotate…** asks first, because every app and program must then sign in again with the new token.
+The gateway token, under Gateway → Access, is used by apps and programs to sign in. **Rotate…** asks first, because every app and program must then sign in again with the new token. When no token is saved, **Copy** is unavailable and the page says so; **Rotate…** creates one.
 
 ## Limits and things to watch
 
@@ -459,6 +459,7 @@ The gateway token, under Gateway → Access, is used by apps and programs to sig
 - **Backup and Restore has been removed** from Settings → Data & retention and the API. Existing backup files on disk are not deleted. Use the [Export & Import](export-import.md) page (or the command line) to move agents between installations; packages are not a full backup of the data folder.
 - A sign-in can expire. The provider row shows the state, and signing in again the same way restores it.
 - Changes in Limits apply on the next turn, with no restart; gateway port changes do need a restart.
+- When the `OMNIPUS_LOG_LEVEL` environment variable is set, it outranks the saved log level. **Settings → Gateway** then shows **Log level** locked, names the variable, and offers no change. A script or an agent that tries to change `gateway.log_level` (`PUT /api/v1/config` or the `set_config` tool) is refused with a message naming the variable, and nothing is saved. To change the log level, change or remove the variable and restart Omnipus. `GET /api/v1/config` reports `gateway.log_level_env_override: true` while this is the case.
 - Your Profile display settings stay in this browser. The workspace context, by contrast, lives on the server, so every browser and agent sees the same text.
 
 ## Related pages

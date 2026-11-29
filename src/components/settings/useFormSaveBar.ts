@@ -31,6 +31,10 @@ import {
 } from './useSaveBar'
 import { assertOneProtectedEndpointPerSection } from './savePlanner'
 
+function isRecordLike(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null
+}
+
 export interface FormSavePart { // not-wire-format: one endpoint's share of a section Save
   /** Stable name of the part (its endpoint). */
   id: string
@@ -47,6 +51,12 @@ export interface FormSavePart { // not-wire-format: one endpoint's share of a se
   invalidCount: number
   /** Visible labels of the changed values that need a gateway restart. */
   restartLabels?: string[]
+  /**
+   * True when this part's write reply says whether a restart is still
+   * needed (`requires_restart`): a saved reply with `requires_restart: false`
+   * then offers no restart (S-15 F8: the value went back to the running one).
+   */
+  restartFromReply?: boolean
   /** Visible labels of the changed values whose write needs the password (FR-026). */
   passwordLabels?: string[]
   /** Pre-save confirm (FR-016). Resolve false to stop the whole Save. */
@@ -70,9 +80,11 @@ export interface FormSavePart { // not-wire-format: one endpoint's share of a se
    * Runs after this part's write reached an outcome. On a refusal it may
    * report how many of the part's changes it took back out of the drafts
    * (FR-015a: a refused new sandbox path returns to its add input); those
-   * are no longer unsaved changes and are not counted as failed.
+   * are no longer unsaved changes and are not counted as failed. `shown`
+   * says the part already shows the refusal itself (U10-F5), so the Save
+   * adds no second copy of it.
    */
-  onOutcome?: (outcome: WriteOutcome) => { recovered: number } | void
+  onOutcome?: (outcome: WriteOutcome) => { recovered: number; shown?: boolean } | void
   /** Moves focus to the part's first invalid value. */
   focusInvalid?: () => void
   /** Puts every value of the part back to its saved value. */
@@ -164,9 +176,12 @@ export function useFormSaveBar(parts: FormSavePart[]) {
       let notInUse = false
       for (const { part, outcome, n } of outcomes) {
         const effect = outcome.kind !== 'changed-elsewhere' ? part.onOutcome?.(outcome) : undefined
-        next[part.id] = resultOf(outcome, Math.max(0, n - (effect?.recovered ?? 0)))
+        const result = resultOf(outcome, Math.max(0, n - (effect?.recovered ?? 0)))
+        next[part.id] = effect?.shown && outcome.kind === 'not-saved' ? { ...result, message: null } : result
         if (outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use') {
-          if (part.restartLabels?.length) restart = true
+          const replySaysNoRestart = part.restartFromReply === true && outcome.kind === 'saved' &&
+            isRecordLike(outcome.body) && outcome.body.requires_restart === false
+          if (part.restartLabels?.length && !replySaysNoRestart) restart = true
           if (outcome.kind === 'saved-not-in-use') {
             notInUse = true
             if (outcome.requiresRestart) restart = true
@@ -178,9 +193,10 @@ export function useFormSaveBar(parts: FormSavePart[]) {
       const allSaved = outcomes.every(({ outcome }) => outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use')
       if (allSaved && outcomes.length) {
         setSavedAt(formatTime(new Date()))
-        shell.announce('Changes saved.' + (restart ? ' Some need a gateway restart.' : notInUse ? ` ${NOT_IN_USE_MESSAGE}` : ''))
+        shell.announce('Changes saved.' + (!restart && notInUse ? ` ${NOT_IN_USE_MESSAGE}` : ''))
       }
-      if (restart) shell.offerRestart(restartLabels)
+      // The shell adds the restart sentence to the announcement when it opens.
+      if (restart) shell.offerRestart(restartLabels, { saved: allSaved && outcomes.length > 0, notApplied: notInUse })
     },
     [shell, restartLabels],
   )
