@@ -95,6 +95,9 @@ func q7PolicyPayload(t *testing.T, f *wu6Fixture, endpoint, id, policy string, c
 		for name := range full {
 			full[name] = "deny"
 		}
+		// C-21: `Skill` has no per-agent permission, so a per-agent Skill deny is
+		// refused; a complete map leaves the tool out.
+		delete(full, "Skill")
 		full["set_channel_outbound"] = policy
 		if clearOverride {
 			delete(full, "set_channel_outbound")
