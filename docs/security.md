@@ -754,6 +754,18 @@ On Windows the path must be a full drive or network (UNC) path to an `.exe`, `.c
 
 When the check passes, Omnipus runs exactly the file it checked, by the same path, with no further lookup — on Linux, macOS and Windows alike. An empty or whitespace-only path is reported as **missing-binary** and nothing starts; any other path is checked exactly as given, surrounding spaces included. Passing the check does not sandbox the program: external command-line workers run outside the Omnipus sandbox (see [sandbox limitations](operations/sandbox-limitations.md#external-command-line-workers-run-outside-the-omnipus-sandbox)).
 
+## Upgrading from a release before Skills & Tools
+
+The first start of this release converts the old permission settings once. After that, the data folder looks like a fresh install: the "Load tools on demand" setting and the old trust words (`block_unverified`, `warn_unverified`, `allow_all`) are gone from `config.json`, and no upgrade file or marker is left behind. No screen shows an upgrade notice.
+
+- **Trust words.** Block unverified becomes **Deny**, Warn unverified becomes **Ask** and Allow all becomes **Allow**. An empty trust value, which used to mean Warn, now means Ask.
+- **Audit entry for the trust word.** When the gateway's own start converts the old trust word, it writes one audit entry (resource `sandbox.skill_trust`, the old word, the new value, actor `system`). There are exactly two cases with no entry: another command that loads or saves the settings (for example `omnipus doctor`) converted the word before the first gateway start, or Omnipus stopped between the conversion and the entry. In both cases the new trust value is the exact translation of the old word, never looser. Every ordinary settings change is audited as before; if writing an audit entry fails, the failure is logged and the save still stands, as before.
+- **A settings file that cannot be written.** If Omnipus cannot write a settings file (for example its folder is not writable or the disk is full), it logs an error naming the file at every start, keeps using and showing that file's old skill limits, and reports any save made in that state as not saved: "Not saved: the settings file could not be written." The conversion finishes at the first start that can write the file.
+- **Skills that cannot be listed.** If a workspace folder mount, a workspace's folder list, the skills folder or the list of workspaces cannot be read at start, the old blanket skill permission stays in force for every skill without its own value, and an error names the cause. The conversion finishes at the next start that can read every skill. While that lasts, a change that would remove the last old setting is not saved, and Omnipus says why, for example: "Not saved: the skills in the installed skills can't be read right now (the skills folder can't be read), and saving this change would lose the permission they carried over from before. Save again once they can be read."
+- **Later grants.** A skill granted to an agent after the upgrade follows its own permission on Skills & Tools; it does not inherit the agent's old blanket `Skill` restriction.
+
+**Edit settings files by hand only while Omnipus is stopped.** This covers `config.json` and the agent files under `entities/agents/`. Omnipus reads and writes them under its own locks, and a hand edit made while any Omnipus process runs can be overwritten or can overwrite a change Omnipus just saved.
+
 ## Limits and things to watch
 
 - Security controls reduce risk but do not make every agent action safe. Read approval details before allowing a request.
