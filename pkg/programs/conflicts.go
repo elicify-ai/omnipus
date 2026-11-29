@@ -142,8 +142,8 @@ func PrivateVariableConflict(cfg *config.Config, agentID, variable string) error
 		if !slices.Contains(enabled, e.ID) || !slices.Contains(e.TokenVariables, variable) {
 			continue
 		}
-		return conflict("%s is used by the program %s, which is switched on for this agent. Switch %s off first, or use another name.",
-			variable, e.DisplayName, e.DisplayName)
+		return conflict("%s is the token variable of the program %s, which is switched on for this agent. To ask for its token, use program=%s instead of variable=%s. For a private variable, use another name.",
+			variable, e.DisplayName, e.ID, variable)
 	}
 	return nil
 }

@@ -13652,7 +13652,7 @@ export interface components {
             /** @description One of the entry's program words. */
             program_word: string;
             args?: string[];
-            /** @description Defaults to 20. */
+            /** @description Defaults to 20; an omitted value or 0 is saved as 20. */
             timeout_seconds?: number;
             /** @description Fixed at 4096; any other value is refused. */
             max_output_bytes?: number;

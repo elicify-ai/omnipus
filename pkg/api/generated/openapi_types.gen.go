@@ -24625,7 +24625,7 @@ type ProgramCustomRequest struct {
 		// ProgramWord One of the entry's program words.
 		ProgramWord string `json:"program_word"`
 
-		// TimeoutSeconds Defaults to 20.
+		// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
 		TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
 	} `json:"identity_check,omitempty"`
 	NetworkSites   *[]string `json:"network_sites,omitempty"`
@@ -24671,7 +24671,7 @@ type ProgramEntry struct {
 		// ProgramWord One of the entry's program words.
 		ProgramWord string `json:"program_word"`
 
-		// TimeoutSeconds Defaults to 20.
+		// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
 		TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
 	} `json:"identity_check,omitempty"`
 	Kind         ProgramEntryKind `json:"kind"`
@@ -24705,7 +24705,7 @@ type ProgramIdentityCheck struct {
 	// ProgramWord One of the entry's program words.
 	ProgramWord string `json:"program_word"`
 
-	// TimeoutSeconds Defaults to 20.
+	// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
 	TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
 }
 
@@ -24747,7 +24747,7 @@ type ProgramList struct {
 			// ProgramWord One of the entry's program words.
 			ProgramWord string `json:"program_word"`
 
-			// TimeoutSeconds Defaults to 20.
+			// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
 			TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
 		} `json:"identity_check,omitempty"`
 		Kind         ProgramListEntriesKind `json:"kind"`

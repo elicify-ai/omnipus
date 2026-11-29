@@ -21,9 +21,9 @@ properties:
       maxLength: 256
   timeout_seconds:
     type: integer
-    minimum: 1
+    minimum: 0
     maximum: 30
-    description: Defaults to 20.
+    description: Defaults to 20; an omitted value or 0 is saved as 20.
   max_output_bytes:
     type: integer
     description: Fixed at 4096; any other value is refused.

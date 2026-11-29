@@ -245,7 +245,7 @@ func TestCustomProgram_IndependentBoundaries(t *testing.T) {
 				err := ValidateCustomRequest(r, []ProgramEntry{githubPreset()})
 				// Round-2 D / F-3: the empty timeout is the specified default,
 				// not an out-of-range explicit timeout. Other fields keep their bounds.
-				if (n < field.min && !(field.name == "check_timeout" && n == 0)) || n > field.max {
+				if (n < field.min && (field.name != "check_timeout" || n != 0)) || n > field.max {
 					require.Error(t, err, "only %s violates its bound", field.name)
 				} else {
 					require.NoError(t, err, "%s at its independent bound", field.name)

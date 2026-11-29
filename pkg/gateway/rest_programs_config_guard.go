@@ -87,7 +87,8 @@ func guardedProgramsMutate(mutate func(map[string]any) error, dedicated bool) fu
 
 // decodeProgramsPolicyDoc decodes the programs and channels sections of a raw
 // config document the way config.json is loaded (encoding/json binds every
-// key spelling).
+// key spelling), starting from the loader's defaults so an absent key means
+// the same here as on the next load.
 func decodeProgramsPolicyDoc(doc map[string]any) (*config.Config, error) {
 	section := map[string]any{}
 	for _, name := range []string{"programs", "channels"} {
@@ -99,11 +100,11 @@ func decodeProgramsPolicyDoc(doc map[string]any) (*config.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("programs guard: serialize sections: %w", err)
 	}
-	var cfg config.Config
-	if err := json.Unmarshal(raw, &cfg); err != nil {
+	cfg := config.DefaultConfig()
+	if err := json.Unmarshal(raw, cfg); err != nil {
 		return nil, fmt.Errorf("programs guard: parse sections: %w", err)
 	}
-	return &cfg, nil
+	return cfg, nil
 }
 
 // channelBinding is the workspace and main agent a channel is bound to.

@@ -315,6 +315,9 @@ func validateCheck(c ProgramIdentityCheck, words []string) (ProgramIdentityCheck
 			return c, invalid("An account check argument contains a character that cannot be stored.")
 		}
 	}
+	if c.TimeoutSeconds == 0 {
+		c.TimeoutSeconds = DefaultCheckTimeoutSeconds
+	}
 	if c.TimeoutSeconds < 1 || c.TimeoutSeconds > MaxCheckTimeoutSeconds {
 		return c, invalid("The account check timeout must be 1 to %d seconds.", MaxCheckTimeoutSeconds)
 	}

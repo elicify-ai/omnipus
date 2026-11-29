@@ -174,7 +174,7 @@ func resolveProgram(cfg *config.Config, id string) ([]credentials.CardRecipient,
 		return nil, nil, gen.SecretRecipientDisplay{}, errors.New("the programs in Settings → Programs could not be read")
 	}
 	if !found {
-		return nil, nil, gen.SecretRecipientDisplay{}, errors.New(id + " is not a program in Settings → Programs.")
+		return nil, nil, gen.SecretRecipientDisplay{}, errors.New(id + " is not a program in Settings → Programs." + programIDHint(cfg, id))
 	}
 	recipient := credentials.CardRecipient{Kind: credentials.KindProgram, Field: programs.TokenReference(entry.ID)}
 	programID := entry.ID
@@ -184,6 +184,30 @@ func resolveProgram(cfg *config.Config, id string) ([]credentials.CardRecipient,
 		ProgramId: &programID,
 	}
 	return []credentials.CardRecipient{recipient}, []gen.SecretRequestField{{Key: "token", Label: entry.DisplayName + " token"}}, display, nil
+}
+
+// programIDHint tells the caller the program id when the refused value is
+// the display name of exactly one program (case ignored). It only adds text
+// to the refusal; the recipient is still chosen by id alone.
+func programIDHint(cfg *config.Config, name string) string {
+	entries, err := programs.Entries(cfg)
+	if err != nil {
+		return ""
+	}
+	var match *programs.ProgramEntry
+	for i := range entries {
+		if !strings.EqualFold(entries[i].DisplayName, name) {
+			continue
+		}
+		if match != nil {
+			return ""
+		}
+		match = &entries[i]
+	}
+	if match == nil {
+		return ""
+	}
+	return " " + match.DisplayName + " is its display name; the program id is " + match.ID + ": use program=" + match.ID + "."
 }
 
 // ProgramID returns the program a program card stores a token for.

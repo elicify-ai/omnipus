@@ -5775,7 +5775,7 @@ export const ProgramGit: z.ZodType<ProgramGit> = z.object({
 export const ProgramIdentityCheck: z.ZodType<ProgramIdentityCheck> = z.object({
   program_word: z.string().min(1).max(64),
   args: z.array(z.string().max(256)).max(16).optional(),
-  timeout_seconds: z.number().int().gte(1).lte(30).optional(),
+  timeout_seconds: z.number().int().gte(0).lte(30).optional(),
   max_output_bytes: z.number().int().optional(),
 });
 export const ProgramConnection: z.ZodType<ProgramConnection> = z.object({
