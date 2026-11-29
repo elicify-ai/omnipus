@@ -655,8 +655,10 @@ const steerReportingSelfChannel = "webchat"
 // at every depth regardless of how many ancestors above it are themselves
 // steered.
 func reportingTargetFor(steererMeta *session.UnifiedMeta, steeringSessionID string) (channel, chatID string) {
-	if steererMeta != nil && steererMeta.Channel != "" && steererMeta.PeerID != "" {
-		return steererMeta.Channel, steererMeta.PeerID
+	// #1931 FR-004: only a session with an outside reply address reports
+	// outside; nil metadata has none (the method is nil-safe).
+	if place, peer, _, ok := steererMeta.OutsideReplyAddress(); ok {
+		return place, peer
 	}
 	return steerReportingSelfChannel, steeringSessionID
 }

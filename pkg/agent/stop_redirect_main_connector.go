@@ -1,0 +1,80 @@
+// Omnipus - Ultra-lightweight personal AI agent
+// License: MIT
+// Copyright (c) 2026 Omnipus contributors
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"maps"
+
+	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/logger"
+)
+
+// Curated causes of a Main connector redirect that was not applied (#1931
+// FR-028 (a4)). Diagnostics (paths, pair ids, store errors) go to the log only.
+const (
+	mainRedirectNotStarted       = "the instruction could not be started"
+	mainRedirectNotWithdrawnTail = " and could not be withdrawn; an answer may still arrive here"
+)
+
+// continueMainConnectorRedirect continues a Main session's /stop-redirect that
+// was typed in a bound connector chat (#1931 FR-028). The instruction is
+// admitted through the ordinary bound-connector admission, pinned to this
+// Main, so it becomes a captured request of the chat that typed it; the new
+// turn runs with the admitted message, and the agent answers that request the
+// way every Main answers a connector (answer_request / send_message reply_to).
+// A plain answer still reaches no connector (refuseMainConnectorDefaultSend).
+//
+// msg is the original continuation: every not-applied notice is built from it
+// (raw instruction, the chat that typed it), never from the admitted copy,
+// whose content is the model envelope.
+func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.InboundMessage) {
+	mainID := msg.SessionID
+	admitted := msg
+	admitted.SessionID = ""                      // admission takes only messages without one
+	admitted.Metadata = maps.Clone(msg.Metadata) // admission writes into it
+	refusal, err := al.admitBoundConnectorInputForMain(ctx, &admitted, mainID)
+	if err != nil {
+		logger.ErrorCF("agent", "redirect: connector admission of the instruction refused",
+			map[string]any{"session_id": mainID, "error": err.Error()})
+	}
+	if refusal != "" || err != nil || admitted.SessionID != mainID || admitted.TranscriptEntryID == "" {
+		if refusal == "" {
+			refusal = "This conversation can't be handled right now."
+		}
+		al.reportUndeliveredOrdinaryRedirect(msg, errors.New(refusal))
+		return
+	}
+	route, _, err := al.resolveMessageRoute(admitted)
+	if err == nil && al.runRevivedOrdinaryTurn(admitted, resolveScopeKey(route, admitted.SessionKey)) {
+		return
+	}
+	if err != nil {
+		logger.ErrorCF("agent", "redirect: route the admitted instruction",
+			map[string]any{"session_id": mainID, "request_id": admitted.TranscriptEntryID, "error": err.Error()})
+	}
+	al.withdrawMainConnectorRedirect(msg, admitted.TranscriptEntryID)
+}
+
+// withdrawMainConnectorRedirect discards a captured redirect whose turn could
+// not start (FR-028 (a3)), with the mechanisms admission itself uses after a
+// failed append, then tells the chat. The transcript entry stays as history.
+func (al *AgentLoop) withdrawMainConnectorRedirect(msg bus.InboundMessage, requestID string) {
+	al.settleRequest(requestID)
+	var dErr error
+	if ledger := al.RequestLedger(); ledger == nil {
+		dErr = errors.New("request ledger unavailable")
+	} else {
+		dErr = ledger.Discard(msg.SessionID, requestID)
+	}
+	cause := mainRedirectNotStarted
+	if dErr != nil {
+		logger.ErrorCF("agent", "redirect: captured connector request could not be withdrawn",
+			map[string]any{"session_id": msg.SessionID, "request_id": requestID, "error": dErr.Error()})
+		cause += mainRedirectNotWithdrawnTail
+	}
+	al.reportUndeliveredOrdinaryRedirect(msg, errors.New(cause))
+}

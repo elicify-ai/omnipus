@@ -842,7 +842,7 @@ func (te *TaskExecutor) createTaskSessionSyncAs(t *task.Task, initiatedBy *sessi
 	if sessStore == nil {
 		return "", fmt.Errorf("task_executor: agent store %q not found for task %q", t.AgentID, t.ID)
 	}
-	meta, err := sessStore.NewSession(session.SessionTypeTask, "system", t.AgentID)
+	meta, err := sessStore.NewSession(session.SessionTypeTask, "", t.AgentID)
 	if err != nil {
 		return "", fmt.Errorf("task_executor: create task session for %q: %w", t.ID, err)
 	}
