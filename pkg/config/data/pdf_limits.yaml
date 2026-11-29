@@ -12,7 +12,11 @@ default:
   max_documents_per_request: 5
 
 overrides:
-  # OpenAI PDF files guide; 100 pages per request is [ASSUMED].
+  # OpenAI PDF files guide (https://developers.openai.com/api/docs/guides/file-inputs):
+  # 50 MB per file and 50 MB combined. That page states NO page limit. Older
+  # sources say 100 pages and 32 MB per request (an Azure forum answer, 2025;
+  # an OpenAI forum post says the old doc text now seems elusive). The 100
+  # pages per request below is therefore [ASSUMED], kept as the cautious value.
   - provider: openai
     max_file_bytes: 50000000
     max_total_file_bytes: 50000000
