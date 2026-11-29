@@ -13,6 +13,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,4 +126,14 @@ func TestPackagesB2BuiltBundleIsFormat2AndImports(t *testing.T) {
 		require.Equal(t, want, fileBytes(t, filepath.Join(fresh.homePath, "agents", created.NewId, "SOUL.md")),
 			"the imported prompt is the source's bytes")
 	}
+}
+
+func b2DecodedTar(t *testing.T, bundle []byte) []byte {
+	t.Helper()
+	dec, err := zstd.NewReader(bytes.NewReader(bundle))
+	require.NoError(t, err)
+	defer dec.Close()
+	raw, err := io.ReadAll(dec)
+	require.NoError(t, err)
+	return raw
 }

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -137,4 +138,33 @@ func b2RequireApplyItemsGone(t *testing.T, api *restAPI, ws string, doc map[stri
 		require.NotContains(t, workspaceTeam(t, api.homePath, ws), id)
 		b2RequireNoEdges(t, api.homePath, ws, id)
 	}
+}
+
+// Snapshot only stores that prepare is forbidden to change, not staging (which
+// legitimately changes on upload), temporary files or lock sidecars.
+func b2StoreImage(t *testing.T, home string) map[string]string {
+	t.Helper()
+	image := map[string]string{}
+	for _, root := range []string{"entities/agents", "agents", "workspaces", "entities/workspaces", "entities/delegation", "backups/.imports"} {
+		path := filepath.Join(home, root)
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			continue
+		}
+		err := filepath.WalkDir(path, func(path string, e fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if e.IsDir() || strings.HasSuffix(path, ".lock") {
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			image[path] = sha256hex(raw)
+			return nil
+		})
+		require.NoError(t, err)
+	}
+	return image
 }

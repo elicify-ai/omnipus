@@ -1,13 +1,10 @@
 package gateway
 
 import (
-	"fmt"
 	"net/http"
-	"os"
 	"path/filepath"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/require"
 )

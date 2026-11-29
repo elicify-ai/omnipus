@@ -124,14 +124,6 @@ func b2TreeImage(t *testing.T, root string) map[string]string {
 	return image
 }
 
-// b2PlantBroken writes a file that is not valid JSON and returns its bytes.
-func b2PlantBroken(t *testing.T, path string) string {
-	t.Helper()
-	body := "{ this is not valid JSON"
-	b2ForeignFile(t, path, body)
-	return body
-}
-
 // b2UsedRun applies a bundle of count agents whose publication of agent 2
 // fails once agent 1 is published. prepare runs before the apply (it creates a
 // second workspace); setup runs at the pause, with agent 1's new ID, and may
