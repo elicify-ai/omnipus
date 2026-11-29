@@ -26,16 +26,17 @@ package gateway
 // drops the whole skills member (order 8's RED), set_agent_permissions and
 // create_agent refuse skill_policy_changes as an unknown field (order 15/42's
 // RED), and the C-23 known-skill validation/reconciliation does not exist.
-// D16#13 starts from an upgraded home (the real skillperm.Run), deletes W1
-// through HandleWorkspaces, drives GET /skills (FR-080) and reads the key's
-// absence from config.json, every agent record, the running agents and both
-// read-backs; a sibling row leaves the upgrade in_progress and expects GET
-// /skills to write nothing (architect Ruling 1 on handoff-8). No action or
-// deletion seam may stand in for those production paths.
+// D16#13 starts from a home whose files are in the current shape (nothing marks
+// a home as "upgraded": C-19, each file converts itself), deletes W1 through
+// HandleWorkspaces, drives GET /skills (FR-080) and reads the key's absence from
+// config.json, every agent record, the running agents and both read-backs; a
+// sibling row leaves config.json holding an old-shape value that waits for a
+// complete skill list (Dataset D13 row 14) and expects GET /skills to write
+// nothing (architect Ruling 1 on handoff-8, restated for revision 13b). No
+// action or deletion seam may stand in for those production paths.
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -48,11 +49,12 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
-	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/helpers/agentrecord"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
+	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
 
 	"github.com/stretchr/testify/require"
 )
@@ -102,86 +104,94 @@ func deleteKeyValidationWorkspace(t *testing.T, api *restAPI, hostRoot string) {
 	require.FileExists(t, filepath.Join(hostRoot, ".claude", "skills", "notes", "SKILL.md"), "deleting W1 preserves its mounted host folder")
 }
 
-// D16#13 (FR-080, C-19; architect Ruling 1 on handoff-8, arch/rulings-handoff-8.md).
-// GET /skills reconciles the skill keys of a deleted workspace, but ONLY once the
-// one-time C-19 upgrade is done: spec line 154 says the heal "runs after the one-time
-// migrations of C-19", and a heal that ran first would store Ask for a skill whose
-// planned value is Deny. The scenario is therefore two rows over one Given — a workspace
-// W1 whose project key is stored in every place a key lives and which is then deleted
-// through the real path:
+// D16#13 (FR-080, C-19; architect Ruling 1 on handoff-8, arch/rulings-handoff-8.md, restated for
+// revision 13b: "each file converts itself, nothing marks the upgrade").
+// GET /skills reconciles the skill keys of a deleted workspace through the C-2 self-heal, and the
+// self-heal is skipped while config.json still holds an old-shape value (spec C-2 self-heal and
+// C-19 step C: "skipped while that content still holds an old-shape value"): a heal that ran first
+// would store Ask for a skill whose old value is Deny. The scenario is therefore two rows over one
+// Given — a workspace W1 whose project key is stored in every place a key lives and which is then
+// deleted through the real path:
 //
-//   - an UPGRADED home (the real skillperm.Run ran first, so the marker
-//     sandbox.migrations.skill_permissions is "done"): GET /skills removes the key from
-//     sandbox.skill_policies, sandbox.skill_visibility, EVERY agent record on disk and the
-//     live agent copies; both read-backs of D16 are free of it; D16 row 1 now answers 400;
-//   - the upgrade STILL IN PROGRESS (the real skillperm.Run stopped on a failed agent
-//     write: the ledger says in_progress and the marker is absent): GET /skills writes
-//     nothing, anywhere.
+//   - a CONVERTED home (config.json and the agent records hold no old-shape value): GET /skills
+//     removes the key from sandbox.skill_policies, sandbox.skill_visibility, EVERY agent record on
+//     disk and the live agent copies; both read-backs of D16 are free of it; D16 row 1 now answers
+//     400;
+//   - config.json holding an OLD-SHAPE value that waits for a complete skill list (the previous
+//     release's global `Skill: ask`, and W2's mounted folder is gone, so the list is incomplete with
+//     reason mount_unavailable; Dataset D13 row 14): GET /skills writes nothing, anywhere.
 //
-// The first row is the instrument for the second: the same GET removes the key when the
-// upgrade is done, so "writes nothing" cannot pass by the GET having nothing to do.
+// The first row is the instrument for the second: the same GET removes the key when nothing waits,
+// so "writes nothing" cannot pass by the GET having nothing to do. Neither row reads or writes a
+// marker, ledger or progress record: the file's own old value is the only trace of a waiting
+// conversion (C-19).
 const (
 	// goneKeyOtherAgent is a second agent that carries the key, so "every agent record"
 	// is more than the one the PUT wrote.
 	goneKeyOtherAgent = "other-agent"
-	// upgradeLedgerFile is the progress record of the C-19 upgrade, under <home>/entities
-	// (pkg/skillperm/upgrade.go, ledgerName). A rename fails the Given checks loudly.
-	upgradeLedgerFile = ".skill-permissions-upgrade-ledger.json"
+	// waitingOldGlobalSkill is the previous release's global value of the `Skill` tool: an
+	// old-shape value that needs the skill list to convert (C-19 step B, "needs the installed
+	// skills and every workspace when it holds sandbox.tool_policies.Skill").
+	waitingOldGlobalSkill = "ask"
 )
 
-// storedUpgradeMarker reads sandbox.migrations.skill_permissions from the durable
-// config.json ("" when absent).
-func storedUpgradeMarker(t *testing.T, home string) string {
+// storedGlobalSkillValue reads sandbox.tool_policies.Skill from the durable config.json ("" when
+// absent).
+func storedGlobalSkillValue(t *testing.T, home string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(home, "config.json"))
 	require.NoError(t, err)
 	var document struct {
 		Sandbox struct {
-			Migrations map[string]string `json:"migrations"`
+			ToolPolicies map[string]string `json:"tool_policies"`
 		} `json:"sandbox"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &document), "config.json: %s", raw)
-	return document.Sandbox.Migrations["skill_permissions"]
+	return document.Sandbox.ToolPolicies["Skill"]
 }
 
-// readUpgradeLedger reads the upgrade's progress record from disk.
-func readUpgradeLedger(t *testing.T, home string) skillperm.Ledger {
+// requireNothingWaiting is the Given of the converted row: config.json holds no old global
+// `Skill` value (the converted value is `allow`; absent is also new shape), so no conversion waits.
+func requireNothingWaiting(t *testing.T, home string) {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(home, "entities", upgradeLedgerFile))
-	require.NoError(t, err, "Given: the upgrade left its ledger")
-	var ledger skillperm.Ledger
-	require.NoError(t, json.Unmarshal(raw, &ledger), "ledger: %s", raw)
-	return ledger
+	require.Contains(t, []string{"", "allow"}, storedGlobalSkillValue(t, home),
+		"Given: config.json holds no old-shape Skill value, so no conversion waits for a skill list")
 }
 
-// upgradeKeyValidationHome runs the real one-time C-19 upgrade over the harness home. The
-// harness builds the agent loop before anything else, whereas a production start runs the
-// upgrade first, so the gateway then loads the upgraded settings from disk the way a boot
-// after the upgrade does; without that the live config would not carry the marker and the
-// next save would drop it.
-func upgradeKeyValidationHome(t *testing.T, api *restAPI) {
+// leaveKeyValidationConfigWaiting puts config.json in the state C-19 defers (Dataset D13 row 14,
+// "A file whose skill list is incomplete is not converted at all"): it holds the previous
+// release's global `Skill` value, which needs the skill list to convert, and the list cannot be
+// completed because the mounted host folder of W2 is gone (a mount folder that is unavailable
+// makes the list incomplete). The file is edited by hand while the gateway idles, as a person
+// would leave it; nothing else marks it as waiting.
+func leaveKeyValidationConfigWaiting(t *testing.T, api *restAPI, w2HostRoot string) {
 	t.Helper()
-	require.NoError(t, skillperm.Run(api.homePath, skillperm.Options{}), "the real one-time C-19 upgrade")
-	require.Equal(t, "done", storedUpgradeMarker(t, api.homePath), "Given: the upgrade marker is present")
-	require.Equal(t, "done", readUpgradeLedger(t, api.homePath).State, "Given: the ledger is done")
-	require.NoError(t, api.refreshConfigAndRewireServices(filepath.Join(api.homePath, "config.json")),
-		"the gateway loads the upgraded settings")
-	require.Equal(t, "done", api.agentLoop.GetConfig().Sandbox.Migrations["skill_permissions"],
-		"Given: the live config carries the marker, so a later save keeps it")
+	require.NoError(t, os.RemoveAll(w2HostRoot), "Given: W2's mounted host folder is gone")
+	path := filepath.Join(api.homePath, "config.json")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var document map[string]any
+	require.NoError(t, json.Unmarshal(raw, &document))
+	sandbox, ok := document["sandbox"].(map[string]any)
+	require.True(t, ok, "Given: config.json has a sandbox object: %s", raw)
+	policies, _ := sandbox["tool_policies"].(map[string]any)
+	if policies == nil {
+		policies = map[string]any{}
+		sandbox["tool_policies"] = policies
+	}
+	policies["Skill"] = waitingOldGlobalSkill
+	edited, err := json.MarshalIndent(document, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, edited, 0o600))
+	require.Equal(t, waitingOldGlobalSkill, storedGlobalSkillValue(t, api.homePath),
+		"Given: config.json holds the old global Skill value")
 }
 
-// leaveKeyValidationUpgradeInProgress runs the real upgrade and stops it on a failed agent
-// record write, which is how an upgrade stays unfinished: the ledger says in_progress with
-// the agents pending, and the marker is never written.
-func leaveKeyValidationUpgradeInProgress(t *testing.T, api *restAPI) {
-	t.Helper()
-	stopped := errors.New("simulated agent record write failure")
-	err := skillperm.Run(api.homePath, skillperm.Options{BeforeAgentWrite: func(string) error { return stopped }})
-	require.ErrorIs(t, err, stopped, "the real upgrade stops on the failed agent write")
-	ledger := readUpgradeLedger(t, api.homePath)
-	require.Equal(t, "in_progress", ledger.State, "Given: the ledger is in_progress")
-	require.NotEmpty(t, ledger.Pending, "Given: agents are still waiting for their plan")
-	require.Empty(t, storedUpgradeMarker(t, api.homePath), "Given: the upgrade marker is not written")
+// keyValidationNoWriteIgnore is the filter of the "writes nothing" comparison: a sidecar lock and
+// a stray atomic-write temp are not writes of a file, and the audit log is the real logger's
+// append-only output (a new allowance or state file anywhere else is still detected).
+func keyValidationNoWriteIgnore(rel string) bool {
+	return upgradefix.IgnoreLocksAndTemps(rel) || rel == filepath.Join("system", "audit.jsonl")
 }
 
 // goneKeySecondAgent is a fresh record each call (the live copy and the stored copy never
@@ -254,13 +264,13 @@ func getSkillsInventory(t *testing.T, api *restAPI) {
 
 // seedGoneKeyScenario stores W1's project key in every place a key lives, through the real
 // writers where one exists: the agent's own override (PUT), both global maps (PATCH
-// permissions) and a second agent's record. It returns W1's host folder. The key is shown
-// through both read-backs first, so its later absence there means something.
-func seedGoneKeyScenario(t *testing.T, api *restAPI, mountedKey string) (hostRoot string) {
+// permissions) and a second agent's record. It returns the host folders of W1 and W2. The key is
+// shown through both read-backs first, so its later absence there means something.
+func seedGoneKeyScenario(t *testing.T, api *restAPI, mountedKey string) (w1, w2 string) {
 	t.Helper()
 	installPlanSkillFixture(t, api.homePath)
 	grantPlanSkill(t, api, "test-agent")
-	hostRoot, _ = seedKeyValidationMounts(t, api, "test-agent")
+	w1, w2 = seedKeyValidationMounts(t, api, "test-agent")
 	second := goneKeySecondAgent(mountedKey)
 	stored := goneKeySecondAgent(mountedKey)
 	require.NoError(t, agentstore.New(api.homePath).Create(goneKeyOtherAgent, &stored))
@@ -277,7 +287,7 @@ func seedGoneKeyScenario(t *testing.T, api *restAPI, mountedKey string) (hostRoo
 	require.Equal(t, http.StatusOK, global.Code, "seed ALL project-key maps: %s", global.Body.String())
 	readBackThroughBothReaders(t, api, sysDepsFor(t, api), "test-agent", mountedKey, "deny")
 	requireGoneKeyStoredEverywhere(t, api, mountedKey)
-	return hostRoot
+	return w1, w2
 }
 
 // requireGoneKeyStoredEverywhere is the Given of both rows: the key is in both global maps,
@@ -299,12 +309,12 @@ func requireGoneKeyStoredEverywhere(t *testing.T, api *restAPI, mountedKey strin
 	}
 }
 
-// testGoneKeysAfterUpgrade is the upgraded-home row.
-func testGoneKeysAfterUpgrade(t *testing.T, mountedKey string) {
+// testGoneKeysConvertedHome is the converted-home row.
+func testGoneKeysConvertedHome(t *testing.T, mountedKey string) {
 	t.Helper()
 	api := buildExecutorTestAPI(t)
-	upgradeKeyValidationHome(t, api)
-	w1 := seedGoneKeyScenario(t, api, mountedKey)
+	w1, _ := seedGoneKeyScenario(t, api, mountedKey)
+	requireNothingWaiting(t, api.homePath)
 	deleteKeyValidationWorkspace(t, api, w1)
 
 	getSkillsInventory(t, api)
@@ -342,35 +352,35 @@ func testGoneKeysAfterUpgrade(t *testing.T, mountedKey string) {
 	requireErrContains(t, w, http.StatusBadRequest, fmt.Sprintf("`%s` is not a skill this agent can use.", mountedKey))
 }
 
-// testGoneKeysDuringUpgrade is the in-progress row: nothing is written, anywhere.
-func testGoneKeysDuringUpgrade(t *testing.T, mountedKey string) {
+// testGoneKeysWaitingForList is the waiting row: nothing is written, anywhere.
+func testGoneKeysWaitingForList(t *testing.T, mountedKey string) {
 	t.Helper()
 	api := buildExecutorTestAPI(t)
-	w1 := seedGoneKeyScenario(t, api, mountedKey)
+	w1, w2 := seedGoneKeyScenario(t, api, mountedKey)
 	deleteKeyValidationWorkspace(t, api, w1)
-	leaveKeyValidationUpgradeInProgress(t, api)
+	leaveKeyValidationConfigWaiting(t, api, w2)
 	// The stale key is still stored everywhere, so a reconcile that ran now would have work to do.
 	requireGoneKeyStoredEverywhere(t, api, mountedKey)
-	before := timedCardHomeTree(t, api.homePath)
+	before := upgradefix.ReadTree(t, api.homePath)
 
 	getSkillsInventory(t, api)
 
-	require.Equal(t, before, timedCardHomeTree(t, api.homePath),
-		"D16#13: with the ledger in_progress GET /skills writes nothing (no key added, none removed, no record rewritten)")
+	require.Empty(t, upgradefix.FilesUnchangedProblems(before, upgradefix.ReadTree(t, api.homePath), keyValidationNoWriteIgnore),
+		"D16#13: with config.json holding an old-shape value that waits for a complete skill list, GET /skills writes nothing (no key added, none removed, no record rewritten, no file created)")
 	requireGoneKeyStoredEverywhere(t, api, mountedKey)
-	require.Equal(t, "in_progress", readUpgradeLedger(t, api.homePath).State, "GET /skills did not advance the upgrade")
-	require.Empty(t, storedUpgradeMarker(t, api.homePath), "GET /skills did not write the upgrade marker")
+	require.Equal(t, waitingOldGlobalSkill, storedGlobalSkillValue(t, api.homePath),
+		"GET /skills did not convert the waiting file: its own old value is still the only trace of the waiting conversion")
 }
 
 // Keep the native deletion/reconcile scenario separate from the writer table;
 // each has one job and remains below the function-size budget.
 func testDeletedWorkspaceSkillKeys(t *testing.T, mountedKey string) {
 	t.Helper()
-	t.Run("upgraded home: GET /skills removes the key everywhere", func(t *testing.T) {
-		testGoneKeysAfterUpgrade(t, mountedKey)
+	t.Run("converted home: GET /skills removes the key everywhere", func(t *testing.T) {
+		testGoneKeysConvertedHome(t, mountedKey)
 	})
-	t.Run("upgrade in progress: GET /skills writes nothing", func(t *testing.T) {
-		testGoneKeysDuringUpgrade(t, mountedKey)
+	t.Run("old-shape value waiting for a complete skill list: GET /skills writes nothing", func(t *testing.T) {
+		testGoneKeysWaitingForList(t, mountedKey)
 	})
 }
 
@@ -386,9 +396,7 @@ func sysDepsFor(t *testing.T, api *restAPI) *systools.Deps {
 		MutateConfig: func(fn func(*config.Config) error) error {
 			return api.agentLoop.MutateConfig(fn)
 		},
-		SaveConfigLocked: func(cfg *config.Config) error {
-			return config.SaveConfig(cfgPath, cfg)
-		},
+		UpdateConfigLocked: cfgfile.UpdateLocked(cfgPath, api.agentLoop.GetConfig),
 	}
 }
 

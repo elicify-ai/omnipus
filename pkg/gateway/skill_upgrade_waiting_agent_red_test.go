@@ -2,94 +2,72 @@
 
 package gateway
 
-// Fix round 4, part F: C-19 "When the new rules apply" and "A failed agent write"
-// (spec at commit b27c64109): a waiting agent keeps its planned values.
+// C-19 "A file that cannot be written" and Dataset D13 row 9 (final spec rev 13b,
+// "each file converts itself, nothing marks the upgrade"): an agent whose record
+// cannot be converted keeps the limits it had, at turn time.
 //
 // The spec text this file pins:
 //
-//	"From the moment the snapshot is durable, policy is resolved from the plan of
-//	step 2, not from the files being rewritten: an agent still pending or
-//	in_flight gets exactly its planned overrides."
-//	"A failed agent write (for example a read-only file) leaves that agent pending
-//	and records failures[<id>] = write_failed in the ledger; the run reports an
-//	Error naming it; the plan keeps applying to it."
-//	Step 4: "its record is written (skills.policies gains the planned overrides ...
-//	and its old Skill entry is removed)".
+//	"A file that cannot be written (the atomic write fails ...): Omnipus logs an
+//	Error naming the file at each start and tries again at the next start; the
+//	stored bytes stay old. Meanwhile every reader uses the converted view, the
+//	output of the same conversion function computed from the stored bytes, and
+//	never the raw old maps (NM-04): ... the agent-store read overlay
+//	(pkg/agentstore/read_overlay.go) gives a record that still holds a per-agent
+//	Skill value its converted view. So the screen, the API and the turns show and
+//	apply the same values."
+//	Step A: "when the value is ask or deny and the inventory of its mounts is
+//	complete, it is added as the agent's override for each skill granted to it
+//	..., and the Skill entry is removed."
+//	D13 row 9: "Jim's old record holds Skill: deny (granted deep-research) and
+//	cannot be written ... Jim's record byte-identical to before; ... Jim's
+//	deep-research Deny (converted view) ... Error naming Jim's file at each start."
 //
-// Why this file exists: the architect found no code outside pkg/skillperm that
-// reads the plan, and the brief asked for a proof either way. The search, run on
-// the backend head cc616bf74 (identical production code to b27c64109):
-//
-//	rg -n 'skillperm\.' --glob '!*_test.go' pkg cmd internal
-//	  pkg/agent/project_skill_keys.go:49  skillperm.HealIfUpgraded(...)
-//	  pkg/gateway/skills_boot.go:310      skillperm.SelfHeal(...)
-//	  pkg/gateway/gateway.go:650          skillperm.Run(...)   (a failure is only logged)
-//
-// and the turn-time readers of a per-agent skill override take it from the agent's
-// RECORD (pkg/tools/skill_menu_levels.go::buildSkillMenuView reads
-// agentstore.Get(agentID).Tools.Skills; pkg/agent/skill_load_policy.go reads the
-// roster entry the boot loaded from that record). A search is not a proof of
-// behaviour, so this test drives the real thing.
+// Why a gateway test: the converted view is read by the roster loader the
+// gateway boots with and by the turn-time resolvers (the skill menu, the Skill
+// decision, the approval card). Only a real Skill call by the agent shows that
+// the screen's value and the turn's value are the same value.
 //
 // What is real: the old-shape files (literal old values, written below), the
-// real skillperm.Run with its own write hook as the only fault, the real
-// config loader and roster loader the gateway boot uses
-// (config.LoadConfig, populateAgentsListFromEntityStoreStrict), the real agent
-// loop, the real skill menu, the real Skill decision and the real approval
-// registry. Only the model is scripted (nativeConsentScript).
+// real step A (skillperm.ConvertAgentRecords) with the write seam
+// (fileutil.SetWriteFaultForTest) as the only fault, the real config loader and
+// roster loader the gateway boot uses (config.LoadConfig,
+// populateAgentsListFromEntityStoreStrict), the real agent loop, the real skill
+// menu, the real Skill decision and the real approval registry. Only the model
+// is scripted (nativeConsentScript).
 //
-// Fixture stand-ins: test-agent stands in for the spec's Mia; notes-helper (the
-// native-harness skill) stands in for plan. The old values are literal inputs:
-// the old global Skill value is allow and trust is the legacy allow_all, so the
-// only way the waiting agent can be asked or refused is its own planned
-// override. Where a row's expected outcome is a card, the card must be the
-// skill's own (C-9/C-24: it carries the skill facts and the open permission
-// check): a card that comes from some other gate is not the planned value.
+// Fixture stand-ins: test-agent stands in for the spec's Jim; notes-helper (the
+// native-harness skill) stands in for deep-research. The old values are literal
+// inputs: the old global Skill value is allow and trust is the legacy allow_all,
+// so the only way the agent can be asked or refused is its own old per-agent
+// value. Where a row's expected outcome is a card, the card must be the skill's
+// own (C-9/C-24: it carries the skill facts and the open permission check): a
+// card that comes from the generic tool gate is the old per-agent Skill entry
+// still being read, not the converted view.
 //
-// Rows (old per-agent Skill value; whether the agent's record write is faulted):
+// Rows (old per-agent Skill value; whether the agent's record write fails):
 //
-//	ask  / written   control: the plan was written; the agent asks, listed in menu
-//	ask  / faulted   waiting agent: must ask exactly the same way
-//	deny / written   control: the plan was written; refused, absent from the menu
-//	deny / faulted   waiting agent: must be refused and absent from the menu
+//	ask  / written   control: the record was converted; the agent asks, listed in menu
+//	ask  / failed    the record cannot be written: must ask exactly the same way
+//	deny / written   control: the record was converted; refused, absent from the menu
+//	deny / failed    the record cannot be written: must be refused and absent from the menu
 //
 // Expected values come from the spec and from the literal inputs, never from the
 // run: ask -> the Skill call raises the skill card and nothing loads before an
 // answer; deny -> no card, the instructions never reach the model, and the
 // skill is not listed in the menu (C-11: "a Deny removes the skill from the
-// menu"); an Ask skill is listed (D9 row 2 pattern).
+// menu"); an Ask skill is listed (D9 row 2 pattern). In the failed rows the
+// record bytes are identical before and after the conversion and after the boot
+// (the stored bytes stay old), and the conversion reports an error that names
+// the agent.
 //
-// RED reason, from the saved run ta/fix4-go-fix4f-08.log (head cc616bf74, direct
-// exit 1, the two "record written" controls PASS, the two "record write failed"
-// rows FAIL; fix4f-07 was a build failure of this file and is not a result):
+// Mutation probes (deferred to CHECK, not run here): read the record's raw old
+// Skill entry at turn time; apply the converted view to a record that was
+// written; let a record that cannot be written ask when its old value says deny.
 //
-//	ask / faulted:  a card IS raised, but not the skill's own: the first check
-//	  (a card exists) passes and the second fails with "Expected value not to
-//	  be nil ... C-9/C-24: an Ask on a skill is the skill's card, with the
-//	  skill facts" (snap.Skill is nil). Inferred mechanism: the unchanged
-//	  record still carries the old per-agent Skill entry, so the generic tool
-//	  gate asks, and the plan (skills.policies notes-helper: ask) is not read.
-//	deny / faulted: the call is still refused (log: tool_exec_skipped,
-//	  "permission_denied (mid-turn policy change)"), so the no-card and
-//	  nothing-reaches-the-model checks PASS, but by a gate other than the
-//	  planned value; the planned Deny is not applied where the spec shows it
-//	  first: the skill is still listed in the agent's menu ("Should be false
-//	  ... C-11: a Deny removes the skill from the menu").
-//
-// So the run answers the brief's "prove it either way": at cc616bf74 a waiting
-// agent does NOT get its planned values from anything outside pkg/skillperm;
-// the backend must make turn-time resolution use the plan for a pending or
-// in_flight agent (C-19). The controls show the written world is right.
-//
-// Mutation probes (deferred to CHECK, not run here): resolve a pending agent
-// from its record only (what the run above shows today's code does); apply the
-// plan to a finished agent as well; let a waiting agent ask when its plan says
-// deny.
-//
-// Not covered, on purpose: the in_flight state (a stop between the ledger's
-// in_flight mark and the record write is the stop-boundary test's job,
-// TestSkillPermissionsUpgrade_StopAtEveryStep); project skills in the plan
-// (this file uses an installed skill only).
+// Not covered, on purpose: a record deferred for an incomplete skill list (D13
+// rows 14-16, the upgrade tests); project skills (this file uses an installed
+// skill only).
 
 import (
 	"encoding/json"
@@ -97,6 +75,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -104,6 +83,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -113,7 +93,10 @@ const (
 	waitingSkillKey     = "notes-helper"
 	waitingMenuText     = "Native consent fixture." // the description line of nativeSkillR1
 	waitingInstructions = "F18-NOTES-R1-INSTRUCTIONS-9Z"
-	waitingWriteFault   = "open test-agent.json: read-only file system"
+	// waitingWriteFault is the cause the write seam injects. It does not name the
+	// agent, so an error that names the agent got the name from the conversion,
+	// not from the fault.
+	waitingWriteFault = "read-only file system"
 )
 
 func waitingReadJSON(t *testing.T, path string) map[string]any {
@@ -132,6 +115,16 @@ func waitingChild(t *testing.T, parent map[string]any, key string) map[string]an
 	return child
 }
 
+// storedGlobalSkillPolicy reads the global per-skill value stored in config.json
+// at sandbox.skill_policies[key], and whether the key is stored at all.
+func storedGlobalSkillPolicy(t *testing.T, configPath, key string) (string, bool) {
+	t.Helper()
+	sandbox := waitingChild(t, waitingReadJSON(t, configPath), "sandbox")
+	policies, _ := sandbox["skill_policies"].(map[string]any)
+	value, ok := policies[key].(string)
+	return value, ok
+}
+
 // seedOldShapeHome writes the home of an install that predates the redesign:
 // the old global Skill value allow, the legacy trust word allow_all, no
 // skill_policies map, one installed skill and one custom agent whose own old
@@ -148,6 +141,8 @@ func seedOldShapeHome(t *testing.T, oldAgentSkill string) string {
 	require.NoError(t, os.MkdirAll(root, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "SKILL.md"), []byte(nativeSkillR1), 0o600))
 
+	// Skill is a locked Full tool (C-6): the turn offers it whatever the stored
+	// tool levels say, so this fixture stores none of its own.
 	cfg := config.DefaultConfig()
 	cfg.Agents.Defaults.Home = filepath.Join(home, "workspace")
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "native-consent-script"}
@@ -155,7 +150,6 @@ func seedOldShapeHome(t *testing.T, oldAgentSkill string) string {
 	cfg.Agents.List = nil
 	cfg.Sandbox.AutoApprove, cfg.Sandbox.GodMode = false, false
 	cfg.Sandbox.AuditLog = true
-	cfg.Tools.Manifest.Compressed = false
 	raw, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	var literal map[string]any
@@ -163,8 +157,8 @@ func seedOldShapeHome(t *testing.T, oldAgentSkill string) string {
 	sandbox := waitingChild(t, literal, "sandbox")
 	waitingChild(t, sandbox, "tool_policies")["Skill"] = "allow" // the old global Skill value
 	sandbox["skill_trust"] = "allow_all"                         // the legacy trust word (C-3)
-	for _, newShape := range []string{"skill_policies", "skill_visibility", "migrations"} {
-		delete(sandbox, newShape) // keys that exist only after the upgrade
+	for _, newShape := range []string{"skill_policies", "skill_visibility"} {
+		delete(sandbox, newShape) // keys that an old install does not have
 	}
 	raw, err = json.Marshal(literal)
 	require.NoError(t, err)
@@ -193,14 +187,38 @@ func waitingAgentRecordFile(home string) string {
 	return filepath.Join(home, "entities", "agents", waitingAgentID+".json")
 }
 
-// bootAfterUpgrade does what the gateway does after skillperm.Run: load the
-// config with the production loader, load the roster from the agent records
-// with the production roster loader, build the real loop with the scripted
-// model and bind the agent's grants.
+// convertWaitingAgentRecord runs the real step A (C-19) over home. When failWrite
+// is set, the write seam fails every write of the agent's record with
+// waitingWriteFault and stays armed until the test ends, as a folder without
+// write permission would for the whole start; writes of other files go through.
+// It returns the conversion's result and error, and how many times the seam
+// failed a write of the record.
+func convertWaitingAgentRecord(t *testing.T, home string, failWrite bool) (converted []string, failed *atomic.Int32, err error) {
+	t.Helper()
+	convert := upgradefix.ConvertAgentRecords(t)
+	failed = &atomic.Int32{}
+	if failWrite {
+		restore := upgradefix.SetWriteFault(t)(func(path string, _ []byte) error {
+			if filepath.Base(path) != waitingAgentID+".json" {
+				return nil
+			}
+			failed.Add(1)
+			return errors.New(waitingWriteFault)
+		})
+		t.Cleanup(restore)
+	}
+	converted, err = convert(home, agentstore.New(home))
+	return converted, failed, err
+}
+
+// bootAfterUpgrade does what the gateway does after step A: load the config with
+// the production loader (which converts config.json itself, C-19 step B), load
+// the roster from the agent records with the production roster loader, build the
+// real loop with the scripted model and bind the agent's grants.
 func bootAfterUpgrade(t *testing.T, home string) *nativeSkillHarness {
 	t.Helper()
 	cfg, err := config.LoadConfig(filepath.Join(home, "config.json"))
-	require.NoError(t, err, "fixture: the production loader reads the upgraded config")
+	require.NoError(t, err, "fixture: the production loader reads and converts the config")
 	require.NoError(t, populateAgentsListFromEntityStoreStrict(cfg, home), "fixture: the production roster loader")
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
@@ -272,16 +290,16 @@ func everythingTheModelWasSent(t *testing.T, h *nativeSkillHarness) string {
 	return all.String()
 }
 
-func TestSkillUpgrade_WaitingAgentKeepsItsPlannedValues(t *testing.T) {
+func TestSkillUpgrade_UnwrittenAgentRecordKeepsItsLimitsAtTurnTime(t *testing.T) {
 	rows := []struct {
-		name    string
-		old     string // the agent's old per-agent Skill value (literal input)
-		faulted bool   // the upgrade's write of the agent's record fails
+		name      string
+		old       string // the agent's old per-agent Skill value (literal input)
+		failWrite bool   // the write of the agent's record fails
 	}{
 		{"ask, record written (control)", "ask", false},
-		{"ask, record write failed: the waiting agent", "ask", true},
+		{"ask, record cannot be written: the converted view applies", "ask", true},
 		{"deny, record written (control)", "deny", false},
-		{"deny, record write failed: the waiting agent", "deny", true},
+		{"deny, record cannot be written: the converted view applies", "deny", true},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -289,36 +307,39 @@ func TestSkillUpgrade_WaitingAgentKeepsItsPlannedValues(t *testing.T) {
 			before, err := os.ReadFile(waitingAgentRecordFile(home))
 			require.NoError(t, err)
 
-			var fault func(agent string) error
-			if row.faulted {
-				fault = func(agent string) error {
-					if agent == waitingAgentID {
-						return errors.New(waitingWriteFault)
-					}
-					return nil
-				}
-			}
-			runErr := runSkillUpgrade(t, home, fault)
+			converted, failed, convertErr := convertWaitingAgentRecord(t, home, row.failWrite)
 			after, err := os.ReadFile(waitingAgentRecordFile(home))
 			require.NoError(t, err)
-			if row.faulted {
-				require.Error(t, runErr, "C-19: a failed agent write makes the run report an Error")
-				require.ErrorContains(t, runErr, waitingAgentID, "the Error names the agent")
-				require.Equal(t, string(before), string(after), "fixture: the failed write left the agent's record as it was")
+			if row.failWrite {
+				require.Error(t, convertErr, "C-19: a record that cannot be written makes the conversion report an error")
+				require.ErrorContains(t, convertErr, waitingAgentID, "D13 row 9: the Error names the agent's file")
+				require.Positive(t, failed.Load(), "instrument: the write seam failed a write of the agent's record")
+				require.Equal(t, string(before), string(after), "D13 row 9: the record is byte-identical to before")
 			} else {
-				require.NoError(t, runErr, "fixture: an unfaulted upgrade finishes")
-				planned := waitingChild(t, waitingChild(t, waitingReadJSON(t, waitingAgentRecordFile(home)), "tools"), "skills")
-				assert.Equal(t, map[string]any{waitingSkillKey: row.old}, waitingChild(t, planned, "policies"),
-					"C-19 step 4: the written record carries the planned override, the old Skill value for the granted skill")
+				require.NoError(t, convertErr, "fixture: an unfaulted conversion finishes")
+				require.NotEmpty(t, converted, "fixture: the unfaulted conversion converted the record")
+				require.Zero(t, failed.Load(), "instrument: no write of the record was failed in the control")
+				written := waitingReadJSON(t, waitingAgentRecordFile(home))
+				tools := waitingChild(t, written, "tools")
+				assert.Equal(t, map[string]any{waitingSkillKey: row.old}, waitingChild(t, waitingChild(t, tools, "skills"), "policies"),
+					"C-19 step A: the written record carries the old Skill value as the override of the granted skill")
+				assert.NotContains(t, waitingChild(t, waitingChild(t, tools, "builtin"), "policies"), "Skill",
+					"C-19 step A: the old per-agent Skill entry is removed")
 			}
-			// Instrument: the config step (step 3) ran in both worlds, so the global
-			// per-skill value is the old global Skill value and the only way the
-			// agent is asked or refused is its own planned override.
-			sandbox := waitingChild(t, waitingReadJSON(t, filepath.Join(home, "config.json")), "sandbox")
-			require.Equal(t, "allow", waitingChild(t, sandbox, "skill_policies")[waitingSkillKey],
-				"C-19 step 3: each skill's global value is the old global Skill value")
 
 			h := bootAfterUpgrade(t, home)
+
+			// Instrument: the config step (B) ran in both worlds, so the global
+			// per-skill value is the old global Skill value and the only way the
+			// agent is asked or refused is its own old per-agent value.
+			global, stored := storedGlobalSkillPolicy(t, filepath.Join(home, "config.json"), waitingSkillKey)
+			require.True(t, stored, "C-19 step B: the installed skill has a stored global value after the load")
+			require.Equal(t, "allow", global, "C-19 step B: each skill's global value is the old global Skill value")
+			if row.failWrite {
+				afterBoot, readErr := os.ReadFile(waitingAgentRecordFile(home))
+				require.NoError(t, readErr)
+				require.Equal(t, string(before), string(afterBoot), "the stored bytes stay old through the start")
+			}
 
 			// The skill menu (C-11): an Ask skill is listed, a Deny skill is not.
 			menu := d9ChatTurn(t, h, d9ChatSession(t, h), "C19-WAITING-MENU-TURN")
@@ -329,7 +350,7 @@ func TestSkillUpgrade_WaitingAgentKeepsItsPlannedValues(t *testing.T) {
 			switch row.old {
 			case "ask":
 				assert.True(t, listed, "C-11: an Ask skill is listed in the agent's menu with its description")
-				if assert.NotNil(t, entry, "C-12: the planned Ask raises a card; the call ran to its end instead with tool results %q", results) {
+				if assert.NotNil(t, entry, "C-12: the old Ask raises a card; the call ran to its end instead with tool results %q", results) {
 					snap := h.handler.pendingApprovalSnapshot(entry)
 					if assert.NotNil(t, snap.Skill, "C-9/C-24: an Ask on a skill is the skill's card, with the skill facts") {
 						assert.Equal(t, waitingSkillKey, snap.Skill.Key)
@@ -342,7 +363,7 @@ func TestSkillUpgrade_WaitingAgentKeepsItsPlannedValues(t *testing.T) {
 				}
 			case "deny":
 				assert.False(t, listed, "C-11: a Deny removes the skill from the menu")
-				assert.Nil(t, entry, "C-12: a planned Deny refuses the load; it raises no card")
+				assert.Nil(t, entry, "C-12: an old Deny refuses the load; it raises no card")
 				if entry != nil {
 					w := postToolApprovalRaw(t, h.api, entry.ApprovalID, `{"action":"deny"}`)
 					require.Equal(t, 200, w.Code, "%s", w.Body.String())
@@ -350,7 +371,7 @@ func TestSkillUpgrade_WaitingAgentKeepsItsPlannedValues(t *testing.T) {
 				}
 			}
 			assert.NotContains(t, strings.Join(results, "\n"), waitingInstructions,
-				"the instructions are not the result of a call the plan does not allow")
+				"the instructions are not the result of a call the old value does not allow")
 			assert.NotContains(t, everythingTheModelWasSent(t, h), waitingInstructions,
 				"C-11/FR-066: the instructions of a skill that is not allowed never reach the model")
 		})

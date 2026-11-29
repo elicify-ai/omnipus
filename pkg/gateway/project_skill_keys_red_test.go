@@ -68,11 +68,10 @@ func TestProjectSkillKeys(t *testing.T) {
 	h, _ := newNativeD10Harness(t, "allow", "allow")
 	seedS102ProjectSkill(t, h)
 	s102UngrantRay(t, h)
-	// One write holds both stored values and the upgrade marker (an upgraded install), then every
-	// running agent is rebound from the live roster, which no longer lists Ray's grant.
+	// One write holds both stored values, then every running agent is rebound from the live
+	// roster, which no longer lists Ray's grant. Nothing marks the file as upgraded (C-19).
 	fields := applyNativeD10Sandbox(t, h, map[string]any{
 		"skill_policies": map[string]string{s102InstalledKey: "allow", s102ProjectKey: "deny"},
-		"migrations":     map[string]string{"skill_permissions": "done"},
 	})
 	var live map[string]string
 	require.NoError(t, json.Unmarshal(fields["skill_policies"], &live))

@@ -38,6 +38,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/helpers/agentrecord"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -210,7 +211,7 @@ func newNativeD10Harness(t *testing.T, trust, permission string) (*nativeSkillHa
 	cfg.Sandbox.AuditLog = true
 	cfg.Sandbox.SkillTrust = config.SkillTrustLevel(trust)
 	cfg.Sandbox.ToolPolicies["Skill"], cfg.Sandbox.ToolPolicies["install_skill"] = "allow", "ask"
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg)
 	require.NoError(t, json.Unmarshal([]byte(`{"skill_policies":{"notes-helper":"`+permission+`"}}`), &cfg.Sandbox))
 	for _, id := range []string{"test-agent", "peer-agent"} {
 		record := config.AgentConfig{ID: id, Name: id, Type: config.AgentTypeCustom, Skills: []string{"notes-helper"}, Tools: coreagent.NewCustomAgentToolsCfg()}
@@ -307,7 +308,6 @@ func seedNativeD10(t *testing.T, in d10RawInput) (*nativeSkillHarness, string, *
 		sandbox, ok := document["sandbox"].(map[string]any)
 		require.True(t, ok, "fixture config sandbox must be an object")
 		sandbox["skill_policies"] = map[string]string{} // no stored value for this newly shipped built-in
-		sandbox["migrations"] = map[string]string{"skill_permissions": "done"}
 		body, err := json.Marshal(document)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(h.api.homePath, "config.json"), body, 0o600))
@@ -387,7 +387,7 @@ func seedNativeD10(t *testing.T, in d10RawInput) (*nativeSkillHarness, string, *
 		cfg = loaded
 	}
 	assertNativeD10RawInputs(t, cfg, key, in)
-	require.NoError(t, config.SaveConfig(filepath.Join(h.api.homePath, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(h.api.homePath, "config.json"), cfg))
 	require.NoError(t, h.api.agentLoop.ReloadProviderAndConfig(context.Background(), h.script, cfg))
 	for _, record := range cfg.Agents.List {
 		inst, ok := h.api.agentLoop.GetRegistry().GetAgent(record.ID)
