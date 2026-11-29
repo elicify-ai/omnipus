@@ -36,12 +36,20 @@ func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.
 	admitted := msg
 	admitted.SessionID = ""                      // admission takes only messages without one
 	admitted.Metadata = maps.Clone(msg.Metadata) // admission writes into it
+	admitted.TranscriptEntryID = ""              // set only by a successful capture
 	refusal, err := al.admitBoundConnectorInputForMain(ctx, &admitted, mainID)
 	if err != nil {
 		logger.ErrorCF("agent", "redirect: connector admission of the instruction refused",
 			map[string]any{"session_id": mainID, "error": err.Error()})
 	}
 	if refusal != "" || err != nil || admitted.SessionID != mainID || admitted.TranscriptEntryID == "" {
+		if admitted.TranscriptEntryID != "" {
+			// A capture exists but is not the expected one (defensive: the
+			// pinned admission cannot produce this today). Never leave it
+			// answerable: withdraw it from the session that holds it.
+			al.withdrawMainConnectorRedirect(msg, admitted.SessionID, admitted.TranscriptEntryID)
+			return
+		}
 		if refusal == "" {
 			refusal = "This conversation can't be handled right now."
 		}
@@ -56,24 +64,27 @@ func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.
 		logger.ErrorCF("agent", "redirect: route the admitted instruction",
 			map[string]any{"session_id": mainID, "request_id": admitted.TranscriptEntryID, "error": err.Error()})
 	}
-	al.withdrawMainConnectorRedirect(msg, admitted.TranscriptEntryID)
+	al.withdrawMainConnectorRedirect(msg, mainID, admitted.TranscriptEntryID)
 }
 
 // withdrawMainConnectorRedirect discards a captured redirect whose turn could
 // not start (FR-028 (a3)), with the mechanisms admission itself uses after a
 // failed append, then tells the chat. The transcript entry stays as history.
-func (al *AgentLoop) withdrawMainConnectorRedirect(msg bus.InboundMessage, requestID string) {
+//
+// heldBy is the session whose ledger holds the capture; the notice always goes
+// to the chat that typed the redirect (msg).
+func (al *AgentLoop) withdrawMainConnectorRedirect(msg bus.InboundMessage, heldBy, requestID string) {
 	al.settleRequest(requestID)
 	var dErr error
 	if ledger := al.RequestLedger(); ledger == nil {
 		dErr = errors.New("request ledger unavailable")
 	} else {
-		dErr = ledger.Discard(msg.SessionID, requestID)
+		dErr = ledger.Discard(heldBy, requestID)
 	}
 	cause := mainRedirectNotStarted
 	if dErr != nil {
 		logger.ErrorCF("agent", "redirect: captured connector request could not be withdrawn",
-			map[string]any{"session_id": msg.SessionID, "request_id": requestID, "error": dErr.Error()})
+			map[string]any{"session_id": heldBy, "request_id": requestID, "error": dErr.Error()})
 		cause += mainRedirectNotWithdrawnTail
 	}
 	al.reportUndeliveredOrdinaryRedirect(msg, errors.New(cause))
