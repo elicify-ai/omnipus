@@ -147,15 +147,21 @@ func TestSettingsSweepS08UnstoredModeReadsRunningDefault(t *testing.T) {
 	assert.Equal(t, before, after, "S-08: a read must not persist an invented intent")
 }
 
+// TestSettingsSweepS14ExecFailureIsErrorAndNonzero retains the original S-14
+// negative case. Since the parameterless restart fix (part 51d), it proves
+// missing-thread failure reporting, NOT a missing-file exec failure: this child
+// never boots the gateway or parks its restart thread, and exe is logging only.
+// The real Linux boot/restart/image-identity proof lives in tests/e2e.
 func TestSettingsSweepS14ExecFailureIsErrorAndNonzero(t *testing.T) {
 	const childKey = "OMNIPUS_R51_EXEC_FAILURE_CHILD"
 	if os.Getenv(childKey) == "1" {
+		require.False(t, restartThreadReady(), "instrument: child never parked a restart thread")
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
 		reExecProcess(os.Getenv("OMNIPUS_R51_MISSING_EXE"))
-		t.Fatal("S-14: failed exec returned without terminating nonzero")
+		t.Fatal("S-14: missing-thread restart failure returned without terminating nonzero")
 	}
-	// Real missing-file input, isolated child: never replace/kill this test
-	// process, never mutate production, and never touch either UAT lane.
+	// The absent pathname is retained as a diagnostic argument, not an exec
+	// target. Only the owned child exits; neither UAT lane is involved.
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	_, err := os.Stat(missing)
 	require.True(t, os.IsNotExist(err))
@@ -164,7 +170,7 @@ func TestSettingsSweepS14ExecFailureIsErrorAndNonzero(t *testing.T) {
 	raw, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, "S-14: failed restart must not silently return success: %s", raw)
-	assert.NotZero(t, exit.ExitCode(), "S-14: real exec failure exits nonzero")
+	assert.NotZero(t, exit.ExitCode(), "S-14: missing restart thread exits nonzero")
 	var errors []map[string]any
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		if len(line) == 0 {
@@ -182,5 +188,6 @@ func TestSettingsSweepS14ExecFailureIsErrorAndNonzero(t *testing.T) {
 	require.True(t, ok, "S-14: failure has a readable log message")
 	assert.Regexp(t, `(?i)(exec|restart).*(fail|error)|(fail|error).*(exec|restart)`, message, "S-14: identify the failed restart/exec without prescribing the implementation's wording")
 	assert.NotEmpty(t, errors[0]["error"], "S-14: include the real failure cause")
-	t.Logf("S-14 child exit=%d; Error record=%s", exit.ExitCode(), raw)
+	assert.Contains(t, errors[0]["error"], "restart thread", "part 51d: identify the actual missing-thread failure, not the diagnostic pathname")
+	t.Logf("S-14 missing-thread child exit=%d; Error record=%s", exit.ExitCode(), raw)
 }
