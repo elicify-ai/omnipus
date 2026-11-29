@@ -1419,7 +1419,7 @@ export interface paths {
         get: operations["getConfig"];
         /**
          * Update the generic configuration (deep merge, one level)
-         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904). A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
          */
         put: operations["updateConfig"];
         post?: never;
@@ -10308,6 +10308,33 @@ export interface components {
             requires_restart?: boolean;
             /** @description Present in PUT responses. Always true on success. */
             saved?: boolean;
+        };
+        /**
+         * ConfigView
+         * @description The configuration map served by GET /api/v1/config and by a successful PUT /api/v1/config (config.Config serialized; secrets redacted as "[redacted]" placeholders). The map is open: only the fields the SPA reads with a contract of their own are listed here.
+         */
+        ConfigView: {
+            gateway?: components["schemas"]["ConfigViewGateway"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ConfigViewGateway
+         * @description The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+         */
+        ConfigViewGateway: {
+            /**
+             * @description The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+             * @example info
+             */
+            log_level?: string;
+            /**
+             * @description True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+             * @example false
+             */
+            readonly log_level_env_override?: boolean;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * SandboxStatus
@@ -23616,15 +23643,13 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The configuration map. */
+            /** @description The configuration map. gateway.log_level_env_override is true while OMNIPUS_LOG_LEVEL outranks the saved log level. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConfigView"];
                 };
             };
             401: components["responses"]["401Unauthorized"];
@@ -23645,18 +23670,16 @@ export interface operations {
             };
         };
         responses: {
-            /** @description The stored configuration after the write. */
+            /** @description The configuration after the write (the GET shape). */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConfigView"];
                 };
             };
-            /** @description Retention or Performance guard, protected agent defaults, or a merged result that does not decode. Nothing was written. */
+            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -30373,6 +30396,8 @@ export type RetentionSettings = components["schemas"]["RetentionSettings"];
 export type RetentionSettingsUpdate = components["schemas"]["RetentionSettingsUpdate"];
 export type RetentionSweepResult = components["schemas"]["RetentionSweepResult"];
 export type SandboxConfig = components["schemas"]["SandboxConfig"];
+export type ConfigView = components["schemas"]["ConfigView"];
+export type ConfigViewGateway = components["schemas"]["ConfigViewGateway"];
 export type SandboxStatus = components["schemas"]["SandboxStatus"];
 export type AuditEntry = components["schemas"]["AuditEntry"];
 export type AuditLogResponse = components["schemas"]["AuditLogResponse"];

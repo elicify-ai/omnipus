@@ -1932,6 +1932,21 @@ type ChannelRejectedSenders = {
   count: number;
   recent: Array<string>;
 };
+type ConfigView = Partial<
+  {
+    gateway: ConfigViewGateway;
+  } & {
+    [key: string]: any;
+  }
+>;
+type ConfigViewGateway = Partial<
+  {
+    log_level: string;
+    log_level_env_override: boolean;
+  } & {
+    [key: string]: any;
+  }
+>;
 type AuditLogResponse = {
   entries: Array<AuditEntry>;
   chain_status: "valid" | "broken" | "unknown";
@@ -5745,6 +5760,14 @@ export const MailboxListResponse: z.ZodType<MailboxListResponse> = z.object({
 export const MailboxCleanupRequest = z.object({
   cleanup_intent: z.string().min(1),
 });
+export const ConfigViewGateway: z.ZodType<ConfigViewGateway> = z
+  .object({ log_level: z.string(), log_level_env_override: z.boolean() })
+  .partial()
+  .passthrough();
+export const ConfigView: z.ZodType<ConfigView> = z
+  .object({ gateway: ConfigViewGateway })
+  .partial()
+  .passthrough();
 export const RotateTokenResponse: z.ZodType<RotateTokenResponse> = z.object({
   token: BearerToken.min(72)
     .max(81)
@@ -10798,7 +10821,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     description: `Returns the full configuration (config.Config serialized; secrets redacted as &quot;[redacted]&quot; placeholders). Read by Settings → Gateway and the SPA&#x27;s config round-trip.
 `,
     requestFormat: "json",
-    response: z.object({}).partial().passthrough(),
+    response: z.object({ gateway: ConfigViewGateway }).partial().passthrough(),
     errors: [
       {
         status: 401,
@@ -10811,7 +10834,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "put",
     path: "/config",
     alias: "updateConfig",
-    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904). A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
 `,
     requestFormat: "json",
     parameters: [
@@ -10821,11 +10844,11 @@ Includes session_start events from all agent stores and task lifecycle events.
         schema: z.object({}).partial().passthrough(),
       },
     ],
-    response: z.object({}).partial().passthrough(),
+    response: z.object({ gateway: ConfigViewGateway }).partial().passthrough(),
     errors: [
       {
         status: 400,
-        description: `Retention or Performance guard, protected agent defaults, or a merged result that does not decode. Nothing was written.
+        description: `Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written.
 `,
         schema: ErrorResponse,
       },

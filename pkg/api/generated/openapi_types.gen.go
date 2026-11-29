@@ -17047,6 +17047,33 @@ type CliValidateResponse struct {
 // CliValidateResponseReason Classification of the validation result. "ok": binary runs and reports a version, believed authenticated. "missing-binary": cli_path is empty or whitespace-only; nothing is started. A non-empty cli_path that is missing, not a regular file, or not executable is refused by the program-file check as "path-not-allowed" instead and is never started. "handshake-failed": the checked program could not be started, or ran but did not return a valid version-shaped response within the timeout. "unauthenticated": the binary runs and reports a version, but the local credential check found no usable credentials. "unknown-cli": the `cli` value is not one of the supported executors; no subprocess is spawned. "path-not-allowed": the shared program-file check refused cli_path (not absolute, missing, not a regular file, not executable for the gateway user on Linux/macOS, inside or linked through the Omnipus home, an agent home, a workspace, a mount, an extra folder the sandbox lets agents write or the per-user temporary folder (unless it is the shared /tmp), or the list of those folders could not be read in full); nothing is spawned. Ownership and writability of the program are the operator's responsibility and are not checked. Maps runner.ReasonOK (empty string) to "ok".
 type CliValidateResponseReason string
 
+// ConfigView The configuration map served by GET /api/v1/config and by a successful PUT /api/v1/config (config.Config serialized; secrets redacted as "[redacted]" placeholders). The map is open: only the fields the SPA reads with a contract of their own are listed here.
+type ConfigView struct {
+	// Gateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+	Gateway              *ConfigView_Gateway    `json:"gateway,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// ConfigView_Gateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+type ConfigView_Gateway struct {
+	// LogLevel The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+	LogLevel *string `json:"log_level,omitempty"`
+
+	// LogLevelEnvOverride True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+	LogLevelEnvOverride  *bool                  `json:"log_level_env_override,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// ConfigViewGateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+type ConfigViewGateway struct {
+	// LogLevel The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+	LogLevel *string `json:"log_level,omitempty"`
+
+	// LogLevelEnvOverride True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+	LogLevelEnvOverride  *bool                  `json:"log_level_env_override,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
 // ConfigurationActivationStatus Whether the saved configuration is active. A saved but inactive configuration is not completed work.
 type ConfigurationActivationStatus string
 
@@ -31720,6 +31747,240 @@ func (a ChannelConfigureResponse) MarshalJSON() ([]byte, error) {
 		object["apply_reason"], err = json.Marshal(a.ApplyReason)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'apply_reason': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ConfigView. Returns the specified
+// element and whether it was found
+func (a ConfigView) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigView
+func (a *ConfigView) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigView to handle AdditionalProperties
+func (a *ConfigView) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["gateway"]; found {
+		err = json.Unmarshal(raw, &a.Gateway)
+		if err != nil {
+			return fmt.Errorf("error reading 'gateway': %w", err)
+		}
+		delete(object, "gateway")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigView to handle AdditionalProperties
+func (a ConfigView) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Gateway != nil {
+		object["gateway"], err = json.Marshal(a.Gateway)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'gateway': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ConfigView_Gateway. Returns the specified
+// element and whether it was found
+func (a ConfigView_Gateway) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigView_Gateway
+func (a *ConfigView_Gateway) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigView_Gateway to handle AdditionalProperties
+func (a *ConfigView_Gateway) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["log_level"]; found {
+		err = json.Unmarshal(raw, &a.LogLevel)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level': %w", err)
+		}
+		delete(object, "log_level")
+	}
+
+	if raw, found := object["log_level_env_override"]; found {
+		err = json.Unmarshal(raw, &a.LogLevelEnvOverride)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level_env_override': %w", err)
+		}
+		delete(object, "log_level_env_override")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigView_Gateway to handle AdditionalProperties
+func (a ConfigView_Gateway) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.LogLevel != nil {
+		object["log_level"], err = json.Marshal(a.LogLevel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level': %w", err)
+		}
+	}
+
+	if a.LogLevelEnvOverride != nil {
+		object["log_level_env_override"], err = json.Marshal(a.LogLevelEnvOverride)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level_env_override': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ConfigViewGateway. Returns the specified
+// element and whether it was found
+func (a ConfigViewGateway) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigViewGateway
+func (a *ConfigViewGateway) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigViewGateway to handle AdditionalProperties
+func (a *ConfigViewGateway) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["log_level"]; found {
+		err = json.Unmarshal(raw, &a.LogLevel)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level': %w", err)
+		}
+		delete(object, "log_level")
+	}
+
+	if raw, found := object["log_level_env_override"]; found {
+		err = json.Unmarshal(raw, &a.LogLevelEnvOverride)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level_env_override': %w", err)
+		}
+		delete(object, "log_level_env_override")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigViewGateway to handle AdditionalProperties
+func (a ConfigViewGateway) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.LogLevel != nil {
+		object["log_level"], err = json.Marshal(a.LogLevel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level': %w", err)
+		}
+	}
+
+	if a.LogLevelEnvOverride != nil {
+		object["log_level_env_override"], err = json.Marshal(a.LogLevelEnvOverride)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level_env_override': %w", err)
 		}
 	}
 
