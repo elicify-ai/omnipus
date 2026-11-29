@@ -84,9 +84,8 @@ import (
 //     after the write IS read from the page: after a committed write the live
 //     config is the stored file's, so no projection is involved.
 //
-// Not in this group, driven by the next commits: (f3a) the null and the unknown
-// members of set_config, (f5) to (f8) the provider-row shapes, (g) to (j) and
-// (s).
+// Not in this group: (f3a) and (f7) are group F2, (f5), (f6) and (f8) are group
+// F3, and (g) to (j) and (s) are group G (the dispatcher lists the files).
 //
 // Mutations for CHECK (listed, not run by the author):
 //  1. an operation computed on the live typed config and saved whole (the old
@@ -218,6 +217,15 @@ type dwsFixture struct {
 // start leaves its bytes alone, which the same check proves.
 func dwsStart(t *testing.T, h *upgradefix.Home, settle bool) *dwsFixture {
 	t.Helper()
+	return dwsStartWith(t, h, settle, nil)
+}
+
+// dwsStartWith is dwsStart with a hook that runs after the start and before the
+// system tools are wired. The tools capture the gateway's reload function when
+// they are wired, so a row that must put its own reload function there (group G)
+// has to do it in this hook and not afterwards.
+func dwsStartWith(t *testing.T, h *upgradefix.Home, settle bool, beforeWire func(st *nsStart)) *dwsFixture {
+	t.Helper()
 	nsGuardProcess(t)
 	cfgPath := h.Path(upgradefix.ConfigRel)
 	if settle {
@@ -238,6 +246,9 @@ func dwsStart(t *testing.T, h *upgradefix.Home, settle bool) *dwsFixture {
 	rc.runningServices = &services{restAPIRef: st.api}
 	if rc.centralMCPReg == nil {
 		rc.centralMCPReg = tools.NewMCPRegistry()
+	}
+	if beforeWire != nil {
+		beforeWire(st)
 	}
 	rc.wireSystemTools()
 	return &dwsFixture{st: st, cfgPath: cfgPath, tool: func(name string) tools.Tool {

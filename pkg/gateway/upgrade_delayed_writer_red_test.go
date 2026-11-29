@@ -55,6 +55,16 @@ import "testing"
 //	   without touching a stored row; the reorder, equal-rows, removal and
 //	   addition shapes (R5-01, R6-01) lose no stored member, through set_config
 //	   (refused) and through configure_provider behind another writer.
+//	G1 named upgrade_delayed_writer_named_ops_red_test.go
+//	   Items (i), (j) and (s) of the row: what the live config holds after a
+//	   system-agent save that was refused (remove_mcp_server hitting the last-old-
+//	   value check of a deferred file, behind another writer) or that changed
+//	   nothing (set_config and configure_provider with the stored value) while the
+//	   stored file held newer values than the live config. The stored view is
+//	   installed after the refusal, nothing of the rejected change is published,
+//	   no normal reload runs while configMu is held (a tripwire in both places a
+//	   reload starts from), the retry after the repair succeeds, and an agent
+//	   another writer added in the window stays in the roster.
 //
 // Shared kit of every group: upgrade_delayed_writer_kit_red_test.go.
 //
@@ -68,4 +78,5 @@ func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("F1_system_agent_operations", dwSysagentGroup)
 	t.Run("F2_set_config_shapes", dwxSetConfigGroup)
 	t.Run("F3_provider_row_shapes", dwyProviderRowsGroup)
+	t.Run("G1_named_operation_results", dwzSystemAgentGroup)
 }
