@@ -26,6 +26,12 @@ import "testing"
 //	   delayed config.json writer (a command-line load converting an old file,
 //	   a named change, the real reload loader under a no-op flock) against a
 //	   gateway PATCH of plan to Deny, and a second converter that writes nothing.
+//	R  record upgrade_delayed_writer_record_red_test.go
+//	   Item (c) of the row, on Mia's agent record: ConvertAgentRecords parked
+//	   while Store.Update changes her plan override, its orientation twin (the
+//	   Update parked, the converter writes nothing) and two whole-record writer
+//	   pairs (UpdateRaw against Update, both orientations), each seen waiting by
+//	   the stack barrier before the parked writer is released.
 //
 // Shared kit of every group: upgrade_delayed_writer_kit_red_test.go.
 //
@@ -35,4 +41,5 @@ import "testing"
 func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("Q_once_per_write_over_rest", dwOnceGroup)
 	t.Run("C_config_json_delayed_writers", dwConfigGroup)
+	t.Run("R_agent_record_delayed_writers", dwRecordGroup)
 }

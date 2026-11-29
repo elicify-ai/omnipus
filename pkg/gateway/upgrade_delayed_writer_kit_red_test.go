@@ -245,7 +245,7 @@ func dwWaitLockWaiter(t *testing.T, what string, answered *dwRun, outcome func()
 			if outcome != nil {
 				how = " It ended: " + outcome() + "."
 			}
-			t.Fatalf("%s finished while the first writer was still parked inside the config writer lock.%s\n%s", what, how, dwDump())
+			t.Fatalf("%s finished while the first writer was still parked inside the file's writer lock.%s\n%s", what, how, dwDump())
 		}
 		if dwLockWaiters(frames...) >= 1 {
 			return
