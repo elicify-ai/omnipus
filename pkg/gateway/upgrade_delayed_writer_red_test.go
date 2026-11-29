@@ -32,6 +32,13 @@ import "testing"
 //	   Update parked, the converter writes nothing) and two whole-record writer
 //	   pairs (UpdateRaw against Update, both orientations), each seen waiting by
 //	   the stack barrier before the parked writer is released.
+//	F1 sysagent upgrade_delayed_writer_sysagent_red_test.go
+//	   Items (f), (f1), (f2), (f3) and (f4) of the row: the system agent's own
+//	   tools (configure_provider, remove_mcp_server, set_config) on the
+//	   gateway's real wiring against an earlier or a delayed writer of
+//	   config.json: the stored document read inside the lock keeps the other
+//	   writer's change, the unknown members and the converted skill values, the
+//	   live config equals the stored file afterwards, and the later commit wins.
 //
 // Shared kit of every group: upgrade_delayed_writer_kit_red_test.go.
 //
@@ -42,4 +49,5 @@ func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("Q_once_per_write_over_rest", dwOnceGroup)
 	t.Run("C_config_json_delayed_writers", dwConfigGroup)
 	t.Run("R_agent_record_delayed_writers", dwRecordGroup)
+	t.Run("F1_system_agent_operations", dwSysagentGroup)
 }
