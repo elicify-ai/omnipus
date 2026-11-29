@@ -36,9 +36,11 @@ import (
 	cryptorand "crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -682,8 +684,9 @@ func (t *ExecTool) grantEgressHosts(sessionID, agentID string, hosts []string, s
 // unless the session already holds the D8 network grant AND (D-13 fix) every
 // host the command names is already approved for this session (FR-044).
 // Returns whether the session's per-turn kernel policy should render
-// DefaultConnectPorts (true) or stay empty (false) — the caller
-// (turnKernelPolicy) applies this via applyAutoNetworkPosture — and the D-13
+// DefaultConnectPorts plus the egress proxy's port (true) or stay empty
+// (false) — the caller (turnKernelPolicy) passes this through turnNetwork to
+// sandbox.KernelPolicyForTurnWithNetwork — and the D-13
 // egress-proxy token (see grantEgressHosts) this call's child should present,
 // "" when there is none to present.
 //
@@ -912,31 +915,59 @@ func (t *ExecTool) enforceShellPermissionMode(ctx context.Context, command strin
 	return result, nil
 }
 
-// applyAutoNetworkPosture implements ADR-092 D8/FR-042 for bash's own
-// per-turn kernel policy: under Auto mode, outbound network is denied by
-// default and widens to exactly DefaultConnectPorts once the session holds
-// the D8 network grant.
+// turnNetwork is this bash call's per-call network input to the kernel
+// policy (ADR-092 D8/FR-042, corrected 2026-11-29 for #1044): the call's
+// mode and D8 grant, and the port of the egress proxy this tool owns —
+// read from the RUNNING proxy's listener address, never from gateway.port
+// or the config, because the proxy listens on a kernel-chosen loopback
+// port. The child's http_proxy/https_proxy point at exactly that port
+// (sandbox.ResolveLimits → Limits.EgressProxyAddr), so without it a granted
+// Auto call or an Ask call could not reach the proxy it is told to use.
 //
-// This mutates the ALREADY-RENDERED *sandbox.SandboxPolicy returned by
-// sandbox.KernelPolicyForTurn as a post-processing step, rather than
-// threading NetworkAutoDeny/NetworkGranted through sandbox.TurnPolicyInput
-// (which carries exactly those two fields, per lane L3's own work) —
-// TurnPolicyInput is boot-registered ONCE via sandbox.RegisterTurnPolicyBase
-// and sandbox.KernelPolicyForTurn(authored) exposes no per-call override of
-// it, so there is no seam in pkg/sandbox's PUBLISHED API for a per-turn,
-// per-mode decision to reach that struct without pkg/sandbox itself growing
-// a new parameter (out of this lane's scope — pkg/sandbox/** is lane L3's).
-// Mutating the returned, already-per-call policy value achieves the
-// byte-identical rendering DeriveKernelPolicy's own NetworkAutoDeny branch
-// would have produced (see derive_from_fspolicy.go's own doc comment):
-// BindPortRules always nil, ConnectPortRules either nil or exactly
-// sandbox.DefaultConnectPorts. handledAccessNet is installed unconditionally
-// on Linux ABI v4+ once the backend is constructed at boot
-// (sandbox_linux.go::computeRights — gated on ABI version alone, never on
-// whether a given call's ruleset carries any port rule), so an empty
-// ConnectPortRules here is a true kernel-enforced deny-all for this child's
-// connect(2), not "no restriction" — the same guarantee lane L3's own D8
-// doc comments make for the boot-registered path.
+// A proxy whose address does not parse to a non-zero port is an error, not
+// "no proxy": silently rendering without it would recreate the unreachable
+// proxy this exists to fix. The caller fails the call closed.
+func (t *ExecTool) turnNetwork(perm *shellPermissionResult) (sandbox.TurnNetwork, error) {
+	port, err := egressProxyListenerPort(t.proxy)
+	if err != nil {
+		return sandbox.TurnNetwork{}, err
+	}
+	auto := perm.mode == ShellModeAuto
+	return sandbox.TurnNetwork{
+		AutoDeny:        auto,
+		Granted:         auto && perm.networkGranted,
+		EgressProxyPort: port,
+	}, nil
+}
+
+// egressProxyListenerPort returns the port of proxy's actual listener, or 0
+// for a nil proxy (no proxy in force).
+func egressProxyListenerPort(proxy *sandbox.EgressProxy) (uint16, error) {
+	if proxy == nil {
+		return 0, nil
+	}
+	_, portText, err := net.SplitHostPort(proxy.Addr())
+	if err != nil {
+		return 0, fmt.Errorf("egress proxy listener address %q: %w", proxy.Addr(), err)
+	}
+	port, err := strconv.ParseUint(portText, 10, 16)
+	if err != nil {
+		return 0, fmt.Errorf("egress proxy listener address %q: port: %w", proxy.Addr(), err)
+	}
+	if port == 0 {
+		return 0, fmt.Errorf("egress proxy listener address %q has port 0, not a bound listener", proxy.Addr())
+	}
+	return uint16(port), nil
+}
+
+// applyAutoNetworkPosture is ADR-092 D8/FR-042's original post-processing
+// form of the Auto network posture, WITHOUT the egress proxy port: outbound
+// network denied by default, exactly DefaultConnectPorts once granted, bind
+// rules always cleared. turnKernelPolicy no longer calls it — the posture is
+// now rendered inside sandbox.DeriveKernelPolicy from turnNetwork's per-call
+// input, which also carries the proxy listener port (#1044). It has no
+// production caller; it remains only because TestApplyAutoNetworkPosture
+// still pins it, and goes once that test is reconciled.
 func applyAutoNetworkPosture(policy *sandbox.SandboxPolicy, networkGranted bool) {
 	if policy == nil {
 		return

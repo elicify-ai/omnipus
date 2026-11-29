@@ -50,7 +50,8 @@ shell-spawned process can technically bind anywhere. Plan to upgrade to kernel
 On Linux kernels with Landlock ABI v4 (kernel 6.8 and later for the gateway's tested baseline; see `pkg/sandbox/sandbox_linux.go:67`), `connect(2)` from the gateway and every forked child is restricted to the union of:
 
 - **`{53, 80, 443}`** — DNS, HTTP, HTTPS. The minimal set required by the gateway's outbound LLM/provider calls and the egress proxy's upstream connections. Defined as `sandbox.DefaultConnectPorts` in `pkg/sandbox/sandbox.go`.
-- **`cfg.Sandbox.DevServerPortRange`** — every port in the configured range (default `[18000, 18999]`). Lets children connect back to gateway-owned dev servers, the egress proxy, and other agents' running web_serve sessions.
+- **`cfg.Sandbox.DevServerPortRange`** — every port in the configured range (default `[18000, 18999]`). Lets children connect back to gateway-owned dev servers and other agents' running web_serve sessions.
+- **The egress proxy's own port** — the proxy listens on a random loopback port the kernel picks at start-up, which is not inside the dev-server range. A `bash` command's per-turn policy adds that one port: in Ask mode always, and under Auto-approve only after a network prompt was approved (an unapproved Auto command still gets no outbound ports at all). Like every rule here it is port-level, so it also matches that port number on other hosts; because the port is random and high, the extra exposure is negligible (ADR-092 D8 correction, 2026-11-29).
 
 Any `connect(2)` to a destination port outside that union returns `EACCES` from the kernel. This closes the raw-TCP-egress hole documented as threat **C4** in the insider-pentest report: a child issuing `socket() + connect()` directly (bypassing `HTTP_PROXY` env vars) can no longer reach unauthorised ports — including SSH (22), MySQL (3306), Redis (6379), or arbitrary backdoor channels on uncommon ports such as the redteam test target `127.0.0.1:1`.
 

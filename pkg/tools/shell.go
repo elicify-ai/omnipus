@@ -858,11 +858,13 @@ func escapeSweepMountsUnresolvedNote() string {
 // restore the very cross-agent reach this exists to remove.
 // perm is ADR-092's resolved permission state for this call (nil for the
 // document probe, which bypasses the whole D1/D3/D7/D8 machinery — see
-// executeRun). When perm is non-nil and its mode is Auto, the returned
-// policy's PathGrants render the D7 widenings already resolved this call
-// (via ResolveTurnFSPolicy's grant-overlay parameter) and its network
-// posture is set by applyAutoNetworkPosture (D8) — deny-by-default unless
-// perm.networkGranted.
+// executeRun). When perm is non-nil, the call's network facts reach the
+// single derivation through sandbox.KernelPolicyForTurnWithNetwork
+// (turnNetwork): under Auto the returned policy's PathGrants render the D7
+// widenings already resolved this call (via ResolveTurnFSPolicy's
+// grant-overlay parameter) and its network posture is D8's — deny-by-default
+// unless perm.networkGranted; under Ask and a granted Auto call the egress
+// proxy's actual listener port is also reachable (#1044).
 func (t *ExecTool) turnKernelPolicy(ctx context.Context, cwd string, rt environmentsetup.RuntimeEnv, doc documentEnvLayer, perm *shellPermissionResult) (*sandbox.SandboxPolicy, error) {
 	if !sandbox.TurnPolicyBaseInstalled() {
 		return nil, nil
@@ -881,16 +883,23 @@ func (t *ExecTool) turnKernelPolicy(ctx context.Context, cwd string, rt environm
 	// appended after. augmentKernelPolicy below keeps adding the same rules
 	// additively for the child env composition; the denial no longer depends
 	// on it.
-	policy, err := sandbox.KernelPolicyForTurn(authored, turnAllowRoots(rt, doc, authored.HomeGuard.SkillFolders)...)
+	allowRoots := turnAllowRoots(rt, doc, authored.HomeGuard.SkillFolders)
+	var policy *sandbox.SandboxPolicy
+	if perm == nil {
+		policy, err = sandbox.KernelPolicyForTurn(authored, allowRoots...)
+	} else {
+		network, netErr := t.turnNetwork(perm)
+		if netErr != nil {
+			return nil, netErr
+		}
+		policy, err = sandbox.KernelPolicyForTurnWithNetwork(authored, network, allowRoots...)
+	}
 	if err != nil || policy == nil {
 		return policy, err
 	}
 	augmented, err := t.augmentKernelPolicy(*policy, cwd, rt, doc)
 	if err != nil {
 		return nil, fmt.Errorf("apply runtime sandbox access: %w", err)
-	}
-	if perm != nil && perm.mode == ShellModeAuto {
-		applyAutoNetworkPosture(&augmented, perm.networkGranted)
 	}
 	return &augmented, nil
 }
