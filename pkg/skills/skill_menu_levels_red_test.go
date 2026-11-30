@@ -25,9 +25,11 @@ package skills
 // BuildSkillsMenu (the real builder, which asks the level authority through a
 // function). This reconciliation binds the tests to those two named
 // production functions; the seam is gone. No expected value changed: every
-// one is the spec's. The earlier header of this file put a sentence in quotation
-// marks and called it C-15 text; the spec has no such sentence (the quotation
-// check found it), the Deny oracle is the sentence quoted above.
+// one is the spec's. The earlier header of this file quoted the C-1 table cells
+// in lower case, not word for word; this header quotes word for word. C-15 holds
+// a second source for the Deny row: "For skills, a Deny removes the skill from
+// the menu, from search and from the loadable folders (C-11) from the next
+// turn."
 //
 // Not covered here, on purpose: the rebuild half of S-43 (the menu-freeze
 // generation key gains a hash of the agent's skill outcomes and levels) is
