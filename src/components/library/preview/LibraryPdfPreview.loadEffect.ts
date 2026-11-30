@@ -304,7 +304,7 @@ async function acquirePdfBytes(run: PdfLoadRun, params: PdfLoadParams): Promise<
   const downloadTimer = setTimeout(() => {
     downloadTimedOut = true
     run.abort.abort()
-  }, downloadTimeoutMs())
+  }, downloadTimeoutMs(params.source))
   try {
     const read = await fetchPdfBytes(params.workspaceId, params.entryPath, run.abort.signal, params.source)
     // The office source always reads back `version: null` (epic #2034,
@@ -315,7 +315,7 @@ async function acquirePdfBytes(run: PdfLoadRun, params: PdfLoadParams): Promise<
   } catch (err) {
     if (downloadTimedOut) {
       throw new Error(
-        `This PDF did not finish downloading within ${Math.round(downloadTimeoutMs() / 1000)} seconds. ` +
+        `This PDF did not finish downloading within ${Math.round(downloadTimeoutMs(params.source) / 1000)} seconds. ` +
           `That is the network connection, not the PDF parser — check the connection and try again.`,
         { cause: err },
       )

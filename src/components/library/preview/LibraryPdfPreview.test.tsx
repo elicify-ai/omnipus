@@ -25,6 +25,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { LibraryVersionedResult } from '@/lib/api'
 import type { PreviewHeaderSlotProvider as PreviewHeaderSlotProviderType } from './previewHeaderSlot'
 
 // Rebound fresh in beforeEach, from the SAME `vi.resetModules()` generation
@@ -1510,12 +1511,22 @@ describe('LibraryPdfPreview — the office source is strictly view-only (spec T-
       'the office fetch must not go through downloadLibraryFileVersioned — it is the only version-token source, so a call here means the office path captured a token (FR-019)',
     ).toHaveLength(0)
 
-    // (c) No edit/fill/sign entry. Absent satisfies the spec outright; a
-    // present control must at least be disabled (canEdit false).
-    const edit = screen.queryByTestId('library-pdf-mode-edit')
-    if (edit) expect(edit, 'the office source must not offer Edit (FR-019, S-16)').toBeDisabled()
-    const signature = screen.queryByTestId('library-pdf-add-signature')
-    if (signature) expect(signature, 'the office source must not offer a signature (FR-019)').toBeDisabled()
+    // (c) No edit/fill/sign entry — ABSENT, not merely disabled (CHECK
+    // finding 3, fix round 2). The spec (FR-019, S-16) says the View/Edit
+    // switch "is not rendered" and no fill/sign control exists; a rendered
+    // but disabled control would ship a dead Edit affordance on a view-only
+    // converted PDF and still pass the old `if (edit) toBeDisabled()` shape
+    // (measured in the CHECK audit: the disabled-switch mutant stayed green
+    // at 39/39). Absence strictly subsumes "not enabled": this acceptance
+    // set is a strict subset of the old one.
+    expect(
+      screen.queryByTestId('library-pdf-mode-edit'),
+      'the office source must not render the View/Edit switch at all — disabled is not enough (FR-019, S-16)',
+    ).toBeNull()
+    expect(
+      screen.queryByTestId('library-pdf-add-signature'),
+      'the office source must not render a signature entry at all (FR-019, S-16)',
+    ).toBeNull()
 
     // (d) The save path is unreachable: no PUT anywhere, and the binary save
     // (putLibraryContentBinary, the write that would corrupt the .docx) was
@@ -1577,5 +1588,208 @@ describe('LibraryPdfPreview — the office error card (spec T-16, S-5/S-10)', ()
     fireEvent.click(screen.getByTestId('library-pdf-retry'))
     await waitFor(() => expect(mockedOffice).toHaveBeenCalledTimes(2))
     expect(mockedOffice.mock.calls[1].slice(0, 2)).toEqual(mockedOffice.mock.calls[0].slice(0, 2))
+  })
+})
+
+// ===========================================================================
+// Epic #2034 landing 1, fix round 2 — the office fetch waits for the SERVER,
+// not for the 120 s download clock (CHECK finding 1; chief ruling, binding).
+//
+// The server's conversion budget is preview.CallTimeout = 120 s INCLUDING the
+// wait for the single office slot, and the server's 504 sentence is what the
+// person must see. The client's byte-download clock (PDF_DOWNLOAD_TIMEOUT_MS
+// = 120_000) starts FIRST, so on a stalled conversion the client wins: the
+// viewer aborts at 120 s and renders "That is the network connection…"
+// instead of the server's 504 sentence. The ruling gives the OFFICE fetch its
+// own deadline — OFFICE_PDF_TIMEOUT_MS = 150_000, placed next to
+// PDF_DOWNLOAD_TIMEOUT_MS in LibraryPdfPreview.tsx — long enough for the
+// server's 504 to arrive first; the network message may then never mask it.
+//
+// RED reasons, 2026-11-30 (all three office-clock tests fail now):
+//   1. the constants test — OFFICE_PDF_TIMEOUT_MS does not exist yet
+//      ("expected undefined to be 150000"); this is the named RED reason.
+//   2. the 120 s / 150 s clock test — downloadTimeoutMs() guards the office
+//      fetch too today, so the fetch IS aborted at 120 s.
+//   3. the stalled-then-504 test — that abort lands the network message on
+//      the card, so the server's 504 sentence never shows.
+// The fourth test (the default source still times out at 120 s) passes by
+// design today and is the regression guard: fix round 2's new clock must not
+// move the DOWNLOAD source's shipped 120 s deadline.
+//
+// Fake timers drive the REAL constants — no __setPdfDownloadTimeoutForTests
+// override, which would erase the very number under test. RTL's waitFor is
+// never used here (it cannot see fake-timer advancement under Vitest); every
+// step is act() + advanceTimersByTimeAsync + synchronous queries. The fetch
+// stand-ins sit at the process edge (the api module's byte fetch), model a
+// STALLED server the way a real fetch does — never settling on their own,
+// rejecting only when the caller's abort signal fires — so the only thing
+// that can end the wait is the component's own clock.
+// ===========================================================================
+
+describe('LibraryPdfPreview — the office fetch waits for the server, not the download clock (fix round 2, finding 1)', () => {
+  // The route's one fixed 504 sentence (spec §3.2; the Go side pins the same
+  // string in rest_library_office_pdf_test.go::officePdfTimeoutSentence).
+  const TIMEOUT_SENTENCE = 'The conversion to PDF took longer than the 120-second limit.'
+  // The fragment that identifies the component's own network-blame message
+  // ("…That is the network connection, not the PDF parser…") — the text the
+  // ruling forbids on a stalled-then-504 load.
+  const NETWORK_MESSAGE_FRAGMENT = 'That is the network connection'
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** A byte-fetch stand-in for one stalled load: never settles on its own,
+   *  records whether the caller's abort fired, and can be handed the
+   *  server's late 504 (which a real server answers in exactly the window
+   *  this ruling is about — after the old 120 s client clock, inside the
+   *  150 s one). Generic over the fetch's own resolved shape, so the same
+   *  stand-in models both the office bytes fetch and the versioned
+   *  download. */
+  function stalledFetch<T>(signal?: AbortSignal): {
+    promise: Promise<T>
+    aborts: () => boolean
+    answer504: () => void
+  } {
+    let aborted = false
+    let rejectPending: ((err: unknown) => void) | undefined
+    const promise = new Promise<T>((_resolve, reject) => {
+      rejectPending = reject
+      signal?.addEventListener('abort', () => {
+        aborted = true
+        reject(new DOMException('The operation was aborted.', 'AbortError'))
+      })
+    })
+    return {
+      promise,
+      aborts: () => aborted,
+      answer504: () => rejectPending?.(new ApiError(504, TIMEOUT_SENTENCE, { code: 'office_preview_timed_out' })),
+    }
+  }
+
+  /** Drains the mount→pool→assets→import chain until the byte fetch is
+   *  genuinely in flight (the instrument gate every clock step below relies
+   *  on), without advancing the fake clock past 0. Takes the mock's call
+   *  list itself. */
+  async function drainToInFlightFetch(mockCalls: unknown[]): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(
+      mockCalls,
+      'instrument: the byte fetch must be in flight before any clock is advanced',
+    ).toHaveLength(1)
+  }
+
+  it('declares OFFICE_PDF_TIMEOUT_MS = 150_000 beside the download timeout (chief ruling)', async () => {
+    const mod = await import('./LibraryPdfPreview')
+    const officeTimeout = (mod as { OFFICE_PDF_TIMEOUT_MS?: number }).OFFICE_PDF_TIMEOUT_MS
+    expect(
+      officeTimeout,
+      'OFFICE_PDF_TIMEOUT_MS does not exist yet — the named RED reason of fix round 2. Declare it (150_000, ms) next to PDF_DOWNLOAD_TIMEOUT_MS in LibraryPdfPreview.tsx and make it the office fetch\'s byte-download deadline (chief ruling: server budget preview.CallTimeout = 120 s including the slot queue, plus a 30 s margin)',
+    ).toBe(150_000)
+    expect(
+      mod.PDF_DOWNLOAD_TIMEOUT_MS,
+      'the download clock itself is unchanged — the office clock is a separate constant, not a raise of the shared one',
+    ).toBe(120_000)
+  })
+
+  it('does not abort the office fetch at 120 s; aborts it by 150 s when the server never answers', async () => {
+    vi.useFakeTimers()
+    const { api } = await renderOfficePreview('office-pdf')
+    let stalled: { promise: Promise<ArrayBuffer>; aborts: () => boolean; answer504: () => void } | undefined
+    vi.mocked(api.fetchLibraryOfficePdf).mockImplementationOnce((_ws, _path, signal) => {
+      stalled = stalledFetch<ArrayBuffer>(signal)
+      return stalled.promise
+    })
+    await drainToInFlightFetch(vi.mocked(api.fetchLibraryOfficePdf).mock.calls)
+    if (!stalled) throw new Error('instrument: the office fetch never started')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(
+      stalled.aborts(),
+      'the office fetch must NOT be aborted at 120 s — the download clock (PDF_DOWNLOAD_TIMEOUT_MS) guards it today, so the client wins the race against the server\'s own 120 s budget and its 504 sentence never arrives (chief ruling, finding 1)',
+    ).toBe(false)
+    expect(
+      screen.queryByTestId('library-pdf-error'),
+      'no error card at 120 s — the server still has time to answer its 504',
+    ).toBeNull()
+    expect(screen.queryByTestId('library-pdf-loading')).not.toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    expect(
+      stalled.aborts(),
+      'when the server never answers at all, the office fetch must abort by OFFICE_PDF_TIMEOUT_MS (150 s) — the viewer may not wait forever either',
+    ).toBe(true)
+    expect(
+      screen.getByTestId('library-pdf-error'),
+      'the pure-timeout card states the clock that actually fired, so the card and the clock cannot disagree',
+    ).toHaveTextContent('150 seconds')
+  })
+
+  it("shows the server's 504 sentence — never the network message — when the stalled server answers just past 120 s", async () => {
+    vi.useFakeTimers()
+    const { api } = await renderOfficePreview('office-pdf')
+    let stalled: { promise: Promise<ArrayBuffer>; aborts: () => boolean; answer504: () => void } | undefined
+    vi.mocked(api.fetchLibraryOfficePdf).mockImplementationOnce((_ws, _path, signal) => {
+      stalled = stalledFetch<ArrayBuffer>(signal)
+      return stalled.promise
+    })
+    await drainToInFlightFetch(vi.mocked(api.fetchLibraryOfficePdf).mock.calls)
+    if (!stalled) throw new Error('instrument: the office fetch never started')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(
+      screen.queryByTestId('library-pdf-error'),
+      'precondition: at 120 s the viewer must still be waiting — aborting here is what lands the network message instead of the server\'s 504 sentence (chief ruling, finding 1)',
+    ).toBeNull()
+
+    stalled.answer504()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const card = screen.getByTestId('library-pdf-error')
+    expect(card, "the server's 504 sentence must land verbatim on the one error card (FR-021, S-8)").toHaveTextContent(TIMEOUT_SENTENCE)
+    expect(
+      card,
+      'the network message must never replace the server\'s 504 sentence — "the person must always see the server\'s 504 sentence, never the network message" (chief ruling)',
+    ).not.toHaveTextContent(NETWORK_MESSAGE_FRAGMENT)
+  })
+
+  it("the default source's download still times out at 120 s (regression guard on the shipped clock)", async () => {
+    vi.useFakeTimers()
+    const { api } = await renderOfficePreview(undefined)
+    let stalledDownload:
+      | { promise: Promise<LibraryVersionedResult<ArrayBuffer>>; aborts: () => boolean; answer504: () => void }
+      | undefined
+    vi.mocked(api.downloadLibraryFileVersioned).mockImplementationOnce((_ws, _path, signal) => {
+      stalledDownload = stalledFetch<LibraryVersionedResult<ArrayBuffer>>(signal)
+      return stalledDownload.promise
+    })
+    await drainToInFlightFetch(vi.mocked(api.downloadLibraryFileVersioned).mock.calls)
+    if (!stalledDownload) throw new Error('instrument: the download fetch never started')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(119_999)
+    })
+    expect(stalledDownload.aborts(), 'one millisecond inside the boundary, the download must still be waiting').toBe(false)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(
+      stalledDownload.aborts(),
+      'a normal PDF download still aborts at exactly PDF_DOWNLOAD_TIMEOUT_MS (120 s) — the office clock must not have moved it',
+    ).toBe(true)
+    expect(
+      screen.getByTestId('library-pdf-error'),
+      'the download timeout card names the 120 s clock that fired (SILENT-FAILURES-pdf-pool finding 3, unchanged)',
+    ).toHaveTextContent('120 seconds')
   })
 })

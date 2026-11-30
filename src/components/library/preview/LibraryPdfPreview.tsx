@@ -332,6 +332,14 @@ export const PDF_FIRST_PAGE_TIMEOUT_MS = 45_000
  *  involved at all. */
 export const PDF_DOWNLOAD_TIMEOUT_MS = 120_000
 
+/** Deadline for the office-pdf fetch ONLY (epic #2034, chief ruling): the
+ *  server's budget (preview.CallTimeout, 120 s, including the wait for the
+ *  one LibreOffice slot) plus a 30 s margin. The client must not abort before
+ *  the server can answer its own 504, so a stalled conversion shows the
+ *  server's sentence, never the network message. The normal PDF download
+ *  keeps `PDF_DOWNLOAD_TIMEOUT_MS`. */
+export const OFFICE_PDF_TIMEOUT_MS = 150_000
+
 /** Test-only override for `PDF_DOWNLOAD_TIMEOUT_MS`, mirroring
  *  `__setPdfFirstPageTimeoutForTests` below. Production never calls this;
  *  `null` restores the real value. */
@@ -339,8 +347,8 @@ let downloadTimeoutOverrideMs: number | null = null
 export function __setPdfDownloadTimeoutForTests(ms: number | null): void {
   downloadTimeoutOverrideMs = ms
 }
-export function downloadTimeoutMs(): number {
-  return downloadTimeoutOverrideMs ?? PDF_DOWNLOAD_TIMEOUT_MS
+export function downloadTimeoutMs(source?: PdfBytesSource): number {
+  return downloadTimeoutOverrideMs ?? (source === 'office-pdf' ? OFFICE_PDF_TIMEOUT_MS : PDF_DOWNLOAD_TIMEOUT_MS)
 }
 
 /** How long a SINGLE PDF.js runtime-asset request may hang before the probe

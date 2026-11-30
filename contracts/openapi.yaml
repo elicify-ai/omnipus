@@ -10951,7 +10951,8 @@ paths:
         .../download: 400 for a missing or invalid path, 403 if path
         resolves outside the workspace's work tree, 404 if the workspace or
         file does not exist or path names a directory. The conversion is
-        cached in memory, keyed by the source file's content. The PDF
+        cached in memory, keyed by the source file's content. The request
+        answers within 120 s, or 504 office_preview_timed_out. The PDF
         renderer component is not needed. Errors carry a code (see
         ErrorResponse) and a fixed sentence that never contains a path.
       tags:

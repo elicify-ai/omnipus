@@ -45,6 +45,7 @@ package gateway
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -54,6 +55,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/preview"
@@ -67,6 +69,14 @@ const (
 	officePdfContentSentence = "This file can't be previewed: it is not a readable .docx, .xlsx or .pptx. It may be password-protected or damaged."
 	officePdfRegisterFix     = "omnipus office register"
 	officePdfGenericFailed   = "LibreOffice could not convert this file into a PDF."
+	// officePdfTimeoutSentence is the route's ONE fixed 504 sentence (§3.2:
+	// "Fixed sentence stating the time limit"; the wording is the server's,
+	// adjusted under omnipus-voice like every other fixed sentence here).
+	// Pinned exactly — the SPA test in
+	// src/components/library/preview/LibraryPdfPreview.test.tsx injects this
+	// same sentence for its stalled-then-504 card, so the two ends cannot
+	// drift apart silently; a wording change updates both in one change.
+	officePdfTimeoutSentence = "The conversion to PDF took longer than the 120-second limit."
 )
 
 // officePdfData is the D-1 style minimal valid OOXML .docx: a zip whose
@@ -85,6 +95,13 @@ func officePdfData(t *testing.T, marker string) []byte {
 // officePdfZip builds a real zip archive from the named files, in sorted name
 // order (deterministic bytes).
 func officePdfZip(t *testing.T, files map[string]string) []byte {
+	return officePdfZipMethod(t, files, zip.Deflate)
+}
+
+// officePdfZipMethod is officePdfZip with the per-entry storage method made
+// explicit; zip.Store keeps every byte literal so the stall fixture's grep
+// can find its marker in the input.
+func officePdfZipMethod(t *testing.T, files map[string]string, method uint16) []byte {
 	t.Helper()
 	names := make([]string, 0, len(files))
 	for name := range files {
@@ -94,7 +111,7 @@ func officePdfZip(t *testing.T, files map[string]string) []byte {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, name := range names {
-		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		h := &zip.FileHeader{Name: name, Method: method}
 		w, err := zw.CreateHeader(h)
 		require.NoError(t, err)
 		_, err = w.Write([]byte(files[name]))
@@ -102,6 +119,23 @@ func officePdfZip(t *testing.T, files map[string]string) []byte {
 	}
 	require.NoError(t, zw.Close())
 	return buf.Bytes()
+}
+
+// officePdfStallData is the 504 rows' input: a valid minimal OOXML .docx
+// (the content check accepts it) whose entries are STORED (uncompressed) so
+// the tests/officepreview stall fixture finds OfficeStallMarker literally in
+// in/document.docx and stalls — officePdfData's deflated package would hide
+// the marker bytes from grep. A file WITHOUT the marker is built by
+// officePdfData as usual and converts immediately, which is what makes "the
+// slot is released afterwards — a following conversion succeeds" (S-24)
+// observable in bounded time.
+func officePdfStallData(t *testing.T) []byte {
+	files := map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+		"_rels/.rels":         `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+		"word/document.xml":   `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>stall ` + officepreview.OfficeStallMarker + `</w:t></w:r></w:p></w:body></w:document>`,
+	}
+	return officePdfZipMethod(t, files, zip.Store)
 }
 
 // officePdfOLEEncrypted is D-10/D-21's password-protected document: an OLE
@@ -148,6 +182,26 @@ func (f *officePdfFixture) get(t *testing.T, path string) *httptest.ResponseReco
 func (f *officePdfFixture) download(t *testing.T, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	return libGet(t, f.api, "/api/v1/library/"+f.wsID+"/download?path="+url.QueryEscape(path))
+}
+
+// getWithin drives the route with a TEST-OWNED request deadline — the short
+// clock of the 504 rows. The handler's production line,
+// context.WithDeadline(r.Context(), time.Now().Add(preview.CallTimeout)),
+// inherits the earlier parent deadline unchanged, and Go propagates the
+// parent deadline's error as context.DeadlineExceeded (verified in
+// isolation, logs/probe-deadline.log) — so the REAL deadline→timed-out
+// classification (stopFailure → classifyConvertFailure → route 504) runs.
+// No production seam was added or is wanted (PM ruling on the 504/busy rows:
+// a test-only stall, no production change just to make a test possible); the
+// full 120 s wall clock stays with the real-program CI job's rows.
+func (f *officePdfFixture) getWithin(t *testing.T, path string, within time.Duration) *httptest.ResponseRecorder {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), within)
+	t.Cleanup(cancel)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/library/"+f.wsID+"/office-pdf?path="+url.QueryEscape(path), nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	f.api.HandleLibrary(w, req)
+	return w
 }
 
 // requireRouteExists is the RED probe: the unimplemented dispatch case falls to
@@ -217,6 +271,29 @@ func officePdfSharedRealOffice(t *testing.T, withRenderer bool) {
 	t.Helper()
 	svc := officepreview.Service(t, true, withRenderer)
 	officePdfUseShared(t, svc)
+}
+
+// officePdfSharedStallOffice publishes a shared service whose office
+// component is the tests/officepreview STALL fixture (stall.go): registered,
+// fingerprinted, resolving "ready" — the same "the conversion step is really
+// reached" instrument the TrustedOffice helper asserts, with a converter
+// that stalls on the marker input and succeeds immediately otherwise. It
+// returns the service so a test can hold the single office slot itself to
+// model a stalled conversion (or an agent's preview_document) holding it.
+func officePdfSharedStallOffice(t *testing.T, f *officePdfFixture) *preview.Service {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(f.api.homePath)
+	require.NoError(t, err)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	root := filepath.Join(officepreview.OwnRoot(t), "office-gw-stall")
+	officepreview.StallOffice(t, resolved, root, officepreview.OfficeStallMarker)
+	svc, err := preview.New(preview.Config{Home: resolved, Self: self, Resolver: &component.Resolver{Home: resolved, Executable: self}})
+	require.NoError(t, err)
+	require.Equal(t, "ready", svc.ComponentStatus().Office,
+		"instrument: the stall fixture must resolve so the conversion step is really reached")
+	officePdfUseShared(t, svc)
+	return svc
 }
 
 // --- T-6 --------------------------------------------------------------------
@@ -326,24 +403,32 @@ func TestLibraryOfficePDF_ErrorCodesTable(t *testing.T) {
 		require.NotContains(t, message, "no readable PDF", "raw conversion text is never sent (FR-010)")
 	})
 
-	// S-8/D-24: the timed-out mapping. BLOCKED beyond the missing route: the
-	// route's deadline is the fixed preview.CallTimeout (§4.4 forbids a new
-	// setting) and no stall fixture exists for real LibreOffice, so no runner
-	// can reach "past the deadline" in bounded time — flagged in the RED
-	// report; the wrapper's deadline classification is pinned in pkg/preview
-	// (TestServiceConvertOffice_Classification), and this row remains the
-	// route-mapping tripwire for the real-program job.
+	// S-8/D-11: the timed-out mapping, really reached in bounded time (fix
+	// round 2). The old shape of this row fatalled BLOCKED: the route's
+	// deadline is the fixed preview.CallTimeout (§4.4 forbids a new setting)
+	// and no stall existed, so the request converted fine and never reached
+	// the mapping. Now the conversion is the tests/officepreview STALL
+	// fixture, killed by the call's deadline; the short clock is the
+	// request's own context deadline (test-owned input — the production
+	// WithDeadline(r.Context(), …+CallTimeout) inherits it unchanged and Go
+	// propagates the parent deadline as DeadlineExceeded, which
+	// classifyConvertFailure maps to ConvertTimedOut). No production seam was
+	// added (PM ruling on the 504 rows); the full 120 s wall clock stays the
+	// real-program job's row, and the wrapper's deadline classification is
+	// additionally pinned in pkg/preview
+	// (TestServiceConvertOffice_Classification).
 	t.Run("504 timed out", func(t *testing.T) {
-		data := officePdfData(t, "timeout")
+		data := officePdfStallData(t)
 		f.seed(t, "stalled.docx", data)
-		officePdfSharedRealOffice(t, false)
-		w := f.get(t, "stalled.docx")
+		officePdfSharedStallOffice(t, f)
+		w := f.getWithin(t, "stalled.docx", 2*time.Second)
 		requireRouteExists(t, w)
-		if w.Code != http.StatusGatewayTimeout {
-			t.Fatalf("BLOCKED: the 504 row needs a conversion that exceeds the fixed 120 s deadline; got status %d with body %s — no stall fixture exists for real LibreOffice and the spec forbids a new setting (see RED report, T-21)", w.Code, w.Body.String())
-		}
 		message := requireEnvelopeError(t, w, http.StatusGatewayTimeout, "office_preview_timed_out", f.api.homePath, "stalled.docx")
-		require.Contains(t, message, "120", "the 504 sentence states the time limit (§3.2)")
+		require.Equal(t, officePdfTimeoutSentence, message,
+			"the 504 message is the ONE fixed sentence stating the time limit (§3.2) — pinned so this route and the SPA card cannot drift")
+		require.Contains(t, message, "120", "the 504 sentence states the time limit in plain words (§3.2)")
+		require.NotEqual(t, http.StatusTooManyRequests, w.Code,
+			"there is no 429/busy code on this route (§3.2 'not adopted')")
 	})
 }
 
@@ -599,26 +684,51 @@ func TestLibraryOfficePDF_ContentMismatch415(t *testing.T) {
 
 func TestLibraryOfficePDF_BusySlotTimesOut504(t *testing.T) {
 	f := newOfficePdfFixture(t)
-	data := officePdfData(t, "busy slot")
+	data := officePdfStallData(t)
 	f.seed(t, "second.docx", data)
+	// A file WITHOUT the stall marker: the fixture converter serves it
+	// immediately, which is what makes the release oracle below observable.
+	f.seed(t, "quick.docx", officePdfData(t, "after release"))
 	requireRouteExists(t, f.get(t, "second.docx"))
 
-	// D-24: a stalled conversion holding the single office slot past the
-	// deadline, a second request waiting → 504 with the fixed sentence and no
-	// busy code. Two blockers recorded in the RED report: the route's
-	// deadline is the fixed preview.CallTimeout (no setting may exist to
-	// shorten it, §4.4) and no stall fixture exists for real LibreOffice, so
-	// the wait-past-deadline cannot be produced in bounded time on any
-	// runner. The classification behind this mapping (deadline → timed out,
-	// queue wait inside the budget) is pinned by
-	// TestServiceConvertOffice_Classification in pkg/preview; this row stays
-	// as the route-mapping tripwire for the real-program job if a stall
-	// fixture lands there.
-	officePdfSharedRealOffice(t, false)
-	w := f.get(t, "second.docx")
+	// D-24/S-24, in bounded time. The single office slot is held while the
+	// second request waits: the holder here is the test's own admission on
+	// the SAME shared service the route drives (preview.Shared) — the exact
+	// state a stalled conversion (or an agent's preview_document) presents to
+	// a queued request; the slot is production state, the holder is
+	// test-owned, and no production code changed to make this possible (PM
+	// ruling on the 504/busy rows). The waiting request carries a short
+	// TEST-OWNED request deadline (getWithin): the route's production
+	// WithDeadline(r.Context(), …+preview.CallTimeout) inherits it unchanged,
+	// Admit's queue wait fails with the inherited DeadlineExceeded, and the
+	// real classification answers 504 — the queue wait is inside the budget,
+	// with the same code and sentence as any other timeout and no busy code.
+	svc := officePdfSharedStallOffice(t, f)
+
+	held, err := svc.Admit(context.Background(), true)
+	require.NoError(t, err, "instrument: the slot is free; the test takes it to model a busy office slot")
+
+	w := f.getWithin(t, "second.docx", 2*time.Second)
 	requireRouteExists(t, w)
+	message := requireEnvelopeError(t, w, http.StatusGatewayTimeout, "office_preview_timed_out", f.api.homePath, "second.docx")
+	require.Equal(t, officePdfTimeoutSentence, message,
+		"a slot busy past the deadline answers the SAME 504 and fixed sentence as any other timeout (FR-009/S-24)")
 	require.NotEqual(t, http.StatusTooManyRequests, w.Code,
 		"there is no 429/busy code on this route (§3.2 'not adopted')")
+
+	// The slot is released afterwards: a following conversion succeeds
+	// (S-24). quick.docx carries no marker, so the stall fixture writes its
+	// fake PDF as soon as the conversion starts; a LEAKED slot (a dropped
+	// Release on the deadline path) would keep this request queued past the
+	// 5 s budget below and fail here instead — the same leak the CHECK audit
+	// caught with a dropped defer taken.Release().
+	held.Release()
+	follow := f.getWithin(t, "quick.docx", 5*time.Second)
+	requireRouteExists(t, follow)
+	require.Equal(t, http.StatusOK, follow.Code, "%s", follow.Body.String())
+	require.Equal(t, "application/pdf", follow.Header().Get("Content-Type"))
+	require.True(t, strings.HasPrefix(follow.Body.String(), "%PDF-"),
+		"after the busy deadline the slot is released and a following conversion succeeds (S-24)")
 }
 
 // --- T-22 -------------------------------------------------------------------
