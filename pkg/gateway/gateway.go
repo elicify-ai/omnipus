@@ -1011,7 +1011,7 @@ func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 		rc.bootBackgroundWG.Add(2)
 		go func() {
 			defer rc.bootBackgroundWG.Done()
-			runBrowserCacheTrimSchedule(rc.bootBackgroundCtx, pool)
+			bootCacheTrimScheduleFn(rc.bootBackgroundCtx, pool)
 		}()
 		go func() {
 			defer rc.bootBackgroundWG.Done()
@@ -2196,6 +2196,15 @@ var browserCacheTrimReconcileEvery = 15 * time.Second
 // into a spin. A one-second floor is not a policy about how often to trim; it is
 // the smallest gap at which "wake, compare, sweep" is still a schedule.
 const minBrowserCacheTrimInterval = time.Second
+
+// bootCacheTrimScheduleFn is the cache-trim schedule the boot WaitGroup
+// goroutine runs (initializeAgentLoop). It is a variable only so the
+// writer-lifecycle test can hold the REAL pool's boot sweep at its entry and
+// prove the boot drain's join waits for the whole sweep, independent of how
+// long the sweep's directory walk takes on a loaded machine — the same seam
+// shape as primeUnknownWindowsFn. Production always uses the real
+// runBrowserCacheTrimSchedule.
+var bootCacheTrimScheduleFn = runBrowserCacheTrimSchedule
 
 // browserCacheTrimScheduler is the narrow slice of *browser.BrowserPool the
 // scheduled cache trim needs. Declared so the schedule can be tested against a
