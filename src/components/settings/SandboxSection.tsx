@@ -31,6 +31,7 @@ import { SsrfEditor, SSRF_PRESETS } from './SsrfEditor'
 import { settingsRow } from './settingsSections'
 import { SectionLoading } from './SectionLoading'
 import { errorCause } from './errorCause'
+import { usePendingRestart } from '@/hooks/restart'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -369,6 +370,17 @@ export function SandboxSection(): React.ReactElement {
     configData.applied_mode !== '' &&
     shownMode(configData) !== configData.applied_mode
   )
+  // CA ruling 2026-11-30 (Q-FLAG1, option C): the saved mode differs from
+  // the running one, but the server's pending-restart list (read without
+  // error) does not list it, so a restart would not apply it: the --sandbox
+  // start option or OMNIPUS_SANDBOX_MODE outranks the saved mode. The note
+  // then says so instead of asking for a restart.
+  const pendingRestart = usePendingRestart()
+  const modeOutranked =
+    restartPending &&
+    !pendingRestart.isLoading &&
+    !pendingRestart.isError &&
+    !pendingRestart.entries.some((entry) => entry.key === 'sandbox.mode')
 
   // ── ABI v4 banner state ────────────────────────────────────────────────────
   const [bannerDismissed, setBannerDismissed] = useState(() => {
@@ -1121,14 +1133,28 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
               >
                 <Warning size={14} weight="fill" style={{ color: 'var(--color-warning)' }} className="mt-[var(--space-0-5)] shrink-0" />
                 <p className="text-[length:var(--type-utility-xs-size)] leading-relaxed text-[var(--color-secondary)]">
-                  <span className="font-semibold" style={{ color: 'var(--color-warning)' }}>
-                    Restart required.
-                  </span>{' '}
-                  Saved mode is{' '}
-                  <code className="font-mono">{shownMode(configData)}</code> but the gateway is
-                  currently running with{' '}
-                  <code className="font-mono">{configData?.applied_mode || 'none'}</code>.
-                  Restart the gateway for the change to take effect.
+                  {modeOutranked ? (
+                    <>
+                      Saved mode is{' '}
+                      <code className="font-mono">{shownMode(configData)}</code> but the gateway is
+                      currently running with{' '}
+                      <code className="font-mono">{configData?.applied_mode || 'none'}</code>.{' '}
+                      The gateway was started with a mode that outranks the saved one (the --sandbox start
+                      option or the OMNIPUS_SANDBOX_MODE variable). The saved mode applies at the next start
+                      without them.
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold" style={{ color: 'var(--color-warning)' }}>
+                        Restart required.
+                      </span>{' '}
+                      Saved mode is{' '}
+                      <code className="font-mono">{shownMode(configData)}</code> but the gateway is
+                      currently running with{' '}
+                      <code className="font-mono">{configData?.applied_mode || 'none'}</code>.
+                      Restart the gateway for the change to take effect.
+                    </>
+                  )}
                 </p>
               </div>
             )}
