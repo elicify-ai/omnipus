@@ -50,15 +50,15 @@ Saved "next run" times and "still running" flags from the previous process are h
 | An interval loop that still has its repeating job | That job is kept. Startup sets its next time to one interval after the gateway starts, so a check that was due while Omnipus was down is not replayed. |
 | An interval loop whose job is missing | One fresh repeating job at the saved interval. Its first run is one interval after startup. |
 | A loop that has already reached its run limit | Stopped. Nothing is armed. |
-| A saved loop with no usable owner, mode or interval | Stopped. |
+| No existing selected step can be kept, and the saved state cannot create one | Startup records the loop as stopped. Keeping an existing step is separate from checking whether its owner is still available to run it. |
 | Loop jobs whose chat no longer has loop state | Removed. They do not run. |
 
-An active loop from an older install, whose job lived in a separate file, continues the same way: that file is not read, and startup arms exactly one fresh step from the chat's saved loop state.
+An active loop from an older install, whose job lived in a separate file, is reconstructed from the chat's saved loop state. That old file is not read. Startup continues the loop with one next step: an existing future or repeating step is kept, and a missing or overdue step is rebuilt. These recovery rows describe the current startup path. Stop and replacement while a turn is finishing are a separate, pending fix; see below.
 
 ## Replacing or stopping a loop
 
-Starting another loop in the same chat, or `/loop stop`, removes every loop step for that chat. A step that had already started cannot change the replacement: it does not add to the run count, does not apply the run limit, and does not schedule a competing next step.
+Loop stop and replacement are intended to leave only the selected next step. In this revision, a turn finishing at the same time can leave a competing step. A stopped-state write failure can also leave saved loop state active even when the command reports "Loop stopped." Boot recovery refuses to start the timer when its own required recovery writes fail, but that does not make every earlier Stop acknowledgement durable.
 
 ## If recovery cannot be saved
 
-Startup must record which step is next, or record that a finished loop stopped. If that write fails, the gateway does not finish starting. The error names the chat (`error recovering /loop schedules`). No heartbeat, loop or scheduled task fires in that process. The next start tries again from what is still saved on disk. Nothing is marked stopped unless that stopped state was actually saved.
+During startup recovery, Omnipus must record which step is next, or record that a finished loop stopped. If that write fails, the gateway does not finish starting. The error names the chat (`error recovering /loop schedules`). No heartbeat, loop or scheduled task fires in that process. The next start tries again from what is still saved on disk. That check covers the recovery write only. It does not make an earlier "Loop stopped." durable when the stopped state was not saved.

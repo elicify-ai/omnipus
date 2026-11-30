@@ -48,7 +48,7 @@ Task tags are shown in the info panel and List, not on Board cards or Graph node
 
 To start a saved task later, press **Run** on its card (a play symbol), drag it into **In Progress**, or press **Start Task** in the panel. The engine then drives it: the agent works toward the goal, each run is judged against your criteria, and the card's status follows.
 
-A task with a schedule is not on the Board or the List. Start it early from the [Calendar](calendar.md) with **Run now** (`POST /api/v1/tasks/{id}/runs`). Changing its status to **Next** or **In Progress**, or restarting it (`POST /api/v1/tasks/{id}/restart`), is refused before anything is saved. The message points at Run now: "this task runs on a schedule, so it cannot be started by changing its status or restarting it; use Run now (POST /api/v1/tasks/{id}/runs) to run its next scheduled occurrence now". The panel hides those two status choices and shows **Run now** instead of **Start Task**. A task with no schedule is unchanged.
+A task with a schedule is not on the Board or the List. Use **Run now** on the [Calendar](calendar.md) (`POST /api/v1/tasks/{id}/runs`) to start scheduled work early. A status-only change that would start a scheduled task through **Next** or **In Progress** is refused before that start is saved. The selector hides those new status choices, while still showing the task's current status. If the defensive status-change check is reached, it reports "A scheduled task starts with Run now, not a status change." No-op status writes and schedule edits are different from starting a run. `{id}` here is a placeholder: the server sentence includes the task's real id. A standalone scheduled task cannot use the Restart endpoint. Ordinary unscheduled tasks keep **Start Task** where eligible; their Restart endpoint is available only for a task stopped by the user. Plan members are restarted through their plan.
 
 ### Task runs never ask for approval
 
@@ -159,27 +159,27 @@ A task flows from Inbox toward Done; Blocked hangs off to the side until its dep
 
 Click or tap a card or List row and the task detail panel slides in. The separate info icon opens a read-only details panel first; **Open task** inside it opens the task detail panel. Every field in the detail panel saves as you edit; there is no Save button. From here you can:
 
-- Change the status, assign a different agent, or move the task to another plan. On a task with a schedule, **Next** and **In Progress** are not offered; the panel says "A scheduled task starts with Run now, not a status change."
+- Change the status, assign a different agent, or move the task to another plan. On a task with a schedule, new **Next** and **In Progress** choices are hidden, and the current status stays visible. The sentence "A scheduled task starts with Run now, not a status change." appears only if the defensive status-change check is reached.
 - Edit the goal, priority, tags, dependencies, due date, and checklist.
-- Press **Start Task** while an ordinary task is idle, **Run now** on a task with a schedule, **Retry** after a failure, or **Stop/Clear goal loop** while it runs. Stop and Delete both ask for confirmation. **Retry** is itself Run now: it opens a fresh run and leaves the failed one in the history.
+- The panel offers **Start Task** or **Run now** for eligible idle tasks, **Retry** after a failure, and **Stop/Clear goal loop** when that control is available. Stop/Clear and Delete ask for confirmation. **Retry** opens a fresh run and preserves the failed run's history. **Stop/Clear** also requires a positive attempt count, so "while it runs" alone does not guarantee that button.
 - Press **Open in Chat** to read the run's conversation, once it has run.
 - Read the **Run history**: one row per attempt, its outcome, and a link into that run's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).
 
 ## Who is told when a run finishes
 
-The assignee, and the agent that started the run when one did, get the result in their main chat. When an agent created the task, that creator gets one copy of the same full message, once, in its main chat in the task's workspace. A person who created the task gets no creator copy. A creator who is already the assignee or the starter is not told twice. A creator who is not a member of that workspace gets no result and no substitute message. A skipped time tells nobody. If the run has no recipient at all, the creator is not copied either. If the creator's chat cannot be resolved, the loss is written on the task conversation and nobody is substituted. The same rules are spelled out on the [Calendar](calendar.md#who-is-told-when-a-run-finishes) page.
+The assignee and actual agent starter receive the result in eligible main chats. An agent creator is copied only when it has an eligible main chat in the task's workspace, is not already a recipient, and the run had at least one captured recipient. A person who created the task gets no creator copy. A skipped time tells nobody. If the creator's chat cannot be resolved, the loss is written on the task conversation and nobody is substituted. The same rules are spelled out on the [Calendar](calendar.md#who-is-told-when-a-run-finishes) page.
 
 ## If the run never started
 
-When a run is refused before any work begins — the agent's startup hooks or connected tool servers could not start, the agent is gone, or its runner could not be resolved — the task's result and an error line in the task conversation are exactly:
+If Omnipus has prepared the run's conversation but cannot dispatch the agent's turn — for example, startup hooks or connected tool servers fail, the agent disappears at that stage, or its runner cannot be selected — the task result and an error line in that conversation use the plain sentence below. Earlier admission refusals and failures to create the conversation can have different messages and may create no run entry.
 
 > The task could not be started. Check the agent and try again; details are in the server log.
 
-The goal record's reason is that sentence prefixed with `owning task reached failed:`. The chat outcome line wraps the same text again (`Goal "…" ended with its task (failed): …`), so the sentence is inside it rather than standing alone. The cause, which can include paths or tokens, stays in the gateway log and is not copied into any of those places. This ending does not use up a retry attempt.
+For this dispatch failure, the goal record's reason is that sentence prefixed with `owning task reached failed:`. The chat outcome line wraps the same text again (`Goal "…" ended with its task (failed): …`), so the sentence is inside it rather than standing alone. The detailed cause stays in the gateway log rather than being copied into the task, conversation, goal or outcome line. This ending does not use up an execution attempt.
 
 ## Limits and things to watch
 
-A settings reload is not a gateway restart. A task that is already running keeps its run and conversation through the reload; crash recovery does not mark that live run interrupted. If the gateway process actually restarts during a task, the interrupted run ends Failed and does not resume automatically. Retry starts a fresh run. The one exception is a one-time scheduled run that a gateway shutdown or crash interrupted: the next gateway start runs it again, once (see [calendar](calendar.md)). A run you stopped yourself is never run again.
+A settings reload is not a gateway restart. A task that is already running keeps its run and conversation through the reload; crash recovery does not mark that live run interrupted. If the gateway process actually restarts during a task, the interrupted run ends Failed and does not resume automatically. Retry starts a fresh run. An interrupted one-time automatic task is intended to be retried at the next gateway start (see [calendar](calendar.md)). In this revision, shared-timer shutdown can instead classify it as a person's Stop and remove the replay job. Do not rely on replay after every gateway shutdown until that fix is verified. A run you stopped yourself is never run again.
 
 An agent's `set_todos` scratchpad is a separate checklist card, not another execution of the task it is working on. If the agent uses the task's title for its scratchpad, two cards can have the same title: the assigned task and its working checklist. Creating the checklist does not start another task run.
 
