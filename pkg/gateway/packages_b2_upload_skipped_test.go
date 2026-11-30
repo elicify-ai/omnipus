@@ -73,7 +73,7 @@ func b2BundleManifest(t *testing.T, bundle []byte) map[string]any {
 }
 
 // B2-S-012: the bundle the writer builds for three agents is format 2, scope
-// agents, with three elements carrying ref, bytes and requires [], plus left_out
+// agents, with three elements carrying bytes (no ref, owner or requires), plus left_out
 // and selection; Verify passes; and on a fresh install it imports three agents
 // whose prompts are the source's bytes.
 func TestPackagesB2BuiltBundleIsFormat2AndImports(t *testing.T) {

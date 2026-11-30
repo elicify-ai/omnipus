@@ -15,9 +15,9 @@ import (
 // lands. Every value is unique per agent, so a hit names the agent whose secret
 // escaped. The B1 dataset (b1D6Canaries: the credential store, master key, CLI
 // token, auth.json, provider key and channel token) is planted too, because the
-// spec extends B1's canary dataset to operation records.
+// spec extends B1's canary dataset to the import journal.
 //
-// CHECK F4 / M14: B2-S-058 requires that the operation record "contains no D6
+// CHECK F4 / M14: B2-S-058 requires that the import journal "contains no D6
 // canary"; the first version never scanned it.
 
 // b2D6Kinds are the four per-agent secrets of the spec's D6 dataset.

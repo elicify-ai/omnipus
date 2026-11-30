@@ -44,10 +44,6 @@ const b2LossWarning = "If this import fails partway, Omnipus removes every agent
 // print the warning in any shortened form either.
 const b2LossWarningLead = "If this import fails partway"
 
-// b2PlanDigest is a plan_digest of the wire shape the spec fixes (64 lowercase
-// hex, "Contract changes"). The CLI echoes it; nothing here depends on its value.
-const b2PlanDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
 // b2LockedBuffer is a write-safe buffer: the command writes it on the test
 // goroutine while the fake gateway's handler goroutine reads it. The buffers
 // of fixtures_test.go::runCommand cannot be read while the command runs.
@@ -188,11 +184,10 @@ func b2PreviewBody(t *testing.T, n int) string {
 		"skipped_elements": []any{},
 		"warnings":         []any{},
 		"needs_secrets":    []any{},
-		"plan_digest":      b2PlanDigest,
 	}))
 }
 
-// b2ResultBody is the B2 PackageImportResult for n added agents: import_id,
+// b2ResultBody is the B2 PackageImportResult for n added agents:
 // one created row per agent in order, each with its agent_kind ("Contract
 // changes": PackageImportResult).
 func b2ResultBody(t *testing.T, n int, workspaceID string) string {
@@ -206,7 +201,7 @@ func b2ResultBody(t *testing.T, n int, workspaceID string) string {
 		}
 	}
 	return string(mustJSON(t, map[string]any{
-		"mode": "new", "import_id": "3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b",
+		"mode":    "new",
 		"created": rows, "warnings": []any{}, "needs_secrets": []any{},
 		"activation": "active", "activation_message": "the live agent list confirmed the import",
 	}))
