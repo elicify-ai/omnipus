@@ -188,6 +188,10 @@ func DefaultConfig() *Config {
 		// the file, so an operator's persisted values (including an explicit
 		// []) survive every boot — see workspace_seed_defaults.go.
 		WorkspaceSeedDefaults: defaultWorkspaceSeedDefaults(),
+		// Connected programs (spec FR-009, founder Q1 = A): the web-chat
+		// setting is on by default; each agent's program list and each
+		// connection's setting still default off.
+		Programs: ProgramsConfig{WebChatAllowed: true},
 		BuildInfo: BuildInfo{
 			Version:   Version,
 			GitCommit: GitCommit,
