@@ -7,6 +7,7 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -57,21 +58,71 @@ func decodeConfigDocument(doc map[string]any) (*config.Config, error) {
 	return &cfg, nil
 }
 
-// previewChannelWrite runs mutate on the converted view of the stored
-// config.json, outside the writer lock, to learn which channel orders the
-// write needs. The authoritative read happens again inside the writer lock;
-// PreparePairingConfig refuses the save if that read changes a channel the
-// held orders do not cover.
-func (a *restAPI) previewChannelWrite(mutate func(map[string]any) error) (*config.Config, *config.Config, error) {
-	view, err := config.ReadConfigView(a.configPath())
-	if err != nil {
-		return nil, nil, fmt.Errorf("read config: %w", err)
+// channelOrderWait bounds how long a write inside the config.json lock
+// tries for the order of a channel the live config did not name. Order
+// holders keep an order only briefly, so a refusal after this wait means a
+// holder is waiting for something this write holds.
+const channelOrderWait = 2 * time.Second
+
+// errChannelOrderBusy: the write needs a channel order another change holds;
+// nothing was saved.
+type errChannelOrderBusy struct{ channel string }
+
+func (e errChannelOrderBusy) Error() string {
+	return "Not saved: connector " + e.channel + " is being changed by another request. Save again."
+}
+
+// liveChannelIDs names every channel instance of the live config.
+func liveChannelIDs(cfg *config.Config) []string {
+	if cfg == nil {
+		return nil
 	}
-	var doc map[string]any
-	if err := json.Unmarshal(view, &doc); err != nil {
-		return nil, nil, fmt.Errorf("parse config: %w", err)
+	ids := make([]string, 0, len(cfg.Channels))
+	for id := range cfg.Channels {
+		ids = append(ids, id)
 	}
-	return a.decodeChannelWrite(doc, mutate)
+	return ids
+}
+
+// lockUncoveredChannels takes, without waiting longer than channelOrderWait,
+// the order of every channel the write changes (or reserves) that held does
+// not cover. It runs inside the config.json lock, so it never blocks on an
+// order (Skills & Tools C-19 lock order: that lock is a leaf).
+func lockUncoveredChannels(store *channels.PairingAttempts, held []*channels.PairingOrder, before, next *config.Config, reservations map[string]string) ([]*channels.PairingOrder, error) {
+	covered := make(map[string]bool, len(held))
+	for _, o := range held {
+		covered[o.Instance()] = true
+	}
+	need := channels.ChannelConfigChanges(before, next)
+	for id := range reservations {
+		need = append(need, id)
+	}
+	var got []*channels.PairingOrder
+	for _, id := range need {
+		if covered[id] {
+			continue
+		}
+		order, ok := tryLockChannelFor(store, id, channelOrderWait)
+		if !ok {
+			return got, errChannelOrderBusy{channel: id}
+		}
+		covered[id] = true
+		got = append(got, order)
+	}
+	return got, nil
+}
+
+func tryLockChannelFor(store *channels.PairingAttempts, id string, wait time.Duration) (*channels.PairingOrder, bool) {
+	deadline := time.Now().Add(wait)
+	for {
+		if order, ok := store.TryLockChannel(id); ok {
+			return order, true
+		}
+		if time.Now().After(deadline) {
+			return nil, false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 func (a *restAPI) publishWrittenConfig(candidate, source *config.Config, exactWrite bool) error {
@@ -112,7 +163,15 @@ func (a *restAPI) orderedConfigJSONLocked(store *channels.PairingAttempts, fixed
 // orderedConfigJSONLockedWith is orderedConfigJSONLocked with
 // config.UpdateConfigFile options: a config.BeforeRename step holds the
 // credential-store work that belongs to the write (Skills & Tools C-19,
-// W5-01). The preview runs mutate only, never a step.
+// W5-01).
+//
+// mutate runs exactly once per write, inside the config.json lock (C-19 one
+// writer rule): callers' changes may have effects outside config.json (an
+// agent record created or updated), so nothing runs it as a preview. Without
+// fixed orders the orders of every channel in the live config are taken
+// before the lock, sorted; a channel the write adds that the live config
+// did not name is taken inside the change without waiting
+// (lockUncoveredChannels).
 func (a *restAPI) orderedConfigJSONLockedWith(store *channels.PairingAttempts, fixed []*channels.PairingOrder, reservations map[string]string, mutate func(map[string]any) error, opts []config.UpdateOption, exclusiveDeletes ...string) error {
 	if store == nil {
 		out, err := a.writeConfigJSONLocked(mutate, opts...)
@@ -125,11 +184,7 @@ func (a *restAPI) orderedConfigJSONLockedWith(store *channels.PairingAttempts, f
 	orderSource.CopyChannelOrderFrom(a.agentLoop.GetConfig())
 	orders := fixed
 	if orders == nil {
-		previewBefore, previewCandidate, err := a.previewChannelWrite(mutate)
-		if err != nil {
-			return err
-		}
-		orders = store.LockChannels(channels.ChannelConfigChanges(previewBefore, previewCandidate))
+		orders = store.LockChannels(liveChannelIDs(a.agentLoop.GetConfig()))
 		defer func() {
 			for i := len(orders) - 1; i >= 0; i-- {
 				orders[i].Unlock()
@@ -145,6 +200,13 @@ func (a *restAPI) orderedConfigJSONLockedWith(store *channels.PairingAttempts, f
 		}
 		next.CopyChannelOrderFrom(orderSource)
 		store.CarrySavedConfigOrders(next)
+		if fixed == nil {
+			extra, lockErr := lockUncoveredChannels(store, orders, before, next, reservations)
+			orders = append(orders, extra...)
+			if lockErr != nil {
+				return lockErr
+			}
+		}
 		prepared, err := channels.PreparePairingConfig(before, next, orders, reservations)
 		if err != nil {
 			return err
