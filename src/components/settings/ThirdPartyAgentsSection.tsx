@@ -200,7 +200,7 @@ export function ThirdPartyAgentsSection() {
     },
     onOutcome: (outcome) => {
       const sent = sentRef.current
-      if (!sent) return
+      if (!sent) return undefined
       if (outcome.kind === 'saved') {
         // After a 200 the section shows the response body (FR-022).
         const resp = outcome.body as ThirdPartyAgentSettingsView | undefined
@@ -222,8 +222,14 @@ export function ThirdPartyAgentsSection() {
         setDrafts((prev) => draftsNotIn(prev, sent))
       } else if (outcome.kind === 'not-saved') {
         const match = outcome.field ? REFUSED_FIELD.exec(outcome.field) : null
-        if (match) setRefusal({ cli: match[1] as CliKey, field: match[2] as PresetField, message: outcome.message })
+        if (match) {
+          setRefusal({ cli: match[1] as CliKey, field: match[2] as PresetField, message: outcome.message })
+          // T-05 / U10-F5: the refused field shows the reason itself, so the
+          // Save adds no second copy of it; editing the field clears it (F6).
+          return { recovered: 0, shown: true }
+        }
       }
+      return undefined
     },
     // C-6 saved-state check (FR-020 outcome 4, FR-022): GET
     // /config/pending-restart names each saved-but-not-applied value as

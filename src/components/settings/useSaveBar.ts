@@ -370,7 +370,8 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
         const notApplied = Object.values(msgs).some((m) => m.text === NOT_IN_USE_MESSAGE)
         const values = resolved.flatMap((k) => {
           const field = byKey.get(k)
-          return field?.restart && field.configKey ? [{ key: field.configKey, value: known[k] }] : []
+          // T-02: the pending list names a value by configKey, else by its key.
+          return field?.restart ? [{ key: field.configKey ?? field.key, value: known[k] }] : []
         })
         shell.offerRestart(restartLabels, { saved, notApplied, values })
       }

@@ -60,6 +60,9 @@ import { PasswordBadge } from './SaveBar'
 import { settingsRow } from './settingsSections'
 import { useSettingsShell } from './SettingsShellContext'
 
+// The toast that says God Mode was switched (T-06).
+const GOD_MODE_CHANGE_TOAST = 'god-mode-change-toast'
+
 export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolean } = {}) {
   const { addToast } = useUiStore()
   const shell = useSettingsShell()
@@ -154,6 +157,7 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
         addToast({
           message: next ? 'God-mode enabled' : 'God-mode disabled',
           variant: next ? 'error' : 'success',
+          testId: GOD_MODE_CHANGE_TOAST,
         })
       }
     },
@@ -234,6 +238,17 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
       replace: true,
     })
   }, [focusOnMount, isLoading, navigate])
+  // T-06 (S-15 F11, switch first): a change toast still showing when the
+  // Save bar appears would cover Discard on a phone and swallow a tap. It
+  // leaves then; it was already announced and the switch shows the state.
+  const saveBarVisible = shell.saveBarVisible
+  useEffect(() => {
+    if (!saveBarVisible) return
+    const { toasts, removeToast } = useUiStore.getState()
+    for (const toast of toasts) {
+      if (toast.testId === GOD_MODE_CHANGE_TOAST) removeToast(toast.id)
+    }
+  }, [saveBarVisible])
 
   return (
     <div className="space-y-[var(--space-2-5)]" {...settingsRow('God Mode')}>

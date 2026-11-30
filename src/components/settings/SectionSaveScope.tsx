@@ -12,7 +12,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { SaveBarPanel, SaveOutcomeLine } from './SaveBar'
-import { useFormSaveBar, type FormSavePart } from './useFormSaveBar'
+import { useFormSaveBar, type FormSavePart, type FormSavePartRestart } from './useFormSaveBar'
 import type { FieldMessage } from './useSaveBar'
 
 interface Registry { // not-wire-format: React context contract inside the SPA
@@ -29,6 +29,12 @@ function summaryOf(p: FormSavePart): string {
   return JSON.stringify([p.id, p.count, p.invalidCount, p.restartLabels ?? [], p.passwordLabels ?? [], p.blocked?.() ?? false])
 }
 
+/** The part's restart declaration, its values read from the newest part. */
+function restartOf(snapshot: FormSavePart, now: () => FormSavePart): FormSavePartRestart {
+  if (!snapshot.restartLabels) return {}
+  return { restartLabels: snapshot.restartLabels, restartValues: () => now().restartValues?.() ?? [] }
+}
+
 function wrap(key: string, latest: React.MutableRefObject<Map<string, FormSavePart>>, snapshot: FormSavePart): FormSavePart {
   const now = () => latest.current.get(key) ?? snapshot
   return {
@@ -36,9 +42,8 @@ function wrap(key: string, latest: React.MutableRefObject<Map<string, FormSavePa
     count: snapshot.count,
     blocked: snapshot.blocked ? () => now().blocked?.() ?? false : undefined,
     invalidCount: snapshot.invalidCount,
-    restartLabels: snapshot.restartLabels,
     restartFromReply: snapshot.restartFromReply,
-    restartValues: snapshot.restartValues ? () => now().restartValues?.() ?? [] : undefined,
+    ...restartOf(snapshot, now),
     passwordLabels: snapshot.passwordLabels,
     preSave: snapshot.preSave ? () => now().preSave?.() ?? Promise.resolve(true) : undefined,
     write: (ctx) => now().write(ctx),

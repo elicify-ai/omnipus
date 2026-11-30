@@ -35,7 +35,28 @@ function isRecordLike(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null
 }
 
-export interface FormSavePart { // not-wire-format: one endpoint's share of a section Save
+/**
+ * A part that names restart-gated changes also names their config keys and
+ * sent values (T-02): without them the shell cannot see a value saved back
+ * to the one the gateway runs, and would offer a restart that changes
+ * nothing. A part with no restart-gated values declares neither.
+ */
+export type FormSavePartRestart = // not-wire-format: restart declaration of one Save part
+  | { restartLabels?: undefined; restartValues?: undefined }
+  | {
+      /** Visible labels of the changed values that need a gateway restart. */
+      restartLabels: string[]
+      /**
+       * The config key and sent value of each restart-gated change of the
+       * last write, one per restart label (S-15 F8, T-02: the shell offers no
+       * restart when every value went back to the one the gateway runs).
+       */
+      restartValues: () => { key: string; value: unknown }[]
+    }
+
+export type FormSavePart = FormSavePartFields & FormSavePartRestart
+
+interface FormSavePartFields { // not-wire-format: one endpoint's share of a section Save
   /** Stable name of the part (its endpoint). */
   id: string
   /** Number of changed values in the part. */
@@ -49,20 +70,12 @@ export interface FormSavePart { // not-wire-format: one endpoint's share of a se
   blocked?: () => boolean
   /** Number of changed or shown values that fail the screen's own checks. */
   invalidCount: number
-  /** Visible labels of the changed values that need a gateway restart. */
-  restartLabels?: string[]
   /**
    * True when this part's write reply says whether a restart is still
    * needed (`requires_restart`): a saved reply with `requires_restart: false`
    * then offers no restart (S-15 F8: the value went back to the running one).
    */
   restartFromReply?: boolean
-  /**
-   * The config key and sent value of each restart-gated change of the last
-   * write, one per restart label (S-15 F8: the shell offers no restart when
-   * every value went back to the one the gateway runs).
-   */
-  restartValues?: () => { key: string; value: unknown }[]
   /** Visible labels of the changed values whose write needs the password (FR-026). */
   passwordLabels?: string[]
   /** Pre-save confirm (FR-016). Resolve false to stop the whole Save. */

@@ -143,6 +143,11 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
   const [phase, setPhase] = useState<RestartPhase>('idle')
   const [errorMsg, setErrorMsg] = useState<string | undefined>()
   const abortRef = useRef(false)
+  // Set once a restart is proved complete; the close then focuses the heading.
+  const restartedRef = useRef(false)
+  useEffect(() => {
+    if (open) restartedRef.current = false
+  }, [open])
 
   const change = useMemo(() => deriveAddressChange(entries), [entries])
 
@@ -225,17 +230,34 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
     setPhase('success')
     void refetchPending()
     addToast({ message: 'The gateway restarted.', variant: 'success' })
+    restartedRef.current = true
     onRestarted?.()
     setTimeout(() => {
       if (abortRef.current) return
       onClose()
-      // FR-035 / S-02: after a finished restart focus goes to the open
-      // section's heading, not back to the opener. A host with onRestarted
-      // places it itself; otherwise the window does, after it has closed
-      // (a host may unmount it on close, so no close handler runs).
-      if (!onRestarted) setTimeout(() => shell.focusHeading?.(), 0)
     }, 1_200)
-  }, [entries, change, addToast, refetchPending, onClose, onRestarted, shell])
+  }, [entries, change, addToast, refetchPending, onClose, onRestarted])
+
+  // FR-035 / S-02 / T-03: after a finished restart focus goes to the open
+  // section's heading, not back to the opener. Radix runs this once the
+  // window has gone, also when the host unmounts it on close (the manual
+  // Restart gateway… opener), so it is the last word on focus. A host that
+  // places focus itself passes onCloseAutoFocus.
+  const handleCloseAutoFocus = useCallback(
+    (event: Event) => {
+      if (onCloseAutoFocus) {
+        onCloseAutoFocus(event)
+        return
+      }
+      if (restartedRef.current) {
+        event.preventDefault()
+        shell.focusHeading?.()
+        return
+      }
+      returnFocus.onCloseAutoFocus(event)
+    },
+    [onCloseAutoFocus, returnFocus, shell],
+  )
 
   const handleLater = useCallback(() => {
     abortRef.current = true
@@ -247,7 +269,7 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v && !isRestarting) handleLater() }}>
-      <DialogContent onOpenAutoFocus={returnFocus.onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus ?? returnFocus.onCloseAutoFocus}>
+      <DialogContent onOpenAutoFocus={returnFocus.onOpenAutoFocus} onCloseAutoFocus={handleCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Restart now?</DialogTitle>
           <DialogDescription>
