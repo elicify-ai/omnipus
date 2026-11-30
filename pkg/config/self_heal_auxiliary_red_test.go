@@ -13,11 +13,14 @@ import (
 )
 
 // TestSelfHeal_AuxiliaryWorkAfterNoOp is test 75 of the Skills & Tools
-// redesign spec (Scenario S-110; requirements R3-04 and W4-02, revisions 6
-// and 7). The self-heal does two things outside config.json: it grows
-// system/known-builtin-skills.json and it removes gone project keys from agent
-// records. What the spec fixes about them (the lock-order paragraph, and row 75
-// of the test table):
+// redesign spec (frozen spec a6fff3715, the Test table section, row 75;
+// Scenario S-137; requirements R3-04 and W4-02, revisions 6 and 7). It runs on
+// the row's "fresh-install fixtures, founder Q39 A": files in the shape every
+// file is stored in now, one real start to settle them (ahConverged in the
+// kit), and no older shape anywhere. The self-heal does two things outside
+// config.json: it grows system/known-builtin-skills.json and it removes gone
+// project keys from agent records. What the spec fixes about them (the
+// lock-order paragraph, and row 75 of the test table):
 //
 //   - when they run: they are idempotent and run after UpdateConfigFile
 //     returned without an error, whether it committed or found nothing to
@@ -110,10 +113,10 @@ func TestSelfHeal_AuxiliaryWorkAfterNoOp(t *testing.T) {
 	t.Run("W4-02 d a shipped built-in counts as new only when it is installed", ahRowShippedBuiltinNotInstalled)
 }
 
-// ahRowSettled is the instrument of every other row: the S-110 end state is a
-// settled folder, so a further start has nothing to repair and writes nothing.
-// Without it a row's claim that the restart wrote exactly the leftover effect
-// could be a start that repairs something else.
+// ahRowSettled is the instrument of every other row: the fixture after its
+// first start is a settled folder, so a further start has nothing to repair and
+// writes nothing. Without it a row's claim that the restart wrote exactly the
+// leftover effect could be a start that repairs something else.
 func ahRowSettled(t *testing.T) {
 	h := ahConverged(t)
 	require.Equal(t, []string{"deep-research", "plan"}, ahKnownSet(t, h),

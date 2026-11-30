@@ -3,17 +3,20 @@
 package gateway
 
 // Test 71, REST writers: POST /agents, PUT /agents/{id}/tools (both request
-// envelopes), GET -> edit another tool -> PUT on a fresh agent and on an
-// upgraded Mia after a real start, and PUT /agents/{id}. The oracle is in
-// agent_writers_skill_tool_value_red_test.go (spec C-21 row "per-agent Skill
-// tool value", test table row 71).
+// envelopes), GET -> edit another tool -> PUT on a fresh agent, and
+// PUT /agents/{id}. The oracle is in agent_writers_skill_tool_value_red_test.go
+// (spec C-21 row "per-agent Skill tool value", test table row 71).
+//
+// Removed with the start-up upgrade path (founder decision Q39 A, 2026-11-30,
+// the greenfield rule): the round-trip on an upgraded Mia after a real start
+// (swUpgradedMia booted a pre-release folder whose Mia held her own Skill ask
+// and let the start convert it). No install holds an old-shape record any more.
 
 import (
 	"net/http"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/tests/helpers/agentrecord"
-	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
 
 	"github.com/stretchr/testify/require"
 )
@@ -144,10 +147,10 @@ func swWithout(names []string, drop string) []string {
 	return out
 }
 
-// swRoundTrip is the spec's "GET -> edit another tool -> PUT" for one agent,
-// one request envelope and one way of treating Skill: it must succeed, store
-// the edit, store no Skill and leave tools.skills.policies alone, and the next
-// GET still reports Skill allow.
+// swRoundTrip is the round trip of test row 71 (on an agent GET, change another
+// tool, PUT) for one agent, one request envelope and one way of treating Skill:
+// it must succeed, store the edit, store no Skill and leave tools.skills.policies
+// alone, and the next GET still reports Skill allow.
 func swRoundTrip(t *testing.T, api *restAPI, id, envelope string, v swSkillVariant) {
 	t.Helper()
 	label := id + ", " + envelope + " envelope, " + v.name
@@ -199,41 +202,14 @@ func swRoundTrip(t *testing.T, api *restAPI, id, envelope string, v swSkillVaria
 		"%s: GET still reports Skill allow after the save", label)
 }
 
-// swUpgradedMia starts the pre-release folder of S-133 (Mia holds her own
-// Skill ask) for real and returns the REST view of that start.
-func swUpgradedMia(t *testing.T) *restAPI {
-	t.Helper()
-	h := nsSeedUserContent(t)
-	h.Write(t, upgradefix.ConfigRel, nsOldConfig(false))
-	for id, body := range nsOldRecords {
-		h.Write(t, nsRecordDir+"/"+id+".json", body)
-	}
-	require.Equal(t, "ask", agentrecord.Policies(t, h.Dir, "mia", agentrecord.Builtin)["Skill"],
-		"instrument: the pre-release record of Mia holds the old per-agent Skill value before the start")
-	st := nsBoot(t, h.Dir)
-	_, has := agentrecord.Policies(t, h.Dir, "mia", agentrecord.Builtin)["Skill"]
-	require.False(t, has, "instrument: the start converted Mia's record (C-19), so the PUT below runs on an upgraded agent")
-	return st.api
-}
-
 // swRoundTripRows: GET -> edit another tool -> PUT, both envelopes, three ways
-// of treating Skill, on a fresh agent and on an upgraded Mia.
+// of treating Skill, on a fresh agent.
 func swRoundTripRows(t *testing.T) {
 	t.Run("fresh agent", func(t *testing.T) {
 		for _, envelope := range swEnvelopes {
 			for _, v := range swVariants {
 				t.Run(envelope+" envelope, "+v.name, func(t *testing.T) {
 					swRoundTrip(t, swAPI(t), "test-agent", envelope, v)
-				})
-			}
-		}
-	})
-	t.Run("upgraded Mia after a real start", func(t *testing.T) {
-		nsGuardProcess(t)
-		for _, envelope := range swEnvelopes {
-			for _, v := range swVariants {
-				t.Run(envelope+" envelope, "+v.name, func(t *testing.T) {
-					swRoundTrip(t, swUpgradedMia(t), "mia", envelope, v)
 				})
 			}
 		}

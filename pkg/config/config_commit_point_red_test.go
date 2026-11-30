@@ -2,12 +2,15 @@
 
 package config_test
 
-// Test table row 74, TestConfigWrite_CommitPoint (final spec rev 13b), the
-// pkg/config half: S-110, W-01. The spec's commit-point paragraph (C-19, "Commit
-// point") says what each outcome of config.UpdateConfigFile and
-// config.CreateConfigFileIfAbsent is; the pkg/gateway half of this test
-// (the config_commit_point_*_red_test.go files of pkg/gateway) drives the same
-// outcomes through the real PATCH handlers and the system agent's tools.
+// Test table row 74, TestConfigWrite_CommitPoint (frozen spec a6fff3715, the Test
+// table section, row 74), the pkg/config half: S-137, W-01, and the BE-21-1
+// rider. The spec's commit-point paragraph (C-19, "Commit point") says what each
+// outcome of config.UpdateConfigFile and config.CreateConfigFileIfAbsent is; the
+// pkg/gateway half of this test (the config_commit_point_*_red_test.go files of
+// pkg/gateway) drives the same outcomes through the real PATCH handlers and the
+// system agent's tools. Every row here runs on a current-shape file: founder
+// decision Q39 A (2026-11-30) removed the start-up conversion, so no row seeds an
+// old-shape document.
 //
 // Faults are injected through the three seams the spec names, never by editing
 // production code: fileutil.SetWriteFaultForTest (before the rename),
@@ -25,7 +28,8 @@ package config_test
 // unchanged; run a step before change or after the rename; undo what a step
 // wrote; run change before the locks are taken; read the file before taking the
 // locks in CreateConfigFileIfAbsent; decode bytes the load did not read; write
-// the file in a load that cannot take its locks.
+// the file in a load that cannot take its locks; fail a load that cannot take its
+// locks because of a SearXNG repair the file does not need (BE-21-1).
 
 import (
 	"errors"
@@ -36,6 +40,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	_ "github.com/elicify-ai/omnipus/pkg/skillperm" // registers the self-heal with pkg/config: the load row needs a load that writes
 	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,7 +56,8 @@ func TestConfigWrite_CommitPoint(t *testing.T) {
 	t.Run("W-01 the document needs no write", cpRowNoWrite)
 	t.Run("W-01 a refusal and a failing step: not saved, and a step is never undone", cpRowRefusals)
 	t.Run("W-01 the locks cannot be taken by an update: not saved", cpRowLocksUntakenUpdate)
-	t.Run("W-01 the locks cannot be taken during a load: the converted view, no write, an Error naming the file", cpRowLoadWithoutLocks)
+	t.Run("W-01 the locks cannot be taken during a load: the stored bytes decoded, no write, an Error naming the file", cpRowLoadWithoutLocks)
+	t.Run("C-2 a load whose config.json cannot be written: the stored values, the heal in memory, one Error naming the file", cpRowLoadWriteFails)
 	t.Run("create-if-absent: two creators, one rename", cpRowTwoCreators)
 	t.Run("create-if-absent: a creator first, then an updater", cpRowCreatorThenUpdater)
 	t.Run("create-if-absent: an updater first, then a creator", cpRowUpdaterThenCreator)
@@ -300,45 +306,130 @@ func cpRowLocksUntakenUpdate(t *testing.T) {
 	assert.Equal(t, before, cpRead(t, path))
 }
 
-// cpRequireConvertedView asserts that a loaded config carries the converted view
-// of the S-110 old file: the old global Skill value became the per-skill value of
-// every skill, and the old trust word its converted value (the end state s110End
-// of TestSkillPermissionsUpgrade_StopAtEveryStep).
-func cpRequireConvertedView(t *testing.T, cfg *config.Config, why string) {
+// cpLoadSeed is a current-shape document that a load with its locks changes and
+// that holds no SearXNG setting: the self-heal gives every tool the starting level
+// a fresh install has (C-2, Dataset D7 row 18), and nothing else of the load
+// touches it. Its one setting is 11, not the shipped 5, so a load that decodes
+// the defaults instead of the stored bytes shows.
+const cpLoadSeed = `{"version":1,"tools":{"web":{"duckduckgo":{"max_results":11}}}}`
+
+// cpRawHome writes seed as the config.json of a fresh data folder, exactly as it
+// is, and returns its path. cpSettled would run the writer over it first; the load
+// row needs the document unsettled, so that a write of the load is visible.
+func cpRawHome(t *testing.T, seed string) string {
 	t.Helper()
-	require.NotNil(t, cfg, "%s: a config was returned", why)
-	for key, want := range s110End.global {
-		assert.Equal(t, want, cfg.Sandbox.SkillPolicies[key], "%s: the per-skill value of %s (S-110)", why, key)
-	}
-	assert.Equal(t, s110End.trust, string(cfg.Sandbox.SkillTrust), "%s: the converted trust value (C-3)", why)
+	dir := t.TempDir()
+	t.Setenv(config.EnvHome, dir)
+	path := filepath.Join(dir, "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(seed), 0o600))
+	return path
 }
 
-// cpRowLoadWithoutLocks: the spec's sentence is "writes nothing, and logs an Error
-// naming the file". The control shows that a load with its locks converts the
-// stored file and logs no such Error, so the writes and the lines are visible.
+// cpRowLoadWithoutLocks is the Commit point sentence "If the locks cannot be taken
+// during a load, the load reads the stored bytes without them, decodes them, writes
+// nothing, and logs an Error naming the file; it never decodes bytes it did not
+// read" (row 74: "the load decodes the stored bytes, writes nothing, logs an
+// Error"), on a file that holds no SearXNG setting. BE-21-1 adds that the start
+// continues: the SearXNG repair writes only when a SearXNG setting is present, so
+// a file without one never turns an unwritable config.json into a failed load.
+//
+// The control shows that the row's instruments can see what the sentence is
+// about: a load with its locks writes the heal's result (the stored bytes change
+// and the write seam records the write) and logs no Error naming config.json.
+// The same seed with its locks blocked then shows the four facts of the sentence
+// against that background.
 func cpRowLoadWithoutLocks(t *testing.T) {
-	control := upgradefix.SeedS110(t)
 	logPath := cpLog(t)
-	controlCfg, err := config.LoadConfig(control.Path(upgradefix.ConfigRel))
+	w := cpWatchWrites(t, nil)
+
+	control := cpRawHome(t, cpLoadSeed)
+	controlCfg, err := config.LoadConfig(control)
 	require.NoError(t, err, "control: a load with its locks")
-	assert.NotEqual(t, upgradefix.OldConfig, string(control.Read(t, upgradefix.ConfigRel)),
-		"control: a load with its locks converts the stored file, so a write is visible to this row")
-	cpRequireConvertedView(t, controlCfg, "control: a load with its locks")
+	require.NotNil(t, controlCfg, "control: a load with its locks returns a config")
+	assert.NotEqual(t, cpLoadSeed, string(cpRead(t, control)),
+		"control: a load with its locks writes the heal's result, so a write is visible to this row")
+	assert.NotEmpty(t, w.Of(control), "control: the write seam records the write of the load")
+	assert.Equal(t, 11, controlCfg.Tools.Web.DuckDuckGo.MaxResults, "control: the load decodes the stored setting")
 	controlLines := len(cpErrors(t, logPath, "config.json"))
 	assert.Zero(t, controlLines, "control: a load with its locks logs no Error naming config.json")
 
-	h := upgradefix.SeedS110(t)
-	path := h.Path(upgradefix.ConfigRel)
+	path := cpRawHome(t, cpLoadSeed)
 	cpBlockLock(t, path)
-	before := h.Read(t, upgradefix.ConfigRel)
-	w := cpWatchWrites(t, nil)
+	before := cpRead(t, path)
 	cfg, err := config.LoadConfig(path)
-	require.NoError(t, err, "the load goes on with the converted view of the stored file")
-	cpRequireConvertedView(t, cfg, "the load that could not take its locks")
-	assert.Equal(t, before, h.Read(t, upgradefix.ConfigRel), "the load wrote nothing: the stored bytes are the old file")
+	assert.NoError(t, err, "the load goes on with the stored bytes it read without the locks (BE-21-1: the file holds no SearXNG setting)")
+	assert.Equal(t, before, cpRead(t, path), "the load wrote nothing: the stored bytes are the seed")
 	assert.Empty(t, w.Of(path), "no write of config.json was attempted")
-	assert.Empty(t, cpTemps(t, h.Dir), "no temp file was created")
+	assert.Empty(t, cpTemps(t, filepath.Dir(path)), "no temp file was created")
 	assert.Greater(t, len(cpErrors(t, logPath, "config.json")), controlLines, "the load logs an Error naming the file")
+	if assert.NotNil(t, cfg, "the load returned a config") {
+		assert.Equal(t, 11, cfg.Tools.Web.DuckDuckGo.MaxResults,
+			"the load decodes the stored bytes it read: the stored setting, not the shipped default")
+	}
+}
+
+// cpStartingLevels are the starting levels of three tools on a fresh install,
+// literal from Dataset D7 rows 1 to 3: read_file is one of the 36 full-list
+// tools, serve_web is previewed, browser_evaluate is every other static tool.
+var cpStartingLevels = map[string]string{
+	"read_file":        "full",
+	"serve_web":        "name_and_description",
+	"browser_evaluate": "hidden",
+}
+
+// cpRowLoadWriteFails is the load rule for "A config.json that cannot be written"
+// (the atomic write fails): "nothing is committed, Omnipus logs one Error line
+// naming the file, and the load goes on with the stored values and the heal's
+// result in memory (C-2); the heal is recomputed from disk at every load". It is
+// an addition beyond the literal text of row 74, which names no row for it: the
+// Chief Architect's answer 4 and the round-21 rider BE-21-1 ("a failed heal write
+// logs one Error line") own it, and test 75's start-entry row leaves what the
+// load reports about a failed write to test 74.
+//
+// The fault is the write seam failing every write of config.json before the
+// rename. The control is the same seed loaded with its write allowed: it shows
+// that the starting levels are what the loaded config reads for those tools, so
+// the failed load is compared with levels that this reader can see. The heal's
+// result is read through config.ResolveToolVisibility over the loaded config's
+// stored map, so the row holds whether the heal's levels are filled into the
+// loaded map or read as the default of a missing key ("a missing key means the
+// fresh-install default").
+func cpRowLoadWriteFails(t *testing.T) {
+	logPath := cpLog(t)
+
+	control := cpRawHome(t, cpLoadSeed)
+	controlCfg, err := config.LoadConfig(control)
+	require.NoError(t, err, "control: a load whose write is allowed")
+	require.NotNil(t, controlCfg, "control: a load whose write is allowed returns a config")
+	for tool, want := range cpStartingLevels {
+		assert.Equal(t, want, config.ResolveToolVisibility(tool, controlCfg.Sandbox.ToolVisibility),
+			"control: the level a loaded config reads for %s is its starting level (Dataset D7)", tool)
+	}
+	controlLines := len(cpErrors(t, logPath, "config.json"))
+	assert.Zero(t, controlLines, "control: a load whose write is allowed logs no Error naming config.json")
+
+	path := cpRawHome(t, cpLoadSeed)
+	injected := errors.New("cp injected fault: config.json cannot be written")
+	w := cpWatchWrites(t, func(p string, _ []byte) error {
+		if cpSame(p, path) {
+			return injected
+		}
+		return nil
+	})
+	before := cpRead(t, path)
+	cfg, err := config.LoadConfig(path)
+	assert.NotEmpty(t, w.Of(path), "instrument: the load tried to write config.json, so the fault was reached")
+	assert.NoError(t, err, "the load goes on with the stored values (BE-21-1: the file holds no SearXNG setting)")
+	assert.Equal(t, before, cpRead(t, path), "nothing is committed: the stored bytes are the seed")
+	assert.Empty(t, cpTemps(t, filepath.Dir(path)), "no temp file was left")
+	assert.Len(t, cpErrors(t, logPath, "config.json"), controlLines+1, "one Error line names the file")
+	if assert.NotNil(t, cfg, "the load returned a config") {
+		assert.Equal(t, 11, cfg.Tools.Web.DuckDuckGo.MaxResults, "the stored values: the stored setting, not the shipped default")
+		for tool, want := range cpStartingLevels {
+			assert.Equal(t, want, config.ResolveToolVisibility(tool, cfg.Sandbox.ToolVisibility),
+				"the heal's result is in memory: the level of %s is its starting level (Dataset D7)", tool)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------

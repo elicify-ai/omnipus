@@ -4,11 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"testing"
@@ -16,23 +12,24 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
 )
 
 // Test 72, group F1: the system agent's named operations against a delayed or an
-// earlier writer (items (f), (f1), (f2), (f3) and (f4) of the row). Spec: NM-01
-// (line 412), "System-agent saves are named operations" (lines 418-436, revision
-// 8: every system-agent write of config.json is one config.UpdateConfigFile call
-// whose change is the writer's own operation on the document read inside the
-// writer lock; configure_provider changes every stored row of the provider and
-// leaves every other member of every row, unknown members included, and every
-// other row as stored; remove_mcp_server deletes tools.mcp.servers.<name> only;
-// set_config changes the key's subtree only), line 435 (after a committed write
-// the live config is the config decoded from the stored file, even when the file
-// already held newer unrelated values) and row 72 items (f) to (f4).
+// earlier writer (items (f1), (f2), (f3) and (f4) of the row; item (f) is
+// withdrawn in the amended spec, it needed a kept old Skill value, founder Q39 A).
+// Spec: NM-01 (line 412), "System-agent saves are named operations" (lines
+// 418-436, revision 8: every system-agent write of config.json is one
+// config.UpdateConfigFile call whose change is the writer's own operation on the
+// document read inside the writer lock; configure_provider changes every stored
+// row of the provider and leaves every other member of every row, unknown members
+// included, and every other row as stored; remove_mcp_server deletes
+// tools.mcp.servers.<name> only; set_config changes the key's subtree only), line
+// 435 (after a committed write the live config is the config decoded from the
+// stored file, even when the file already held newer unrelated values) and row 72
+// items (f1) to (f4).
 //
 // The tools are the gateway's own: the start is the real start of a data folder
 // (nsBoot) and the registry is the one wireSystemTools builds on it, so the tools
@@ -50,50 +47,35 @@ import (
 // tool until the release.
 //
 // Shapes read from the spec text:
-//   - (f) is a sequence, not a race: "the gateway's live config still holds the
-//     kept old Skill: deny and an old value of an unrelated key; another writer
-//     saves a new value on disk; the system agent then runs configure_provider".
-//     The live config holds the kept old value only on a start that found the
-//     skill list incomplete (a deferred file), so the row starts the S-110 folder
-//     with W1's mount folder unavailable, brings the folder back and lets another
-//     writer save duckduckgo.max_results (which also converts the file, so "the
-//     converted skill values" are on disk). The live config is asserted STALE
-//     before the tool runs; nothing is parked.
 //   - (f4) "the same key set by both, and set by one while deleted by the other:
-//     the later commit wins, asserted by commit order under the lock, not
+//     the later commit wins, asserted by commit order under the lock, not by
 //     response order" is driven with set_config against a direct named writer, in
 //     both orders. The tools that carry expected_revision (configure_provider,
 //     add_mcp_server, remove_mcp_server) turn a concurrent change of the SAME
 //     resource into a revision conflict by design (FR-085), so last-writer-wins
 //     on one key is only reachable through set_config. Question Q-F4-SHAPE for
 //     the architect.
-//   - The rows other than (f) start from a current-shape file that has been
-//     through ONE start before the start under test (dwsStart, settle): the
-//     first start of a hand-written current-shape file completes
-//     sandbox.skill_policies, sandbox.skill_visibility and
-//     sandbox.tool_visibility (read from the file before and after, run U83).
-//     That is a boot writer, not a tool write. The settle check names anything
-//     else the first start changes, and the start under test must write nothing,
-//     so a boot writer cannot be mistaken for a tool write (Q-START-DEFAULTS:
-//     the spec's "a second start writes nothing" speaks of old-shape values only).
-//   - Q-F-PREMISE: row (f)'s premise is read from the file (still the old
-//     shape, old global Skill deny) and from the live typed config (the old
-//     max_results), never from the settings page. What the page answers while a
-//     file is deferred is W-02's subject and test 70 rows 14 and 15 own it (U30
-//     and U39: the page answers Ask where the spec says Deny). The end state
-//     after the write IS read from the page: after a committed write the live
-//     config is the stored file's, so no projection is involved.
+//   - The rows start from a current-shape file that has been through ONE start
+//     before the start under test (dwsStart, settle): the first start of a
+//     hand-written current-shape file completes sandbox.skill_policies,
+//     sandbox.skill_visibility and sandbox.tool_visibility (read from the file
+//     before and after, run U83). That is a boot writer, not a tool write. The
+//     settle check names anything else the first start changes, and the start under
+//     test must write nothing, so a boot writer cannot be mistaken for a tool write
+//     (Q-START-DEFAULTS: the spec's "a second start writes nothing" is S-136 and
+//     test 77's subject on a fresh install; a hand-written file that lacks the
+//     global levels is not a fresh install).
 //
 // Not in this group: (f3a) and (f7) are group F2, (f5), (f6) and (f8) are group
-// F3, and (g) to (j) and (s) are group G (the dispatcher lists the files).
+// F3, and (g), (j) and (s) are group G (the dispatcher lists the files).
 //
 // Mutations for CHECK (listed, not run by the author):
 //  1. an operation computed on the live typed config and saved whole (the old
-//     SaveConfigLocked shape): (f), (f1), (f2) red;
+//     SaveConfigLocked shape): (f1), (f2) red;
 //  2. the operation reads the stored document before taking the writer lock and
 //     hands that document in: (f1), (f3) and the direct-first rows of (f4) red;
 //  3. WithConfigOperation publishes the clone instead of installing the stored
-//     view after a commit: the live assertions of (f), (f1), (f2), (f3) red;
+//     view after a commit: the live assertions of (f1), (f2), (f3) red;
 //  4. a provider save that rewrites the whole providers list from the typed
 //     copy: (f1) red (x and y lost);
 //  5. remove_mcp_server replacing tools.mcp.servers as a whole from the typed
@@ -127,7 +109,6 @@ func dwSysagentGroup(t *testing.T) {
 	t.Run("instrument_the_start_writes_nothing_and_the_tools_list_what_is_stored", dwsInstrumentStart)
 	t.Run("instrument_barrier_counts_the_system_agent_as_the_waiter_and_not_the_parked_holder", dwsInstrumentWaiter)
 	t.Run("instrument_diff_names_a_lost_a_changed_and_an_added_leaf", dwsInstrumentDiff)
-	t.Run("f_stale_live_config_configure_provider_keeps_the_newer_value_and_the_converted_skills", dwsRowStaleLive)
 	t.Run("f1_provider_change_keeps_the_other_writers_change_and_every_unknown_member", dwsRowProviderRows)
 	t.Run("f2_remove_mcp_server_keeps_a_server_another_writer_added", dwsRowRemoveServer)
 	t.Run("f3_set_config_keeps_the_other_writers_key", dwsRowSetConfigBoth)
@@ -159,40 +140,12 @@ func dwsConfig() string {
 }`, config.CurrentVersion, dwsEndpointA, dwsEndpointB, nsServer, nsServerCommand)
 }
 
-// dwsOldConfig is the S-110 old config.json (global Skill deny, the old trust
-// word, the two manifest switches) with the same providers, web block and
-// unknown member as dwsConfig, so (f) starts from an old-shape file that holds
-// the unrelated settings the other rows use.
-func dwsOldConfig(t *testing.T) string {
-	t.Helper()
-	doc := upgradefix.ParseObject(t, "old config", []byte(upgradefix.OldConfig))
-	cur := upgradefix.ParseObject(t, "current-shape config", []byte(dwsConfig()))
-	upgradefix.Set(doc, cur["providers"], "providers")
-	upgradefix.Set(doc, upgradefix.Child(cur, "tools")["web"], "tools", "web")
-	upgradefix.Set(doc, cur["dw_unknown_member"], "dw_unknown_member")
-	upgradefix.Set(doc, false, "sandbox", "auto_approve")
-	return upgradefix.Marshal(t, doc)
-}
-
 // dwsCurrentHome is a data folder holding only user content and dwsConfig().
 func dwsCurrentHome(t *testing.T) *upgradefix.Home {
 	t.Helper()
 	h := nsSeedUserContent(t)
 	h.Write(t, upgradefix.ConfigRel, dwsConfig())
 	return h
-}
-
-// dwsRemoveMount makes W1's project folder unavailable (the skill list of the
-// folder becomes incomplete) and returns the repair.
-func dwsRemoveMount(t *testing.T, h *upgradefix.Home) (repair func()) {
-	t.Helper()
-	require.NoError(t, os.RemoveAll(h.Mount), "fixture: remove W1's project folder")
-	_, err := os.Stat(h.Mount)
-	require.True(t, errors.Is(err, fs.ErrNotExist), "fixture (instrument): W1's project folder is gone, stat says %v", err)
-	return func() {
-		require.NoError(t, os.MkdirAll(h.Mount, 0o700), "repair: W1's project folder is back")
-		h.AddProjectSkill(t, "notes")
-	}
 }
 
 // dwsFixture is one real start of a data folder with the gateway's system tools
@@ -212,9 +165,10 @@ type dwsFixture struct {
 // sandbox.skill_visibility, sandbox.tool_visibility: observed in U83, where the
 // first start of the hand-written file added them), and that completion is a
 // boot writer of its own, not a tool write. The rows then start from a file
-// that has been through one start, and the second start must write nothing. An
-// old-shape file that is deferred (row f) needs no settle start: a deferred
-// start leaves its bytes alone, which the same check proves.
+// that has been through one start, and the second start must write nothing.
+// Every row passes true: the one start that needed no settle, a deferred
+// old-shape file, left the amended spec with the start-up conversion (founder
+// Q39 A).
 func dwsStart(t *testing.T, h *upgradefix.Home, settle bool) *dwsFixture {
 	t.Helper()
 	return dwsStartWith(t, h, settle, nil)
@@ -467,24 +421,6 @@ func dwsLiveEndpoints(cfg *config.Config) map[string]string {
 	return out
 }
 
-// dwsSettings reads GET /security/permissions through the real handler.
-func dwsSettings(t *testing.T, api *restAPI) gen.PermissionSettings {
-	t.Helper()
-	w := nsGet(api)
-	require.Equal(t, http.StatusOK, w.Code, "GET /security/permissions: %s", w.Body.String())
-	var perms gen.PermissionSettings
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &perms), "body %s", w.Body.String())
-	return perms
-}
-
-func dwsGlobals(perms gen.PermissionSettings, keys ...string) map[string]string {
-	out := map[string]string{}
-	for _, key := range keys {
-		out[key] = string(perms.SkillPolicies[key])
-	}
-	return out
-}
-
 // dwsHeldBack asserts, while the first writer is parked, that the second one has
 // not answered, replaced nothing and has not reached the write.
 func dwsHeldBack(t *testing.T, fx *dwsFixture, pk *dwParker, stored []byte, second *dwRun, firstName, secondName string) {
@@ -561,7 +497,7 @@ func dwsInstrumentWaiter(t *testing.T) {
 
 // Instrument: the both-directions diff names a changed leaf, an absent leaf and an
 // added leaf, honours skip paths, and finds nothing against itself. Rows (f) to
-// (f4) rest on it ("no other key changed"), so it must be able to say so.
+// (f4) rest on it (that no other key changed), so it must be able to say so.
 func dwsInstrumentDiff(t *testing.T) {
 	before := map[string]any{
 		"a": map[string]any{"b": float64(1), "c": float64(2)},
@@ -578,75 +514,6 @@ func dwsInstrumentDiff(t *testing.T) {
 	assert.Equal(t, []string{"a.c (was 2, now 3)", "a.n (added)"}, dwsDiff(before, after, "d", "f"),
 		"instrument: a skipped path is not named")
 	assert.Empty(t, dwsDiff(before, before), "instrument: a document differs from itself in nothing")
-}
-
-// ---------------------------------------------------------------------------
-// Row (f): a stale live config, a newer value on disk, then configure_provider.
-
-func dwsRowStaleLive(t *testing.T) {
-	const why = "row 72 (f): configure_provider on a stale live config"
-	h := upgradefix.SeedS110(t)
-	h.Write(t, upgradefix.ConfigRel, dwsOldConfig(t))
-	require.NotEmpty(t, upgradefix.OldConfigValues(h.JSON(t, upgradefix.ConfigRel)), "fixture: config.json is in the old shape")
-	repair := dwsRemoveMount(t, h)
-	fx := dwsStart(t, h, false) // a deferred start: it leaves the old bytes alone (the byte check inside proves it)
-
-	// The premise is read from the file and from the live typed config, never from
-	// the settings page. What the page answers while a file is deferred (Deny for
-	// every skill without a value of its own, W-02) is the subject of test 70 rows
-	// 14 and 15; U30 and U39 recorded it red there, the page answered Ask. This
-	// row's subject is the write, and a second owner of that assertion would make
-	// the row fail for a reason that is not its own (Q-F-PREMISE).
-	deferred := dwReadDoc(t, fx.cfgPath)
-	require.NotEmpty(t, upgradefix.OldConfigValues(deferred), "fixture (instrument): the deferred start left config.json in the old shape")
-	oldSkill, _ := dwAt(deferred, "sandbox", "tool_policies", "Skill")
-	require.Equal(t, "deny", oldSkill, "fixture (instrument): the file still holds the old global Skill deny")
-	live := fx.st.rc.agentLoop.GetConfig()
-	require.Equal(t, 7, live.Tools.Web.DuckDuckGo.MaxResults, "fixture (instrument): the live config holds the stored max_results")
-
-	repair()
-	require.NoError(t, dwsDirect(fx.cfgPath, dwsSetPath(float64(9), "tools", "web", "duckduckgo", "max_results"))(),
-		"fixture: another writer saves a new value")
-	storedBefore := dwReadDoc(t, fx.cfgPath)
-	require.Equal(t, "9", dwsMaxResults(storedBefore), "fixture (instrument): the file holds the newer value")
-	require.Empty(t, upgradefix.OldConfigValues(storedBefore), "fixture (instrument): the other writer's save converted the file")
-	for _, key := range []string{"plan", "deep-research", nsProjectKey} {
-		got, _ := dwAt(storedBefore, "sandbox", "skill_policies", key)
-		require.Equal(t, "deny", got, "fixture (instrument): the converted file holds the old global Skill deny for %s (C-3, S-110)", key)
-	}
-	require.Equal(t, 7, fx.st.rc.agentLoop.GetConfig().Tools.Web.DuckDuckGo.MaxResults,
-		"fixture (instrument): the live config is stale, it still holds the old value")
-
-	revision := dwsProviderRevision(t, fx, "ollama")
-	res := fx.tool("configure_provider").Execute(context.Background(),
-		map[string]any{"name": "ollama", "api_base": dwsNewEndpointA, "expected_revision": revision})
-	require.False(t, res.IsError, "%s: configure_provider answers: %s", why, res.ForLLM)
-
-	after := dwReadDoc(t, fx.cfgPath)
-	rowsBefore, rowsAfter := dwsProviders(t, storedBefore), dwsProviders(t, after)
-	require.Len(t, rowsAfter, 2, "%s: both provider rows are stored", why)
-	assert.Equal(t, dwsNewEndpointA, rowsAfter[0]["api_base"], "%s: the result holds A's change", why)
-	assert.Empty(t, dwsDiff(rowsBefore[0], rowsAfter[0], "api_base"), "%s: every other member of A's row stays as stored", why)
-	assert.Empty(t, dwsDiff(rowsBefore[1], rowsAfter[1]), "%s: B's row stays as stored", why)
-	assert.Equal(t, "9", dwsMaxResults(after), "%s: the result holds the newer value another writer saved, not the stale live value", why)
-	for _, key := range []string{"plan", "deep-research", nsProjectKey} {
-		got, _ := dwAt(after, "sandbox", "skill_policies", key)
-		assert.Equal(t, "deny", got, "%s: the result holds the converted skill value of %s", why, key)
-	}
-	assert.Empty(t, upgradefix.OldConfigValues(after), "%s: no old-shape value is back", why)
-	trust, _ := dwAt(after, "sandbox", "skill_trust")
-	assert.Equal(t, "ask", trust, "%s: the converted trust word stays", why)
-	assert.Empty(t, dwsDiff(storedBefore, after, "providers"), "%s: no other key changed", why)
-
-	liveAfter := fx.st.rc.agentLoop.GetConfig()
-	assert.Equal(t, 9, liveAfter.Tools.Web.DuckDuckGo.MaxResults, "%s: line 435, the live config is the stored file's, it holds the newer value", why)
-	assert.Equal(t, map[string]string{"ollama": dwsNewEndpointA, "vllm": dwsEndpointB}, dwsLiveEndpoints(liveAfter),
-		"%s: the live config holds A's change and B as stored", why)
-	perms := dwsSettings(t, fx.st.api)
-	assert.Equal(t, map[string]string{"plan": "deny", "deep-research": "deny", nsProjectKey: "deny"},
-		dwsGlobals(perms, "plan", "deep-research", nsProjectKey), "%s: the live config holds the converted skill values", why)
-	assert.Equal(t, "allow", string(perms.Policies["Skill"]), "%s: the Skill tool itself is Allow", why)
-	assert.Equal(t, "ask", string(perms.SkillTrust), "%s: trust is the converted Ask", why)
 }
 
 // ---------------------------------------------------------------------------

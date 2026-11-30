@@ -48,10 +48,9 @@ import (
 //     rows accept 200 or 503 as the spec words it and never see a 503.
 //   - Locks that cannot be taken, through these handlers: the pkg/config half owns
 //     it (a not-saved answer is the same path as a fault before the rename).
-//   - The genuine last-trigger Q-UPG1 refusal through PATCH /mcp-servers: it is
-//     uwRowRefusedWritesNoSecretFirst of test 70 (no credential write is attempted,
-//     both stored values read back unchanged); POST has no reachable Q-UPG1 case
-//     and none is stubbed (revision 10, W8-01).
+//   - The Q-UPG1 refusal through PATCH /mcp-servers: row 74 says "the Q-UPG1 refusal
+//     case is withdrawn" (founder decision Q39 A, 2026-11-30, with the start-up
+//     upgrade), so no row stubs it; POST never had a reachable one.
 //   - Where the failed-restore sentence of PATCH /mcp-servers appears (Q-RESTORE-ANSWER):
 //     spec line 464 says the failure is reported as today, row 74 says the answer
 //     says it. The row accepts an Error line or the answer, never the word restored,

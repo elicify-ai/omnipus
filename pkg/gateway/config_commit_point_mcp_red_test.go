@@ -43,9 +43,9 @@ import (
 //     the rows assert only that it is not a success;
 //   - the 503 of a saved-not-applied answer: the start has no reload pipeline.
 //
-// Not duplicated here: the genuine last-trigger Q-UPG1 refusal through PATCH, which
-// writes no credential, is uwRowRefusedWritesNoSecretFirst of test 70, and POST has
-// no reachable Q-UPG1 case.
+// Not covered here: the Q-UPG1 refusal through PATCH. Row 74 says "the Q-UPG1
+// refusal case is withdrawn" (founder decision Q39 A, 2026-11-30, with the start-up
+// upgrade), so no row stubs it; POST never had a reachable one.
 //
 // Mutation targets for CHECK, one narrow row each:
 //   - rest_mcp.go::patchMCPServer restores header snapshots after a committed save

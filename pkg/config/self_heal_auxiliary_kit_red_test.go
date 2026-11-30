@@ -31,8 +31,8 @@ import (
 // oracle: every expected value of the rows comes from the spec text named in
 // the row. What the kit gives the rows:
 //
-//   - a settled S-110 data folder (one real start of the literal fixture) and
-//     the file readers the rows compare;
+//   - a settled data folder (the current-shape fixture below, then one real
+//     start of it) and the file readers the rows compare;
 //   - a real stop: a start that the write seam ends before a chosen atomic
 //     write (tests/helpers/upgradefix), found by running a twin folder to the
 //     end first, so the stop lands on a write that follows config.json's
@@ -76,8 +76,8 @@ const (
 )
 
 const (
-	// ahProjectKey is the project skill key of the S-110 fixture (W1's folder
-	// holds the project skill notes).
+	// ahProjectKey is the project skill key of the fixture (W1's folder holds
+	// the project skill notes).
 	ahProjectKey = "project:w1/notes"
 	// ahKnownRel is the record the heal grows.
 	ahKnownRel = "system/known-builtin-skills.json"
@@ -85,8 +85,8 @@ const (
 
 // Built-in skills the rows install. Each one is shipped in the binary
 // (pkg/skills/embedded; ahRequireShipped checks it) and none is part of the
-// S-110 folder, so installing one is the arrival of a built-in shipped by a
-// newer release. K, X and Y are the names of the spec's interleavings (b)
+// fixture's folder, so installing one is the arrival of a built-in shipped by
+// a newer release. K, X and Y are the names of the spec's interleavings (b)
 // and (d).
 const (
 	ahBuiltinK = "verify"
@@ -104,8 +104,8 @@ var ahIdentity = map[string]string{
 // Data folders.
 
 // ahUse points the in-process pieces of the product (workspace records) at
-// the folder of the row. SeedS110 already does it; a row that builds a second
-// folder calls it again for the folder it goes on with.
+// the folder of the row. ahSeedCurrent already does it; a row that builds a
+// second folder calls it again for the folder it goes on with.
 func ahUse(t *testing.T, h *upgradefix.Home) {
 	t.Helper()
 	t.Setenv(config.EnvHome, h.Dir)
@@ -116,20 +116,60 @@ func ahRequireShipped(t *testing.T, slugs ...string) {
 	require.Subset(t, skills.DefaultSkillNames(), slugs, "premise: the binary ships these built-in skills (pkg/skills/embedded)")
 }
 
-// ahConverged seeds the literal S-110 folder and runs one real start on it.
-// It then checks the S-110 end state of the spec ("plan, deep-research and
-// project:w1/notes globally Deny; Mia's overrides for plan and project:w1/notes
-// Ask") as the premise of the row.
+// The files of the fixture, literal and in the shape every file is stored in
+// now (row 75: "fresh-install fixtures, founder Q39 A"; no older shape is
+// converted any more, so none is seeded). They are never marshalled from
+// production structs: a struct round trip could erase an exact stored value.
+//
+// config.json stores a global Deny for the two installed built-ins and for the
+// project skill key, and no level of any kind, so the first start's heal has
+// work to do (the levels, the known-builtins record). Mia stores her own
+// overrides, Ask for plan and for the project key; Jim and Ray store none.
+const (
+	ahConfigJSON = `{"version":1,"agents":{"defaults":{"max_tool_iterations":3}},"sandbox":{"tool_policies":{"Skill":"allow","bash":"ask","edit_skill":"deny"},"skill_policies":{"plan":"deny","deep-research":"deny","project:w1/notes":"deny"},"god_mode":false},"tools":{"mcp":{"discovery":{"enabled":true},"servers":{}}}}`
+	ahMiaJSON    = `{"id":"mia","name":"Mia","skills":["plan"],"skill_grants":{"plan":"` + upgradefix.PlanIdentity + `"},"tools":{"skills":{"policies":{"plan":"ask","project:w1/notes":"ask"}}}}`
+	ahJimJSON    = `{"id":"jim","name":"Jim","skills":["deep-research"],"skill_grants":{"deep-research":"` + upgradefix.DeepResearchIdentity + `"}}`
+	ahRayJSON    = `{"id":"ray","name":"Ray","skills":[]}`
+)
+
+// ahSeedCurrent writes the fixture folder: the four files above, the installed
+// skills plan and deep-research (each with its identity file), workspace W1
+// (Mia in its core team) with a real mounted project folder that holds the
+// project skill notes, and one unrelated file no heal may touch. t.Setenv
+// points OMNIPUS_HOME at the folder for the in-process pieces of the fixture
+// (workspace records).
+func ahSeedCurrent(t *testing.T) *upgradefix.Home {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv(config.EnvHome, dir)
+	h := &upgradefix.Home{Dir: dir}
+	h.Write(t, upgradefix.ConfigRel, ahConfigJSON)
+	h.Write(t, upgradefix.MiaRel, ahMiaJSON)
+	h.Write(t, upgradefix.JimRel, ahJimJSON)
+	h.Write(t, upgradefix.RayRel, ahRayJSON)
+	h.InstallSkill(t, "plan", upgradefix.PlanIdentity)
+	h.InstallSkill(t, "deep-research", upgradefix.DeepResearchIdentity)
+	h.Write(t, upgradefix.UnrelatedRel, upgradefix.UnrelatedContent)
+	h.SeedWorkspaceW1(t)
+	return h
+}
+
+// ahConverged seeds the fixture and runs one real start on it, which settles
+// the folder: the heal adds the levels and the known-builtins record. It then
+// checks the values the fixture stores (plan, deep-research and the project key
+// are globally Deny; Mia's overrides for plan and the project key are Ask) as
+// the premise of the row: a start that changed one of them would make every
+// later comparison read a different folder.
 func ahConverged(t *testing.T) *upgradefix.Home {
 	t.Helper()
-	h := upgradefix.SeedS110(t)
+	h := ahSeedCurrent(t)
 	res := upgradefix.RunStart(t, upgradefix.Start{TestName: ahTestName, Home: h.Dir})
-	require.Zero(t, res.ExitCode, "the first start of the S-110 folder must complete:\n%s", res.Output)
+	require.Zero(t, res.ExitCode, "the first start of the fixture folder must complete:\n%s", res.Output)
 	for _, key := range []string{"plan", "deep-research", ahProjectKey} {
-		require.Equal(t, "deny", ahPolicies(t, h)[key], "premise (S-110 end state): %s is globally Deny", key)
+		require.Equal(t, "deny", ahPolicies(t, h)[key], "premise (the fixture's stored value): %s is globally Deny", key)
 	}
 	require.Equal(t, map[string]string{"plan": "ask", ahProjectKey: "ask"}, ahMia(t, h),
-		"premise (S-110 end state): Mia's overrides for plan and the project key are Ask")
+		"premise (the fixture's stored value): Mia's overrides for plan and the project key are Ask")
 	return h
 }
 
@@ -596,8 +636,8 @@ func ahRequireFinished(t *testing.T, p *ahParked, what string) {
 // (agentstore.Store.UpdateRaw), over the record as stored.
 func ahStoreMiaOverrides(t *testing.T, h *upgradefix.Home, values map[string]string) {
 	t.Helper()
-	written, err := agentstore.New(h.Dir).UpdateRaw("mia", func(converted []byte) ([]byte, error) {
-		doc := upgradefix.ParseObject(t, upgradefix.MiaRel, converted)
+	written, err := agentstore.New(h.Dir).UpdateRaw("mia", func(stored []byte) ([]byte, error) {
+		doc := upgradefix.ParseObject(t, upgradefix.MiaRel, stored)
 		for key, value := range values {
 			upgradefix.Set(doc, value, "tools", "skills", "policies", key)
 		}

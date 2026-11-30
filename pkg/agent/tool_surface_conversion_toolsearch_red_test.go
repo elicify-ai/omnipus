@@ -2,46 +2,45 @@
 
 package agent
 
-// Order 56 — TestToolSurface_ConversionToolSearch (S-41, S-44; Dataset D7
-// row 16; ST-06's capture rule). Oracle: skills-tools-redesign-spec.md —
-//   D7 row 16 (the switch-off folder): ToolSearch is locked full and is
-//        OFFERED in the normal request after the conversion, absent before.
-//        Before, the old request stripped the infrastructure tools
-//        (pkg/agent/tool_manifest.go::stripInfraToolDefs; ToolSearch is in
-//        pkg/tools/manifest.go::infraManifestToolNames) so ToolSearch was
-//        not offered; after the conversion it is offered. This is the
-//        SC-003/DOC-014 named change (C-6, ST-Q4 B) and it changes no
-//        permission.
-//   C-19 (rev 13b): each file converts itself, nothing marks the upgrade. The
-//        conversion is the config.json conversion that runs inside the one
-//        write every load of an old-shape file makes (config.LoadConfig ->
-//        config.UpdateConfigFile); there is no separate upgrade entry to call
-//        and no marker to wait for.
-//   ST-06: the comparison captures the goal-narrowed first request when there
-//        is one AND the next normal request. A goal-narrowed first request
-//        bypasses the normal tool surface (loop_run_turn.go
-//        ::prepareToolSurface; the narrowed pair is exactly the ADR-088 D3
-//        pair), so the conversion must not change it.
+// Order 56 — TestToolSurface_ConversionToolSearch (S-44, S-136; FR-037). The
+// name is the spec's test-table name. Oracle: frozen spec a6fff3715, the Test
+// table section, row 56: "Dataset D7 row 6 on a fresh install: ToolSearch
+// locked Full and offered in the normal request; the goal-narrowed first
+// request is not shaped by the levels (C-6)". Two leaves, one per half of the
+// row:
 //
-// Harness: the package's capturing provider (order 36's capturingProvider,
-// extended test-locally there) for the normal request, and the real goal
-// forcing evaluation (goal_first_move_test.go's helpers) for the narrowed
-// capture. The "offered after" leg follows the production load order: the
-// literal pre-upgrade config.json is loaded with config.LoadConfig (which
-// converts and writes it in one call), and the loop is built from that loaded
-// config. A config built in memory would leave Sandbox.ToolVisibility nil, the
-// turn would read the fresh-install levels, and the leg could never observe the
-// conversion of an install whose old switch was off.
+//   - D7 row 6 on a fresh install: a config.json with nothing stored is loaded
+//     as boot loads it (the load's one write is the C-2 self-heal), and the next
+//     normal request offers ToolSearch. D7's own words for the input are "Input
+//     (fresh install, nothing stored)" and for ToolSearch "locked full; offered
+//     in every normal request". Reading the stored level as well is this file's
+//     reading of the spec, not its literal text: the one-time reset table says
+//     the self-heal fills "every tool and server its Dataset D7 level", and
+//     ToolSearch's own D7 level is locked full. If production leaves a locked
+//     tool unstored, the spec is silent there: class (c), reported, never an
+//     edit of the oracle.
+//   - C-6: the goal-narrowed first request bypasses the normal tool surface
+//     (loop_run_turn.go::prepareToolSurface; the narrowed pair is exactly the
+//     ADR-088 D3 pair), so the levels do not shape it.
 //
-// The former "absent before" leg is retired: the state it pinned — an
-// uncompressed normal request that strips ToolSearch — is not a state an
-// install can be in any more. The levels are the only control (C-6), ToolSearch
-// is locked full on every request (S-44), and the only "before" left is the
-// file on disk, which the leg below asserts at the same time as the request.
+// Harness: the package's capturing provider (capturingProvider, defined in
+// full_skills_sentinel_budget_red_test.go) for the normal request, and the real
+// goal forcing evaluation (goal_first_move_test.go's helpers) for the narrowed
+// capture. The fresh-install leaf follows the production load order: the file
+// is loaded with config.LoadConfig, and the loop is built from that loaded
+// config.
 //
-// RED at a6f81812d (before the upgrade round): LoadConfig does not convert, so
-// the loaded config stores no ToolSearch level and the normal request of the
-// switch-off install strips ToolSearch.
+// Removed with the start-up upgrade path (founder decision Q39 A, 2026-11-30,
+// the greenfield rule): the old second leg of this row. It loaded a literal
+// pre-upgrade config.json whose loading switch was off, and asserted that the
+// load converted it and that the normal request then offered ToolSearch. No
+// install has an old-shape config.json any more, so there is no conversion to
+// observe; the row's own text withdraws "The before/after comparison of the
+// conversion". The fresh-install leaf below keeps the half of that leg that is
+// still the spec's: ToolSearch is locked full and offered. The goal-narrowed
+// leaf stays because row 56 still states that the narrowed first request is
+// not shaped by the levels (the ST-06 row that compared requests before and
+// after the conversion is withdrawn).
 import (
 	"context"
 	"encoding/json"
@@ -56,29 +55,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// conversionHome writes the literal pre-upgrade home D7 row 16 reads: the
-// loading switch OFF (`tools.manifest.compressed` false), no levels. The file
-// carries the schema version every installed config has, because the leg below
-// loads it with config.LoadConfig exactly as boot does.
-func conversionHome(t *testing.T) string {
+// freshInstallHome writes the config.json of a fresh install: the schema
+// version every installed config carries and nothing else, so no level of any
+// kind is stored.
+func freshInstallHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.json"),
-		[]byte(`{"version":1,"tools":{"manifest":{"compressed":false}}}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.json"), []byte(`{"version":1}`), 0o600))
 	return home
 }
 
 func TestToolSurface_ConversionToolSearch(t *testing.T) {
-	t.Run("D7#16 offered after: loading the switch-off file locks ToolSearch full and the normal request offers it", func(t *testing.T) {
-		home := conversionHome(t)
+	t.Run("D7 row 6 fresh install: loading the file locks ToolSearch full and the normal request offers it", func(t *testing.T) {
+		home := freshInstallHome(t)
 		t.Setenv(config.EnvHome, home)
-		// Production load order: the old-shape config.json is loaded, the load
-		// converts it and writes the result in the same call (C-19), then the loop
-		// is built from the loaded config.
+		// Production load order: config.json is loaded (the self-heal fills in the
+		// levels in the one write every load makes), then the loop is built from
+		// the loaded config.
 		cfg, loadErr := config.LoadConfig(filepath.Join(home, "config.json"))
-		require.NoError(t, loadErr, "the old-shape config.json must load and convert")
+		require.NoError(t, loadErr, "the fresh install's config.json must load")
 		cfg.Agents.Defaults.Home = home
-		cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "conversion-test-model"}
+		cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "fresh-install-test-model"}
 		cfg.Agents.Defaults.MaxTokens = 4096
 		cfg.Agents.Defaults.MaxToolIterations = 2
 		cfg.Agents.List = []config.AgentConfig{{ID: "mia", Home: home}}
@@ -87,32 +84,30 @@ func TestToolSurface_ConversionToolSearch(t *testing.T) {
 		agentInst := al.registry.primaryChatAgentForTest()
 		require.NotNil(t, agentInst)
 		_, err := al.runAgentLoop(context.Background(), agentInst, processOptions{
-			SessionKey: "session-conversion-2", Channel: "cli", ChatID: "direct",
+			SessionKey: "session-fresh-install", Channel: "cli", ChatID: "direct",
 			UserMessage: "hello", DefaultResponse: defaultResponse, SendResponse: false,
 		})
 		require.NoError(t, err)
+		require.NotEmpty(t, provider.toolNames, "the fake model received at least one request")
 		last := provider.toolNames[len(provider.toolNames)-1]
-		require.Contains(t, strings.Join(last, ","),
-			"ToolSearch",
-			"D7#16: after the conversion ToolSearch is locked full and OFFERED in the normal request")
+		require.Contains(t, last, "ToolSearch",
+			"D7 row 6: on a fresh install ToolSearch is offered in the normal request")
 
-		// Locked: the converted level is full and locked (C-6 locked levels
-		// accept only their locked value). The converted config carries it, under
-		// the levels' own key (spec Storage: sandbox.tool_visibility.<key>). The
-		// earlier check only looked for the text "ToolSearch" anywhere in the file,
-		// which sandbox.tool_policies.ToolSearch also satisfies, so it could not
-		// tell a conversion that wrote the level from one that did not.
+		// Locked full, stored under the levels' own key (spec Storage:
+		// sandbox.tool_visibility.<key>). Looking for the text "ToolSearch"
+		// anywhere in the file would be satisfied by sandbox.tool_policies.ToolSearch
+		// as well, so the leaf reads the level itself.
 		raw, readErr := os.ReadFile(filepath.Join(home, "config.json"))
 		require.NoError(t, readErr)
 		var stored map[string]any
-		require.NoError(t, json.Unmarshal(raw, &stored), "the converted config.json is valid JSON")
+		require.NoError(t, json.Unmarshal(raw, &stored), "the loaded config.json is valid JSON")
 		sandboxSection, _ := stored["sandbox"].(map[string]any)
 		levels, _ := sandboxSection["tool_visibility"].(map[string]any)
 		require.Equal(t, "full", levels["ToolSearch"],
-			"D7#16/C-6: the conversion stores ToolSearch locked at full under sandbox.tool_visibility")
+			"D7 row 6 / C-6: the self-heal stores ToolSearch locked at full under sandbox.tool_visibility")
 	})
 
-	t.Run("ST-06: the goal-narrowed first request is captured and stays the pair", func(t *testing.T) {
+	t.Run("C-6: the goal-narrowed first request is captured and stays the pair", func(t *testing.T) {
 		al, _ := newGoalLoopTestLoop(t, &capturingProvider{}, nil)
 		agentInst, ok := al.GetRegistry().GetAgent("native-agent")
 		require.True(t, ok, "the goal harness registers native-agent")
@@ -124,12 +119,12 @@ func TestToolSurface_ConversionToolSearch(t *testing.T) {
 			TranscriptStore: store, TranscriptSessionID: sid, Channel: "webchat",
 		}}
 		d := al.evaluateGoalForcing(ts, 1, agentInst.Tools.GetAll())
-		require.True(t, d.layer1, "ST-06: the active goal narrows the first request")
+		require.True(t, d.layer1, "C-6: the active goal narrows the first request")
 		names := make([]string, 0, len(d.narrowed))
 		for _, tl := range d.narrowed {
 			names = append(names, tl.Name())
 		}
 		require.NotContains(t, strings.Join(names, ","), "ToolSearch",
-			"ST-06: the goal-narrowed first request is exactly the pair — the conversion does not change it")
+			"C-6: the goal-narrowed first request is exactly the pair — the levels do not shape it")
 	})
 }

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -17,16 +16,22 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
-// Test 72, group C: the delayed writers of config.json (items (a), (b) and (e)
-// of the row, plus the named-change twin (a2)). Spec: NM-01 (line 412) "every
-// write of config.json ... is one read-convert-change-replace cycle held under
-// that file's ordinary writer lock ... each writer hands in only its own
-// intended change, applied to the document read inside the lock"; the
-// writer-lock table (the process-wide path-keyed mutex, then the sidecar
-// config.json.lock, both taken inside UpdateConfigFile); C-19 (the old-shape
-// table and "each file is converted in one atomic write ... that adds the new
-// values and removes the old ones"); C-3 (warn_unverified becomes ask); row 72
-// items (a), (b), (e).
+// Test 72, group C: the delayed writers of config.json (items (e) of the row and
+// the named-change row (a2)). Spec: NM-01 (line 413): every write of config.json
+// is "one read–change–replace cycle held under that file's ordinary writer lock"
+// and each writer hands in only "its own intended change, applied to the document
+// read inside the lock"; the writer-lock table (the process-wide
+// path-keyed mutex, then the sidecar config.json.lock, both taken inside
+// UpdateConfigFile); row 72 items (a2), (e).
+//
+// Removed with the start-up upgrade path (founder decision Q39 A, 2026-11-30,
+// the greenfield rule: no install holds an old-shape file, nothing converts one):
+// row (a) (a parked config load that converts the old file), row (b) (a second
+// converter that finds the converted file and writes nothing), row (b0) (the
+// sequential control of (b)), the instrument that named an unconverted file, and
+// the C-19 / C-3 assertions that writer 1's write is the conversion of the old
+// file. Rows (a2) and (e) are kept and re-seeded from a file in the current
+// shape: their oracle is NM-01, which never needed the old shape.
 //
 // How a delayed writer is made: fileutil.SetWriteFaultForTest, the seam the row
 // names, parks the FIRST write of config.json at the top of WriteFileAtomic, so
@@ -35,27 +40,27 @@ import (
 // the goroutine-stack barrier of the kit (upgrade_delayed_writer_kit_red_test.go)
 // BEFORE writer 1 is released; a second writer that answered while writer 1 was
 // parked fails the row with a goroutine dump. Every write of config.json is
-// recorded (order, bytes): the count is the oracle for "exactly two writes" and
-// for "writes nothing".
+// recorded (order, bytes): the count is the oracle that exactly two writes happen,
+// writer 1's and the PATCH's (dwAssertLanded).
 //
-// The old file is a hand-written JSON string. It carries NO old global Skill
-// value on purpose: a Skill: deny would convert to deny for every skill and the
-// PATCH of plan to deny would change nothing. Writer 1's conversion is observed
-// as the bytes writer 1 itself handed to WriteFileAtomic; the row first
-// requires (C-19, C-3) that those bytes carry none of the old members and the
-// trust word ask, and only then compares the final file with them.
+// The seed is a hand-written JSON string in the current shape. It carries no
+// skill map on purpose: the plan skill the fixture installs has no stored value,
+// so the C-2 self-heal adds it inside the first writer's cycle (that is what
+// makes a config reload a writer in row (e)), and it holds no Skill: deny, so
+// the PATCH of plan to deny changes the stored value and the row can see it.
+// Writer 1's write is observed as the bytes writer 1 itself handed to
+// WriteFileAtomic, and the final file is compared with them.
 //
 // Mutations for CHECK (listed, not run by the author):
 //  1. read the stored bytes before taking the locks: (a2) red (writer 1's port
-//     change is lost) and (b) red (a second write); (a) alone stays green, the
-//     conversion being deterministic (Q-72-MUT);
-//  2. no lock at all: (a), (a2), (b), (e) red;
+//     change is lost);
+//  2. no lock at all: (a2), (e) red;
 //  3. the in-process mutex moved out of UpdateConfigFile (R2-01): (e) red, the
 //     others stay green because the sidecar flock still excludes the PATCH's
 //     separate file handle (the barrier accepts a flock wait).
 //
 // Expected GREEN on arrival (the writer lock exists): a conformance guard, not a
-// RED test; its proof of failability is the mutation list above and the two
+// RED test; its proof of failability is the mutation list above and the three
 // instrument rows.
 
 const (
@@ -67,82 +72,45 @@ const (
 	dwPatchBody = `{"skill_policies":{"plan":"deny"}}`
 )
 
-// dwOldShapeMembers are the C-19 triggers the fixture's old file holds besides
-// the trust word.
-var dwOldShapeMembers = [][]string{
-	{"tools", "manifest", "compressed"},
-	{"tools", "manifest", "preview_all_lazy"},
-	{"tools", "mcp", "servers", "github", "deferred"},
-}
-
-// dwOldShapeSkips are the dotted paths whose old value is rightly gone or
-// translated after the conversion.
-var dwOldShapeSkips = []string{
-	"tools.manifest.compressed",
-	"tools.manifest.preview_all_lazy",
-	"tools.mcp.servers.github.deferred",
-	"sandbox.skill_trust",
-}
-
 func dwConfigGroup(t *testing.T) {
 	t.Run("instrument_barrier_counts_a_waiter_and_not_the_parked_holder", dwInstrumentWaiter)
 	t.Run("instrument_a_writer_of_another_file_finishes_while_the_holder_is_parked", dwInstrumentOtherFile)
 	t.Run("instrument_lost_leaf_finder_names_a_lost_change", dwInstrumentLostLeaves)
-	t.Run("instrument_conversion_gap_finder_names_an_unconverted_file", dwInstrumentConversionGaps)
-	t.Run("a_patch_of_plan_waits_for_a_parked_config_load_and_lands_on_its_file", dwConfigPatchAfterLoad)
 	t.Run("a2_patch_keeps_the_change_of_a_parked_named_writer", dwConfigPatchAfterNamedWriter)
-	t.Run("b_second_converter_waits_rereads_and_writes_nothing", dwConfigSecondConverter)
-	t.Run("b0_second_load_after_the_first_finished_writes_nothing", dwConfigSecondLoadSequential)
 	t.Run("e_without_the_file_lock_a_parked_reload_holds_the_patch_back", dwConfigReloadVsPatch)
 }
 
-// dwOldConfig is the config.json of an install from before the upgrade: the two
-// manifest switches, the MCP server's deferred member and the old trust word are
-// the old-shape values (C-19); the gateway host and port, a web-search setting,
-// the server's other members and an unknown top-level member are unrelated.
-func dwOldConfig() string {
+// dwConfigSeed is the config.json of the group's fixture, in the current shape: the gateway host
+// and port, a web-search setting, an MCP server's members and an unknown top-level member. It
+// holds no skill map, so the first write after it is seeded is the C-2 self-heal adding the
+// installed plan skill.
+func dwConfigSeed() string {
 	return fmt.Sprintf(`{
   "version": %d,
   "gateway": {"host": "127.0.0.1", "port": 8123},
-  "sandbox": {"skill_trust": "warn_unverified"},
   "tools": {
-    "manifest": {"compressed": true, "preview_all_lazy": true},
-    "mcp": {"enabled": true, "servers": {"github": {"enabled": true, "type": "stdio", "command": "/bin/true", "deferred": true}}},
+    "mcp": {"enabled": true, "servers": {"github": {"enabled": true, "type": "stdio", "command": "/bin/true"}}},
     "web": {"duckduckgo": {"max_results": 7}}
   },
   "dw_unknown_member": {"kept": "exactly as stored", "n": 3}
 }`, config.CurrentVersion)
 }
 
-// dwCfgFix is a gateway REST API whose data folder holds the old-shape file.
+// dwCfgFix is a gateway REST API whose data folder holds the seeded file.
 type dwCfgFix struct {
 	api     *restAPI
 	routes  routeTable
 	home    string
 	cfgPath string
-	old     []byte // the old file as written
+	seed    []byte // the seeded file as written
 }
 
 func dwNewConfigFixture(t *testing.T) *dwCfgFix {
 	t.Helper()
 	api, routes := newPermissionsAPI(t) // installs the plan skill (C-23 known key)
-	fx := &dwCfgFix{api: api, routes: routes, home: api.homePath, cfgPath: api.configPath(), old: []byte(dwOldConfig())}
-	require.NoError(t, os.WriteFile(fx.cfgPath, fx.old, 0o600), "setup: the old install's config.json")
+	fx := &dwCfgFix{api: api, routes: routes, home: api.homePath, cfgPath: api.configPath(), seed: []byte(dwConfigSeed())}
+	require.NoError(t, os.WriteFile(fx.cfgPath, fx.seed, 0o600), "setup: the install's config.json")
 	return fx
-}
-
-// dwConversionGaps lists what a converted file still gets wrong (C-19, C-3).
-func dwConversionGaps(doc map[string]any) []string {
-	var gaps []string
-	for _, p := range dwOldShapeMembers {
-		if _, present := dwAt(doc, p...); present {
-			gaps = append(gaps, strings.Join(p, ".")+" is still stored (C-19 removes it in the converting write)")
-		}
-	}
-	if trust, _ := dwAt(doc, "sandbox", "skill_trust"); trust != "ask" {
-		gaps = append(gaps, fmt.Sprintf("sandbox.skill_trust is %v, want ask (C-3: warn_unverified becomes ask)", trust))
-	}
-	return gaps
 }
 
 // dwPatchWaits starts the PATCH of plan to deny and proves, while writer 1 is
@@ -155,8 +123,8 @@ func dwPatchWaits(t *testing.T, fx *dwCfgFix, pk *dwParker, writer string) *dwPa
 	dwWaitLockWaiter(t, "the PATCH of plan to deny", patch.run, patch.outcome, dwConfigFrame, dwPatchFrame)
 	assert.False(t, patch.run.finished(),
 		"NM-01: the PATCH must not answer while %s is parked inside the config.json writer lock", writer)
-	assert.True(t, bytes.Equal(fx.old, dwFileBytes(t, fx.cfgPath)),
-		"while %s is parked before its rename, config.json still holds the old bytes: the PATCH replaced nothing", writer)
+	assert.True(t, bytes.Equal(fx.seed, dwFileBytes(t, fx.cfgPath)),
+		"while %s is parked before its rename, config.json still holds the seeded bytes: the PATCH replaced nothing", writer)
 	assert.Len(t, pk.Writes(), 1, "only %s has reached the write: the PATCH has not written", writer)
 	return patch
 }
@@ -172,14 +140,16 @@ func dwFinish(t *testing.T, pk *dwParker, writer1 *dwRun, what string, patch *dw
 		"the PATCH answers 200 once writer 1 released the lock: %s", patch.rec.Body.String())
 }
 
-// dwAssertLanded checks the end state of an (a)-shaped row: the PATCH landed on
-// writer 1's file.
+// dwAssertLanded checks the end state of an (a2)- or (e)-shaped row: the PATCH
+// landed on writer 1's file. The two assertions that named the old-shape
+// conversion (writer 1's own write is the converted file; the old members stay
+// gone) went with the start-up upgrade path (Q39 A); the seeded file has no old
+// member.
 func dwAssertLanded(t *testing.T, fx *dwCfgFix, writes [][]byte, extraSkip ...string) map[string]any {
 	t.Helper()
 	require.Len(t, writes, 2,
 		"NM-01: two replaces of config.json in all, writer 1's write and the PATCH's own save (a third is a write nobody asked for)")
 	w1doc := dwDecode(t, writes[0])
-	require.Empty(t, dwConversionGaps(w1doc), "instrument: writer 1's own write is the conversion of the old file")
 	plan1, _ := dwAt(w1doc, "sandbox", "skill_policies", "plan")
 	require.NotEqual(t, "deny", plan1, "instrument: writer 1's file does not already hold deny, so the PATCH's change is observable")
 
@@ -189,23 +159,10 @@ func dwAssertLanded(t *testing.T, fx *dwCfgFix, writes [][]byte, extraSkip ...st
 	plan, _ := dwAt(final, "sandbox", "skill_policies", "plan")
 	assert.Equal(t, "deny", plan, "the PATCH's value survives: sandbox.skill_policies.plan is deny")
 	assert.Empty(t, dwLostLeaves(w1doc, final, "sandbox.skill_policies.plan"),
-		"the PATCH lands on writer 1's converted file: nothing writer 1 wrote is lost")
-	assert.Empty(t, dwLostLeaves(dwDecode(t, fx.old), final, append(append([]string(nil), dwOldShapeSkips...), extraSkip...)...),
-		"every unrelated setting of the old file, and its unknown member, is still stored")
-	assert.Empty(t, dwConversionGaps(final), "the old members stay gone and the trust word stays translated")
+		"the PATCH lands on writer 1's file: nothing writer 1 wrote is lost")
+	assert.Empty(t, dwLostLeaves(dwDecode(t, fx.seed), final, extraSkip...),
+		"every setting of the seeded file, and its unknown member, is still stored")
 	return final
-}
-
-// (a): writer 1 is a command-line config load converting the old file.
-func dwConfigPatchAfterLoad(t *testing.T) {
-	fx := dwNewConfigFixture(t)
-	pk := dwParkFirstWrite(t, fx.cfgPath)
-	w1 := pk.Track(dwGo(func() error { _, err := config.LoadConfig(fx.cfgPath); return err }))
-	dwWaitWriteParked(t, pk, w1, "writer 1 (a command-line config load of the old file)")
-
-	patch := dwPatchWaits(t, fx, pk, "writer 1")
-	dwFinish(t, pk, w1, "writer 1", patch)
-	dwAssertLanded(t, fx, pk.Writes())
 }
 
 // (a2): writer 1 is a named-change writer (its own change plus the conversion),
@@ -235,55 +192,6 @@ func dwConfigPatchAfterNamedWriter(t *testing.T) {
 		"NM-01: writer 1's own change survives the PATCH, which read its document inside the lock and applied only its own change")
 }
 
-// (b): a second converter started from the old bytes.
-func dwConfigSecondConverter(t *testing.T) {
-	fx := dwNewConfigFixture(t)
-	pk := dwParkFirstWrite(t, fx.cfgPath)
-	w1 := pk.Track(dwGo(func() error { _, err := config.LoadConfig(fx.cfgPath); return err }))
-	dwWaitWriteParked(t, pk, w1, "writer 1 (a config load of the old file)")
-
-	require.True(t, bytes.Equal(fx.old, dwFileBytes(t, fx.cfgPath)),
-		"instrument: the second converter starts while config.json still holds the old bytes")
-	var second *config.Config
-	w2 := pk.Track(dwGo(func() error {
-		var err error
-		second, err = config.LoadConfig(fx.cfgPath)
-		return err
-	}))
-	dwWaitLockWaiter(t, "the second converter", w2, func() string { return fmt.Sprintf("error %v", w2.err) }, dwConfigFrame)
-
-	pk.Release()
-	w1.wait(t, "writer 1")
-	w2.wait(t, "the second converter")
-	require.NoError(t, w1.err, "writer 1 must end without an error")
-	require.NoError(t, w2.err, "the second converter must end without an error")
-	require.NotNil(t, second, "the second load returns a config")
-
-	writes := pk.Writes()
-	require.NotEmpty(t, writes, "instrument: writer 1 wrote")
-	assert.Len(t, writes, 1,
-		"row 72 (b): the second converter re-reads inside the lock, finds the converted file and writes nothing: one replace of config.json in all")
-	final := dwFileBytes(t, fx.cfgPath)
-	assert.True(t, bytes.Equal(writes[0], final), "config.json is still writer 1's file, byte for byte")
-	assert.Empty(t, dwConversionGaps(dwDecode(t, final)), "the file is converted")
-}
-
-// (b0): the sequential control, writer 1 finished before the second load.
-func dwConfigSecondLoadSequential(t *testing.T) {
-	fx := dwNewConfigFixture(t)
-	pk := dwWatchWrites(t, fx.cfgPath)
-
-	_, err := config.LoadConfig(fx.cfgPath)
-	require.NoError(t, err, "the first load converts the old file")
-	require.Len(t, pk.Writes(), 1, "instrument: the first load replaced config.json once")
-	first := dwFileBytes(t, fx.cfgPath)
-
-	_, err = config.LoadConfig(fx.cfgPath)
-	require.NoError(t, err, "the second load")
-	assert.Len(t, pk.Writes(), 1, "founder rule 2026-11-28: a second start finds no old-shape value and writes nothing")
-	assert.True(t, bytes.Equal(first, dwFileBytes(t, fx.cfgPath)), "config.json is unchanged by the second load")
-}
-
 // (e): one process, the sidecar flock turned into a no-op (as on Windows), so
 // only the in-process mutex excludes writers. Writer 1 is the real reload loader.
 func dwConfigReloadVsPatch(t *testing.T) {
@@ -300,14 +208,6 @@ func dwConfigReloadVsPatch(t *testing.T) {
 	patch := dwPatchWaits(t, fx, pk, "the reload")
 	dwFinish(t, pk, w1, "the reload loader", patch)
 	dwAssertLanded(t, fx, pk.Writes())
-}
-
-// dwWatchWrites records every write of path and parks none.
-func dwWatchWrites(t *testing.T, path string) *dwParker {
-	t.Helper()
-	pk := dwParkFirstWrite(t, path)
-	pk.Release()
-	return pk
 }
 
 // dwSeedConfig writes a minimal current-version config.json and returns its path.
@@ -352,7 +252,7 @@ func dwInstrumentWaiter(t *testing.T) {
 }
 
 // Instrument: a writer that is not excluded is seen finishing while the holder
-// is parked, so "answered while parked" is detectable by this harness.
+// is parked, so a writer that answered while parked is detectable by this harness.
 func dwInstrumentOtherFile(t *testing.T) {
 	pathA, pathB := dwSeedConfig(t), dwSeedConfig(t)
 	pk := dwParkFirstWrite(t, pathA)
@@ -377,8 +277,8 @@ func dwInstrumentOtherFile(t *testing.T) {
 // Instrument: the lost-leaf finder names a changed value, an absent member and a
 // member that stopped being an object, honours the skip paths, ignores what a
 // writer ADDED, and finds nothing when a document is compared with itself. The
-// end-state checks of rows (a), (a2), (b) and (e) rest on it, so it must be able
-// to say "lost".
+// end-state checks of rows (a2) and (e) rest on it, so it must be able to say
+// "lost".
 func dwInstrumentLostLeaves(t *testing.T) {
 	before := map[string]any{
 		"a": map[string]any{"b": float64(1), "c": float64(2)},
@@ -399,20 +299,4 @@ func dwInstrumentLostLeaves(t *testing.T) {
 	assert.Equal(t, []string{"d (absent now)"}, dwLostLeaves(before, after, "a.c", "e"),
 		"instrument: a skipped path (and everything under it) is not named")
 	assert.Empty(t, dwLostLeaves(before, before), "instrument: a document loses nothing against itself")
-}
-
-// Instrument: the conversion-gap finder reports every old member and the old
-// trust word of the fixture's old file, and reports nothing for a converted one,
-// so "the file is converted" in the rows above is a check that could say no.
-func dwInstrumentConversionGaps(t *testing.T) {
-	gaps := dwConversionGaps(dwDecode(t, []byte(dwOldConfig())))
-	assert.Len(t, gaps, 4, "instrument: the old file holds three old members and the old trust word: %v", gaps)
-
-	converted := dwDecode(t, []byte(`{"sandbox": {"skill_trust": "ask"}, "tools": {"manifest": {}, "mcp": {"servers": {"github": {"enabled": true}}}}}`))
-	assert.Empty(t, dwConversionGaps(converted), "instrument: a converted file has no gap")
-
-	untranslated := dwDecode(t, []byte(`{"sandbox": {"skill_trust": "allow"}}`))
-	gaps = dwConversionGaps(untranslated)
-	require.Len(t, gaps, 1, "instrument: a trust word other than ask is the one gap: %v", gaps)
-	assert.Contains(t, gaps[0], "sandbox.skill_trust is allow, want ask", "instrument: the gap names the stored word")
 }

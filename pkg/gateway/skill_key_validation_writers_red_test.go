@@ -28,14 +28,18 @@ package gateway
 // set_agent_permissions and create_agent refused skill_policy_changes as an
 // unknown field (order 15/42's RED), and the C-23 known-skill validation and
 // reconciliation did not exist.
-// D16#13 starts from a home whose files are in the current shape (nothing marks
-// a home as upgraded: C-19, each file converts itself), deletes W1 through
-// HandleWorkspaces, drives GET /skills (FR-080) and reads the key's absence from
-// config.json, every agent record, the running agents and both read-backs; a
-// sibling row leaves config.json holding an old-shape value that waits for a
-// complete skill list (Dataset D13 row 14) and expects GET /skills to write
-// nothing (architect Ruling 1 on handoff-8, restated for revision 13b). No
-// action or deletion seam may stand in for those production paths.
+// D16#13 starts from a home whose files are in the current shape, deletes W1
+// through HandleWorkspaces, drives GET /skills (FR-080) and reads the key's
+// absence from config.json, every agent record, the running agents and both
+// read-backs. No action or deletion seam may stand in for those production
+// paths.
+//
+// Removed with the start-up upgrade path (founder decision Q39 A, 2026-11-30,
+// the greenfield rule): the sibling row that left config.json holding an
+// old-shape value waiting for a complete skill list (Dataset D13 row 14) and
+// expected GET /skills to write nothing (architect Ruling 1 on handoff-8).
+// No install holds an old-shape value any more, so no conversion waits and the
+// reconcile has nothing to defer.
 import (
 	"context"
 	"encoding/json"
@@ -58,7 +62,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/helpers/agentrecord"
 	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
-	"github.com/elicify-ai/omnipus/tests/helpers/upgradefix"
 
 	"github.com/stretchr/testify/require"
 )
@@ -108,95 +111,19 @@ func deleteKeyValidationWorkspace(t *testing.T, api *restAPI, hostRoot string) {
 	require.FileExists(t, filepath.Join(hostRoot, ".claude", "skills", "notes", "SKILL.md"), "deleting W1 preserves its mounted host folder")
 }
 
-// D16#13 (FR-080, C-19; architect Ruling 1 on handoff-8, arch/rulings-handoff-8.md, restated for
-// revision 13b: "each file converts itself, and nothing marks the upgrade").
-// GET /skills reconciles the skill keys of a deleted workspace through the C-2 self-heal, and the
-// self-heal is skipped while config.json still holds an old-shape value (spec C-2 self-heal and
-// C-19 step C: "skipped while that content still holds an old-shape value"): a heal that ran first
-// would store Ask for a skill whose old value is Deny. The scenario is therefore two rows over one
-// Given — a workspace W1 whose project key is stored in every place a key lives and which is then
-// deleted through the real path:
-//
-//   - a CONVERTED home (config.json and the agent records hold no old-shape value): GET /skills
-//     removes the key from sandbox.skill_policies, sandbox.skill_visibility, EVERY agent record on
-//     disk and the live agent copies; both read-backs of D16 are free of it; D16 row 1 now answers
-//     400;
-//   - config.json holding an OLD-SHAPE value that waits for a complete skill list (the previous
-//     release's global `Skill: ask`, and W2's mounted folder is gone, so the list is incomplete with
-//     reason mount_unavailable; Dataset D13 row 14): GET /skills writes nothing, anywhere.
-//
-// The first row is the instrument for the second: the same GET removes the key when nothing waits,
-// so "writes nothing" cannot pass by the GET having nothing to do. Neither row reads or writes a
-// marker, ledger or progress record: the file's own old value is the only trace of a waiting
-// conversion (C-19).
+// D16#13 (FR-080; architect Ruling 1 on handoff-8, arch/rulings-handoff-8.md).
+// GET /skills reconciles the skill keys of a deleted workspace through the C-2 self-heal. The
+// scenario is one row over one Given — a workspace W1 whose project key is stored in every place a
+// key lives and which is then deleted through the real path: GET /skills removes the key from
+// sandbox.skill_policies, sandbox.skill_visibility, EVERY agent record on disk and the live agent
+// copies; both read-backs of D16 are free of it; D16 row 1 now answers 400. The row's name still
+// says "converted home": it is a home whose files are in the current shape (the upgrade state it
+// was named against is gone, founder decision Q39 A, 2026-11-30).
 const (
 	// goneKeyOtherAgent is a second agent that carries the key, so "every agent record"
 	// is more than the one the PUT wrote.
 	goneKeyOtherAgent = "other-agent"
-	// waitingOldGlobalSkill is the previous release's global value of the `Skill` tool: an
-	// old-shape value that needs the skill list to convert (C-19 step B, "needs the installed
-	// skills and every workspace when it holds sandbox.tool_policies.Skill").
-	waitingOldGlobalSkill = "ask"
 )
-
-// storedGlobalSkillValue reads sandbox.tool_policies.Skill from the durable config.json ("" when
-// absent).
-func storedGlobalSkillValue(t *testing.T, home string) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(home, "config.json"))
-	require.NoError(t, err)
-	var document struct {
-		Sandbox struct {
-			ToolPolicies map[string]string `json:"tool_policies"`
-		} `json:"sandbox"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &document), "config.json: %s", raw)
-	return document.Sandbox.ToolPolicies["Skill"]
-}
-
-// requireNothingWaiting is the Given of the converted row: config.json holds no old global
-// `Skill` value (the converted value is `allow`; absent is also new shape), so no conversion waits.
-func requireNothingWaiting(t *testing.T, home string) {
-	t.Helper()
-	require.Contains(t, []string{"", "allow"}, storedGlobalSkillValue(t, home),
-		"Given: config.json holds no old-shape Skill value, so no conversion waits for a skill list")
-}
-
-// leaveKeyValidationConfigWaiting puts config.json in the state C-19 defers (Dataset D13 row 14,
-// "A file whose skill list is incomplete is not converted at all"): it holds the previous
-// release's global `Skill` value, which needs the skill list to convert, and the list cannot be
-// completed because the mounted host folder of W2 is gone (a mount folder that is unavailable
-// makes the list incomplete). The file is edited by hand while the gateway idles, as a person
-// would leave it; nothing else marks it as waiting.
-func leaveKeyValidationConfigWaiting(t *testing.T, api *restAPI, w2HostRoot string) {
-	t.Helper()
-	require.NoError(t, os.RemoveAll(w2HostRoot), "Given: W2's mounted host folder is gone")
-	path := filepath.Join(api.homePath, "config.json")
-	raw, err := os.ReadFile(path)
-	require.NoError(t, err)
-	var document map[string]any
-	require.NoError(t, json.Unmarshal(raw, &document))
-	sandbox, ok := document["sandbox"].(map[string]any)
-	require.True(t, ok, "Given: config.json has a sandbox object: %s", raw)
-	policies, _ := sandbox["tool_policies"].(map[string]any)
-	if policies == nil {
-		policies = map[string]any{}
-		sandbox["tool_policies"] = policies
-	}
-	policies["Skill"] = waitingOldGlobalSkill
-	edited, err := json.MarshalIndent(document, "", "  ")
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, edited, 0o600))
-	require.Equal(t, waitingOldGlobalSkill, storedGlobalSkillValue(t, api.homePath),
-		"Given: config.json holds the old global Skill value")
-}
-
-// keyValidationNoWriteIgnore is the filter of the "writes nothing" comparison: a sidecar lock and
-// a stray atomic-write temp are not writes of a file, and the audit log is the real logger's
-// append-only output (a new allowance or state file anywhere else is still detected).
-func keyValidationNoWriteIgnore(rel string) bool {
-	return upgradefix.IgnoreLocksAndTemps(rel) || rel == filepath.Join("system", "audit.jsonl")
-}
 
 // goneKeySecondAgent is a fresh record each call (the live copy and the stored copy never
 // share a map): a custom agent with complete builtin coverage that carries the project key
@@ -311,7 +238,7 @@ func requireGoneKeyStoredOnDisk(t *testing.T, api *restAPI, mountedKey string) [
 	return ids
 }
 
-// requireGoneKeyStoredEverywhere is the Given of both rows: the key is stored (above) and is also in
+// requireGoneKeyStoredEverywhere is the Given of the row: the key is stored (above) and is also in
 // the live copy of each agent.
 func requireGoneKeyStoredEverywhere(t *testing.T, api *restAPI, mountedKey string) {
 	t.Helper()
@@ -320,12 +247,12 @@ func requireGoneKeyStoredEverywhere(t *testing.T, api *restAPI, mountedKey strin
 	}
 }
 
-// testGoneKeysConvertedHome is the converted-home row.
+// testGoneKeysConvertedHome is the D16#13 row ("converted home" is its historical name: a home
+// whose files are in the current shape).
 func testGoneKeysConvertedHome(t *testing.T, mountedKey string) {
 	t.Helper()
 	api := buildExecutorTestAPI(t)
 	w1, _ := seedGoneKeyScenario(t, api, mountedKey)
-	requireNothingWaiting(t, api.homePath)
 	deleteKeyValidationWorkspace(t, api, w1)
 
 	getSkillsInventory(t, api)
@@ -363,40 +290,12 @@ func testGoneKeysConvertedHome(t *testing.T, mountedKey string) {
 	requireErrContains(t, w, http.StatusBadRequest, fmt.Sprintf("`%s` is not a skill this agent can use.", mountedKey))
 }
 
-// testGoneKeysWaitingForList is the waiting row: nothing is written, anywhere.
-func testGoneKeysWaitingForList(t *testing.T, mountedKey string) {
-	t.Helper()
-	api := buildExecutorTestAPI(t)
-	w1, w2 := seedGoneKeyScenario(t, api, mountedKey)
-	deleteKeyValidationWorkspace(t, api, w1)
-	leaveKeyValidationConfigWaiting(t, api, w2)
-	// The stale key is still stored everywhere, so a reconcile that ran now would have work to do.
-	requireGoneKeyStoredEverywhere(t, api, mountedKey)
-	before := upgradefix.ReadTree(t, api.homePath)
-
-	getSkillsInventory(t, api)
-
-	require.Empty(t, upgradefix.FilesUnchangedProblems(before, upgradefix.ReadTree(t, api.homePath), keyValidationNoWriteIgnore),
-		"D16#13: with config.json holding an old-shape value that waits for a complete skill list, GET /skills writes nothing (no key added, none removed, no record rewritten, no file created)")
-	// The stored state names the same thing in content: the key is still in both global maps and in
-	// both records. The running copies are NOT asserted here. No spec sentence says whether a file
-	// that waits for a complete skill list also keeps the running agents' copy of a deleted
-	// workspace's key (question Q-LIVE-SKIP). Ruling 1 sets one condition on the read-backs, that they
-	// "must not show the stale key", and today the running copies lose the key in the same step.
-	requireGoneKeyStoredOnDisk(t, api, mountedKey)
-	require.Equal(t, waitingOldGlobalSkill, storedGlobalSkillValue(t, api.homePath),
-		"GET /skills did not convert the waiting file: its own old value is still the only trace of the waiting conversion")
-}
-
 // Keep the native deletion/reconcile scenario separate from the writer table;
 // each has one job and remains below the function-size budget.
 func testDeletedWorkspaceSkillKeys(t *testing.T, mountedKey string) {
 	t.Helper()
 	t.Run("converted home: GET /skills removes the key everywhere", func(t *testing.T) {
 		testGoneKeysConvertedHome(t, mountedKey)
-	})
-	t.Run("old-shape value waiting for a complete skill list: GET /skills writes nothing", func(t *testing.T) {
-		testGoneKeysWaitingForList(t, mountedKey)
 	})
 }
 

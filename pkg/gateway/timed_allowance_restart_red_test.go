@@ -18,10 +18,9 @@ package gateway
 // audit log. What is injected: the scripted model (no paid call) and the allowance clock.
 //
 // What this does not cover. The restart is the composition root's stop and start over the same
-// home (setupAndStartServices, as S-122): the boot preamble (data model init and the one-time
-// skill-permissions upgrade, C-19) is not repeated here. S-110 is the scenario that owns it; its
-// test, TestSkillPermissionsUpgrade_StopAtEveryStep, is still gated on a seam no test binds
-// (reported in the Part H pack), so nothing pins the upgrade at boot at this head. This file does
+// home (setupAndStartServices, as S-122): the boot preamble (data model init) is not repeated
+// here. The one-time skill-permissions upgrade that the boot used to run (S-110, test 49) was
+// withdrawn with the start-up upgrade path by founder decision Q39 A (2026-11-30). This file does
 // not certify that the gateway STARTS the allowance expiry sweep either (see
 // timed_allowance_sweep_launch_red_test.go).
 // Mutation probes and GREEN acceptance belong to independent CHECK.
