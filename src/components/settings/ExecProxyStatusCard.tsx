@@ -84,7 +84,7 @@ export function ExecProxyStatusCard(): React.ReactElement {
     invalidCount: 0,
     blocked: () => readFailed.current,
     restartLabels: changed ? [PROXY_LABEL] : [],
-    restartValues: () => (sent.current ? [{ key: 'tools.exec.enable_proxy', value: sent.current.value }] : []),
+    restartKeys: () => (sent.current ? [{ label: PROXY_LABEL, key: 'tools.exec.enable_proxy' }] : []),
     write: () => {
       const value = draft as boolean
       sent.current = { value, before: saved }

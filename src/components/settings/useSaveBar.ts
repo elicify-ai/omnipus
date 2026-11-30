@@ -15,6 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShellDrafts } from './useShellDrafts'
 import { classifyWrite, displaySavedValue, savedStateCheck, sameValue, type WriteOutcome, type WriteResponse } from './saveOutcome'
 import { useSettingsShell } from './SettingsShellContext'
+import type { RestartOfferItem } from './restartOffer'
 import { assertOneProtectedEndpointPerSection, planSectionSave, recordsFailedApplies } from './savePlanner'
 
 export type SaveBarValue = string | number | boolean | null
@@ -141,22 +142,21 @@ function applyOutcomes(outcomes: WriteResult[], byKey: FieldsByKey, sentDrafts: 
   const resolved: string[] = []
   let failed = 0
   const unknown: string[] = []
-  const restartLabels: string[] = []
+  const restartItems: RestartOfferItem[] = []
   for (const { keys, outcome } of outcomes) {
     for (const key of keys) {
       const field = byKey.get(key)
-      const label = field?.label ?? key
       switch (outcome.kind) {
         case 'saved':
           nextKnown[key] = sentDrafts[key]
           resolved.push(key)
-          if (field?.restart) restartLabels.push(label)
+          if (field?.restart) restartItems.push(restartItem(key, byKey))
           break
         case 'saved-not-in-use':
           nextKnown[key] = sentDrafts[key]
           resolved.push(key)
           nextMessages[key] = { tone: 'warning', text: NOT_IN_USE_MESSAGE, keys: outcome.keys.length ? outcome.keys : undefined }
-          if (field?.restart || outcome.requiresRestart) restartLabels.push(label)
+          if (field?.restart || outcome.requiresRestart) restartItems.push(restartItem(key, byKey))
           break
         case 'not-saved':
           failed += 1
@@ -168,7 +168,13 @@ function applyOutcomes(outcomes: WriteResult[], byKey: FieldsByKey, sentDrafts: 
       }
     }
   }
-  return { nextKnown, nextMessages, resolved, failed, unknown, restartLabels }
+  return { nextKnown, nextMessages, resolved, failed, unknown, restartItems }
+}
+
+/** A saved restart-gated value for the restart offer; T-02: the pending list names it by configKey, else by its key. */
+function restartItem(key: string, byKey: FieldsByKey): RestartOfferItem {
+  const field = byKey.get(key)
+  return { label: field?.label ?? key, key: field ? field.configKey ?? field.key : undefined }
 }
 
 interface CheckScope { // not-wire-format: what the saved-state check needs from the hook
@@ -200,7 +206,7 @@ async function checkUnknownKeys(keys: string[], sentDrafts: Record<string, SaveB
     const resolved: string[] = []
     const unknown: string[] = []
     // SFH-04-R: a recovered saved-not-in-use value still gets the restart offer.
-    const restartLabels: string[] = []
+    const restartItems: RestartOfferItem[] = []
     let failed = 0
     for (const key of keys) {
       const st = states[key]
@@ -211,7 +217,7 @@ async function checkUnknownKeys(keys: string[], sentDrafts: Record<string, SaveB
         resolved.push(key)
         if (!st.inUse) {
           msgs[key] = { tone: 'warning', text: NOT_IN_USE_MESSAGE }
-          restartLabels.push(byKey.get(key)?.label ?? key)
+          restartItems.push(restartItem(key, byKey))
         }
       } else if (st.kind === 'not-saved') {
         failed += 1
@@ -224,7 +230,7 @@ async function checkUnknownKeys(keys: string[], sentDrafts: Record<string, SaveB
         }
       }
     }
-    return { ok: true as const, known, msgs, resolved, failed, unknown, restartLabels }
+    return { ok: true as const, known, msgs, resolved, failed, unknown, restartItems }
   } catch {
     return { ok: false as const }
   }
@@ -333,7 +339,7 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
       resolved: string[],
       failed: number,
       unknown: string[],
-      restartLabels: string[],
+      restartItems: RestartOfferItem[],
       sentDrafts: Record<string, SaveBarValue>,
     ) => {
       setKnownSaved((prev) => ({ ...prev, ...known }))
@@ -363,17 +369,12 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
         shell.announce('Changes saved.')
       }
       // The restart offer waits until no value of this Save is still unknown.
-      // The shell leaves it closed when every value went back to the one the
-      // gateway runs (S-15 F8), and adds the restart sentence when it opens.
-      if (restartLabels.length && unknown.length === 0) {
+      // The shell decides from the pending list read after this Save (round
+      // U, restartOfferLabels) and adds the restart sentence when it opens.
+      if (restartItems.length && unknown.length === 0) {
         const saved = failed === 0 && !anyError
         const notApplied = Object.values(msgs).some((m) => m.text === NOT_IN_USE_MESSAGE)
-        const values = resolved.flatMap((k) => {
-          const field = byKey.get(k)
-          // T-02: the pending list names a value by configKey, else by its key.
-          return field?.restart ? [{ key: field.configKey ?? field.key, value: known[k] }] : []
-        })
-        shell.offerRestart(restartLabels, { saved, notApplied, values })
+        shell.offerRestart(restartItems, { saved, notApplied })
       }
     },
     [onSaved, shell, byKey],
@@ -424,12 +425,12 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
       if (a.unknown.length) {
         const c = await runCheck(a.unknown, sentDrafts)
         if (c.ok) {
-          finish({ ...a.nextKnown, ...c.known }, { ...a.nextMessages, ...c.msgs }, [...a.resolved, ...c.resolved], a.failed + c.failed, c.unknown, [...a.restartLabels, ...c.restartLabels], sentDrafts)
+          finish({ ...a.nextKnown, ...c.known }, { ...a.nextMessages, ...c.msgs }, [...a.resolved, ...c.resolved], a.failed + c.failed, c.unknown, [...a.restartItems, ...c.restartItems], sentDrafts)
         } else {
-          finish(a.nextKnown, a.nextMessages, a.resolved, a.failed, a.unknown, a.restartLabels, sentDrafts)
+          finish(a.nextKnown, a.nextMessages, a.resolved, a.failed, a.unknown, a.restartItems, sentDrafts)
         }
       } else {
-        finish(a.nextKnown, a.nextMessages, a.resolved, a.failed, [], a.restartLabels, sentDrafts)
+        finish(a.nextKnown, a.nextMessages, a.resolved, a.failed, [], a.restartItems, sentDrafts)
       }
     } finally {
       setSaving(false)
@@ -441,7 +442,7 @@ export function useSaveBar({ section, fields, onSave, readBack, preSave, onSaved
     if (!keys.length) return
     const sentDrafts = unknownSentRef.current
     const c = await runCheck(keys, sentDrafts)
-    if (c.ok) finish(c.known, c.msgs, c.resolved, failedCount + c.failed, c.unknown, c.restartLabels, sentDrafts)
+    if (c.ok) finish(c.known, c.msgs, c.resolved, failedCount + c.failed, c.unknown, c.restartItems, sentDrafts)
   }, [unknownKeys, runCheck, finish, failedCount])
 
   const discard = useCallback(() => {

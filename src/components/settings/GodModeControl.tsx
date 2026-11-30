@@ -228,6 +228,11 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
   // this effect on every away-and-back to the Gateway tab and steal focus
   // again (review round 2, finding 1). Only `focus` is dropped — the
   // ?tab=gateway the indicators pair with it stays.
+  // U-04 (T-04, S-F02): when this replace navigation renders, the router's
+  // scroll restoration writes the Settings scroller's cached position (the
+  // previous section's, or 0) over the scrollIntoView above, leaving the
+  // focused button below a phone's viewport. Dropping a query parameter is
+  // not a new page, so the scroll stays where it is.
   useEffect(() => {
     if (!focusOnMount || isLoading) return
     document.getElementById('god-mode-control')?.scrollIntoView({ block: 'center' })
@@ -236,6 +241,7 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
       to: '/settings',
       search: (prev) => ({ ...prev, focus: undefined }),
       replace: true,
+      resetScroll: false,
     })
   }, [focusOnMount, isLoading, navigate])
   // T-06 (S-15 F11, switch first): a change toast still showing when the

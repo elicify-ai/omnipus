@@ -79,6 +79,15 @@ function isWildcardEntry(entry: string): boolean {
 
 const EMPTY_LIST: string[] = []
 
+// Row labels of the restart-gated keys of PUT /security/sandbox-config, for
+// the restart offer (round U). The workspace limit's key varies by gateway
+// version (WORKSPACE_LIMIT_KEYS), so it is the fallback.
+const SANDBOX_RESTART_LABELS: Record<string, string> = {
+  mode: 'Sandbox mode',
+  filesystem_model: 'Filesystem model',
+  allowed_paths: 'Allowed folders',
+}
+
 /** Same entries in the same order (a removed or added row is a change). */
 function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((v, i) => v === b[i])
@@ -544,14 +553,15 @@ export function SandboxSection(): React.ReactElement {
     // S-15 F8: the sandbox reply's requires_restart says whether a saved
     // value still differs from the one running.
     restartFromReply: true,
-    // S-15 F8: the config key and sent value of each restart-gated change,
-    // so the shell can see a value saved back to the one running.
-    restartValues: () => {
+    // Round U: the label and config key of each restart-gated change, so
+    // the shell can match them with the pending list read after the Save.
+    restartKeys: () => {
       const sent = sentRef.current
       if (!sent) return []
-      return Object.entries(sent)
-        .filter(([key]) => key !== 'ssrf')
-        .map(([key, value]) => ({ key: `sandbox.${key}`, value }))
+      return Object.keys(sent)
+        .filter((key) => key !== 'ssrf')
+        // The workspace limit key is the one the server echoed (buildBody).
+        .map((key) => ({ label: SANDBOX_RESTART_LABELS[key] ?? 'Shell workspace limit', key: `sandbox.${key}` }))
     },
     // FR-025: every value of this section is password-marked.
     passwordLabels: changedLabels,

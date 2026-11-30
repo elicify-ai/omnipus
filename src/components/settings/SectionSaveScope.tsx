@@ -29,10 +29,10 @@ function summaryOf(p: FormSavePart): string {
   return JSON.stringify([p.id, p.count, p.invalidCount, p.restartLabels ?? [], p.passwordLabels ?? [], p.blocked?.() ?? false])
 }
 
-/** The part's restart declaration, its values read from the newest part. */
+/** The part's restart declaration, its keys read from the newest part. */
 function restartOf(snapshot: FormSavePart, now: () => FormSavePart): FormSavePartRestart {
   if (!snapshot.restartLabels) return {}
-  return { restartLabels: snapshot.restartLabels, restartValues: () => now().restartValues?.() ?? [] }
+  return { restartLabels: snapshot.restartLabels, restartKeys: () => now().restartKeys?.() ?? [] }
 }
 
 function wrap(key: string, latest: React.MutableRefObject<Map<string, FormSavePart>>, snapshot: FormSavePart): FormSavePart {

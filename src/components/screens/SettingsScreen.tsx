@@ -26,6 +26,7 @@ import { usePendingRestart } from '@/hooks/restart'
 import { cn } from '@/lib/utils'
 import { GatewayRestartModal } from '@/components/settings/GatewayRestartModal'
 import { SettingsShellContext, type SettingsShellApi } from '@/components/settings/SettingsShellContext'
+import { restartOfferLabels } from '@/components/settings/restartOffer'
 import { useSavePasswordPrompt } from '@/components/settings/useSavePasswordPrompt'
 import {
   SETTINGS_GROUPS,
@@ -161,13 +162,6 @@ function replaceUndoStep(step: number, subscribe: (listener: () => void) => () =
 /** Space kept between a focused control and the sticky Save bar (S-07). */
 const SAVE_BAR_FOCUS_GAP_PX = 8
 
-/** A running value from the pending list equals a saved Settings value (8081 and "8081" match). */
-function sameRunningValue(running: unknown, saved: unknown): boolean {
-  if (JSON.stringify(running) === JSON.stringify(saved)) return true
-  const scalar = (v: unknown) => typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
-  return scalar(running) && scalar(saved) && String(running) === String(saved)
-}
-
 export function SettingsScreen({
   section = 'providers',
   requestedTab,
@@ -186,9 +180,8 @@ export function SettingsScreen({
 
   // ── Restart banner + window (FR-033 to FR-035) ─────────────────────────
   const pending = usePendingRestart()
-  // The pending list as last read, for the restart offer's F8 check.
-  const pendingEntriesRef = useRef(pending.entries)
-  pendingEntriesRef.current = pending.entries
+  // Counts restart offers: only the newest Save's offer may open the window.
+  const offerSeqRef = useRef(0)
   const [restartLabels, setRestartLabels] = useState<string[] | null>(null)
   const [restartOpen, setRestartOpen] = useState(false)
   const bannerRestartRef = useRef<HTMLButtonElement>(null)
@@ -250,19 +243,33 @@ export function SettingsScreen({
     () => ({
       announce,
       setDraftCount,
-      offerRestart: (labels, opts) => {
-        // S-15 F8: every listed value was saved back to the value the gateway
-        // runs (the pending list read before this Save names that running
-        // value), so nothing waits for a restart and none is offered. Any
-        // value that cannot be matched keeps the offer: a needed restart is
-        // never hidden.
-        const values = opts?.values ?? []
-        const backToRunning = !opts?.notApplied && values.length > 0 && values.length === labels.length &&
-          values.every((v) => pendingEntriesRef.current.some((e) => e.key === v.key && sameRunningValue(e.applied_value, v.value)))
-        if (backToRunning) return
-        if (opts?.saved) announce('Changes saved. Some need a gateway restart.')
-        setRestartLabels(labels)
-        setRestartOpen(true)
+      offerRestart: (items, opts) => {
+        const seq = ++offerSeqRef.current
+        const open = (labels: string[]) => {
+          if (opts?.saved) announce('Changes saved. Some need a gateway restart.')
+          setRestartLabels(labels)
+          setRestartOpen(true)
+        }
+        // The write's own answer already says a saved value is not in use
+        // until a restart: offer it at once.
+        if (opts?.notApplied) {
+          open(items.map((i) => i.label))
+          return
+        }
+        // Round U (U-01 to U-03): the pending list read after this Save
+        // decides, one rule for every key (restartOfferLabels). The Save bar
+        // started that read (refreshPendingRestart) just before; join it
+        // rather than start another. A read that fails counts as unknown.
+        void Promise.resolve(pending.refetch({ cancelRefetch: false }))
+          .then(
+            (r) => (r?.status === 'success' && Array.isArray(r.data) ? r.data : null),
+            () => null,
+          )
+          .then((after) => {
+            if (seq !== offerSeqRef.current) return // a newer Save decides
+            const labels = restartOfferLabels(items, after)
+            if (labels.length) open(labels)
+          })
       },
       refreshPendingRestart: () => void pending.refetch(),
       requestPassword,

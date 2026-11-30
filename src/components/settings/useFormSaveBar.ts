@@ -20,6 +20,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { classifyWrite, type PartCheck, type WriteOutcome, type WriteResponse } from './saveOutcome'
 import { useSettingsShell } from './SettingsShellContext'
+import type { RestartOfferItem } from './restartOffer'
 import { useShellDrafts } from './useShellDrafts'
 import {
   formatTime,
@@ -36,22 +37,22 @@ function isRecordLike(v: unknown): v is Record<string, unknown> {
 }
 
 /**
- * A part that names restart-gated changes also names their config keys and
- * sent values (T-02): without them the shell cannot see a value saved back
- * to the one the gateway runs, and would offer a restart that changes
- * nothing. A part with no restart-gated values declares neither.
+ * A part that names restart-gated changes also names their config keys
+ * (T-02, round U): the shell offers a restart only for the saved settings the
+ * server's pending-restart list still names after the Save, so a value saved
+ * back to the one the gateway runs offers none. A part with no
+ * restart-gated values declares neither.
  */
 export type FormSavePartRestart = // not-wire-format: restart declaration of one Save part
-  | { restartLabels?: undefined; restartValues?: undefined }
+  | { restartLabels?: undefined; restartKeys?: undefined }
   | {
       /** Visible labels of the changed values that need a gateway restart. */
       restartLabels: string[]
       /**
-       * The config key and sent value of each restart-gated change of the
-       * last write, one per restart label (S-15 F8, T-02: the shell offers no
-       * restart when every value went back to the one the gateway runs).
+       * The label and config key (as GET /config/pending-restart names it)
+       * of each restart-gated change of the last write.
        */
-      restartValues: () => { key: string; value: unknown }[]
+      restartKeys: () => { label: string; key: string }[]
     }
 
 export type FormSavePart = FormSavePartFields & FormSavePartRestart
@@ -193,8 +194,8 @@ export function useFormSaveBar(parts: FormSavePart[]) {
       const next: Record<string, PartResult> = {}
       let restart = false
       let notInUse = false
-      const values: { key: string; value: unknown }[] = []
-      let allValued = true
+      // Only the parts this Save stored and that still name a restart.
+      const items: RestartOfferItem[] = []
       for (const { part, outcome, n } of outcomes) {
         const effect = outcome.kind !== 'changed-elsewhere' ? part.onOutcome?.(outcome) : undefined
         const result = resultOf(outcome, Math.max(0, n - (effect?.recovered ?? 0)))
@@ -204,8 +205,8 @@ export function useFormSaveBar(parts: FormSavePart[]) {
             isRecordLike(outcome.body) && outcome.body.requires_restart === false
           if (part.restartLabels?.length && !replySaysNoRestart) {
             restart = true
-            if (part.restartValues) values.push(...part.restartValues())
-            else allValued = false
+            const keyed = part.restartKeys?.() ?? []
+            items.push(...(keyed.length ? keyed : part.restartLabels.map((label) => ({ label }))))
           }
           if (outcome.kind === 'saved-not-in-use') {
             notInUse = true
@@ -220,16 +221,13 @@ export function useFormSaveBar(parts: FormSavePart[]) {
         setSavedAt(formatTime(new Date()))
         shell.announce('Changes saved.' + (!restart && notInUse ? ` ${NOT_IN_USE_MESSAGE}` : ''))
       }
-      // The shell adds the restart sentence to the announcement when it opens.
+      // The shell decides from the pending list read after this Save (round
+      // U) and adds the restart sentence to the announcement when it opens.
       if (restart) {
-        shell.offerRestart(restartLabels, {
-          saved: allSaved && outcomes.length > 0,
-          notApplied: notInUse,
-          values: allValued ? values : undefined,
-        })
+        shell.offerRestart(items, { saved: allSaved && outcomes.length > 0, notApplied: notInUse })
       }
     },
-    [shell, restartLabels],
+    [shell],
   )
 
   const save = useCallback(async () => {
