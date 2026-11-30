@@ -54,8 +54,16 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 	if !decodeAndValidate(w, r, "PromptGuardUpdateRequest", &body, validateEnabled) {
 		return
 	}
+	// logLevel is the validated level as a constant, never the request text,
+	// for the log lines below (CodeQL go/log-injection).
+	var logLevel string
 	switch string(body.Level) {
-	case "low", "medium", "high":
+	case "low":
+		logLevel = "low"
+	case "medium":
+		logLevel = "medium"
+	case "high":
+		logLevel = "high"
 	default:
 		jsonErr(w, http.StatusBadRequest, `level must be one of: "low", "medium", "high"`)
 		return
@@ -108,7 +116,7 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 		// Dropped only when a successful apply already covers this write
 		// (B5, M-8, G2-B1).
 		a.applyFailed.recordAt(applyFailedSourcePromptGuard, ticket, keys)
-		slog.Info("rest: prompt guard level updated (restart required)", "level", string(body.Level))
+		slog.Info("rest: prompt guard level updated (restart required)", "level", logLevel)
 		warnMsg := "config saved to disk but hot-reload failed; restart the gateway to apply"
 		jsonOK(w, gen.PromptGuardUpdateResponse{
 			Saved:           true,
@@ -121,14 +129,14 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 	if !confirmed {
 		slog.Warn("rest: hot-reload after prompt guard level update did not confirm within the poll window; "+
 			"running agents may still be enforcing the previous prompt-injection level",
-			"level", string(body.Level))
+			"level", logLevel)
 	}
 
 	if confirmed {
 		// G2-B1: only a confirmed reload proves this write is in use.
 		a.applyFailed.appliedAt(applyFailedSourcePromptGuard, ticket.seq)
 	}
-	slog.Info("rest: prompt guard level updated", "level", string(body.Level))
+	slog.Info("rest: prompt guard level updated", "level", logLevel)
 
 	jsonOK(w, gen.PromptGuardUpdateResponse{
 		Saved:           true,
