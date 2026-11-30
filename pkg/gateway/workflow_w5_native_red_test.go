@@ -86,9 +86,9 @@ func newW5NativeHarness(t *testing.T, publish bool) *w5NativeHarness {
 	require.NoError(t, err)
 	require.NotEmpty(t, persisted.SkillGrants["write-skill"], "real generation-bound workflow assignment")
 	cfg.Agents.List = []config.AgentConfig{*persisted}
-	cfg.Gateway.DevModeBypass = true                   // disposable gateway's existing WS authentication fixture.
-	everyToolFull(cfg)                                 // discovery is not the W5 subject.
-	cfg.Sandbox.SkillTrust = config.SkillTrustAllowAll // fixture input only; canonical C-3 migration is tested elsewhere.
+	cfg.Gateway.DevModeBypass = true                // disposable gateway's existing WS authentication fixture.
+	everyToolFull(cfg)                              // discovery is not the W5 subject.
+	cfg.Sandbox.SkillTrust = config.SkillTrustAllow // fixture input only.
 	cfg.Sandbox.AutoApprove, cfg.Sandbox.GodMode = false, false
 	for _, name := range []string{"Skill", "AskUserQuestion", "write_file", "edit_skill"} {
 		cfg.Sandbox.ToolPolicies[name] = "allow"
