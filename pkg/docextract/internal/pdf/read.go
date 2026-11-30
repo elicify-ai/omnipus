@@ -346,14 +346,16 @@ func readXrefStreamData(r *Reader, strm stream, table []xref, size int64) ([]xre
 			case 0:
 				table[x] = xref{ptr: objptr{0, 65535}}
 			case 1:
-				// A generation outside uint16 is malformed and the row is
+				// A generation outside uint16, or a byte offset above
+				// MaxInt64 (negative as int64), is malformed and the row is
 				// skipped like one of unknown type, instead of wrapping.
-				if v3 <= math.MaxUint16 {
+				if v3 <= math.MaxUint16 && v2 <= math.MaxInt64 {
 					table[x] = xref{ptr: objptr{uint32(x), uint16(v3)}, offset: int64(v2)}
 				}
 			case 2:
-				// Likewise an object stream number outside uint32.
-				if v2 <= math.MaxUint32 {
+				// Likewise an object stream number outside uint32, or an
+				// in-stream offset above MaxInt64.
+				if v2 <= math.MaxUint32 && v3 <= math.MaxInt64 {
 					table[x] = xref{ptr: objptr{uint32(x), 0}, inStream: true, stream: objptr{uint32(v2), 0}, offset: int64(v3)}
 				}
 			default:
@@ -851,6 +853,16 @@ func (r *Reader) resolve(parent objptr, x any) Value {
 						break // the header ended before N pairs
 					}
 					if id == int64(ptr.id) { // as lexed, not modulo 2^32
+						if first < 0 || off < 0 || off > math.MaxInt64-first {
+							// A negative First or offset never names a
+							// position, and a sum past MaxInt64 wraps
+							// negative: either way the seek would leave the
+							// stream (or, narrowed to int on a 32-bit build,
+							// alias another position). The object does not
+							// resolve.
+							x = nil
+							break Search
+						}
 						b.seekForward(first + off)
 						x = b.readObject()
 						break Search
