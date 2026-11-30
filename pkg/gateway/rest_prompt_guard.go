@@ -99,7 +99,7 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 		// failed before the reload stage. The key was recorded as
 		// apply_failed inside the write lock; the answer is the C-6
 		// saved-but-not-applied 200.
-		logsafeError("rest: prompt guard level saved but the live refresh failed", "error", writeErr)
+		logsafeError("rest: prompt guard level saved but the live refresh failed", "cause", configWriteFailureKind(writeErr))
 		warnMsg := "config saved to disk but the live refresh failed; restart the gateway to apply"
 		jsonOK(w, gen.PromptGuardUpdateResponse{
 			Saved:           true,
