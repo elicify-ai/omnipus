@@ -13,6 +13,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"path"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/library"
 	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -47,6 +49,15 @@ const (
 	officePDFMsgTooLarge = "This file is larger than the 50 MB preview limit."
 	officePDFMsgInternal = "internal server error"
 )
+
+// officePDFWriteSlack is the time the route allows for writing its answer
+// (the PDF or an error envelope) after the conversion ends. The gateway
+// server's WriteTimeout (30 s, pkg/channels/manager.go::SetupHTTPServer) is
+// armed at header read and nothing else moves it for a GET, so without this
+// per-request deadline a conversion past 30 s could never be delivered (same
+// failure, and the same slack, as
+// rest_reload_write_deadline.go::reloadWaitResponseSlack).
+const officePDFWriteSlack = 30 * time.Second
 
 // handleLibraryOfficePDF serves GET /library/{workspace_id}/office-pdf?path=.
 // Order (spec §4.1): workspace (404), path (400), the shared Library source
@@ -108,9 +119,20 @@ func (a *restAPI) handleLibraryOfficePDF(w http.ResponseWriter, r *http.Request,
 		jsonErrCode(w, http.StatusServiceUnavailable, preview.OfficeNotSetUpMessage, officePDFCodeNotSetUp)
 		return
 	}
+	// Move this request's write deadline past the conversion budget before
+	// any conversion work, so the answer can still leave the server.
+	rc := http.NewResponseController(w)
+	if !extendOfficePDFWriteDeadline(rc, workspaceID, preview.CallTimeout+officePDFWriteSlack) {
+		jsonErr(w, http.StatusInternalServerError, officePDFMsgInternal)
+		return
+	}
 	ctx, cancel := context.WithDeadline(r.Context(), time.Now().Add(preview.CallTimeout))
 	defer cancel()
 	res, err := svc.ConvertOffice(ctx, nil, data, ext)
+	// The conversion may have used the whole budget: give the response
+	// write its own fresh deadline. A failure here is logged; the answer is
+	// still attempted, since the conversion has already happened.
+	extendOfficePDFWriteDeadline(rc, workspaceID, officePDFWriteSlack)
 	if err != nil {
 		// Unreachable: ext passed preview.IsOffice above.
 		logsafeError("rest: library office-pdf: conversion refused", "workspace_id", workspaceID, "error", err)
@@ -130,20 +152,54 @@ func (a *restAPI) handleLibraryOfficePDF(w http.ResponseWriter, r *http.Request,
 		h.Set("Content-Length", strconv.Itoa(len(res.PDF)))
 		w.WriteHeader(http.StatusOK)
 		if _, werr := w.Write(res.PDF); werr != nil {
-			logsafeWarn("rest: library office-pdf: write response failed", "workspace_id", workspaceID, "error", werr)
+			logsafeError("rest: library office-pdf: write response failed", "workspace_id", workspaceID, "error", werr)
 		}
 	case preview.ConvertCancelled:
 		// The client went away: nobody is left to answer.
 		logsafeInfo("rest: library office-pdf: request cancelled during conversion", "workspace_id", workspaceID, "detail", res.Detail)
 	case preview.ConvertNotSetUp:
 		logsafeWarn("rest: library office-pdf: office component unavailable", "workspace_id", workspaceID, "detail", res.Detail)
-		jsonErrCode(w, http.StatusServiceUnavailable, res.SafeMessage, officePDFCodeNotSetUp)
+		writeOfficePDFConvertError(w, workspaceID, http.StatusServiceUnavailable, res.SafeMessage, officePDFCodeNotSetUp)
 	case preview.ConvertTimedOut:
 		logsafeWarn("rest: library office-pdf: conversion timed out", "workspace_id", workspaceID, "detail", res.Detail)
-		jsonErrCode(w, http.StatusGatewayTimeout, res.SafeMessage, officePDFCodeTimedOut)
+		writeOfficePDFConvertError(w, workspaceID, http.StatusGatewayTimeout, res.SafeMessage, officePDFCodeTimedOut)
 	default:
 		logsafeWarn("rest: library office-pdf: conversion failed", "workspace_id", workspaceID, "detail", res.Detail)
-		jsonErrCode(w, http.StatusUnprocessableEntity, res.SafeMessage, officePDFCodeFailed)
+		writeOfficePDFConvertError(w, workspaceID, http.StatusUnprocessableEntity, res.SafeMessage, officePDFCodeFailed)
+	}
+}
+
+// extendOfficePDFWriteDeadline sets this request's write deadline to now+d
+// and reports whether the request may go on. A writer that cannot move its
+// deadline (http.ErrNotSupported: a test recorder, or a wrapper without
+// Unwrap) is logged as a warning and the request continues, as
+// reloadWaitWriteDeadlineMiddleware does. Any other failure leaves the
+// server's 30 s deadline in force, under which a long conversion could not
+// be delivered: it is logged at error level and the caller must not start
+// the conversion.
+func extendOfficePDFWriteDeadline(rc *http.ResponseController, workspaceID string, d time.Duration) bool {
+	err := rc.SetWriteDeadline(time.Now().Add(d))
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, http.ErrNotSupported):
+		logsafeWarn("rest: library office-pdf: write deadline cannot be extended on this writer", "workspace_id", workspaceID, "error", err)
+		return true
+	default:
+		logsafeError("rest: library office-pdf: could not extend write deadline", "workspace_id", workspaceID, "error", err)
+		return false
+	}
+}
+
+// writeOfficePDFConvertError writes the error envelope for a conversion
+// outcome like jsonErrCode, but logs a failed write at error level: this
+// answer comes after a wait of up to the conversion budget, and a lost
+// sentence must show in a production log (jsonErrCode logs at Debug).
+func writeOfficePDFConvertError(w http.ResponseWriter, workspaceID string, status int, msg, code string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(gen.ErrorResponse{Error: msg, Code: &code}); err != nil {
+		logsafeError("rest: library office-pdf: write error response failed", "workspace_id", workspaceID, "status", status, "code", code, "error", err)
 	}
 }
 

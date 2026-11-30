@@ -88,6 +88,12 @@ func (s *Service) ConvertOffice(ctx context.Context, adm *Admission, data []byte
 			return classifyConvertFailure(ctx, err), nil
 		}
 		defer taken.Release()
+		// Another call for the same bytes may have converted and cached
+		// while this one waited for the slot: take that PDF instead of
+		// converting again with what is left of the budget.
+		if pdf, ok := s.officePDFs.get(key); ok {
+			return &ConvertResult{Outcome: ConvertOK, PDF: pdf}, nil
+		}
 	}
 	pdf, err := s.convertOffice(ctx, office, data, ext)
 	if err != nil {
@@ -124,8 +130,9 @@ func (s *Service) convertOffice(ctx context.Context, office *component.Component
 // classifyConvertFailure maps a preview failure to the route's outcome:
 // a component problem (failDocument from officeComponent) is not set up,
 // a deadline is timed out, any other stop is cancelled, and a program
-// failure is failed with the catalogue sentence. Conversion itself never
-// produces failDocument; should one appear it is reported as failed.
+// failure is failed with the catalogue sentence. Conversion itself is not
+// expected to produce failDocument; should one appear it is reported as not
+// set up, like a component problem.
 func classifyConvertFailure(ctx context.Context, err error) *ConvertResult {
 	var f *failure
 	if !errors.As(err, &f) {
