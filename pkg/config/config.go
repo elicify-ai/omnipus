@@ -85,9 +85,7 @@ type Config struct {
 	// Per-entity overrides (plan.PlanBounds, task.Task.MaxAttempts) take
 	// precedence over these global values. No token/money fields (NFR-1).
 	Planning PlanningConfig `json:"planning,omitempty" yaml:"-"`
-
 	Programs ProgramsConfig `json:"programs,omitempty" yaml:"-"` // connected programs (pkg/config/programs.go)
-
 	// SessionMessaging holds the ADR-053 §8 session-control-plane operability
 	// config (FR-195's 21 keys): the global kill switch (enabled), the wake
 	// kill switch (wake_enabled), and the caps/tunables the S2/S3 transport,
@@ -1146,10 +1144,8 @@ type ChannelInstanceConfig struct {
 	// Outbound is the operator's start-messages setting (channels spec
 	// FR-010). Absent = reply_only. Only the dedicated outbound writer may
 	// change it; set_config refuses channels.*.outbound (FR-024).
-	Outbound *ChannelOutboundConfig `json:"outbound,omitempty"`
-	// ProgramsAllowed lets work from this connection use connected programs
-	// (FR-010); only PUT /channels/{id}/programs writes it, a rebind clears it.
-	ProgramsAllowed bool `json:"programs_allowed,omitempty"`
+	Outbound        *ChannelOutboundConfig `json:"outbound,omitempty"`
+	ProgramsAllowed bool                   `json:"programs_allowed,omitempty"` // work from this connection may use programs (FR-010); only PUT /channels/{id}/programs writes it
 
 	// --- Common per-channel fields shared across multiple channel types ---
 	AllowFrom    FlexibleStringSlice `json:"allow_from,omitempty"`
