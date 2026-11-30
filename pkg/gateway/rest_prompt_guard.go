@@ -73,7 +73,7 @@ func (a *restAPI) putPromptGuard(w http.ResponseWriter, r *http.Request) {
 	}, func() []configKeyPath { return keys })
 	var refreshErr *configRefreshError
 	if writeErr != nil && !errors.As(writeErr, &refreshErr) {
-		slog.Error("rest: update prompt_injection_level", "error", writeErr)
+		logsafeError("rest: update prompt_injection_level", "cause", configWriteFailureKind(writeErr))
 		if writeRequestRefusal(w, writeErr) {
 			return
 		}

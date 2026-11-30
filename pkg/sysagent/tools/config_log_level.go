@@ -5,7 +5,6 @@
 package systools
 
 import (
-	"errors"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -15,8 +14,15 @@ import (
 const gatewayLogLevelConfigKey = "gateway.log_level"
 
 // errLogLevelSetByEnv is set_config's refusal while OMNIPUS_LOG_LEVEL is set
-// (Settings redesign #1519, S-01; CA ruling 2026-11-29, option A).
-var errLogLevelSetByEnv = errors.New(config.LogLevelEnvRefusal)
+// (Settings redesign #1519, S-01; CA ruling 2026-11-29, option A). Its text
+// is config.LogLevelEnvRefusal, the one sentence the screen, the API and an
+// agent all read; it is a full sentence for people, so it is carried by a
+// type instead of errors.New (Go error-string style, ST1005).
+var errLogLevelSetByEnv error = logLevelSetByEnvError{}
+
+type logLevelSetByEnvError struct{}
+
+func (logLevelSetByEnvError) Error() string { return config.LogLevelEnvRefusal }
 
 // checkLogLevelWritable refuses a set_config write that names
 // gateway.log_level, or that changed the log level through a section write

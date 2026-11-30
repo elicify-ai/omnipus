@@ -134,7 +134,7 @@ func (a *restAPI) putRateLimits(w http.ResponseWriter, r *http.Request) {
 	}, func() []configKeyPath { return keys })
 	var refreshErr *configRefreshError
 	if writeErr != nil && !errors.As(writeErr, &refreshErr) {
-		slog.Error("rest: update rate limits", "error", writeErr)
+		logsafeError("rest: update rate limits", "cause", configWriteFailureKind(writeErr))
 		if writeRequestRefusal(w, writeErr) {
 			return
 		}

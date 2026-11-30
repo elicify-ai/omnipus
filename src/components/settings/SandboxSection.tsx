@@ -1159,43 +1159,36 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
               </div>
             )}
 
-            {configLoading ? (
-              <div className="space-y-[var(--space-2)] animate-pulse">
-                <div className="h-3 w-3/4 rounded bg-[var(--color-border)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--color-border)]" />
-              </div>
-            ) : (
-              <fieldset className="space-y-[var(--space-2)]">
-                <legend className="sr-only">Sandbox mode</legend>
-                {SANDBOX_MODES.map((m) => (
-                  <Label
-                    key={m.value}
-                    className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
-                      effectiveMode === m.value
-                        ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                        : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
-                    }`}
-                  >
-                    {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
-                    <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
-                      <input tabIndex={0}
-                        type="radio"
-                        name="sandbox-mode"
-                        value={m.value}
-                        checked={effectiveMode === m.value}
-                        onChange={() => handleModeChange(m.value)}
-                        className="accent-[var(--color-accent)]"
-                        aria-label={`Sandbox mode: ${m.label}`}
-                      />
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
-                      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
-                    </div>
-                  </Label>
-                ))}
-              </fieldset>
-            )}
+            <fieldset className="space-y-[var(--space-2)]">
+              <legend className="sr-only">Sandbox mode</legend>
+              {SANDBOX_MODES.map((m) => (
+                <Label
+                  key={m.value}
+                  className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
+                    effectiveMode === m.value
+                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
+                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                  }`}
+                >
+                  {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
+                  <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
+                    <input tabIndex={0}
+                      type="radio"
+                      name="sandbox-mode"
+                      value={m.value}
+                      checked={effectiveMode === m.value}
+                      onChange={() => handleModeChange(m.value)}
+                      className="accent-[var(--color-accent)]"
+                      aria-label={`Sandbox mode: ${m.label}`}
+                    />
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
+                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
+                  </div>
+                </Label>
+              ))}
+            </fieldset>
 
             {/* ── ADR-062 filesystem model ──
                 Separate control from mode because they answer different
@@ -1205,52 +1198,50 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 cannot tell whether a read succeeded because the model is open
                 or because that path happened to be enumerated. Before this the
                 only way to change it was to hand-edit config.json. */}
-            {!configLoading && (
-              <fieldset className="space-y-[var(--space-2)] mt-[var(--space-3)] border-t border-[var(--color-border)] pt-[var(--space-3)]" {...settingsRow('Filesystem model')}>
-                <legend className="sr-only">Filesystem model</legend>
-                <p className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-semibold text-[var(--color-secondary)]">
-                  Filesystem model
-                  <RestartBadge />
-                  <PasswordBadge />
-                </p>
-                <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
-                  What an agent may READ and RUN. Neither option changes what it may WRITE —
-                  writes stay inside the workspace and any folders you have mounted.
-                </p>
-                {FILESYSTEM_MODELS.map((m) => (
-                  <Label
-                    key={m.value}
-                    className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
-                      currentFsModel === m.value
-                        ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                        : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
-                    }`}
-                  >
-                    {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
-                    <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
-                      <input
-                        tabIndex={0}
-                        type="radio"
-                        name="filesystem-model"
-                        value={m.value}
-                        checked={currentFsModel === m.value}
-                        onChange={() => handleFilesystemModelChange(m.value)}
-                        className="accent-[var(--color-accent)]"
-                        aria-label={`Filesystem model: ${m.label}`}
-                        data-testid={`sandbox-fs-model-${m.value}`}
-                      />
-                    </span>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
-                      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
-                    </div>
-                  </Label>
-                ))}
-                <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-                  Takes effect after a restart — the kernel profile is built once at startup.
-                </p>
-              </fieldset>
-            )}
+            <fieldset className="space-y-[var(--space-2)] mt-[var(--space-3)] border-t border-[var(--color-border)] pt-[var(--space-3)]" {...settingsRow('Filesystem model')}>
+              <legend className="sr-only">Filesystem model</legend>
+              <p className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-semibold text-[var(--color-secondary)]">
+                Filesystem model
+                <RestartBadge />
+                <PasswordBadge />
+              </p>
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
+                What an agent may READ and RUN. Neither option changes what it may WRITE —
+                writes stay inside the workspace and any folders you have mounted.
+              </p>
+              {FILESYSTEM_MODELS.map((m) => (
+                <Label
+                  key={m.value}
+                  className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
+                    currentFsModel === m.value
+                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
+                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                  }`}
+                >
+                  {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
+                  <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
+                    <input
+                      tabIndex={0}
+                      type="radio"
+                      name="filesystem-model"
+                      value={m.value}
+                      checked={currentFsModel === m.value}
+                      onChange={() => handleFilesystemModelChange(m.value)}
+                      className="accent-[var(--color-accent)]"
+                      aria-label={`Filesystem model: ${m.label}`}
+                      data-testid={`sandbox-fs-model-${m.value}`}
+                    />
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
+                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
+                  </div>
+                </Label>
+              ))}
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+                Takes effect after a restart — the kernel profile is built once at startup.
+              </p>
+            </fieldset>
           </div>
 
           {/* ── Shell workspace limit (ADR-068 §6) ──
@@ -1284,12 +1275,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
               Turning the sandbox off does not turn this off.
             </p>
 
-            {configLoading ? (
-              <div className="space-y-[var(--space-2)] animate-pulse">
-                <div className="h-3 w-3/4 rounded bg-[var(--color-border)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--color-border)]" />
-              </div>
-            ) : !workspaceLimitSupported ? (
+            {!workspaceLimitSupported ? (
               <div
                 className="flex items-start gap-[var(--space-2)] rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] p-[var(--space-2)]"
                 role="status"
@@ -1354,53 +1340,46 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
           <div className="space-y-[var(--space-3)] border-t border-[var(--color-border)] pt-[var(--space-3)]">
             <p className="text-[length:var(--type-utility-xs-size)] font-semibold text-[var(--color-secondary)]">Sandbox configuration</p>
 
-            {configLoading ? (
-              <div className="space-y-[var(--space-2)] animate-pulse">
-                <div className="h-3 w-3/4 rounded bg-[var(--color-border)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--color-border)]" />
-              </div>
-            ) : (
-              <>
-                <AllowedPathsEditor
-                  paths={pathList}
-                  rowErrors={pathRowErrors}
-                  restartedRows={pathRestartedRows}
-                  onDelete={handleDeletePath}
-                  newPath={newPath}
-                  onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
-                  onAdd={handleAddPath}
-                  addError={pathAddError}
-                  badges={
-                    <>
-                      <RestartBadge />
-                      <PasswordBadge />
-                    </>
-                  }
-                />
+            <>
+              <AllowedPathsEditor
+                paths={pathList}
+                rowErrors={pathRowErrors}
+                restartedRows={pathRestartedRows}
+                onDelete={handleDeletePath}
+                newPath={newPath}
+                onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onAdd={handleAddPath}
+                addError={pathAddError}
+                badges={
+                  <>
+                    <RestartBadge />
+                    <PasswordBadge />
+                  </>
+                }
+              />
 
-                <SsrfEditor
-                  list={ssrfList}
-                  activePreset={ssrfActivePreset}
-                  advancedOpen={ssrfAdvancedOpen}
-                  onAdvancedToggle={() => setSsrfAdvancedOpen((v) => !v)}
-                  onPresetClick={handlePresetClick}
-                  advancedErrors={ssrfAdvancedErrors}
-                  onDeleteAdvanced={handleDeleteSsrfEntry}
-                  newSsrfEntry={newSsrfEntry}
-                  onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
-                  onAddSsrfEntry={handleAddSsrfEntry}
-                  ssrfAddError={ssrfAddError}
-                  badges={<PasswordBadge />}
-                />
+              <SsrfEditor
+                list={ssrfList}
+                activePreset={ssrfActivePreset}
+                advancedOpen={ssrfAdvancedOpen}
+                onAdvancedToggle={() => setSsrfAdvancedOpen((v) => !v)}
+                onPresetClick={handlePresetClick}
+                advancedErrors={ssrfAdvancedErrors}
+                onDeleteAdvanced={handleDeleteSsrfEntry}
+                newSsrfEntry={newSsrfEntry}
+                onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onAddSsrfEntry={handleAddSsrfEntry}
+                ssrfAddError={ssrfAddError}
+                badges={<PasswordBadge />}
+              />
 
-                {saveError && (
-                  <p role="alert" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
-                    {saveError}
-                  </p>
-                )}
-                {!refusalCorrected && sandboxOutcome}
-              </>
-            )}
+              {saveError && (
+                <p role="alert" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
+                  {saveError}
+                </p>
+              )}
+              {!refusalCorrected && sandboxOutcome}
+            </>
           </div>
         </Card>
       )}

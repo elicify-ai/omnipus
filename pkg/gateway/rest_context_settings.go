@@ -261,7 +261,7 @@ func (a *restAPI) putContextSettings(w http.ResponseWriter, r *http.Request) {
 		writeSavedNotRefreshed(w, savedNotRefreshedText, canonicalConfigKeys(written...))
 		return
 	case err != nil:
-		slog.Error("rest: PUT /settings/context: failed", "error", err)
+		logsafeError("rest: PUT /settings/context: failed", "cause", configWriteFailureKind(err))
 		if writeRequestRefusal(w, err) {
 			return
 		}

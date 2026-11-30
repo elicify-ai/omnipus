@@ -329,7 +329,10 @@ func changedConfigKeys(before, after map[string]any) []configKeyPath {
 	var out []configKeyPath
 	var walk func(prefix configKeyPath, b, a map[string]any)
 	walk = func(prefix configKeyPath, b, a map[string]any) {
-		seen := make(map[string]struct{}, len(a)+len(b))
+		// The larger side is enough to start with (the map grows if needed);
+		// a sum could overflow the allocation size (CodeQL
+		// go/allocation-size-overflow).
+		seen := make(map[string]struct{}, max(len(a), len(b)))
 		for k := range a {
 			seen[k] = struct{}{}
 		}
