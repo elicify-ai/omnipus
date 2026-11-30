@@ -1,9 +1,11 @@
+//go:build goolm && stdjson
+
 package gateway
 
 import "testing"
 
 // TestUpgrade_DelayedWriterKeepsLaterChange is test row 72 of the Skills &
-// Tools spec (rev 13b + amendment 072f09d2a, "Test table", row 72; S-110;
+// Tools spec (rev 13b + amendment 072f09d2a, the Test table section, row 72; S-110;
 // NM-01, the one-writer rule on line 412 and the lock order on line 437).
 //
 // The rule under test: every write of config.json or of an agent record is ONE
@@ -65,12 +67,23 @@ import "testing"
 //	   no normal reload runs while configMu is held (a tripwire in both places a
 //	   reload starts from), the retry after the repair succeeds, and an agent
 //	   another writer added in the window stays in the roster.
+//	G2 heal upgrade_delayed_writer_heal_red_test.go
+//	   Items (g) and (h) of the row: the real pairing writer against a turn-start
+//	   heal, run concurrently many times with a deadlock detector (both finish,
+//	   both changes are kept), a deterministic complement (labelled as an addition
+//	   beyond the literal row) that the pairing writer reads the agent loop before
+//	   it takes the config.json lock, and a system-agent save during a deferred
+//	   file (the live config keeps the converted view; a real turn reads it back,
+//	   relative to the same turn before the save). This group uses the real-turn
+//	   harness of test 70, which is built only with the goolm and stdjson tags (the
+//	   tags every build of this package needs); this dispatcher carries the same
+//	   tag, so it can name the group.
 //
 // Shared kit of every group: upgrade_delayed_writer_kit_red_test.go.
 //
 // Spec items not yet driven are listed in the commit message of the group that
 // comes next, never silently left out. A seam the spec names that does not
-// exist is a loud t.Fatal("BLOCKED: ..."), never a t.Skip.
+// exist is a loud t.Fatal whose message starts with BLOCKED, never a t.Skip.
 func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("Q_once_per_write_over_rest", dwOnceGroup)
 	t.Run("C_config_json_delayed_writers", dwConfigGroup)
@@ -79,4 +92,5 @@ func TestUpgrade_DelayedWriterKeepsLaterChange(t *testing.T) {
 	t.Run("F2_set_config_shapes", dwxSetConfigGroup)
 	t.Run("F3_provider_row_shapes", dwyProviderRowsGroup)
 	t.Run("G1_named_operation_results", dwzSystemAgentGroup)
+	t.Run("G2_heal_against_the_pairing_writer_and_a_deferred_save", dwgHealGroup)
 }
