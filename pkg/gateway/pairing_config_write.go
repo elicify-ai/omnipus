@@ -64,11 +64,11 @@ func decodeConfigDocument(doc map[string]any) (*config.Config, error) {
 // holder is waiting for something this write holds.
 const channelOrderWait = 2 * time.Second
 
-// errChannelOrderBusy: the write needs a channel order another change holds;
+// channelOrderBusyError: the write needs a channel order another change holds;
 // nothing was saved.
-type errChannelOrderBusy struct{ channel string }
+type channelOrderBusyError struct{ channel string }
 
-func (e errChannelOrderBusy) Error() string {
+func (e channelOrderBusyError) Error() string {
 	return "Not saved: connector " + e.channel + " is being changed by another request. Save again."
 }
 
@@ -104,7 +104,7 @@ func lockUncoveredChannels(store *channels.PairingAttempts, held []*channels.Pai
 		}
 		order, ok := tryLockChannelFor(store, id, channelOrderWait)
 		if !ok {
-			return got, errChannelOrderBusy{channel: id}
+			return got, channelOrderBusyError{channel: id}
 		}
 		covered[id] = true
 		got = append(got, order)
