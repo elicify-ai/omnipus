@@ -1,46 +1,21 @@
 /**
- * settings-memory.spec.ts — Memory tab: persist-vs-runtime divergence guard.
+ * settings-memory.spec.ts — real persistence across Memory and Data & retention.
  *
- * Why this file exists (and why component tests cannot replace it):
+ * Settings redesign FR-045/FR-052 splits the original 47-minute / 222-day
+ * regression across two sections and two owning endpoints. Component mocks
+ * cannot prove that either write survives a cold SPA reload and real GET.
+ * Recap toggles, exact values, server readback and UI readback stay covered.
+ * Both endpoint snapshots are restored inline and by an exception-safe hook;
+ * a failed restore is a test failure, never an ignored teardown error.
  *
- *   MemorySection.test.tsx mocks the API layer (fetchMemorySettings /
- *   updateMemorySettings are replaced with vi.fn() stubs). It therefore
- *   validates only that the React component wires its form state correctly to
- *   the stub — it cannot detect a gateway that accepts a PUT but does not
- *   persist the values, or a GET that returns stale data, or a runtime that
- *   honours the setting on the SPA-side but ignores it in the agent loop.
- *
- *   These two tests exercise the real code paths:
- *
- *   Test 1 ("persists memory settings across reload"):
- *     Drives the full SPA → PUT /api/v1/settings/memory → GET loop.
- *     A pass here means the gateway read and wrote real config.json fields
- *     and the SPA reflected them after a cold page reload.
- *
- *   Test 2 ("auto-recap toggle changes runtime behaviour (saved != ignored)"):
- *     Drives the runtime path: toggle auto_recap_enabled off → verify no
- *     last-session.md is produced after a session close; toggle on → verify
- *     last-session.md IS produced.  A pass here means the agent loop actually
- *     reads the persisted flag — the most common "saved but ignored" gap.
- *
- * Design decisions:
- *   - Direct REST API calls (page.request) for GET/PUT instead of a
- *     navigated flow where possible — avoids flakiness on model selector
- *     popover timing and avoids depending on provider availability for UI
- *     controls that may be disabled when no provider is configured.
- *   - UI-driven flow for the core save-and-reload test (test 1) to prove the
- *     SPA wiring end-to-end, not just the REST contract.
- *   - For test 2 the recap file check uses a bounded poll + assert-absent /
- *     assert-present pattern consistent with retention.spec.ts.
- *   - Neither test relies on LLM output being a particular string; they only
- *     assert file existence or field values.
- *
- * Traces to: BRD FR-019 (auto-recap), FR-023 (session-end recap pipeline),
- *   MemorySettings.yaml, pkg/agent/session_end.go CloseSession(),
- *   pkg/memrooms/rooms.go (last-session.md path).
+ * Oracle: settings-redesign-spec.md C-3, FR-010, FR-015, FR-041/043/045/052;
+ * generated MemorySettings / RetentionSettings / RetentionSettingsUpdate.
+ * Real shared provider setup is unchanged; CI alone executes this journey.
+ * The retired runtime-recap browser coverage gap is documented below.
  */
 
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page, type Locator } from '@playwright/test';
+import type { MemorySettings, RetentionSettings, RetentionSettingsUpdate } from '../../src/lib/api/generated/openapi-types';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -101,27 +76,13 @@ async function authHeaders(
   };
 }
 
-// ── Wire types (inline — no generated import needed for test assertions) ──────
-
-interface MemorySettingsWire {
-  auto_recap_enabled?: boolean;
-  idle_timeout_minutes?: number;
-  bootstrap_recap_enabled?: boolean;
-  bootstrap_recap_max_per_minute?: number;
-  recap_model?: string;
-  session_days?: number;
-  memory_retros_days?: number;
-}
-
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-/**
- * Navigate to Settings → Memory tab and wait for the section to be fully
- * rendered. Returns the active tab panel locator.
- */
-async function openMemoryTab(
-  page: import('@playwright/test').Page,
-): Promise<import('@playwright/test').Locator> {
+const MEMORY_URL = `${BASE_URL}/api/v1/settings/memory`;
+const RETENTION_URL = `${BASE_URL}/api/v1/settings/retention`;
+
+/** A fresh navigation reloads the SPA; only the selected section is queried. */
+async function openMemoryTab(page: Page): Promise<Locator> {
   await page.goto('/#/settings');
 
   // FR-001: Memory & recaps is a link in the grouped Settings navigation.
@@ -142,181 +103,188 @@ async function openMemoryTab(
   return activePanel;
 }
 
-// ── Global-settings safety net ────────────────────────────────────────────────
-//
-// Both tests below mutate GLOBAL gateway memory settings (auto_recap_enabled,
-// idle_timeout_minutes, memory_retros_days, bootstrap_recap_*). Each test also restores
-// them inline, but an assertion that throws BEFORE that inline restore would leak the
-// mutated settings to sibling specs sharing this shard's gateway. These hooks snapshot
-// the settings before each test and restore them afterEach EVEN ON FAILURE, making the
-// restore exception-safe. Best-effort (errors swallowed) so the safety net can never
-// itself fail a test; the per-test inline restores remain as harmless redundancy.
-let memoryBaseline: MemorySettingsWire | null = null;
+/** Follow the real FR-052 cross-link, not a fixture or a second Memory form. */
+async function openRetentionFromMemory(page: Page, memoryPanel: Locator): Promise<Locator> {
+  await expect(memoryPanel.getByText('How long memory is kept', { exact: true })).toBeVisible();
+  await expect(memoryPanel.getByLabel('Keep memory for', { exact: true })).toHaveCount(0);
+  await expect(memoryPanel.locator('#memory-retros-days')).toHaveCount(0);
+  await memoryPanel.getByRole('link', { name: 'Open Data & retention', exact: true }).click();
+  const dataLink = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Data & retention', exact: true });
+  await expect(dataLink).toHaveAttribute('aria-current', 'page');
+  const panel = page.locator('#settings-content');
+  await expect(panel.getByRole('heading', { name: 'Data & retention', exact: true, level: 2 })).toBeVisible();
+  return panel;
+}
+
+async function readMemory(page: Page): Promise<MemorySettings> {
+  const response = await page.request.get(MEMORY_URL, { headers: await authHeaders(page) });
+  expect(response.ok(), `GET memory failed: ${response.status()} — ${await response.text()}`).toBe(true);
+  return await response.json() as MemorySettings;
+}
+
+async function readRetention(page: Page): Promise<RetentionSettings> {
+  const response = await page.request.get(RETENTION_URL, { headers: await authHeaders(page) });
+  expect(response.ok(), `GET retention failed: ${response.status()} — ${await response.text()}`).toBe(true);
+  return await response.json() as RetentionSettings;
+}
+
+/** Wait for the real write and saved signal, never a not-yet-busy button. */
+async function saveSection(page: Page, panel: Locator, endpoint: string, body: MemorySettings | RetentionSettingsUpdate) {
+  const responsePending = page.waitForResponse((response) => response.url() === endpoint && response.request().method() === 'PUT');
+  await panel.getByRole('button', { name: 'Save changes', exact: true }).click();
+  const response = await responsePending;
+  expect(response.request().postDataJSON(), 'FR-015: only this section’s changed fields').toEqual(body);
+  expect(response.status(), `Save failed: ${await response.text()}`).toBe(200);
+  await expect(panel.getByTestId('settings-save-bar')).toHaveText(/^Saved at \d{2}:\d{2}$/);
+}
+
+// Snapshot both owners before any mutation. Restore both even if the first
+// restoration fails, then report every failure; no swallowed teardown error.
+let memoryBaseline: MemorySettings | null = null;
+let retentionBaseline: RetentionSettingsUpdate | null = null;
+
+async function restoreBaselines(page: Page) {
+  const payloads: Array<[string, MemorySettings | RetentionSettingsUpdate]> = [];
+  if (memoryBaseline) payloads.push([MEMORY_URL, memoryBaseline]);
+  if (retentionBaseline) payloads.push([RETENTION_URL, retentionBaseline]);
+  const failures: unknown[] = [];
+  for (const [endpoint, body] of payloads) {
+    try {
+      const response = await page.request.put(endpoint, { headers: await authHeaders(page), data: body });
+      expect(response.ok(), `Restore ${endpoint} failed: ${response.status()} — ${await response.text()}`).toBe(true);
+      const readBack = await page.request.get(endpoint, { headers: await authHeaders(page) });
+      expect(readBack.ok(), `Restore readback ${endpoint} failed`).toBe(true);
+      expect(await readBack.json(), `Restore must persist every touched field at ${endpoint}`).toMatchObject(body);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, 'Memory/retention safety restore failed');
+}
 
 test.beforeEach(async ({ page }) => {
-  const resp = await page.request.get(`${BASE_URL}/api/v1/settings/memory`, {
-    headers: await authHeaders(page),
-  });
-  memoryBaseline = resp.ok() ? ((await resp.json()) as MemorySettingsWire) : null;
+  memoryBaseline = null;
+  retentionBaseline = null;
+  const memory = await readMemory(page);
+  memoryBaseline = {
+    auto_recap_enabled: memory.auto_recap_enabled ?? false,
+    idle_timeout_minutes: memory.idle_timeout_minutes ?? 30,
+    bootstrap_recap_enabled: memory.bootstrap_recap_enabled ?? false,
+    bootstrap_recap_max_per_minute: memory.bootstrap_recap_max_per_minute ?? 5,
+  };
+  const retention = await readRetention(page);
+  retentionBaseline = {
+    session_days: retention.session_days,
+    memory_retros_days: retention.memory_retros_days,
+    memory_retros_forever: retention.memory_retros_forever,
+  };
 });
 
 test.afterEach(async ({ page }) => {
-  if (!memoryBaseline) return;
-  const b = memoryBaseline;
-  memoryBaseline = null;
-  const restorePayload: MemorySettingsWire = {
-    auto_recap_enabled: b.auto_recap_enabled ?? false,
-    idle_timeout_minutes: b.idle_timeout_minutes ?? 30,
-    bootstrap_recap_enabled: b.bootstrap_recap_enabled ?? false,
-    bootstrap_recap_max_per_minute: b.bootstrap_recap_max_per_minute ?? 5,
-    session_days: b.session_days ?? 90,
-    memory_retros_days: b.memory_retros_days ?? 180,
-  };
-  await page.request
-    .put(`${BASE_URL}/api/v1/settings/memory`, {
-      headers: await authHeaders(page),
-      data: JSON.stringify(restorePayload),
-    })
-    .catch(() => {});
+  try {
+    await restoreBaselines(page);
+  } finally {
+    memoryBaseline = null;
+    retentionBaseline = null;
+  }
 });
 
-// ── Test 1: settings persist across page reload ───────────────────────────────
-//
-// BDD:
-//   Given the operator is on Settings → Memory
-//   When they toggle Bootstrap recap ON, set Idle timeout to 47 minutes,
-//     set Memory-retro retention to 222 days, and click Save
-//   Then after a full page reload the Memory tab still shows those values
-//   And GET /api/v1/settings/memory confirms they are stored server-side
-//
-// What "hardcoded response" would look like and why this test catches it:
-//   A gateway stub that returns the same default JSON on every GET regardless
-//   of what was PUT would produce idle_timeout_minutes=30 (default) after the
-//   reload, failing the equality assertions below. We use two DIFFERENT numeric
-//   values (47 and 222) that differ from the defaults (30 and 180) so any
-//   hardcoded or un-flushed response is immediately visible.
-//
-// Traces to: FR-019, MemorySettings.yaml, MemorySection.tsx
-
+// ── Exact persistence regression, split across the FR-045 owning endpoints ────
+// 47 and 222 are the original distinctive non-default regression values. A
+// hardcoded default GET (30/180) must fail both server and cold-UI readback.
 test('persists memory settings across reload', async ({ page }) => {
   const IDLE_TIMEOUT_MINUTES = 47;
   const MEMORY_RETROS_DAYS = 222;
 
-  // ── Arrange: read current settings so we can restore them at the end ─────
-  // This makes the test idempotent (safe to run multiple times without drifting
-  // the gateway config).
   await page.goto('/');
   await expect(page.getByRole('banner')).toBeVisible({ timeout: 15_000 });
-
-  const getResp = await page.request.get(`${BASE_URL}/api/v1/settings/memory`, {
-    headers: await authHeaders(page),
-  });
-  expect(
-    getResp.ok(),
-    `GET /api/v1/settings/memory returned ${getResp.status()} — ${await getResp.text()}`,
-  ).toBeTruthy();
-  const originalSettings = (await getResp.json()) as MemorySettingsWire;
-
-  // ── Act: open the Memory tab and change values ───────────────────────────
+  let originalSettings = await readMemory(page);
+  let originalRetention = await readRetention(page);
+  // If a previous run already stored our target, first seed the documented
+  // default through its real owner. The hooks still restore the pre-test state.
+  // This ensures each Save exercises persistence, never a no-op clean form.
+  if (originalSettings.idle_timeout_minutes === IDLE_TIMEOUT_MINUTES) {
+    const seed = await page.request.put(MEMORY_URL, { headers: await authHeaders(page), data: { idle_timeout_minutes: 30 } satisfies MemorySettings });
+    expect(seed.status(), 'Seed the documented 30-minute baseline').toBe(200);
+    originalSettings = await readMemory(page);
+    expect(originalSettings.idle_timeout_minutes).toBe(30);
+  }
+  if (originalRetention.memory_retros_days === MEMORY_RETROS_DAYS) {
+    const seed = await page.request.put(RETENTION_URL, { headers: await authHeaders(page), data: { memory_retros_days: 180 } satisfies RetentionSettingsUpdate });
+    expect(seed.status(), 'Seed the documented 180-day baseline').toBe(200);
+    originalRetention = await readRetention(page);
+    expect(originalRetention.memory_retros_days).toBe(180);
+  }
   const activePanel = await openMemoryTab(page);
 
-  // Toggle Bootstrap recap ON if it is currently OFF.
-  // The toggle is rendered as a button[role="switch"] with aria-checked.
-  // MemorySection.tsx line 300: id="bootstrap-recap-enabled"
-  const bootstrapToggle = page.locator('#bootstrap-recap-enabled');
+  const bootstrapToggle = activePanel.locator('#bootstrap-recap-enabled');
   await expect(bootstrapToggle).toBeVisible({ timeout: 10_000 });
-  const isBootstrapOn = (await bootstrapToggle.getAttribute('aria-checked')) === 'true';
-  if (!isBootstrapOn) {
-    await bootstrapToggle.click();
-    // After clicking, bootstrap-recap-max-per-minute input becomes visible.
-    await expect(page.locator('#bootstrap-recap-max-per-minute')).toBeVisible({ timeout: 5_000 });
-  }
+  if (await bootstrapToggle.getAttribute('aria-checked') !== 'true') await bootstrapToggle.click();
+  await expect(bootstrapToggle).toHaveAttribute('aria-checked', 'true');
+  await expect(activePanel.locator('#bootstrap-recap-max-per-minute')).toBeVisible({ timeout: 5_000 });
 
-  // Enable Auto recap so Idle timeout input becomes visible.
-  // MemorySection.tsx line 279: id="auto-recap-enabled"
-  const autoRecapToggle = page.locator('#auto-recap-enabled');
+  const autoRecapToggle = activePanel.locator('#auto-recap-enabled');
   await expect(autoRecapToggle).toBeVisible({ timeout: 10_000 });
-  const isAutoOn = (await autoRecapToggle.getAttribute('aria-checked')) === 'true';
-  if (!isAutoOn) {
-    await autoRecapToggle.click();
-    await expect(page.locator('#idle-timeout-minutes')).toBeVisible({ timeout: 5_000 });
-  }
-
-  // Set idle timeout to our distinctive value.
-  // MemorySection.tsx line 289: id="idle-timeout-minutes"
-  const idleInput = page.locator('#idle-timeout-minutes');
+  if (await autoRecapToggle.getAttribute('aria-checked') !== 'true') await autoRecapToggle.click();
+  await expect(activePanel.locator('#idle-timeout-minutes')).toBeVisible({ timeout: 5_000 });
+  const idleInput = activePanel.locator('#idle-timeout-minutes');
   await expect(idleInput).toBeVisible({ timeout: 10_000 });
   await idleInput.fill(String(IDLE_TIMEOUT_MINUTES));
 
-  // Set memory-retro retention to our distinctive value.
-  // MemorySection.tsx line 470: id="memory-retros-days"
-  const retroInput = page.locator('#memory-retros-days');
+  const memoryChanges: MemorySettings = {
+    ...(originalSettings.idle_timeout_minutes !== IDLE_TIMEOUT_MINUTES ? { idle_timeout_minutes: IDLE_TIMEOUT_MINUTES } : {}),
+    ...(originalSettings.auto_recap_enabled !== true ? { auto_recap_enabled: true } : {}),
+    ...(originalSettings.bootstrap_recap_enabled !== true ? { bootstrap_recap_enabled: true } : {}),
+  };
+  await saveSection(page, activePanel, MEMORY_URL, memoryChanges);
+  const afterSave = await readMemory(page);
+  expect(afterSave.idle_timeout_minutes, 'idle_timeout_minutes must persist 47 immediately after Save').toBe(IDLE_TIMEOUT_MINUTES);
+  expect(afterSave.auto_recap_enabled, 'Auto recap must be stored ON').toBe(true);
+  expect(afterSave.bootstrap_recap_enabled, 'Bootstrap recap must be stored ON').toBe(true);
+  expect(afterSave, 'FR-045: MemorySettings has no retention members').not.toHaveProperty('session_days');
+  expect(afterSave, 'FR-045: MemorySettings has no retention members').not.toHaveProperty('memory_retros_days');
+
+  const retentionPanel = await openRetentionFromMemory(page, activePanel);
+  const forever = retentionPanel.getByRole('switch', { name: 'Keep forever', exact: true });
+  await expect(forever).toBeVisible();
+  if (await forever.getAttribute('aria-checked') === 'true') await forever.click();
+  const retroInput = retentionPanel.getByRole('spinbutton', { name: 'Keep memory for', exact: true });
   await expect(retroInput).toBeVisible({ timeout: 10_000 });
+  await expect(retroInput).toBeEnabled();
   await retroInput.fill(String(MEMORY_RETROS_DAYS));
+  const retentionChanges: RetentionSettingsUpdate = {
+    ...(originalRetention.memory_retros_days !== MEMORY_RETROS_DAYS ? { memory_retros_days: MEMORY_RETROS_DAYS } : {}),
+    ...(originalRetention.memory_retros_forever ? { memory_retros_forever: false } : {}),
+  };
+  await saveSection(page, retentionPanel, RETENTION_URL, retentionChanges);
+  const afterRetentionSave = await readRetention(page);
+  expect(afterRetentionSave.memory_retros_days, 'memory_retros_days must persist 222 immediately after Save').toBe(MEMORY_RETROS_DAYS);
+  expect(afterRetentionSave.memory_retros_forever, '222 days must be active, not Keep forever').toBe(false);
+  expect(afterRetentionSave.session_days, 'Changing memory retention must preserve chat history retention').toBe(originalRetention.session_days);
 
-  // Click Save (MemorySection.tsx line 487: aria-label="Save memory settings").
-  const saveBtn = activePanel.locator('button[aria-label="Save memory settings"]');
-  await expect(saveBtn).toBeVisible({ timeout: 5_000 });
-  await saveBtn.click();
-
-  // Wait for Save to complete: the button text reverts to "Save" from "Saving…".
-  await expect(saveBtn).not.toContainText('Saving', { timeout: 15_000 });
-
-  // ── Assert (API): values persisted server-side before the reload ─────────
-  const afterSaveResp = await page.request.get(`${BASE_URL}/api/v1/settings/memory`, {
-    headers: await authHeaders(page),
-  });
-  expect(afterSaveResp.ok(), 'GET /api/v1/settings/memory after save must succeed').toBeTruthy();
-  const afterSave = (await afterSaveResp.json()) as MemorySettingsWire;
-
-  expect(
-    afterSave.idle_timeout_minutes,
-    `idle_timeout_minutes must be ${IDLE_TIMEOUT_MINUTES} immediately after save (got ${afterSave.idle_timeout_minutes})`,
-  ).toBe(IDLE_TIMEOUT_MINUTES);
-
-  expect(
-    afterSave.memory_retros_days,
-    `memory_retros_days must be ${MEMORY_RETROS_DAYS} immediately after save (got ${afterSave.memory_retros_days})`,
-  ).toBe(MEMORY_RETROS_DAYS);
-
-  expect(
-    afterSave.auto_recap_enabled,
-    'auto_recap_enabled must be true (we toggled it ON before saving)',
-  ).toBe(true);
-
-  // ── Assert (UI after reload): SPA reflects persisted values ─────────────
-  // This is the core differentiation test: if the SPA hydrates from a
-  // hardcoded or stale cache instead of the real GET response, the inputs
-  // will show the default values (30, 180), not our chosen values (47, 222).
-  await openMemoryTab(page);
-
-  // Auto recap is ON → idle timeout input must be visible and show our value.
-  const reloadedIdleInput = page.locator('#idle-timeout-minutes');
-  await expect(reloadedIdleInput).toBeVisible({ timeout: 10_000 });
-  await expect(reloadedIdleInput).toHaveValue(String(IDLE_TIMEOUT_MINUTES));
-
-  const reloadedRetroInput = page.locator('#memory-retros-days');
+  // Cold reload Data & retention first, then freshly navigate to Memory.
+  // Neither section may rehydrate its old default or share a stale form cache.
+  await page.reload();
+  await expect(page.locator('#settings-content').getByRole('heading', { name: 'Data & retention', exact: true, level: 2 })).toBeVisible();
+  const reloadedRetroInput = page.getByRole('spinbutton', { name: 'Keep memory for', exact: true });
   await expect(reloadedRetroInput).toBeVisible({ timeout: 10_000 });
   await expect(reloadedRetroInput).toHaveValue(String(MEMORY_RETROS_DAYS));
+  await expect(reloadedRetroInput).toBeEnabled();
+  await expect(page.getByRole('switch', { name: 'Keep forever', exact: true })).toHaveAttribute('aria-checked', 'false');
 
-  // Bootstrap recap toggle must still be ON.
-  const reloadedBootstrapToggle = page.locator('#bootstrap-recap-enabled');
+  const reloadedMemoryPanel = await openMemoryTab(page);
+  const reloadedIdleInput = reloadedMemoryPanel.locator('#idle-timeout-minutes');
+  await expect(reloadedIdleInput).toBeVisible({ timeout: 10_000 });
+  await expect(reloadedIdleInput).toHaveValue(String(IDLE_TIMEOUT_MINUTES));
+  const reloadedBootstrapToggle = reloadedMemoryPanel.locator('#bootstrap-recap-enabled');
   await expect(reloadedBootstrapToggle).toBeVisible({ timeout: 10_000 });
   await expect(reloadedBootstrapToggle).toHaveAttribute('aria-checked', 'true');
+  await expect(reloadedMemoryPanel.locator('#auto-recap-enabled')).toHaveAttribute('aria-checked', 'true');
+  expect((await readMemory(page)).idle_timeout_minutes, 'Memory still persists after the retention Save and reload').toBe(IDLE_TIMEOUT_MINUTES);
+  expect((await readRetention(page)).memory_retros_days, 'Retention still persists after returning to Memory').toBe(MEMORY_RETROS_DAYS);
 
-  // ── Teardown: restore original settings so we don't dirty the gateway ────
-  const restorePayload: MemorySettingsWire = {
-    auto_recap_enabled: originalSettings.auto_recap_enabled ?? false,
-    idle_timeout_minutes: originalSettings.idle_timeout_minutes ?? 30,
-    bootstrap_recap_enabled: originalSettings.bootstrap_recap_enabled ?? false,
-    bootstrap_recap_max_per_minute: originalSettings.bootstrap_recap_max_per_minute ?? 5,
-    session_days: originalSettings.session_days ?? 90,
-    memory_retros_days: originalSettings.memory_retros_days ?? 180,
-  };
-  await page.request.put(`${BASE_URL}/api/v1/settings/memory`, {
-    headers: await authHeaders(page),
-    data: JSON.stringify(restorePayload),
-  });
+  // Preserve the inline restore, with afterEach redundancy even on failure.
+  await restoreBaselines(page);
 });
 
 // ── Test 2: auto-recap toggle changes runtime behaviour ───────────────────────

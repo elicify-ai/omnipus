@@ -12,13 +12,11 @@
  *   6. No user-facing category label equals the raw key "core" or "system" (AC4).
  *      Raw keys must map to human labels: core → "General", system → "System".
  *
- * Navigation path:
- *   Settings → Security tab → AdvancedDisclosure "Advanced / technical details"
- *   → "Tool Access — Global Policies" section → ToolPolicyEditor category grid.
- *
- * The ToolPolicyEditor category grid is inside an AdvancedDisclosure that is
- * collapsed by default. We must click the disclosure trigger before querying
- * the category-grid testid.
+ * Settings redesign FR-009/FR-060 moves this same permission-grid coverage
+ * to Skills & Tools. Protection must retain its unavailable notice and link
+ * there; a read-only tools overview or a notice alone cannot pass this test.
+ * The missing destination/link is a loud BLOCKED failure until that prerequisite
+ * lands — never a reason to skip or substitute the per-agent editor.
  *
  * Individual tool rows are also collapsed (per CategorySection); we must expand
  * each category to see its tool-row-* testids. For the non-duplicate check we
@@ -43,6 +41,7 @@
  */
 
 import { expect, test } from '@playwright/test'
+import type { ToolRegistryEntry } from '../../src/lib/api/generated/openapi-types'
 
 const BASE_URL = process.env.OMNIPUS_URL || 'http://localhost:6060'
 
@@ -81,7 +80,7 @@ test('(AC2/SC-101) GET /api/v1/tools returns > 41 entries including bash and sea
   const toolsRes = await request.get(`${BASE_URL}/api/v1/tools`)
   expect(toolsRes.ok(), `GET /api/v1/tools failed: ${toolsRes.status()}`).toBe(true)
 
-  const tools = (await toolsRes.json()) as Array<{ name: string; category?: string }>
+  const tools = (await toolsRes.json()) as ToolRegistryEntry[]
   expect(Array.isArray(tools), 'Tools response must be an array').toBe(true)
 
   // SC-101: count must be > 41.
@@ -96,8 +95,8 @@ test('(AC2/SC-101) GET /api/v1/tools returns > 41 entries including bash and sea
 })
 
 // ── AC1 + AC4 + SC-102: UI-level assertions (real embedded SPA) ───────────────
-// Navigation: Settings → Security tab → "Advanced / technical details" disclosure
-// → ToolPolicyEditor category grid.
+// Navigation: Protection unavailable notice → Skills & Tools → permissions.
+// FR-009/FR-060 require the moved grid, not just the read-only tool inventory.
 //
 // BDD:
 //   Given a default install
@@ -127,31 +126,23 @@ test(
       timeout: 10_000,
     })
 
-    // ── Open the AdvancedDisclosure "Advanced / technical details" ──────────────
-    // The disclosure trigger has data-testid="advanced-disclosure-trigger" and
-    // title text "Advanced / technical details". It is collapsed by default.
-    // We match by its button text content.
-    const advancedDisclosureTrigger = page.getByRole('button', {
-      name: /advanced.*technical details/i,
-    })
-    await expect(advancedDisclosureTrigger).toBeVisible({ timeout: 10_000 })
-    await advancedDisclosureTrigger.click()
+    // The unavailable notice remains in Protection (part 55 ruling); its
+    // replacement editor belongs to Skills & Tools (FR-009/FR-060).
+    const notice = tabPanel.getByTestId('protection-moved-permissions')
+    await expect(notice).toContainText('Tool permissions and skill trust are temporarily unavailable')
+    await expect(tabPanel.getByTestId('category-grid'), 'FR-060: the grid no longer lives in Protection').toHaveCount(0)
+    const permissionsLink = notice.getByRole('link', { name: /Skills & Tools/i })
+    await expect(permissionsLink, 'BLOCKED: Protection link to Skills & Tools permissions not implemented — required by Settings FR-009/FR-060').toBeVisible({ timeout: 10_000 })
+    await permissionsLink.click()
+    await expect(page.getByRole('heading', { name: 'Skills & Tools', exact: true })).toBeVisible({ timeout: 10_000 })
 
-    // After clicking, the AdvancedDisclosure content must be present.
-    const advancedContent = page.locator('[data-testid="advanced-disclosure-content"]').first()
-    await expect(advancedContent).toBeVisible({ timeout: 10_000 })
-
-    // ── Verify "Tool Access — Global Policies" section heading ─────────────────
+    // Keep the original permission-editor behavior assertions at their new
+    // destination. The current read-only inventory must not stand in for it.
     await expect(page.getByText('Tool Access — Global Policies', { exact: true })).toBeVisible({
       timeout: 10_000,
     })
-
-    // ── Wait for ToolPolicyEditor and category grid to render ──────────────────
-    // The GlobalToolPoliciesSection fires two queries (tools-builtin and
-    // global-tool-policies). While loading it renders skeleton divs; the
-    // category-grid testid only appears after both queries resolve.
     const categoryGrid = page.getByTestId('category-grid')
-    await expect(categoryGrid).toBeVisible({ timeout: 15_000 })
+    await expect(categoryGrid, 'BLOCKED: Skills & Tools permission grid not implemented — required by Settings FR-060').toBeVisible({ timeout: 15_000 })
 
     // ── AC1 (non-empty): the category grid must have at least one category row ─
     // CategorySection renders a <button aria-expanded> for each category. We
