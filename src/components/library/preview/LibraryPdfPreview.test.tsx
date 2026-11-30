@@ -43,10 +43,35 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     putLibraryContentBinary: vi.fn(),
+    // Epic #2034 T-0/T-15/T-16 — passthrough spies, added additively: each one
+    // delegates to the real module function so every pre-existing test keeps
+    // its exact behaviour, while the office tests can count calls (the
+    // versioned download fetch is the only version-token source, so "zero
+    // calls" is the no-token-captured oracle). `fetchLibraryOfficePdf` does
+    // not exist in the real module yet (that absence is the RED); the
+    // optional call keeps the stub inert until the implementation lands, at
+    // which point the passthrough reaches the real bytes fetch.
+    downloadLibraryFileVersioned: vi.fn(
+      (workspaceId: string, path: string, signal?: AbortSignal) =>
+        actual.downloadLibraryFileVersioned(workspaceId, path, signal),
+    ),
+    fetchLibraryOfficePdf: vi.fn(
+      (workspaceId: string, path: string, signal?: AbortSignal) =>
+        (
+          actual as {
+            fetchLibraryOfficePdf?: (
+              workspaceId: string,
+              path: string,
+              signal?: AbortSignal,
+            ) => Promise<ArrayBuffer>
+          }
+        ).fetchLibraryOfficePdf?.(workspaceId, path, signal),
+    ),
   }
 })
 
 import { libraryDownloadUrl, LibraryVersionConflictError } from '@/lib/api'
+import { ApiError } from '@/lib/api-error'
 import type { LibraryEntry } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 
@@ -1401,5 +1426,145 @@ describe('LibrarySignaturePad — D-43 the dialog is wide enough for its own can
     const dialog = await screen.findByTestId('library-pdf-signature-dialog')
     expect(dialog.className).toContain('sm:max-w-xl')
     expect(dialog.className).not.toContain('sm:max-w-md')
+  })
+})
+
+// ===========================================================================
+// Epic #2034 landing 1 — the office source (spec §10 T-0, T-15, T-16)
+//
+// Oracles come from office-library-pdf-route-spec.md only: with
+// `source="office-pdf"` the component (a) fetches the office route, not the
+// versioned download (FR-017), (b) captures NO version token — the token's
+// only source is downloadLibraryFileVersioned, so zero calls to it is the
+// no-token oracle (FR-019, addendum point 6), (c) offers no edit/fill/sign
+// entry (FR-019, S-16), (d) issues no non-GET request to the library API —
+// the converted PDF must never be saved over the source .docx (S-28, the
+// chief addendum's "failing test written first"), and (e) on failure shows
+// the ONE error card with the server's sentence and a working Retry (FR-021,
+// S-5/S-10). The default (download) source keeps its byte-identical /download
+// fetch (FR-017's regression half, T-15).
+//
+// These tests were written BEFORE the `source` prop exists; the RED reason for
+// each is named in the report at /workspace/.cache/tmp/g3j0/review-2034-tests/.
+// ===========================================================================
+
+const OFFICE_ENTRY: LibraryEntry = {
+  name: 'report.docx',
+  path: 'reports/report.docx',
+  is_dir: false,
+  is_hidden: false,
+  size: 4096,
+  modified_at: '2026-08-22T10:15:00Z',
+  is_text_editable: false,
+}
+
+/** Renders the component with an optional `source` prop and the same module
+ *  generation discipline the shared harness uses. Returns the api module so a
+ *  test can configure its passthrough spies BEFORE asserting. */
+async function renderOfficePreview(source?: 'download' | 'office-pdf') {
+  const mod = await import('./LibraryPdfPreview')
+  const api = await import('@/lib/api')
+  const rendered = render(
+    <HeaderSlotHarness>
+      <mod.LibraryPdfPreview workspaceId="ws-1" entry={OFFICE_ENTRY} {...(source ? { source } : {})} />
+    </HeaderSlotHarness>,
+  )
+  return { api, ...rendered }
+}
+
+/** Library-API fetches that are not plain GETs. The converted PDF must never
+ *  be PUT back over the source file, so any such entry fails the test. */
+function nonGetLibraryFetches(): FetchLog[] {
+  return fetchLog.filter(
+    (l) => l.url.includes('/api/v1/library/') && l.init?.method !== undefined && l.init.method !== 'GET',
+  )
+}
+
+describe('LibraryPdfPreview — the office source is strictly view-only (spec T-0, S-28/S-16)', () => {
+  it('captures no version token, offers no edit or signature entry, and issues no write to the library API', async () => {
+    const { api } = await renderOfficePreview('office-pdf')
+    const mockedVersioned = vi.mocked(api.downloadLibraryFileVersioned)
+    const mockedPut = vi.mocked(api.putLibraryContentBinary)
+
+    await documentOptions()
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    // (b) No version token: the only token source is the versioned download
+    // fetch. Dies on: the office path reusing downloadLibraryFileVersioned
+    // (which would capture the source file's ETag as a save token).
+    expect(
+      mockedVersioned.mock.calls,
+      'the office fetch must not go through downloadLibraryFileVersioned — it is the only version-token source, so a call here means the office path captured a token (FR-019)',
+    ).toHaveLength(0)
+
+    // (c) No edit/fill/sign entry. Absent satisfies the spec outright; a
+    // present control must at least be disabled (canEdit false).
+    const edit = screen.queryByTestId('library-pdf-mode-edit')
+    if (edit) expect(edit, 'the office source must not offer Edit (FR-019, S-16)').toBeDisabled()
+    const signature = screen.queryByTestId('library-pdf-add-signature')
+    if (signature) expect(signature, 'the office source must not offer a signature (FR-019)').toBeDisabled()
+
+    // (d) The save path is unreachable: no PUT anywhere, and the binary save
+    // (putLibraryContentBinary, the write that would corrupt the .docx) was
+    // never invoked.
+    expect(nonGetLibraryFetches(), 'no non-GET library request may be issued from the office source (FR-019, S-28)').toEqual([])
+    expect(mockedPut, 'the converted PDF must never be saved over the source .docx (addendum point 6)').not.toHaveBeenCalled()
+  })
+})
+
+describe('LibraryPdfPreview — where the office bytes come from (spec T-15, FR-017/FR-018)', () => {
+  it('source="office-pdf" fetches /library/{id}/office-pdf?path=… with credentials', async () => {
+    await renderOfficePreview('office-pdf')
+    await documentOptions()
+
+    const officeFetches = fetchLog.filter((l) => l.url.includes('/office-pdf'))
+    expect(
+      officeFetches,
+      'with source="office-pdf" the component must fetch the office route (FR-017) — it fetched none, so the prop is not wired',
+    ).not.toHaveLength(0)
+    const target = new URL(officeFetches[0].url, 'http://localhost')
+    expect(target.pathname).toBe('/api/v1/library/ws-1/office-pdf')
+    expect(target.searchParams.get('path')).toBe('reports/report.docx')
+    expect(officeFetches[0].init?.credentials, 'the office fetch carries the session cookie (FR-017)').toBe('include')
+  })
+
+  it('the default source still fetches /download and never the office route (regression half)', async () => {
+    await renderOfficePreview(undefined)
+    await documentOptions()
+
+    const libraryFetches = fetchLog.filter((l) => l.url.includes('/api/v1/library/'))
+    expect(libraryFetches, 'the pdf kind keeps its versioned /download fetch').not.toHaveLength(0)
+    expect(libraryFetches.some((l) => l.url.includes('/download')), 'the default source fetches /download (FR-017)').toBe(true)
+    expect(libraryFetches.some((l) => l.url.includes('/office-pdf')), 'the default source must not touch the office route').toBe(false)
+  })
+})
+
+describe('LibraryPdfPreview — the office error card (spec T-16, S-5/S-10)', () => {
+  it('a 503 envelope renders the server sentence as the error text with exactly one card, and Retry re-issues the same request', async () => {
+    // The server's purpose-written sentence (spec §5.3: the card shows the
+    // envelope's error field; the exact wording is the server's, the test
+    // asserts it lands verbatim rather than as generic text).
+    const sentence = 'Office preview is not set up. Register the Office preview component with "omnipus office register".'
+    const { api } = await renderOfficePreview('office-pdf')
+    const mockedOffice = vi.mocked(api.fetchLibraryOfficePdf)
+    mockedOffice.mockRejectedValueOnce(new ApiError(503, sentence, { code: 'office_preview_not_set_up' }))
+
+    const card = await screen.findByTestId('library-pdf-error')
+    // The legacy Error.message contract prefixes "503: " to the sentence;
+    // the spec's "verbatim" oracle is that the server's sentence itself is
+    // on the card, not a generic substitute for it.
+    expect(card, 'the server sentence must land on the one error card (FR-021)').toHaveTextContent(sentence)
+
+    // Exactly one card (S-10): no second error surface, no toast for the
+    // load failure itself.
+    expect(screen.getAllByTestId('library-pdf-error')).toHaveLength(1)
+    expect(useUiStore.getState().toasts.filter((t) => t.variant === 'error')).toHaveLength(0)
+
+    // Retry re-issues the SAME office request once (FR-021).
+    fireEvent.click(screen.getByTestId('library-pdf-retry'))
+    await waitFor(() => expect(mockedOffice).toHaveBeenCalledTimes(2))
+    expect(mockedOffice.mock.calls[1].slice(0, 2)).toEqual(mockedOffice.mock.calls[0].slice(0, 2))
   })
 })

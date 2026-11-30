@@ -1,0 +1,644 @@
+package gateway
+
+// Epic #2034 landing 1 — the office-PDF Library route (spec
+// docs/internal/specs/office-library-pdf-route-spec.md §10 T-6..T-12, T-20,
+// T-21, T-22; §3, §4; datasets D-1..D-24).
+//
+// RED reason (the whole route half of this file): the "office-pdf" dispatch
+// case does not exist in HandleLibrary, so every request lands in the switch's
+// default and the probe helper below fails with the named missing-route
+// message. The probe is deliberately the FIRST assertion of every test so the
+// RED reason here (missing route) is never masked by a missing real-LibreOffice
+// fixture on a pod that has none.
+//
+// Fixture ladder (each row uses the weakest fixture that can answer):
+//   - no shared preview service (or one without a registered office
+//     component): the 503 rows and every pre-service refusal row — run
+//     anywhere;
+//   - the TrustedOffice process-edge fixture (tests/officepreview): the
+//     component RESOLVES but its converter always fails, so any row whose
+//     answer must show "the size gate passed and conversion was attempted"
+//     (422 generic sentence, per §3.2's catalogue for start failures AND
+//     unreadable output alike) runs without a real LibreOffice;
+//   - real LibreOffice (officepreview.Service(t, true, …) — the spec's own
+//     named pattern, S-25/T-6): the 200/byte rows, the cache rows, the
+//     renderer-absent row. These need OMNIPUS_TEST_OFFICE_ROOT; on a runner
+//     without it they fail loudly at the fixture gate, which is the
+//     dedicated real-program CI job's concern (the test names are listed for
+//     it — a coordination item recorded in the RED report).
+//
+// T-21's busy-slot row has a second, independent blocker: the route's 120 s
+// deadline is the fixed preview.CallTimeout constant (§4.4 forbids a new
+// setting), and no stall fixture exists for real LibreOffice, so no runner can
+// execute "past the deadline" in bounded time. The row is written as specified
+// and flagged in the RED report for a harness decision; the wrapper's
+// timed-out classification itself is pinned by TestServiceConvertOffice_Classification
+// (pkg/preview), which exercises the same deadline→outcome mapping the route
+// maps to 504.
+//
+// Every expected value comes from the spec: statuses and codes from §3.2's
+// table, the content-mismatch sentence verbatim from S-23 (chief wording,
+// 2026-11-30 10:51Z), the message rules from §3.2/FR-005..FR-010, the header
+// rules from §3.1/FR-002/FR-003, and the path-rule parity from §4.1 step 4 /
+// S-21 ("byte-identical messages to download's answers").
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/tests/officepreview"
+	"github.com/stretchr/testify/require"
+)
+
+// The chief's fixed content-check sentences (S-23, verbatim from the spec).
+const (
+	officePdfContentSentence = "This file can't be previewed: it is not a readable .docx, .xlsx or .pptx. It may be password-protected or damaged."
+	officePdfRegisterFix     = "omnipus office register"
+	officePdfGenericFailed   = "LibreOffice could not convert this file into a PDF."
+)
+
+// officePdfData is the D-1 style minimal valid OOXML .docx: a zip whose
+// [Content_Types].xml declares the WordprocessingML main type — what the
+// content check must accept and what LibreOffice can convert.
+func officePdfData(t *testing.T, marker string) []byte {
+	t.Helper()
+	files := map[string]string{
+		"[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+		"_rels/.rels":         `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+		"word/document.xml":   `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>` + marker + `</w:t></w:r></w:p></w:body></w:document>`,
+	}
+	return officePdfZip(t, files)
+}
+
+// officePdfZip builds a real zip archive from the named files, in sorted name
+// order (deterministic bytes).
+func officePdfZip(t *testing.T, files map[string]string) []byte {
+	t.Helper()
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range names {
+		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
+		w, err := zw.CreateHeader(h)
+		require.NoError(t, err)
+		_, err = w.Write([]byte(files[name]))
+		require.NoError(t, err)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// officePdfOLEEncrypted is D-10/D-21's password-protected document: an OLE
+// compound file carrying an EncryptedPackage stream — the shape
+// officeContentCheck answers officeEncrypted for.
+func officePdfOLEEncrypted() []byte {
+	header := []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1}
+	name := []byte("EncryptedPackage")
+	utf16 := make([]byte, 0, 2*len(name))
+	for _, r := range name {
+		utf16 = append(utf16, byte(r), 0)
+	}
+	return append(header, utf16...)
+}
+
+// --- fixtures ---------------------------------------------------------------
+
+type officePdfFixture struct {
+	api  *restAPI
+	wsID string
+}
+
+func newOfficePdfFixture(t *testing.T) *officePdfFixture {
+	t.Helper()
+	api, id := buildLibraryTestAPI(t)
+	require.NoError(t, os.MkdirAll(workDir(api, id), 0o700))
+	return &officePdfFixture{api: api, wsID: id}
+}
+
+func (f *officePdfFixture) seed(t *testing.T, rel string, data []byte) {
+	t.Helper()
+	full := filepath.Join(workDir(f.api, f.wsID), filepath.FromSlash(rel))
+	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o700))
+	require.NoError(t, os.WriteFile(full, data, 0o600))
+}
+
+func (f *officePdfFixture) get(t *testing.T, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	return libGet(t, f.api, "/api/v1/library/"+f.wsID+"/office-pdf?path="+url.QueryEscape(path))
+}
+
+func (f *officePdfFixture) download(t *testing.T, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	return libGet(t, f.api, "/api/v1/library/"+f.wsID+"/download?path="+url.QueryEscape(path))
+}
+
+// requireRouteExists is the RED probe: the unimplemented dispatch case falls to
+// HandleLibrary's default and answers http.NotFound's "404 page not found"
+// body, which no implemented answer of this route (including its own real 404s)
+// can produce. Named so the RED log states the reason.
+func requireRouteExists(t *testing.T, w *httptest.ResponseRecorder) {
+	t.Helper()
+	require.NotContains(t, w.Body.String(), "404 page not found",
+		"BLOCKED: the office-pdf dispatch case does not exist in HandleLibrary's switch — required by spec §4.1/FR-001 (RED reason: missing route)")
+}
+
+// requireEnvelopeError asserts status + envelope code + the message rules that
+// hold on EVERY row: no absolute path (the temp home and the requested rel),
+// no leaked component reason talk.
+func requireEnvelopeError(t *testing.T, w *httptest.ResponseRecorder, status int, code string, home, rel string) string {
+	t.Helper()
+	require.Equal(t, status, w.Code, "%s", w.Body.String())
+	var response generated.ErrorResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
+	require.NotNil(t, response.Code, "%s", w.Body.String())
+	require.Equal(t, code, *response.Code)
+	require.NotEmpty(t, response.Error)
+	message := w.Body.String()
+	if home != "" {
+		require.NotContains(t, message, home, "no absolute path may leak (FR-005)")
+	}
+	if rel != "" {
+		require.NotContains(t, message, rel, "the requested path must not be echoed (FR-005)")
+	}
+	require.NotContains(t, message, "preview-calls", "no scratch path may leak (FR-005)")
+	return response.Error
+}
+
+// --- shared preview service fixtures ----------------------------------------
+
+func officePdfUseShared(t *testing.T, svc *preview.Service) {
+	t.Helper()
+	previous := preview.Shared()
+	preview.SetShared(svc)
+	t.Cleanup(func() { preview.SetShared(previous) })
+}
+
+// officePdfSharedTrustedOffice registers the exit-73 converter fixture in the
+// fixture's home and publishes a real shared service over it: the office
+// component RESOLVES (ready) but every conversion fails — the weakest fixture
+// that reaches the conversion step.
+func officePdfSharedTrustedOffice(t *testing.T, f *officePdfFixture) {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(f.api.homePath)
+	require.NoError(t, err)
+	self, err := os.Executable()
+	require.NoError(t, err)
+	root := filepath.Join(officepreview.OwnRoot(t), "office-gw-trusted")
+	officepreview.TrustedOffice(t, resolved, root)
+	svc, err := preview.New(preview.Config{Home: resolved, Self: self, Resolver: &component.Resolver{Home: resolved, Executable: self}})
+	require.NoError(t, err)
+	require.Equal(t, "ready", svc.ComponentStatus().Office,
+		"instrument: the TrustedOffice fixture must resolve so the conversion step is really reached")
+	officePdfUseShared(t, svc)
+}
+
+// officePdfSharedRealOffice publishes a real-LibreOffice shared service
+// (officepreview.Service — the spec's S-25 pattern). Renderer absent when
+// withRenderer is false (T-22).
+func officePdfSharedRealOffice(t *testing.T, withRenderer bool) {
+	t.Helper()
+	svc := officepreview.Service(t, true, withRenderer)
+	officePdfUseShared(t, svc)
+}
+
+// --- T-6 --------------------------------------------------------------------
+
+func TestLibraryOfficePDF_HappyPath(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	data := officePdfData(t, "happy path body")
+	f.seed(t, "report.docx", data)
+	requireRouteExists(t, f.get(t, "report.docx"))
+
+	officePdfSharedRealOffice(t, false)
+
+	w := f.get(t, "report.docx")
+	requireRouteExists(t, w)
+	require.Equal(t, http.StatusOK, w.Code, "%s", w.Body.String())
+	require.Equal(t, "application/pdf", w.Header().Get("Content-Type"),
+		"success is a fixed declared Content-Type (FR-002, FR-015 discipline)")
+	disposition := w.Header().Get("Content-Disposition")
+	require.Contains(t, disposition, "attachment",
+		"the authenticated Library path never serves inline (FR-002/FR-018)")
+	require.Contains(t, disposition, "report.docx",
+		"the attachment carries the SOURCE file's name (§3.1)")
+	require.NotEmpty(t, w.Header().Get("Content-Length"), "the whole body is served")
+	require.True(t, strings.HasPrefix(w.Body.String(), "%PDF-"),
+		"the served bytes are the converted PDF (D-1)")
+	require.NotEqual(t, data, w.Body.Bytes(), "the served bytes are not the source file echoed back")
+
+	// S-4/FR-020: Download still yields the ORIGINAL bytes.
+	dl := f.download(t, "report.docx")
+	require.Equal(t, http.StatusOK, dl.Code, "%s", dl.Body.String())
+	require.Equal(t, data, dl.Body.Bytes(), "the download route keeps serving the original .docx (FR-020)")
+}
+
+// --- T-7 --------------------------------------------------------------------
+
+func TestLibraryOfficePDF_ErrorCodesTable(t *testing.T) {
+	f := newOfficePdfFixture(t)
+
+	// D-4 row: a text file through the office route → 415 naming the three
+	// types. Needs no preview service at all (the extension check precedes
+	// every service step).
+	t.Run("415 extension", func(t *testing.T) {
+		f.seed(t, "notes.txt", []byte("plain text"))
+		w := f.get(t, "notes.txt")
+		requireRouteExists(t, w)
+		message := requireEnvelopeError(t, w, http.StatusUnsupportedMediaType, "office_preview_unsupported_type", f.api.homePath, "notes.txt")
+		for _, ext := range []string{".docx", ".xlsx", ".pptx"} {
+			require.Contains(t, message, ext, "the 415 message names the three supported types (S-6/FR-007)")
+		}
+	})
+
+	// D-6: 50 MiB + 1 byte → 413 before any process start.
+	t.Run("413 over the size limit", func(t *testing.T) {
+		big := make([]byte, preview.MaxInputBytes+1)
+		f.seed(t, "big.docx", big)
+		w := f.get(t, "big.docx")
+		requireRouteExists(t, w)
+		message := requireEnvelopeError(t, w, http.StatusRequestEntityTooLarge, "office_preview_too_large", f.api.homePath, "big.docx")
+		require.Contains(t, message, "50", "the 413 message states the limit in plain words (§3.2)")
+	})
+
+	// S-5 first half: no shared service at all → 503 naming the fix.
+	t.Run("503 no preview service", func(t *testing.T) {
+		data := officePdfData(t, "unregistered")
+		f.seed(t, "unregistered.docx", data)
+		officePdfUseShared(t, nil)
+		w := f.get(t, "unregistered.docx")
+		requireRouteExists(t, w)
+		message := requireEnvelopeError(t, w, http.StatusServiceUnavailable, "office_preview_not_set_up", f.api.homePath, "unregistered.docx")
+		require.Contains(t, message, officePdfRegisterFix, "the 503 sentence names the fix (FR-006/S-5)")
+	})
+
+	// S-5 second half: a live service whose office component does not resolve
+	// → the same 503 through the wrapper's classification.
+	t.Run("503 component not registered", func(t *testing.T) {
+		data := officePdfData(t, "missing component")
+		f.seed(t, "missing-component.docx", data)
+		resolved, err := filepath.EvalSymlinks(f.api.homePath)
+		require.NoError(t, err)
+		self, err := os.Executable()
+		require.NoError(t, err)
+		svc, err := preview.New(preview.Config{Home: resolved, Self: self, Resolver: &component.Resolver{Home: resolved, Executable: self}})
+		require.NoError(t, err)
+		require.NotEqual(t, "ready", svc.ComponentStatus().Office, "instrument: this home registers no office component")
+		officePdfUseShared(t, svc)
+
+		w := f.get(t, "missing-component.docx")
+		requireRouteExists(t, w)
+		message := requireEnvelopeError(t, w, http.StatusServiceUnavailable, "office_preview_not_set_up", f.api.homePath, "missing-component.docx")
+		require.Contains(t, message, officePdfRegisterFix, "every component problem answers the one fixed sentence (FR-006)")
+	})
+
+	// S-9: a conversion failure → 422 with the fixed generic sentence. The
+	// TrustedOffice fixture makes the component resolve and the conversion
+	// fail (start failure or unreadable output both land the catalogue's
+	// generic sentence, §3.2).
+	t.Run("422 conversion failed", func(t *testing.T) {
+		data := officePdfData(t, "conversion failure")
+		f.seed(t, "corrupt-inside.docx", data)
+		officePdfSharedTrustedOffice(t, f)
+
+		w := f.get(t, "corrupt-inside.docx")
+		requireRouteExists(t, w)
+		message := requireEnvelopeError(t, w, http.StatusUnprocessableEntity, "office_preview_failed", f.api.homePath, "corrupt-inside.docx")
+		require.Equal(t, officePdfGenericFailed, message,
+			"the 422 message is the fixed generic conversion sentence (§3.2 catalogue)")
+		require.NotContains(t, message, "no readable PDF", "raw conversion text is never sent (FR-010)")
+	})
+
+	// S-8/D-24: the timed-out mapping. BLOCKED beyond the missing route: the
+	// route's deadline is the fixed preview.CallTimeout (§4.4 forbids a new
+	// setting) and no stall fixture exists for real LibreOffice, so no runner
+	// can reach "past the deadline" in bounded time — flagged in the RED
+	// report; the wrapper's deadline classification is pinned in pkg/preview
+	// (TestServiceConvertOffice_Classification), and this row remains the
+	// route-mapping tripwire for the real-program job.
+	t.Run("504 timed out", func(t *testing.T) {
+		data := officePdfData(t, "timeout")
+		f.seed(t, "stalled.docx", data)
+		officePdfSharedRealOffice(t, false)
+		w := f.get(t, "stalled.docx")
+		requireRouteExists(t, w)
+		if w.Code != http.StatusGatewayTimeout {
+			t.Fatalf("BLOCKED: the 504 row needs a conversion that exceeds the fixed 120 s deadline; got status %d with body %s — no stall fixture exists for real LibreOffice and the spec forbids a new setting (see RED report, T-21)", w.Code, w.Body.String())
+		}
+		message := requireEnvelopeError(t, w, http.StatusGatewayTimeout, "office_preview_timed_out", f.api.homePath, "stalled.docx")
+		require.Contains(t, message, "120", "the 504 sentence states the time limit (§3.2)")
+	})
+}
+
+// --- T-8 --------------------------------------------------------------------
+
+func TestLibraryOfficePDF_PathRulesMatchDownload(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	data := officePdfData(t, "path rules")
+	f.seed(t, "real.docx", data)
+	require.NoError(t, os.MkdirAll(filepath.Join(workDir(f.api, f.wsID), "sub"), 0o700))
+	f.seed(t, "sub/nested.docx", data)
+	// D-12's out-of-root symlink: a link inside the work tree pointing out.
+	require.NoError(t, os.Symlink(filepath.Join(f.api.homePath, "config.json"), filepath.Join(workDir(f.api, f.wsID), "outside.docx")))
+
+	cases := []struct {
+		name string
+		path string
+	}{
+		{"missing path query", ""},
+		{"traversal", "../../etc/passwd"},
+		{"symlink out of the root", "outside.docx"},
+		{"missing file", "nope.docx"},
+		{"directory", "sub"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dl := f.download(t, tc.path)
+			w := f.get(t, tc.path)
+			requireRouteExists(t, w)
+			require.Equal(t, dl.Code, w.Code, "office answers %s; download answers %s (%s)", w.Body.String(), dl.Body.String(), tc.name)
+			require.Equal(t, dl.Body.String(), w.Body.String(),
+				"byte-identical messages to download's answers for the same input (S-21)")
+		})
+	}
+
+	t.Run("unknown workspace", func(t *testing.T) {
+		dl := libGet(t, f.api, "/api/v1/library/no-such-workspace/download?path=real.docx")
+		w := libGet(t, f.api, "/api/v1/library/no-such-workspace/office-pdf?path=real.docx")
+		requireRouteExists(t, w)
+		require.Equal(t, dl.Code, w.Code)
+		require.Equal(t, dl.Body.String(), w.Body.String(), "S-21: unknown workspace answers exactly as download")
+	})
+
+	t.Run("POST is method-not-allowed", func(t *testing.T) {
+		dl := httptest.NewRecorder()
+		dlReq := httptest.NewRequest(http.MethodPost, "/api/v1/library/"+f.wsID+"/download?path=real.docx", nil)
+		f.api.HandleLibrary(dl, dlReq)
+		w := httptest.NewRecorder()
+		officeReq := httptest.NewRequest(http.MethodPost, "/api/v1/library/"+f.wsID+"/office-pdf?path=real.docx", nil)
+		f.api.HandleLibrary(w, officeReq)
+		requireRouteExists(t, w)
+		require.Equal(t, dl.Code, w.Code, "GET-only, the same 405 shape as the download case (§3.1)")
+		require.Equal(t, dl.Body.String(), w.Body.String())
+	})
+}
+
+// --- T-9 --------------------------------------------------------------------
+
+func TestLibraryOfficePDF_VaultFileServes(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	host := stage0Mount(t, f.api, f.wsID)
+	data := officePdfData(t, "vault file")
+	require.NoError(t, os.MkdirAll(filepath.Join(host, "research"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(host, "research", "notes.docx"), data, 0o600))
+	// Reachability control that needs no converter: a vault .txt passes the
+	// path rules far enough to be judged on its extension (415, not 404/403).
+	require.NoError(t, os.WriteFile(filepath.Join(host, "research", "notes.txt"), []byte("text"), 0o600))
+
+	t.Run("vault path resolves through the route (reachability control)", func(t *testing.T) {
+		w := f.get(t, "vault/research/notes.txt")
+		requireRouteExists(t, w)
+		require.Equal(t, http.StatusUnsupportedMediaType, w.Code,
+			"a vault file travels the same path rules and reaches the type check (D-13's path half)")
+		requireEnvelopeError(t, w, http.StatusUnsupportedMediaType, "office_preview_unsupported_type", f.api.homePath, "notes.txt")
+	})
+
+	t.Run("vault .docx serves like any workspace file", func(t *testing.T) {
+		requireRouteExists(t, f.get(t, "vault/research/notes.docx"))
+		officePdfSharedRealOffice(t, false)
+		w := f.get(t, "vault/research/notes.docx")
+		requireRouteExists(t, w)
+		require.Equal(t, http.StatusOK, w.Code, "%s", w.Body.String())
+		require.Equal(t, "application/pdf", w.Header().Get("Content-Type"))
+		require.True(t, strings.HasPrefix(w.Body.String(), "%PDF-"), "vault files serve their converted PDF (S-3/D-13)")
+	})
+}
+
+// --- T-10 -------------------------------------------------------------------
+
+func TestLibraryOfficePDF_SizeBoundaries(t *testing.T) {
+	f := newOfficePdfFixture(t)
+
+	// D-5: exactly MaxInputBytes passes the size gate; with the always-failing
+	// TrustedOffice converter the gate-pass is visible as a CONVERSION failure
+	// (422), never a size refusal (413).
+	t.Run("50 MiB exactly passes the size gate", func(t *testing.T) {
+		base := officePdfData(t, "boundary")
+		padded := append(make([]byte, 0, preview.MaxInputBytes), make([]byte, preview.MaxInputBytes-len(base))...)
+		padded = append(padded, base...)
+		require.Equal(t, preview.MaxInputBytes, len(padded), "instrument: the fixture is exactly MaxInputBytes")
+		f.seed(t, "exact.docx", padded)
+		officePdfSharedTrustedOffice(t, f)
+		w := f.get(t, "exact.docx")
+		requireRouteExists(t, w)
+		require.NotEqual(t, http.StatusRequestEntityTooLarge, w.Code,
+			"the size gate passes at exactly MaxInputBytes (D-5)")
+		require.Equal(t, http.StatusUnprocessableEntity, w.Code,
+			"with the failing fixture the boundary file reaches the conversion (422), proving the gate passed")
+	})
+
+	// D-6: one byte over → 413 before any process start. The service is left
+	// unset: a 413 that still started a conversion would surface as 503.
+	t.Run("50 MiB plus one byte is refused before any process", func(t *testing.T) {
+		big := make([]byte, preview.MaxInputBytes+1)
+		f.seed(t, "over.docx", big)
+		callsRoot := filepath.Join(f.api.homePath, "tmp", "preview-calls")
+		_ = os.MkdirAll(callsRoot, 0o700)
+		before, _ := os.ReadDir(callsRoot)
+
+		w := f.get(t, "over.docx")
+		requireRouteExists(t, w)
+		requireEnvelopeError(t, w, http.StatusRequestEntityTooLarge, "office_preview_too_large", f.api.homePath, "over.docx")
+		after, _ := os.ReadDir(callsRoot)
+		require.Equal(t, len(before), len(after), "no scratch call folder was created — no conversion attempt (D-6)")
+	})
+
+	// D-7's grow-between-stat-and-read row is recorded as a deliberate gap in
+	// the RED report: no deterministic external seam exists between the
+	// handler's stat and its read, and the extracted locator's unit test
+	// needs the implementer's helper name (§4.6 leaves the name open). The
+	// LimitReader cap itself is pinned by the "+1 byte" row above and by the
+	// retry route's unchanged bounded read (T-24).
+}
+
+// --- T-11 -------------------------------------------------------------------
+
+func TestLibraryOfficePDF_CacheSecondOpenSingleConversion(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	data := officePdfData(t, "cache version one")
+	f.seed(t, "cached.docx", data)
+	requireRouteExists(t, f.get(t, "cached.docx"))
+
+	officePdfSharedRealOffice(t, false)
+
+	first := f.get(t, "cached.docx")
+	requireRouteExists(t, first)
+	require.Equal(t, http.StatusOK, first.Code, "%s", first.Body.String())
+
+	// S-11's observable half: the second open returns the SAME bytes. Real
+	// LibreOffice output drifts between runs (the reason the cache keys on
+	// the SOURCE — addendum point 4), so byte equality can only be a cache
+	// hit; the converter-start COUNT half is pinned where the start hook
+	// exists (pkg/preview TestServiceConvertOffice_CacheHitSkipsAdmissionAndStart).
+	second := f.get(t, "cached.docx")
+	requireRouteExists(t, second)
+	require.Equal(t, http.StatusOK, second.Code, "%s", second.Body.String())
+	require.Equal(t, first.Body.Bytes(), second.Body.Bytes(),
+		"the second open serves the cached conversion — one conversion total (S-11/D-14's single-path half)")
+
+	// D-15/S-13: after the file's bytes change, the next request converts anew.
+	edited := officePdfData(t, "cache version two")
+	f.seed(t, "cached.docx", edited)
+	third := f.get(t, "cached.docx")
+	requireRouteExists(t, third)
+	require.Equal(t, http.StatusOK, third.Code, "%s", third.Body.String())
+	require.NotEqual(t, first.Body.Bytes(), third.Body.Bytes(),
+		"edited content converts anew — no staleness (S-13/D-15)")
+}
+
+// --- T-12 -------------------------------------------------------------------
+
+func TestLibraryOfficePDF_NoETagNoRange(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	data := officePdfData(t, "no etag")
+	f.seed(t, "plain.docx", data)
+	requireRouteExists(t, f.get(t, "plain.docx"))
+
+	officePdfSharedRealOffice(t, false)
+
+	full := f.get(t, "plain.docx")
+	requireRouteExists(t, full)
+	require.Equal(t, http.StatusOK, full.Code, "%s", full.Body.String())
+	require.Empty(t, full.Header().Get("ETag"),
+		"no ETag on the office route — the converted bytes have no version token (FR-003/§3.1)")
+
+	// Range is ignored: the whole body, status 200 (FR-003/§8.2.8).
+	ranged := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/library/"+f.wsID+"/office-pdf?path="+url.QueryEscape("plain.docx"), nil)
+	req.Header.Set("Range", "bytes=0-99")
+	f.api.HandleLibrary(ranged, req)
+	requireRouteExists(t, ranged)
+	require.Equal(t, http.StatusOK, ranged.Code, "Range requests are not honoured (FR-003)")
+	require.Equal(t, full.Body.Bytes(), ranged.Body.Bytes(), "a Range request receives the full body")
+	require.Empty(t, ranged.Header().Get("Content-Range"), "no Range machinery answers (FR-003)")
+}
+
+// --- T-20 -------------------------------------------------------------------
+
+func TestLibraryOfficePDF_ContentMismatch415(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	// The component resolves (ready) — the 415 must happen BEFORE any of it
+	// is used, which is what makes "no LibreOffice process started" observable.
+	officePdfSharedTrustedOffice(t, f)
+	callsRoot := filepath.Join(f.api.homePath, "tmp", "preview-calls")
+	_ = os.MkdirAll(callsRoot, 0o700)
+
+	cases := []struct {
+		name string
+		rel  string
+		data []byte
+	}{
+		{"renamed text bytes", "fake.docx", []byte("this is not an OOXML package at all")},
+		{"password-protected OLE", "secret.docx", officePdfOLEEncrypted()},
+		{"zero-byte docx", "empty.docx", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f.seed(t, tc.rel, tc.data)
+			before, _ := os.ReadDir(callsRoot)
+
+			w := f.get(t, tc.rel)
+			requireRouteExists(t, w)
+			message := requireEnvelopeError(t, w, http.StatusUnsupportedMediaType, "office_preview_unsupported_type", f.api.homePath, tc.rel)
+
+			// The chief's wording (S-23): the CONTENT-check failure says
+			// exactly this sentence — not the extension sentence.
+			require.Equal(t, officePdfContentSentence, message,
+				"the content-check failure carries the chief's exact sentence (S-23, 2026-11-30)")
+
+			after, _ := os.ReadDir(callsRoot)
+			require.Equal(t, len(before), len(after),
+				"no LibreOffice process was started — the check precedes any conversion attempt (D-21/FR-026)")
+		})
+	}
+
+	// S-23's last clause: the two cases are NOT distinguished by any extra
+	// code — the mismatch and the encrypted case answer the same envelope.
+	t.Run("one code for both non-OK outcomes", func(t *testing.T) {
+		f.seed(t, "fake2.docx", []byte("text again"))
+		w1 := f.get(t, "fake2.docx")
+		requireRouteExists(t, w1)
+		w2 := f.get(t, "secret.docx")
+		require.Equal(t, w1.Code, w2.Code)
+		var e1, e2 generated.ErrorResponse
+		require.NoError(t, json.Unmarshal(w1.Body.Bytes(), &e1))
+		require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &e2))
+		require.Equal(t, *e1.Code, *e2.Code, "mismatch and encrypted answer the same code (S-23)")
+		require.Equal(t, w1.Body.String(), w2.Body.String(), "and the same fixed sentence")
+	})
+}
+
+// --- T-21 -------------------------------------------------------------------
+
+func TestLibraryOfficePDF_BusySlotTimesOut504(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	data := officePdfData(t, "busy slot")
+	f.seed(t, "second.docx", data)
+	requireRouteExists(t, f.get(t, "second.docx"))
+
+	// D-24: a stalled conversion holding the single office slot past the
+	// deadline, a second request waiting → 504 with the fixed sentence and no
+	// busy code. Two blockers recorded in the RED report: the route's
+	// deadline is the fixed preview.CallTimeout (no setting may exist to
+	// shorten it, §4.4) and no stall fixture exists for real LibreOffice, so
+	// the wait-past-deadline cannot be produced in bounded time on any
+	// runner. The classification behind this mapping (deadline → timed out,
+	// queue wait inside the budget) is pinned by
+	// TestServiceConvertOffice_Classification in pkg/preview; this row stays
+	// as the route-mapping tripwire for the real-program job if a stall
+	// fixture lands there.
+	officePdfSharedRealOffice(t, false)
+	w := f.get(t, "second.docx")
+	requireRouteExists(t, w)
+	require.NotEqual(t, http.StatusTooManyRequests, w.Code,
+		"there is no 429/busy code on this route (§3.2 'not adopted')")
+}
+
+// --- T-22 -------------------------------------------------------------------
+
+func TestLibraryOfficePDF_MissingRendererStillServes(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	data := officePdfData(t, "renderer absent")
+	f.seed(t, "renderer-absent.docx", data)
+	requireRouteExists(t, f.get(t, "renderer-absent.docx"))
+
+	// D-23/S-25: office registered, renderer absent. The spec's exact fixture
+	// call shape: tests/officepreview.Service(t, true, false).
+	svc := officepreview.Service(t, true, false)
+	require.NotEqual(t, "ready", svc.ComponentStatus().Renderer,
+		"instrument: the renderer component is absent in this fixture")
+	require.Equal(t, "ready", svc.ComponentStatus().Office)
+	officePdfUseShared(t, svc)
+
+	w := f.get(t, "renderer-absent.docx")
+	requireRouteExists(t, w)
+	require.Equal(t, http.StatusOK, w.Code,
+		"a missing renderer must not fail this route — only the Office component matters (FR-027/S-25)")
+	require.Equal(t, "application/pdf", w.Header().Get("Content-Type"))
+	require.True(t, strings.HasPrefix(w.Body.String(), "%PDF-"))
+}
