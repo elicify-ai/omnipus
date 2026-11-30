@@ -3,25 +3,29 @@
 package gateway
 
 // C-19 "A file that cannot be written" and Dataset D13 row 9 (final spec rev 13b,
-// "each file converts itself, nothing marks the upgrade"): an agent whose record
-// cannot be converted keeps the limits it had, at turn time.
+// "each file converts itself, and nothing marks the upgrade"): an agent whose
+// record cannot be converted keeps the limits it had, at turn time.
 //
-// The spec text this file pins:
+// The spec text this file pins, each quotation word for word with the markup
+// marks of the spec removed (spec copy lines 470, 475 and 2984):
 //
-//	"A file that cannot be written (the atomic write fails ...): Omnipus logs an
-//	Error naming the file at each start and tries again at the next start; the
-//	stored bytes stay old. Meanwhile every reader uses the converted view, the
-//	output of the same conversion function computed from the stored bytes, and
-//	never the raw old maps (NM-04): ... the agent-store read overlay
-//	(pkg/agentstore/read_overlay.go) gives a record that still holds a per-agent
-//	Skill value its converted view. So the screen, the API and the turns show and
-//	apply the same values."
+//	"Omnipus logs an Error naming the file at each start and tries again at the
+//	next start; the stored bytes stay old."
+//	"Meanwhile every reader uses the converted view, the output of the same
+//	conversion function computed from the stored bytes, and never the raw old
+//	maps (NM-04)"
+//	"the agent-store read overlay (pkg/agentstore/read_overlay.go) gives a record
+//	that still holds a per-agent Skill value its converted view. So the screen,
+//	the API and the turns show and apply the same values."
 //	Step A: "when the value is ask or deny and the inventory of its mounts is
 //	complete, it is added as the agent's override for each skill granted to it
-//	..., and the Skill entry is removed."
+//	and each project skill of its mounts, unless that skill already holds a
+//	value, and the Skill entry is removed"
 //	D13 row 9: "Jim's old record holds Skill: deny (granted deep-research) and
-//	cannot be written ... Jim's record byte-identical to before; ... Jim's
-//	deep-research Deny (converted view) ... Error naming Jim's file at each start."
+//	cannot be written; other files old", then "Jim's record byte-identical to
+//	before; every other file new", then "Jim's deep-research Deny (converted
+//	view; the agent tab shows the override); everything else S-110 end state",
+//	then "Error naming Jim's file at each start".
 //
 // Why a gateway test: the converted view is read by the roster loader the
 // gateway boots with and by the turn-time resolvers (the skill menu, the Skill
@@ -55,8 +59,9 @@ package gateway
 // Expected values come from the spec and from the literal inputs, never from the
 // run: ask -> the Skill call raises the skill card and nothing loads before an
 // answer; deny -> no card, the instructions never reach the model, and the
-// skill is not listed in the menu (C-11: "a Deny removes the skill from the
-// menu"); an Ask skill is listed (D9 row 2 pattern). In the failed rows the
+// skill is not listed in the menu (C-15: "For skills, a Deny removes the skill
+// from the menu, from search and from the loadable folders (C-11) from the next
+// turn."); an Ask skill is listed (D9 row 2 pattern). In the failed rows the
 // record bytes are identical before and after the conversion and after the boot
 // (the stored bytes stay old), and the conversion reports an error that names
 // the agent.
