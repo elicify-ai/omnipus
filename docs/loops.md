@@ -57,7 +57,16 @@ An active loop from an older install, whose job lived in a separate file, contin
 
 ## Replacing or stopping a loop
 
-Starting another loop in the same chat, or `/loop stop`, is meant to leave only the selected next step. **Pending a production fix:** in the current build, a turn that finishes at the same moment can leave a competing step, and if saving the stopped state fails, the command can still say "Loop stopped." while the saved loop stays active and may restart at the next boot. Do not rely on Stop or replacement being instant and permanent until that fix is verified.
+Starting another loop in the same chat, or `/loop stop`, saves the stopped state first and then removes every loop step for that chat, all while holding the chat's lock. A step that is finishing at that moment cannot add a competing next step, and cannot change the run count or the replacement.
+
+If the stopped state cannot be saved, nothing changes and the loop keeps running as saved. You are told so:
+
+- `/loop stop`: "Could not stop the loop (internal error saving the stopped state). The loop is still running; try again."
+- Starting a new loop over an active one: "Could not start the loop (internal error stopping the previous loop). The previous loop is still running." No new loop starts.
+
+Try the command again once the disk or permissions problem is fixed. If a step cannot be removed after the stop was saved, the loop is still stopped: the leftover step removes itself when it fires, or at the next start.
+
+A loop that has been idle past its limit is expired by a periodic sweep. If the sweep cannot save the stopped state, it leaves the loop running and tries again on the next sweep.
 
 ## If recovery cannot be saved
 
