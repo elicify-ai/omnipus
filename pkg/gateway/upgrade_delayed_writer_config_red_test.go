@@ -51,8 +51,10 @@ import (
 //
 // The PATCH of row (a2) goes through a second REST handler object over the same
 // folder and agent loop (dwsSecondAPI), not through the started gateway's own
-// object. The row asks for two writers with separate store instances and file
-// handles, and the lock it is about is the config.json writer lock. The system
+// object. The spec's test table (row 72, line 2718 of the spec frozen at a6fff3715)
+// asks for "two writers with separate store instances and file handles (the
+// sidecar flock excludes separate open files in one process as across processes)",
+// and the lock that row (a) is about is the config.json writer lock. The system
 // tools take the gateway object's config write lock (restAPI.configMu) first
 // (pkg/sysagent/tools/shared_revision.go::withSharedResourceWrite, wired to
 // pkg/gateway/gateway_reload.go::lockConfigWrites), and
