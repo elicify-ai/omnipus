@@ -2655,13 +2655,19 @@ func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*
 		}
 		// Remove unsupported SearXNG settings and roles from the persisted
 		// file before later load-time repairs read it again. A failed rewrite
-		// is a visible load error, not an in-memory-only correction.
-		if path == "" {
-			if _, _, err := scrubSearXNGBytes(cfg, data); err != nil {
+		// is a visible load error, not an in-memory-only correction. The
+		// file is rewritten only when the loaded document holds a SearXNG
+		// setting: a config.json that could not be written at this start
+		// (C-19 "A file that cannot be written") is not written again for
+		// a removal it does not need.
+		out, _, scrubErr := scrubSearXNGBytes(cfg, data)
+		if scrubErr != nil {
+			return nil, scrubErr
+		}
+		if out != nil && path != "" {
+			if err := scrubSearXNGConfig(cfg, path, onSelfHeal); err != nil {
 				return nil, err
 			}
-		} else if err := scrubSearXNGConfig(cfg, path, onSelfHeal); err != nil {
-			return nil, err
 		}
 
 	default:
