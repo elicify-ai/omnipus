@@ -6,6 +6,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -164,14 +165,14 @@ func TestSettingsSweepS14ExecFailureIsErrorAndNonzero(t *testing.T) {
 	// target. Only the owned child exits; neither UAT lane is involved.
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	_, err := os.Stat(missing)
-	require.True(t, os.IsNotExist(err))
+	require.True(t, errors.Is(err, os.ErrNotExist))
 	cmd := exec.Command(os.Args[0], "-test.run=^TestSettingsSweepS14ExecFailureIsErrorAndNonzero$")
 	cmd.Env = append(os.Environ(), childKey+"=1", "OMNIPUS_R51_MISSING_EXE="+missing)
 	raw, err := cmd.CombinedOutput()
 	var exit *exec.ExitError
 	require.ErrorAs(t, err, &exit, "S-14: failed restart must not silently return success: %s", raw)
 	assert.NotZero(t, exit.ExitCode(), "S-14: missing restart thread exits nonzero")
-	var errors []map[string]any
+	var errorRecords []map[string]any
 	for _, line := range bytes.Split(raw, []byte("\n")) {
 		if len(line) == 0 {
 			continue
@@ -179,15 +180,15 @@ func TestSettingsSweepS14ExecFailureIsErrorAndNonzero(t *testing.T) {
 		var record map[string]any
 		require.NoError(t, json.Unmarshal(line, &record), "structured child log: %s", line)
 		if record["level"] == "ERROR" {
-			errors = append(errors, record)
+			errorRecords = append(errorRecords, record)
 		}
 	}
-	require.Len(t, errors, 1, "S-14: exec failure must be logged at Error, not swallowed; logs=%s", raw)
-	assert.Equal(t, missing, errors[0]["executable"])
-	message, ok := errors[0]["msg"].(string)
+	require.Len(t, errorRecords, 1, "S-14: exec failure must be logged at Error, not swallowed; logs=%s", raw)
+	assert.Equal(t, missing, errorRecords[0]["executable"])
+	message, ok := errorRecords[0]["msg"].(string)
 	require.True(t, ok, "S-14: failure has a readable log message")
 	assert.Regexp(t, `(?i)(exec|restart).*(fail|error)|(fail|error).*(exec|restart)`, message, "S-14: identify the failed restart/exec without prescribing the implementation's wording")
-	assert.NotEmpty(t, errors[0]["error"], "S-14: include the real failure cause")
-	assert.Contains(t, errors[0]["error"], "restart thread", "part 51d: identify the actual missing-thread failure, not the diagnostic pathname")
+	assert.NotEmpty(t, errorRecords[0]["error"], "S-14: include the real failure cause")
+	assert.Contains(t, errorRecords[0]["error"], "restart thread", "part 51d: identify the actual missing-thread failure, not the diagnostic pathname")
 	t.Logf("S-14 missing-thread child exit=%d; Error record=%s", exit.ExitCode(), raw)
 }
