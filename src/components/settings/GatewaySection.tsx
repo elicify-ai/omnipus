@@ -340,7 +340,7 @@ export function GatewaySection() {
       <section aria-label="Other" className="space-y-[var(--space-2)]">
         <h3 className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">Other</h3>
         <Card className="px-[var(--space-3)]">
-          <SettingRow state={state} field={previewField} />
+          <SettingRow state={state} field={previewField} testId="preview-server-toggle" />
           <SettingRow state={state} field={logField} />
         </Card>
       </section>

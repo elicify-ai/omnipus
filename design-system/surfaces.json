@@ -7801,6 +7801,10 @@
       "lane": 6
     },
     {
+      "source": "src/components/settings/restartOffer.ts",
+      "lane": 6
+    },
+    {
       "source": "src/components/settings/settingsSections.ts",
       "lane": 6
     },

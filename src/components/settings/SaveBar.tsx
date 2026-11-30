@@ -201,11 +201,17 @@ export function SaveBarPanel({
 export interface SettingRowProps { // not-wire-format: React props
   state: SaveBarState
   field: SaveBarField
+  /**
+   * A stable test hook on the default control (data-testid), for a row an
+   * existing end-to-end test addresses by it (for example the Preview
+   * server switch, "preview-server-toggle").
+   */
+  testId?: string
   /** Replaces the default control; receives the Field's control props. */
   children?: (control: { id: string; fieldId: string; value: SaveBarField['value']; setValue: (v: SaveBarField['value']) => void; describedBy?: string; invalid: boolean }) => React.ReactNode
 }
 
-export function SettingRow({ state, field, children }: SettingRowProps) {
+export function SettingRow({ state, field, testId, children }: SettingRowProps) {
   const id = fieldDomId(state.section, field.key)
   const value = state.value(field.key)
   const msg = state.message(field.key)
@@ -231,6 +237,7 @@ export function SettingRow({ state, field, children }: SettingRowProps) {
                 <Switch
                   id={controlId}
                   data-settings-field={id}
+                  data-testid={testId}
                   checked={value === true}
                   onCheckedChange={(c) => setValue(c)}
                   disabled={disabled}
@@ -242,6 +249,7 @@ export function SettingRow({ state, field, children }: SettingRowProps) {
                 <select tabIndex={0}
                   id={controlId}
                   data-settings-field={id}
+                  data-testid={testId}
                   value={value == null ? '' : String(value)}
                   onChange={(e) => setValue(e.target.value)}
                   disabled={disabled}
@@ -261,6 +269,7 @@ export function SettingRow({ state, field, children }: SettingRowProps) {
                 <Input
                   id={controlId}
                   data-settings-field={id}
+                  data-testid={testId}
                   type={field.kind === 'number' ? 'number' : 'text'}
                   inputMode={field.kind === 'number' ? 'numeric' : undefined}
                   value={value == null ? '' : String(value)}

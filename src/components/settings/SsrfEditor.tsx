@@ -135,7 +135,10 @@ export function SsrfEditor({
                     aria-label={`Delete SSRF entry ${entry}`}
                     aria-describedby={entryErrorId}
                     // FR-070 (U1-5): 44x44 under a coarse pointer (design-system rule 12).
-                    className="h-auto w-auto p-0 text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-error)] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)]"
+                    // Square under a coarse pointer: at exactly 44x44 the shared
+                    // rounded-md corners are not hit-tested as part of the button,
+                    // so a tap in a corner of the 44px square landed on the row.
+                    className="h-auto w-auto p-0 text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-error)] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] pointer-coarse:rounded-none"
                     onClick={() => handleDeleteAdvanced(i)}
                   >
                     <Trash size={12} />
