@@ -108,7 +108,7 @@ test('(c) D8: Settings navigated to via the profile menu is clickable on the FIR
   const sections = page.getByRole('navigation', { name: 'Settings sections' });
   const providersLink = sections.getByRole('link', { name: 'Providers', exact: true });
   await expect(providersLink).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('button', { name: 'Voice input and web search', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Voice input and web search', exact: true, level: 3 })).toBeVisible();
   const gatewayLink = sections.getByRole('link', { name: 'Gateway', exact: true });
   await expect(gatewayLink).toBeVisible({ timeout: 10_000 });
   await gatewayLink.click();

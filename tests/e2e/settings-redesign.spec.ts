@@ -53,8 +53,11 @@
  * is invoked.
  */
 
-import { expect, test, type Page, type Route } from '@playwright/test'
-import type { PendingRestartEntry, SandboxConfig } from '../../src/lib/api/generated/openapi-types'
+import { expect, type Page, type Route } from '@playwright/test'
+import type { AgentCreateRequestSubagent3p, PendingRestartEntry, SandboxConfig, WorkspaceCreateRequest } from '../../src/lib/api/generated/openapi-types'
+import { Agent as AgentSchema, Provider as ProviderSchema, Workspace as WorkspaceSchema } from '../../src/lib/api/generated/schemas'
+import { test } from './fixtures/settings-person-session'
+import { E2E_PRIMARY } from './fixtures/e2e-model'
 
 const SETTINGS = '/#/settings'
 
@@ -68,7 +71,7 @@ test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
     await openSettings(page)
     await expect(page.getByText('AI & agents')).toBeVisible()
     await expect(page.getByText('Security')).toBeVisible()
-    await expect(page.getByText('System')).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByText('System', { exact: true })).toBeVisible()
     for (const section of [
       'Providers',
       'Memory & recaps',
@@ -163,6 +166,8 @@ test.describe('G-05 — the save bar on Gateway Port (US-2 AS1–AS5)', () => {
 })
 
 test.describe('G-07 — the split save (US-2 AS7)', () => {
+  // C-3/C-7 / part 58 T-B5: real protected reads/writes, not bypass 503s.
+  test.use({ settingsPersonSession: true })
   // The onboarding default password (tests/e2e/fixtures/onboard-via-api.ts
   // DEFAULT_PASSWORD; global-setup onboards with it) — the real prompt the
   // save raises must be answered with the admin's real password.
@@ -262,6 +267,7 @@ test.describe('G-07 — the split save (US-2 AS7)', () => {
 })
 
 test.describe('G-13 — retention values (US-5 AS1–AS4)', () => {
+  test.use({ settingsPersonSession: true })
   test('defaults 90/180/off; 30/365 persist; 366 is blocked; Keep forever switches the day field off', async ({ page }) => {
     await openSettings(page, '?tab=data')
     const chat = page.getByLabel('Keep chat history for')
@@ -464,21 +470,25 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     expect(page.url(), 'FR-068: the address must not change').toBe(addressBefore)
   })
 
-  test('FR-069: Escape closes the Discard-key confirm one at a time; Cancel keeps the typed key; focus returns inside the panel', async ({ page }) => {
-    // The spec's own stacked scenario: the Configure provider panel with the
-    // "Discard key?" confirm open over it. R2-05: the opener is clicked by
-    // its EXACT accessible name (Configure <provider>), read from the page —
-    // a fuzzy first-match click could open a different panel than the one
-    // this row means. No provider rows on the gateway at all is a BLOCKED
-    // failure naming it, never a pass.
+  test('FR-069: Escape closes the Discard-key confirm one at a time; Cancel keeps the typed key; focus returns inside the panel', async ({ page, adminApi }) => {
+    // Existing global-setup/onboard-via-api seed, not a new provider or key.
+    // The CI snapshot has connected rows with Edit, not Configure <provider>.
+    // FR-069's oracle is exact opener/focus identity, regardless of that label.
+    const response = await adminApi.get('/api/v1/providers')
+    expect(response.ok(), `FR-069 provider prerequisite: ${response.status()}`).toBe(true)
+    const providers = ProviderSchema.array().parse(await response.json())
+    expect(providers.find((provider) => provider.id === E2E_PRIMARY.provider),
+      'BLOCKED RED (FR-069): the existing onboarding seed must provide a key-configurable row').toMatchObject({
+      id: E2E_PRIMARY.provider, auth_method: 'api_key',
+    })
     await openSettings(page, '?tab=providers')
-    const anyConfigure = page.getByRole('button', { name: /^Configure / }).first()
-    if ((await anyConfigure.count()) === 0) {
-      await expect(page.getByTestId('provider-config-sheet'),
-        'BLOCKED RED (FR-069): no provider row offers a Configure button on this gateway').toBeVisible()
-    }
-    const openerName = ((await anyConfigure.getAttribute('aria-label')) ?? (await anyConfigure.textContent()) ?? '').trim()
-    await page.getByRole('button', { name: openerName, exact: true }).click()
+    const providerRow = page.getByTestId(`provider-row-${E2E_PRIMARY.provider}`)
+    const configure = providerRow.getByTestId(`configure-btn-${E2E_PRIMARY.provider}`)
+    await expect(configure, 'FR-069: the seeded provider must expose its real editor action').toBeVisible()
+    const openerName = (await configure.innerText()).trim()
+    // Exact accessible name inside the exact seeded row, never first-match.
+    const opener = providerRow.getByRole('button', { name: openerName, exact: true })
+    await opener.click()
     const sheet = page.getByTestId('provider-config-sheet')
     await expect(sheet, 'BLOCKED RED (FR-069): the Configure provider panel must open').toBeVisible()
     // Dirty the key so a close would discard it (FR-033 asks instead).
@@ -552,8 +562,8 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     await expect(page.getByTestId('discard-key-keep'),
       'FR-069 ruling premise: the confirm is closed').not.toBeVisible()
     await expect(sheet, 'FR-069 ruling premise: the panel is closed — both stacked dialogs closed at once').not.toBeVisible()
-    await expect(page.getByRole('button', { name: openerName, exact: true }),
-      'RED (FR-069/R4-06 clarified): after one action closes the confirm and its side panel, focus must go to the control that opened the outermost dialog that closed — the Configure opener').toBeFocused()
+    await expect(opener,
+      'RED (FR-069/R4-06 clarified): after one action closes the confirm and its side panel, focus must go to the control that opened the outermost dialog that closed — the exact seeded provider opener').toBeFocused()
   })
 
   test('FR-065: every section shows Loading with a spinner and skeleton cards while its reads answer (R2-05: all eleven sections)', async ({ page }) => {
@@ -637,7 +647,7 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     // cite FR-075's clarified definition (spec :2001, team-lead
     // clarification 2026-11-21, CHECK R4-05). The `data-settings-row*`
     // names are the build's selectors, not the oracle.
-    await page.getByTestId('settings-search').fill('port')
+    await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill('port')
     await page.getByTestId('settings-search-results').getByRole('link').first().click()
     await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible({ timeout: 10_000 })
     const row = page.locator('[data-settings-row="port"]')
@@ -665,7 +675,7 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     // the witness pins a running animation AND its one-iteration count — a
     // persistent or looping glow is not the flash the spec names.
     await openSettings(page)
-    await page.getByTestId('settings-search').fill('port')
+    await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill('port')
     await page.getByTestId('settings-search-results').getByRole('link').first().click()
     await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible({ timeout: 10_000 })
     const row = page.locator('[data-settings-row="port"]')
@@ -715,73 +725,90 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       'RED (FR-063): with the key still listed, the banner must show instead — even when the address carries restarted=1').toBeVisible()
   })
 
-  test('FR-109: an external worker\'s Runtime tab links to program settings; following it leaves no overlay over Settings', async ({ page }) => {
-    // R2-05: the row is driven on an EXTERNAL worker (subagent_3p) — the
-    // Runtime tab and its program-settings link exist only for an
-    // external-CLI agent (AgentProfile renders tab-runtime under
-    // isExternalAgent). REST is the only non-UI create path (the app has no
-    // manual create form, FR-108); the worker is seeded onto its own
-    // workspace's core team so the Team tab renders it and its card opens
-    // the ONE shared agent editor (AppShell-hosted AgentProfile).
-    await openSettings(page, '?tab=system-agents')
-    // The SPA origin: the storageState cookie and the CSRF cookie exist here
-    // (page.request shares the browser context's cookie jar; the gateway's
-    // CSRF middleware needs the cookie value echoed as X-CSRF-Token —
-    // bug-regression.spec.ts's seed pattern).
-    const cookies = await page.context().cookies()
-    const csrfCookie = cookies.find((c) => c.name === 'csrf' || c.name === '__Host-csrf')
-    const authHeaders: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(csrfCookie ? { 'X-CSRF-Token': csrfCookie.value } : {}),
-    }
-    const workerResp = await page.request.post('/api/v1/agents', {
-      headers: authHeaders,
-      data: {
-        type: 'subagent_3p',
-        name: `Settings FR-109 worker ${Date.now()}`,
-        description: 'settings-redesign FR-109 fixture worker',
-        executor: { cli: 'codex' },
-      },
-    })
-    expect(workerResp.ok(), `POST /agents failed: ${workerResp.status()} ${await workerResp.text()}`).toBe(true)
-    const worker = (await workerResp.json()) as { id: string; name: string }
-    const workspaceResp = await page.request.post('/api/v1/workspaces', {
-      headers: authHeaders,
-      data: { name: `Settings FR-109 ${worker.id}`, core_team: [worker.id] },
-    })
-    expect(workspaceResp.ok(), `POST /workspaces failed: ${workspaceResp.status()} ${await workspaceResp.text()}`).toBe(true)
-    const workspace = (await workspaceResp.json()) as { id: string }
+  test.describe('FR-109 real person-session setup', () => {
+    test.use({ settingsPersonSession: true })
 
-    // The worker's Team tab: its card opens the shared editor through its
-    // REAL controls — Actions (TeamListView.tsx::TeamAgentCard's Popover) and
-    // its Edit button — the only path that opens the shared editor; clicking
-    // the plain name never reaches the overlay under test (R3-04). The
-    // Runtime tab carries the Program line with the Change-in-Settings link
-    // (r17 17.6 / T11 FR-8).
-    await page.goto(`/#/workspaces/${workspace.id}/team`)
-    const card = page.getByTestId(`team-card-${worker.id}`)
-    await expect(card,
-      'BLOCKED RED (FR-109): the external worker\'s card must render on the Team tab').toBeVisible()
-    await page.getByTestId(`team-card-actions-${worker.id}`).click()
-    await page.getByRole('button', { name: `Edit ${worker.name}`, exact: true }).click()
-    const runtime = page.getByTestId('tab-runtime')
-    await expect(runtime,
-      'BLOCKED RED (FR-109): the external worker must expose the Runtime tab').toBeVisible()
-    await runtime.click()
-    const programLink = page.getByTestId('profile-program-settings-link')
-    await expect(programLink,
-      'BLOCKED RED (FR-109): the Runtime tab must expose its program-settings link').toBeVisible()
-    await programLink.click()
-    await expect(page.getByRole('heading', { name: 'Third-party agents', level: 2 })).toBeVisible()
-    const overlayOver = await page.evaluate(() => {
-      const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
-      return !!el && !!el.closest('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]')
-    })
-    expect(overlayOver,
-      'RED (FR-109): no overlay may remain over Settings after following the panel link').toBe(false)
+    test('FR-109: an external worker\'s Runtime tab links to program settings; following it leaves no overlay over Settings', async ({ page, adminApi }) => {
+      const owned: string[] = []
+      const failures: unknown[] = []
+      try {
+        // The original CI trace confirms both creates succeeded. The failure
+        // was a fresh active-workspace query made BEFORE the out-of-band seed.
+        // Seed through the existing shared-cookie fixture before SPA startup,
+        // never modify React Query or fake the Team/read response.
+        const workerResp = await adminApi.post('/api/v1/agents', {
+          data: {
+            type: 'subagent_3p',
+            name: `Settings FR-109 worker ${Date.now()}`,
+            description: 'settings-redesign FR-109 fixture worker',
+            executor: { cli: 'codex' },
+          } satisfies AgentCreateRequestSubagent3p,
+        })
+        expect(workerResp.ok(), `POST /agents failed: ${workerResp.status()} ${await workerResp.text()}`).toBe(true)
+        const worker = AgentSchema.parse(await workerResp.json())
+        owned.push(`/api/v1/agents/${worker.id}`)
+        const workspaceResp = await adminApi.post('/api/v1/workspaces', {
+          data: { name: `Settings FR-109 ${worker.id}`, core_team: [worker.id] } satisfies WorkspaceCreateRequest,
+        })
+        expect(workspaceResp.ok(), `POST /workspaces failed: ${workspaceResp.status()} ${await workspaceResp.text()}`).toBe(true)
+        const workspace = WorkspaceSchema.parse(await workspaceResp.json())
+        // Workspace first in cleanup; deleting an agent can change its team's revision.
+        owned.unshift(`/api/v1/workspaces/${workspace.id}`)
+        expect(workspace.core_team, 'FR-109: the real workspace owns exactly our external worker').toEqual([worker.id])
+        const saved = await adminApi.get(`/api/v1/workspaces/${workspace.id}`)
+        expect(saved.ok(), 'FR-109: the seeded workspace must read back before opening the SPA').toBe(true)
+        expect(WorkspaceSchema.parse(await saved.json())).toMatchObject({ id: workspace.id, core_team: [worker.id] })
+        const active = await adminApi.get('/api/v1/workspaces?status=active')
+        expect(active.ok(), 'FR-109: the real active-workspace list must load').toBe(true)
+        expect(WorkspaceSchema.array().parse(await active.json()).find((item) => item.id === workspace.id),
+          'FR-109: the seed must be in the list the workspace shell reads').toMatchObject({ core_team: [worker.id] })
 
-    // Best-effort fixture cleanup; results are not asserted.
-    await page.request.delete(`/api/v1/agents/${worker.id}`, { headers: authHeaders })
-    await page.request.delete(`/api/v1/workspaces/${workspace.id}`, { headers: authHeaders })
+        // First SPA entry is AFTER the seed, so its real list cannot predate it.
+        await openSettings(page, '?tab=system-agents')
+        // Side-panel-shell spec URL contract: Team is a panel on Chat. Its
+        // real card Actions → Edit still drives the one shared agent editor.
+        await page.goto(`/#/workspaces/${workspace.id}/chat?panel=team`)
+        const card = page.getByTestId(`team-card-${worker.id}`)
+        await expect(card,
+          'BLOCKED RED (FR-109): the external worker\'s card must render on the Team tab').toBeVisible()
+        await page.getByTestId(`team-card-actions-${worker.id}`).click()
+        await page.getByRole('button', { name: `Edit ${worker.name}`, exact: true }).click()
+        const runtime = page.getByTestId('tab-runtime')
+        await expect(runtime,
+          'BLOCKED RED (FR-109): the external worker must expose the Runtime tab').toBeVisible()
+        await runtime.click()
+        const programLink = page.getByTestId('profile-program-settings-link')
+        await expect(programLink,
+          'BLOCKED RED (FR-109): the Runtime tab must expose its program-settings link').toBeVisible()
+        await programLink.click()
+        await expect(page.getByRole('heading', { name: 'Third-party agents', level: 2 })).toBeVisible()
+        const overlayOver = await page.evaluate(() => {
+          const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
+          return !!el && !!el.closest('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]')
+        })
+        expect(overlayOver,
+          'RED (FR-109): no overlay may remain over Settings after following the panel link').toBe(false)
+      } catch (error) {
+        failures.push(error)
+      } finally {
+        // Attempt EVERY owned deletion even after a product assertion fails.
+        // Real writes use fresh revisions; cleanup failure never turns green.
+        for (const endpoint of owned) {
+          try {
+            const current = await adminApi.get(endpoint)
+            expect(current.ok(), `FR-109 cleanup read ${endpoint}: ${current.status()}`).toBe(true)
+            const record = endpoint.startsWith('/api/v1/workspaces/')
+              ? WorkspaceSchema.parse(await current.json())
+              : AgentSchema.parse(await current.json())
+            const removed = await adminApi.delete(`${endpoint}?${new URLSearchParams({ revision: record.revision })}`)
+            expect(removed.ok(), `FR-109 cleanup delete ${endpoint}: ${removed.status()}`).toBe(true)
+            expect((await adminApi.get(endpoint)).status(), `FR-109 cleanup must remove ${endpoint}`).toBe(404)
+          } catch (error) {
+            failures.push(error)
+          }
+        }
+      }
+      if (failures.length) throw new AggregateError(failures, 'FR-109 journey or owned-resource cleanup failed')
+    })
   })
 })

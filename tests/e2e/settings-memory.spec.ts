@@ -14,67 +14,17 @@
  * The retired runtime-recap browser coverage gap is documented below.
  */
 
-import { test, expect, type Page, type Locator } from '@playwright/test';
+import { expect, type APIRequestContext, type Page, type Locator } from '@playwright/test';
 import type { MemorySettings, RetentionSettings, RetentionSettingsUpdate } from '../../src/lib/api/generated/openapi-types';
-import * as fs from 'fs';
-import * as path from 'path';
-import { fileURLToPath } from 'url';
+import { test } from './fixtures/settings-person-session';
+
+// C-3 / part 58 T-B5: the real non-bypass window includes both hooks, so
+// retention snapshots and restores use the same usable route as the page.
+test.use({ settingsPersonSession: true });
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
 const BASE_URL = process.env.OMNIPUS_URL || 'http://localhost:6060';
-
-// Auth file location mirrors retention.spec.ts and global-setup.ts.
-const AUTH_FILE = process.env.OMNIPUS_AUTH_FILE
-  ? path.resolve(process.env.OMNIPUS_AUTH_FILE)
-  : path.join(
-      path.dirname(fileURLToPath(import.meta.url)),
-      'fixtures/.auth/admin.json',
-    );
-
-// ── Auth helpers ──────────────────────────────────────────────────────────────
-
-/**
- * Read the admin Bearer token from the global-setup storageState file.
- * Mirrors the implementation in retention.spec.ts.
- */
-function getStoredAuthToken(): string | null {
-  if (!fs.existsSync(AUTH_FILE)) return null;
-  try {
-    const raw = fs.readFileSync(AUTH_FILE, 'utf-8');
-    const state = JSON.parse(raw) as {
-      origins?: Array<{
-        origin: string;
-        localStorage?: Array<{ name: string; value: string }>;
-      }>;
-    };
-    for (const origin of state.origins ?? []) {
-      for (const item of origin.localStorage ?? []) {
-        if (item.name === 'omnipus_auth_token') return item.value;
-      }
-    }
-  } catch {
-    // Auth file not yet written (first run); test will handle missing token.
-  }
-  return null;
-}
-
-/**
- * Build Authorization + CSRF headers for direct REST calls.
- * Mirrors the implementation in retention.spec.ts.
- */
-async function authHeaders(
-  page: import('@playwright/test').Page,
-): Promise<Record<string, string>> {
-  const token = getStoredAuthToken();
-  const cookies = await page.context().cookies();
-  const csrf = cookies.find((c) => c.name === '__Host-csrf' || c.name === 'csrf')?.value ?? null;
-  return {
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-  };
-}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -116,14 +66,14 @@ async function openRetentionFromMemory(page: Page, memoryPanel: Locator): Promis
   return panel;
 }
 
-async function readMemory(page: Page): Promise<MemorySettings> {
-  const response = await page.request.get(MEMORY_URL, { headers: await authHeaders(page) });
+async function readMemory(api: APIRequestContext): Promise<MemorySettings> {
+  const response = await api.get(MEMORY_URL);
   expect(response.ok(), `GET memory failed: ${response.status()} — ${await response.text()}`).toBe(true);
   return await response.json() as MemorySettings;
 }
 
-async function readRetention(page: Page): Promise<RetentionSettings> {
-  const response = await page.request.get(RETENTION_URL, { headers: await authHeaders(page) });
+async function readRetention(api: APIRequestContext): Promise<RetentionSettings> {
+  const response = await api.get(RETENTION_URL);
   expect(response.ok(), `GET retention failed: ${response.status()} — ${await response.text()}`).toBe(true);
   return await response.json() as RetentionSettings;
 }
@@ -143,16 +93,16 @@ async function saveSection(page: Page, panel: Locator, endpoint: string, body: M
 let memoryBaseline: MemorySettings | null = null;
 let retentionBaseline: RetentionSettingsUpdate | null = null;
 
-async function restoreBaselines(page: Page) {
+async function restoreBaselines(api: APIRequestContext) {
   const payloads: Array<[string, MemorySettings | RetentionSettingsUpdate]> = [];
   if (memoryBaseline) payloads.push([MEMORY_URL, memoryBaseline]);
   if (retentionBaseline) payloads.push([RETENTION_URL, retentionBaseline]);
   const failures: unknown[] = [];
   for (const [endpoint, body] of payloads) {
     try {
-      const response = await page.request.put(endpoint, { headers: await authHeaders(page), data: body });
+      const response = await api.put(endpoint, { data: body });
       expect(response.ok(), `Restore ${endpoint} failed: ${response.status()} — ${await response.text()}`).toBe(true);
-      const readBack = await page.request.get(endpoint, { headers: await authHeaders(page) });
+      const readBack = await api.get(endpoint);
       expect(readBack.ok(), `Restore readback ${endpoint} failed`).toBe(true);
       expect(await readBack.json(), `Restore must persist every touched field at ${endpoint}`).toMatchObject(body);
     } catch (error) {
@@ -162,17 +112,17 @@ async function restoreBaselines(page: Page) {
   if (failures.length) throw new AggregateError(failures, 'Memory/retention safety restore failed');
 }
 
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ adminApi: api }) => {
   memoryBaseline = null;
   retentionBaseline = null;
-  const memory = await readMemory(page);
+  const memory = await readMemory(api);
   memoryBaseline = {
     auto_recap_enabled: memory.auto_recap_enabled ?? false,
     idle_timeout_minutes: memory.idle_timeout_minutes ?? 30,
     bootstrap_recap_enabled: memory.bootstrap_recap_enabled ?? false,
     bootstrap_recap_max_per_minute: memory.bootstrap_recap_max_per_minute ?? 5,
   };
-  const retention = await readRetention(page);
+  const retention = await readRetention(api);
   retentionBaseline = {
     session_days: retention.session_days,
     memory_retros_days: retention.memory_retros_days,
@@ -180,9 +130,9 @@ test.beforeEach(async ({ page }) => {
   };
 });
 
-test.afterEach(async ({ page }) => {
+test.afterEach(async ({ adminApi: api }) => {
   try {
-    await restoreBaselines(page);
+    await restoreBaselines(api);
   } finally {
     memoryBaseline = null;
     retentionBaseline = null;
@@ -192,27 +142,27 @@ test.afterEach(async ({ page }) => {
 // ── Exact persistence regression, split across the FR-045 owning endpoints ────
 // 47 and 222 are the original distinctive non-default regression values. A
 // hardcoded default GET (30/180) must fail both server and cold-UI readback.
-test('persists memory settings across reload', async ({ page }) => {
+test('persists memory settings across reload', async ({ page, adminApi: api }) => {
   const IDLE_TIMEOUT_MINUTES = 47;
   const MEMORY_RETROS_DAYS = 222;
 
   await page.goto('/');
   await expect(page.getByRole('banner')).toBeVisible({ timeout: 15_000 });
-  let originalSettings = await readMemory(page);
-  let originalRetention = await readRetention(page);
+  let originalSettings = await readMemory(api);
+  let originalRetention = await readRetention(api);
   // If a previous run already stored our target, first seed the documented
   // default through its real owner. The hooks still restore the pre-test state.
   // This ensures each Save exercises persistence, never a no-op clean form.
   if (originalSettings.idle_timeout_minutes === IDLE_TIMEOUT_MINUTES) {
-    const seed = await page.request.put(MEMORY_URL, { headers: await authHeaders(page), data: { idle_timeout_minutes: 30 } satisfies MemorySettings });
+    const seed = await api.put(MEMORY_URL, { data: { idle_timeout_minutes: 30 } satisfies MemorySettings });
     expect(seed.status(), 'Seed the documented 30-minute baseline').toBe(200);
-    originalSettings = await readMemory(page);
+    originalSettings = await readMemory(api);
     expect(originalSettings.idle_timeout_minutes).toBe(30);
   }
   if (originalRetention.memory_retros_days === MEMORY_RETROS_DAYS) {
-    const seed = await page.request.put(RETENTION_URL, { headers: await authHeaders(page), data: { memory_retros_days: 180 } satisfies RetentionSettingsUpdate });
+    const seed = await api.put(RETENTION_URL, { data: { memory_retros_days: 180 } satisfies RetentionSettingsUpdate });
     expect(seed.status(), 'Seed the documented 180-day baseline').toBe(200);
-    originalRetention = await readRetention(page);
+    originalRetention = await readRetention(api);
     expect(originalRetention.memory_retros_days).toBe(180);
   }
   const activePanel = await openMemoryTab(page);
@@ -237,7 +187,7 @@ test('persists memory settings across reload', async ({ page }) => {
     ...(originalSettings.bootstrap_recap_enabled !== true ? { bootstrap_recap_enabled: true } : {}),
   };
   await saveSection(page, activePanel, MEMORY_URL, memoryChanges);
-  const afterSave = await readMemory(page);
+  const afterSave = await readMemory(api);
   expect(afterSave.idle_timeout_minutes, 'idle_timeout_minutes must persist 47 immediately after Save').toBe(IDLE_TIMEOUT_MINUTES);
   expect(afterSave.auto_recap_enabled, 'Auto recap must be stored ON').toBe(true);
   expect(afterSave.bootstrap_recap_enabled, 'Bootstrap recap must be stored ON').toBe(true);
@@ -257,7 +207,7 @@ test('persists memory settings across reload', async ({ page }) => {
     ...(originalRetention.memory_retros_forever ? { memory_retros_forever: false } : {}),
   };
   await saveSection(page, retentionPanel, RETENTION_URL, retentionChanges);
-  const afterRetentionSave = await readRetention(page);
+  const afterRetentionSave = await readRetention(api);
   expect(afterRetentionSave.memory_retros_days, 'memory_retros_days must persist 222 immediately after Save').toBe(MEMORY_RETROS_DAYS);
   expect(afterRetentionSave.memory_retros_forever, '222 days must be active, not Keep forever').toBe(false);
   expect(afterRetentionSave.session_days, 'Changing memory retention must preserve chat history retention').toBe(originalRetention.session_days);
@@ -280,11 +230,11 @@ test('persists memory settings across reload', async ({ page }) => {
   await expect(reloadedBootstrapToggle).toBeVisible({ timeout: 10_000 });
   await expect(reloadedBootstrapToggle).toHaveAttribute('aria-checked', 'true');
   await expect(reloadedMemoryPanel.locator('#auto-recap-enabled')).toHaveAttribute('aria-checked', 'true');
-  expect((await readMemory(page)).idle_timeout_minutes, 'Memory still persists after the retention Save and reload').toBe(IDLE_TIMEOUT_MINUTES);
-  expect((await readRetention(page)).memory_retros_days, 'Retention still persists after returning to Memory').toBe(MEMORY_RETROS_DAYS);
+  expect((await readMemory(api)).idle_timeout_minutes, 'Memory still persists after the retention Save and reload').toBe(IDLE_TIMEOUT_MINUTES);
+  expect((await readRetention(api)).memory_retros_days, 'Retention still persists after returning to Memory').toBe(MEMORY_RETROS_DAYS);
 
   // Preserve the inline restore, with afterEach redundancy even on failure.
-  await restoreBaselines(page);
+  await restoreBaselines(api);
 });
 
 // ── Test 2: auto-recap toggle changes runtime behaviour ───────────────────────
