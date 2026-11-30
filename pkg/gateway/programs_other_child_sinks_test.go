@@ -177,10 +177,19 @@ func pgOtherAssertSinks(t *testing.T, x *programsSentinelFixture, tool string, w
 	pgSinkAssertValueFree(t, requests, "actual model request records")
 	var messages []bus.OutboundMessage
 	var contents []string
-	for len(x.bus.OutboundChan()) > 0 {
-		message := <-x.bus.OutboundChan()
-		messages = append(messages, message)
-		contents = append(contents, message.Content)
+	// Wait for the real chat publication instead of draining once: under a
+	// loaded full-package run the reply can reach the channel after the turn
+	// ended. A missing publication still fails after the deadline.
+	publicationDeadline := time.After(15 * time.Second)
+collect:
+	for !strings.Contains(strings.Join(contents, "\n"), publishedControl) {
+		select {
+		case message := <-x.bus.OutboundChan():
+			messages = append(messages, message)
+			contents = append(contents, message.Content)
+		case <-publicationDeadline:
+			break collect
+		}
 	}
 	require.NotEmpty(t, messages)
 	assert.True(t, strings.Contains(strings.Join(contents, "\n"), publishedControl), "real chat publication contains the campaign control; content deliberately not printed")
