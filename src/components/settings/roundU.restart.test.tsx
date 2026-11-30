@@ -304,9 +304,14 @@ it('U-06: Port save-back leaves no automatic offer with empty pending or only th
   expect(screen.getByTestId('settings-restart-banner')).toHaveTextContent('2 saved changes wait for a gateway restart')
   await userEvent.click(within(proxyOffer).getByRole('button', { name: 'Later' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
+  const bothBanner = screen.getByTestId('settings-restart-banner')
+  await userEvent.click(within(bothBanner).getByRole('button', { name: 'Show changes' }))
+  expect(within(bothBanner).getAllByRole('listitem').map(item => item.textContent), 'US-4 AS3 / FR-035: Show changes lists both pending settings with running and saved values').toEqual([
+    'Port: running 8080, after the restart 8081 · needs a restart',
+    `${PROXY_LABEL}: running unknown, after the restart true · needs a restart`,
+  ])
   await userEvent.click(within(screen.getByTestId('settings-restart-banner')).getByRole('button', { name: 'Restart now' }))
   const bothWindow = await screen.findByRole('dialog', { name: 'Restart now?' })
-  expect.soft(within(bothWindow).queryAllByRole('listitem').map(item => item.textContent), 'Q1 A / FR-035: the manual banner window lists both still-pending settings').toEqual(['Port', PROXY_LABEL])
   await userEvent.click(within(bothWindow).getByRole('button', { name: 'Later' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
   proxyView.unmount()
@@ -336,9 +341,13 @@ it('U-06: Port save-back leaves no automatic offer with empty pending or only th
   })
   expect(savedPortField).toHaveValue(8080)
   expect(t.writes('/config').map(call => call.body)).toEqual(expectedWrites)
+  const remainingBanner = screen.getByTestId('settings-restart-banner')
+  await userEvent.click(within(remainingBanner).getByRole('button', { name: 'Show changes' }))
+  expect(within(remainingBanner).getAllByRole('listitem').map(item => item.textContent), 'US-4 AS3 / FR-035: Show changes lists only the proxy left after Port save-back').toEqual([
+    `${PROXY_LABEL}: running unknown, after the restart true · needs a restart`,
+  ])
   await userEvent.click(within(screen.getByTestId('settings-restart-banner')).getByRole('button', { name: 'Restart now' }))
   const remainingWindow = await screen.findByRole('dialog', { name: 'Restart now?' })
-  expect.soft(within(remainingWindow).queryAllByRole('listitem').map(item => item.textContent), 'Q1 A / FR-035: the manual window lists exactly the proxy that remains pending').toEqual([PROXY_LABEL])
   await userEvent.click(within(remainingWindow).getByRole('button', { name: 'Later' }))
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
   expect(t.writes('/gateway/restart')).toEqual([])
