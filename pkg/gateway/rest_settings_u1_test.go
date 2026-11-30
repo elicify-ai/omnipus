@@ -123,7 +123,9 @@ func seedSettingsU1AudioModel(t *testing.T, api *restAPI, cfg *config.Config) {
 	require.NoError(t, err)
 	var raw map[string]any
 	require.NoError(t, json.Unmarshal(b, &raw))
-	raw["voice"].(map[string]any)["model_name"] = "u1-audio-model"
+	voice, ok := raw["voice"].(map[string]any)
+	require.True(t, ok, "instrument: saved voice config is an object before seeding its audio model")
+	voice["model_name"] = "u1-audio-model"
 	raw["providers"] = []*config.ModelConfig{{
 		Provider: "openai", Model: "u1-audio-model", Protocol: "openai-compatible",
 	}}

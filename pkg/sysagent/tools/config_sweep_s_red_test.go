@@ -28,8 +28,8 @@ func TestSettingsSweepS01SetConfigRefusesEnvironmentLogLevel(t *testing.T) {
 			require.NoError(t, err)
 			var value any = "debug"
 			if key == "gateway" {
-				raw, err := json.Marshal(cfg.Gateway)
-				require.NoError(t, err)
+				raw, marshalErr := json.Marshal(cfg.Gateway)
+				require.NoError(t, marshalErr)
 				var parent map[string]any
 				require.NoError(t, json.Unmarshal(raw, &parent))
 				parent["log_level"] = "warn"
