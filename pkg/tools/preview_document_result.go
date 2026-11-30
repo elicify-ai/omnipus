@@ -168,6 +168,22 @@ func officeContentCheck(ext string, data []byte) officeCheck {
 	return officeMismatch
 }
 
+// OfficeContentProblem runs officeContentCheck for a caller outside this
+// package (the Library's office-PDF route repeats the tool's check, epic
+// #2034): "" when data is an OOXML package of ext's type, "encrypted" for a
+// password-protected document, "mismatch" for anything else. The answer is
+// for the caller's server log; the tool's own flow is unchanged.
+func OfficeContentProblem(ext string, data []byte) string {
+	switch officeContentCheck(ext, data) {
+	case officeOK:
+		return ""
+	case officeEncrypted:
+		return "encrypted"
+	default:
+		return "mismatch"
+	}
+}
+
 func utf16le(s string) []byte {
 	out := make([]byte, 0, 2*len(s))
 	for _, r := range s {

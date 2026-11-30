@@ -95,6 +95,12 @@ func officeCacheSource(name string) []byte {
 }
 
 func TestOfficeCache_KeyIsSourceHash(t *testing.T) {
+	// The hook seam fires only on a confined start (confine.go::observedBy
+	// returns early when no policy is active), so the test must run confined:
+	// on Linux inside the freshly primed child, on darwin in-process.
+	if !primeKernelSandbox(t) {
+		return
+	}
 	svc := officeConvertService(t)
 	starts := officeHookBehavior(t, "officecache_drift")
 
@@ -115,6 +121,9 @@ func TestOfficeCache_KeyIsSourceHash(t *testing.T) {
 }
 
 func TestOfficeCache_OverwideEntryNotStored(t *testing.T) {
+	if !primeKernelSandbox(t) {
+		return
+	}
 	svc := officeConvertService(t)
 	starts := officeHookBehavior(t, "officecache_huge")
 
@@ -134,6 +143,9 @@ func TestOfficeCache_OverwideEntryNotStored(t *testing.T) {
 }
 
 func TestOfficeCache_PutGetEvictBudgetRespected(t *testing.T) {
+	if !primeKernelSandbox(t) {
+		return
+	}
 	svc := officeConvertService(t)
 	starts := officeHookBehavior(t, "officecache_big")
 
@@ -170,18 +182,31 @@ func TestOfficeCache_PutGetEvictBudgetRespected(t *testing.T) {
 		"the evicted entry converts anew — the budget is held by dropping the LRU entry (S-14)")
 	require.Equal(t, firstA.PDF, againA.PDF, "the fixture output is deterministic, so the fresh conversion matches")
 
-	// Storing A again exceeded the budget once more, so the now-least-recently-used
-	// entry (C) was evicted in turn — the budget stays held at every point.
+	// A's re-entry had evicted C — once B's hit moved B ahead of it, C was the
+	// least-recently-used entry — so C converts anew here. Storing C again
+	// exceeds the budget once more, and the entry now unused longest is B
+	// (untouched since its hit two steps ago), so B is evicted in turn: the
+	// budget stays held at every point.
 	againC, err := svc.ConvertOffice(ctx, nil, c, ".docx")
 	require.NoError(t, err)
 	require.Equal(t, int64(5), starts.Load(),
-		"C was the LRU victim of A's re-entry: the retained pair (B, A) stays within the budget (D-16)")
+		"C was the LRU victim of A's re-entry, so it converts anew; its re-entry in turn evicts B, the least-recently-used entry (D-16)")
 
-	// B survives every eviction: the retained working set really is the
-	// most-recently-used pair.
+	// B was the LRU victim of C's re-entry: a fresh conversion. The bytes
+	// still match, because the fixture output is deterministic.
 	thirdB, err := svc.ConvertOffice(ctx, nil, b, ".docx")
 	require.NoError(t, err)
-	require.Equal(t, int64(5), starts.Load(), "B stays resident within the budget (D-16)")
-	require.Equal(t, firstB.PDF, thirdB.PDF)
+	require.Equal(t, int64(6), starts.Load(),
+		"B was the least-recently-used entry when C was re-stored, so B converts anew (D-16's eviction rule)")
+	require.Equal(t, firstB.PDF, thirdB.PDF, "the fixture output is deterministic, so the fresh conversion matches")
 	require.Equal(t, firstC.PDF, againC.PDF, "instrument: the refetched entry's conversion is byte-identical")
+
+	// B's re-entry evicted A, the entry unused longest: the retained pair is
+	// (B, C), and each retained entry still hits — the least-recently-used
+	// rule held at every step of the trace (US-3.4, S-14, D-16).
+	thirdC, err := svc.ConvertOffice(ctx, nil, c, ".docx")
+	require.NoError(t, err)
+	require.Equal(t, int64(6), starts.Load(),
+		"C stayed resident through B's re-entry: the retained pair is the most-recently-used pair and every retained entry still hits (D-16)")
+	require.Equal(t, firstC.PDF, thirdC.PDF)
 }

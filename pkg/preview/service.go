@@ -73,6 +73,9 @@ type Service struct {
 	rendererRuns chan struct{}
 	officeRuns   chan struct{}
 	cache        *pageCache
+	// officePDFs caches the Library office-PDF route's conversions (epic
+	// #2034), keyed by the source digest; preview_document does not use it.
+	officePDFs   *officePDFCache
 	gatewayPID   int
 	gatewayStart string
 
@@ -108,6 +111,7 @@ func New(cfg Config) (*Service, error) {
 		rendererRuns:     make(chan struct{}, maxRendererRuns),
 		officeRuns:       make(chan struct{}, maxOfficeRuns),
 		cache:            newPageCache(pageCacheBytes),
+		officePDFs:       newOfficePDFCache(officePDFCacheBytes),
 		gatewayPID:       os.Getpid(),
 		gatewayStart:     start,
 		memoryUnenforced: unenforced,

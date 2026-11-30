@@ -65,7 +65,8 @@ func TestContract_LibraryOfficePdfRoute(t *testing.T) {
 
 		download, ok := doc.Paths["/library/{workspace_id}/download"]
 		require.True(t, ok, "instrument: the download path this operation mirrors exists")
-		dlOp := download["get"].(map[string]any)
+		dlOp, dlIsOp := download["get"].(map[string]any)
+		require.True(t, dlIsOp, "instrument: the download operation is a mapping")
 
 		params := contractParamShapes(t, op)
 		dlParams := contractParamShapes(t, dlOp)
@@ -100,9 +101,22 @@ func TestContract_LibraryOfficePdfRoute(t *testing.T) {
 	})
 
 	t.Run("ErrorResponse documents the five office codes", func(t *testing.T) {
-		schema, ok := doc.Components.Schemas["ErrorResponse"].(map[string]any)
-		require.True(t, ok, "instrument: the ErrorResponse schema exists")
-		description, _ := schema["description"].(string)
+		// §3.3 step 2 puts the codes in the SCHEMA file's `code` description
+		// (the established convention — the package-routes codes are
+		// documented the same way). openapi.yaml's components entry for
+		// ErrorResponse is only a `$ref: ./components/schemas/ErrorResponse.yaml`,
+		// so the description lives beside the schema, not under this
+		// document's components node.
+		schemaData, err := os.ReadFile(filepath.Join(contractsDir(), "components", "schemas", "ErrorResponse.yaml"))
+		require.NoError(t, err)
+		var schema struct {
+			Properties struct {
+				Code struct {
+					Description string `yaml:"description"`
+				} `yaml:"code"`
+			} `yaml:"properties"`
+		}
+		require.NoError(t, yaml.Unmarshal(schemaData, &schema))
 		for _, code := range []string{
 			"office_preview_not_set_up",
 			"office_preview_unsupported_type",
@@ -110,8 +124,8 @@ func TestContract_LibraryOfficePdfRoute(t *testing.T) {
 			"office_preview_timed_out",
 			"office_preview_failed",
 		} {
-			require.Contains(t, description, code,
-				"the ErrorResponse schema documents %s in its code table (§3.2 via §3.3)", code)
+			require.Contains(t, schema.Properties.Code.Description, code,
+				"the ErrorResponse schema documents %s in its code table (§3.2 via §3.3 step 2)", code)
 		}
 	})
 }

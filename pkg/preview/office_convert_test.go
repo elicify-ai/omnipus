@@ -36,6 +36,9 @@ package preview
 
 import (
 	"context"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -128,6 +131,12 @@ func officeHookWorkDir(t *testing.T, args []string) string {
 }
 
 func TestServiceConvertOffice_SuccessUsesExistingConversionPath(t *testing.T) {
+	// The hook seam fires only on a confined start (confine.go::observedBy
+	// returns early when no policy is active), so the test must run confined:
+	// on Linux inside the freshly primed child, on darwin in-process.
+	if !primeKernelSandbox(t) {
+		return
+	}
 	svc := officeConvertService(t)
 	starts := officeHookBehavior(t, "valid")
 
@@ -142,6 +151,9 @@ func TestServiceConvertOffice_SuccessUsesExistingConversionPath(t *testing.T) {
 }
 
 func TestServiceConvertOffice_Classification(t *testing.T) {
+	if !primeKernelSandbox(t) {
+		return
+	}
 	t.Run("component problem is not set up, names the fix, leaks nothing", func(t *testing.T) {
 		svc := officeConvertServiceWithoutComponent(t)
 		starts := officeHookBehavior(t, "valid") // must never fire
@@ -241,17 +253,60 @@ func TestServiceConvertOffice_Classification(t *testing.T) {
 		// §4.2: "A failDocument escaping conversion itself is a defect …
 		// conversion only produces failProgram/failStopped — every failure
 		// site in programs.go's conversion run is programFailure or
-		// stopFailure." Pinned structurally: the conversion file builds no
-		// document-kind failure anywhere (docFailure is the component-problem
-		// builder and belongs to service.go's officeProblem).
+		// stopFailure." Pinned on the conversion path's failure-producing
+		// functions only: officeStartHooks, officeConversion.run and
+		// officeConversion.startOnce are the three functions whose *failure
+		// ConvertOffice can observe (run calls the other two, programs.go
+		// officeStartHooks calls at run's two start sites). The PDF renderer's
+		// classifyProgramError legitimately builds document-kind failures for
+		// its own flow (a password-protected or damaged document) and is
+		// never called on the office route (FR-027), so it stays outside this
+		// pin — FR-013 makes its code not this landing's to change.
+		conversionFns := []struct{ recv, name string }{
+			{"officeConversion", "run"},
+			{"officeConversion", "startOnce"},
+			{"", "officeStartHooks"},
+		}
 		src, err := os.ReadFile("programs.go")
 		require.NoError(t, err)
-		require.NotContains(t, string(src), "docFailure(",
-			"the conversion path must not produce document-kind failures (§4.2's failDocument defect clause)")
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "programs.go", src, parser.SkipObjectResolution)
+		require.NoError(t, err)
+		bodies := map[string]string{}
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok {
+				continue
+			}
+			recvName := ""
+			if fd.Recv != nil && len(fd.Recv.List) > 0 {
+				recvType := fd.Recv.List[0].Type
+				if star, isStar := recvType.(*ast.StarExpr); isStar {
+					recvType = star.X
+				}
+				if ident, isIdent := recvType.(*ast.Ident); isIdent {
+					recvName = ident.Name
+				}
+			}
+			for _, want := range conversionFns {
+				if fd.Name.Name == want.name && recvName == want.recv {
+					bodies[want.name] = string(src[fset.Position(fd.Pos()).Offset:fset.Position(fd.End()).Offset])
+				}
+			}
+		}
+		for _, want := range conversionFns {
+			require.Contains(t, bodies, want.name,
+				"instrument: %s must be found in programs.go for the pin to cover it", want.name)
+			require.NotContains(t, bodies[want.name], "docFailure(",
+				"the conversion path (%s) must not produce document-kind failures (§4.2's failDocument defect clause)", want.name)
+		}
 	})
 }
 
 func TestServiceConvertOffice_CacheHitSkipsAdmissionAndStart(t *testing.T) {
+	if !primeKernelSandbox(t) {
+		return
+	}
 	svc := officeConvertService(t)
 	// Start 1 converts the cached source (drift: its output bytes differ per
 	// run, so byte-equality below proves a HIT, not a re-conversion). Start 2

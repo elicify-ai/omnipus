@@ -364,6 +364,17 @@ beforeEach(async () => {
   const api = await import('@/lib/api')
   mockedPutBinary = vi.mocked(api.putLibraryContentBinary)
   mockedPutBinary.mockReset()
+
+  // Epic #2034 T-0/T-16 — the `vi.mock('@/lib/api')` factory's passthrough
+  // spies are created once per file and `vi.resetModules()` does not re-run
+  // the factory, so their call history would carry every earlier test's calls
+  // into the office tests: T-0's "zero versioned-download calls" oracle and
+  // T-16's "exactly two office calls" oracle each counted other tests'
+  // traffic (measured: 29 and 4). `mockClear` wipes ONLY the call log —
+  // `mockReset` here would also strip the passthrough implementation and
+  // break every default-source test that rides it.
+  vi.mocked(api.downloadLibraryFileVersioned).mockClear()
+  vi.mocked(api.fetchLibraryOfficePdf).mockClear()
   // ADR-083 EMB-007 — putLibraryContentBinary now returns the wrapped
   // {data, version} shape; `version` here is deliberately DIFFERENT from the
   // load's own "v1:initial" (binaryResponse's default ETag) so a test can

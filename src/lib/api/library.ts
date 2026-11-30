@@ -1,6 +1,6 @@
 // library.ts: Library, knowledge base and vault records, with versioned writes
 
-import { ApiError, isApiError as isApiErrorFn } from '../api-error'
+import { ApiError, isApiError as isApiErrorFn, parseServerErrorField } from '../api-error'
 import { maybeDevToast } from '../dev-toast'
 import type { ZodType } from 'zod'
 import { z } from 'zod'
@@ -879,6 +879,67 @@ export async function downloadLibraryFileVersioned(
   if (!res.ok) throw await ApiError.fromResponse(res)
   const data = await res.arrayBuffer()
   return { data, version: bareVersionToken(res) }
+}
+
+/**
+ * fetchLibraryOfficePdf reads the PDF the gateway converts from a Library
+ * Office file (`.docx`/`.xlsx`/`.pptx`) — `GET .../office-pdf?path=`, epic
+ * #2034 landing 1. LibraryPdfPreview's `source="office-pdf"` is the sole
+ * caller; it draws the bytes into its own canvas, exactly as it does for a
+ * native PDF.
+ *
+ * BYTES ONLY, deliberately: unlike its sibling downloadLibraryFileVersioned it
+ * captures no version token. The converted PDF is derived data with no stable
+ * version, and it must never be saved over the source document — without a
+ * token, the mandatory `expect_version` of putLibraryContentBinary can never
+ * be produced on this path (spec addendum point 6).
+ *
+ * Errors: the route answers its own failures (Office preview not set up, not
+ * a supported Office file, too large, timed out, conversion failed) with a
+ * purpose-written, path-free sentence in the envelope's `error` field. That
+ * sentence IS the message the person must see, so it replaces the generic
+ * status text `ApiError.fromResponse` substitutes for 5xx/413; the envelope
+ * `code` and raw body stay on the error unchanged.
+ */
+const OFFICE_PREVIEW_CODE_PREFIX = 'office_preview_'
+
+export async function fetchLibraryOfficePdf(
+  workspaceId: string,
+  path: string,
+  signal?: AbortSignal,
+): Promise<ArrayBuffer> {
+  const qs = new URLSearchParams({ path }).toString()
+  const apiPath = `/library/${encodeURIComponent(workspaceId)}/office-pdf?${qs}`
+  let res: Response
+  try {
+    res = await fetch(`${BASE_URL}/api/v1${apiPath}`, {
+      credentials: 'include',
+      ...(signal ? { signal } : {}),
+    })
+  } catch (cause) {
+    // The caller's own cancellation is not a network condition — rethrow it
+    // as-is (see downloadLibraryFileVersioned for why this matters).
+    if (typeof cause === 'object' && cause !== null && (cause as { name?: string }).name === 'AbortError') {
+      throw cause
+    }
+    throw new ApiError(0, 'Network unavailable. Check your connection.', { cause })
+  }
+  if (!res.ok) {
+    const err = await ApiError.fromResponse(res)
+    // Only the route's own five office_preview_* answers carry a sentence
+    // written for the person; every inherited answer (400/401/403/404/500 from
+    // the shared Library rules) keeps fromResponse's message, exactly as
+    // /download does.
+    const serverSentence = err.code?.startsWith(OFFICE_PREVIEW_CODE_PREFIX) ? parseServerErrorField(err.body) : undefined
+    if (!serverSentence) throw err
+    throw new ApiError(err.status, serverSentence, {
+      code: err.code,
+      field: err.field,
+      body: err.body,
+      retryAfterMs: err.retryAfterMs,
+    })
+  }
+  return res.arrayBuffer()
 }
 
 /**
