@@ -294,9 +294,9 @@ func seedGoneKeyScenario(t *testing.T, api *restAPI, mountedKey string) (w1, w2 
 	return w1, w2
 }
 
-// requireGoneKeyStoredEverywhere is the Given of both rows: the key is in both global maps,
-// in the record of each of the two agents, and in the live copy of each.
-func requireGoneKeyStoredEverywhere(t *testing.T, api *restAPI, mountedKey string) {
+// requireGoneKeyStoredOnDisk is the stored half of the Given: the key is in both global maps and in
+// the record of each of the two agents. It returns the agent ids, sorted.
+func requireGoneKeyStoredOnDisk(t *testing.T, api *restAPI, mountedKey string) []string {
 	t.Helper()
 	state := readGoneKeyState(t, api.homePath)
 	require.Contains(t, state.policies, mountedKey, "Given: the key is in sandbox.skill_policies")
@@ -307,6 +307,15 @@ func requireGoneKeyStoredEverywhere(t *testing.T, api *restAPI, mountedKey strin
 		"instrument: these two are every agent record on disk, so 'each record' means both")
 	for _, id := range ids {
 		require.Contains(t, state.agents[id], mountedKey, "Given: the record of %s carries the key", id)
+	}
+	return ids
+}
+
+// requireGoneKeyStoredEverywhere is the Given of both rows: the key is stored (above) and is also in
+// the live copy of each agent.
+func requireGoneKeyStoredEverywhere(t *testing.T, api *restAPI, mountedKey string) {
+	t.Helper()
+	for _, id := range requireGoneKeyStoredOnDisk(t, api, mountedKey) {
 		require.Contains(t, liveSkillOverrides(api, id), mountedKey, "Given: the running copy of %s carries the key", id)
 	}
 }
@@ -369,7 +378,12 @@ func testGoneKeysWaitingForList(t *testing.T, mountedKey string) {
 
 	require.Empty(t, upgradefix.FilesUnchangedProblems(before, upgradefix.ReadTree(t, api.homePath), keyValidationNoWriteIgnore),
 		"D16#13: with config.json holding an old-shape value that waits for a complete skill list, GET /skills writes nothing (no key added, none removed, no record rewritten, no file created)")
-	requireGoneKeyStoredEverywhere(t, api, mountedKey)
+	// The stored state names the same thing in content: the key is still in both global maps and in
+	// both records. The running copies are NOT asserted here. No spec sentence says whether a file
+	// that waits for a complete skill list also keeps the running agents' copy of a deleted
+	// workspace's key (question Q-LIVE-SKIP). Ruling 1 sets one condition on the read-backs, that they
+	// "must not show the stale key", and today the running copies lose the key in the same step.
+	requireGoneKeyStoredOnDisk(t, api, mountedKey)
 	require.Equal(t, waitingOldGlobalSkill, storedGlobalSkillValue(t, api.homePath),
 		"GET /skills did not convert the waiting file: its own old value is still the only trace of the waiting conversion")
 }
