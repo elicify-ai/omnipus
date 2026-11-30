@@ -679,8 +679,8 @@ func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id str
 	// exactly like its env secrets below — after the config write confirms.
 	var removedHeaderRefs map[string]string
 	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
-		// The change may also run on a preview of the document (B14b); only
-		// the run inside the config.json lock decides.
+		// The change runs once, inside the config.json lock; start from a
+		// clean state anyway so the captured results come from that run only.
 		found, removedEnvRefs, removedHeaderRefs = false, nil, nil
 		tools, _ := m["tools"].(map[string]any)
 		if tools == nil {
