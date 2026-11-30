@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +33,11 @@ import (
 // sequential control of (b)), the instrument that named an unconverted file, and
 // the C-19 / C-3 assertions that writer 1's write is the conversion of the old
 // file. Rows (a2) and (e) are kept and re-seeded from a file in the current
-// shape: their oracle is NM-01, which never needed the old shape.
+// shape: their oracle is NM-01, which never needed the old shape. Row (a2) takes
+// its writer 1 from a real, settled start of the current-shape folder of the
+// provider rows (dwsStart): the real configure_provider tool, as row 72 (a) names
+// it (team-lead ruling on test 72 (a), option B). Row (e) keeps the hand-written
+// seed below.
 //
 // How a delayed writer is made: fileutil.SetWriteFaultForTest, the seam the row
 // names, parks the FIRST write of config.json at the top of WriteFileAtomic, so
@@ -43,17 +49,30 @@ import (
 // recorded (order, bytes): the count is the oracle that exactly two writes happen,
 // writer 1's and the PATCH's (dwAssertLanded).
 //
-// The seed is a hand-written JSON string in the current shape. It carries no
-// skill map on purpose: the plan skill the fixture installs has no stored value,
-// so the C-2 self-heal adds it inside the first writer's cycle (that is what
-// makes a config reload a writer in row (e)), and it holds no Skill: deny, so
-// the PATCH of plan to deny changes the stored value and the row can see it.
-// Writer 1's write is observed as the bytes writer 1 itself handed to
-// WriteFileAtomic, and the final file is compared with them.
+// The PATCH of row (a2) goes through a second REST handler object over the same
+// folder and agent loop (dwsSecondAPI), not through the started gateway's own
+// object. The row asks for two writers with separate store instances and file
+// handles, and the lock it is about is the config.json writer lock. The system
+// tools take the gateway object's config write lock (restAPI.configMu) first
+// (pkg/sysagent/tools/shared_revision.go::withSharedResourceWrite, wired to
+// pkg/gateway/gateway_reload.go::lockConfigWrites), and
+// pkg/gateway/rest_permissions.go::patchPermissionSettings takes the same lock
+// before it reaches config.UpdateConfigFile. A PATCH through the gateway's own
+// object therefore waits on that mutex, with no frame of pkg/config.updateConfigFile
+// on its stack, and never reaches the file lock; a mutation of the writer lock
+// could not turn the row red.
+//
+// The seed of row (e) is a hand-written JSON string in the current shape. It
+// carries no skill map on purpose: the plan skill the fixture installs has no
+// stored value, so the C-2 self-heal adds it inside the first writer's cycle
+// (that is what makes a config reload a writer in row (e)), and it holds no
+// Skill: deny, so the PATCH of plan to deny changes the stored value and the row
+// can see it. Writer 1's write is observed as the bytes writer 1 itself handed
+// to WriteFileAtomic, and the final file is compared with them.
 //
 // Mutations for CHECK (listed, not run by the author):
-//  1. read the stored bytes before taking the locks: (a2) red (writer 1's port
-//     change is lost);
+//  1. read the stored bytes before taking the locks: (a2) red (writer 1's
+//     endpoint change is lost);
 //  2. no lock at all: (a2), (e) red;
 //  3. the in-process mutex moved out of UpdateConfigFile (R2-01): (e) red, the
 //     others stay green because the sidecar flock still excludes the PATCH's
@@ -140,12 +159,13 @@ func dwFinish(t *testing.T, pk *dwParker, writer1 *dwRun, what string, patch *dw
 		"the PATCH answers 200 once writer 1 released the lock: %s", patch.rec.Body.String())
 }
 
-// dwAssertLanded checks the end state of an (a2)- or (e)-shaped row: the PATCH
-// landed on writer 1's file. The two assertions that named the old-shape
+// dwAssertLanded checks the end state of row (e): the PATCH landed on writer 1's
+// file (row (a2) reads its own end state, over the provider rows of its folder,
+// in dwConfigPatchAfterNamedWriter). The two assertions that named the old-shape
 // conversion (writer 1's own write is the converted file; the old members stay
 // gone) went with the start-up upgrade path (Q39 A); the seeded file has no old
 // member.
-func dwAssertLanded(t *testing.T, fx *dwCfgFix, writes [][]byte, extraSkip ...string) map[string]any {
+func dwAssertLanded(t *testing.T, fx *dwCfgFix, writes [][]byte) {
 	t.Helper()
 	require.Len(t, writes, 2,
 		"NM-01: two replaces of config.json in all, writer 1's write and the PATCH's own save (a third is a write nobody asked for)")
@@ -160,36 +180,82 @@ func dwAssertLanded(t *testing.T, fx *dwCfgFix, writes [][]byte, extraSkip ...st
 	assert.Equal(t, "deny", plan, "the PATCH's value survives: sandbox.skill_policies.plan is deny")
 	assert.Empty(t, dwLostLeaves(w1doc, final, "sandbox.skill_policies.plan"),
 		"the PATCH lands on writer 1's file: nothing writer 1 wrote is lost")
-	assert.Empty(t, dwLostLeaves(dwDecode(t, fx.seed), final, extraSkip...),
+	assert.Empty(t, dwLostLeaves(dwDecode(t, fx.seed), final),
 		"every setting of the seeded file, and its unknown member, is still stored")
-	return final
 }
 
-// (a2): writer 1 is a named-change writer (its own change plus the conversion),
-// the case the "read before the lock" mutation turns red.
+// (a2): row 72 (a). Writer 1 is the real configure_provider tool, a named writer
+// (its own change of one provider's endpoint, handed to config.UpdateConfigFile),
+// parked inside the lock. The PATCH of plan to Deny, through a second REST object
+// over the folder (dwsSecondAPI, see the header), must wait for it and, once
+// writer 1 resumes, land on writer 1's file: the result holds plan: deny, writer
+// 1's change and every unrelated setting. This is the case the read-before-the-lock
+// mutation turns red.
 func dwConfigPatchAfterNamedWriter(t *testing.T) {
-	const writer1Port = float64(9001)
-	fx := dwNewConfigFixture(t)
+	const why = "row 72 (a): the PATCH of plan to deny while configure_provider is parked inside the config.json writer lock"
+	fx := dwsStart(t, dwsCurrentHome(t), true)
+	revision := dwsProviderRevision(t, fx, "ollama") // read before anything is parked
+	storedBytes := dwFileBytes(t, fx.cfgPath)
+	storedBefore := dwDecode(t, storedBytes)
+	rowsBefore := dwsProviders(t, storedBefore)
+
 	pk := dwParkFirstWrite(t, fx.cfgPath)
-	w1 := pk.Track(dwGo(func() error {
-		_, err := config.UpdateConfigFile(fx.cfgPath, func(m map[string]any) error {
-			dwSection(m, "gateway")["port"] = writer1Port
-			return nil
-		})
-		return err
-	}))
-	dwWaitWriteParked(t, pk, w1, "writer 1 (a named change of gateway.port)")
+	w1 := dwsStartTool(fx, pk, "configure_provider",
+		map[string]any{"name": "ollama", "api_base": dwsNewEndpointA, "expected_revision": revision})
+	dwWaitWriteParked(t, pk, w1.run, "writer 1 (configure_provider for ollama)")
 
-	patch := dwPatchWaits(t, fx, pk, "writer 1")
-	dwFinish(t, pk, w1, "writer 1", patch)
-	final := dwAssertLanded(t, fx, pk.Writes(), "gateway.port")
+	patch := dwsStartPatch(pk, dwsSecondAPI(fx), dwPatchBody)
+	dwWaitLockWaiter(t, "the PATCH of plan to deny", patch.run, patch.outcome, dwConfigFrame, dwPatchFrame)
+	dwsHeldBack(t, fx, pk, storedBytes, patch.run, "writer 1", "the PATCH")
+	dwsFinish(t, pk, w1.run, patch.run, "writer 1", "the PATCH")
+	require.Equal(t, http.StatusOK, patch.rec.Code,
+		"%s: the PATCH answers 200 once writer 1 released the lock: %s", why, patch.rec.Body.String())
 
-	w1doc := dwDecode(t, pk.Writes()[0])
-	port1, _ := dwAt(w1doc, "gateway", "port")
-	require.Equal(t, writer1Port, port1, "instrument: writer 1's own write carries its own change")
-	port, _ := dwAt(final, "gateway", "port")
-	assert.Equal(t, writer1Port, port,
+	writes := pk.Writes()
+	require.Len(t, writes, 2,
+		"%s: two replaces of config.json in all, writer 1's and the PATCH's own save (a third is a write nobody asked for)", why)
+	w1doc := dwDecode(t, writes[0])
+	require.Equal(t, dwsNewEndpointA, dwsProviders(t, w1doc)[0]["api_base"], "instrument: writer 1's own write carries its own change")
+	plan1, _ := dwAt(w1doc, "sandbox", "skill_policies", "plan")
+	require.NotEqual(t, "deny", plan1, "instrument: writer 1's file does not already hold deny, so the PATCH's change is observable")
+
+	finalBytes := dwFileBytes(t, fx.cfgPath)
+	assert.True(t, bytes.Equal(writes[1], finalBytes), "%s: the PATCH's write is the file that stays, nothing wrote after it", why)
+	final := dwDecode(t, finalBytes)
+	plan, _ := dwAt(final, "sandbox", "skill_policies", "plan")
+	assert.Equal(t, "deny", plan, "%s: the PATCH's value survives: sandbox.skill_policies.plan is deny", why)
+	rows := dwsProviders(t, final)
+	require.Len(t, rows, 2, "%s: both provider rows are stored", why)
+	assert.Equal(t, dwsNewEndpointA, rows[0]["api_base"],
 		"NM-01: writer 1's own change survives the PATCH, which read its document inside the lock and applied only its own change")
+	assert.Empty(t, dwsDiff(rowsBefore[0], rows[0], "api_base"), "%s: every other member of the changed provider row stays as stored", why)
+	assert.Empty(t, dwsDiff(rowsBefore[1], rows[1]), "%s: the other provider row stays as stored", why)
+	assert.Empty(t, dwLostLeaves(storedBefore, final, "providers", "sandbox.skill_policies.plan"),
+		"%s: every other setting of the stored file, and its unknown member, is still stored", why)
+}
+
+// dwsSecondAPI is a second REST handler object over the started folder and its
+// agent loop, built the way nsBootWith builds the first one. It has its own config
+// write lock (restAPI.configMu), so a request through it meets a parked writer at
+// the config.json writer lock and not at the gateway object's configMu, which the
+// system tools hold first (see the header).
+func dwsSecondAPI(fx *dwsFixture) *restAPI {
+	return &restAPI{agentLoop: fx.st.api.agentLoop, homePath: fx.st.api.homePath}
+}
+
+// dwsStartPatch starts the PATCH of dwPatchBody against a REST object, in its
+// own goroutine, through the handler itself with the administrator role the REST
+// tests give a request. The route table's sign-in and bearer are not what NM-01
+// is about, so no route table is built for a folder that has none.
+func dwsStartPatch(pk *dwParker, api *restAPI, body string) *dwPatch {
+	r := httptest.NewRequest(http.MethodPatch, "/api/v1/security/permissions", strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	p := &dwPatch{rec: httptest.NewRecorder()}
+	p.run = pk.Track(dwGo(func() error {
+		api.HandlePermissionSettings(p.rec, withAdminRole(r))
+		return nil
+	}))
+	return p
 }
 
 // (e): one process, the sidecar flock turned into a no-op (as on Windows), so
