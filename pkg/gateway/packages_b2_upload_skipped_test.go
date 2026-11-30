@@ -96,12 +96,15 @@ func TestPackagesB2BuiltBundleIsFormat2AndImports(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, elements, 3)
 	for i, raw := range elements {
-		el := raw.(map[string]any)
+		el, isObj := raw.(map[string]any)
+		require.True(t, isObj, "element %d is an object", i)
 		require.Equal(t, "agent", el["type"])
 		require.Equal(t, names[i], el["name"], "FR-006: elements are ordered by name, then source ID")
 		require.NotContains(t, el, "ref", "format 2 does not write ref (B3 adds it)")
 		require.NotContains(t, el, "requires", "format 2 does not write requires (B3 adds it)")
-		require.Greater(t, el["bytes"].(float64), float64(0))
+		size, isNum := el["bytes"].(float64)
+		require.True(t, isNum, "element %d carries a numeric byte size", i)
+		require.Greater(t, size, float64(0))
 	}
 	require.Contains(t, manifest, "left_out")
 	selection, ok := manifest["selection"].(map[string]any)

@@ -31,13 +31,21 @@ type b2UndoOpts struct {
 
 // not-wire-format: test bookkeeping of one apply run.
 type b2UndoRun struct {
-	api      *restAPI
-	ws       string
-	staging  string
-	calls    []string // agent IDs of the publications, in order
-	reloads  int
-	atReload []string // published agents whose record still existed when the reload ran
-	got      packageHTTP
+	api     *restAPI
+	ws      string
+	staging string
+	calls   []string // agent IDs of the publications, in order
+	reloads int
+	got     packageHTTP
+
+	// journalDocs/journalRaws are the extended journal (B2A-15) as readable at
+	// each publication, in publication order — B2A-15 writes it again before
+	// each publication, so every publication must see it with the full list.
+	journalDocs []map[string]any
+	journalRaws [][]byte
+
+	// audit is the run's audit sink when a test installs it (prepare).
+	audit *[]b2AuditEntry
 }
 
 func b2RunUndo(t *testing.T, o b2UndoOpts) *b2UndoRun {
@@ -53,11 +61,6 @@ func b2RunUndo(t *testing.T, o b2UndoOpts) *b2UndoRun {
 	r.staging = b2Preview(t, api, names...).StagingId
 	packageT5.Reload = func() (bool, error) {
 		r.reloads++
-		for _, id := range r.calls {
-			if _, err := os.Stat(filepath.Join(agentstore.RecordsDir(api.homePath), id+".json")); err == nil {
-				r.atReload = append(r.atReload, id)
-			}
-		}
 		return true, nil
 	}
 	hookAt := o.hookAt
@@ -68,6 +71,16 @@ func b2RunUndo(t *testing.T, o b2UndoOpts) *b2UndoRun {
 		id := strings.TrimSuffix(filepath.Base(from), ".pending")
 		r.calls = append(r.calls, id)
 		n := len(r.calls)
+		// B2A-15: the journal is durable again before each publication. A
+		// journal that exists but cannot be read is noted and fails the test
+		// after the apply; an unreadable journal is never a clean reading.
+		doc, raw, present, err := b2ReadRawJSONIfPresent(b2JournalPath(r.api.homePath, r.staging))
+		if err != nil {
+			t.Errorf("the journal of %s is readable at publication %d: %v", r.staging, n, err)
+		} else if present {
+			r.journalDocs = append(r.journalDocs, doc)
+			r.journalRaws = append(r.journalRaws, raw)
+		}
 		if o.hook != nil && n == hookAt {
 			o.hook(t, r, append([]string(nil), r.calls[:n-1]...))
 		}
@@ -79,54 +92,60 @@ func b2RunUndo(t *testing.T, o b2UndoOpts) *b2UndoRun {
 	if o.prepare != nil {
 		o.prepare(t, r)
 	}
-	r.got = callPackageApply(t, api, r.staging, b2ApplyIDBody(t, r.ws))
+	r.got = callPackageApply(t, api, r.staging, b2ApplyBody(t, r.ws))
 	return r
 }
 
-// doc is the operation record as stored; wire is the lookup route's answer.
-func (r *b2UndoRun) doc(t *testing.T) map[string]any {
-	t.Helper()
-	return b2ReadOperation(t, r.api.homePath, b2ApplyID)
-}
-
-func (r *b2UndoRun) wire(t *testing.T) map[string]any {
-	t.Helper()
-	return b2Wire(t, r.api, b2ApplyID)
-}
-
-// ids are the new agent IDs in manifest order, from the stored record.
+// ids are the new agent IDs in manifest order, read from the journal the run
+// captured at its first publication (B2A-15: the journal lists every agent of
+// the import; after the end the journal is gone, so the capture is the record).
 func (r *b2UndoRun) ids(t *testing.T) []string {
 	t.Helper()
-	rows, ok := r.doc(t)["items"].([]any)
-	require.True(t, ok, "the record lists every item")
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, b2String(t, row.(map[string]any), "new_id"))
+	require.NotEmpty(t, r.journalDocs,
+		"the journal was readable at the first publication (B2A-15); nothing was captured")
+	return b2JournalIDs(t, r.journalDocs[0])
+}
+
+// answer is the apply's answer body as generic JSON.
+func (r *b2UndoRun) answer(t *testing.T) map[string]any {
+	t.Helper()
+	return b2JSON(t, r.got.Body)
+}
+
+// removedRows lists the removed_with_work rows the answer names: the removed
+// agents with the cascade's counts (B2A-19, B2A-21; no why). The contract is
+// not frozen yet, so the locator accepts the array at the answer's top level or
+// under details, but the name is the concept's.
+func (r *b2UndoRun) removedRows(t *testing.T) []map[string]any {
+	t.Helper()
+	doc := r.answer(t)
+	rows, _ := doc["removed_with_work"].([]any)
+	if rows == nil {
+		details, _ := doc["details"].(map[string]any)
+		if details != nil {
+			rows, _ = details["removed_with_work"].([]any)
+		}
+	}
+	out := make([]map[string]any, 0, len(rows))
+	for _, raw := range rows {
+		row, isObj := raw.(map[string]any)
+		require.True(t, isObj, "removed_with_work rows are objects")
+		out = append(out, row)
 	}
 	return out
 }
 
-func (r *b2UndoRun) undo(t *testing.T) map[string]any {
+// b2RemovedWork returns the removed_with_work row of agent id. There is no
+// why: every published agent goes through the cascade (re-pointing table).
+func b2RemovedWork(t *testing.T, r *b2UndoRun, id string) map[string]any {
 	t.Helper()
-	undo, ok := r.wire(t)["undo"].(map[string]any)
-	require.True(t, ok, "the lookup carries the undo")
-	return undo
-}
-
-// b2RemovedWork returns the removed_with_work row of agent id and checks its
-// reason. Revision 7 has no kept list at all.
-func b2RemovedWork(t *testing.T, undo map[string]any, id, why string) map[string]any {
-	t.Helper()
-	require.NotContains(t, undo, "kept", "revision 7 keeps no agent")
-	rows, _ := undo["removed_with_work"].([]any)
-	for _, raw := range rows {
-		row := raw.(map[string]any)
+	for _, row := range r.removedRows(t) {
 		if row["new_id"] == id {
-			require.Equal(t, why, row["why"], "reason precedence: changed, then used, then not_checked")
+			require.NotContains(t, row, "why", "B2A-18: no why, every published agent goes through the cascade")
 			return row
 		}
 	}
-	require.Failf(t, "agent missing from removed_with_work", "agent %s not in %v", id, rows)
+	require.Failf(t, "agent missing from removed_with_work", "agent %s not in %v", id, r.removedRows(t))
 	return nil
 }
 
@@ -136,12 +155,6 @@ func b2WorkCount(t *testing.T, row map[string]any, key string) float64 {
 	value, ok := row[key].(float64)
 	require.True(t, ok, "removed_with_work row carries %s: %v", key, row)
 	return value
-}
-
-func b2RequireNoRemovedWork(t *testing.T, undo map[string]any) {
-	t.Helper()
-	rows, _ := undo["removed_with_work"].([]any)
-	require.Empty(t, rows, "an agent on the light path has no removed_with_work entry")
 }
 
 // b2OtherAgent is the second agent a shared chat names (a session shared by two

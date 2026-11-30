@@ -3,12 +3,10 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/stretchr/testify/require"
 )
 
@@ -49,7 +47,7 @@ func b2GatewayPartsFor(t *testing.T, ids, names []string, version int) ([]tarPar
 	require.Len(t, ids, len(names))
 	parts := []tarPart{{name: "manifest.json"}}
 	files := map[string]any{}
-	elements := []map[string]any{}
+	elements := make([]map[string]any, 0, len(names))
 	for i, name := range names {
 		id := ids[i]
 		record := mainRecord(id, name, "B2 test agent")
@@ -91,43 +89,36 @@ func b2JSON(t *testing.T, raw []byte) map[string]any {
 	return doc
 }
 
-func b2Request(t *testing.T, api *restAPI, method, path, body string) packageHTTP {
-	t.Helper()
-	req := packageAuthRequest(t, method, path, strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	return serveRegisteredPackage(t, api, req)
+// b2JournalPath is the extended S1a journal of staging id (B2A-15):
+// backups/.staging/<staging_id>/journal.json. There is no operation record:
+// the one journal is the only recovery record (founder 28 Nov, Q4).
+func b2JournalPath(home, stagingID string) string {
+	return filepath.Join(home, "backups", ".staging", stagingID, omnpkg.JournalName)
 }
 
-func b2OperationPath(home, id string) string {
-	return filepath.Join(home, "backups", ".imports", id, "operation.json")
-}
-
-func b2ReadOperation(t *testing.T, home, id string) map[string]any {
+// b2JournalIDs is the ordered list of new agent IDs of a journal document
+// (B2A-15: the journal is extended from one new_agent_id to an ordered list).
+func b2JournalIDs(t *testing.T, doc map[string]any) []string {
 	t.Helper()
-	raw, err := os.ReadFile(b2OperationPath(home, id))
-	require.NoError(t, err, "B2 operation.json must be durable")
-	return b2JSON(t, raw)
-}
-
-func b2ApplyBody(t *testing.T, ws, id, digest string) string {
-	t.Helper()
-	doc := map[string]any{"mode": "new", "workspace_id": ws}
-	if id != "" {
-		doc["import_id"] = id
+	rows, ok := doc["new_agent_ids"].([]any)
+	require.True(t, ok, "B2A-15: the journal lists the new agent IDs in order; doc=%v", doc)
+	out := make([]string, 0, len(rows))
+	for _, row := range rows {
+		id, ok := row.(string)
+		require.True(t, ok, "B2A-15: the journal's list holds agent ID strings; doc=%v", doc)
+		out = append(out, id)
 	}
-	if digest != "" {
-		doc["plan_digest"] = digest
-	}
-	raw, err := json.Marshal(doc)
+	return out
+}
+
+// b2ApplyBody is the apply request body: mode and the destination workspace.
+// There is no client import_id and no plan digest (B8 defers the look-up; the
+// trim drops plan_digest).
+func b2ApplyBody(t *testing.T, ws string) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"mode": "new", "workspace_id": ws})
 	require.NoError(t, err)
 	return string(raw)
-}
-
-func b2Stage(t *testing.T, api *restAPI, names ...string) map[string]any {
-	t.Helper()
-	got := callPackageImport(t, api, b2GatewayBundle(t, names, 1))
-	require.Equal(t, http.StatusCreated, got.Code, "B2 supports every agent of a v1/v2 bundle; body=%s", got.Body)
-	return b2JSON(t, got.Body)
 }
 
 func b2String(t *testing.T, doc map[string]any, key string) string {

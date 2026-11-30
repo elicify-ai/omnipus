@@ -80,7 +80,9 @@ func b2AssertWriterPayload(t *testing.T, doc map[string]any, payload map[string]
 	record := row(recordPath(id))
 	require.Equal(t, sha256hex(payload[recordPath(id)]), record["sha256"], "record row hashes the record entry")
 	require.Equal(t, float64(len(payload[recordPath(id)])), record["size"], "record row sizes the record entry")
-	require.Equal(t, record["size"].(float64)+float64(len(testSoulBody))+float64(len(testAgentBody)), el["bytes"],
+	recordSize, isNum := record["size"].(float64)
+	require.True(t, isNum, "the record row carries a numeric size")
+	require.Equal(t, recordSize+float64(len(testSoulBody))+float64(len(testAgentBody)), el["bytes"],
 		"element bytes = record + SOUL.md + AGENT.md (the two prompt files sized from the source)")
 }
 
@@ -109,7 +111,9 @@ func TestB2WriterFormatAndOrder(t *testing.T) {
 	elements, ok := doc["elements"].([]any)
 	require.True(t, ok)
 	require.Len(t, elements, 3)
-	wantOrder := []string{"manifest.json"}
+	// manifest first, then three files per agent (B2A-05/06: the tar order).
+	wantOrder := make([]string, 0, 1+len(elements)*3)
+	wantOrder = append(wantOrder, "manifest.json")
 	for i, id := range []string{"a", "b", "z"} {
 		el, ok := elements[i].(map[string]any)
 		require.True(t, ok)
@@ -118,9 +122,7 @@ func TestB2WriterFormatAndOrder(t *testing.T) {
 		require.NotContains(t, el, "requires", "format 2 does not write requires (B3 adds it)")
 		require.NotContains(t, el, "owner")
 		require.Equal(t, float64(1), el["schema"])
-		for _, path := range []string{recordPath(id), soulPath(id), instructionsPath(id)} {
-			wantOrder = append(wantOrder, path)
-		}
+		wantOrder = append(wantOrder, recordPath(id), soulPath(id), instructionsPath(id))
 		name := map[string]string{"a": "alpha", "b": "Alpha", "z": "Zulu"}[id]
 		b2AssertWriterPayload(t, doc, decoded.Payload, id, name, el)
 	}

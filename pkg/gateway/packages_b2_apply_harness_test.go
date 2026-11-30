@@ -14,15 +14,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// b2ApplyID is the client-supplied import_id every B2 apply and recovery test
-// uses (spec B2-S-055: the client UUID is the durable operation identity).
-const b2ApplyID = "66666666-6666-4666-8666-666666666666"
-
-// b2ApplyIDBody is the apply request body naming b2ApplyID, with no plan digest.
-func b2ApplyIDBody(t *testing.T, ws string) string {
-	t.Helper()
-	return b2ApplyBody(t, ws, b2ApplyID, "")
-}
+// b2FixtureStagingID is the staging folder of every B2 fixture that stands for
+// an interrupted import; its journal lives at
+// backups/.staging/b2FixtureStagingID/journal.json (B2A-15). An apply run uses
+// the real staging ID its upload created; this constant is only for fixtures
+// the tests write by hand.
+const b2FixtureStagingID = "22222222-2222-4222-8222-222222222222"
 
 // b2ListDir lists the entry names of dir, sorted. Only a directory that does not
 // exist is empty ("nothing was written there yet"); every other read problem
@@ -123,12 +120,15 @@ func (o *b2Observer) check(t *testing.T, what string) {
 	}
 }
 
-// Snapshot only stores that prepare is forbidden to change, not staging (which
-// legitimately changes on upload), temporary files or lock sidecars.
+// Snapshot only stores that prepare is forbidden to change, temporary files or
+// lock sidecars. backups/.staging is watched because a refusal must leave no
+// journal behind either (B2A-13: nothing written and no journal kept); the
+// staging registry itself is in memory, so the folder only changes when the
+// import writes the journal.
 func b2StoreImage(t *testing.T, home string) map[string]string {
 	t.Helper()
 	image := map[string]string{}
-	for _, root := range []string{"entities/agents", "agents", "workspaces", "entities/workspaces", "entities/delegation", "backups/.imports"} {
+	for _, root := range []string{"entities/agents", "agents", "workspaces", "entities/workspaces", "entities/delegation", "backups/.staging"} {
 		path := filepath.Join(home, root)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			continue

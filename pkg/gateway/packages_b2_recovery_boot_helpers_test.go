@@ -10,12 +10,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/stretchr/testify/require"
 )
@@ -83,8 +83,8 @@ func b2FirstStartSettled(t *testing.T, home string) {
 // b2BootAgentID is the ID of agent i (0-based) in a real start-up fixture.
 func b2BootAgentID(i int) string { return fmt.Sprintf("11111111-1111-4111-8111-%012d", i+1) }
 
-// b2BootSeed is b2BootSeedState plus the operation record on disk (state
-// applying): the home a gateway that stopped mid-import leaves behind.
+// b2BootSeed is b2BootSeedState plus the extended journal on disk (state
+// started, B2A-15): the home a gateway that stopped mid-import leaves behind.
 func b2BootSeed(t *testing.T, home string, kinds []string, pendings, published int) *b2RecoveryFixture {
 	t.Helper()
 	f := b2BootSeedState(t, home, kinds, pendings, published)
@@ -93,29 +93,28 @@ func b2BootSeed(t *testing.T, home string, kinds []string, pendings, published i
 }
 
 // b2BootSeedState writes under home the state an import of len(kinds) agents
-// leaves, without its operation record (f.doc is built, not written): W with
-// one earlier team member, the first `pendings` agents as real pending records
-// with their owned files, and the first `published` agents renamed, on W's team
-// with their self-row. kinds holds "main" or "worker" per agent (a main agent is
-// a custom, chat-capable agent; a worker is not). It is b2RecoverySeed without
-// the REST API.
+// leaves, without its journal (f.doc is built, not written): W with one earlier
+// team member, the first `pendings` agents as real pending records with their
+// owned files, and the first `published` agents renamed, on W's team with their
+// self-row. kinds holds "main" or "worker" per agent (a main agent is a custom,
+// chat-capable agent; a worker is not). It is b2RecoverySeed without the REST
+// API.
 func b2BootSeedState(t *testing.T, home string, kinds []string, pendings, published int) *b2RecoveryFixture {
 	t.Helper()
 	ws := b2BootWorkspaceID
 	require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{ID: ws, Name: "B2 recovery", Status: "active", CoreTeam: []string{b2BootExistingMember}}))
-	f := &b2RecoveryFixture{home: home, ws: ws, id: "33333333-3333-4333-8333-333333333333"}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	f := &b2RecoveryFixture{home: home, ws: ws, staging: b2FixtureStagingID}
 	store := agentstore.New(home)
 	edges := []workspace.DelegationEdge{{FromAgent: "foreign-x", ToAgent: "foreign-y"}}
+	ids := make([]string, 0, len(kinds))
 	for i, kind := range kinds {
 		id := b2BootAgentID(i)
 		name := fmt.Sprintf("B2 Agent %d", i+1)
 		soul, md := "B2 owned soul "+name, "B2 owned instructions "+name
 		depth := 10 // fixed historical self-row for ownership, not current settings
 		row := workspace.DelegationEdge{FromAgent: id, ToAgent: id, Modes: []workspace.DelegationMode{"direct", "task"}, Depth: &depth}
-		item := map[string]any{"seq": i + 1, "source_id": fmt.Sprintf("b2-source-%02d", i), "source_name": name,
-			"final_name": name, "new_id": id, "agent_kind": kind, "seeded_self_row": row,
-			"owned_files": map[string]any{"soul_sha256": sha256hex([]byte(soul)), "agent_md_sha256": sha256hex([]byte(md))}}
+		item := map[string]any{"source_id": fmt.Sprintf("b2-source-%02d", i), "final_name": name,
+			"new_id": id, "agent_kind": kind, "seeded_self_row": row}
 		agentType := config.AgentTypeWorker
 		if kind == "main" {
 			agentType = config.AgentTypeCustom
@@ -140,14 +139,13 @@ func b2BootSeedState(t *testing.T, home string, kinds []string, pendings, publis
 			addTeamMember(t, home, ws, id)
 			edges = append(edges, row)
 		}
+		ids = append(ids, id)
 		f.items = append(f.items, item)
 	}
 	f.edges = edges
 	f.saveEdges(t)
-	f.doc = map[string]any{"import_id": f.id, "staging_id": "22222222-2222-4222-8222-222222222222",
-		"package_sha256": sha256hex([]byte("independent crash fixture")), "mode": "new", "workspace_id": ws,
-		"created_at": now, "updated_at": now, "state": "applying", "items": f.items,
-		"result_inputs": map[string]any{"needs_secrets": []any{}, "changed_since_preview": []any{}}}
+	f.doc = map[string]any{"state": string(omnpkg.JournalStarted), "staging_id": f.staging,
+		"workspace_id": ws, "new_agent_ids": ids}
 	return f
 }
 

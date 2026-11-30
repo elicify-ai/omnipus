@@ -15,8 +15,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// B2-S-050 and B2-S-051: a 3-agent preview and the import it feeds. D3 row 2:
-// one name equals an existing agent, two names equal each other.
+// B2A-11 and B2A-12: a 3-agent preview and the import it feeds. The preview
+// lists every agent in manifest order with B1's clash suffixes, carries no
+// plan_digest (B2A-11), and the apply creates every agent first, publishes them
+// one at a time (the last publication is the commit point), then reloads once,
+// writes one package_import audit entry carrying agent_count, and answers 200
+// with the created rows in manifest order — no import_id anywhere (B8).
 func TestPackagesB2PreviewAndApplyOrder(t *testing.T) {
 	api := packageAPI(t)
 	usePackageSeams(t)
@@ -25,49 +29,53 @@ func TestPackagesB2PreviewAndApplyOrder(t *testing.T) {
 	ws := createWorkspaceViaAPI(t, api, "Destination", "")
 	reloads := 0
 	packageT5.Reload = func() (bool, error) { reloads++; return true, nil }
-	prev := b2Stage(t, api, "X", "Y", "Y")
-	rows, ok := prev["will_add"].([]any)
-	require.True(t, ok, "B2-S-050: the preview lists every agent")
-	names := []string{}
-	for _, raw := range rows {
-		names = append(names, b2String(t, raw.(map[string]any), "proposed_name"))
-	}
-	require.Equal(t, []string{"X (imported)", "Y", "Y (imported)"}, names, "B2-S-050: manifest order, clash suffixes")
-	digest := b2String(t, prev, "plan_digest")
-	require.NotEmpty(t, digest, "B2-S-050: the preview carries the plan digest")
 
-	got := callPackageApply(t, api, b2String(t, prev, "staging_id"), b2ApplyBody(t, ws, b2ApplyID, digest))
-	require.Equal(t, http.StatusOK, got.Code, "B2-S-051: body=%s", got.Body)
+	staged := callPackageImport(t, api, b2GatewayBundle(t, []string{"X", "Y", "Y"}, 1))
+	require.Equal(t, http.StatusCreated, staged.Code, "B2A-11: the 3-agent bundle stages; body=%s", staged.Body)
+	require.NotContains(t, string(staged.Body), "plan_digest", "B2A-11: the preview carries no plan_digest")
+	prev := b2JSON(t, staged.Body)
+	staging := b2String(t, prev, "staging_id")
+	rows, ok := prev["will_add"].([]any)
+	require.True(t, ok, "B2A-11: the preview lists every agent")
+	names := make([]string, 0, len(rows))
+	for _, raw := range rows {
+		added, isObj := raw.(map[string]any)
+		require.True(t, isObj, "B2A-11: will_add rows are objects")
+		names = append(names, b2String(t, added, "proposed_name"))
+	}
+	require.Equal(t, []string{"X (imported)", "Y", "Y (imported)"}, names, "B2A-11: manifest order, clash suffixes")
+
+	got := callPackageApply(t, api, staging, b2ApplyBody(t, ws))
+	require.Equal(t, http.StatusOK, got.Code, "B2A-12: body=%s", got.Body)
+	require.NotContains(t, string(got.Body), "import_id", "B2A-12: the answer carries no import_id (B8)")
 	result := b2JSON(t, got.Body)
-	require.Equal(t, b2ApplyID, result["import_id"], "B2-S-051: the answer names the import")
 	created, ok := result["created"].([]any)
 	require.True(t, ok)
-	require.Len(t, created, 3, "B2-S-051: three created rows")
+	require.Len(t, created, 3, "B2A-12: three created rows")
 	seen := map[string]bool{"b2-source-00": true, "b2-source-01": true, "b2-source-02": true}
 	team := workspaceTeam(t, api.homePath, ws)
 	for i, raw := range created {
-		row := raw.(map[string]any)
+		row, isObj := raw.(map[string]any)
+		require.True(t, isObj, "created rows are objects")
 		require.Equal(t, names[i], row["name"], "created rows keep manifest order")
 		id := b2String(t, row, "new_id")
 		require.False(t, seen[id], "a fresh ID, different from every source ID and every earlier new ID")
 		seen[id] = true
 		require.Contains(t, team, id, "each agent is on the workspace team")
 	}
-	require.Equal(t, "done", b2Wire(t, api, b2ApplyID)["state"], "B2-S-051: the lookup reads done")
-	doc := b2ReadOperation(t, api.homePath, b2ApplyID)
-	require.Equal(t, "done", doc["state"])
-	require.NotEmpty(t, doc["committed_at"], "B2-S-051: committed_at is set")
-	require.Equal(t, 1, reloads, "B2-S-051: one reload for the whole import")
+	require.Equal(t, 1, reloads, "B2A-12: one reload for the whole import")
 	imports := b2AuditKinds(*audits, "import")
-	require.Len(t, imports, 1, "B2-S-051: one audit entry for the whole import")
-	require.Equal(t, "3", imports[0].fields["agent_count"], "B2-S-051: the entry carries agent_count 3")
+	require.Len(t, imports, 1, "B2A-12: one audit entry for the whole import")
+	require.Equal(t, staging, imports[0].fields["staging_id"], "the audit entry names the import's staging")
+	require.Equal(t, "3", imports[0].fields["agent_count"], "B2A-12: the entry carries agent_count 3")
+	b2SettledStaging(t, api.homePath, staging)
 }
 
-// B2-S-056: name Z with every suffix up to (imported 99) taken (D3 row 4). The
-// one-agent form is the B1 rule carried over (it already holds on the base, so
-// it is a guard, not RED proof). The three-agent form is what B2 adds (spec
-// test dataset: one agent of several): the refusal comes before any write for
-// the other agents too and before the operation record.
+// B2A-11: name Z with every suffix up to (imported 99) taken. The refusal comes
+// before any write for any agent of the bundle and before the journal (B2A-15
+// writes the journal before the first pending create). The one-agent form is
+// the B1 rule carried over (it already holds on the base, so it is a guard, not
+// RED proof); the three-agent form is what B2 adds.
 func TestPackagesB2NameSuffixExhausted(t *testing.T) {
 	for _, names := range [][]string{{"Writer"}, {"First", "Second", "Writer"}} {
 		t.Run(fmt.Sprintf("%d_agents", len(names)), func(t *testing.T) {
@@ -77,21 +85,22 @@ func TestPackagesB2NameSuffixExhausted(t *testing.T) {
 			prev := b2Preview(t, api, names...)
 			seedClashNames(t, api, writerClashNames(99))
 			before := b2StoreImage(t, api.homePath)
-			got := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
+			got := callPackageApply(t, api, prev.StagingId, b2ApplyBody(t, ws))
 			er := requirePackageStatus(t, got, http.StatusConflict, "name_suffix_exhausted")
-			require.Equal(t, "Writer", packageDetail(er, "name"), "B2-S-056: details.name")
-			require.Equal(t, before, b2StoreImage(t, api.homePath), "B2-S-056: nothing written, for any agent of the bundle")
-			require.NoFileExists(t, b2OperationPath(api.homePath, b2ApplyID), "B2-S-056: no operation record")
+			require.Equal(t, "Writer", packageDetail(er, "name"), "B2A-11: details.name")
+			require.Equal(t, before, b2StoreImage(t, api.homePath), "B2A-11: nothing written, for any agent of the bundle")
+			require.NoFileExists(t, b2JournalPath(api.homePath, prev.StagingId), "B2A-11: no journal is kept")
 		})
 	}
 }
 
-// B2-S-058: the record is durable before the first write (W1) and holds the
-// first agent's revision before its publication (W2). W1 is observed at the
-// directory sync that follows the record's first rename (the existing fault
-// hook sees every sync, and returns nil here); W2 at the first publication
-// seam. The scenario's own pause seam at the first pending create does not
-// exist, so this reads the same two points through the seams that do.
+// B2A-15 (with B2A-22): the journal is durable before the first write (W1) and
+// readable again before each publication (W2), and holds the ordered list of
+// new agent IDs plus the workspace, no secret and no file content. W1 is
+// observed at the staging folder's directory sync (WriteFileAtomicSyncDir);
+// W2 at each publication seam. The one-agent form pins the journal shape on a
+// landing base that already imports one agent; the three-agent form is the B2
+// behaviour.
 func TestPackagesB2RecordPrecedesPublish(t *testing.T) {
 	for _, names := range [][]string{{"Agent 1"}, {"Agent 1", "Agent 2", "Agent 3"}} {
 		t.Run(fmt.Sprintf("%d_agents", len(names)), func(t *testing.T) { b2RecordPrecedesPublish(t, names) })
@@ -103,31 +112,31 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 	usePackageSeams(t)
 	packageT5.Reload = func() (bool, error) { return true, nil }
 	ws := createWorkspaceViaAPI(t, api, "Destination", "")
-	dataset := b2PlantD6(t, api.homePath, len(names)) // CHECK F4/M14: the record is scanned for them
+	dataset := b2PlantD6(t, api.homePath, len(names)) // CHECK F4: the journal is scanned for them
 	prev := b2Preview(t, api, names...)
-	opPath := b2OperationPath(api.homePath, b2ApplyID)
-	opDir := filepath.Dir(opPath)
+	journalPath := b2JournalPath(api.homePath, prev.StagingId)
+	stagingDir := filepath.Dir(journalPath)
 	records, agents := agentstore.RecordsDir(api.homePath), filepath.Join(api.homePath, "agents")
 	beforeRecords, beforeAgents := b2DirNames(t, records), b2DirNames(t, agents)
 	beforeTeam, err := workspaceTeamObserved(api.homePath, ws)
 	require.NoError(t, err, "the team could be observed before the import")
 
-	// CHECK F7: the two observation points below run inside seams, where a
-	// failed require would be on the wrong goroutine. They note what they could not
-	// read and the test asserts it right after the apply; a record or store that
-	// cannot be read is never the same as "nothing was written".
+	// CHECK F7: the observation points below run inside seams, where a failed
+	// require would be on the wrong goroutine. They note what they could not
+	// read and the test asserts it right after the apply; a journal or store
+	// that cannot be read is never the same as "nothing was written".
 	obs := &b2Observer{}
 	var w1 map[string]any
 	var w1Raw []byte
 	var w1Records, w1Agents, w1Team []string
 	t.Cleanup(fileutil.SetDirSyncFaultForTest(func(dir string) error {
-		if dir != opDir || w1 != nil {
+		if dir != stagingDir || w1 != nil {
 			return nil
 		}
-		doc, raw, present, err := b2ReadRawJSONIfPresent(opPath)
+		doc, raw, present, err := b2ReadRawJSONIfPresent(journalPath)
 		obs.note(err)
 		if !present {
-			return nil // not written yet: the sync of the operation folder before the record
+			return nil // not written yet: a staging sync before the journal
 		}
 		listedRecords, err := b2ListDir(records)
 		obs.note(err)
@@ -139,80 +148,67 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 		return nil
 	}))
 
-	var w2 map[string]any
-	var w2Raw []byte
-	var w2First, w2Folder string
-	var w2Mode, w2DirMode os.FileMode
-	var w2Entries []string
+	// B2A-15: the journal is written again before each publication; capture it
+	// at every publication so the test sees a durable, complete journal at each.
+	var atPublish []map[string]any
+	var atPublishRaw [][]byte
+	var w2First string
+	var w2Mode os.FileMode
 	packageT5.PublishRename = func(from, _ string) error {
-		if w2 != nil {
-			return nil
-		}
 		w2First = strings.TrimSuffix(filepath.Base(from), ".pending")
-		doc, raw, present, err := b2ReadRawJSONIfPresent(opPath)
+		doc, raw, present, err := b2ReadRawJSONIfPresent(journalPath)
 		obs.note(err)
 		if !present {
+			t.Errorf("B2A-15: the journal is readable before publication %d", len(atPublish)+1)
 			return nil
 		}
-		w2, w2Raw, w2Folder = doc, raw, filepath.Dir(opPath)
-		info, err := os.Stat(opPath)
+		atPublish = append(atPublish, doc)
+		atPublishRaw = append(atPublishRaw, raw)
+		info, err := os.Stat(journalPath)
 		obs.note(err)
-		if err == nil {
+		if err == nil && w2Mode == 0 {
 			w2Mode = info.Mode().Perm()
 		}
-		dirInfo, err := os.Stat(w2Folder)
-		obs.note(err)
-		if err == nil {
-			w2DirMode = dirInfo.Mode().Perm()
-		}
-		listed, err := b2ListDir(w2Folder)
-		obs.note(err)
-		w2Entries = listed
 		return nil
 	}
-	got := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
+	got := callPackageApply(t, api, prev.StagingId, b2ApplyBody(t, ws))
 	require.Equal(t, http.StatusOK, got.Code, "body=%s", got.Body)
-	obs.require(t, "the operation record, the stores and the team at W1 and W2")
+	obs.require(t, "the journal, the stores and the team at W1 and at every publication")
 
-	require.NotNil(t, w1, "W1: the record was durable (renamed and synced) at some point")
-	require.Equal(t, "applying", w1["state"], "W1: the first durable record reads applying")
-	require.NotContains(t, w1, "committed_at", "W1: not committed")
-	items, ok := w1["items"].([]any)
-	require.True(t, ok)
-	require.Len(t, items, len(names), "W1: every item is listed")
-	for _, raw := range items {
-		item := raw.(map[string]any)
-		id := b2String(t, item, "new_id")
-		require.NotContains(t, item, "revision", "W1: no revision before the pending create")
-		require.NotContains(t, w1Records, id+".pending", "W1: no pending record exists yet")
-		require.NotContains(t, w1Agents, id, "W1: no agent folder exists yet")
-	}
+	// W1: the journal was durable (renamed and synced) before any agent write.
+	require.NotNil(t, w1, "W1: the journal was durable (renamed and synced) before the first create")
+	require.Equal(t, "started", w1["state"], "W1: the durable journal reads started")
+	ids := b2JournalIDs(t, w1)
+	require.Len(t, ids, len(names), "W1: the journal lists every agent of the import before the first create (B2A-15)")
+	require.Equal(t, ws, b2String(t, w1, "workspace_id"), "W1: the journal names the destination workspace")
 	require.Equal(t, beforeRecords, w1Records, "W1: the records folder is untouched")
 	require.Equal(t, beforeAgents, w1Agents, "W1: the agents folder is untouched")
 	require.Equal(t, beforeTeam, w1Team, "W1: the team is untouched")
 
-	require.NotNil(t, w2, "W2: the record was readable at the first publication")
-	require.Equal(t, "applying", w2["state"])
-	require.NotContains(t, w2, "committed_at")
-	w2Items, ok := w2["items"].([]any)
-	require.True(t, ok)
-	require.NotEmpty(t, w2Items)
-	first := w2Items[0].(map[string]any)
-	require.Equal(t, w2First, b2String(t, first, "new_id"), "W2: the first publication is item 1")
-	require.NotEmpty(t, first["revision"], "W2: item 1's revision is durable before its rename")
-	require.Contains(t, first, "owned_files")
-	require.Contains(t, first, "seeded_self_row")
-	require.Equal(t, os.FileMode(0o600), w2Mode, "the operation record is private")
-	require.Equal(t, os.FileMode(0o700), w2DirMode, "the operation folder is private")
-	require.Equal(t, []string{"operation.json"}, w2Entries, "the operation folder holds no other file")
+	// W2: every publication saw the journal, with the same complete ordered list.
+	require.NotEmpty(t, atPublish, "W2: at least one publication ran")
+	require.Equal(t, w2First, ids[0], "W2: the first publication publishes the journal's first agent")
+	require.Len(t, atPublish, len(names), "W2: the journal was readable at every publication (B2A-15 writes it again before each)")
+	for i, doc := range atPublish {
+		require.Equal(t, ids, b2JournalIDs(t, doc), "W2: publication %d saw the complete ordered list", i+1)
+	}
+	require.Equal(t, os.FileMode(0o600), w2Mode, "the journal file is private")
 
-	// B2-S-058 / D6: the record holds no canary at W1, at W2 or when the apply is
-	// done (CHECK F4, M14). The scan reads the exact bytes the assertions above read,
-	// and trips on a canary planted into the same bytes (b2RequireNoD6).
-	finalRaw, err := os.ReadFile(opPath)
-	require.NoError(t, err, "the final operation record is readable")
-	b2RequireNoD6(t, dataset, map[string][]byte{"W1": w1Raw, "W2": w2Raw, "the final record": finalRaw},
-		[]string{"W1", "W2", "the final record"})
+	// B2A-22 / D6: the journal holds no secret and no file content — scanned at
+	// W1 and at every publication (CHECK F4, M14). The scan reads the exact
+	// bytes the assertions above read, and trips on a planted canary.
+	surfaces := map[string][]byte{"W1": w1Raw}
+	order := make([]string, 0, 1+len(atPublishRaw))
+	order = append(order, "W1")
+	for i, raw := range atPublishRaw {
+		label := fmt.Sprintf("publication %d", i+1)
+		surfaces[label] = raw
+		order = append(order, label)
+	}
+	for _, label := range order {
+		require.NotContains(t, string(surfaces[label]), "B2 prompt", "%s: the journal carries no file content", label)
+	}
+	b2RequireNoD6(t, dataset, surfaces, order)
 }
 
 // workspaceTeamObserved is workspaceTeam for use inside a seam: no assertions;
@@ -231,12 +227,12 @@ func workspaceTeamObserved(home, ws string) ([]string, error) {
 	return teamFrom(doc), nil
 }
 
-// B2-S-062: the first agent is refused by the create rules (a tool-policy
-// coverage gap): nothing is written, no operation record is kept, and the same
-// apply succeeds once the gap is closed (the instrument check). The one-agent
-// form already holds on the base (the existing create rules), so it is a guard,
-// not RED proof; the three-agent form is the B2 behaviour (no agent of the
-// bundle is written when the first is refused).
+// B2A-13: the first agent is refused by the create rules (a tool-policy
+// coverage gap): nothing is written, no journal is kept, and the same apply
+// succeeds once the gap is closed (the instrument check). The one-agent form
+// already holds on the base (the existing create rules), so it is a guard, not
+// RED proof; the three-agent form is the B2 behaviour (no agent of the bundle
+// is written when the first is refused).
 func TestPackagesB2FirstAgentRefusedByCreateRules(t *testing.T) {
 	for _, names := range [][]string{{"Agent 1"}, {"Agent 1", "Agent 2", "Agent 3"}} {
 		t.Run(fmt.Sprintf("%d_agents", len(names)), func(t *testing.T) { b2FirstAgentRefused(t, names) })
@@ -257,14 +253,14 @@ func b2FirstAgentRefused(t *testing.T, names []string) {
 	prev := b2Preview(t, api, names...)
 	before := b2StoreImage(t, api.homePath)
 
-	got := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
+	got := callPackageApply(t, api, prev.StagingId, b2ApplyBody(t, ws))
 	requirePackageStatus(t, got, http.StatusUnprocessableEntity, "element_not_creatable")
-	require.Equal(t, before, b2StoreImage(t, api.homePath), "B2-S-062: nothing remains in any store")
-	require.NoFileExists(t, b2OperationPath(api.homePath, b2ApplyID), "B2-S-062: no operation record is kept")
+	require.Equal(t, before, b2StoreImage(t, api.homePath), "B2A-13: nothing remains in any store")
+	require.NoFileExists(t, b2JournalPath(api.homePath, prev.StagingId), "B2A-13: no journal is kept")
 	b2RequireStagingReady(t, api, prev.StagingId)
 
 	cfg.Sandbox.ToolPolicies[coverageToolT] = shipped
-	again := callPackageApply(t, api, prev.StagingId, b2ApplyIDBody(t, ws))
+	again := callPackageApply(t, api, prev.StagingId, b2ApplyBody(t, ws))
 	require.Equal(t, http.StatusOK, again.Code, "control: with the gap closed the same apply imports every agent; body=%s", again.Body)
 	require.Len(t, b2JSON(t, again.Body)["created"], len(names))
 }

@@ -145,51 +145,26 @@ func b2UsedRun(t *testing.T, count int, prepare func(*testing.T, *b2UndoRun), se
 	return r, audit
 }
 
-// b2RemovedWorkAny returns the removed_with_work row of agent id whatever its
-// reason.
-func b2RemovedWorkAny(t *testing.T, undo map[string]any, id string) map[string]any {
-	t.Helper()
-	rows, _ := undo["removed_with_work"].([]any)
-	for _, raw := range rows {
-		row := raw.(map[string]any)
-		if row["new_id"] == id {
-			return row
-		}
-	}
-	require.Failf(t, "agent missing from removed_with_work", "agent %s not in %v", id, rows)
-	return nil
-}
-
 // b2RequireRemovedWithWork checks what every removal-with-work run shares:
-// 500 import_rolled_back, the record undone with agent 1 removed and the rest
-// not_added, agent 1's record and prompt gone, its team entries gone, a
-// removed_with_work row with the reason, and an audit entry carrying the
-// removed_with_work field that names the agent and the reason. More than one
-// reason accepted means the spec leaves the reason open for that fixture.
-func b2RequireRemovedWithWork(t *testing.T, r *b2UndoRun, audit *[]b2AuditEntry, whys ...string) (string, map[string]any) {
+// 500 import_rolled_back with details.staging_id (B2A-19), agent 1 removed
+// through the cascade and the rest never added, agent 1's record and prompt
+// gone and its team entries gone, a removed_with_work row naming agent 1 with
+// the cascade's counts and no why (B2A-21), and an audit entry carrying the
+// same IDs and counts.
+func b2RequireRemovedWithWork(t *testing.T, r *b2UndoRun, audit *[]b2AuditEntry) (string, map[string]any) {
 	t.Helper()
 	er := requirePackageStatus(t, r.got, http.StatusInternalServerError, "import_rolled_back")
-	require.Equal(t, b2ApplyID, packageDetail(er, "import_id"), "details.import_id")
-	doc := r.doc(t)
-	require.Equal(t, "undone", doc["state"])
-	got := b2Outcomes(t, doc)
-	require.NotEmpty(t, got, "the record lists its items")
-	want := []string{"removed"}
-	for i := 1; i < len(got); i++ {
-		want = append(want, "not_added")
-	}
-	require.Equal(t, want, got)
-	id := r.ids(t)[0]
-	var row map[string]any
-	if len(whys) == 1 {
-		row = b2RemovedWork(t, r.undo(t), id, whys[0])
-	} else {
-		row = b2RemovedWorkAny(t, r.undo(t), id)
-		require.Contains(t, whys, row["why"], "the reason of the removal")
-	}
+	require.Equal(t, r.staging, packageDetail(er, "staging_id"), "B2A-19: details.staging_id")
+	ids := r.ids(t)
+	rows := r.removedRows(t)
+	require.Len(t, rows, 1, "the answer names exactly the one removed agent: %v", rows)
+	row := rows[0]
+	require.Equal(t, ids[0], row["new_id"], "the answer names agent 1")
+	require.NotContains(t, row, "why", "B2A-18: no why, every published agent goes through the cascade")
+	id := ids[0]
 	require.NoFileExists(t, filepath.Join(agentstore.RecordsDir(r.api.homePath), id+".json"))
 	require.NoFileExists(t, filepath.Join(r.api.homePath, "agents", id, "SOUL.md"))
 	b2RequireOnNoTeam(t, r.api.homePath, id)
-	b2RequireWorkAudit(t, audit, id, row)
+	b2RequireWorkAudit(t, audit, r.staging, id, row)
 	return id, row
 }
