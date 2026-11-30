@@ -153,7 +153,9 @@ request carries a PDF again: the agent's model gets page images or the text.
 ### What previews need
 
 Most installs already have both components. The Library's view of Office
-files needs only LibreOffice; agent previews need both.
+files needs only LibreOffice. For Office files, agents need LibreOffice to
+preview them; the PDF renderer is only needed for page images, and without it
+the agent still gets the PDF or its text.
 
 | How you installed Omnipus | LibreOffice and PDF renderer |
 |---|---|
