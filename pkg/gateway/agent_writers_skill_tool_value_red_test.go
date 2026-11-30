@@ -158,13 +158,6 @@ func swRecordBytes(t *testing.T, home, id string) []byte {
 	return raw
 }
 
-func swConfigBytes(t *testing.T, home string) []byte {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(home, "config.json"))
-	require.NoError(t, err, "instrument: config.json must be readable")
-	return raw
-}
-
 // swRequireNoSkill fails when the stored record of id holds a Skill key under
 // tools.builtin.policies.
 func swRequireNoSkill(t *testing.T, home, id, what string) {
