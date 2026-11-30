@@ -6,9 +6,10 @@ package gateway
 // Oracle: skills-tools-redesign-spec.md — every writer accepts and refuses
 // the SAME skill keys: an installed key (granted or not, D16#6), a project
 // key of a workspace the agent is mounted on (D16#1, #3, #5), a project key
-// of a workspace it is NOT mounted on (D16#2, #4 → 400 "`project:w2/todo` is
-// not a skill this agent can use."), an unknown key (D16#7 → 400, nothing
-// stored), `null` (D16#8 → 400 naming `skills`), empty and clear (D16#9,
+// of a workspace it is NOT mounted on (D16#2, #4 → 400 "project:w2/todo is
+// not a skill this agent can use." with the markup marks of the spec removed),
+// an unknown key (D16#7 → 400, nothing stored), `null` (D16#8 → 400 naming
+// `skills`), empty and clear (D16#9,
 // #11), remove (D16#12), the workspace-gone reconcile (D16#13), and an
 // unrelated tools_cfg write that changes no skill override (D16#14). The
 // read-back goes through get_agent (the system tool) AND GET
@@ -22,12 +23,13 @@ package gateway
 // .claude/skills/notes, W2 with .claude/skills/todo; real workspace membership
 // and protected mount records grant W1 only to the test agent.
 //
-// RED today: no writer reads skill keys at this commit — updateAgentTools
-// drops the whole skills member (order 8's RED), set_agent_permissions and
-// create_agent refuse skill_policy_changes as an unknown field (order 15/42's
-// RED), and the C-23 known-skill validation/reconciliation does not exist.
+// When this file was written (the RED commit) no writer read skill keys:
+// updateAgentTools dropped the whole skills member (order 8's RED),
+// set_agent_permissions and create_agent refused skill_policy_changes as an
+// unknown field (order 15/42's RED), and the C-23 known-skill validation and
+// reconciliation did not exist.
 // D16#13 starts from a home whose files are in the current shape (nothing marks
-// a home as "upgraded": C-19, each file converts itself), deletes W1 through
+// a home as upgraded: C-19, each file converts itself), deletes W1 through
 // HandleWorkspaces, drives GET /skills (FR-080) and reads the key's absence from
 // config.json, every agent record, the running agents and both read-backs; a
 // sibling row leaves config.json holding an old-shape value that waits for a
@@ -38,10 +40,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,7 +109,7 @@ func deleteKeyValidationWorkspace(t *testing.T, api *restAPI, hostRoot string) {
 }
 
 // D16#13 (FR-080, C-19; architect Ruling 1 on handoff-8, arch/rulings-handoff-8.md, restated for
-// revision 13b: "each file converts itself, nothing marks the upgrade").
+// revision 13b: "each file converts itself, and nothing marks the upgrade").
 // GET /skills reconciles the skill keys of a deleted workspace through the C-2 self-heal, and the
 // self-heal is skipped while config.json still holds an old-shape value (spec C-2 self-heal and
 // C-19 step C: "skipped while that content still holds an old-shape value"): a heal that ran first
@@ -297,10 +301,8 @@ func requireGoneKeyStoredEverywhere(t *testing.T, api *restAPI, mountedKey strin
 	state := readGoneKeyState(t, api.homePath)
 	require.Contains(t, state.policies, mountedKey, "Given: the key is in sandbox.skill_policies")
 	require.Contains(t, state.visibility, mountedKey, "Given: the key is in sandbox.skill_visibility")
-	ids := make([]string, 0, len(state.agents))
-	for id := range state.agents {
-		ids = append(ids, id)
-	}
+	// Sorted, so a failure always names the same agent first (a map range would vary between runs).
+	ids := slices.Sorted(maps.Keys(state.agents))
 	require.ElementsMatch(t, []string{"test-agent", goneKeyOtherAgent}, ids,
 		"instrument: these two are every agent record on disk, so 'each record' means both")
 	for _, id := range ids {
