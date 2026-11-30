@@ -202,16 +202,29 @@ it('U-05: another key pending plus an overridden mode keeps the exact CA overrid
   expect(t.writes(), 'U-05: merely reading the page neither saves nor restarts').toEqual([])
 })
 
-it('U-06: the real Port field without configKey saves back through field.key and leaves no restart offer', async () => {
+it('U-06: Port save-back leaves no automatic offer with empty pending or only the separately saved proxy pending', async () => {
   const t = transportG1()
   const rawConfig = t.defaults['/config'] as { gateway: Record<string, unknown> }
   // US-4's independent Port example: running 8080, saved 8081, then back.
   t.defaults['/config'] = { ...rawConfig, gateway: { ...rawConfig.gateway, port: 8080 } }
   let savedPort = 8080
+  let savedProxy = false
   const portPending: PendingRestartEntry = {
     key: 'gateway.port', applied_value: 8080, persisted_value: 8081, reason: 'restart_required',
   }
-  const pending = (): PendingRestartEntry[] => savedPort === 8080 ? [] : [portPending]
+  // Preserve the empty-pending journey, then use two real section Saves
+  // for Q1 A's partial save-back. FR-015: never combine their writers.
+  const expectedWrites = [
+    { gateway: { port: 8081 } },
+    { gateway: { port: 8080 } },
+    { gateway: { port: 8081 } },
+    { tools: { exec: { enable_proxy: true } } },
+    { gateway: { port: 8080 } },
+  ]
+  const pending = (): PendingRestartEntry[] => [
+    ...(savedPort === 8080 ? [] : [portPending]),
+    ...(savedProxy ? [PROXY_PENDING] : []),
+  ]
   const answers: PendingRestartEntry[][] = []
   t.on('GET', PENDING, () => {
     const reply = pending()
@@ -219,10 +232,14 @@ it('U-06: the real Port field without configKey saves back through field.key and
     return jsonG1(reply)
   })
   t.on('PUT', '/config', call => {
-    const next = t.writes('/config').length === 1 ? 8081 : 8080
-    expect(call.body, 'U-06: use the real field writer, not a synthetic form part').toEqual({ gateway: { port: next } })
-    savedPort = next
-    t.defaults['/config'] = { ...rawConfig, gateway: { ...rawConfig.gateway, port: next } }
+    const expected = expectedWrites[t.writes('/config').length - 1]
+    expect(call.body, 'U-06: only the real section writer sends its explicitly changed field').toEqual(expected)
+    if (expected.gateway) savedPort = expected.gateway.port
+    if (expected.tools) savedProxy = expected.tools.exec.enable_proxy
+    t.defaults['/config'] = {
+      ...rawConfig, gateway: { ...rawConfig.gateway, port: savedPort },
+      tools: { exec: { enable_proxy: savedProxy } },
+    }
     return jsonG1({ status: 'ok' })
   })
   const view = open('gateway')
@@ -253,4 +270,78 @@ it('U-06: the real Port field without configKey saves back through field.key and
   expect.soft(screen.queryByRole('dialog', { name: 'Restart now?' }), 'U-06: a field without configKey still identifies its save-back by field.key').toBeNull()
   expect(t.writes('/gateway/restart')).toEqual([])
   expect(t.writes('/auth/reauth')).toEqual([])
+
+  // Q1 A / U-01..U-02: the same field-key rule must hold when another
+  // saved key remains pending, not just when the server list becomes empty.
+  fireEvent.change(port, { target: { value: '8081' } })
+  expect(t.writes('/config')).toHaveLength(2)
+  const portReads = answers.length
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await settledSave(view, answers, [portPending], portReads)
+  const portOffer = await screen.findByRole('dialog', { name: 'Restart now?' })
+  expect(within(portOffer).getAllByRole('listitem').map(item => item.textContent)).toEqual(['Port'])
+  await userEvent.click(within(portOffer).getByRole('button', { name: 'Later' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
+  view.unmount()
+
+  // Reopen the real other section against the same HTTP state. installR52
+  // owns all mounted views' query/history/global cleanup.
+  const proxyView = open('sandbox')
+  const proxy = await screen.findByRole('switch', { name: 'Enable SSRF Proxy' })
+  await waitFor(() => {
+    expect(proxy).not.toBeChecked()
+    expect(proxy).toBeEnabled()
+    expect(proxyView.client.getQueryData(['pending-restart'])).toEqual([portPending])
+  })
+  await userEvent.click(proxy)
+  expect(screen.getByTestId('settings-save-bar')).toHaveTextContent('1 unsaved change')
+  expect(t.writes('/config')).toHaveLength(3)
+  const proxyReads = answers.length
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await settledSave(proxyView, answers, [portPending, PROXY_PENDING], proxyReads)
+  const proxyOffer = await screen.findByRole('dialog', { name: 'Restart now?' })
+  expect(within(proxyOffer).getAllByRole('listitem').map(item => item.textContent), 'U-06: the automatic offer names only this Save, not the earlier Port Save').toEqual([PROXY_LABEL])
+  expect(screen.getByTestId('settings-restart-banner')).toHaveTextContent('2 saved changes wait for a gateway restart')
+  await userEvent.click(within(proxyOffer).getByRole('button', { name: 'Later' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
+  await userEvent.click(within(screen.getByTestId('settings-restart-banner')).getByRole('button', { name: 'Restart now' }))
+  const bothWindow = await screen.findByRole('dialog', { name: 'Restart now?' })
+  expect.soft(within(bothWindow).queryAllByRole('listitem').map(item => item.textContent), 'Q1 A / FR-035: the manual banner window lists both still-pending settings').toEqual(['Port', PROXY_LABEL])
+  await userEvent.click(within(bothWindow).getByRole('button', { name: 'Later' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
+  proxyView.unmount()
+
+  const partialView = open('gateway')
+  const savedPortField = await screen.findByRole('spinbutton', { name: 'Port' })
+  await waitFor(() => {
+    expect(savedPortField).toHaveValue(8081)
+    expect(partialView.client.getQueryData(['pending-restart'])).toEqual([portPending, PROXY_PENDING])
+  })
+  fireEvent.change(savedPortField, { target: { value: '8080' } })
+  expect(screen.getByTestId('settings-save-bar')).toHaveTextContent('1 unsaved change')
+  expect(t.writes('/config')).toHaveLength(4)
+  const partialReads = answers.length
+  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  // Use the same fresh-post-Save completion instrument as settledSave;
+  // include the negative check here, never before the response settles.
+  await waitFor(() => {
+    expect(screen.getByTestId('settings-save-bar')).toHaveTextContent(/Saved at \d{2}:\d{2}/)
+    expect(screen.getByTestId('settings-save-bar')).not.toHaveTextContent(/unsaved change/)
+    expect(answers.length, 'instrument: partial save-back received a fresh pending response').toBeGreaterThan(partialReads)
+    expect(partialView.client.getQueryState(['pending-restart'])?.fetchStatus).toBe('idle')
+    expect(partialView.client.getQueryData(['pending-restart'])).toEqual([PROXY_PENDING])
+    expect(answers.at(-1)).toEqual([PROXY_PENDING])
+    expect(screen.getByTestId('settings-restart-banner')).toHaveTextContent('1 saved change waits for a gateway restart')
+    expect(screen.queryByRole('dialog', { name: 'Restart now?' }), 'U-06: Port saved back is not pending; the unchanged proxy cannot cause an automatic offer for this Save').toBeNull()
+  })
+  expect(savedPortField).toHaveValue(8080)
+  expect(t.writes('/config').map(call => call.body)).toEqual(expectedWrites)
+  await userEvent.click(within(screen.getByTestId('settings-restart-banner')).getByRole('button', { name: 'Restart now' }))
+  const remainingWindow = await screen.findByRole('dialog', { name: 'Restart now?' })
+  expect.soft(within(remainingWindow).queryAllByRole('listitem').map(item => item.textContent), 'Q1 A / FR-035: the manual window lists exactly the proxy that remains pending').toEqual([PROXY_LABEL])
+  await userEvent.click(within(remainingWindow).getByRole('button', { name: 'Later' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
+  expect(t.writes('/gateway/restart')).toEqual([])
+  expect(t.writes('/auth/reauth')).toEqual([])
+  expect(t.writes(SANDBOX)).toEqual([])
 })
