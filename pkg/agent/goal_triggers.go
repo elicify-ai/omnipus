@@ -898,6 +898,9 @@ func (al *AgentLoop) runGoalAdjudicationOutcome(
 		ClaimText:       claimText, // empty for the claimless idle path (G-3)
 		GoalSessionID:   aa.ag.sessionID,
 		WorkspaceID:     workspaceID,
+		// FR-041 (S1 F1): the assignee's machine checks run under the goal's
+		// saved origin, the same one its woken turn gets; missing stays unresolved.
+		CheckProvenance: aa.ag.al.goalWakeProvenance(aa.ag.sessionID, aa.ag.rec.GoalID),
 	})
 
 	// UAT E-14 (JUDGE-FR-082, spec edge case E-34): the goal can end while the

@@ -251,7 +251,7 @@ A connected program (for example GitHub's `gh` or Fly's `fly`, set up under [Set
 - every `bash` command, in the foreground and in the background, and in God Mode too;
 - every `environment_setup` run.
 
-The token goes to that one command's program only. It is never written into a file, a command line or the gateway's own environment. Other tools (file tools, web tools, connected servers) do not receive it.
+A goal's machine check (`[check: …]`, see [goals](goals.md)) and the agent's next turn after the Judge's verdict follow the goal's saved origin, the same as the goal's other work. The token goes to that one command's program only. It is never written into a file, a command line or the gateway's own environment. Other tools (file tools, web tools, connected servers) do not receive it.
 
 **Git logins.** For a program with a git site (GitHub: `github.com`), the command also gets git settings through environment variables only (`GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_n`, `GIT_CONFIG_VALUE_n`). They first clear any other credential helper for that site, then add one that only answers git's request for a login. It reads the token from the program's variable and ignores git's requests to save or erase a login, so your own git logins and credential stores are never changed. The `GIT_CONFIG_*` names are reserved for this: when the connected git login is added, any `GIT_CONFIG_*` value the command would otherwise have inherited is removed, and the result says so.
 
