@@ -54,12 +54,13 @@
  */
 
 import { expect, test, type Page, type Route } from '@playwright/test'
+import type { PendingRestartEntry, SandboxConfig } from '../../src/lib/api/generated/openapi-types'
 
 const SETTINGS = '/#/settings'
 
 async function openSettings(page: Page, search = '') {
   await page.goto(`${SETTINGS}${search}`)
-  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible()
 }
 
 test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
@@ -385,6 +386,13 @@ test.describe('U1-5 — 390px real touch hit geometry (US-9 AS5, FR-070)', () =>
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
 
   test('switches, Settings back, Limits disclosure, Port and Sandbox remove address have non-overlapping 44x44 hit regions', async ({ page }) => {
+    // This E2E stack uses dev_mode_bypass: adminWrap/RequireNotBypass answers
+    // 503 for these two reads. This geometry row supplies GET fixtures only;
+    // it does not claim the bypass gateway can load or save network policy.
+    await page.route('**/api/v1/config/pending-restart', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      await route.fulfill({ json: [] satisfies PendingRestartEntry[] })
+    })
     await page.goto(`${SETTINGS}?tab=gateway`)
     await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible()
     expect(await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches),
@@ -426,9 +434,12 @@ test.describe('U1-5 — 390px real touch hit geometry (US-9 AS5, FR-070)', () =>
     // reachable without editing the server's actual network policy.
     await page.route('**/api/v1/security/sandbox-config', async (route) => {
       if (route.request().method() !== 'GET') return route.continue()
-      const response = await route.fetch()
-      const config = await response.json()
-      await route.fulfill({ response, json: { ...config, ssrf: { ...config.ssrf, allow_internal: ['10.20.30.40'] } } })
+      await route.fulfill({ json: {
+        mode: 'enforce', applied_mode: 'enforce', filesystem_model: 'confined',
+        auto_approve: false, allowed_paths: [], workspace_path_guard: true,
+        ssrf_enabled: true, ssrf_allow_internal: ['10.20.30.40'],
+        ssrf: { enabled: true, allow_internal: ['10.20.30.40'] },
+      } satisfies SandboxConfig })
     })
     await page.goto(`${SETTINGS}?tab=sandbox`)
     const advanced = page.getByRole('button', { name: 'Advanced (custom list)' })

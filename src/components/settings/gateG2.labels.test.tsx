@@ -52,7 +52,6 @@ const writerLabels: [string, RegExp][] = [
   ['sandbox.allowed_paths', /allowed folders/i],
   ['sandbox.audit_log', /audit log/i],
   ['tools.exec.enable_proxy', /network proxy/i],
-  ['session.dm_scope', /direct message scope/i],
   ['tools.run_in_workspace.warmup_timeout_seconds', /workspace warm.up time limit/i],
   ...['issuer', 'client_id', 'instance_id', 'keys']
     .map((field): [string, RegExp] => [`security.platform_auth.${field}`, /platform sign.in/i]),

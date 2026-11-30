@@ -70,28 +70,21 @@ async function stubAboutInfo(page: import('@playwright/test').Page): Promise<voi
   })
 }
 
-// ── Helper: navigate to Settings → About tab ──────────────────────────────────
+// ── Helper: navigate to Settings → About ──────────────────────────────────────
 
-/**
- * Navigate to /#/settings and activate the About tab.
- * Returns the active tabpanel locator for scoped assertions.
- */
+/** FR-001: Settings sections are links; assertions stay scoped to their content. */
 async function gotoAboutTab(page: import('@playwright/test').Page) {
   await page.goto(`${BASE_URL}/#/settings`)
   await expect(page).toHaveURL(/settings/, { timeout: 10_000 })
 
-  // Locate and click the About tab. Prefer data-testid; fall back to role+text.
-  const aboutTab = page
-    .locator('[data-testid="settings-tab-about"]')
-    .or(page.locator('button[role="tab"]', { hasText: 'About' }))
-    .first()
-  await expect(aboutTab).toBeVisible({ timeout: 15_000 })
-  await aboutTab.click()
+  const aboutLink = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'About', exact: true })
+  await expect(aboutLink).toBeVisible({ timeout: 15_000 })
+  await aboutLink.click()
+  await expect(aboutLink).toHaveAttribute('aria-current', 'page')
 
-  // Wait for the About tab panel to become the active panel.
-  const activePanel = page.locator('[role="tabpanel"][data-state="active"]').first()
+  const activePanel = page.locator('#settings-content')
   await expect(activePanel).toBeVisible({ timeout: 10_000 })
-
+  await expect(activePanel.getByRole('heading', { name: 'About', exact: true, level: 2 })).toBeVisible()
   return activePanel
 }
 

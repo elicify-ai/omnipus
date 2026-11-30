@@ -68,11 +68,18 @@ async function stubPerformance(page: Page, global: number, previewAgents: unknow
 
 async function openPerformanceTab(page: Page) {
   await page.goto('/#/settings?tab=performance');
-  const perfTab = page.locator('button[role="tab"]', { hasText: 'Performance' });
+  const perfTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Limits', exact: true });
   await expect(perfTab).toBeVisible({ timeout: 20_000 });
   await perfTab.click();
-  const panel = page.locator('[role="tabpanel"][data-state="active"]').first();
+  await expect(perfTab).toHaveAttribute('aria-current', 'page');
+  const panel = page.locator('#settings-content');
   await expect(panel).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByRole('heading', { name: 'Limits', exact: true, level: 2 })).toBeVisible();
+  // FR-001: the tool-call control now lives in the Agents and goals group.
+  const agents = panel.getByRole('button', { name: 'Agents and goals', exact: true });
+  await expect(agents).toBeVisible();
+  if (await agents.getAttribute('aria-expanded') === 'false') await agents.click();
+  await expect(agents).toHaveAttribute('aria-expanded', 'true');
   return panel;
 }
 

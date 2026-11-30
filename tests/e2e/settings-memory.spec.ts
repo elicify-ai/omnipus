@@ -124,21 +124,17 @@ async function openMemoryTab(
 ): Promise<import('@playwright/test').Locator> {
   await page.goto('/#/settings');
 
-  // Wait for the Tabs list to be present (SettingsScreen.tsx TabsList).
-  const tabList = page.locator('[role="tablist"]').first();
-  await expect(tabList).toBeVisible({ timeout: 15_000 });
-
-  // Click the Memory tab. The trigger does not have a data-testid (SettingsScreen.tsx
-  // line 43: <TabsTrigger value="memory">Memory</TabsTrigger>), so match by text.
-  const memoryTab = page.locator('button[role="tab"]', { hasText: 'Memory' });
+  // FR-001: Memory & recaps is a link in the grouped Settings navigation.
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(sections).toBeVisible({ timeout: 15_000 });
+  const memoryTab = sections.getByRole('link', { name: 'Memory & recaps', exact: true });
   await expect(memoryTab).toBeVisible({ timeout: 10_000 });
   await memoryTab.click();
+  await expect(memoryTab).toHaveAttribute('aria-current', 'page');
 
-  // Wait for the active panel to render. Use "Memory & Recap" heading as the
-  // readiness signal — it is always rendered by MemorySection once the query
-  // resolves (MemorySection.tsx line 265).
-  const activePanel = page.locator('[role="tabpanel"][data-state="active"]').first();
+  const activePanel = page.locator('#settings-content');
   await expect(activePanel).toBeVisible({ timeout: 10_000 });
+  await expect(activePanel.getByRole('heading', { name: 'Memory & recaps', exact: true, level: 2 })).toBeVisible();
   await expect(
     activePanel.getByText(/Memory.*Recap|Auto recap/i).first(),
   ).toBeVisible({ timeout: 15_000 });

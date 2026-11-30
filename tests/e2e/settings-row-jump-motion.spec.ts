@@ -36,7 +36,7 @@ const SETTINGS = '/#/settings'
 
 async function openSettings(page: Page, search = '') {
   await page.goto(`${SETTINGS}${search}`)
-  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible()
 }
 
 /**

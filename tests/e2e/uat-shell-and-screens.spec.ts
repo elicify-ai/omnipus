@@ -396,7 +396,7 @@ const SCREENS: ReadonlyArray<{ name: string; path: string; expect: RegExp }> = [
   { name: 'Connectors', path: '/#/connectors', expect: /Connect Telegram, Discord, Slack/i },
   { name: 'Library', path: '/#/library', expect: /items/i },
   { name: 'Profile', path: '/#/profile', expect: /Your personal preferences/i },
-  { name: 'Settings', path: '/#/settings', expect: /Configure providers, system agents, integrations/i },
+  { name: 'Settings', path: '/#/settings', expect: /^Settings$/ },
 ];
 
 /**
@@ -433,7 +433,15 @@ for (const screen of SCREENS) {
     // the default workspace's Chat tab.
     await ensureSession(page, `${BASE_URL}${screen.path}`);
     await expectOnPath(page, screen.path.replace(/^\/#/, ''));
-    await expect(page.getByText(screen.expect).first()).toBeVisible({ timeout: 20_000 });
+    if (screen.name === 'Settings') {
+      // FR-001: the old subtitle is gone. Require the real page title AND
+      // selected section content, not a coincidental Settings menu label.
+      await expect(page.getByRole('heading', { name: 'Settings', exact: true, level: 2 })).toBeVisible({ timeout: 20_000 });
+      await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeVisible();
+      await expect(page.locator('#settings-content').getByRole('heading', { name: 'Providers', exact: true, level: 2 })).toBeVisible();
+    } else {
+      await expect(page.getByText(screen.expect).first()).toBeVisible({ timeout: 20_000 });
+    }
     // Settle: these screens fire their data fetches after first paint, so an
     // assertion that returns the moment the heading appears tears the page down
     // before a failing request can reach the console.

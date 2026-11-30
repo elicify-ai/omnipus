@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { createHashHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import { routeTree } from '@/routeTree.gen'
+import type { ErrorResponse } from '@/lib/api/generated/openapi-types'
 import { clientG1, heldG1, jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 const originalLocation = window.location.href
@@ -63,35 +64,52 @@ it('U1-3 — fresh Settings address: first Tab focuses Skip to settings content 
 it('U1-6 — real Port Save then Later focuses the restart banner action, not the section heading', async () => {
   const t = transportG1()
   const entry = { key: 'gateway.port', applied_value: 5000, persisted_value: 8081, reason: 'restart_required' }
+  const held = heldG1()
   let saved = false
   t.on('PUT', '/config', ({ body }) => {
     expect(body, 'instrument: real section Save serializes the changed Port only').toEqual({ gateway: { port: 8081 } })
     saved = true
-    return jsonG1({ saved: true, requires_restart: true })
+    // C-6: successful PUT /config answers the config map, not requires_restart.
+    // Option A/FR-033: the fresh pending list is what opens the offer.
+    return jsonG1({ ...t.defaults['/config'] as object, gateway: { host: '127.0.0.1', port: 8081, hot_reload: true, log_level: 'info', dev_mode_bypass: false } })
   })
-  t.on('GET', '/config/pending-restart', () => jsonG1(saved ? [entry] : []))
-  await hashApp('/settings?tab=gateway')
-  fireEvent.change(await screen.findByRole('spinbutton', { name: 'Port' }), { target: { value: '8081' } })
-  await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-  const offer = await screen.findByRole('dialog', { name: 'Restart now?' })
-  expect(within(offer).getByTestId('restart-labels')).toHaveTextContent('Port')
-  await userEvent.click(within(offer).getByRole('button', { name: 'Later' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).not.toBeInTheDocument())
-  expect(await screen.findByText('1 saved change waits for a gateway restart')).toBeVisible()
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Restart now' }),
-    'U1-6/US-4 AS2: Later returns focus to Restart now in the persistent banner').toHaveFocus())
-  expect(t.writes('/gateway/restart'), 'Later must not restart the gateway').toEqual([])
+  t.on('GET', '/config/pending-restart', () => saved ? held.promise : jsonG1([]))
+  try {
+    await hashApp('/settings?tab=gateway')
+    fireEvent.change(await screen.findByRole('spinbutton', { name: 'Port' }), { target: { value: '8081' } })
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(t.calls.filter((call) => call.path === '/config/pending-restart').length).toBeGreaterThanOrEqual(2))
+    expect(screen.queryByRole('dialog', { name: 'Restart now?' }), 'Option A: an ordinary config Save waits for the server pending list').not.toBeInTheDocument()
+    held.resolve(jsonG1([entry]))
+    const offer = await screen.findByRole('dialog', { name: 'Restart now?' })
+    expect(within(offer).getByTestId('restart-labels')).toHaveTextContent('Port')
+    await userEvent.click(within(offer).getByRole('button', { name: 'Later' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).not.toBeInTheDocument())
+    expect(await screen.findByText('1 saved change waits for a gateway restart')).toBeVisible()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Restart now' }),
+      'U1-6/US-4 AS2: Later returns focus to Restart now in the persistent banner').toHaveFocus())
+    expect(t.writes('/gateway/restart'), 'Later must not restart the gateway').toEqual([])
+  } finally {
+    held.resolve(jsonG1([entry]))
+  }
 })
 
 it.each([false, true])('U1-C6 — deferred restart banner respects the focus after Later (person moved focus: %s)', async (moved) => {
   const t = transportG1()
   const held = heldG1()
-  const entry = { key: 'gateway.port', applied_value: 5000, persisted_value: 8081, reason: 'restart_required' }
+  const entry = { key: 'gateway.port', applied_value: 5000, persisted_value: 8081, reason: 'apply_failed' }
   let saved = false
   t.on('PUT', '/config', ({ body }) => {
     expect(body).toEqual({ gateway: { port: 8081 } })
     saved = true
-    return jsonG1({ saved: true, requires_restart: true })
+    // C-6/FR-020: this real error envelope already proves saved, not in use.
+    // Unlike a successful config PUT (Option A), it can offer the restart
+    // while the banner's pending-list read is still held. No invented signal.
+    return jsonG1({
+      error: 'Settings saved, but the running configuration could not be refreshed.',
+      code: 'saved_not_refreshed',
+      details: { keys: ['gateway.port'] },
+    } satisfies ErrorResponse, 500)
   })
   t.on('GET', '/config/pending-restart', () => saved ? held.promise : jsonG1([]))
   try {

@@ -47,18 +47,16 @@ function browserToolCall(overrides: Record<string, unknown> = {}) {
 
 async function openAuditLog(page: Page) {
   await page.goto('/#/settings?tab=security');
-  const securityTab = page.locator('button[role="tab"]', { hasText: 'Security' });
+  const securityTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Protection', exact: true });
   await expect(securityTab).toBeVisible({ timeout: 20_000 });
   await securityTab.click();
+  await expect(securityTab).toHaveAttribute('aria-current', 'page');
 
-  // The viewer sits behind the ONE AdvancedDisclosure in SecuritySection
-  // ("Process isolation, tool grid, audit log — safe to skip"), and opens from
-  // its "View Log" button.
-  const panel = page.locator('[role="tabpanel"][data-state="active"]').first();
+  // FR-001/US-10: Audit log is directly in Protection now, not hidden
+  // under the removed whole-section Advanced disclosure. Drive its real opener.
+  const panel = page.locator('#settings-content');
   await expect(panel).toBeVisible({ timeout: 20_000 });
-  const disclosure = panel.getByRole('button', { name: /Advanced \/ technical details/i }).first();
-  await expect(disclosure).toBeVisible({ timeout: 20_000 });
-  await disclosure.click();
+  await expect(panel.getByRole('heading', { name: 'Protection', exact: true, level: 2 })).toBeVisible();
 
   const opener = panel.getByRole('button', { name: /^View Log$/ }).first();
   await expect(opener).toBeVisible({ timeout: 20_000 });
@@ -201,16 +199,21 @@ test.describe('audit log viewer', () => {
 test.describe('operator controls', () => {
   test('(d) Settings offers no browser or tab limit control', async ({ page }) => {
     await page.goto('/#/settings');
-    await expect(page.locator('button[role="tab"]').first()).toBeVisible({ timeout: 20_000 });
+    const sections = page.getByRole('navigation', { name: 'Settings sections' });
+    const links = sections.getByRole('link');
+    await expect(links).toHaveCount(11, { timeout: 20_000 });
 
-    const tabs = await page.locator('button[role="tab"]').allInnerTexts();
+    const names = await links.allInnerTexts();
     // UAT-37 step 1: there must be no such setting, and no help text claiming one.
-    expect(tabs.map((t) => t.toLowerCase()).some((t) => t.includes('browser'))).toBe(false);
+    expect(names.map((name) => name.toLowerCase()).some((name) => name.includes('browser'))).toBe(false);
 
-    for (const tab of await page.locator('button[role="tab"]').all()) {
-      await tab.click();
-      const panel = page.locator('[role="tabpanel"][data-state="active"]').first();
+    for (const link of await links.all()) {
+      const name = (await link.innerText()).trim();
+      await link.click();
+      await expect(link).toHaveAttribute('aria-current', 'page');
+      const panel = page.locator('#settings-content');
       await expect(panel).toBeVisible({ timeout: 20_000 });
+      await expect(panel.getByRole('heading', { name, exact: true, level: 2 })).toBeVisible();
       await expect(panel).not.toContainText(/max browsers|maximum browsers|tab budget|max tabs/i);
     }
   });
@@ -254,11 +257,18 @@ test.describe('operator controls', () => {
    */
   async function openPerformanceTab(page: Page) {
     await page.goto('/#/settings?tab=performance');
-    const perfTab = page.locator('button[role="tab"]', { hasText: 'Performance' });
+    const perfTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Limits', exact: true });
     await expect(perfTab).toBeVisible({ timeout: 20_000 });
     await perfTab.click();
-    const panel = page.locator('[role="tabpanel"][data-state="active"]').first();
+    await expect(perfTab).toHaveAttribute('aria-current', 'page');
+    const panel = page.locator('#settings-content');
     await expect(panel).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByRole('heading', { name: 'Limits', exact: true, level: 2 })).toBeVisible();
+    const agents = panel.getByRole('button', { name: 'Agents and goals', exact: true });
+    // FR-066 opens a failed-read group automatically; never close it here.
+    await expect(agents).toBeVisible();
+    if (await agents.getAttribute('aria-expanded') === 'false') await agents.click();
+    await expect(agents).toHaveAttribute('aria-expanded', 'true');
     return panel;
   }
 

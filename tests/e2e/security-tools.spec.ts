@@ -115,17 +115,15 @@ test(
     await page.goto(`${BASE_URL}/#/settings`)
     await expect(page).toHaveURL(/settings/, { timeout: 10_000 })
 
-    // Click the Security tab.
-    const securityTab = page.locator('button[role="tab"]', { hasText: 'Security' })
+    // FR-001/003: the former Security tab is the Protection section.
+    const securityTab = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Protection', exact: true })
     await expect(securityTab).toBeVisible({ timeout: 10_000 })
     await securityTab.click()
+    await expect(securityTab).toHaveAttribute('aria-current', 'page')
 
-    // Confirm the Security tab panel is active.
-    const tabPanel = page.locator('[role="tabpanel"][data-state="active"]').first()
+    const tabPanel = page.locator('#settings-content')
     await expect(tabPanel).toBeVisible({ timeout: 10_000 })
-
-    // The "Security & Policy" heading must be visible (outer heading, always rendered).
-    await expect(page.getByRole('heading', { name: /security.*policy/i })).toBeVisible({
+    await expect(tabPanel.getByRole('heading', { name: 'Protection', exact: true, level: 2 })).toBeVisible({
       timeout: 10_000,
     })
 
