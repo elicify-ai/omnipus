@@ -349,6 +349,82 @@ func TestServiceConvertOffice_CacheHitSkipsAdmissionAndStart(t *testing.T) {
 	require.NoError(t, <-held, "instrument: the holding call ends when its context is cancelled")
 }
 
+// Gate fix round — silent-failure finding 2 (epic #2034): a request that
+// missed the cache and QUEUED for the single office slot must take the PDF
+// the first call cached, not convert again. Spec §4.2 (the cache lookup is
+// the wrapper's own step 2; the admission its step 3), US-3/H-6 (two tabs,
+// both render, neither errors), FR-009 (the 120 s budget covers the queue
+// wait — a waiter that converts again spends its remaining budget on a
+// redundant run and times out while the answer is already in memory).
+//
+// Expected values are derived, not observed: exactly ONE converter start
+// (the first call's), the second call's outcome ConvertOK, and the second
+// call's bytes EQUAL the first call's — load-bearing because the
+// officecache_slow fixture's output drifts per run, so equal bytes can only
+// be the cached ones. RED today (reason named in the assertions): the cache
+// is consulted only before Admit (pkg/preview/office_convert.go
+// ::ConvertOffice), so the waiter starts its own slow conversion after the
+// slot frees, and its 4 s budget — shorter than its own fresh conversion
+// would be, long enough for the cache hit once the first finishes — expires
+// into ConvertTimedOut with two starts recorded.
+func TestServiceConvertOffice_WaiterTakesCachedPDFNotASecondConversion(t *testing.T) {
+	if !primeKernelSandbox(t) {
+		return
+	}
+	svc := officeConvertService(t)
+	// Start 1: a bounded 2.5 s stall, then a drifting conversion (succeeds and
+	// caches). Start 2 must never happen; if it does (the bug), the stall
+	// fixture parks until the waiter's own deadline kills it, which is what
+	// turns the missing re-check into the observable ConvertTimedOut.
+	starts := officeHookBehavior(t, "officecache_slow2500", "officecache_stall")
+
+	source := officeCacheSource("queued waiter")
+
+	// First call: takes the slot, stalls 2.5 s, succeeds, caches. Its 10 s
+	// budget comfortably covers the fixture stall.
+	firstCtx, firstCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer firstCancel()
+	type officeCallResult struct {
+		res *ConvertResult
+		err error
+	}
+	firstCh := make(chan officeCallResult, 1)
+	go func() {
+		res, err := svc.ConvertOffice(firstCtx, nil, source, ".docx")
+		firstCh <- officeCallResult{res, err}
+	}()
+	// The hook fires after admission, so one observed start means the first
+	// call HOLDS the slot: the second call launched now can only queue.
+	waitForConverterStarts(t, starts, 1, 15*time.Second)
+
+	// Second call, SAME bytes: budget 4 s — shorter than its own fresh
+	// conversion (the slot frees at ~2.5 s, leaving under the fixture's 2.5 s
+	// stall), long enough for the cache hit the moment the first finishes.
+	secondCtx, secondCancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer secondCancel()
+	secondCh := make(chan officeCallResult, 1)
+	go func() {
+		res, err := svc.ConvertOffice(secondCtx, nil, source, ".docx")
+		secondCh <- officeCallResult{res, err}
+	}()
+
+	first := <-firstCh
+	require.NoError(t, first.err)
+	require.NotNil(t, first.res)
+	require.Equal(t, ConvertOK, first.res.Outcome,
+		"instrument: the slow first call really converted and cached through the unchanged path (FR-013)")
+
+	second := <-secondCh
+	require.NoError(t, second.err)
+	require.NotNil(t, second.res)
+	require.Equal(t, ConvertOK, second.res.Outcome,
+		"RED reason (silent-failure finding 2): the waiter re-checked the cache only before Admit, so after the slot freed it started its own conversion and its budget expired — the answer was already in memory. Expected the cached ConvertOK (spec §4.2/US-3)")
+	require.Equal(t, first.res.PDF, second.res.PDF,
+		"the waiter returns the FIRST conversion's cached bytes; the fixture output drifts per run, so equal bytes cannot be a second conversion (spec §4.3, addendum point 4)")
+	require.Equal(t, int64(1), starts.Load(),
+		"exactly one converter start: the queued call must not start LibreOffice again after the slot freed (silent-failure finding 2, US-3/H-6)")
+}
+
 func waitForConverterStarts(t *testing.T, starts *atomic.Int64, want int64, within time.Duration) {
 	t.Helper()
 	deadline := time.Now().Add(within)

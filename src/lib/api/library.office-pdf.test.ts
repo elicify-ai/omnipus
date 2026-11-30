@@ -78,6 +78,14 @@ describe('fetchLibraryOfficePdf (epic #2034, T-18)', () => {
     expect(result).toBeInstanceOf(ArrayBuffer)
     expect(Object.keys(result as unknown as object)).toEqual([])
     expect('version' in (result as unknown as object)).toBe(false)
+
+    // The bytes THEMSELVES (test-analysis finding F3, FR-017/FR-021): the
+    // function must return exactly the response body — shape assertions
+    // alone would accept an unrelated buffer of the right type, and a broken
+    // byte handoff would stop every Office file from opening while this
+    // suite stayed green. Dies on: any substitution between the response
+    // body and the returned ArrayBuffer.
+    expect(new Uint8Array(result)).toEqual(new Uint8Array([1, 2, 3, 4]))
   })
 
   it('a non-OK envelope rejects with the server sentence and the machine code (FR-021)', async () => {

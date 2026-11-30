@@ -21,13 +21,16 @@ package gateway
 // unedited retry suites.
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/preview"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
@@ -147,4 +150,78 @@ func (f *officeRetryFixture) seedLibraryFile(t *testing.T, rel string, data []by
 	full := filepath.Join(workDir(f.api, f.wsID), filepath.FromSlash(rel))
 	require.NoError(t, os.MkdirAll(filepath.Dir(full), 0o700))
 	require.NoError(t, os.WriteFile(full, data, 0o600))
+}
+
+// ---------------------------------------------------------------------------
+// Gate fix round — test-analysis finding F1: the read guard's two defenses
+// are each pinned, on the shared helper both routes read through.
+
+// TestLibrarySourceRead_GrownFileRefusedAtRead pins S-22/D-7 (FR-008's "stat
+// check AND a LimitReader read guard"): a source that grows past
+// preview.MaxInputBytes between the stat the caller relies on (the open) and
+// the read is refused by the read guard. The two defenses are pinned
+// separately: removing the LimitReader dies on the consumption witness (the
+// whole grown file would leave the file); removing the length rejection dies
+// on the error/payload assertions. The growth is the test's own sequential
+// write between open and read — the S-22 window reached deterministically,
+// no race needed.
+func TestLibrarySourceRead_GrownFileRefusedAtRead(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	f.seed(t, "growing.docx", officePdfData(t, "growth"))
+
+	src, err := f.api.openLibrarySource(f.wsID, "growing.docx")
+	require.NoError(t, err)
+	defer src.close()
+	require.LessOrEqual(t, src.info.Size(), int64(preview.MaxInputBytes),
+		"instrument: the stat the caller relies on is within the limit — exactly the S-22/D-7 window")
+
+	fh, err := os.OpenFile(src.hostPath, os.O_WRONLY|os.O_APPEND, 0o600)
+	require.NoError(t, err)
+	_, err = fh.Write(make([]byte, preview.MaxInputBytes))
+	require.NoError(t, fh.Close())
+	require.NoError(t, err)
+	require.Greater(t, src.info.Size()+int64(preview.MaxInputBytes), int64(preview.MaxInputBytes),
+		"instrument: the file now holds more than the limit")
+
+	payload, err := src.readBounded()
+	require.ErrorIs(t, err, errLibrarySourceTooLarge,
+		"the read guard refuses a source that grew past the limit between stat and read — no torn over-limit conversion (S-22/D-7/FR-008)")
+	require.Nil(t, payload,
+		"no payload is accepted past the limit — removing the length rejection dies here")
+
+	// Consumption witness: exactly MaxInputBytes+1 bytes left the file — the
+	// LimitReader cap, not the whole grown file. Removing the LimitReader
+	// (while keeping the length rejection) would read the entire grown file
+	// and die on this witness.
+	pos, err := src.file.Seek(0, io.SeekCurrent)
+	require.NoError(t, err)
+	require.Equal(t, int64(preview.MaxInputBytes+1), pos,
+		"the read consumed exactly MaxInputBytes+1 bytes — the LimitReader capped the read of the grown file (FR-008)")
+}
+
+// TestLibrarySourceLocator_RetryOversizedSourceIs409 pins D-25/FR-028's retry
+// half: the retry caller maps the shared read guard's too-large error to the
+// CHANGED answer, not a size refusal and not a read failure — the recorded
+// preview fit the limit, so a file grown past it is a changed file.
+func TestLibrarySourceLocator_RetryOversizedSourceIs409(t *testing.T) {
+	f := newOfficeRetryFixture(t)
+	content := officepreview.PDF(1)
+	f.seedLibraryFile(t, "report.pdf", content)
+	f.record(t, "report.pdf", content) // the recorded version matches the ORIGINAL bytes
+	// D-25: the source grows past the 50 MiB limit after the record.
+	grown := append(append([]byte{}, content...), make([]byte, preview.MaxInputBytes)...)
+	f.seedLibraryFile(t, "report.pdf", grown)
+	// The shared read happens after the service/admission steps, so any
+	// non-nil service reaches it (the parity suite's changed row's shape).
+	officePdfUseShared(t, officepreview.Service(t, false, false))
+
+	w := f.retry(t, f.sid)
+	require.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
+	var response generated.ErrorResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response), "%s", w.Body.String())
+	require.NotNil(t, response.Code)
+	require.Equal(t, previewRetryCodeChanged, *response.Code,
+		"the oversized source answers the CHANGED code through the shared read guard (D-25/FR-028)")
+	require.NotEqual(t, http.StatusRequestEntityTooLarge, w.Code,
+		"the retry route has no size refusal of its own — an oversized source is a changed source, not a 413")
 }

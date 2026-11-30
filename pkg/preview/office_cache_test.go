@@ -36,6 +36,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -48,23 +50,38 @@ import (
 // same confined and unconfined.
 func officeCacheFixtureProcess(behavior string) int {
 	var payload []byte
-	switch behavior {
-	case "officecache_drift":
-		// Different bytes on every run: the source-hash key's oracle.
-		payload = officeCachePaddedPDF(fmt.Sprintf("drift-%d", time.Now().UnixNano()), 1<<10)
-	case "officecache_big":
-		// ~30 MiB: three fit the budget; a fourth evicts the oldest.
-		payload = officeCachePaddedPDF("officecache-big", 30<<20)
-	case "officecache_huge":
-		// ~70 MiB: above the settled 64 MiB budget, so never stored.
-		payload = officeCachePaddedPDF("officecache-huge", 70<<20)
-	case "officecache_stall":
-		// A pure Go stall, no child process: killed by the caller's deadline
-		// or cancellation for the classification rows (office_convert_test.go).
-		time.Sleep(30 * time.Second)
-		return 0
-	default:
-		return 80
+	// "officecache_slow<millis>" (gate fix, silent-failure finding 2): a
+	// BOUNDED stall, then a conversion whose output DRIFTS — the first call
+	// holds the single office slot for a fixed, test-chosen time and still
+	// succeeds and caches, so the queued second call can only return its
+	// bytes from the cache; a re-conversion (the bug under test) would both
+	// start again (the hook's counter) and produce different bytes.
+	if strings.HasPrefix(behavior, "officecache_slow") {
+		ms, err := strconv.Atoi(strings.TrimPrefix(behavior, "officecache_slow"))
+		if err != nil || ms <= 0 {
+			return 80
+		}
+		time.Sleep(time.Duration(ms) * time.Millisecond)
+		payload = officeCachePaddedPDF(fmt.Sprintf("slow-%d", time.Now().UnixNano()), 1<<10)
+	} else {
+		switch behavior {
+		case "officecache_drift":
+			// Different bytes on every run: the source-hash key's oracle.
+			payload = officeCachePaddedPDF(fmt.Sprintf("drift-%d", time.Now().UnixNano()), 1<<10)
+		case "officecache_big":
+			// ~30 MiB: three fit the budget; a fourth evicts the oldest.
+			payload = officeCachePaddedPDF("officecache-big", 30<<20)
+		case "officecache_huge":
+			// ~70 MiB: above the settled 64 MiB budget, so never stored.
+			payload = officeCachePaddedPDF("officecache-huge", 70<<20)
+		case "officecache_stall":
+			// A pure Go stall, no child process: killed by the caller's deadline
+			// or cancellation for the classification rows (office_convert_test.go).
+			time.Sleep(30 * time.Second)
+			return 0
+		default:
+			return 80
+		}
 	}
 	if err := os.WriteFile(filepath.Join("out", "document.pdf"), payload, 0o600); err != nil {
 		return 78

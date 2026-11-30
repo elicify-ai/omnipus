@@ -256,6 +256,12 @@ interface FetchLog {
 }
 
 let fetchLog: FetchLog[] = []
+/** Epic #2034 gate fix (test-analysis F3): when set, the fake server answers
+ *  /office-pdf fetches with exactly these bytes (no ETag — the office route
+ *  carries no version token), so a test can assert byte identity across the
+ *  API → getDocument boundary. Null keeps the shared binaryResponse default,
+ *  so every existing test keeps its exact behaviour. */
+let officePdfBody: ArrayBuffer | null = null
 /** Asset paths (relative to /pdfjs/) the fake server should answer with the
  *  SPA's index.html and HTTP 200 — the FR-018b trap. */
 let htmlShellFor: string[] = []
@@ -348,6 +354,7 @@ beforeEach(async () => {
   h.annotationLayerConstructorArgs = []
   h.annotationLayerRenderArgs = []
   fetchLog = []
+  officePdfBody = null
   htmlShellFor = []
   workerConstructions = []
   workerThrows = null
@@ -404,6 +411,17 @@ beforeEach(async () => {
         if (htmlShellFor.includes(rel)) return Promise.resolve(htmlShellResponse())
         if (rel === 'asset-manifest.json') return Promise.resolve(jsonResponse(MANIFEST))
         return Promise.resolve(binaryResponse())
+      }
+      if (url.includes('/office-pdf')) {
+        // The office route serves BYTES with no version token (FR-019): no
+        // ETag header, and the body the test planted when it needs a
+        // distinctive one (the bytes-to-canvas contract row below).
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/pdf' }),
+          arrayBuffer: () => Promise.resolve(officePdfBody ?? new ArrayBuffer(8)),
+        } as unknown as Response)
       }
       if (url.includes('/api/v1/library/')) return Promise.resolve(binaryResponse())
       return Promise.reject(new Error(`unexpected fetch: ${url}`))
@@ -1560,6 +1578,25 @@ describe('LibraryPdfPreview — where the office bytes come from (spec T-15, FR-
     expect(libraryFetches, 'the pdf kind keeps its versioned /download fetch').not.toHaveLength(0)
     expect(libraryFetches.some((l) => l.url.includes('/download')), 'the default source fetches /download (FR-017)').toBe(true)
     expect(libraryFetches.some((l) => l.url.includes('/office-pdf')), 'the default source must not touch the office route').toBe(false)
+  })
+
+  // The bytes-to-canvas contract (test-analysis finding F3, FR-017/FR-021):
+  // the office bytes the route serves must reach getDocument({ data })
+  // UNCHANGED. The URL/credentials row above proves the request is right;
+  // this row proves the PAYLOAD is — a broken byte handoff would stop every
+  // Office file from opening while a "a viewer rendered" assertion stayed
+  // green, and the PDF.js stand-in accepts any data. Dies on: any
+  // substitution of the bytes between fetchLibraryOfficePdf's ArrayBuffer
+  // and PDF.js's input, confined to the office branch or not.
+  it('delivers the office bytes unchanged into getDocument({ data })', async () => {
+    // Distinctive from the download body (8 zero bytes) and from any
+    // constant: squares, planted through the office fetch only.
+    const officeBytes = new Uint8Array([1, 4, 9, 16, 25, 36, 49, 64])
+    officePdfBody = officeBytes.buffer
+    await renderOfficePreview('office-pdf')
+    const args = await documentOptions()
+    expect(args.data, 'the office payload reaches PDF.js as an ArrayBuffer (FR-021)').toBeInstanceOf(ArrayBuffer)
+    expect(new Uint8Array(args.data as ArrayBuffer)).toEqual(officeBytes)
   })
 })
 
