@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
@@ -29,17 +28,9 @@ const ChildFlag = "--skill-upgrade-child"
 // StopExitCode is the exit code of a child stopped by the write seam.
 const StopExitCode = 73
 
-// Steps of a start. StepsAll is C-19 step A (agent records) and then steps B
-// and C inside config.LoadConfig; StepsAgents stops after step A.
-const (
-	StepsAll    = "AB"
-	StepsAgents = "A"
-)
-
 const (
 	envHome   = "S110_HOME"
 	envStopAt = "S110_STOP_AT"
-	envSteps  = "S110_STEPS"
 	envLog    = "S110_LOG"
 	envWrites = "S110_WRITES"
 )
@@ -73,8 +64,6 @@ type Start struct {
 	// StopAt, when > 0, ends the process with StopExitCode before the
 	// StopAt-th atomic write happens (that write is recorded as Stopped).
 	StopAt int
-	// Steps is StepsAll (the default) or StepsAgents.
-	Steps string
 }
 
 // Result is what one start left behind.
@@ -88,9 +77,10 @@ type Result struct {
 	Output  string
 }
 
-// RunChild is the child branch of a hosting test: it runs one start with the
-// real entries and the write seam, and returns (or ends the process through
-// the seam). It fails BLOCKED when a seam is not wired.
+// RunChild is the child branch of a hosting test: it runs one start (the real
+// config.LoadConfig on the data folder) with the write seam, and returns (or
+// ends the process through the seam). It fails BLOCKED when the seam is not
+// wired.
 func RunChild(t *testing.T) {
 	t.Helper()
 	home := os.Getenv(envHome)
@@ -98,7 +88,6 @@ func RunChild(t *testing.T) {
 		t.Fatal("child start: no data folder given")
 	}
 	setFault := SetWriteFault(t)
-	convert := ConvertAgentRecords(t)
 	t.Setenv(config.EnvHome, home)
 	if err := logger.EnableFileLogging(os.Getenv(envLog)); err != nil {
 		t.Fatalf("child start: enable the log file: %v", err)
@@ -133,17 +122,8 @@ func RunChild(t *testing.T) {
 	})
 	t.Cleanup(restore)
 
-	steps := os.Getenv(envSteps)
-	if steps == "" {
-		steps = StepsAll
-	}
-	if _, err := convert(home, agentstore.New(home)); err != nil {
-		t.Errorf("child start: step A returned an error: %v", err)
-	}
-	if steps == StepsAll {
-		if _, err := config.LoadConfig(filepath.Join(home, ConfigRel)); err != nil {
-			t.Errorf("child start: config.LoadConfig returned an error: %v", err)
-		}
+	if _, err := config.LoadConfig(filepath.Join(home, ConfigRel)); err != nil {
+		t.Errorf("child start: config.LoadConfig returned an error: %v", err)
 	}
 }
 
@@ -194,7 +174,7 @@ func RunStart(t testing.TB, s Start) Result {
 		stop = strconv.Itoa(s.StopAt)
 	}
 	cmd.Env = append(os.Environ(),
-		envHome+"="+s.Home, envStopAt+"="+stop, envSteps+"="+s.Steps, envLog+"="+logPath, envWrites+"="+writesPath)
+		envHome+"="+s.Home, envStopAt+"="+stop, envLog+"="+logPath, envWrites+"="+writesPath)
 	out, runErr := cmd.CombinedOutput()
 	res := Result{Output: string(out)}
 	var exit *exec.ExitError

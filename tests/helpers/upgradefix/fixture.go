@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -17,30 +16,15 @@ const (
 	MiaRel    = "entities/agents/mia.json"
 	JimRel    = "entities/agents/jim.json"
 	RayRel    = "entities/agents/ray.json"
-	// UnrelatedRel is a file no upgrade may touch.
+	// UnrelatedRel is a file no start of Omnipus may rewrite.
 	UnrelatedRel     = "unrelated/retain.bin"
 	UnrelatedContent = "DO-NOT-REWRITE-9Z\n"
 )
-
-// AgentRels lists the three agent records of the S-110 fixture.
-var AgentRels = []string{JimRel, MiaRel, RayRel}
 
 // Skill identities (the text of each skill folder's .omnipus-identity).
 const (
 	PlanIdentity         = "11111111-2222-3333-4444-555555555555"
 	DeepResearchIdentity = "66666666-7777-8888-9999-000000000000"
-)
-
-// The S-110 pre-release files, literal (final spec Scenario S-110 Given and
-// Dataset D13): global Skill deny, old trust word, compressed on, three agents.
-// Mia holds her own Skill ask and is granted plan; Jim and Ray hold the seeded
-// Skill allow, Jim is granted deep-research. They are never marshalled from
-// production structs: a struct round trip could erase the exact old values.
-const (
-	OldConfig = `{"version":1,"agents":{"defaults":{"max_tool_iterations":3}},"sandbox":{"tool_policies":{"Skill":"deny","bash":"ask","edit_skill":"deny"},"skill_trust":"warn_unverified","god_mode":false},"tools":{"manifest":{"compressed":true,"preview_all_lazy":false},"mcp":{"discovery":{"enabled":true},"servers":{}}}}`
-	OldMia    = `{"id":"mia","name":"Mia","skills":["plan"],"skill_grants":{"plan":"` + PlanIdentity + `"},"tools":{"builtin":{"policies":{"Skill":"ask","edit_skill":"deny"}}}}`
-	OldJim    = `{"id":"jim","name":"Jim","skills":["deep-research"],"skill_grants":{"deep-research":"` + DeepResearchIdentity + `"},"tools":{"builtin":{"policies":{"Skill":"allow","edit_skill":"deny"}}}}`
-	OldRay    = `{"id":"ray","name":"Ray","skills":[],"tools":{"builtin":{"policies":{"Skill":"allow","edit_skill":"deny"}}}}`
 )
 
 // Home is one seeded data folder and the real project folder mounted on W1.
@@ -104,12 +88,6 @@ func ParseObject(t testing.TB, label string, raw []byte) map[string]any {
 	return object
 }
 
-// Child returns the object stored under key, or nil when it is not an object.
-func Child(parent map[string]any, key string) map[string]any {
-	value, _ := parent[key].(map[string]any)
-	return value
-}
-
 // Path walks keys down nested objects and returns the value (nil when absent).
 func Path(root map[string]any, keys ...string) any {
 	var current any = root
@@ -138,32 +116,10 @@ func StringMap(object map[string]any) map[string]string {
 	return out
 }
 
-// SeedS110 writes the literal pre-release folder of Scenario S-110: the old
-// config.json and three old agent records, installed skills plan and
-// deep-research (each with its identity file), workspace W1 (Mia in its core
-// team) with a real mounted project folder holding the project skill notes,
-// and one unrelated file. t.Setenv points OMNIPUS_HOME at the folder for the
-// in-process pieces of the fixture (workspace records).
-func SeedS110(t testing.TB) *Home {
-	t.Helper()
-	dir := t.TempDir()
-	t.Setenv(config.EnvHome, dir)
-	h := &Home{Dir: dir}
-	h.Write(t, ConfigRel, OldConfig)
-	h.Write(t, MiaRel, OldMia)
-	h.Write(t, JimRel, OldJim)
-	h.Write(t, RayRel, OldRay)
-	h.InstallSkill(t, "plan", PlanIdentity)
-	h.InstallSkill(t, "deep-research", DeepResearchIdentity)
-	h.Write(t, UnrelatedRel, UnrelatedContent)
-	h.SeedWorkspaceW1(t)
-	return h
-}
-
 // SeedWorkspaceW1 adds workspace W1 (Mia in its core team) with a real mounted
 // project folder, outside the data folder, that holds the project skill notes.
-// Used by the S-110 fixture and by the S-133 comparison, so both start from
-// the same user content.
+// The start-up tests that need a workspace with a real project skill use it, so
+// they all start from the same user content.
 func (h *Home) SeedWorkspaceW1(t testing.TB) {
 	t.Helper()
 	mount, err := filepath.EvalSymlinks(t.TempDir())
