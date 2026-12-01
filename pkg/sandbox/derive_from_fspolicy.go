@@ -37,8 +37,9 @@ type TurnPolicyInput struct {
 
 	// ConnectPorts are outbound ports to allow ON TOP of DefaultConnectPorts
 	// (53/80/443), which DefaultPolicyForModel already seeds. The gateway puts
-	// the dev-server range here so a child can dial a gateway-owned dev server
-	// and the egress proxy.
+	// the dev-server range here so a child can dial a gateway-owned dev
+	// server. The egress proxy's kernel-chosen port is not in that range; it
+	// arrives separately as EgressProxyPort.
 	//
 	// It exists because the boot policy does not stop at DefaultPolicyForModel
 	// — pkg/gateway/sandbox_apply.go appends the same range to the returned
@@ -63,9 +64,10 @@ type TurnPolicyInput struct {
 	// restriction." macOS renders ConnectPortRules identically
 	// (seatbelt_profile.go) — same mechanism, no extra code needed there.
 	//
-	// Set ONLY by the bash tool's own per-turn rendering under Auto mode
-	// (pkg/tools/preflight.go's network evaluator supplies the grant state
-	// that decides this). Every other caller — including bash's own
+	// Set ONLY by the bash tool's own per-turn rendering under Auto mode,
+	// through KernelPolicyForTurnWithNetwork (pkg/tools/preflight.go's
+	// network evaluator supplies the grant state that decides this). Every
+	// other caller — including bash's own
 	// rendering under Ask or God Mode — leaves this false and keeps today's
 	// DefaultConnectPorts-seeded behavior byte-identical.
 	NetworkAutoDeny bool
@@ -73,13 +75,31 @@ type TurnPolicyInput struct {
 	// NetworkGranted restores DefaultConnectPorts when NetworkAutoDeny is
 	// also true — the D8 network-widening grant (FR-044): once the pre-flight
 	// escalation is approved for the session, the bash child's connect-port
-	// allow-list reverts to EXACTLY DefaultConnectPorts (port-level, not
-	// domain-level — sandbox.go's own documented Landlock NET_CONNECT_TCP
-	// limitation). The widened render does NOT also pick up ConnectPorts'
+	// allow-list becomes DefaultConnectPorts plus EgressProxyPort when one is
+	// set, and nothing else (port-level, not domain-level — sandbox.go's own
+	// documented Landlock NET_CONNECT_TCP limitation; ADR-092 D8 correction
+	// 2026-11-29). The widened render does NOT also pick up ConnectPorts'
 	// dev-server range: a granted bash network escalation is about outbound
 	// need (curl, git push, package registries), not binding a local
 	// listener. Ignored when NetworkAutoDeny is false.
 	NetworkGranted bool
+
+	// EgressProxyPort is the port of the RUNNING egress proxy's actual
+	// loopback listener (sandbox.EgressProxy.Addr), the port the child's
+	// http_proxy/https_proxy point at. 0 means no proxy: nothing is added.
+	//
+	// It exists because the proxy listens on a kernel-chosen 127.0.0.1:0
+	// port that no configured range names (#1044): a child whose proxy
+	// variables point at that port but whose connect-port rules omit it
+	// fails every proxied request with "Failed to connect to 127.0.0.1".
+	// It is a per-call fact filled by the bash tool that owns the proxy —
+	// never taken from gateway.port or the config.
+	//
+	// Rendered as one extra connect rule (deduplicated) on a granted Auto
+	// render and on every non-Auto render; withheld from an ungranted Auto
+	// render, which stays a deny-all. Never a bind rule: reaching the proxy
+	// is an outbound connect only.
+	EgressProxyPort uint16
 
 	// WarnFn receives one message per rule the policy computation strips or
 	// skips. May be nil.
@@ -136,7 +156,8 @@ type TurnPolicyInput struct {
 //     layer in the one place this whole change exists to fix.
 //   - TurnPolicyInput.NetworkAutoDeny/NetworkGranted (ADR-092 D8/FR-042)
 //     render bash's Auto per-turn ConnectPortRules/BindPortRules empty by
-//     default and widen to exactly DefaultConnectPorts on a network grant —
+//     default and widen to DefaultConnectPorts plus the egress proxy's port
+//     (TurnPolicyInput.EgressProxyPort) on a network grant —
 //     independent of fspolicy.FSPolicy, which carries no network vocabulary
 //     (the package comment: a stdlib-only leaf that must stay filesystem-only).
 func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxPolicy {
@@ -237,41 +258,7 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	// Mode floor (above) skips the narrowing: God Mode keeps its free writes.
 	policy.FilesystemRules = narrowSharedTmpWrite(policy.FilesystemRules)
 
-	if in.NetworkAutoDeny {
-		// D8/FR-042: bash's Auto per-turn render either denies outbound
-		// network entirely (empty ConnectPortRules — a true kernel deny-all
-		// on Linux ABI v4+ and on macOS Seatbelt, per this field's own doc
-		// comment) or, once granted, EXACTLY DefaultConnectPorts. This
-		// bypasses the extra-connect-ports branch below entirely: bash's
-		// Auto network posture does not also inherit in.ConnectPorts' dev-
-		// server range, and BindPortRules stays empty regardless of grant
-		// state — a network-need grant is about outbound connect (curl, git
-		// push, package registries), never about binding a local listener.
-		policy.BindPortRules = nil
-		if in.NetworkGranted {
-			policy.ConnectPortRules = make([]NetPortRule, 0, len(DefaultConnectPorts))
-			for _, p := range DefaultConnectPorts {
-				policy.ConnectPortRules = append(policy.ConnectPortRules, NetPortRule{Port: p})
-			}
-		} else {
-			policy.ConnectPortRules = nil
-		}
-	} else if len(in.ConnectPorts) > 0 {
-		// Extra connect ports, deduplicated against the DefaultConnectPorts
-		// seed. A duplicate rule is harmless to both backends but is noise in
-		// a rendered Seatbelt profile that a reader then has to discount.
-		seenPort := make(map[uint16]struct{}, len(policy.ConnectPortRules)+len(in.ConnectPorts))
-		for _, r := range policy.ConnectPortRules {
-			seenPort[r.Port] = struct{}{}
-		}
-		for _, p := range in.ConnectPorts {
-			if _, dup := seenPort[p]; dup {
-				continue
-			}
-			seenPort[p] = struct{}{}
-			policy.ConnectPortRules = append(policy.ConnectPortRules, NetPortRule{Port: p})
-		}
-	}
+	policy.BindPortRules, policy.ConnectPortRules = turnNetworkPortRules(in, policy.BindPortRules, policy.ConnectPortRules)
 
 	// The per-turn deny set (amendment §2 D5): one enumeration serving both
 	// backends. Children of $OMNIPUS_HOME outside every allowed branch are
@@ -374,6 +361,58 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	// that has only one.
 
 	return policy
+}
+
+// turnNetworkPortRules renders the per-turn bind/connect port rules from the
+// seeded rules basePolicyForModel produced and the turn's network input.
+//
+// Under NetworkAutoDeny (ADR-092 D8/FR-042) bash's Auto render either denies
+// outbound network entirely (empty ConnectPortRules — a true kernel deny-all
+// on Linux ABI v4+ and on macOS Seatbelt, per that field's own doc comment)
+// or, once granted, DefaultConnectPorts plus the egress proxy's listener port
+// and nothing else (ADR-092 D8 correction 2026-11-29, #1044). It bypasses
+// in.ConnectPorts' dev-server range entirely, and BindPortRules stays empty
+// regardless of grant state — a network-need grant is about outbound connect
+// (curl, git push, package registries), never about binding a local listener.
+//
+// Otherwise the seeded rules gain in.ConnectPorts and the proxy port. Every
+// addition is deduplicated against the rules already present: a duplicate is
+// harmless to both backends but is noise in a rendered Seatbelt profile that
+// a reader then has to discount. A zero EgressProxyPort adds nothing.
+func turnNetworkPortRules(in TurnPolicyInput, bind, connect []NetPortRule) ([]NetPortRule, []NetPortRule) {
+	if !in.NetworkAutoDeny {
+		return bind, appendConnectPorts(connect, in.ConnectPorts, in.EgressProxyPort)
+	}
+	if !in.NetworkGranted {
+		return nil, nil
+	}
+	granted := make([]NetPortRule, 0, len(DefaultConnectPorts)+1)
+	return nil, appendConnectPorts(granted, DefaultConnectPorts, in.EgressProxyPort)
+}
+
+// appendConnectPorts appends one connect rule per port in ports, then one for
+// proxyPort when it is non-zero, skipping any port rules already carries. It
+// never appends to ports itself: in.ConnectPorts shares its backing array with
+// the boot-registered base every concurrent turn copies.
+func appendConnectPorts(rules []NetPortRule, ports []uint16, proxyPort uint16) []NetPortRule {
+	seen := make(map[uint16]struct{}, len(rules)+len(ports)+1)
+	for _, r := range rules {
+		seen[r.Port] = struct{}{}
+	}
+	add := func(p uint16) {
+		if _, dup := seen[p]; dup {
+			return
+		}
+		seen[p] = struct{}{}
+		rules = append(rules, NetPortRule{Port: p})
+	}
+	for _, p := range ports {
+		add(p)
+	}
+	if proxyPort != 0 {
+		add(proxyPort)
+	}
+	return rules
 }
 
 // narrowSharedTmpWrite strips AccessWrite from a rule covering the SHARED /tmp,

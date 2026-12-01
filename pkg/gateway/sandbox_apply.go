@@ -462,8 +462,10 @@ func (as *applySandboxState) buildPolicy() {
 	//   sandbox.DefaultConnectPorts ({53, 80, 443}) so the gateway and every
 	//   forked child can reach DNS, HTTP, and HTTPS. We additionally extend
 	//   the connect allow-list with DevServerPortRange so children can
-	//   connect back to gateway-owned dev servers and the egress proxy
-	//   (which binds inside that range when configured). Anything else —
+	//   connect back to gateway-owned dev servers. The egress proxy is NOT
+	//   covered by that range: it listens on a kernel-chosen 127.0.0.1:0
+	//   port, which the bash tool adds per call as
+	//   sandbox.TurnPolicyInput.EgressProxyPort (#1044). Anything else —
 	//   custom backdoor channels, lateral SSH/MySQL/Redis — is denied at the
 	//   kernel layer with EACCES.
 	//
