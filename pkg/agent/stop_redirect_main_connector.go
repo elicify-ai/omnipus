@@ -61,13 +61,14 @@ func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.
 	// (stop fence, unreadable lifecycle, failed route, panic) must withdraw the
 	// capture and tell the chat here, or the answer is suppressed and nobody
 	// hears. A request already answered or settled is left alone.
-	onFailed := func(cause error) {
+	onFailed := func(cause error) bool {
 		if _, open := al.pendingRequests.Load(admitted.TranscriptEntryID); !open {
-			return
+			return false
 		}
 		logger.ErrorCF("agent", "redirect: the admitted instruction's turn failed",
 			map[string]any{"session_id": mainID, "request_id": admitted.TranscriptEntryID, "error": cause.Error()})
 		al.withdrawMainConnectorRedirect(msg, mainID, admitted.TranscriptEntryID)
+		return true
 	}
 	if err == nil && al.runRevivedOrdinaryTurnNotifying(admitted, resolveScopeKey(route, admitted.SessionKey), onFailed) {
 		return

@@ -18,7 +18,7 @@ import (
 // withdraw the capture and tell the chat; its error text is suppressed for a
 // Main connector turn, so without this nobody hears.
 func TestRedirect1931_MainConnectorRedirectTurnFailureIsWithdrawn(t *testing.T) {
-	f, _ := bound1931Fixture(t)
+	f, deps := bound1931Fixture(t)
 	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
 	require.NoError(t, err)
 	msg, err := f.al.ordinaryRedirectMessage(m.ID, instruction1931, "telegram:42", connInst, chat1931)
@@ -34,6 +34,14 @@ func TestRedirect1931_MainConnectorRedirectTurnFailureIsWithdrawn(t *testing.T) 
 	}, 10*time.Second, 20*time.Millisecond, "the chat must be told the instruction was not applied")
 	assert1931Notice(t, out, m.ID)
 	require.Contains(t, out.Content, "the instruction could not be started")
+	// The withdrawn request must not also raise the plain-answer refusal: no
+	// "Not sent" frame in the web view and no owner-wake turn against it.
+	time.Sleep(300 * time.Millisecond)
+	require.Empty(t, deps.errorFrames(), "a failed turn is not a plain answer that was held back")
+	wake, woke := addrDrainInbound(t, f.bus)
+	require.False(t, woke, "no owner-wake for a withdrawn request: %+v", wake)
+	extra, sent := addrDrainOutbound(f.bus)
+	require.False(t, sent, "only one notice reaches the chat: %+v", extra)
 	all := captures1931(t, f, m.ID)
 	require.Len(t, all, 1)
 	for _, c := range all {
