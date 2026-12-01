@@ -548,7 +548,9 @@ func dwxRowProvidersUnknown(t *testing.T) {
 		rows := dwsProviders(t, after)
 		require.Len(t, rows, 2, "%s: both rows are stored. %s", why, dwxAnswered(res))
 		for i, want := range dwxProviderList() {
-			for member, value := range want.(map[string]any) {
+			wantMap, ok := want.(map[string]any)
+			require.True(t, ok, "%s: provider row %d is a stored map. %s", why, i, dwxAnswered(res))
+			for member, value := range wantMap {
 				assert.Equal(t, value, rows[i][member], "%s: row %d holds %s as given. %s", why, i, member, dwxAnswered(res))
 			}
 		}
@@ -680,7 +682,9 @@ func dwxRowProvidersReplace(t *testing.T) {
 		rows := dwsProviders(t, after)
 		require.Len(t, rows, len(given), "%s: the stored list has the given length. %s", why, dwxAnswered(res))
 		for i, want := range given {
-			for member, value := range want.(map[string]any) {
+			wantMap, ok := want.(map[string]any)
+			require.True(t, ok, "%s: stored row %d is a map. %s", why, i, dwxAnswered(res))
+			for member, value := range wantMap {
 				assert.Equal(t, value, rows[i][member], "%s: row %d holds %s as given. %s", why, i, member, dwxAnswered(res))
 			}
 		}

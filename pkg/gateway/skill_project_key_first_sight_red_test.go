@@ -37,13 +37,14 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"net/http"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // applyNativeD10Sandbox merges one sandbox fragment into the live configuration the way

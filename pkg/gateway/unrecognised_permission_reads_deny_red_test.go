@@ -160,7 +160,7 @@ func urvSentenceOf(l urvLine) string {
 
 // urvSentences is the sentence the spec fixes for each stored value, sorted; nil when there is none.
 func urvSentences(h *upgradefix.Home, want []urvStored) []string {
-	var out []string
+	out := make([]string, 0, len(want))
 	for _, w := range want {
 		out = append(out, urvFamily+h.Path(w.file)+" at "+w.key+urvTail)
 	}
@@ -343,7 +343,7 @@ func urvAssertNoStoredText(t *testing.T, got []urvLine, h *upgradefix.Home, want
 // urvAssertLines is the judgment of one load: exactly the sentences of the row, once each, at level Error.
 func urvAssertLines(t *testing.T, got []urvLine, h *upgradefix.Home, want []urvStored, label, dump string) {
 	t.Helper()
-	var sentences []string
+	sentences := make([]string, 0, len(got))
 	for _, l := range got {
 		sentences = append(sentences, urvSentenceOf(l))
 		assert.Equal(t, "error", l.level, "S-135: %s: the line is written at level Error: %s", label, l.raw)

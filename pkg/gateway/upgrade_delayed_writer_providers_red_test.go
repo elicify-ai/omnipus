@@ -317,7 +317,7 @@ func dwyRowsOf(m map[string]any) ([]any, error) {
 func dwySwapFirstTwo(m map[string]any) error {
 	rows, err := dwyRowsOf(m)
 	if err != nil || len(rows) < 2 {
-		return fmt.Errorf("fixture: need two stored rows: %v", err)
+		return fmt.Errorf("fixture: need two stored rows: %w", err)
 	}
 	rows[0], rows[1] = rows[1], rows[0]
 	return nil
@@ -328,7 +328,7 @@ func dwySwapFirstTwo(m map[string]any) error {
 func dwyReplaceFirstWithThird(m map[string]any) error {
 	rows, err := dwyRowsOf(m)
 	if err != nil || len(rows) < 2 {
-		return fmt.Errorf("fixture: need two stored rows: %v", err)
+		return fmt.Errorf("fixture: need two stored rows: %w", err)
 	}
 	m[dwyProviders] = append(append([]any{}, rows[1:]...), dwyThirdRow())
 	return nil
@@ -338,7 +338,7 @@ func dwyReplaceFirstWithThird(m map[string]any) error {
 func dwyRemoveSecond(m map[string]any) error {
 	rows, err := dwyRowsOf(m)
 	if err != nil || len(rows) < 3 {
-		return fmt.Errorf("fixture: need three stored rows: %v", err)
+		return fmt.Errorf("fixture: need three stored rows: %w", err)
 	}
 	m[dwyProviders] = append(append([]any{}, rows[:1]...), rows[2:]...)
 	return nil
