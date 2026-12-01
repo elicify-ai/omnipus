@@ -1,6 +1,6 @@
 // SettingsScreen — the Settings shell (Settings redesign #1519).
 //
-// 11 sections in 3 labelled groups listed down the left side (FR-001), one
+// 12 sections in 3 labelled groups listed down the left side (FR-001), one
 // section at a time on a phone with a "Settings" back button (FR-008). The
 // open section is named in the address (`?tab=`), each switch adds one
 // history entry (FR-002). The shell owns what every section shares: the
