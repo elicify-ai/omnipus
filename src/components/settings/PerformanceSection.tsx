@@ -429,7 +429,7 @@ export function usePerformanceForm(options: { onReconfirmed?: () => void } = {})
     }
     try {
       const resp = await updatePerformanceSettings(body, reauthToken)
-      return { ok: true, status: 200, json: async () => resp }
+      return toWriteResponse(async () => resp)
     } catch (err) {
       if (isMaxToolIterationsLoweringConflict(err)) {
         // FR-031: nothing was written; show the fresh list for a new confirm.
@@ -450,7 +450,7 @@ export function usePerformanceForm(options: { onReconfirmed?: () => void } = {})
         // Stored in config.json but not in force yet: saved, not in use.
         if (err.loweredAgents.length) reportLowered(err.loweredAgents)
         else if (err.loweredUnknown) setLoweredSummary(UNKNOWN_LOWERED_TEXT)
-        return { ok: true, status: 200, json: async () => ({ pending_apply: { stage: err.stage ?? 'refresh' } }) }
+        return toWriteResponse(async () => ({ pending_apply: { stage: err.stage ?? 'refresh' } }))
       }
       // FR-020 outcome 3: the server's own reason shows under the field it
       // refused, besides the Save bar's not-saved line.

@@ -100,7 +100,7 @@ export function AllowedPathsEditor({
               </IconButton>
             </div>
             {rowErrors[i] && (
-              <p className="text-[length:var(--type-caption-size)] text-[var(--color-error)] pl-[var(--space-2)]">{rowErrors[i]}</p>
+              <p role="alert" className="text-[length:var(--type-caption-size)] text-[var(--color-error)] pl-[var(--space-2)]">{rowErrors[i]}</p>
             )}
           </div>
         ))}
@@ -131,7 +131,7 @@ export function AllowedPathsEditor({
           </Button>
         </div>
         {addError && (
-          <p className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">{addError}</p>
+          <p role="alert" className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">{addError}</p>
         )}
       </div>
     </div>

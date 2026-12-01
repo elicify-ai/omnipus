@@ -19,7 +19,6 @@ import {
   fetchSandboxStatus,
   fetchSandboxConfig,
   updateSandboxConfig,
-  getErrorMessage,
 } from '@/lib/api'
 import type { SandboxStatus, SandboxConfigResponse } from '@/lib/api'
 import { Callout, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
@@ -31,6 +30,8 @@ import { AllowedPathsEditor } from './AllowedPathsEditor'
 import { SsrfEditor, SSRF_PRESETS } from './SsrfEditor'
 import { settingsRow } from './settingsSections'
 import { SectionLoading } from './SectionLoading'
+import { errorCause } from './errorCause'
+import { usePendingRestart } from '@/hooks/restart'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -58,11 +59,34 @@ function isValidSsrfEntry(entry: string): boolean {
   return hostnameRe.test(trimmed)
 }
 
+/** Why the sandbox is off, from SandboxStatus.disabled_by (S-06). */
+function sandboxOffReason(disabledBy: string | undefined): string {
+  switch (disabledBy) {
+    case 'cli_flag':
+      return 'Omnipus was started with --sandbox=off.'
+    case 'config':
+      return 'The saved sandbox mode is Off.'
+    case 'kernel_unsupported':
+      return 'This system does not support the kernel sandbox.'
+    default:
+      return 'Choose Enforce below and restart the gateway to turn it on.'
+  }
+}
+
 function isWildcardEntry(entry: string): boolean {
   return entry === '0.0.0.0/0' || entry === '::/0'
 }
 
 const EMPTY_LIST: string[] = []
+
+// Row labels of the restart-gated keys of PUT /security/sandbox-config, for
+// the restart offer (round U). The workspace limit's key varies by gateway
+// version (WORKSPACE_LIMIT_KEYS), so it is the fallback.
+const SANDBOX_RESTART_LABELS: Record<string, string> = {
+  mode: 'Sandbox mode',
+  filesystem_model: 'Filesystem model',
+  allowed_paths: 'Allowed folders',
+}
 
 /** Same entries in the same order (a removed or added row is a change). */
 function sameList(a: readonly string[], b: readonly string[]): boolean {
@@ -253,6 +277,14 @@ function CapabilitiesPanel({ data }: { data: SandboxStatus }) {
   )
 }
 
+// S-08: with no mode stored the gateway runs its default; the reply's
+// applied_mode names it, so the screen shows that mode instead of none (and
+// no false restart note).
+function shownMode(data: SandboxConfigResponse | undefined): 'enforce' | 'permissive' | 'off' | undefined {
+  const mode = data?.mode || data?.applied_mode || undefined
+  return mode as 'enforce' | 'permissive' | 'off' | undefined
+}
+
 // ── ABI v4 Banner ─────────────────────────────────────────────────────────────
 
 function Abi4Banner({
@@ -332,7 +364,7 @@ export function SandboxSection(): React.ReactElement {
   // `boolean | undefined` on purpose: undefined is not "off", it is "this
   // gateway never told us", and the two render very differently.
   const [currentWorkspaceLimit, setCurrentWorkspaceLimit] = useState<boolean | undefined>()
-  const savedMode = configData?.mode as 'enforce' | 'permissive' | 'off' | undefined
+  const savedMode = shownMode(configData)
   const savedFsModel = configData?.filesystem_model as 'confined' | 'open' | undefined
   const serverWorkspaceLimit = readWorkspaceLimit(configData)
   const savedWorkspaceLimit = serverWorkspaceLimit?.value
@@ -345,8 +377,19 @@ export function SandboxSection(): React.ReactElement {
     configData &&
     configData.applied_mode !== undefined &&
     configData.applied_mode !== '' &&
-    configData.mode !== configData.applied_mode
+    shownMode(configData) !== configData.applied_mode
   )
+  // CA ruling 2026-11-30 (Q-FLAG1, option C): the saved mode differs from
+  // the running one, but the server's pending-restart list (read without
+  // error) does not list it, so a restart would not apply it: the --sandbox
+  // start option or OMNIPUS_SANDBOX_MODE outranks the saved mode. The note
+  // then says so instead of asking for a restart.
+  const pendingRestart = usePendingRestart()
+  const modeOutranked =
+    restartPending &&
+    !pendingRestart.isLoading &&
+    !pendingRestart.isError &&
+    !pendingRestart.entries.some((entry) => entry.key === 'sandbox.mode')
 
   // ── ABI v4 banner state ────────────────────────────────────────────────────
   const [bannerDismissed, setBannerDismissed] = useState(() => {
@@ -381,6 +424,11 @@ export function SandboxSection(): React.ReactElement {
   const [ssrfAddError, setSsrfAddError] = useState<string | null>(null)
   // A refusal of the whole write that names no single row.
   const [saveError, setSaveError] = useState<string | null>(null)
+  // U10-F6: true once the person cleared the add box or removed an entry
+  // after a refused Save; the Save's refusal line then no longer applies.
+  const [refusalCorrected, setRefusalCorrected] = useState(false)
+  const lastSaveRefusedRef = useRef(false)
+  const markRefusalCorrected = () => { if (lastSaveRefusedRef.current) setRefusalCorrected(true) }
 
   // ── Modal state ───────────────────────────────────────────────────────────
   // Both confirms run when the value is picked (wireframe: "asks you to
@@ -402,7 +450,7 @@ export function SandboxSection(): React.ReactElement {
       setSsrfActivePreset(null)
       setSsrfAdvancedOpen(true)
     }
-    setCurrentMode(data.mode as 'enforce' | 'permissive' | 'off' | undefined)
+    setCurrentMode(shownMode(data))
     setCurrentFsModel(data.filesystem_model as 'confined' | 'open' | undefined)
     setCurrentWorkspaceLimit(readWorkspaceLimit(data)?.value)
   }, [])
@@ -420,6 +468,9 @@ export function SandboxSection(): React.ReactElement {
     ws?: { changed: boolean; value: boolean | undefined }
     paths?: { changed: boolean; value: string[] }
     ssrf?: { changed: boolean; value: string[] }
+    // The two add inputs, read by a Save's late refusal (FR-015a).
+    pathInput?: string
+    ssrfInput?: string
   }>({})
   useEffect(() => {
     if (!configData) return
@@ -464,6 +515,8 @@ export function SandboxSection(): React.ReactElement {
       ws: { changed: wsChanged, value: currentWorkspaceLimit },
       paths: { changed: pathsChanged, value: pathList },
       ssrf: { changed: ssrfChanged, value: ssrfList },
+      pathInput: newPath,
+      ssrfInput: newSsrfEntry,
     }
   })
 
@@ -497,6 +550,19 @@ export function SandboxSection(): React.ReactElement {
     count: changedLabels.length,
     invalidCount: 0,
     restartLabels,
+    // S-15 F8: the sandbox reply's requires_restart says whether a saved
+    // value still differs from the one running.
+    restartFromReply: true,
+    // Round U: the label and config key of each restart-gated change, so
+    // the shell can match them with the pending list read after the Save.
+    restartKeys: () => {
+      const sent = sentRef.current
+      if (!sent) return []
+      return Object.keys(sent)
+        .filter((key) => key !== 'ssrf')
+        // The workspace limit key is the one the server echoed (buildBody).
+        .map((key) => ({ label: SANDBOX_RESTART_LABELS[key] ?? 'Shell workspace limit', key: `sandbox.${key}` }))
+    },
     // FR-025: every value of this section is password-marked.
     passwordLabels: changedLabels,
     write: ({ reauthToken }) => {
@@ -581,6 +647,9 @@ export function SandboxSection(): React.ReactElement {
       return result
     },
     onOutcome: (outcome) => {
+      // Every Save outcome is current until the person corrects a refusal (U10-F6).
+      setRefusalCorrected(false)
+      lastSaveRefusedRef.current = outcome.kind === 'not-saved'
       if (outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use') {
         const body = outcome.body as SandboxConfigResponse | undefined
         if (body && typeof body === 'object' && 'mode' in body) queryClient.setQueryData(['sandbox-config'], body)
@@ -591,20 +660,85 @@ export function SandboxSection(): React.ReactElement {
         return
       }
       if (outcome.kind !== 'not-saved') return
-      // A refusal naming one row is shown under that row; any other refusal
-      // under the whole configuration.
+      // U10-F5 / FR-015a: every refusal below has one owner, under its row,
+      // its add input or the whole sandbox configuration, so the Save does
+      // not repeat it as a second block-level alert.
+      const SHOWN = { recovered: 0, shown: true }
+      // FR-015a (release B09): a refusal naming one entry belongs to what
+      // this Save sent. A refused entry that was a new draft in this Save
+      // leaves the list and goes back into its own add input with the
+      // server's message under it, so a later Save does not send it again;
+      // every other draft stays. A refused entry that was already saved keeps
+      // its row and the message. When the add input holds newer text or the
+      // row no longer holds what was sent (4a7d2f269, SFH-03), nothing moves:
+      // the message shows under the whole sandbox configuration. The entry is
+      // named either by an indexed error (allowed_paths[i]: reason) or, as
+      // the program-folder refusal does, by quoting its exact path; a quoted
+      // path is matched only when it is exactly one new draft of this Save.
+      // A recovered entry whose list is then back to its saved value is no
+      // longer an unsaved change, so it is not counted as failed.
+      const sent = sentRef.current
+      const savedBefore = sentBeforeRef.current
+      const drafts = draftsRef.current
+      const lists = {
+        paths: { sent: sent?.allowed_paths, saved: savedBefore?.allowed_paths ?? [], current: drafts.paths?.value },
+        ssrf: { sent: sent?.ssrf?.allow_internal, saved: savedBefore?.ssrf?.allow_internal ?? [], current: drafts.ssrf?.value },
+      }
+      type ListKey = keyof typeof lists
+      let target: { key: ListKey; idx: number; reason: string } | null = null
       const pathRowMatch = /allowed_paths\[(\d+)\]:\s*(.+)/.exec(outcome.message)
-      if (pathRowMatch) {
-        setPathRowErrors({ [parseInt(pathRowMatch[1], 10)]: pathRowMatch[2] })
-        return
-      }
       const ssrfRowMatch = /ssrf\.allow_internal\[(\d+)\]:\s*(.+)/.exec(outcome.message)
-      if (ssrfRowMatch) {
-        setSsrfAdvancedOpen(true)
-        setSsrfAdvancedErrors({ [parseInt(ssrfRowMatch[1], 10)]: ssrfRowMatch[2] })
-        return
+      if (pathRowMatch) {
+        target = { key: 'paths', idx: parseInt(pathRowMatch[1], 10), reason: pathRowMatch[2] }
+      } else if (ssrfRowMatch) {
+        target = { key: 'ssrf', idx: parseInt(ssrfRowMatch[1], 10), reason: ssrfRowMatch[2] }
+      } else {
+        const named: { key: ListKey; idx: number }[] = []
+        for (const key of ['paths', 'ssrf'] as const) {
+          const { sent: sentList, saved } = lists[key]
+          sentList?.forEach((entry, idx) => {
+            if (!saved.includes(entry) && outcome.message.includes(`"${entry}"`)) named.push({ key, idx })
+          })
+        }
+        if (named.length === 1) target = { ...named[0], reason: outcome.message }
       }
-      setSaveError(outcome.message)
+      if (target === null) {
+        setSaveError(outcome.message)
+        return SHOWN
+      }
+      const { key, idx, reason } = target
+      const { sent: sentList, saved, current } = lists[key]
+      const refused = sentList !== undefined && idx < sentList.length && current?.[idx] === sentList[idx] ? sentList[idx] : null
+      if (refused === null) {
+        setSaveError(outcome.message)
+        return SHOWN
+      }
+      if (saved.includes(refused)) {
+        if (key === 'paths') {
+          setPathRowErrors({ [idx]: reason })
+        } else {
+          setSsrfAdvancedOpen(true)
+          setSsrfAdvancedErrors({ [idx]: reason })
+        }
+        return SHOWN
+      }
+      if (((key === 'paths' ? drafts.pathInput : drafts.ssrfInput) ?? '') !== '') {
+        setSaveError(outcome.message)
+        return SHOWN
+      }
+      const remaining = (current ?? []).filter((_, i) => i !== idx)
+      if (key === 'paths') {
+        setPathList((list) => (list[idx] === refused ? list.filter((_, i) => i !== idx) : list))
+        setNewPath(refused)
+        setPathAddError(reason)
+      } else {
+        applySsrf(remaining)
+        // The add input lives in the advanced editor.
+        setSsrfAdvancedOpen(true)
+        setNewSsrfEntry(refused)
+        setSsrfAddError(reason)
+      }
+      return { recovered: sameList(remaining, saved) ? 1 : 0, shown: true }
     },
     discard: () => {
       if (configData) syncFromServer(configData)
@@ -625,6 +759,9 @@ export function SandboxSection(): React.ReactElement {
   function handleDeletePath(index: number) {
     setPathList((list) => list.filter((_, i) => i !== index))
     setPathRowErrors({})
+    // U10-F6: the person removed the entry; its refusal no longer applies.
+    setSaveError(null)
+    markRefusalCorrected()
   }
 
   function handleAddPath() {
@@ -661,6 +798,8 @@ export function SandboxSection(): React.ReactElement {
 
   function handleDeleteSsrfEntry(idx: number) {
     applySsrf(ssrfList.filter((_, i) => i !== idx))
+    setSaveError(null)
+    markRefusalCorrected()
   }
 
   function handleAddSsrfEntry() {
@@ -728,9 +867,17 @@ export function SandboxSection(): React.ReactElement {
 
   // ── Status display helpers ────────────────────────────────────────────────
 
+  // S-06 (docs/security.md: only Enforce counts as an active kernel
+  // sandbox): a kernel that could sandbox is not the same as a sandbox that
+  // is on. With kernel_sandbox_active false the card shows no green state
+  // and no isolation claim. A gateway that does not send the field keeps
+  // the earlier reading.
+  const kernelSandboxOn = !!statusData?.kernel_level && statusData.kernel_sandbox_active !== false
+
   function resolveDotVariant(): DotVariant {
     if (!statusData) return 'red'
-    if (statusData.kernel_level) return 'green'
+    if (kernelSandboxOn) return 'green'
+    if (statusData.kernel_level) return 'amber'
     if (statusData.available) return 'amber'
     return 'red'
   }
@@ -741,15 +888,21 @@ export function SandboxSection(): React.ReactElement {
   }
 
   function resolveHeaderIcon(): typeof Shield {
-    if (statusData?.kernel_level) return ShieldCheck
+    if (kernelSandboxOn) return ShieldCheck
     if (statusData?.available) return ShieldWarning
     return Shield
   }
 
   function resolveDescription(): string | null {
     if (!statusData) return null
-    if (statusData.kernel_level) {
+    if (kernelSandboxOn) {
       return 'Child processes are restricted at the kernel level using Linux Landlock and seccomp-BPF. This provides strong isolation.'
+    }
+    if (statusData.kernel_level) {
+      if (statusData.mode === 'permissive') {
+        return 'The sandbox is in permissive mode: it records what it would block and blocks nothing, so child processes are not isolated. Only Enforce isolates them.'
+      }
+      return `The sandbox is off, so the operating system does not restrict child processes. ${sandboxOffReason(statusData.disabled_by)}`
     }
     return 'Kernel-level sandboxing is unavailable on this platform. Falling back to cooperative environment-variable enforcement — uncooperative binaries are NOT contained.'
   }
@@ -758,7 +911,7 @@ export function SandboxSection(): React.ReactElement {
   const backendLabel = resolveBackendLabel()
   const HeaderIcon = resolveHeaderIcon()
   const description = resolveDescription()
-  const backendColor = statusData?.kernel_level ? 'var(--color-accent)' : 'var(--color-muted)'
+  const backendColor = kernelSandboxOn ? 'var(--color-accent)' : 'var(--color-muted)'
 
   const hasCapabilities = !!(
     statusData &&
@@ -872,7 +1025,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
           <StatusDot variant={dotVariant} />
           <HeaderIcon
             size={14}
-            style={{ color: statusData.kernel_level ? 'var(--color-accent)' : 'var(--color-muted)' }}
+            style={{ color: kernelSandboxOn ? 'var(--color-accent)' : 'var(--color-muted)' }}
             weight="duotone"
           />
           <span className="text-[length:var(--type-body-compact-size)] font-semibold font-mono" style={{ color: backendColor }}>
@@ -955,7 +1108,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
         <Callout variant="error" data-testid="sandbox-config-error">
           <CalloutTitle>The sandbox settings could not be loaded</CalloutTitle>
           <CalloutDescription>
-            {getErrorMessage(configError, 'The gateway did not answer.')} Check that the gateway is running, then retry.
+            {errorCause(configError, 'The gateway did not answer.')} Check that the gateway is running, then retry.
           </CalloutDescription>
           <Button variant="outline" size="sm" onClick={() => void configRefetch()}>
             Retry
@@ -990,52 +1143,62 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
               >
                 <Warning size={14} weight="fill" style={{ color: 'var(--color-warning)' }} className="mt-[var(--space-0-5)] shrink-0" />
                 <p className="text-[length:var(--type-utility-xs-size)] leading-relaxed text-[var(--color-secondary)]">
-                  <span className="font-semibold" style={{ color: 'var(--color-warning)' }}>
-                    Restart required.
-                  </span>{' '}
-                  Saved mode is{' '}
-                  <code className="font-mono">{configData?.mode}</code> but the gateway is
-                  currently running with{' '}
-                  <code className="font-mono">{configData?.applied_mode || 'none'}</code>.
-                  Restart the gateway for the change to take effect.
+                  {modeOutranked ? (
+                    <>
+                      Saved mode is{' '}
+                      <code className="font-mono">{shownMode(configData)}</code> but the gateway is
+                      currently running with{' '}
+                      <code className="font-mono">{configData?.applied_mode || 'none'}</code>.{' '}
+                      The gateway was started with a mode that outranks the saved one (the --sandbox start
+                      option or the OMNIPUS_SANDBOX_MODE variable). The saved mode applies at the next start
+                      without them.
+                    </>
+                  ) : (
+                    <>
+                      <span className="font-semibold" style={{ color: 'var(--color-warning)' }}>
+                        Restart required.
+                      </span>{' '}
+                      Saved mode is{' '}
+                      <code className="font-mono">{shownMode(configData)}</code> but the gateway is
+                      currently running with{' '}
+                      <code className="font-mono">{configData?.applied_mode || 'none'}</code>.
+                      Restart the gateway for the change to take effect.
+                    </>
+                  )}
                 </p>
               </div>
             )}
 
-            {configLoading ? (
-              <div className="space-y-[var(--space-2)] animate-pulse">
-                <div className="h-3 w-3/4 rounded bg-[var(--color-border)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--color-border)]" />
-              </div>
-            ) : (
-              <fieldset className="space-y-[var(--space-2)]">
-                <legend className="sr-only">Sandbox mode</legend>
-                {SANDBOX_MODES.map((m) => (
-                  <Label
-                    key={m.value}
-                    className={`flex items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
-                      effectiveMode === m.value
-                        ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                        : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
-                    }`}
-                  >
+            <fieldset className="space-y-[var(--space-2)]">
+              <legend className="sr-only">Sandbox mode</legend>
+              {SANDBOX_MODES.map((m) => (
+                <Label
+                  key={m.value}
+                  className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
+                    effectiveMode === m.value
+                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
+                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                  }`}
+                >
+                  {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
+                  <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
                     <input tabIndex={0}
                       type="radio"
                       name="sandbox-mode"
                       value={m.value}
                       checked={effectiveMode === m.value}
                       onChange={() => handleModeChange(m.value)}
-                      className="mt-[var(--space-0-5)] accent-[var(--color-accent)]"
+                      className="accent-[var(--color-accent)]"
                       aria-label={`Sandbox mode: ${m.label}`}
                     />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
-                      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
-                    </div>
-                  </Label>
-                ))}
-              </fieldset>
-            )}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
+                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
+                  </div>
+                </Label>
+              ))}
+            </fieldset>
 
             {/* ── ADR-062 filesystem model ──
                 Separate control from mode because they answer different
@@ -1045,27 +1208,28 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 cannot tell whether a read succeeded because the model is open
                 or because that path happened to be enumerated. Before this the
                 only way to change it was to hand-edit config.json. */}
-            {!configLoading && (
-              <fieldset className="space-y-[var(--space-2)] mt-[var(--space-3)] border-t border-[var(--color-border)] pt-[var(--space-3)]" {...settingsRow('Filesystem model')}>
-                <legend className="sr-only">Filesystem model</legend>
-                <p className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-semibold text-[var(--color-secondary)]">
-                  Filesystem model
-                  <RestartBadge />
-                  <PasswordBadge />
-                </p>
-                <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
-                  What an agent may READ and RUN. Neither option changes what it may WRITE —
-                  writes stay inside the workspace and any folders you have mounted.
-                </p>
-                {FILESYSTEM_MODELS.map((m) => (
-                  <Label
-                    key={m.value}
-                    className={`flex items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
-                      currentFsModel === m.value
-                        ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                        : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
-                    }`}
-                  >
+            <fieldset className="space-y-[var(--space-2)] mt-[var(--space-3)] border-t border-[var(--color-border)] pt-[var(--space-3)]" {...settingsRow('Filesystem model')}>
+              <legend className="sr-only">Filesystem model</legend>
+              <p className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-semibold text-[var(--color-secondary)]">
+                Filesystem model
+                <RestartBadge />
+                <PasswordBadge />
+              </p>
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
+                What an agent may READ and RUN. Neither option changes what it may WRITE —
+                writes stay inside the workspace and any folders you have mounted.
+              </p>
+              {FILESYSTEM_MODELS.map((m) => (
+                <Label
+                  key={m.value}
+                  className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
+                    currentFsModel === m.value
+                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
+                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                  }`}
+                >
+                  {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
+                  <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
                     <input
                       tabIndex={0}
                       type="radio"
@@ -1073,21 +1237,21 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       value={m.value}
                       checked={currentFsModel === m.value}
                       onChange={() => handleFilesystemModelChange(m.value)}
-                      className="mt-[var(--space-0-5)] accent-[var(--color-accent)]"
+                      className="accent-[var(--color-accent)]"
                       aria-label={`Filesystem model: ${m.label}`}
                       data-testid={`sandbox-fs-model-${m.value}`}
                     />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
-                      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
-                    </div>
-                  </Label>
-                ))}
-                <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-                  Takes effect after a restart — the kernel profile is built once at startup.
-                </p>
-              </fieldset>
-            )}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
+                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
+                  </div>
+                </Label>
+              ))}
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+                Takes effect after a restart — the kernel profile is built once at startup.
+              </p>
+            </fieldset>
           </div>
 
           {/* ── Shell workspace limit (ADR-068 §6) ──
@@ -1121,12 +1285,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
               Turning the sandbox off does not turn this off.
             </p>
 
-            {configLoading ? (
-              <div className="space-y-[var(--space-2)] animate-pulse">
-                <div className="h-3 w-3/4 rounded bg-[var(--color-border)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--color-border)]" />
-              </div>
-            ) : !workspaceLimitSupported ? (
+            {!workspaceLimitSupported ? (
               <div
                 className="flex items-start gap-[var(--space-2)] rounded-md border border-[var(--color-border)] bg-[var(--color-surface-2)] p-[var(--space-2)]"
                 role="status"
@@ -1156,23 +1315,26 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   return (
                     <Label
                       key={o.value}
-                      className={`flex items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
+                      className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
                         selected
                           ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
                           : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
                       }`}
                     >
-                      <input
-                        tabIndex={0}
-                        type="radio"
-                        name="workspace-limit"
-                        value={o.value}
-                        checked={selected}
-                        onChange={() => handleWorkspaceLimitChange(o.value === 'on')}
-                        className="mt-[var(--space-0-5)] accent-[var(--color-accent)]"
-                        aria-label={`Shell workspace limit: ${o.label}`}
-                        data-testid={`sandbox-workspace-limit-${o.value}`}
-                      />
+                      {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
+                      <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
+                        <input
+                          tabIndex={0}
+                          type="radio"
+                          name="workspace-limit"
+                          value={o.value}
+                          checked={selected}
+                          onChange={() => handleWorkspaceLimitChange(o.value === 'on')}
+                          className="accent-[var(--color-accent)]"
+                          aria-label={`Shell workspace limit: ${o.label}`}
+                          data-testid={`sandbox-workspace-limit-${o.value}`}
+                        />
+                      </span>
                       <div className="flex-1 min-w-0">
                         <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{o.label}</p>
                         <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{o.desc}</p>
@@ -1188,53 +1350,46 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
           <div className="space-y-[var(--space-3)] border-t border-[var(--color-border)] pt-[var(--space-3)]">
             <p className="text-[length:var(--type-utility-xs-size)] font-semibold text-[var(--color-secondary)]">Sandbox configuration</p>
 
-            {configLoading ? (
-              <div className="space-y-[var(--space-2)] animate-pulse">
-                <div className="h-3 w-3/4 rounded bg-[var(--color-border)]" />
-                <div className="h-3 w-1/2 rounded bg-[var(--color-border)]" />
-              </div>
-            ) : (
-              <>
-                <AllowedPathsEditor
-                  paths={pathList}
-                  rowErrors={pathRowErrors}
-                  restartedRows={pathRestartedRows}
-                  onDelete={handleDeletePath}
-                  newPath={newPath}
-                  onNewPathChange={(v) => { setNewPath(v); setPathAddError(null) }}
-                  onAdd={handleAddPath}
-                  addError={pathAddError}
-                  badges={
-                    <>
-                      <RestartBadge />
-                      <PasswordBadge />
-                    </>
-                  }
-                />
+            <>
+              <AllowedPathsEditor
+                paths={pathList}
+                rowErrors={pathRowErrors}
+                restartedRows={pathRestartedRows}
+                onDelete={handleDeletePath}
+                newPath={newPath}
+                onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onAdd={handleAddPath}
+                addError={pathAddError}
+                badges={
+                  <>
+                    <RestartBadge />
+                    <PasswordBadge />
+                  </>
+                }
+              />
 
-                <SsrfEditor
-                  list={ssrfList}
-                  activePreset={ssrfActivePreset}
-                  advancedOpen={ssrfAdvancedOpen}
-                  onAdvancedToggle={() => setSsrfAdvancedOpen((v) => !v)}
-                  onPresetClick={handlePresetClick}
-                  advancedErrors={ssrfAdvancedErrors}
-                  onDeleteAdvanced={handleDeleteSsrfEntry}
-                  newSsrfEntry={newSsrfEntry}
-                  onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null) }}
-                  onAddSsrfEntry={handleAddSsrfEntry}
-                  ssrfAddError={ssrfAddError}
-                  badges={<PasswordBadge />}
-                />
+              <SsrfEditor
+                list={ssrfList}
+                activePreset={ssrfActivePreset}
+                advancedOpen={ssrfAdvancedOpen}
+                onAdvancedToggle={() => setSsrfAdvancedOpen((v) => !v)}
+                onPresetClick={handlePresetClick}
+                advancedErrors={ssrfAdvancedErrors}
+                onDeleteAdvanced={handleDeleteSsrfEntry}
+                newSsrfEntry={newSsrfEntry}
+                onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onAddSsrfEntry={handleAddSsrfEntry}
+                ssrfAddError={ssrfAddError}
+                badges={<PasswordBadge />}
+              />
 
-                {saveError && (
-                  <p role="alert" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
-                    {saveError}
-                  </p>
-                )}
-                {sandboxOutcome}
-              </>
-            )}
+              {saveError && (
+                <p role="alert" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
+                  {saveError}
+                </p>
+              )}
+              {!refusalCorrected && sandboxOutcome}
+            </>
           </div>
         </Card>
       )}

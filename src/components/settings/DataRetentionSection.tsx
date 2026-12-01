@@ -20,8 +20,11 @@ const RETENTION_QUERY_KEY = ['settings', 'retention'] as const
 
 function dayRange(min: number, max: number) {
   return (v: SaveBarValue): string | null => {
+    const range = `Enter a whole number from ${min} to ${max}.`
+    // S-12 (D-1 row 1): an emptied field says so first, then the range.
+    if (v === null || v === undefined || String(v).trim() === '') return `This cannot be empty. ${range}`
     const n = typeof v === 'number' ? v : Number(v)
-    if (!Number.isInteger(n) || n < min || n > max) return `Enter a whole number from ${min} to ${max}.`
+    if (!Number.isInteger(n) || n < min || n > max) return range
     return null
   }
 }

@@ -30,8 +30,9 @@ vi.mock('@/lib/api', async (original) => ({
   fetchKnowledgeBaseInfo: vi.fn(async () => ({ workspace_id: 'ws-1', root_path: '', is_knowledge_base: false, marker: 'none' })),
   // SettingsScreen + SystemAgentsSection reads:
   fetchActivity: vi.fn(), fetchSkills: vi.fn(), fetchAboutInfo: vi.fn(), fetchPerformanceSettings: vi.fn(),
+  fetchPrograms: vi.fn(),
 }))
-import { fetchAgents, fetchAgent, updateAgent, fetchProviders, fetchActivity, fetchSkills, fetchAboutInfo, fetchPerformanceSettings, fetchAppState } from '@/lib/api'
+import { fetchAgents, fetchAgent, updateAgent, fetchProviders, fetchActivity, fetchSkills, fetchAboutInfo, fetchPerformanceSettings, fetchAppState, fetchPrograms } from '@/lib/api'
 
 // Module namespace is test-only, not a wire format. Missing implementation is a loud
 // per-case failure, not a skipped test or an import/collection error.
@@ -69,6 +70,9 @@ beforeEach(() => {
   vi.mocked(fetchSkills).mockResolvedValue([])
   vi.mocked(fetchAboutInfo).mockResolvedValue({ version: '0.1.1', go_version: 'go1.26.9', os: 'darwin', arch: 'amd64', uptime_seconds: 0 })
   vi.mocked(fetchPerformanceSettings).mockResolvedValue({})
+  // The shared editor's Programs section (cli-credentials S1) reads GET /programs;
+  // an empty list keeps its own ErrorState and Retry out of these roster cases.
+  vi.mocked(fetchPrograms).mockResolvedValue({ entries: [], web_chat_allowed: false, revision: '0'.repeat(64) })
   socket = new WsConnection({ onConnected: () => {}, onDisconnected: () => {}, onError: () => {} })
   sends = vi.fn<WsConnection['send']>().mockReturnValue(true)
   vi.spyOn(socket, 'send').mockImplementation(sends)
@@ -192,7 +196,7 @@ describe('WU-10 System agents through the shared editor', () => {
 
 describe('WU-10 Settings navigation is reachable, not just a standalone section', () => {
   // Settings redesign #1519 reconciliation: the old tab bar and the
-  // `initialTab` prop are replaced by FR-001/FR-002 — 11 sections listed in
+  // `initialTab` prop are replaced by FR-001/FR-002 — 12 sections listed in
   // three groups as links, the open one named in the address as `?tab=<id>`
   // (D-3 row 2: `system-agents`) with `aria-current` on the open link. The
   // cases run the REAL routeTree in a REAL router (the same harness as

@@ -6,7 +6,7 @@
  * Targeted file only (spec, Test Implementation Order row 29).
  *
  * Rows covered here (spec "Hands-on UAT rows"):
- *   - G-01 (US-1 AS1, AS2): 11 sections in 3 groups, no Sign-in; the open
+ *   - G-01 (US-1 AS1, AS2): 12 sections in 3 groups, no Sign-in; the open
  *     section survives a reload.
  *   - G-02 (US-1 AS3–AS7, spot-check incl. devices): D-3 links land per D-3.
  *   - G-03 (US-1 AS8–AS10): "web search" → Providers; Tool permissions /
@@ -36,7 +36,8 @@
  *   - FR-068 / FR-069 / FR-065 / FR-075 / FR-063(new-address legs) / FR-109:
  *     the browser-mapped rows CHECK F11 found missing (skip link, stacked
  *     Discard-key confirm — with the Cancel leg and an exact opener
- *     (R2-05), the loading state in ALL eleven sections (R2-05), reduced
+ *     (R2-05), the loading state in eleven generic sections (R2-05; Programs
+ *     keeps S1 Skeleton rows under C-6/FR-065, covered by programs.spec.ts), reduced
  *     motion incl. the list row highlight (R2-05), restarted reconciliation
  *     on BOTH new-address legs (R2-05), and the agent-overlay follow-link
  *     driven on a seeded external worker's Runtime tab (R2-05)). The full
@@ -53,22 +54,26 @@
  * is invoked.
  */
 
-import { expect, test, type Page, type Route } from '@playwright/test'
+import { expect, type Page, type Route } from '@playwright/test'
+import type { AgentCreateRequestSubagent3p, PendingRestartEntry, SandboxConfig, WorkspaceCreateRequest } from '../../src/lib/api/generated/openapi-types'
+import { Agent as AgentSchema, ErrorResponse as ErrorResponseSchema, Provider as ProviderSchema, Workspace as WorkspaceSchema } from '../../src/lib/api/generated/schemas'
+import { test } from './fixtures/settings-person-session'
+import { E2E_PRIMARY } from './fixtures/e2e-model'
 
 const SETTINGS = '/#/settings'
 
 async function openSettings(page: Page, search = '') {
   await page.goto(`${SETTINGS}${search}`)
-  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible()
 }
 
 test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
-  test('11 sections in three groups, no Sign-in; the open section survives a reload', async ({ page }) => {
+  test('12 sections in three groups, no Sign-in; the open section survives a reload', async ({ page }) => {
     await openSettings(page)
     await expect(page.getByText('AI & agents')).toBeVisible()
     await expect(page.getByText('Security')).toBeVisible()
-    await expect(page.getByText('System')).toBeVisible()
-    for (const section of [
+    await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByText('System', { exact: true })).toBeVisible()
+    const sections = [
       'Providers',
       'Memory & recaps',
       'System agents',
@@ -77,10 +82,17 @@ test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
       'Protection',
       'Sandbox & network',
       'Keys & secrets',
+      'Programs',
       'Gateway',
       'Data & retention',
       'About',
-    ]) {
+    ]
+    const nav = page.getByRole('navigation', { name: 'Settings sections' })
+    await expect(nav.getByRole('link')).toHaveCount(12)
+    await expect(nav.getByRole('link')).toHaveText(sections)
+    await expect(nav.getByRole('group', { name: 'Security', exact: true }).getByRole('link'))
+      .toHaveText(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+    for (const section of sections) {
       await expect(page.getByRole('link', { name: section }),
         `BLOCKED RED (G-01/FR-001): section ${section} must be in the grouped list`).toBeVisible()
     }
@@ -162,6 +174,8 @@ test.describe('G-05 — the save bar on Gateway Port (US-2 AS1–AS5)', () => {
 })
 
 test.describe('G-07 — the split save (US-2 AS7)', () => {
+  // C-3/C-7 / part 58 T-B5: real protected reads/writes, not bypass 503s.
+  test.use({ settingsPersonSession: true })
   // The onboarding default password (tests/e2e/fixtures/onboard-via-api.ts
   // DEFAULT_PASSWORD; global-setup onboards with it) — the real prompt the
   // save raises must be answered with the admin's real password.
@@ -203,14 +217,15 @@ test.describe('G-07 — the split save (US-2 AS7)', () => {
     await expect(prompt, 'BLOCKED RED (G-07a/US-3): saving Limits must raise the password prompt').toBeVisible()
     expect(writes.context, 'no write may fire before the prompt is answered').toBe(0)
     expect(writes.performance, 'no write may fire before the prompt is answered').toBe(0)
-    await prompt.getByLabel('Password').fill(ADMIN_PASSWORD)
+    await prompt.getByLabel('Password', { exact: true }).fill(ADMIN_PASSWORD)
     await prompt.getByRole('button', { name: 'Confirm' }).click()
 
     // Exact outcome 1 — not saved: the refused value keeps its draft with
     // the seam's message under it, and the bar counts exactly one failure
     // (spec G-07(a) expected result).
     await expect(page.getByLabel('Default context window')).toHaveValue('32000')
-    await expect(page.getByText(SEAM_MESSAGE)).toBeVisible()
+    // The Save bar also repeats the cause; G-07(a) requires the field error.
+    await expect(page.getByTestId('context-section').getByText(SEAM_MESSAGE, { exact: true })).toBeVisible()
     await expect(page.getByText('1 change could not be saved')).toBeVisible()
     // Exact outcome 2 — saved: exactly one PUT reached the real gateway per
     // endpoint (FR-015: each changed value goes to its own endpoint once).
@@ -225,17 +240,38 @@ test.describe('G-07 — the split save (US-2 AS7)', () => {
     await expect(page.getByLabel('Default context window')).not.toHaveValue('32000')
   })
 
-  test('(b) a real server refusal is shown under its field: the Codex path', async ({ page }) => {
-    // No seam: the REAL gateway validates the path and refuses (spec G-07(b),
-    // FR-015 BDD "A real server refusal is shown under its field").
+  test('(b) a real server refusal is shown under its field: the Codex path', async ({ page, adminApi }) => {
+    // No seam: spec G-07(b)/FR-015 requires the code on the wire and the
+    // server's MESSAGE under its field, not a machine code in the UI.
+    const saved = await adminApi.get('/api/v1/settings/third-party-agents')
+    expect(saved.status(), 'G-07b: read the real saved settings before the refused write').toBe(200)
+    const original = await saved.json()
     await openSettings(page, '?tab=third-party-agents')
     const codexPath = page.getByLabel('Codex program path')
     await expect(codexPath, 'BLOCKED RED (G-07b): the Third-party agents section must render the Codex row').toBeVisible()
     await codexPath.fill('/opt/omnipus-test/no-such-codex')
+    const refusedWrite = page.waitForResponse((response) => response.request().method() === 'PUT'
+      && new URL(response.url()).pathname === '/api/v1/settings/third-party-agents')
     await page.getByRole('button', { name: /save changes/i }).click()
-    await expect(page.getByText(/cli_path_invalid/),
-      'RED (G-07b): the real server cli_path_invalid refusal must appear under the Codex path field').toBeVisible({ timeout: 10_000 })
+    const response = await refusedWrite
+    expect(response.status(), 'G-07b: the real path check refuses with 400').toBe(400)
+    const refusal = ErrorResponseSchema.parse(await response.json())
+    expect(refusal, 'FR-015: exact structured refusal for the spec\'s nonexistent Codex path').toMatchObject({
+      code: 'cli_path_invalid', field: 'clis.codex.path', details: { check: 'not_found' },
+    })
+    // Relational oracle from FR-015: the same server message must be the
+    // field's accessible error, not merely appear in an unrelated toast.
+    const errorId = await codexPath.getAttribute('aria-describedby')
+    expect(errorId, 'G-07b: the Codex field must identify its inline error').not.toBeNull()
+    const inlineError = page.locator(`[id="${errorId}"]`)
+    await expect(inlineError,
+      'RED (G-07b): the real server cli_path_invalid message must appear under the Codex path field').toBeVisible({ timeout: 10_000 })
+    await expect(inlineError).toHaveAttribute('role', 'alert')
+    await expect(inlineError).toHaveText(refusal.error)
     await expect(page.getByLabel('Codex program path')).toHaveValue('/opt/omnipus-test/no-such-codex')
+    const unchanged = await adminApi.get('/api/v1/settings/third-party-agents')
+    expect(unchanged.status(), 'G-07b: saved settings still read after the refusal').toBe(200)
+    expect(await unchanged.json(), 'FR-015: the refused path must not alter saved settings').toEqual(original)
   })
 
   test('(c) the screen refuses a 0 Model-override context length itself and sends nothing', async ({ page }) => {
@@ -261,6 +297,7 @@ test.describe('G-07 — the split save (US-2 AS7)', () => {
 })
 
 test.describe('G-13 — retention values (US-5 AS1–AS4)', () => {
+  test.use({ settingsPersonSession: true })
   test('defaults 90/180/off; 30/365 persist; 366 is blocked; Keep forever switches the day field off', async ({ page }) => {
     await openSettings(page, '?tab=data')
     const chat = page.getByLabel('Keep chat history for')
@@ -287,6 +324,9 @@ test.describe('G-13 — retention values (US-5 AS1–AS4)', () => {
 })
 
 test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () => {
+  // Part 59 Option A / D-8: phone touch targets use coarse-pointer CSS,
+  // not the fine-pointer desktop sizes at the same narrow viewport.
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
   // G-04 spot-checks 3 sections (spec's hands-on note); the control-size
   // sweep runs over every visible control of each opened section AND, on the
   // list, over the chrome a person uses to get there — nav, search, global
@@ -296,6 +336,8 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
   test('list first; every section is reached from the list and returns to it; no sideways scroll; controls ≥ 44 px', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await openSettings(page)
+    expect(await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches),
+      'instrument: G-04 must measure real coarse-pointer touch targets').toBe(true)
     // FR-008: the list shows first — no section content beside it.
     await expect(page.getByRole('heading', { name: 'Providers', level: 2 }),
       'BLOCKED RED (G-04/FR-008): at 390 px the list must show first, no section beside it').not.toBeVisible()
@@ -322,11 +364,15 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
         })
         .map((el) => {
           const r = el.getBoundingClientRect()
+          // Same active hit-area layer as U1-5 / design-system rule 12.
+          const before = window.getComputedStyle(el, '::before')
+          const expanded = el.hasAttribute('data-ds-action') && before.content !== 'none'
+            && before.content !== 'normal' && before.pointerEvents !== 'none' && before.position === 'absolute'
           return {
             where: area(el),
             name: el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30) ?? el.tagName,
-            w: Math.round(r.width),
-            h: Math.round(r.height),
+            w: expanded ? Math.max(r.width, Number.parseFloat(before.width) || 0) : r.width,
+            h: expanded ? Math.max(r.height, Number.parseFloat(before.height) || 0) : r.height,
           }
         })
         .filter((m) => m.w < 44 || m.h < 44)
@@ -358,7 +404,15 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
           })
           .map((el) => {
             const r = el.getBoundingClientRect()
-            return { name: el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30) ?? el.tagName, w: Math.round(r.width), h: Math.round(r.height) }
+            const before = window.getComputedStyle(el, '::before')
+            const expanded = el.hasAttribute('data-ds-action') && before.content !== 'none'
+              && before.content !== 'normal' && before.pointerEvents !== 'none' && before.position === 'absolute'
+            return {
+              name: el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30) ?? el.tagName,
+              // No rounding up: a target below 44px must still fail.
+              w: expanded ? Math.max(r.width, Number.parseFloat(before.width) || 0) : r.width,
+              h: expanded ? Math.max(r.height, Number.parseFloat(before.height) || 0) : r.height,
+            }
           })
           .filter((m) => m.w < 44 || m.h < 44)
       })
@@ -378,7 +432,79 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
   })
 })
 
-test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075, FR-063, FR-109)', () => {
+// U1-5 proof added on the hands-on cut 5a8c4355c0. DO NOT claim browser
+// RED from the DOM-only unit checks: this exact coarse-pointer row must run
+// on the rebuilt cut. All earlier G-04 cases and helpers remain unchanged.
+test.describe('U1-5 — 390px real touch hit geometry (US-9 AS5, FR-070)', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test('switches, Settings back, Limits disclosure, Port and Sandbox remove address have non-overlapping 44x44 hit regions', async ({ page }) => {
+    // This E2E stack uses dev_mode_bypass: adminWrap/RequireNotBypass answers
+    // 503 for these two reads. This geometry row supplies GET fixtures only;
+    // it does not claim the bypass gateway can load or save network policy.
+    await page.route('**/api/v1/config/pending-restart', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      await route.fulfill({ json: [] satisfies PendingRestartEntry[] })
+    })
+    await page.goto(`${SETTINGS}?tab=gateway`)
+    await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible()
+    expect(await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches),
+      'instrument: hasTouch must really select coarse-pointer CSS').toBe(true)
+
+    const assertTarget = async (control: ReturnType<Page['getByRole']>, name: string) => {
+      await expect(control).toBeVisible()
+      await control.scrollIntoViewIfNeeded()
+      const hit = await control.evaluate((node) => {
+        const rect = node.getBoundingClientRect()
+        const before = window.getComputedStyle(node, '::before')
+        const expanded = node.hasAttribute('data-ds-action') && before.content !== 'none'
+          && before.content !== 'normal' && before.pointerEvents !== 'none' && before.position === 'absolute'
+        const width = expanded ? Math.max(rect.width, Number.parseFloat(before.width) || 0) : rect.width
+        const height = expanded ? Math.max(rect.height, Number.parseFloat(before.height) || 0) : rect.height
+        const x = rect.x + rect.width / 2
+        const y = rect.y + rect.height / 2
+        // Corners just inside the required 44px square must hit THIS control,
+        // not its neighbour or a clipped/covered region. No rounding up.
+        const points = [[x, y], ...[-21.5, 21.5].flatMap((dx) => [-21.5, 21.5].map((dy) => [x + dx, y + dy]))]
+        const misses = points.filter(([px, py]) => {
+          const target = document.elementFromPoint(px, py)
+          return target !== node && !node.contains(target)
+        })
+        return { width, height, misses }
+      })
+      expect(hit.width, `U1-5: ${name} hit width`).toBeGreaterThanOrEqual(44)
+      expect(hit.height, `U1-5: ${name} hit height`).toBeGreaterThanOrEqual(44)
+      expect(hit.misses, `U1-5: ${name} expanded target is not clipped or stolen by adjacent controls`).toEqual([])
+    }
+
+    await assertTarget(page.getByRole('switch', { name: 'Preview server' }), 'Preview server switch')
+    await assertTarget(page.getByRole('button', { name: 'Settings', exact: true }), 'Settings back')
+    await assertTarget(page.getByRole('spinbutton', { name: 'Port' }), 'Port input')
+    await page.goto(`${SETTINGS}?tab=limits`)
+    await assertTarget(page.getByRole('button', { name: 'Context and tool results' }), 'Limits disclosure')
+
+    // Read-only HTTP fixture: make one custom-address remove control
+    // reachable without editing the server's actual network policy.
+    await page.route('**/api/v1/security/sandbox-config', async (route) => {
+      if (route.request().method() !== 'GET') return route.continue()
+      await route.fulfill({ json: {
+        mode: 'enforce', applied_mode: 'enforce', filesystem_model: 'confined',
+        auto_approve: false, allowed_paths: [], workspace_path_guard: true,
+        ssrf_enabled: true, ssrf_allow_internal: ['10.20.30.40'],
+        ssrf: { enabled: true, allow_internal: ['10.20.30.40'] },
+      } satisfies SandboxConfig })
+    })
+    await page.goto(`${SETTINGS}?tab=sandbox`)
+    const advanced = page.getByRole('button', { name: 'Advanced (custom list)' })
+    await expect(advanced).toBeVisible()
+    if (await advanced.getAttribute('aria-expanded') !== 'true') await advanced.click()
+    await assertTarget(page.getByRole('button', { name: 'Delete SSRF entry 10.20.30.40' }), 'Sandbox remove address')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      'U1-5/FR-070: no horizontal scroll at 390px').toBe(true)
+  })
+})
+
+test.describe('US-9 — focus and stacked dialogs (FR-068, FR-069)', () => {
   test('FR-068: the skip link is the first Tab stop and moves focus without changing the address', async ({ page }) => {
     await openSettings(page)
     await page.keyboard.press('Tab')
@@ -391,21 +517,25 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     expect(page.url(), 'FR-068: the address must not change').toBe(addressBefore)
   })
 
-  test('FR-069: Escape closes the Discard-key confirm one at a time; Cancel keeps the typed key; focus returns inside the panel', async ({ page }) => {
-    // The spec's own stacked scenario: the Configure provider panel with the
-    // "Discard key?" confirm open over it. R2-05: the opener is clicked by
-    // its EXACT accessible name (Configure <provider>), read from the page —
-    // a fuzzy first-match click could open a different panel than the one
-    // this row means. No provider rows on the gateway at all is a BLOCKED
-    // failure naming it, never a pass.
+  test('FR-069: Escape closes the Discard-key confirm one at a time; Cancel keeps the typed key; focus returns inside the panel', async ({ page, adminApi }) => {
+    // Existing global-setup/onboard-via-api seed, not a new provider or key.
+    // The CI snapshot has connected rows with Edit, not Configure <provider>.
+    // FR-069's oracle is exact opener/focus identity, regardless of that label.
+    const response = await adminApi.get('/api/v1/providers')
+    expect(response.ok(), `FR-069 provider prerequisite: ${response.status()}`).toBe(true)
+    const providers = ProviderSchema.array().parse(await response.json())
+    expect(providers.find((provider) => provider.id === E2E_PRIMARY.provider),
+      'BLOCKED RED (FR-069): the existing onboarding seed must provide a key-configurable row').toMatchObject({
+      id: E2E_PRIMARY.provider, auth_method: 'api_key',
+    })
     await openSettings(page, '?tab=providers')
-    const anyConfigure = page.getByRole('button', { name: /^Configure / }).first()
-    if ((await anyConfigure.count()) === 0) {
-      await expect(page.getByTestId('provider-config-sheet'),
-        'BLOCKED RED (FR-069): no provider row offers a Configure button on this gateway').toBeVisible()
-    }
-    const openerName = ((await anyConfigure.getAttribute('aria-label')) ?? (await anyConfigure.textContent()) ?? '').trim()
-    await page.getByRole('button', { name: openerName, exact: true }).click()
+    const providerRow = page.getByTestId(`provider-row-${E2E_PRIMARY.provider}`)
+    const configure = providerRow.getByTestId(`configure-btn-${E2E_PRIMARY.provider}`)
+    await expect(configure, 'FR-069: the seeded provider must expose its real editor action').toBeVisible()
+    const openerName = (await configure.innerText()).trim()
+    // Exact accessible name inside the exact seeded row, never first-match.
+    const opener = providerRow.getByRole('button', { name: openerName, exact: true })
+    await opener.click()
     const sheet = page.getByTestId('provider-config-sheet')
     await expect(sheet, 'BLOCKED RED (FR-069): the Configure provider panel must open').toBeVisible()
     // Dirty the key so a close would discard it (FR-033 asks instead).
@@ -479,26 +609,24 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     await expect(page.getByTestId('discard-key-keep'),
       'FR-069 ruling premise: the confirm is closed').not.toBeVisible()
     await expect(sheet, 'FR-069 ruling premise: the panel is closed — both stacked dialogs closed at once').not.toBeVisible()
-    await expect(page.getByRole('button', { name: openerName, exact: true }),
-      'RED (FR-069/R4-06 clarified): after one action closes the confirm and its side panel, focus must go to the control that opened the outermost dialog that closed — the Configure opener').toBeFocused()
+    await expect(opener,
+      'RED (FR-069/R4-06 clarified): after one action closes the confirm and its side panel, focus must go to the control that opened the outermost dialog that closed — the exact seeded provider opener').toBeFocused()
   })
 
-  test('FR-065: every section shows Loading with a spinner and skeleton cards while its reads answer (R2-05: all eleven sections)', async ({ page }) => {
-    // Declared read seam per section: hold THAT section's own reads so its
-    // loading state stays mounted long enough to assert on. The shell's boot
-    // reads are never held, so the shell and the list render and the opened
-    // section is the only thing pending. Paths are the sections' real GET
-    // endpoints (src/lib/api/*).
+})
+
+test.describe('US-9 — loading and motion (FR-065, FR-075)', () => {
+  test('FR-065: eleven generic sections show Loading with a spinner and skeleton cards; Programs keeps S1 Skeleton rows (C-6)', async ({ page }) => {
+    // Declared read seam: hold each section's own GETs before a cold SPA
+    // entry. Hash-only navigation preserves the shell's fresh agents cache;
+    // an already-answered read is not FR-065's pending-read premise.
     const sections: Array<{ section: string; tab: string; reads: string[] }> = [
       { section: 'Providers', tab: 'providers', reads: ['**/api/v1/providers', '**/api/v1/providers/default-model', '**/api/v1/integrations/providers'] },
       { section: 'Memory & recaps', tab: 'memory', reads: ['**/api/v1/settings/memory'] },
       { section: 'System agents', tab: 'system-agents', reads: ['**/api/v1/agents'] },
       { section: 'Third-party agents', tab: 'third-party-agents', reads: ['**/api/v1/settings/third-party-agents'] },
       { section: 'Limits', tab: 'limits', reads: ['**/api/v1/settings/context', '**/api/v1/performance'] },
-      // Q-B (CA ruling 2026-11-30): GET /security/tool-policies is removed with
-      // the upgrade path — dropped from the held seam, the surviving reads keep
-      // the section loading.
-      { section: 'Protection', tab: 'protection', reads: ['**/api/v1/gateway/god-mode', '**/api/v1/security/rate-limits', '**/api/v1/security/prompt-guard'] },
+      { section: 'Protection', tab: 'protection', reads: ['**/api/v1/gateway/god-mode', '**/api/v1/security/sandbox-config', '**/api/v1/security/rate-limits', '**/api/v1/security/prompt-guard'] },
       { section: 'Sandbox & network', tab: 'sandbox', reads: ['**/api/v1/security/sandbox-status', '**/api/v1/security/sandbox-config'] },
       { section: 'Keys & secrets', tab: 'keys', reads: ['**/api/v1/credentials'] },
       { section: 'Gateway', tab: 'gateway', reads: ['**/api/v1/config', '**/api/v1/status'] },
@@ -506,26 +634,40 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       { section: 'About', tab: 'about', reads: ['**/api/v1/about', '**/api/v1/version'] },
     ]
     for (const { section, tab, reads } of sections) {
+      await page.goto('about:blank')
       let release: (() => void) | undefined
+      let heldReads = 0
       const held = new Promise<void>((resolve) => { release = resolve })
       const hold = async (route: Route): Promise<void> => {
+        if (route.request().method() !== 'GET') return route.continue()
+        heldReads += 1
         await held
         await route.continue()
       }
       for (const pattern of reads) await page.route(pattern, hold)
-      await openSettings(page, `?tab=${tab}`)
-      await expect(page.getByText(`Loading ${section}…`),
-        `RED (FR-065): ${section} must show Loading <section>… while its reads answer`).toBeVisible()
-      // FR-065: a spinner AND skeleton cards during the load.
-      const spinner = page.locator('#settings-content .animate-spin')
-      await expect(spinner.first(), `RED (FR-065): ${section}'s loading state must carry a spinner`).toBeVisible()
-      const skeletonCount = await page.locator('#settings-content [data-slot="skeleton"], #settings-content .skeleton-shimmer, #settings-content [class*="skeleton"]').count()
-      expect(skeletonCount, `RED (FR-065): ${section}'s loading state must show skeleton cards`).toBeGreaterThan(0)
+      try {
+        await openSettings(page, `?tab=${tab}`)
+        await expect.poll(() => heldReads, { message: `FR-065 premise: ${section} has an unanswered read` }).toBeGreaterThan(0)
+        await expect(page.getByText(`Loading ${section}…`),
+          `RED (FR-065): ${section} must show Loading <section>… while its reads answer`).toBeVisible()
+        // FR-065: a spinner AND skeleton cards during the load.
+        const spinner = page.locator('#settings-content .animate-spin')
+        await expect(spinner.first(), `RED (FR-065): ${section}'s loading state must carry a spinner`).toBeVisible()
+        // Catalogued Skeleton appears after motion.loading.delay (400ms).
+        // Match skeleton.stories.tsx's 5s browser observation bound; the kit's
+        // fake-clock tests own the exact delay, not this held-read journey.
+        await expect.poll(
+          () => page.locator('#settings-content [data-slot="skeleton"], #settings-content .skeleton-shimmer, #settings-content [class*="skeleton"]').count(),
+          { message: `RED (FR-065): ${section}'s loading state must show skeleton cards`, timeout: 5_000 },
+        ).toBeGreaterThan(0)
 
-      release?.()
-      await expect(page.getByRole('heading', { name: section, level: 2 })).toBeVisible({ timeout: 10_000 })
-      await expect(page.getByText(`Loading ${section}…`)).not.toBeVisible()
-      for (const pattern of reads) await page.unroute(pattern, hold)
+        release?.()
+        await expect(page.getByRole('heading', { name: section, level: 2 })).toBeVisible({ timeout: 10_000 })
+        await expect(page.getByText(`Loading ${section}…`)).not.toBeVisible()
+      } finally {
+        release?.()
+        for (const pattern of reads) await page.unroute(pattern, hold)
+      }
     }
   })
 
@@ -567,8 +709,10 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     // cite FR-075's clarified definition (spec :2001, team-lead
     // clarification 2026-11-21, CHECK R4-05). The `data-settings-row*`
     // names are the build's selectors, not the oracle.
-    await page.getByTestId('settings-search').fill('port')
-    await page.getByTestId('settings-search-results').getByRole('link').first().click()
+    await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill('port')
+    // A fuzzy search can return other settings first; FR-075 targets Port.
+    await page.getByTestId('settings-search-results').getByRole('link')
+      .filter({ has: page.getByText('Port', { exact: true }) }).click()
     await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible({ timeout: 10_000 })
     const row = page.locator('[data-settings-row="port"]')
     await expect(row, 'RED (FR-075/R4-05): the searched row must exist in the opened section').toBeVisible()
@@ -595,8 +739,10 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     // the witness pins a running animation AND its one-iteration count — a
     // persistent or looping glow is not the flash the spec names.
     await openSettings(page)
-    await page.getByTestId('settings-search').fill('port')
-    await page.getByTestId('settings-search-results').getByRole('link').first().click()
+    await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill('port')
+    // A fuzzy search can return other settings first; FR-075 targets Port.
+    await page.getByTestId('settings-search-results').getByRole('link')
+      .filter({ has: page.getByText('Port', { exact: true }) }).click()
     await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible({ timeout: 10_000 })
     const row = page.locator('[data-settings-row="port"]')
     await expect(row, 'RED (FR-075/R4-05): the searched row must exist in the opened section').toBeVisible()
@@ -614,6 +760,9 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       'FR-075: the flash runs once — the highlight must be a one-iteration animation, not a persistent or looping glow').toBe('1')
   })
 
+})
+
+test.describe('US-9 — restart and cross-links (FR-063, FR-109)', () => {
   test('FR-063 (G-10 new-address leg): restarted=1 says the gateway restarted on an empty list, shows the banner when a key is still listed', async ({ page }) => {
     // Declared read seam: this leg is driven on the new address, where the
     // real gateway would answer; the suite intercepts only the
@@ -645,73 +794,90 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       'RED (FR-063): with the key still listed, the banner must show instead — even when the address carries restarted=1').toBeVisible()
   })
 
-  test('FR-109: an external worker\'s Runtime tab links to program settings; following it leaves no overlay over Settings', async ({ page }) => {
-    // R2-05: the row is driven on an EXTERNAL worker (subagent_3p) — the
-    // Runtime tab and its program-settings link exist only for an
-    // external-CLI agent (AgentProfile renders tab-runtime under
-    // isExternalAgent). REST is the only non-UI create path (the app has no
-    // manual create form, FR-108); the worker is seeded onto its own
-    // workspace's core team so the Team tab renders it and its card opens
-    // the ONE shared agent editor (AppShell-hosted AgentProfile).
-    await openSettings(page, '?tab=system-agents')
-    // The SPA origin: the storageState cookie and the CSRF cookie exist here
-    // (page.request shares the browser context's cookie jar; the gateway's
-    // CSRF middleware needs the cookie value echoed as X-CSRF-Token —
-    // bug-regression.spec.ts's seed pattern).
-    const cookies = await page.context().cookies()
-    const csrfCookie = cookies.find((c) => c.name === 'csrf' || c.name === '__Host-csrf')
-    const authHeaders: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(csrfCookie ? { 'X-CSRF-Token': csrfCookie.value } : {}),
-    }
-    const workerResp = await page.request.post('/api/v1/agents', {
-      headers: authHeaders,
-      data: {
-        type: 'subagent_3p',
-        name: `Settings FR-109 worker ${Date.now()}`,
-        description: 'settings-redesign FR-109 fixture worker',
-        executor: { cli: 'codex' },
-      },
-    })
-    expect(workerResp.ok(), `POST /agents failed: ${workerResp.status()} ${await workerResp.text()}`).toBe(true)
-    const worker = (await workerResp.json()) as { id: string; name: string }
-    const workspaceResp = await page.request.post('/api/v1/workspaces', {
-      headers: authHeaders,
-      data: { name: `Settings FR-109 ${worker.id}`, core_team: [worker.id] },
-    })
-    expect(workspaceResp.ok(), `POST /workspaces failed: ${workspaceResp.status()} ${await workspaceResp.text()}`).toBe(true)
-    const workspace = (await workspaceResp.json()) as { id: string }
+  test.describe('FR-109 real person-session setup', () => {
+    test.use({ settingsPersonSession: true })
 
-    // The worker's Team tab: its card opens the shared editor through its
-    // REAL controls — Actions (TeamListView.tsx::TeamAgentCard's Popover) and
-    // its Edit button — the only path that opens the shared editor; clicking
-    // the plain name never reaches the overlay under test (R3-04). The
-    // Runtime tab carries the Program line with the Change-in-Settings link
-    // (r17 17.6 / T11 FR-8).
-    await page.goto(`/#/workspaces/${workspace.id}/team`)
-    const card = page.getByTestId(`team-card-${worker.id}`)
-    await expect(card,
-      'BLOCKED RED (FR-109): the external worker\'s card must render on the Team tab').toBeVisible()
-    await page.getByTestId(`team-card-actions-${worker.id}`).click()
-    await page.getByRole('button', { name: `Edit ${worker.name}`, exact: true }).click()
-    const runtime = page.getByTestId('tab-runtime')
-    await expect(runtime,
-      'BLOCKED RED (FR-109): the external worker must expose the Runtime tab').toBeVisible()
-    await runtime.click()
-    const programLink = page.getByTestId('profile-program-settings-link')
-    await expect(programLink,
-      'BLOCKED RED (FR-109): the Runtime tab must expose its program-settings link').toBeVisible()
-    await programLink.click()
-    await expect(page.getByRole('heading', { name: 'Third-party agents', level: 2 })).toBeVisible()
-    const overlayOver = await page.evaluate(() => {
-      const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
-      return !!el && !!el.closest('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]')
-    })
-    expect(overlayOver,
-      'RED (FR-109): no overlay may remain over Settings after following the panel link').toBe(false)
+    test('FR-109: an external worker\'s Runtime tab links to program settings; following it leaves no overlay over Settings', async ({ page, adminApi }) => {
+      const owned: string[] = []
+      const failures: unknown[] = []
+      try {
+        // The original CI trace confirms both creates succeeded. The failure
+        // was a fresh active-workspace query made BEFORE the out-of-band seed.
+        // Seed through the existing shared-cookie fixture before SPA startup,
+        // never modify React Query or fake the Team/read response.
+        const workerResp = await adminApi.post('/api/v1/agents', {
+          data: {
+            type: 'subagent_3p',
+            name: `Settings FR-109 worker ${Date.now()}`,
+            description: 'settings-redesign FR-109 fixture worker',
+            executor: { cli: 'codex' },
+          } satisfies AgentCreateRequestSubagent3p,
+        })
+        expect(workerResp.ok(), `POST /agents failed: ${workerResp.status()} ${await workerResp.text()}`).toBe(true)
+        const worker = AgentSchema.parse(await workerResp.json())
+        owned.push(`/api/v1/agents/${worker.id}`)
+        const workspaceResp = await adminApi.post('/api/v1/workspaces', {
+          data: { name: `Settings FR-109 ${worker.id}`, core_team: [worker.id] } satisfies WorkspaceCreateRequest,
+        })
+        expect(workspaceResp.ok(), `POST /workspaces failed: ${workspaceResp.status()} ${await workspaceResp.text()}`).toBe(true)
+        const workspace = WorkspaceSchema.parse(await workspaceResp.json())
+        // Workspace first in cleanup; deleting an agent can change its team's revision.
+        owned.unshift(`/api/v1/workspaces/${workspace.id}`)
+        expect(workspace.core_team, 'FR-109: the real workspace owns exactly our external worker').toEqual([worker.id])
+        const saved = await adminApi.get(`/api/v1/workspaces/${workspace.id}`)
+        expect(saved.ok(), 'FR-109: the seeded workspace must read back before opening the SPA').toBe(true)
+        expect(WorkspaceSchema.parse(await saved.json())).toMatchObject({ id: workspace.id, core_team: [worker.id] })
+        const active = await adminApi.get('/api/v1/workspaces?status=active')
+        expect(active.ok(), 'FR-109: the real active-workspace list must load').toBe(true)
+        expect(WorkspaceSchema.array().parse(await active.json()).find((item) => item.id === workspace.id),
+          'FR-109: the seed must be in the list the workspace shell reads').toMatchObject({ core_team: [worker.id] })
 
-    // Best-effort fixture cleanup; results are not asserted.
-    await page.request.delete(`/api/v1/agents/${worker.id}`, { headers: authHeaders })
-    await page.request.delete(`/api/v1/workspaces/${workspace.id}`, { headers: authHeaders })
+        // First SPA entry is AFTER the seed, so its real list cannot predate it.
+        await openSettings(page, '?tab=system-agents')
+        // Side-panel-shell spec URL contract: Team is a panel on Chat. Its
+        // real card Actions → Edit still drives the one shared agent editor.
+        await page.goto(`/#/workspaces/${workspace.id}/chat?panel=team`)
+        const card = page.getByTestId(`team-card-${worker.id}`)
+        await expect(card,
+          'BLOCKED RED (FR-109): the external worker\'s card must render on the Team tab').toBeVisible()
+        await page.getByTestId(`team-card-actions-${worker.id}`).click()
+        await page.getByRole('button', { name: `Edit ${worker.name}`, exact: true }).click()
+        const runtime = page.getByTestId('tab-runtime')
+        await expect(runtime,
+          'BLOCKED RED (FR-109): the external worker must expose the Runtime tab').toBeVisible()
+        await runtime.click()
+        const programLink = page.getByTestId('profile-program-settings-link')
+        await expect(programLink,
+          'BLOCKED RED (FR-109): the Runtime tab must expose its program-settings link').toBeVisible()
+        await programLink.click()
+        await expect(page.getByRole('heading', { name: 'Third-party agents', level: 2 })).toBeVisible()
+        const overlayOver = await page.evaluate(() => {
+          const el = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)
+          return !!el && !!el.closest('[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper]')
+        })
+        expect(overlayOver,
+          'RED (FR-109): no overlay may remain over Settings after following the panel link').toBe(false)
+      } catch (error) {
+        failures.push(error)
+      } finally {
+        // Attempt EVERY owned deletion even after a product assertion fails.
+        // Real writes use fresh revisions; cleanup failure never turns green.
+        for (const endpoint of owned) {
+          try {
+            const current = await adminApi.get(endpoint)
+            expect(current.ok(), `FR-109 cleanup read ${endpoint}: ${current.status()}`).toBe(true)
+            const record = endpoint.startsWith('/api/v1/workspaces/')
+              ? WorkspaceSchema.parse(await current.json())
+              : AgentSchema.parse(await current.json())
+            const removed = await adminApi.delete(`${endpoint}?${new URLSearchParams({ revision: record.revision })}`)
+            expect(removed.ok(), `FR-109 cleanup delete ${endpoint}: ${removed.status()}`).toBe(true)
+            expect((await adminApi.get(endpoint)).status(), `FR-109 cleanup must remove ${endpoint}`).toBe(404)
+          } catch (error) {
+            failures.push(error)
+          }
+        }
+      }
+      if (failures.length) throw new AggregateError(failures, 'FR-109 journey or owned-resource cleanup failed')
+    })
   })
 })

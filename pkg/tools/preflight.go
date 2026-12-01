@@ -757,7 +757,7 @@ type NetworkPreflightVerdict struct {
 // host can be extracted... the card must say so, and approval must not
 // silently open everything. Keep today's behaviour (ports only) and state
 // it on the card." A blind-host approval therefore widens ONLY the kernel
-// port rule (applyAutoNetworkPosture, unchanged) — never the egress
+// port rule (the D8 Auto network posture, unchanged) — never the egress
 // proxy's host allow-list, since there is no host to grant there.
 func (v NetworkPreflightVerdict) BlindHostNeed() bool {
 	return v.NeedsEscalation() && len(v.Hosts) == 0

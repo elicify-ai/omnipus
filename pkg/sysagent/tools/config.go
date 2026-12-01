@@ -98,7 +98,7 @@ func NewConfigSetTool(d *Deps) *ConfigSetTool   { return &ConfigSetTool{deps: d}
 func (t *ConfigSetTool) Name() string           { return "set_config" }
 func (t *ConfigSetTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *ConfigSetTool) Description() string {
-	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port', 'sandbox.tool_policies'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. Writable sections are limited to: gateway., agents., sandbox., channels., tools., providers, workspace_path — everything else is refused. Within those, several security-critical subtrees are refused too, even though their prefix is writable: the whole sandbox.* namespace, gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id — each refusal names where the setting actually belongs. The Performance value agents.defaults.max_tool_iterations is refused too: it is changed only in Settings → Limits. tools.manifest.compressed, tools.manifest.preview_all_lazy and an MCP server's deferred are refused: they were replaced by levels in Skills & Tools. Credential/API-key-shaped values (api_key, secret, token, password in the name) are always refused here — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
+	return "Update a setting (port, timeout, host, feature flag, or similar) in config.json by dot-notation key, e.g. 'gateway.port'. Only updates settings that already exist — it never creates a new one, and a key naming nothing that exists is refused rather than silently dropped. It changes ordinary existing settings under gateway., agents., channels., tools. and providers — everything else is refused, including the whole sandbox.* namespace and the reserved workspace_path. Within those sections, several security-critical subtrees are refused too: gateway.dev_mode_bypass/users/token/cli_token/public_url/trust_xff, tools.exec/mcp/browser/allow_read_paths/allow_write_paths, and the channel ownership fields channels.*.identity/workspace_id. Refusals explain why the key cannot be changed through this tool. The Performance value agents.defaults.max_tool_iterations is refused too: it is changed only in Settings → Limits. tools.manifest (and its tools.manifest.compressed and tools.manifest.preview_all_lazy) and an MCP server's deferred are refused: they were replaced by levels in Skills & Tools. Keys containing api_key, secret, token or password are normally refused — use configure_provider or configure_channel instead, which route secrets into the encrypted credential store. The non-secret recap settings agents.defaults.recap_max_output_tokens, agents.defaults.recap_input_tokens and agents.defaults.recap_chars_per_token are exceptions. The result includes a requires_restart field: when true, the change was saved but has no effect until the operator restarts the gateway — check it and relay that to the user rather than assuming the change is already live.\nParameters: key (required), value (required)."
 }
 
 func (t *ConfigSetTool) Parameters() map[string]any {
@@ -144,7 +144,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	// window the lock exists to close: an instance created between the two
 	// reads could flip the deny-list verdict. Both checks now read the SAME
 	// locked cfg.
-	var denyErr, schemaErr, setErr, landErr, inputErr error
+	var denyErr, schemaErr, setErr, landErr, inputErr, envErr error
 	var prevValue, storedValue any
 	var normalised []string
 	// Skills & Tools C-19 named operation: today's checks and dotSet run on
@@ -166,6 +166,13 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 		if err := validatePerformanceOnlyConfigKey(cfg, key); err != nil {
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)
+		}
+		// S-01: a gateway section write that changes the log level while
+		// OMNIPUS_LOG_LEVEL is set is refused naming the variable, ahead
+		// of the section deny list, which would refuse it without the why.
+		if err := checkLogLevelSectionValue(key, value, cfg.Gateway.LogLevel); err != nil {
+			envErr = err
+			return fmt.Errorf("SET_BY_ENVIRONMENT: %w", err)
 		}
 		if err := validateConfigKey(cfg, key); err != nil {
 			denyErr = err
@@ -194,6 +201,7 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 			return fmt.Errorf("INVALID_INPUT: %w", inputErr)
 		}
 		prevValue, _ = dotGet(cfg, key)
+		logLevelBefore := cfg.Gateway.LogLevel
 		if err := dotSet(cfg, key, value); err != nil {
 			setErr = err
 			return fmt.Errorf("SET_FAILED: %w", err)
@@ -205,6 +213,12 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 		if err := checkPerformanceOnlyConfigUnchanged(key, protectedBefore, cfg); err != nil {
 			denyErr = err
 			return fmt.Errorf("INVALID_KEY: %w", err)
+		}
+		// S-01: OMNIPUS_LOG_LEVEL outranks the saved log level; refuse and
+		// roll back rather than report a save that never takes effect.
+		if err := checkLogLevelWritable(key, logLevelBefore, cfg); err != nil {
+			envErr = err
+			return fmt.Errorf("SET_BY_ENVIRONMENT: %w", err)
 		}
 		// Truth gate, after the mutation. The schema walk above is a static
 		// check against the config TYPE; this one reads the live config back and
@@ -226,6 +240,10 @@ func (t *ConfigSetTool) Execute(_ context.Context, args map[string]any) *tools.T
 	if denyErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_KEY", denyErr.Error(),
 			"Use get_config to inspect available config keys"))
+	}
+	if envErr != nil {
+		return tools.ErrorResult(errorJSON("SET_BY_ENVIRONMENT", envErr.Error(),
+			"Nothing was changed. Tell the user the log level is set by OMNIPUS_LOG_LEVEL"))
 	}
 	if inputErr != nil {
 		return tools.ErrorResult(errorJSON("INVALID_INPUT", inputErr.Error(),
@@ -640,6 +658,23 @@ var blockedConfigKeys = []blockedConfigKey{
 		ReadOKReason: "the posting list is enforcement configuration, not credential material — an " +
 			"agent must be able to see which targets a channel may start messages to (list_channels " +
 			"shows the same list), as with the ownership record above. The write stays blocked",
+	},
+	{
+		Key: "channels.*.programs_allowed",
+		Reason: "it decides whether turns from this connection may use connected programs and their " +
+			"tokens (connected-programs FR-009) — only a signed-in person changes it, in Connectors " +
+			"or with PUT /api/v1/channels/{id}/programs; an agent switching it on would hand program " +
+			"tokens to messages from that connection",
+		ReadOKReason: "the switch is enforcement configuration, not credential material — an agent " +
+			"refused a program token must be able to see why. The write stays blocked",
+	},
+	{
+		Key: "programs",
+		Reason: "it holds the connected programs (custom entries and the web-chat switch) whose " +
+			"tokens reach agents' commands — only a signed-in person changes it, in Settings → " +
+			"Programs; an agent rewriting an entry could redirect a token to a program of its choice",
+		ReadOKReason: "the entries carry no token — tokens live in the credential store — so reading " +
+			"them is diagnosis, not access. The write stays blocked",
 	},
 
 	// ---- security: the trust anchor, and one reserved sibling ----

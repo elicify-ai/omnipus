@@ -40,6 +40,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/testseam"
 )
 
 // bashToolName is the tool name ExecTool.Name() returns (pkg/tools/shell.go),
@@ -518,6 +519,26 @@ func (s *ApprovalGrantStore) PathGrantsFor(sessionID, agentID string) []fspolicy
 	return out
 }
 
+// AllPathGrants returns a copy of every running ADR-092 D7 filesystem
+// allowance of every agent, for checks that must know every place an agent
+// can currently write (office-preview AD-4 writer exclusion). Nil-safe.
+func (s *ApprovalGrantStore) AllPathGrants() []fspolicy.PathGrant {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []fspolicy.PathGrant
+	for _, a := range s.agents {
+		for _, p := range a.paths {
+			if s.live(p.end) {
+				out = append(out, p.grant)
+			}
+		}
+	}
+	return out
+}
+
 func (s *ApprovalGrantStore) recordNetwork(agentID string, hosts []string, d time.Duration) (time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -684,6 +705,7 @@ func (s *ApprovalGrantStore) SessionEgressToken(sessionID, agentID string) strin
 }
 
 func newEgressToken() string {
+	testseam.EgressTokenMinted(testseam.EgressTokenSession) // no-op outside the s1seams test build
 	buf := make([]byte, 16)
 	if _, err := cryptorand.Read(buf); err != nil {
 		return ""

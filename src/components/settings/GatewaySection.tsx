@@ -28,7 +28,7 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Badge } from '@/components/ui/badge'
-import { fetchConfig, updateConfig, rotateGatewayToken, fetchGatewayStatus, getErrorMessage, type Config } from '@/lib/api'
+import { fetchConfig, updateConfig, rotateGatewayToken, fetchGatewayStatus, fetchAboutInfo, getErrorMessage, type Config } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { usePendingRestart } from '@/hooks/restart'
 import { SaveBarPanel, SettingRow } from './SaveBar'
@@ -45,6 +45,9 @@ const LOCAL_ONLY = '127.0.0.1'
 const ALL_INTERFACES = '0.0.0.0'
 const BIND_LABELS: Record<string, string> = { [LOCAL_ONLY]: 'Localhost only', [ALL_INTERFACES]: 'All interfaces' }
 const LOG_LEVELS = ['debug', 'info', 'warn', 'error']
+// S-01 (CA ruling 2026-11-29, option A): while this variable is set it
+// outranks the saved log level, so the control is locked and names it.
+const LOG_LEVEL_ENV_VAR = 'OMNIPUS_LOG_LEVEL'
 
 function validatePort(v: SaveBarValue): string | null {
   const n = typeof v === 'number' ? v : Number(v)
@@ -97,6 +100,8 @@ function UnauthenticatedBanner({ devModeBypass }: UnauthBannerProps) {
   )
 }
 
+const GATEWAY_STATUS_POLL_MS = 10_000
+
 export function GatewaySection() {
   const { addToast } = useUiStore()
   const queryClient = useQueryClient()
@@ -113,11 +118,19 @@ export function GatewaySection() {
     queryFn: fetchConfig,
   })
 
-  const { isSuccess: isOnline } = useQuery({
+  // O49: read the status again every few seconds, so the pill turns Offline
+  // when the gateway stops instead of keeping its first answer.
+  const { isSuccess: statusOk } = useQuery({
     queryKey: ['gateway-status'],
     queryFn: fetchGatewayStatus,
     retry: false,
+    refetchInterval: GATEWAY_STATUS_POLL_MS,
   })
+  // O49: the Settings page's own gateway read (About) failing means the page
+  // already says the gateway is down; the pill must not say Online beside it.
+  // This only watches that read (enabled: false never fetches it).
+  const { isError: aboutDown } = useQuery({ queryKey: ['about'], queryFn: fetchAboutInfo, enabled: false })
+  const isOnline = statusOk && !aboutDown
 
   // Every Gateway value waits for Save changes (FR-010, #346: no auto-save).
   const fields = useMemo<SaveBarField[]>(() => {
@@ -155,7 +168,12 @@ export function GatewaySection() {
         value: g?.log_level ?? 'info',
         kind: 'select',
         options: LOG_LEVELS,
-        description: 'How much detail the gateway writes to its log.',
+        ...(g?.log_level_env_override === true
+          ? {
+              disabled: true,
+              description: `Set by the ${LOG_LEVEL_ENV_VAR} environment variable, which outranks this setting. To change it, change or remove ${LOG_LEVEL_ENV_VAR} and restart Omnipus.`,
+            }
+          : { description: 'How much detail the gateway writes to its log.' }),
       },
     ]
   }, [config])
@@ -265,7 +283,7 @@ export function GatewaySection() {
                 value={String(value ?? LOCAL_ONLY)}
                 onChange={(e) => setValue(e.target.value)}
                 aria-describedby={describedBy}
-                className="flex h-9 w-full max-w-xs rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]"
+                className="flex h-9 pointer-coarse:min-h-[var(--target-touch-minimum)] w-full max-w-xs rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]"
               >
                 {[LOCAL_ONLY, ALL_INTERFACES].map((o) => (
                   <option key={o} value={o}>
@@ -286,9 +304,22 @@ export function GatewaySection() {
             <div className="min-w-0">
               <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">Gateway token</p>
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">Apps and programs use it to sign in. Rotating it signs them out.</p>
+              {!config.gateway.token && (
+                // O68: say why Copy is unavailable instead of a silent disabled button.
+                <p id="gateway-token-copy-reason" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+                  Copy is unavailable: no gateway token is saved. Rotate creates one.
+                </p>
+              )}
             </div>
             <div className="flex gap-[var(--space-2)]">
-              <Button variant="outline" size="sm" onClick={copyToken} disabled={!config.gateway.token} aria-label="Copy gateway token">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={copyToken}
+                disabled={!config.gateway.token}
+                aria-label="Copy gateway token"
+                aria-describedby={config.gateway.token ? undefined : 'gateway-token-copy-reason'}
+              >
                 {copied ? <CheckCircle size={11} className="text-[var(--color-success)]" /> : <Copy size={11} />}
                 {copied ? 'Copied' : 'Copy'}
               </Button>
@@ -309,7 +340,7 @@ export function GatewaySection() {
       <section aria-label="Other" className="space-y-[var(--space-2)]">
         <h3 className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">Other</h3>
         <Card className="px-[var(--space-3)]">
-          <SettingRow state={state} field={previewField} />
+          <SettingRow state={state} field={previewField} testId="preview-server-toggle" />
           <SettingRow state={state} field={logField} />
         </Card>
       </section>

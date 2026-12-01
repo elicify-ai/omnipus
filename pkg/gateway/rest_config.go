@@ -58,7 +58,37 @@ func (a *restAPI) getConfig(w http.ResponseWriter) {
 	}
 
 	redactConfigForWire(m)
+	addConfigEnvOverrides(m)
 	jsonOK(w, m)
+}
+
+// configLogLevelEnvOverrideKey is ConfigViewGateway.log_level_env_override:
+// read-only, served by GET /api/v1/config, never stored (Settings redesign
+// #1519, S-01).
+const configLogLevelEnvOverrideKey = "log_level_env_override"
+
+// addConfigEnvOverrides adds the read-only env-override flags to a served
+// config map: gateway.log_level_env_override is true while OMNIPUS_LOG_LEVEL
+// outranks the saved log level, so the UI locks the control and names it.
+func addConfigEnvOverrides(m map[string]any) {
+	gw, ok := m["gateway"].(map[string]any)
+	if !ok {
+		gw = map[string]any{}
+		m["gateway"] = gw
+	}
+	gw[configLogLevelEnvOverrideKey] = config.LogLevelEnvLocked()
+}
+
+// dropReadOnlyConfigFields removes the read-only fields GET /api/v1/config
+// adds (addConfigEnvOverrides) from one top-level PUT body value, so a
+// GET round-trip never stores them in config.json.
+func dropReadOnlyConfigFields(key string, parsed any) {
+	if key != "gateway" {
+		return
+	}
+	if gw, ok := parsed.(map[string]any); ok {
+		delete(gw, configLogLevelEnvOverrideKey)
+	}
 }
 
 // redactConfigForWire applies the GET /api/v1/config read policy to a
@@ -644,14 +674,38 @@ func (a *restAPI) updateConfigJSONLocked(mutate func(m map[string]any) error) er
 // applyWrittenConfigLocked can return. PUT /performance (#904) relies on
 // that split to log a write failure's real cause without ever logging
 // credential-derived text. Called while a.configMu is held; mutate must not
-// call an agent-loop accessor (B14b).
+// call an agent-loop accessor (B14b). The live config the office preview
+// check (D9) measures against is read here, before the config.json lock.
 func (a *restAPI) writeConfigJSONLocked(mutate func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
+	var published *config.Config
+	if a.agentLoop != nil {
+		published = a.agentLoop.GetConfig()
+	}
+	return a.writeRefusableConfigJSONLocked(published, mutate, opts...)
+}
+
+// writeConfigJSONInMutationLocked is writeConfigJSONLocked for a caller inside
+// AgentLoop.MutateConfig. published is the configuration that call handed its
+// callback: it stands in for GetConfig, which would wait forever on the lock
+// MutateConfig holds. The office preview check still runs.
+func (a *restAPI) writeConfigJSONInMutationLocked(published *config.Config, mutate func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
+	return a.writeRefusableConfigJSONLocked(published, mutate, opts...)
+}
+
+// writeRefusableConfigJSONLocked runs the guarded mutation, stamps the
+// version and refuses new program access (office preview D9) inside one
+// config.UpdateConfigFile change, so a refused write saves nothing.
+func (a *restAPI) writeRefusableConfigJSONLocked(published *config.Config, mutate func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
 	return commitConfigUpdate(a.configPath(), func(m map[string]any) error {
-		if err := guardedConfigMutate(mutate, a.outboundDedicatedWrite)(m); err != nil {
+		if err := guardedProgramsMutate(guardedConfigMutate(mutate, a.outboundDedicatedWrite), a.programsDedicatedWrite)(m); err != nil {
 			return err
 		}
 		stampConfigVersion(m)
-		return nil
+		candidate, err := decodeConfigDocument(m)
+		if err != nil {
+			return fmt.Errorf("parse candidate config: %w", err)
+		}
+		return a.refuseProgramAccessAgainst(published, candidate)
 	}, opts...)
 }
 
@@ -1072,6 +1126,8 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 			// literal-value guard above, so anything still standing here is a
 			// placeholder or an empty string.
 			dropRedactedMCPServerHeaderValues(parsed)
+			// S-01: the read-only gateway.log_level_env_override is never stored.
+			dropReadOnlyConfigFields(k, parsed)
 			// Deep merge maps; replace scalars/arrays.
 			if existingMap, ok := m[k].(map[string]any); ok {
 				if newMap, ok := parsed.(map[string]any); ok {
@@ -1120,6 +1176,9 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		if writeOutboundProtected(w, err) {
 			return
 		}
+		if writeProgramsProtected(w, err) {
+			return
+		}
 		slog.Error("rest: save config", "error", err)
 		jsonServerFailure(w, http.StatusInternalServerError, "could not save config", err)
 		return
@@ -1155,6 +1214,9 @@ func (a *restAPI) rotateGatewayToken(w http.ResponseWriter, r *http.Request) {
 		return nil
 	}); err != nil {
 		slog.Error("rest: save config for token rotation", "error", err)
+		if writeRequestRefusal(w, err) {
+			return
+		}
 		jsonServerFailure(w, http.StatusInternalServerError, "could not save config", err)
 		return
 	}

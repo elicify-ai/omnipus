@@ -134,14 +134,18 @@ export function SsrfEditor({
                     type="button"
                     aria-label={`Delete SSRF entry ${entry}`}
                     aria-describedby={entryErrorId}
-                    className="h-auto w-auto p-0 text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-error)]"
+                    // FR-070 (U1-5): 44x44 under a coarse pointer (design-system rule 12).
+                    // Square under a coarse pointer: at exactly 44x44 the shared
+                    // rounded-md corners are not hit-tested as part of the button,
+                    // so a tap in a corner of the 44px square landed on the row.
+                    className="h-auto w-auto p-0 text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-error)] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] pointer-coarse:rounded-none"
                     onClick={() => handleDeleteAdvanced(i)}
                   >
                     <Trash size={12} />
                   </IconButton>
                 </div>
                 {entryErrorId && (
-                  <p id={entryErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)] pl-[var(--space-2)]">{advancedErrors[i]}</p>
+                  <p role="alert" id={entryErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)] pl-[var(--space-2)]">{advancedErrors[i]}</p>
                 )}
               </div>
             )
@@ -175,7 +179,7 @@ export function SsrfEditor({
               </Button>
             </div>
             {ssrfAddError && (
-              <p id={addErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">{ssrfAddError}</p>
+              <p role="alert" id={addErrorId} className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">{ssrfAddError}</p>
             )}
           </div>
         </div>

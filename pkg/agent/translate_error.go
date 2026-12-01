@@ -38,6 +38,10 @@ const (
 	CodeProviderRequestRejected LLMErrorCode = "provider_request_rejected"
 	// CodeModelRouteUnavailable is a pre-request named-client refusal.
 	CodeModelRouteUnavailable LLMErrorCode = "model_route_unavailable"
+	// CodeModelListUnavailable ends a turn whose request holds a PDF while no
+	// catalogue document is loaded (issue #1968 FR-3): the PDF capability of
+	// the model cannot be checked, so no provider call is made.
+	CodeModelListUnavailable LLMErrorCode = "model_list_unavailable"
 )
 
 // #1857 (notifications spec §13.8): failure kinds the server knows a safe
@@ -84,6 +88,11 @@ const (
 	// be used — no executor config, no CLI, a driver that could not be built
 	// (B16-config) or an unusable turn cap (B17b).
 	CodeExternalCLIInvalidConfig LLMErrorCode = "external_cli_invalid_config"
+	// CodeDelegationNotResumable: a delegated external-CLI helper's previous
+	// CLI conversation is gone (released at the end of its episode, or lost
+	// in a gateway restart), so it cannot continue (B16a). Selected only by
+	// errExternalResumeUnavailable's identity, never by text or call site.
+	CodeDelegationNotResumable LLMErrorCode = "delegation_not_resumable"
 )
 
 const (
@@ -317,7 +326,7 @@ const (
 	// a `locality: local` endpoint that reported no context window and no
 	// operator override exists, so the turn was refused before any provider
 	// call — never run on a guessed window. Attribution `config`: the copy
-	// names the exact field to set (Settings → Models → Model overrides →
+	// names the exact field to set (Settings → Limits → Model overrides →
 	// Context length) and must not invite a retry. Raised by runTurn's
 	// pre-turn gate (third, after needs_provider and model_unassigned) via
 	// ErrContextWindowUnknown. D8 is NOT adopted: nothing is ever learned
@@ -1004,9 +1013,21 @@ func TranslateTurnError(err error) LLMError {
 	if llm, ok := translateKnownCauseError(err); ok {
 		return llm
 	}
+	// #1857 B16a: a resume-unavailable refusal that reached here without its
+	// CLI fact (the sentinel raw or ordinarily wrapped) is still
+	// delegation_not_resumable, in W14's no-fact form. Identity only: an
+	// error that merely carries the same text is not this cause.
+	if errors.Is(err, errExternalResumeUnavailable) {
+		llm, _ := translateKnownCauseError(newResumeUnavailableRefusal("", err))
+		return llm
+	}
 	var route *providers.ModelRouteUnavailableError
 	if errors.As(err, &route) {
 		return translateModelRouteUnavailable(route)
+	}
+	var modelList *pdfModelListUnavailableError
+	if errors.As(err, &modelList) {
+		return modelList.llmError()
 	}
 	// Founder decision 2026-09-14: a streaming call aborted for total
 	// silence (common.ErrStreamStalled) is its own typed code, before any
@@ -1665,6 +1686,13 @@ func providerErrorFromChain(err error) *ProviderError {
 	var route *providers.ModelRouteUnavailableError
 	if errors.As(err, &route) {
 		return &ProviderError{Provider: route.Provider, Model: route.Model, Err: route}
+	}
+	// Issue #1968 FR-3: the C1 refusal made no provider call, but it names
+	// the attempt it refused, so the wire facts and the provider_message
+	// flag carry its model (code-review finding M1).
+	var modelList *pdfModelListUnavailableError
+	if errors.As(err, &modelList) {
+		return &ProviderError{Provider: modelList.Provider, Model: modelList.Model, Err: modelList}
 	}
 	// Prefer the most-specific pe — it carries the Body bytes that the
 	// classifier substring-matches on. errors.As will walk the Unwrap

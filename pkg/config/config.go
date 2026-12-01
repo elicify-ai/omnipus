@@ -84,7 +84,7 @@ type Config struct {
 	// Per-entity overrides (plan.PlanBounds, task.Task.MaxAttempts) take
 	// precedence over these global values. No token/money fields (NFR-1).
 	Planning PlanningConfig `json:"planning,omitempty" yaml:"-"`
-
+	Programs ProgramsConfig `json:"programs,omitempty" yaml:"-"` // connected programs (pkg/config/programs.go)
 	// SessionMessaging holds the ADR-053 §8 session-control-plane operability
 	// config (FR-195's 21 keys): the global kill switch (enabled), the wake
 	// kill switch (wake_enabled), and the caps/tunables the S2/S3 transport,
@@ -100,6 +100,9 @@ type Config struct {
 	// (FR-036); consumers read it per call through the live config, never
 	// from a boot snapshot. See context_settings.go.
 	Context ContextSettings `json:"context" yaml:"-"`
+
+	// PDFLimits overlays the embedded inline PDF table; nil uses shipped data.
+	PDFLimits *PDFLimitsConfig `json:"pdf_limits,omitempty" yaml:"-"`
 
 	// Judge holds ADR-084's verifier-turn budget and timeout controls: the
 	// judge turn timeout (FR-049/FR-050), the per-adjudication tool-call and
@@ -666,7 +669,8 @@ type AgentConfig struct {
 	// impartial (same evidence -> same verdict) rather than drifting with
 	// accumulated episodic memory across adjudications. Every other agent
 	// defaults to true (unchanged behavior). See MemoryEnabledEffective.
-	MemoryEnabled *bool `json:"memory_enabled,omitempty"`
+	MemoryEnabled *bool    `json:"memory_enabled,omitempty"`
+	Programs      []string `json:"programs,omitempty"` // connected programs switched on (FR-042); absent = none
 	// ContextWindowOverride is the per-agent context-window override
 	// (tokens), rung 1 of the ADR-066 D2 resolution ladder. nil = unset.
 	// Like every override it can only LOWER the window: the resolver clamps
@@ -1121,7 +1125,8 @@ type ChannelInstanceConfig struct {
 	// Outbound is the operator's start-messages setting (channels spec
 	// FR-010). Absent = reply_only. Only the dedicated outbound writer may
 	// change it; set_config refuses channels.*.outbound (FR-024).
-	Outbound *ChannelOutboundConfig `json:"outbound,omitempty"`
+	Outbound        *ChannelOutboundConfig `json:"outbound,omitempty"`
+	ProgramsAllowed bool                   `json:"programs_allowed,omitempty"` // work from this connection may use programs (FR-010); only PUT /channels/{id}/programs writes it
 
 	// --- Common per-channel fields shared across multiple channel types ---
 	AllowFrom    FlexibleStringSlice `json:"allow_from,omitempty"`

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/security"
@@ -338,26 +339,76 @@ func TestEnforceShellPermissionMode_NoKernelSandbox_BlindCommandEscalates(t *tes
 		"a command neither pre-flight classifier can parse must still ask — exactly once, through the no_sandbox_ask gate, not stacked with D7/D8's own redundant blind-spot asks")
 }
 
-// applyAutoNetworkPosture is D8's kernel-rendering half — proves the
-// mutation this file applies to an already-derived *sandbox.SandboxPolicy
-// matches the "empty means deny, DefaultConnectPorts means widened" contract
-// lane L3's own TurnPolicyInput.NetworkAutoDeny/NetworkGranted fields
-// document (see this file's own doc comment on why the mutation happens
-// here rather than through that seam).
-func TestApplyAutoNetworkPosture(t *testing.T) {
-	p := &sandbox.SandboxPolicy{
-		BindPortRules:    []sandbox.NetPortRule{{Port: 5173}},
-		ConnectPortRules: []sandbox.NetPortRule{{Port: 443}},
-	}
-	applyAutoNetworkPosture(p, false)
-	assert.Empty(t, p.BindPortRules, "Auto denies bind ports regardless of the network grant")
-	assert.Empty(t, p.ConnectPortRules, "Auto denies connect ports by default")
+// TestTurnKernelPolicy_AutoNetworkPosture is D8/FR-042/FR-044's kernel-
+// rendering half at the production seam: bash's per-turn policy is derived
+// through turnKernelPolicy → sandbox.KernelPolicyForTurnWithNetwork
+// (ADR-092 D8 correction 2026-11-29, #1044) — there is no post-processing of
+// an already-derived policy to pin any more. Expected values are the Chief
+// Architect's 2026-11-29 ruling, not observed output: an ungranted Auto
+// render is a connect/bind deny-all even while a proxy is running (the
+// proxy port is withheld from it); a granted render is DefaultConnectPorts
+// plus the running egress proxy's ACTUAL listener port and nothing else
+// (no dev-server range, no bind); with no proxy (port 0, the sentinel)
+// exactly DefaultConnectPorts. The registered boot base carries deliberately
+// unrelated ports (a gateway listener and a dev port) so a leak onto an Auto
+// render fails the length and membership checks below.
+//
+// The permission result is hand-built on purpose: this pins the RENDERING
+// contract for a resolved mode/grant pair, exactly as the retired
+// post-processor test did — the approval flow that produces that pair is
+// TestEnforceShellPermissionMode_* and the TestS1BashProxyPort_* seam tests'
+// scope.
+func TestTurnKernelPolicy_AutoNetworkPosture(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		granted   bool
+		withProxy bool
+	}{
+		{"ungranted_with_running_proxy_stays_deny_all", false, true},
+		{"granted_no_proxy_exactly_defaults", true, false},
+		{"granted_with_running_proxy_defaults_plus_listener", true, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			tool, ctx, _, cwd := permTestFixture(t, ShellModeAuto, true)
+			base, ok := sandbox.RegisteredTurnPolicyBase()
+			require.True(t, ok)
+			base.BindPorts = []uint16{5173}
+			base.ConnectPorts = []uint16{5000, 5173}
+			sandbox.RegisterTurnPolicyBase(&base)
 
-	applyAutoNetworkPosture(p, true)
-	assert.Empty(t, p.BindPortRules, "a network grant never covers binding a local listener")
-	require.Len(t, p.ConnectPortRules, len(sandbox.DefaultConnectPorts))
-	for i, want := range sandbox.DefaultConnectPorts {
-		assert.Equal(t, want, p.ConnectPortRules[i].Port)
+			proxyPort := uint16(0) // 0 is the no-proxy sentinel: nothing is added
+			if row.withProxy {
+				proxy, port := s1BashProxy(t)
+				tool.proxy = proxy // the same dependency the real bash constructor receives
+				proxyPort = port
+			}
+			perm := &shellPermissionResult{mode: ShellModeAuto, networkGranted: row.granted}
+			policy, err := tool.turnKernelPolicy(ctx, cwd, environmentsetup.RuntimeEnv{}, documentEnvLayer{}, perm)
+			require.NoError(t, err)
+			require.NotNil(t, policy, "a registered turn-policy base must produce a real child policy")
+
+			assert.Empty(t, policy.BindPortRules, "an Auto render never covers binding a local listener, granted or not")
+			if !row.granted {
+				assert.Empty(t, policy.ConnectPortRules,
+					"an ungranted Auto render is a connect deny-all — even the running proxy's port must be withheld")
+				return
+			}
+			// Granted: DefaultConnectPorts in their seeded order, then the one
+			// proxy listener port when one is running — never the boot ports.
+			wantLen := len(sandbox.DefaultConnectPorts)
+			if row.withProxy {
+				wantLen++
+			}
+			require.Len(t, policy.ConnectPortRules, wantLen,
+				"a granted Auto render is exactly the defaults plus at most the proxy listener — no dev-server or gateway port leaks in")
+			for i, want := range sandbox.DefaultConnectPorts {
+				require.Equal(t, want, policy.ConnectPortRules[i].Port, "defaults keep their seeded order under a granted Auto render")
+			}
+			if row.withProxy {
+				assert.Equal(t, proxyPort, policy.ConnectPortRules[len(sandbox.DefaultConnectPorts)].Port,
+					"the running proxy's actual listener is the one extra connect port")
+			}
+		})
 	}
 }
 

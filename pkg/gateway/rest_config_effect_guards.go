@@ -16,6 +16,10 @@ package gateway
 //     is by key name only: a body that names one of them is refused, whatever
 //     the value; no struct field holds them, so nothing compares values.
 //
+// It is also refused when it changes the saved gateway.log_level while
+// OMNIPUS_LOG_LEVEL is set (S-01): the variable outranks the saved value, so
+// the write would be stored and never take effect.
+//
 // blockedPaths cannot do this job: collectPaths sees only the paths present in
 // the body, so {"storage": null} or a replaced storage.retention object would
 // slip through, and updateConfig's one-level merge replaces whole sub-objects.
@@ -103,9 +107,13 @@ func foldedObjects(m map[string]any, name string) []map[string]any {
 }
 
 // configEffect is what the guards compare before and after a merge.
+// logLevel is the SAVED gateway.log_level (decoded without the environment):
+// while OMNIPUS_LOG_LEVEL is set it outranks the saved value, so a change to
+// it is refused (Settings redesign #1519, S-01).
 type configEffect struct {
 	retention   retentionEffect
 	performance performanceEffect
+	logLevel    string
 }
 
 // decodeConfigEffect decodes m the way config.json is loaded and returns the
@@ -138,6 +146,7 @@ func decodeConfigEffect(m map[string]any) (configEffect, error) {
 			goalStalledCheckinEnabled: cfg.Planning.EffectiveGoalStalledCheckinEnabled(),
 			goalStalledCheckinMinutes: cfg.Planning.EffectiveGoalStalledCheckinMinutes(),
 		},
+		logLevel: cfg.Gateway.LogLevel,
 	}, nil
 }
 
@@ -154,7 +163,8 @@ func storedConfigEffect(m map[string]any) (configEffect, error) {
 
 // checkConfigEffectUnchanged refuses (400, nothing written) a merged result
 // that does not decode, that changes an effective retention or Performance
-// value, or whose body names a retired tool-loading key.
+// value, whose body names a retired tool-loading key, or that changes the
+// saved log level while OMNIPUS_LOG_LEVEL is set.
 func checkConfigEffectUnchanged(before configEffect, merged, body map[string]any) error {
 	after, err := decodeConfigEffect(merged)
 	if err != nil {
@@ -168,6 +178,9 @@ func checkConfigEffectUnchanged(before configEffect, merged, body map[string]any
 	}
 	if namesRetiredToolLoadingKey(body) {
 		return &requestRefusalError{msg: retiredToolLoadingRefusal}
+	}
+	if after.logLevel != before.logLevel && config.LogLevelEnvLocked() {
+		return &requestRefusalError{msg: config.LogLevelEnvRefusal}
 	}
 	return nil
 }

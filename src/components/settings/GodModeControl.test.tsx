@@ -436,6 +436,9 @@ describe('GodModeControl — focusOnMount (?focus=god-mode)', () => {
     const call = mockNavigate.mock.calls[0][0]
     expect(call.to).toBe('/settings')
     expect(call.replace).toBe(true)
+    // U-04: consuming focus must not restore a stale router scroll position.
+    // This asserts only the navigation option; phone visibility is hands-on.
+    expect(call.resetScroll, 'U-04: focus-removing navigation must preserve the scroll that revealed God Mode').toBe(false)
     // The search updater drops `focus` and keeps every other key — the
     // tab the pill selected must stay in the URL.
     expect(

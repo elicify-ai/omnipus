@@ -1560,6 +1560,7 @@ type ValidationReport = {
   types?: Array<string> | undefined;
 };
 type Agent = {
+  programs?: Array<string> | undefined;
   revision: ConfigurationRevision;
   persistence_status?: ConfigurationPersistenceStatus | undefined;
   activation_status?: ConfigurationActivationStatus | undefined;
@@ -1794,6 +1795,7 @@ type ExecutorConfigCreate = {
   cli_args?: string | undefined;
 };
 type AgentUpdateRequest = {
+  programs?: Array<string> | undefined;
   revision: ConfigurationRevision;
   mcp_servers?: Array<AgentMCPBinding> | undefined;
   tool_policy_changes?: ToolPolicyChanges | undefined;
@@ -1832,6 +1834,7 @@ type ExecutorConfigUpdate = Partial<{
   cli_args: string;
 }>;
 type AgentDetail = {
+  programs?: Array<string> | undefined;
   id: string;
   name?: string | undefined;
   description?: string | undefined;
@@ -2049,6 +2052,21 @@ type ChannelRejectedSenders = {
   count: number;
   recent: Array<string>;
 };
+type ConfigView = Partial<
+  {
+    gateway: ConfigViewGateway;
+  } & {
+    [key: string]: any;
+  }
+>;
+type ConfigViewGateway = Partial<
+  {
+    log_level: string;
+    log_level_env_override: boolean;
+  } & {
+    [key: string]: any;
+  }
+>;
 type AuditLogResponse = {
   entries: Array<AuditEntry>;
   chain_status: "valid" | "broken" | "unknown";
@@ -2069,8 +2087,8 @@ type AuditEntry = {
   fields?: {} | undefined;
   actor?: string | undefined;
   resource?: string | undefined;
-  old_value?: {} | undefined;
-  new_value?: {} | undefined;
+  old_value?: unknown | undefined;
+  new_value?: unknown | undefined;
 };
 type PerformanceSettings = Partial<{
   max_parallel_agents: number;
@@ -2573,6 +2591,63 @@ type ChannelOutboundWriteResponse = {
   outbound: ChannelOutbound;
   revision: string;
   warning?: string | undefined;
+};
+type ChannelProgramsSetting = {
+  allowed: boolean;
+  revision: ConfigurationRevision;
+};
+type ProgramCustomRequest = Partial<{
+  display_name: string;
+  program_words: Array<string>;
+  token_variables: Array<string>;
+  network_sites: Array<string>;
+  git: ProgramGit;
+  identity_check: ProgramIdentityCheck;
+  revision: number;
+}>;
+type ProgramGit = {
+  host: string;
+  username?: string | undefined;
+};
+type ProgramIdentityCheck = {
+  program_word: string;
+  args?: Array<string> | undefined;
+  timeout_seconds?: number | undefined;
+  max_output_bytes?: number | undefined;
+};
+type ProgramEntry = {
+  id: string;
+  kind: "preset" | "custom";
+  display_name: string;
+  program_words: Array<string>;
+  token_variables: Array<string>;
+  network_sites: Array<string>;
+  git?: ProgramGit | undefined;
+  identity_check?: ProgramIdentityCheck | undefined;
+  connection: ProgramConnection;
+  enabled_agent_ids: Array<string>;
+  revision: number;
+};
+type ProgramConnection = {
+  state:
+    | "not_connected"
+    | "checking"
+    | "connected"
+    | "saved_not_checked"
+    | "check_failed";
+  generation: number;
+  account_label?: string | undefined;
+  checked_at?: string | undefined;
+  message?: string | undefined;
+};
+type ProgramList = {
+  entries: Array<ProgramEntry>;
+  web_chat_allowed: boolean;
+  revision: ConfigurationRevision;
+};
+type ProgramSettingsUpdate = {
+  web_chat_allowed: boolean;
+  revision: ConfigurationRevision;
 };
 type MailboxListResponse = {
   mailboxes: Array<Mailbox>;
@@ -3820,6 +3895,7 @@ type SecretNameEntry = {
     | "channel_credential"
     | "mailbox_password"
     | "agent_private"
+    | "program"
     | "unbound";
   version: number;
   recipient: {
@@ -3829,8 +3905,10 @@ type SecretNameEntry = {
       | "channel_credential"
       | "mailbox_password"
       | "agent_private"
+      | "program"
       | "unbound";
     lines: Array<string>;
+    program_id?: string | undefined;
   };
   owner?: agent | undefined;
   consumers: Array<string>;
@@ -4875,6 +4953,7 @@ export const SessionHistoryResponse: z.ZodType<SessionHistoryResponse> =
       .optional(),
     page_info: page_info,
   });
+export const PreviewRetryResponse = z.object({ status: z.literal("started") });
 export const ConfigurationRevision = z.string();
 export const ConfigurationPersistenceStatus = z.enum([
   "complete",
@@ -5005,6 +5084,7 @@ export const ContextWindowSource = z.enum([
 ]);
 export const Agent: z.ZodType<Agent> = z
   .object({
+    programs: z.array(z.string().min(1).max(64)).max(32).optional(),
     revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
     persistence_status: ConfigurationPersistenceStatus.optional(),
     activation_status: ConfigurationActivationStatus.optional(),
@@ -5146,6 +5226,7 @@ export const ExecutorConfigUpdate: z.ZodType<ExecutorConfigUpdate> = z
   })
   .partial();
 export const AgentUpdateRequest: z.ZodType<AgentUpdateRequest> = z.object({
+  programs: z.array(z.string().min(1).max(64)).max(32).optional(),
   revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
   mcp_servers: z.array(AgentMCPBinding).optional(),
   tool_policy_changes: ToolPolicyChanges.optional(),
@@ -5569,8 +5650,8 @@ export const AuditEntry: z.ZodType<AuditEntry> = z
     fields: z.object({}).partial().passthrough().optional(),
     actor: z.string().optional(),
     resource: z.string().optional(),
-    old_value: z.object({}).partial().passthrough().optional(),
-    new_value: z.object({}).partial().passthrough().optional(),
+    old_value: z.unknown().optional(),
+    new_value: z.unknown().optional(),
   })
   .passthrough();
 export const AuditLogResponse: z.ZodType<AuditLogResponse> = z.object({
@@ -5868,6 +5949,7 @@ export const ChannelOutboundRejection = z.object({
     "connect_first",
     "lookup_unavailable",
     "saved_live_mismatch",
+    "program_access_refused",
   ]),
   target_errors: z
     .array(
@@ -5897,6 +5979,76 @@ export const ChannelOutboundRejection = z.object({
     .max(10)
     .optional(),
   omitted_count: z.number().int().gte(1).optional(),
+});
+export const ChannelProgramsSetting: z.ZodType<ChannelProgramsSetting> =
+  z.object({
+    allowed: z.boolean(),
+    revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+  });
+export const ProgramGit: z.ZodType<ProgramGit> = z.object({
+  host: z.string().min(1).max(253),
+  username: z
+    .string()
+    .regex(/^[A-Za-z0-9._@-]{1,64}$/)
+    .optional(),
+});
+export const ProgramIdentityCheck: z.ZodType<ProgramIdentityCheck> = z.object({
+  program_word: z.string().min(1).max(64),
+  args: z.array(z.string().max(256)).max(16).optional(),
+  timeout_seconds: z.number().int().gte(0).lte(30).optional(),
+  max_output_bytes: z.number().int().optional(),
+});
+export const ProgramConnection: z.ZodType<ProgramConnection> = z.object({
+  state: z.enum([
+    "not_connected",
+    "checking",
+    "connected",
+    "saved_not_checked",
+    "check_failed",
+  ]),
+  generation: z.number().int().gte(0),
+  account_label: z.string().min(1).max(128).optional(),
+  checked_at: z.string().datetime({ offset: true }).optional(),
+  message: z.string().max(500).optional(),
+});
+export const ProgramEntry: z.ZodType<ProgramEntry> = z.object({
+  id: z.string().min(1).max(64),
+  kind: z.enum(["preset", "custom"]),
+  display_name: z.string().min(1).max(64),
+  program_words: z.array(z.string()),
+  token_variables: z.array(z.string()),
+  network_sites: z.array(z.string()),
+  git: ProgramGit.optional(),
+  identity_check: ProgramIdentityCheck.optional(),
+  connection: ProgramConnection,
+  enabled_agent_ids: z.array(z.string()),
+  revision: z.number().int().gte(0),
+});
+export const ProgramList: z.ZodType<ProgramList> = z.object({
+  entries: z.array(ProgramEntry),
+  web_chat_allowed: z.boolean(),
+  revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+});
+export const ProgramCustomRequest: z.ZodType<ProgramCustomRequest> = z
+  .object({
+    display_name: z.string(),
+    program_words: z.array(z.string()),
+    token_variables: z.array(z.string()),
+    network_sites: z.array(z.string()),
+    git: ProgramGit,
+    identity_check: ProgramIdentityCheck,
+    revision: z.number().int().gte(0),
+  })
+  .partial();
+export const ProgramSettingsUpdate: z.ZodType<ProgramSettingsUpdate> = z.object(
+  {
+    web_chat_allowed: z.boolean(),
+    revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+  }
+);
+export const ProgramCredentialRequest = z.object({
+  value: z.string(),
+  expected_generation: z.number().int().gte(0).optional(),
 });
 export const ChannelTestResponse = z
   .object({ success: z.boolean(), message: z.string() })
@@ -5949,6 +6101,14 @@ export const MailboxListResponse: z.ZodType<MailboxListResponse> = z.object({
 export const MailboxCleanupRequest = z.object({
   cleanup_intent: z.string().min(1),
 });
+export const ConfigViewGateway: z.ZodType<ConfigViewGateway> = z
+  .object({ log_level: z.string(), log_level_env_override: z.boolean() })
+  .partial()
+  .passthrough();
+export const ConfigView: z.ZodType<ConfigView> = z
+  .object({ gateway: ConfigViewGateway })
+  .partial()
+  .passthrough();
 export const RotateTokenResponse: z.ZodType<RotateTokenResponse> = z.object({
   token: BearerToken.min(72)
     .max(81)
@@ -8330,6 +8490,7 @@ export const SecretRequestState = z.object({
   ]),
   reference_names: z.array(z.string().min(1).max(256)).max(8).optional(),
   updated_at: z.string().datetime({ offset: true }),
+  program_generation: z.number().int().gte(1).optional(),
 });
 export const SecretSubmitRequest = z.union([z.unknown(), z.unknown()]);
 export const agent: z.ZodType<agent> = z.object({
@@ -8344,6 +8505,7 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
     "channel_credential",
     "mailbox_password",
     "agent_private",
+    "program",
     "unbound",
   ]),
   version: z.number().int().gte(1),
@@ -8354,9 +8516,11 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
       "channel_credential",
       "mailbox_password",
       "agent_private",
+      "program",
       "unbound",
     ]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
+    program_id: z.string().min(1).max(64).optional(),
   }),
   owner: agent.optional(),
   consumers: z.array(z.string().min(1).max(200)).max(64),
@@ -8740,6 +8904,7 @@ export const AgentModelChainEntry: z.ZodType<AgentModelChainEntry> = z.object({
   warning: z.string().optional(),
 });
 export const AgentDetail: z.ZodType<AgentDetail> = z.object({
+  programs: z.array(z.string().min(1).max(64)).max(32).optional(),
   id: z.string(),
   name: z.string().optional(),
   description: z.string().optional(),
@@ -9966,6 +10131,11 @@ Includes session_start events from all agent stores and task lifecycle events.
     response: MailboxRemovalResult,
     errors: [
       {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
         status: 401,
         description: `Authentication required or credentials invalid.`,
         schema: ErrorResponse,
@@ -10201,7 +10371,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "post",
     path: "/agents/executor-preview",
     alias: "postAgentsExecutorPreview",
-    description: `Stateless, agent-agnostic: computes the REAL argv each driver would build for the given cli/model/cli_args/max_tool_iterations by calling the same buildArgs() logic used at real dispatch time (pkg/agent/runner/driver_{claude,codex,opencode}.go), not a hand-maintained description like GET /agents/executor-defaults. Any cli_args token the safety filter (argsafety.go) would strip is excluded from the previewed argv and reported in dropped_args instead of being silently dropped, so the operator sees it before saving. Needs no existing agent id — mirrors POST /system/cli-validate&#x27;s stateless, body-driven shape; the web app uses it for the command preview on an existing external worker&#x27;s Runtime tab. No subprocess is spawned. The program is the path a person saved in Settings -&gt; Third-party agents: with none saved, or one that fails the program checks, the route refuses with 400 and the text a run would be refused with, never falling back to a program on $PATH. The argv ends with the person&#x27;s saved standard parameters, as a real run&#x27;s does.
+    description: `Stateless, agent-agnostic: computes the REAL argv each driver would build for the given cli/model/cli_args/max_tool_iterations by calling the same buildArgs() logic used at real dispatch time (pkg/agent/runner/driver_{claude,codex,opencode}.go), not a hand-maintained description like GET /agents/executor-defaults. Any cli_args token the run filter (argsafety.go: the safety filter plus any model option) would strip, and a model option in the saved standard parameters when the worker&#x27;s own model is passed, is excluded from the previewed argv and reported in dropped_args instead of being silently dropped, so the operator sees it before saving. Needs no existing agent id — mirrors POST /system/cli-validate&#x27;s stateless, body-driven shape; the web app uses it for the command preview on an existing external worker&#x27;s Runtime tab. No subprocess is spawned. The program is the path a person saved in Settings -&gt; Third-party agents: with none saved, or one that fails the program checks, the route refuses with 400 and the text a run would be refused with, never falling back to a program on $PATH. The argv ends with the person&#x27;s saved standard parameters, as a real run&#x27;s does.
 `,
     requestFormat: "json",
     parameters: [
@@ -10364,6 +10534,11 @@ Includes session_start events from all agent stores and task lifecycle events.
     requestFormat: "json",
     response: z.void(),
     errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
@@ -10770,6 +10945,11 @@ Includes session_start events from all agent stores and task lifecycle events.
     response: ChannelEnabledResponse,
     errors: [
       {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
         status: 401,
         description: `Authentication required or credentials invalid.`,
         schema: ErrorResponse,
@@ -10944,6 +11124,87 @@ Includes session_start events from all agent stores and task lifecycle events.
   },
   {
     method: "get",
+    path: "/channels/:id/programs",
+    alias: "getChannelPrograms",
+    description: `Spec cli-credentials FR-009 (S1). Signed-in person&#x27;s browser session only. Absent setting reads &#x60;allowed: false&#x60;.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ChannelProgramsSetting,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/channels/:id/programs",
+    alias: "setChannelPrograms",
+    description: `Spec cli-credentials FR-009 (S1). The only writer of &#x60;programs_allowed&#x60;; set_config and the generic config writer refuse it. Signed-in person&#x27;s browser session only; a stale revision answers 409.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ChannelProgramsSetting,
+      },
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ChannelProgramsSetting,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
     path: "/channels/:id/routing",
     alias: "getChannelRouting",
     description: `Returns the routing configuration for the specified channel: its workspace binding and main agent, or — for an instance that is not yet bound — &#x60;bound: false&#x60; with empty ids (FR-128). Never an invented or legacy destination.
@@ -11076,7 +11337,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     description: `Returns the full configuration (config.Config serialized; secrets redacted as &quot;[redacted]&quot; placeholders). Read by Settings → Gateway and the SPA&#x27;s config round-trip.
 `,
     requestFormat: "json",
-    response: z.object({}).partial().passthrough(),
+    response: z.object({ gateway: ConfigViewGateway }).partial().passthrough(),
     errors: [
       {
         status: 401,
@@ -11089,7 +11350,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "put",
     path: "/config",
     alias: "updateConfig",
-    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904). A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
 `,
     requestFormat: "json",
     parameters: [
@@ -11099,11 +11360,11 @@ Includes session_start events from all agent stores and task lifecycle events.
         schema: z.object({}).partial().passthrough(),
       },
     ],
-    response: z.object({}).partial().passthrough(),
+    response: z.object({ gateway: ConfigViewGateway }).partial().passthrough(),
     errors: [
       {
         status: 400,
-        description: `Retention or Performance guard, protected agent defaults, or a merged result that does not decode. Nothing was written.
+        description: `Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written.
 `,
         schema: ErrorResponse,
       },
@@ -11134,6 +11395,11 @@ Includes session_start events from all agent stores and task lifecycle events.
     requestFormat: "json",
     response: RotateTokenResponse,
     errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
@@ -11220,6 +11486,12 @@ Includes session_start events from all agent stores and task lifecycle events.
         schema: ErrorResponse,
       },
       {
+        status: 409,
+        description: `The key is owned by a connected program: &quot;&lt;reference&gt; belongs to the program &lt;name&gt;. Change it in Settings -&gt; Programs.&quot; No store change (spec cli-credentials FR-048).
+`,
+        schema: ErrorResponse,
+      },
+      {
         status: 422,
         description: `Key field is required (empty key).`,
         schema: ErrorResponse,
@@ -11257,6 +11529,12 @@ Includes session_start events from all agent stores and task lifecycle events.
       {
         status: 404,
         description: `Credential key not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The key is owned by a connected program: &quot;&lt;reference&gt; belongs to the program &lt;name&gt;. Change it in Settings -&gt; Programs.&quot; No store change (spec cli-credentials FR-048).
+`,
         schema: ErrorResponse,
       },
       {
@@ -12740,6 +13018,84 @@ The loader is the one the Library listing uses (include_views on GET .../entries
     ],
   },
   {
+    method: "get",
+    path: "/library/:workspace_id/office-pdf",
+    alias: "getLibraryOfficePdf",
+    description: `Converts the .docx, .xlsx or .pptx at path to PDF with the Office preview component (LibreOffice, run as a separate limited process, exactly as the preview_document tool runs it) and returns the PDF bytes, for the Library&#x27;s PDF viewer. Read-only: the converted bytes are derived data, so the response carries no ETag and conditional and Range requests are not honoured (the whole body is always returned). Same authentication, workspace and path rules as GET .../download: 400 for a missing or invalid path, 403 if path resolves outside the workspace&#x27;s work tree, 404 if the workspace or file does not exist or path names a directory. The conversion is cached in memory, keyed by the source file&#x27;s content. The conversion, including any wait for the single conversion slot, is limited to 120 s; past that the answer is 504 office_preview_timed_out. The PDF renderer component is not needed. Only the five Office errors carry an office_preview_* code (see ErrorResponse); the 400, 403 and 404 answers keep the codes the download route uses. Every message is a fixed sentence that never contains a path.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "workspace_id",
+        type: "Path",
+        schema: z.string(),
+      },
+      {
+        name: "path",
+        type: "Query",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `office_preview_too_large: the file is larger than the 50 MiB preview input limit.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 415,
+        description: `office_preview_unsupported_type: the extension is not .docx, .xlsx or .pptx (case-insensitive), or the content is not what the extension claims (not an OOXML package of that type, or password-protected).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `office_preview_failed: the conversion failed; the message is one of a fixed set of sentences, never LibreOffice output.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `office_preview_not_set_up: the Office preview component is not available (not installed, damaged or refused); the message names &quot;omnipus office register&quot;.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 504,
+        description: `office_preview_timed_out: the conversion, including any wait for the single Office conversion slot, exceeded the 120 s limit.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/library/:workspace_id/rename",
     alias: "renameLibraryEntry",
@@ -13403,6 +13759,11 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     ],
     response: z.void(),
     errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
@@ -14402,6 +14763,343 @@ Also updates max_tool_iterations, the global tool-iteration limit (issue #904, 1
   },
   {
     method: "get",
+    path: "/programs",
+    alias: "listPrograms",
+    description: `Spec cli-credentials FR-002 (S1). Presets and custom entries with their value-free connection state. Signed-in person&#x27;s browser session only.
+`,
+    requestFormat: "json",
+    response: ProgramList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Service unavailable — e.g. credential store locked.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/programs",
+    alias: "createProgram",
+    description: `Spec cli-credentials FR-019 (S1), dataset D-2. At most 32 custom entries. Signed-in person&#x27;s browser session only.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramCustomRequest,
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/programs/:id",
+    alias: "updateProgram",
+    description: `Spec cli-credentials FR-019, FR-042 (S1). Requires &#x60;revision&#x60;; a stale revision or a git-host conflict for an agent the entry is on for answers 409. Presets answer 422.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramCustomRequest,
+      },
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `Validation failed — semantically invalid input.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/programs/:id",
+    alias: "deleteProgram",
+    description: `Spec cli-credentials FR-019 (S1). Refused 409 while the entry is on for an agent (the message names the agent); presets answer 422.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `Validation failed — semantically invalid input.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/programs/:id/check",
+    alias: "recheckProgram",
+    description: `Spec cli-credentials FR-023, FR-047 (S1). Supersedes a running check; the generation is unchanged.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/programs/:id/credential",
+    alias: "saveProgramCredential",
+    description: `Spec cli-credentials FR-003, FR-004, FR-006, FR-043 (S1). Answers the entry in &#x60;checking&#x60; with the new generation. A body over 65,536 bytes answers 413; a failed save keeps the previous token (500).
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramCredentialRequest,
+      },
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `Body larger than 65,536 bytes.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Service unavailable — e.g. credential store locked.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/programs/:id/credential",
+    alias: "disconnectProgram",
+    description: `Spec cli-credentials FR-023 (S1). Increments the generation; agent switches stay on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Service unavailable — e.g. credential store locked.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/programs/settings",
+    alias: "updateProgramSettings",
+    description: `Spec cli-credentials FR-009 (S1). Independent work follows this setting (founder Q1 &#x3D; A). Signed-in person&#x27;s browser session only.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramSettingsUpdate,
+      },
+    ],
+    response: ProgramList,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
     path: "/providers",
     alias: "listProviders",
     description: `Returns all configured LLM providers with connection status and available model list.
@@ -15358,6 +16056,12 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
         schema: ErrorResponse,
       },
       {
+        status: 403,
+        description: `The stored request&#x27;s recipient kind is &#x60;program&#x60; and the caller is not a signed-in person&#x27;s browser session (&quot;this action requires a signed-in person&quot;). Decided before the body is read (spec cli-credentials FR-028).
+`,
+        schema: ErrorResponse,
+      },
+      {
         status: 404,
         description: `Resource not found.`,
         schema: ErrorResponse,
@@ -16243,6 +16947,63 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     ],
   },
   {
+    method: "post",
+    path: "/sessions/:session_id/previews/:tool_call_id/retry",
+    alias: "retrySessionPreview",
+    description: `Re-renders the page thumbnails of one earlier preview_document call (office-preview spec §5.2, §5.3; FQ2 r2 A) when its thumbnail outcome was unavailable or partial. Same limits and admission as the tool; authorization is the requesting person&#x27;s access to the session and to the preview&#x27;s source as a file of the session workspace&#x27;s Library (work folder and mounts, under the Library&#x27;s own protected-file rules); a source outside that Library cannot be retried. The source must be unchanged: its current SHA-256 (first 12 hex) must equal the recorded MediaPreview.source_version. Returns 202 once the retry is admitted and started; the result arrives asynchronously as a new MediaFrame (presentation &quot;page_thumbnails&quot;) with the same tool_call_id, never in this response. No request body.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "session_id",
+        type: "Path",
+        schema: z.string().min(1).max(255),
+      },
+      {
+        name: "tool_call_id",
+        type: "Path",
+        schema: z.string().min(1).max(255),
+      },
+    ],
+    response: PreviewRetryResponse,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `The preview&#x27;s source is not a file of the session workspace&#x27;s Library, or the Library refuses it. ErrorResponse.code is exactly &#x60;preview_source_not_in_library&#x60;; the source path is never echoed.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Unknown session, no access to the session (indistinguishable, as on every session route), or no preview_document call with this id in the session.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The source file changed since the preview: ErrorResponse.code is exactly &quot;preview_source_changed&quot; (current digest differs from source_version).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `The PDF renderer is not installed, damaged or disabled: ErrorResponse.code is exactly &quot;preview_renderer_unavailable&quot;.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "get",
     path: "/sessions/:session_id/tool-results/:ref",
     alias: "getToolResult",
@@ -16311,7 +17072,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "get",
     path: "/settings/context",
     alias: "getContextSettings",
-    description: `Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 &lt; f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Models; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+    description: `Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 &lt; f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Limits; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
 `,
     requestFormat: "json",
     response: ContextSettings,
@@ -19835,8 +20596,9 @@ export const WorkflowStart = z
 
 export const SecretRecipientDisplay = z
   .object({
-    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "unbound"]),
+    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "unbound"]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
+    program_id: z.string().min(1).max(64).optional(),
   })
   .strict();
 
@@ -19885,6 +20647,7 @@ export const SessionStateSecretRequest = z
     session_id: z.string().min(1).max(255),
     root_session_id: z.string().min(1).max(255).optional(),
     state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    program_generation: z.number().int().min(1).optional(),
     continuation_unconfirmed: z.boolean().optional(),
     acting_agent_id: z.string().min(1).max(128),
     acting_agent_name: z.string().min(1).max(128),
@@ -19934,7 +20697,20 @@ export const MediaPart = z
     filename: z.string().min(1),
     content_type: z.string().min(1),
     caption: z.string().optional(),
+    page_number: z.number().int().min(1).optional(),
     library_ref: LibraryRef.optional(),
+  })
+  .strict();
+
+export const MediaPreview = z
+  .object({
+    source_name: z.string().min(1),
+    source_version: z.string().regex(/^[0-9a-f]{12}$/),
+    page_count: z.number().int().min(1),
+    first_page: z.number().int().min(1),
+    last_page: z.number().int().min(1),
+    outcome: z.enum(["complete", "partial", "unavailable"]),
+    unavailable_reason: z.enum(["renderer_missing", "renderer_damaged", "renderer_failed", "storage_failed"]).optional(),
   })
   .strict();
 
@@ -20232,7 +21008,7 @@ export const DoneFrame = z
 
 export const LLMError = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
     detail: z.string().max(2048).optional(),
@@ -20249,7 +21025,7 @@ export const LLMError = z
 
 export const LLMErrorReplay = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
     provider_message: z.boolean().optional(),
@@ -20678,7 +21454,10 @@ export const MediaFrame = z
     history_origin: HistoryEntryOrigin.optional(),
     type: z.literal("media"),
     session_id: z.string().min(1),
-    parts: z.array(MediaPart).min(1).max(32),
+    parts: z.array(MediaPart).min(0).max(32),
+    tool_call_id: z.string().min(1).optional(),
+    presentation: z.enum(["inline", "page_thumbnails"]).optional(),
+    preview: MediaPreview.optional(),
     seq: z.number().int().min(1).optional(),
   })
   .strict();

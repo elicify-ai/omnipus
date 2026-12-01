@@ -134,7 +134,10 @@ func (a *restAPI) putRateLimits(w http.ResponseWriter, r *http.Request) {
 	}, func() []configKeyPath { return keys })
 	var refreshErr *configRefreshError
 	if writeErr != nil && !errors.As(writeErr, &refreshErr) {
-		slog.Error("rest: update rate limits", "error", writeErr)
+		logsafeError("rest: update rate limits", "cause", configWriteFailureKind(writeErr))
+		if writeRequestRefusal(w, writeErr) {
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "could not save config")
 		return
 	}
@@ -183,7 +186,7 @@ func (a *restAPI) putRateLimits(w http.ResponseWriter, r *http.Request) {
 		// failed before the reload stage. The keys were recorded as
 		// apply_failed inside the write lock; the answer is the C-6
 		// saved-but-not-applied 200.
-		logsafeError("rest: rate limits saved but the live refresh failed", "error", writeErr)
+		logsafeError("rest: rate limits saved but the live refresh failed", "cause", configWriteFailureKind(writeErr))
 		warnMsg := "config saved to disk but the live refresh failed; restart the gateway to apply"
 		jsonOK(w, gen.RateLimitsUpdateResponse{
 			Saved:           true,

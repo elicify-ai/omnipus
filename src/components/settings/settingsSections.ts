@@ -1,5 +1,5 @@
 // settingsSections.ts — the Settings structure (Settings redesign #1519):
-// 11 sections in 3 groups (FR-001), the `?tab=` link rules for new and old
+// 12 sections in 3 groups (FR-001), the `?tab=` link rules for new and old
 // section names (FR-002 to FR-005, Dataset D-3), and the search index with
 // its moved, removed and hidden items (FR-006/FR-007, Dataset D-13).
 //
@@ -16,6 +16,7 @@ export type SettingsSectionId =
   | 'protection'
   | 'sandbox'
   | 'keys'
+  | 'programs'
   | 'gateway'
   | 'data'
   | 'about'
@@ -38,6 +39,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionInfo[] = [
   { id: 'protection', label: 'Protection', group: 1, description: 'How much agents may do without asking you. Folder and network rules are in Sandbox & network.' },
   { id: 'sandbox', label: 'Sandbox & network', group: 1, description: 'What agent programs may touch on this server: folders and network addresses.' },
   { id: 'keys', label: 'Keys & secrets', group: 1, description: 'Keys your agents and connectors use, stored encrypted on this server. A value is never shown again after it is saved.' },
+  // Programs (S1 #2031): a 12th section after Keys & secrets, by the Chief
+  // Architect's ruling 2026-12-01-ca-2033-programs-in-settings.md. Connect,
+  // paste and disconnect act at once; its web-chat switch also saves at once
+  // (the spec's named exception to the Save bar rule).
+  { id: 'programs', label: 'Programs', group: 1, description: 'Command-line programs such as GitHub that your agents can use. Connect one, paste its token or disconnect it here. Tokens are stored on this server.' },
   { id: 'gateway', label: 'Gateway', group: 2, description: 'How this server listens for the app and browsers.' },
   { id: 'data', label: 'Data & retention', group: 2, description: 'What Omnipus stores on this server, and how long it keeps chats and memory.' },
   { id: 'about', label: 'About', group: 2, description: '' },
@@ -183,6 +189,11 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('sandbox', 'Network proxy for shell commands', 'Routes network calls from shell commands through the address rules.'),
   S('keys', 'Stored keys', 'Keys and secrets for agents and connectors.'),
   S('keys', 'Master key', 'Encrypts every stored key.'),
+  // Programs keeps S1's layout, which has no setting-row hooks, so its entries
+  // open the section rather than one row.
+  { section: 'programs', label: 'Connected programs', description: 'Connect a command-line program such as gh or fly, paste its token or disconnect it.' },
+  { section: 'programs', label: 'Custom programs', description: 'Add a command-line program that is not in the list.' },
+  { section: 'programs', label: 'Programs in web chat', description: 'Whether agents may use connected programs for work that comes from the web chat.' },
   S('gateway', 'Bind address', 'Which network interfaces the gateway listens on.'),
   S('gateway', 'Port', 'The port the gateway listens on.'),
   S('gateway', 'Gateway token', 'Apps and programs use it to sign in.'),

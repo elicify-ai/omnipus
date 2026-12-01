@@ -659,7 +659,7 @@ function legWitness(matches: Element[], row: Element): Element | null {
 /**
  * The heading leg's duplicate handling for ruling B: the row must carry its
  * own heading match, and an additional match outside the marked row is
- * acceptable only at SECTION-TITLE level (an h2 — FR-001's eleven section
+ * acceptable only at SECTION-TITLE level (an h2 — FR-001's twelve section
  * titles render as h2), never a competing row heading (h3 and below) or any
  * other stray match.
  */

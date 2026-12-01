@@ -88,7 +88,7 @@ func (a *restAPI) getSandboxConfig(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Collect scalar values into pointers for the generated type.
-	resolvedMode := gen.SandboxConfigMode(cfg.Sandbox.ResolvedMode())
+	resolvedMode := gen.SandboxConfigMode(a.shownSandboxMode(cfg))
 	allowNetOut := cfg.Sandbox.AllowNetworkOutbound
 	ssrfEnabled := cfg.Sandbox.SSRF.Enabled
 
@@ -273,8 +273,7 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	}); err != nil {
-		slog.Error("rest: update sandbox config", "error", err)
-		jsonErr(ps.w, http.StatusInternalServerError, "could not save config")
+		writeSandboxSaveError(ps.w, err)
 		return
 	}
 
@@ -457,10 +456,26 @@ func (ps *restAPIPutSandboxConfig) resolveAndValidate() bool {
 
 // respond returns the saved configuration and whether the changes require a restart.
 func (ps *restAPIPutSandboxConfig) respond() {
-	// mode and allowed_paths are restart-gated (each is consumed at boot or
-	// agent-wiring time). ssrf.allow_internal and auto_approve are
-	// hot-reload via the config-poll loop.
-	partialRestartRequired := ps.changedMode || ps.changedAllowedPaths || ps.changedWorkspacePathGuard
+	// mode, allowed_paths, workspace_path_guard and filesystem_model are
+	// restart-gated (each is consumed at boot or agent-wiring time).
+	// ssrf.allow_internal and auto_approve are hot-reload via the config-poll
+	// loop.
+	// S-15 F8: a restart-gated value saved back to the one running needs no
+	// restart, so only keys that still differ from the running gateway count.
+	var gatedKeys []config.ConfigKey
+	if ps.changedMode {
+		gatedKeys = append(gatedKeys, config.SandboxModeKey)
+	}
+	if ps.changedAllowedPaths {
+		gatedKeys = append(gatedKeys, config.SandboxAllowedPaths)
+	}
+	if ps.changedWorkspacePathGuard {
+		gatedKeys = append(gatedKeys, config.SandboxWorkspacePathGuard)
+	}
+	if ps.changedFilesystemModel {
+		gatedKeys = append(gatedKeys, config.SandboxFilesystemModel)
+	}
+	partialRestartRequired := ps.a.restartStillPending(gatedKeys...)
 
 	// Return the updated config so the UI can cache-update without a follow-up GET.
 	// Include both flat fields and nested ssrf object for backward-compatible clients.
@@ -479,7 +494,7 @@ func (ps *restAPIPutSandboxConfig) respond() {
 		if ps.a.sandboxResult != nil {
 			updatedApplied = string(ps.a.sandboxResult.ApplyState.Mode)
 		}
-		updatedMode := gen.SandboxConfigMode(updatedCfg.Sandbox.ResolvedMode())
+		updatedMode := gen.SandboxConfigMode(ps.a.shownSandboxMode(updatedCfg))
 		updatedAllowNetOut := updatedCfg.Sandbox.AllowNetworkOutbound
 		updatedSsrfEnabled := updatedCfg.Sandbox.SSRF.Enabled
 		updatedAutoApprove := updatedCfg.Sandbox.AutoApprove
@@ -542,6 +557,16 @@ func actorUsername(r *http.Request) string {
 		return s
 	}
 	return ""
+}
+
+// writeSandboxSaveError answers a failed save: a refusal keeps its own text
+// (office preview spec §3.2), anything else stays the generic failure.
+func writeSandboxSaveError(w http.ResponseWriter, err error) {
+	if writeRequestRefusal(w, err) {
+		return
+	}
+	slog.Error("rest: update sandbox config", "error", err)
+	jsonErr(w, http.StatusInternalServerError, "could not save config")
 }
 
 // sandboxAllowInternalManagedMsg refuses a change to sandbox.ssrf.allow_internal

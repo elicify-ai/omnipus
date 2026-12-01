@@ -516,7 +516,7 @@ function ProviderConfigSheet({
                 onChange={(e) => {
                   setAwsRegions((prev) => ({ ...prev, [draftKey]: e.target.value }))
                 }}
-                className="flex h-9 w-full rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-utility-xs-size)]"
+                className="flex h-9 pointer-coarse:min-h-[var(--target-touch-minimum)] w-full rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-utility-xs-size)]"
                 data-testid={`aws-region-input-${providerId}`}
               >
                 {awsRegionOptions.map((r) => (
@@ -695,9 +695,10 @@ function ProviderConfigSheet({
             </Card>
           )}
 
-          {/* Footer actions */}
-          <div className="flex justify-between gap-[var(--space-2)] pt-[var(--space-2)]">
-            <div className="flex gap-[var(--space-2)]">
+          {/* Footer actions. U5-2: the row wraps at 390 px so nothing scrolls sideways;
+              the save group keeps to the right, away from Remove provider (ADR-068 US-3). */}
+          <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)] pt-[var(--space-2)]">
+            <div className="flex flex-wrap gap-[var(--space-2)]">
               {provider && provider.status === 'connected' && (
                 <Button
                   variant="ghost"
@@ -707,7 +708,7 @@ function ProviderConfigSheet({
                   title="Re-test the connection"
                   className="h-auto w-auto p-0 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-secondary)]"
                 >
-                  Test
+                  Test connection
                 </Button>
               )}
               {/* ADR-068 US-3 — destructive, so text tier and far from Save. */}
@@ -723,7 +724,7 @@ function ProviderConfigSheet({
                 </Button>
               )}
             </div>
-            <div className="flex gap-[var(--space-2)]">
+            <div className="ml-auto flex gap-[var(--space-2)]">
               <Button
                 variant="outline"
                 size="sm"
@@ -1320,6 +1321,7 @@ export function ProvidersSection() {
         defaultModel={shownDefault}
         providers={providers}
         catalog={catalogDoc}
+        catalogLoading={catalogLoading}
         status={defaultModelLoading ? 'loading' : defaultModelError ? 'error' : 'ready'}
         filterToProviderId={defaultFilterId}
         changing={changingDefault}
@@ -1476,6 +1478,8 @@ export function ProvidersSection() {
               onProviderConfirm={handleProviderConfirm}
               onSignIn={handlePickerSignIn}
               autoFocus={false}
+              // D-9 id3: the Settings picker opens with its groups collapsed.
+              recentStartsCollapsed
             />
             {/* FR-014: brand marks are rendered above, so the disclaimer rides
                 with them. */}

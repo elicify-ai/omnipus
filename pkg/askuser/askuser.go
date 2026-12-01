@@ -130,6 +130,10 @@ type PendingSet struct {
 	// RoomRef belongs to that group's request and shows in the group too.
 	RoomRef     *generated.RoomRef `json:"room_ref,omitempty"`
 	OriginLabel string             `json:"origin_label,omitempty"`
+	// ProvenanceOrigins is the asking turn's provenance (its origin strings),
+	// captured at creation and stamped back on the resume turn. Server-side
+	// only: never on the card. Missing or empty resumes unresolved (I-2).
+	ProvenanceOrigins []string `json:"provenance_origins,omitempty"`
 }
 
 // Clone returns a deep copy of s.
@@ -155,6 +159,9 @@ func (s *PendingSet) Clone() *PendingSet {
 	if s.RoomRef != nil {
 		ref := *s.RoomRef
 		c.RoomRef = &ref
+	}
+	if s.ProvenanceOrigins != nil {
+		c.ProvenanceOrigins = append([]string(nil), s.ProvenanceOrigins...)
 	}
 	return &c
 }

@@ -204,6 +204,9 @@ func (a *restAPI) HandlePendingRestart(w http.ResponseWriter, r *http.Request) {
 	for _, key := range RestartGatedKeys {
 		pv := getAtPath(persisted, string(key))
 		av := getAtPath(applied, string(key))
+		// S-04: a key that can be absent from config.json while a known
+		// value runs is compared by its resolved values.
+		pv, av = a.effectiveRestartGatedValues(key, persistedCfg, pv, av)
 		if !reflect.DeepEqual(pv, av) {
 			diffs = append(diffs, pendingRestartEntry{
 				Key:            string(key),

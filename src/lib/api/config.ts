@@ -7,7 +7,7 @@ import {
   PerformanceSettings as PerformanceSettingsSchema,
   // Memory/recap settings (workspace-heartbeat-memory-config-spec.md FR-019):
   MemorySettings as MemorySettingsSchema,
-  // ADR-066 D9 — global context-budget settings (Settings → Models):
+  // ADR-066 D9 — global context-budget settings (Settings → Limits):
   ContextSettings as ContextSettingsSchema,
   // #904 tool-iteration limit — D11 lowering preview + D16 drift 409:
   MaxToolIterationsLoweringPreview as MaxToolIterationsLoweringPreviewSchema,
@@ -23,7 +23,7 @@ import type {
   // Settings redesign #1519 C-3 — the one retention write path:
   RetentionSettings,
   RetentionSettingsUpdate,
-  // ADR-066 D9 — global context-budget settings (Settings → Models):
+  // ADR-066 D9 — global context-budget settings (Settings → Limits):
   ContextSettings,
   ContextSettingsUpdate,
   // Spec-3 max-parallel + orchestrator (contract-first #8):
@@ -42,6 +42,8 @@ import type {
   // T8 / T11 slice B — Settings → Third-party agents:
   ThirdPartyAgentSettings,
   ThirdPartyAgentSettingsView,
+  // Settings redesign #1519 S-01 — the served gateway section:
+  ConfigViewGateway,
 } from '@/lib/api/generated/openapi-types'
 import { ApiError, isApiError } from '../api-error'
 import { REAUTH_HEADER } from './auth'
@@ -70,6 +72,10 @@ export interface Config { // not-wire-format: SPA-internal configuration shape p
     token?: string
     hot_reload?: boolean
     log_level?: string
+    // log_level_env_override (ConfigViewGateway, read-only): true while
+    // OMNIPUS_LOG_LEVEL outranks the saved log level. The UI locks the
+    // control; it is never sent back (frontendToRawConfig omits it).
+    log_level_env_override?: boolean
     // dev_mode_bypass is read-only in the UI — it cannot be toggled via the
     // config PUT endpoint (which blocks it via blockedPaths). The UI uses this
     // to hide admin-only controls that are inoperative when bypass is on.
@@ -219,7 +225,7 @@ function castOptionalNumber(value: unknown, fieldLabel: string): number | undefi
 }
 
 function rawToFrontendConfig(raw: Record<string, unknown>): Config {
-  const gateway = cast<Record<string, unknown>>(raw.gateway, {})
+  const gateway = cast<Record<string, unknown> & ConfigViewGateway>(raw.gateway, {})
   const storage = cast<Record<string, unknown>>(raw.storage, {})
   const retention = cast<Record<string, unknown>>(storage.retention, {})
   const security = cast<Record<string, unknown>>(raw.security, {})
@@ -237,6 +243,8 @@ function rawToFrontendConfig(raw: Record<string, unknown>): Config {
       token: gateway.token as string | undefined,
       hot_reload: gateway.hot_reload as boolean | undefined,
       log_level: gateway.log_level as string | undefined,
+      // S-01: only an explicit true locks the control.
+      log_level_env_override: gateway.log_level_env_override === true,
       dev_mode_bypass: gateway.dev_mode_bypass as boolean | undefined,
       // ADR-044/FR-006 semantic default: absent/null → enabled; only explicit false disables.
       preview_enabled: gateway.preview_enabled !== false,
@@ -632,7 +640,7 @@ export function updateMemorySettings(body: MemorySettings): Promise<MemorySettin
 // ADR-066 D9 (FR-036) — global context-budget settings: per-surface tool-result
 // caps, the absolute mid-turn trigger, the ingest bound, the global default
 // context window and the per-(provider, model) window overrides. User-facing
-// location: Settings → Models (FR-037). PUT is a PARTIAL update
+// location: Settings → Limits (FR-037). PUT is a PARTIAL update
 // (ContextSettingsUpdate): an omitted field is unchanged, `model_overrides`
 // replaces the whole list, `default_context_window: null` clears it. Every
 // 200 write triggers a registry reload on the gateway. withAuth (the

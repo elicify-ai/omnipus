@@ -6,7 +6,7 @@
 
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
-import { getErrorMessage } from '@/lib/api'
+import { errorCause } from './errorCause'
 
 export interface ReadErrorCalloutProps { // not-wire-format: React props
   /** Names what failed: "Agents and goals could not be loaded". */
@@ -39,7 +39,7 @@ export function ReadErrorCallout({
     <Callout variant="error" data-testid={testId}>
       <CalloutTitle>{title}</CalloutTitle>
       <CalloutDescription>
-        {getErrorMessage(error, 'The gateway did not answer.')} {action}
+        {errorCause(error, 'The gateway did not answer.')} {action}
         {blocksSaving ? ' Nothing here can be saved until it loads.' : ''}
       </CalloutDescription>
       <Button variant="outline" size="sm" data-testid={retryTestId} onClick={onRetry} disabled={retrying}>

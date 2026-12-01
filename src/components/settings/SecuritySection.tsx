@@ -59,6 +59,7 @@ import { useStepUp } from './useStepUp'
 import { AutoApproveAskList } from './AutoApproveAskList'
 import { settingsRow } from './settingsSections'
 import { useReturnFocus } from './useReturnFocus'
+import { useSettingsShell } from './SettingsShellContext'
 import { SectionLoading } from './SectionLoading'
 
 // ── Auto-approve (ADR-092) — global default ───────────────────────────────────
@@ -231,6 +232,7 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
   // FR-069: focus returns to the control that opened the dialog.
   const rotateFocus = useReturnFocus()
   const credFocus = useReturnFocus()
+  const shell = useSettingsShell()
   const showProtection = view !== 'keys'
   const showKeys = view !== 'protection'
   const { addToast } = useUiStore()
@@ -681,7 +683,13 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
           setDeleteKey(null)
           // The mutation's onError already shows the failure as a toast;
           // this catch only stops an unhandled rejection.
-          if (key) void doDeleteCred({ key }).catch(() => undefined)
+          // S-09 / FR-069: the deleted row takes its trash button (the
+          // opener) with it, so focus goes to the section heading.
+          if (key) {
+            void doDeleteCred({ key })
+              .then(() => setTimeout(() => shell.focusHeading?.(), 0))
+              .catch(() => undefined)
+          }
         }}
       />
 

@@ -82,7 +82,7 @@ A PDF with no fillable form fields says so, and drawing a signature is still off
 4. Read the verdict shown before you commit:
    - **Scoped**, the normal case: this folder and what is inside it.
    - **Broad**: your home folder, the disk root, or `/tmp`; adding one takes a second, explicit **Add anyway** click.
-   - **Refused**: Omnipus's own data folder and system folders such as `/etc` and `/usr`.
+   - **Refused**: Omnipus's own data folder, system folders such as `/etc` and `/usr`, and any folder that is, lies inside or contains a [document preview program folder](documents.md#what-previews-need). That last rule also refuses a folder that would otherwise be Broad, such as the disk root, because a mount of it would let agents write into the program folder. The picker says `Contains or lies inside a document preview program folder — agents can never write there.`
 5. Click **Add folder**. The folder appears in the tree with the mount icon and its real path. The workspace's agents can now read and write it; everything else on your disk stays read-only to them.
 
 ```mermaid
@@ -107,10 +107,23 @@ The preview pane picks its surface by file type.
 | Video (MP4, WebM, MOV, and more) | Plays inline | Download |
 | Audio (MP3, M4A, WAV, FLAC, and more) | Plays inline | Download |
 | PDF | The rendered document | Fill fields, sign, save into the file |
+| Word, Excel, PowerPoint (`.docx`, `.xlsx`, `.pptx`) | The document's pages, converted to PDF | View pages and zoom; download the original from the row menu |
 | HTML page | The page running live, in a sandbox | Edit shows the markup source |
 | Text and code | Highlighted text | Edit and save in place |
 | Notes, records, views | The knowledge surface | See the knowledge base page |
 | Everything else | A details card | Download |
+
+### Office documents
+
+A `.docx`, `.xlsx` or `.pptx` file opens as pages. Omnipus converts it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and draws the pages in the same viewer as a PDF. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu still gives you the original document, not the PDF.
+
+Converted PDFs share a 64 MiB cache in memory. Opening an unchanged file again can reuse its conversion while it is still in the cache and the Office preview component is available, which is quick. Older conversions are removed to make room for new ones, and a converted PDF larger than 64 MiB is not kept. A changed file is always converted again. When the file cannot be shown, the preview shows one card with the reason and **Try again**:
+
+- **Office preview is not set up.** Install or repair the component as described in [What previews need](documents.md#what-previews-need), or register an installed LibreOffice with `omnipus office register <folder>`. On Linux in confined mode, stop and start Omnipus after changing the setup. Most installs include the component already.
+- **Not a supported file.** Only `.docx`, `.xlsx` and `.pptx` open this way; a file with one of those extensions whose content is not really such a document, including a password-protected one, shows this card. Older `.doc`, `.xls` and `.ppt` files do not open this way; they show the download card instead.
+- **Too large.** Files over 50 MiB are not converted.
+- **Timed out.** A conversion, including any wait while another conversion runs, may take at most 120 seconds.
+- **Conversion failed.** The conversion could not be completed. The card gives a short reason, for example that Omnipus could not prepare the conversion or that it used too much memory; when no specific reason is known, it says LibreOffice could not convert the file.
 
 ## Mail attachments: temporary previews
 
@@ -118,7 +131,7 @@ Opening an attachment from [Mail](mail.md#attachments) previews it here **tempor
 
 ## Limits and things to watch
 
-- **No Office preview.** Word, Excel, and PowerPoint files, and other binaries such as ZIP archives, show the download card; they open in the applications you already use.
+- **Office files are view-only.** Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx`) open as pages (see [Office documents](#office-documents)); edit them in the applications you already use. Older `.doc`, `.xls` and `.ppt` files and other binaries such as ZIP archives show the download card.
 - **Chat attachments are capped** at 100 MB per file.
 - **Mail attachment previews are capped** at 25 MB per file; larger attachments download from Mail instead.
 - **Saved mail HTML keeps its guard.** An HTML file saved from mail keeps its original bytes and renders with scripts off, with a notice saying so; **Allow scripts** turns scripts on for that one file only. An ordinary workspace HTML file is unaffected.

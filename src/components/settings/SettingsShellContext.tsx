@@ -8,14 +8,23 @@
 // bar works without the shell — it then just does not announce or prompt.
 
 import { createContext, useContext } from 'react'
+import type { RestartOfferItem } from './restartOffer'
 
 export interface SettingsShellApi { // not-wire-format: React context contract inside the SPA
   /** Polite page-level announcement (one live region for the whole page). */
   announce: (text: string) => void
   /** Reports how many unsaved drafts one Save bar (owner) holds; the page sums them. */
   setDraftCount: (owner: string, count: number) => void
-  /** Opens the "Restart now?" window naming the settings just saved. */
-  offerRestart: (labels: string[]) => void
+  /**
+   * Offers the "Restart now?" window for the restart-gated settings a Save
+   * just stored. Round U (U-01 to U-03): the server's pending-restart list,
+   * read after the Save, decides for every key the same way (see
+   * restartOfferLabels). `notApplied` (the write's own answer says a saved
+   * value is not in use yet) opens the window at once. `saved` says the whole
+   * Save succeeded, so opening the window also announces "Changes saved. Some
+   * need a gateway restart."
+   */
+  offerRestart: (items: RestartOfferItem[], opts?: { saved?: boolean; notApplied?: boolean }) => void
   /** Re-reads GET /config/pending-restart for the banner. */
   refreshPendingRestart: () => void
   /**

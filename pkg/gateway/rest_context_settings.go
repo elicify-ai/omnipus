@@ -260,11 +260,14 @@ func (a *restAPI) putContextSettings(w http.ResponseWriter, r *http.Request) {
 	var refreshErr *configRefreshError
 	switch {
 	case errors.As(err, &refreshErr):
-		logsafeError("rest: PUT /settings/context: saved but not refreshed", "error", err)
+		logsafeError("rest: PUT /settings/context: saved but not refreshed", "cause", configWriteFailureKind(err))
 		writeSavedNotRefreshed(w, savedNotRefreshedText, canonicalConfigKeys(written...))
 		return
 	case err != nil:
-		slog.Error("rest: PUT /settings/context: failed", "error", err)
+		logsafeError("rest: PUT /settings/context: failed", "cause", configWriteFailureKind(err))
+		if writeRequestRefusal(w, err) {
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, "failed to update context settings")
 		return
 	}

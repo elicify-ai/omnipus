@@ -36,7 +36,7 @@ const SETTINGS = '/#/settings'
 
 async function openSettings(page: Page, search = '') {
   await page.goto(`${SETTINGS}${search}`)
-  await expect(page.getByRole('heading', { name: 'Settings', level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible()
 }
 
 /**
@@ -45,10 +45,12 @@ async function openSettings(page: Page, search = '') {
  * the mark exists, read promptly — the flash lives about 1.2 s, so the
  * animation sample below is taken while it is still alive.
  */
-async function jumpToRow(page: Page, query: string, sectionHeading: string, rowId: string) {
+async function jumpToRow(page: Page, query: string, settingLabel: string, sectionHeading: string, rowId: string) {
   await openSettings(page)
-  await page.getByTestId('settings-search').fill(query)
-  await page.getByTestId('settings-search-results').getByRole('link').first().click()
+  await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill(query)
+  // FR-075 targets this named row, not the first fuzzy search match.
+  await page.getByTestId('settings-search-results').getByRole('link')
+    .filter({ has: page.getByText(settingLabel, { exact: true }) }).click()
   await expect(page.getByRole('heading', { name: sectionHeading, level: 2 })).toBeVisible({ timeout: 10_000 })
   const row = page.locator(`[data-settings-row="${rowId}"]`)
   await expect(row, `FR-075: the reached ${rowId} row must exist in the opened section`).toBeVisible()
@@ -83,11 +85,11 @@ async function readFlash(row: ReturnType<Page['locator']>): Promise<FlashSample[
 
 test.describe('FR-075 motion — the search-reached row flash, in real Chromium', () => {
   test('normal motion: one flash animation, once, non-zero — Port (outside any group) and Model overrides (inside a closed group)', async ({ page }) => {
-    for (const [query, section, rowId] of [
-      ['port', 'Gateway', 'port'],
-      ['model overrides', 'Limits', 'model-overrides'],
+    for (const [query, settingLabel, section, rowId] of [
+      ['port', 'Port', 'Gateway', 'port'],
+      ['model overrides', 'Model overrides', 'Limits', 'model-overrides'],
     ] as const) {
-      const row = await jumpToRow(page, query, section, rowId)
+      const row = await jumpToRow(page, query, settingLabel, section, rowId)
       if (rowId === 'model-overrides') {
         // R10-02: the section heading is Limits; the grouped-row claim is its
         // own FR-075 leg — the Model overrides GROUP (LimitsSection's
@@ -115,11 +117,11 @@ test.describe('FR-075 motion — the search-reached row flash, in real Chromium'
 
   test('reduced motion: no animation on the reached row, still scrolled into view and marked — both rows', async ({ page }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' })
-    for (const [query, section, rowId] of [
-      ['port', 'Gateway', 'port'],
-      ['model overrides', 'Limits', 'model-overrides'],
+    for (const [query, settingLabel, section, rowId] of [
+      ['port', 'Port', 'Gateway', 'port'],
+      ['model overrides', 'Model overrides', 'Limits', 'model-overrides'],
     ] as const) {
-      const row = await jumpToRow(page, query, section, rowId)
+      const row = await jumpToRow(page, query, settingLabel, section, rowId)
       if (rowId === 'model-overrides') {
         // R10-02: same grouped-row leg as the normal-motion arm — the Model
         // overrides group's own disclosure must be open; the sibling

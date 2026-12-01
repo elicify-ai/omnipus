@@ -41,6 +41,7 @@ import { usePendingRestart } from '@/hooks/restart'
 import { fetchAboutInfo, fetchPendingRestart, getErrorMessage, gatewayRestart } from '@/lib/api'
 import type { PendingRestartEntry } from '@/lib/api'
 import { useReturnFocus } from './useReturnFocus'
+import { useSettingsShell } from './SettingsShellContext'
 
 const RESTART_TIMEOUT_MS = 60_000
 const POLL_INTERVAL_MS = 1_000
@@ -122,19 +123,31 @@ export interface GatewayRestartModalProps {
   labels?: string[]
   /** Called once a restart is proved complete (FR-035: focus to the heading). */
   onRestarted?: () => void
+  /**
+   * Replaces the default focus return on close, for a host that places focus
+   * itself in onClose/onRestarted (the Settings shell: Restart now in the
+   * banner after Later, FR-035). The handler must call preventDefault.
+   */
+  onCloseAutoFocus?: (event: Event) => void
 }
 
 type RestartPhase = 'idle' | 'restarting' | 'waiting' | 'moved' | 'success' | 'error'
 
-export function GatewayRestartModal({ open, onClose, labels, onRestarted }: GatewayRestartModalProps) {
+export function GatewayRestartModal({ open, onClose, labels, onRestarted, onCloseAutoFocus }: GatewayRestartModalProps) {
   // FR-069: focus returns to the control that opened the dialog.
   const returnFocus = useReturnFocus()
+  const shell = useSettingsShell()
   const { addToast } = useUiStore()
   // `entries` may be absent from a partial hook stand-in; treat that as no waiting changes.
   const { entries = [], refetch: refetchPending } = usePendingRestart()
   const [phase, setPhase] = useState<RestartPhase>('idle')
   const [errorMsg, setErrorMsg] = useState<string | undefined>()
   const abortRef = useRef(false)
+  // Set once a restart is proved complete; the close then focuses the heading.
+  const restartedRef = useRef(false)
+  useEffect(() => {
+    if (open) restartedRef.current = false
+  }, [open])
 
   const change = useMemo(() => deriveAddressChange(entries), [entries])
 
@@ -217,11 +230,34 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted }: Gate
     setPhase('success')
     void refetchPending()
     addToast({ message: 'The gateway restarted.', variant: 'success' })
+    restartedRef.current = true
     onRestarted?.()
     setTimeout(() => {
-      if (!abortRef.current) onClose()
+      if (abortRef.current) return
+      onClose()
     }, 1_200)
   }, [entries, change, addToast, refetchPending, onClose, onRestarted])
+
+  // FR-035 / S-02 / T-03: after a finished restart focus goes to the open
+  // section's heading, not back to the opener. Radix runs this once the
+  // window has gone, also when the host unmounts it on close (the manual
+  // Restart gateway… opener), so it is the last word on focus. A host that
+  // places focus itself passes onCloseAutoFocus.
+  const handleCloseAutoFocus = useCallback(
+    (event: Event) => {
+      if (onCloseAutoFocus) {
+        onCloseAutoFocus(event)
+        return
+      }
+      if (restartedRef.current) {
+        event.preventDefault()
+        shell.focusHeading?.()
+        return
+      }
+      returnFocus.onCloseAutoFocus(event)
+    },
+    [onCloseAutoFocus, returnFocus, shell],
+  )
 
   const handleLater = useCallback(() => {
     abortRef.current = true
@@ -233,7 +269,7 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted }: Gate
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v && !isRestarting) handleLater() }}>
-      <DialogContent onOpenAutoFocus={returnFocus.onOpenAutoFocus} onCloseAutoFocus={returnFocus.onCloseAutoFocus}>
+      <DialogContent onOpenAutoFocus={returnFocus.onOpenAutoFocus} onCloseAutoFocus={handleCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>Restart now?</DialogTitle>
           <DialogDescription>
@@ -286,7 +322,8 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted }: Gate
               // The app routes inside the address's #fragment (hash
               // history), so Settings and its restart flag go there.
               href={`${change.newAddress}${window.location.pathname}#/settings?tab=gateway&restarted=1`}
-              className="text-[var(--color-accent)] underline-offset-4 hover:underline"
+              // S-13 / FR-070: a 44 px tall target at 390.
+              className="inline-flex items-center pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] text-[var(--color-accent)] underline-offset-4 hover:underline"
             >
               Open the new address
             </a>

@@ -50,6 +50,10 @@ properties:
       name_suffix_exhausted, import_rolled_back and
       import_rollback_incomplete (details.failed_step C1 or C2,
       details.leftovers, details.agent_id, details.staging_id).
+      GET /library/{workspace_id}/office-pdf uses:
+      office_preview_not_set_up (503), office_preview_unsupported_type
+      (415), office_preview_too_large (413), office_preview_timed_out (504)
+      and office_preview_failed (422); no message carries a path.
     example: "csrf_missing"
   field:
     type: string

@@ -752,6 +752,12 @@ const KIND_CASES: Record<LibraryPreviewKind, KindCase> = {
     entry: makeEntry({ name: 'archive.zip', path: 'archive.zip', mime: 'application/zip', is_text_editable: false }),
     surfaceTestId: 'library-download-card',
   },
+  // Epic #2034 (spec §5.2, T-14): the office kind mounts the SAME pdf viewer
+  // surface (through source="office-pdf", asserted in the describe below).
+  office: {
+    entry: makeEntry({ name: 'report.docx', path: 'reports/report.docx', is_text_editable: false }),
+    surfaceTestId: 'library-pdf-preview',
+  },
 }
 
 describe('LibraryPreviewPane — every preview kind mounts a surface', () => {
@@ -782,5 +788,41 @@ describe('LibraryPreviewPane — every preview kind mounts a surface', () => {
     // Dies on: deleting any `case` from renderBody (that kind falls to the
     // download card), and on rewriting the switch as an `&&` chain that omits
     // one kind (that kind renders nothing at all).
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Epic #2034 — the office kind mounts the PDF viewer (spec §5.2, T-14; S-1)
+// ---------------------------------------------------------------------------
+
+describe('LibraryPreviewPane — the office kind (epic #2034, T-14)', () => {
+  it('mounts LibraryPdfPreview with the office source for an office entry, never the download card', async () => {
+    // Dies on: the office kind not existing — today a .docx classifies 'other'
+    // and this pane renders the download card instead of the viewer (US-1's
+    // exact complaint), so pdfProps is never called with the office entry.
+    const entry = makeEntry({ name: 'report.docx', path: 'reports/report.docx', is_text_editable: false })
+    renderPane(entry)
+
+    await screen.findByTestId('library-pdf-preview')
+    expect(
+      pdfProps,
+      'the office kind must mount LibraryPdfPreview (FR-016) — it was never called with the office entry',
+    ).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1', source: 'office-pdf' }))
+    expect(screen.queryByTestId('library-download-card')).toBeNull()
+  })
+
+  it('fetches no file content for the office kind — the viewer fetches its own bytes (needsContent unchanged)', async () => {
+    // Dies on: adding 'office' to the pane's needsContent set, which would
+    // point the text-content query at a binary document.
+    mockedFetchContent.mockReset()
+    mockedFetchContent.mockRejectedValue(new Error('office must not fetch file content'))
+    renderPane(makeEntry({ name: 'report.docx', path: 'reports/report.docx', is_text_editable: false }))
+
+    await screen.findByTestId('library-pdf-preview')
+    await act(async () => {
+      await Promise.resolve()
+    })
+    expect(mockedFetchContent, 'the office kind fetches its own bytes; the content query stays for text kinds (§5.2)').not.toHaveBeenCalled()
+    expect(screen.queryByTestId('library-content-error')).toBeNull()
   })
 })

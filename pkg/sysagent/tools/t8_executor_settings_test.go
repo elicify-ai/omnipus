@@ -152,10 +152,10 @@ func TestGetAgent_ExternalMaskAndNoSoul(t *testing.T) {
 	assert.NotContains(t, r.ForLLM, "s3cr3t-value-123456")
 	var out map[string]any
 	require.NoError(t, json.Unmarshal([]byte(r.ForLLM), &out))
-	// Scenario 19.2: every one of the independently enumerated 31 names (T8 29, effort's reasoning_effort, and
+	// Scenario 19.2: every one of the independently enumerated 32 names (T8 29, effort's reasoning_effort, programs per FR-007, and
 	// Skills & Tools C-9 / FR-055's skill_permissions, which AgentDetail now carries) is present OR explicitly
 	// absent, never silently lost and never both.
-	valid := []string{"name", "description", "type", "locked", "figure", "role", "color", "voice", "model", "provider", "reasoning_effort", "fallback_models", "model_chain", "model_params", "max_tool_iterations", "context_window_override", "memory_enabled", "soul", "agent_md", "skills", "stale_skill_grants", "tool_permissions", "skill_permissions", "stored_overrides", "connectors", "executor", "runnable", "program_warning", "activation_status", "editable_fields", "has_main_chat"}
+	valid := []string{"name", "description", "type", "locked", "figure", "role", "color", "voice", "model", "provider", "reasoning_effort", "fallback_models", "model_chain", "model_params", "max_tool_iterations", "context_window_override", "memory_enabled", "soul", "agent_md", "skills", "stale_skill_grants", "tool_permissions", "skill_permissions", "stored_overrides", "connectors", "executor", "runnable", "program_warning", "activation_status", "editable_fields", "has_main_chat", "programs"}
 	var partition []string
 	for key := range out {
 		if key != "id" && key != "revision" && key != "absent_fields" && key != "truncated_fields" {

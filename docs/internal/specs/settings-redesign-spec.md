@@ -18,7 +18,7 @@ ADR: none — no open design decision. The founder settled the design in the wir
 
 Settings today is 13 tabs in one long row, with six different ways of saving, six different ways of saying "restart needed", the same retention value editable in two places with different rules, and a device-pairing tab that promises things that do not exist.
 
-This feature rebuilds Settings as **11 sections in 3 labelled groups** (AI & agents, Security, System) listed down the left side, one section at a time on a phone. It applies **one save rule** everywhere (values wait for **Save changes**; buttons act at once), **one password prompt per Save**, and **one restart pattern** (a "Needs restart" badge, a "Restart now?" window right after such a Save, then one banner). It splits retention into two settings in one place — chat history and memory, with "Keep forever" for memory — and moves God Mode, voice input, verbose chat and the old Models and Performance values to where people look for them. It removes what no longer exists (backup and restore) and hides what does not work (device pairing) or is not in this package (Sign-in).
+This feature rebuilds Settings as **12 sections in 3 labelled groups** (AI & agents, Security, System) listed down the left side, one section at a time on a phone. It applies **one save rule** everywhere (values wait for **Save changes**; buttons act at once), **one password prompt per Save**, and **one restart pattern** (a "Needs restart" badge, a "Restart now?" window right after such a Save, then one banner). It splits retention into two settings in one place — chat history and memory, with "Keep forever" for memory — and moves God Mode, voice input, verbose chat and the old Models and Performance values to where people look for them. It removes what no longer exists (backup and restore) and hides what does not work (device pairing) or is not in this package (Sign-in).
 
 The signed-in browsers list (#1096) is not in this package: it moved to `signed-in-browsers-spec.md`, and Settings ships with its Sign-in section hidden.
 
@@ -219,6 +219,8 @@ Set (`POST /credentials`) and rotate (`POST /credentials/rotate`) keep the passw
 
 **Third-party agents is a whole-section write; it stays one.** `ThirdPartyAgentSettings` replaces the whole section ("a CLI key absent from `clis` is saved as {path: "", preset_args: ""}… No revision and no 409: the last save wins"), and `CliPreset` requires both fields. No contract change: the Save for this section sends **all three rows**, each built from the values loaded when the section opened plus this tab's drafts. The universal "send only changed fields" rule (FR-015) does not apply here, and two tabs saving this section at once is last-save-wins for the whole section, as the schema already states. After a Save the section re-reads its values. This is written down, not hidden: FR-022, Non-Behaviors, DOC-003.
 
+**Programs keeps S1's own saving; named exception to the one save rule.** Programs (S1, #2031: `cli-credentials-s1-s2-spec.md`) is the 12th section, in the Security group after Keys & secrets (Chief Architect ruling 2026-12-01, `omnipus-coordination/decisions/2026-12-01-ca-2033-programs-in-settings.md`). It keeps S1's behaviour unchanged: Connect, Paste a token, Replace token, Check again, Disconnect and the custom-program form act at once, and so does its one value switch, **Agents may use connected programs for work that comes from the web chat** (`PUT /programs/settings` with `web_chat_allowed` and the loaded `revision`; on failure it returns to its previous position with "Not confirmed" and Retry). Programs registers nothing with the Save bar or the leave question (FR-010 to FR-014 do not apply to it), shows no "Needs restart" badge and needs no restart, and keeps S1's own loading and error states (UI Screens and States). Folding the web-chat switch into the Save bar is a later item, not part of this package.
+
 **Section writers merge under the lock.** `rest_context_settings.go::putContextSettings` builds `next := cfg.Context` **before** `safeUpdateConfigJSON` and writes every context field from that early copy, so two Saves that change different fields can lose one change. Decision: every writer the Save bar uses MUST apply only the fields present in the request to the stored values read **inside** the write lock (FR-021). Known to need the change: `putContextSettings` (verified). backend-lead checks the other Save-bar writers (`/performance`, `/settings/memory`, `/security/sandbox-config`, `/security/prompt-guard`, `/security/rate-limits`, `/providers/default-model`, `/settings/retention`) and records each as "already merges under the lock" or "changed", with the FR-021 test. Same-field saves: last writer wins. A list value (Allowed folders, Model overrides, internal network addresses) is one field and is replaced as a whole.
 
 **A failed response does not prove nothing was saved.** `rest_config.go::updateConfigJSONLocked` can fail with `configRefreshError` **after** `config.json` is written ("the write stands on disk"); `putThirdPartyAgentSettings` already answers `saved_not_refreshed` for that case; `PUT /performance` has `PerformancePendingApply`. So the screen tracks four outcomes per write (FR-020): not saved, saved and in use, saved but not in use, and unknown.
@@ -307,7 +309,7 @@ A person running Omnipus wants to find a setting by the job it does ("my models"
 
 **Acceptance Scenarios**:
 
-1. **Given** a signed-in person, **When** they open Settings with no section named, **Then** the list shows 11 sections in three groups (AI & agents: Providers, Memory & recaps, System agents, Third-party agents, Limits; Security: Protection, Sandbox & network, Keys & secrets; System: Gateway, Data & retention, About) and Providers is open; Sign-in is hidden in this package.
+1. **Given** a signed-in person, **When** they open Settings with no section named, **Then** the list shows 12 sections in three groups (AI & agents: Providers, Memory & recaps, System agents, Third-party agents, Limits; Security: Protection, Sandbox & network, Keys & secrets, Programs; System: Gateway, Data & retention, About) and Providers is open; Sign-in is hidden in this package.
 2. **Given** Sandbox & network is open, **When** the page is reloaded, **Then** Sandbox & network is open again.
 3. **Given** a link made for the old tabs (for example `?tab=performance`), **When** it is opened, **Then** the section that now holds those settings opens (Limits).
 4. **Given** the "No context length" link for a provider and model, **When** it is followed, **Then** Limits opens with Model overrides expanded and a new row filled with that provider and model.
@@ -336,6 +338,7 @@ A person wants to know whether a change is saved. Today six save models coexist:
 5. **Given** the person changed Port and then typed the old value back, **When** they look at the page, **Then** the Save bar is gone.
 6. **Given** one unsaved change in Limits, **When** the person clicks another section, **Then** they are asked whether to leave without saving; choosing to stay keeps them in Limits with the change.
 7. **Given** two changes going to two different places on the server, **When** one is refused, **Then** the other is shown as saved, the refused one keeps its value and shows the server's own message under its field, and the bar says "1 change could not be saved".
+   - In the sandbox section, a refused path that was a new draft in this Save follows FR-015a instead.
 8. **Given** Memory & recaps, **When** the person picks a different recap model, **Then** nothing is stored until Save changes.
 9. **Given** the person lowered Max tool calls per turn, **When** they press Save changes, **Then** the list of affected agents is shown before anything is stored.
 10. **Given** the person chose All interfaces for Bind address, **When** they press Save changes, **Then** they are asked to confirm before anything is stored.
@@ -479,7 +482,7 @@ A person using Settings wants the known small defects on these screens fixed whi
 
 | Screen / Component | Loading | Empty | Error (whole section) | Partial (one group) | Success |
 |---|---|---|---|---|---|
-| Settings shell (list + search) | List shows at once; open section shows its loading state | — (11 sections always exist) | Gateway offline: one error Callout above the sections (on a phone, above the open section) | Some sections failed: only those show their error | Section open, address names it |
+| Settings shell (list + search) | List shows at once; open section shows its loading state | — (12 sections always exist) | Gateway offline: one error Callout above the sections (on a phone, above the open section) | Some sections failed: only those show their error | Section open, address names it |
 | Providers | Spinner "Loading Providers…" + 3 Skeleton cards | Kit Empty "No providers connected" with Connect a provider | Provider list read failed: Callout with cause, one action, Retry | Voice list failed: the Voice input group shows its own error + Retry and cannot be saved; Default model still saves | Default model, providers, Voice input |
 | Memory & recaps | Spinner + Skeleton | — (always has values) | Memory settings read failed | Providers list failed: the model picker accepts a typed model (today's behaviour) | Recaps, models, Recap limits (collapsed), link row to Data & retention |
 | System agents | Spinner + Skeleton rows | — | Agent list read failed | One agent missing: "Not found on this install." row | Three rows with Edit |
@@ -488,13 +491,14 @@ A person using Settings wants the known small defects on these screens fixed whi
 | Protection | Spinner + Skeleton | — | Sandbox-config read failed | God Mode status failed: God Mode notice with Retry, the rest saves; prompt guard or rate limits read failed: only that group is blocked | Health, Approvals, God Mode, Prompt injection defense, Rate limits, Audit log, moved-items Callout |
 | Sandbox & network | Spinner + Skeleton | — | Sandbox-config read failed | Proxy status failed: Network proxy group shows the error; warning Callouts for proxy failed to start, shell limit set on the server, no kernel sandbox | Sandbox, Allowed folders, Internal network addresses, Network proxy |
 | Keys & secrets | Spinner + Skeleton | Kit Empty "No keys stored" with Add key | Credential list read failed | — | Master key, key rows |
+| Programs (S1's own states, `cli-credentials-s1-s2-spec.md` UI Screens and States; C-6) | Skeleton rows | Presets listed; "No custom programs" + "Add a custom program" | "Programs could not be loaded." + Retry | Failed refresh keeps rows + "Could not refresh — this list may be out of date." + Retry; web-chat switch save failed: "Not confirmed" + Retry | Rows: name, words, state badge, account, actions; the web-chat switch |
 | Gateway | Spinner + Skeleton | — | Config read failed | Unauthenticated access on: error Callout with the fix | Network, token, Other, Restart, Remote access (collapsed) |
 | Data & retention | Spinner + Skeleton | — | Retention read failed: the retention group shows the error and cannot be saved | Storage counts failed: counts show the error, retention still saves | Counts, How long data is kept, Danger zone |
 | About | Spinner | — | "System info could not be loaded" Callout + Retry | — | Version, build sha (#1560), system info + Copy, repository link |
 | Save bar | — | hidden with no changes and no recent save | "N changes could not be saved" / "N changes may not have been saved" (unknown) | "Fix N values before saving" | "Saved at HH:MM" (FR-018: until the next edit, a section change, or 8 s) |
 | Restart banner | — | hidden with nothing waiting | list could not be loaded: says so with Retry | — | "N saved changes wait for a gateway restart"; Show changes marks each as "needs a restart" or "saved, not applied" |
 
-**Sign-in is hidden in this package.** The signed-in browsers list moved to `signed-in-browsers-spec.md` (chief, 2026-11-20 05:08Z). The section list has no Sign-in entry, so the Security group holds Protection, Sandbox & network and Keys & secrets. The design notes give no landing place for a hidden *section*; the nearest rule they give is the unknown-value fallback ("unknown values fall back to Providers"), so `?tab=signin` and `?tab=devices` open Providers with no error (D-3 rows 9 and 17), and searching "signed in" or "browsers" says "Signed-in browsers are not in Settings yet." When the #1096 package lands, Sign-in and the `devices` → Sign-in link come back.
+**Sign-in is hidden in this package.** The signed-in browsers list moved to `signed-in-browsers-spec.md` (chief, 2026-11-20 05:08Z). The section list has no Sign-in entry, so the Security group holds Protection, Sandbox & network, Keys & secrets and (since the S1 merge, C-6) Programs. The design notes give no landing place for a hidden *section*; the nearest rule they give is the unknown-value fallback ("unknown values fall back to Providers"), so `?tab=signin` and `?tab=devices` open Providers with no error (D-3 rows 9 and 17), and searching "signed in" or "browsers" says "Signed-in browsers are not in Settings yet." When the #1096 package lands, Sign-in and the `devices` → Sign-in link come back.
 
 **Read dependencies** (review MAJ-009). A failed read blocks only the groups that need it; drafts in other groups stay and still save; Retry re-reads only the failed read and never replaces drafts elsewhere.
 
@@ -673,12 +677,12 @@ Expected values below come from this spec, the cited contract schemas, the wiref
 
 ### Feature: Settings structure and links (User Story 1)
 
-#### Scenario: Person opens Settings and sees 11 sections in three groups
+#### Scenario: Person opens Settings and sees 12 sections in three groups
 **Traces to**: User Story 1, Acceptance Scenario 1
 **Category**: Happy Path
 - **Given** a signed-in person on a fresh install
 - **When** they open `/settings` with no parameters
-- **Then** the section list shows, in order, the group "AI & agents" with Providers, Memory & recaps, System agents, Third-party agents, Limits; the group "Security" with Protection, Sandbox & network, Keys & secrets; the group "System" with Gateway, Data & retention, About
+- **Then** the section list shows, in order, the group "AI & agents" with Providers, Memory & recaps, System agents, Third-party agents, Limits; the group "Security" with Protection, Sandbox & network, Keys & secrets, Programs; the group "System" with Gateway, Data & retention, About
 - **And** Providers is open and marked current in the list
 - **But** no Sign-in, Devices, Chat, Integrations, Models, Performance or Security entry exists
 
@@ -1369,7 +1373,7 @@ Expected values below come from this spec, the cited contract schemas, the wiref
 **Traces to**: User Story 6, Acceptance Scenario 6
 **Category**: Edge Case
 - **Given** `sandbox.experimental.device_pairing_enabled: true`
-- **When** each of the 11 sections opens, and search runs for "pair"
+- **When** each of the 12 sections opens, and search runs for "pair"
 - **Then** no pairing control appears; search says device pairing is not available in Settings at the moment
 
 #### Scenario: Deleting a stored key needs one confirm
@@ -1615,7 +1619,7 @@ Rows G-19 to G-24 moved to `signed-in-browsers-spec.md`.
 
 | Row | Acceptance criterion | Steps | Expected result | Affected area | Validator critical path | Automation candidate |
 |---|---|---|---|---|---|---|
-| G-01 | US-1 AS1, AS2 | Open Settings; open Sandbox & network; reload | 11 sections in 3 groups, no Sign-in; Sandbox & network still open after reload | shell, routing | open `/settings?tab=sandbox` directly | stable |
+| G-01 | US-1 AS1, AS2 | Open Settings; open Sandbox & network; reload | 12 sections in 3 groups, no Sign-in; Sandbox & network still open after reload | shell, routing | open `/settings?tab=sandbox` directly | stable |
 | G-02 | US-1 AS3–AS7 | Open each D-3 link | each lands per D-3 | routing | spot-check 4 D-3 rows incl. `devices` | stable |
 | G-03 | US-1 AS8–AS10 | Search "web search", "backup", "pair", "browsers", "zzqx" | results per D-13 | search | repeat 2 queries | stable |
 | G-04 | US-1 AS9, US-9 AS5 | 390 px: open each section | list first; back button; no sideways scroll; controls ≥ 44 px | layout | 3 sections | stable |
@@ -1716,7 +1720,7 @@ Rows 1–12 and 29 of the round-0 order moved to `signed-in-browsers-spec.md`.
 
 | # | Input | Boundary Type | Expected Output | Traces to | Notes |
 |---|---|---|---|---|---|
-| 1 | (none) | Default | Providers | BDD Scenario: Person opens Settings and sees 11 sections in three groups | |
+| 1 | (none) | Default | Providers | BDD Scenario: Person opens Settings and sees 12 sections in three groups | |
 | 2 | providers, memory, system-agents, third-party-agents, limits, protection, sandbox, keys, gateway, data, about | New ids | that section | BDD Scenario: Old and new section links land in the right place | ids per wireframe `app.js::SECTIONS`, minus `signin` (hidden) |
 | 3 | models | Legacy | Limits | BDD Scenario: Old and new section links land in the right place | |
 | 4 | performance | Legacy | Limits | same | |
@@ -1909,7 +1913,7 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 
 ### Structure, links and search (User Story 1)
 
-- **FR-001**: The Settings screen MUST show 11 sections in three groups, in this order: AI & agents (Providers, Memory & recaps, System agents, Third-party agents, Limits); Security (Protection, Sandbox & network, Keys & secrets); System (Gateway, Data & retention, About). With no section named in the address it MUST open Providers. Sign-in is hidden in this package (moved to `signed-in-browsers-spec.md`). The old tabs Models, Performance, Integrations, Security, Context, Credential vault, Devices, Chat and Backup MUST NOT appear.
+- **FR-001**: The Settings screen MUST show 12 sections in three groups, in this order: AI & agents (Providers, Memory & recaps, System agents, Third-party agents, Limits); Security (Protection, Sandbox & network, Keys & secrets, Programs); System (Gateway, Data & retention, About). With no section named in the address it MUST open Providers. Sign-in is hidden in this package (moved to `signed-in-browsers-spec.md`). Programs (S1) is placed by the Chief Architect's ruling `omnipus-coordination/decisions/2026-12-01-ca-2033-programs-in-settings.md`; `?tab=programs` opens it. The old tabs Models, Performance, Integrations, Security, Context, Credential vault, Devices, Chat and Backup MUST NOT appear.
 - **FR-002**: The open section MUST be named in the address as `tab=<id>` with the ids of D-3 row 2; a reload MUST reopen it, and each section switch MUST add one browser history entry so Back and Forward move between sections (#1154).
 - **FR-003**: Every old `tab=` value MUST open the section listed in Dataset D-3; an unknown or differently cased value, and the hidden section's `signin` and `devices`, MUST open Providers without an error; `backup`, `backups` and `restore` MUST show the notice "Backup and restore were removed." in Data & retention; `chat` MUST open Profile at Chat display.
 - **FR-004**: `provider=<p>&model=<m>`, with or without `tab=models` or `tab=limits`, MUST open Limits with Model overrides expanded and one new unsaved row filled with that provider and model (today's pre-fill rule in `src/routes/_app/settings.tsx::SettingsRoute`, kept).
@@ -1927,6 +1931,7 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 - **FR-013**: The screen MUST validate each field with the range and message of Dataset D-10 (and D-1, D-2 for retention); while any value is invalid, Save changes MUST carry `aria-disabled="true"` and stay focusable, the bar MUST say "Fix N value(s) before saving", and pressing Save changes MUST move focus to the first invalid field and send nothing (`review-response.md::BC-D1`).
 - **FR-014**: With unsaved changes, every exit **inside the app** (section list, search result, Profile link, app sidebar, browser Back and Forward, a typed change after `#` only, the phone's back button) MUST ask "Leave without saving N change(s)?" with Stay and Leave; Stay MUST keep the section, its changes, the address and the history unchanged. Every way of **leaving the page** (reload, a typed address of another page, closing the tab) MUST register the browser's own leave prompt (`beforeunload`), whose wording the browser decides.
 - **FR-015**: Save MUST send each changed value to its own endpoint as a partial update carrying only the changed fields, except Third-party agents (FR-022). When some writes fail, each outcome is shown per FR-020; a refused write keeps its typed value with the server's message under its field, and the bar says "N change(s) could not be saved". A connection failure is an unknown result (FR-020).
+- **FR-015a**: In the sandbox section, when the server refuses a path in allowed_paths or ssrf.allow_internal that was a new draft in this Save, that path MUST leave the list and go back into the add input of its own list (for ssrf.allow_internal, the network editor's add box, whose advanced part opens) with the server's message under that add input, so a later Save does not send it again; every other draft stays staged and nothing the person typed is lost. A path that was already saved before this Save and is refused stays in its row with the message under it (for ssrf.allow_internal, the network editor's advanced part opens so that row and its message are visible; CHECK U9f-1). If the add input of its own list holds text typed after the Save was pressed, or the refused row no longer holds what was sent, the refused path is not moved: the message shows under the whole sandbox configuration and the lists and the input stay as they are. The server names the refused path either by its place in the list (allowed_paths[i] or ssrf.allow_internal[i], followed by the reason) or by quoting the exact path in double quotes; a quoted path is moved back only when exactly one new draft of this Save, across both lists, matches it exactly; when none or more than one matches, nothing moves and the message shows under the whole sandbox configuration (CHECK U9e F-1, team-lead 2026-11-28). A refusal from an older Save never moves, removes or relabels a newer draft (release B09, 2784dec34 and 4a7d2f269; founder Q-SB1 B, 2026-11-28). A refused path moved back into its add input is no longer an unsaved change: it is not counted in the Save bar's "N change(s) could not be saved", and if no other draft is left the bar closes; the message under the input remains.
 - **FR-016**: Pre-save confirms MUST run before the password prompt and before any write: the affected-agents list when Max tool calls per turn is lowered (#904 flow, kept), and "Listen on all interfaces?" when Bind address becomes All interfaces. Cancel MUST store nothing and keep the changes.
 - **FR-017**: While the Save bar shows, Save changes MUST be the only gold (primary) button on the screen; other primary buttons MUST render outlined. An open modal surface (any dialog or side panel that blocks the page behind it, for example the password prompt, the restart dialog, Rotate, Add credential, the sign-in Done step and the voice key side panel) keeps its own single gold primary action; while it is open, the page behind it is not counted. A panel that opens inside the page without blocking it (for example the search key panel) is part of the page and is outlined (team-lead ruling 2026-11-21).
 - **FR-018**: After a Save with no change left, the bar MUST show "Saved at HH:MM" (local time, 24-hour) for 8 seconds, then hide; a new edit replaces it at once; leaving the section hides it. The live region MUST announce "Changes saved." once, plus "Some need a gateway restart." when one does.
@@ -1988,7 +1993,7 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 
 ### States, accessibility and wording (User Story 9)
 
-- **FR-065**: Each section MUST show "Loading <section>…" with a spinner and Skeleton cards until its reads answer.
+- **FR-065**: Each section MUST show "Loading <section>…" with a spinner and Skeleton cards until its reads answer. Exception: Programs keeps S1's Skeleton rows (C-6).
 - **FR-066**: When a section's reads fail, only the groups that need the failed read (the "Read dependencies" table) MUST show an error Callout naming what failed, quoting the server's cause, giving one thing to do and offering Retry, and only those groups MUST be blocked from saving; other groups keep their drafts and still save, and Retry re-reads only the failed read and never replaces a draft. A section is blocked as a whole only when every one of its reads failed (a section with one read, or Limits with both reads failing).
 - **FR-067**: When the gateway does not answer, one error Callout MUST show between the page title and the sections (above the open section on a phone) saying values may be out of date, with Retry.
 - **FR-068**: "Skip to settings content" MUST be the first Tab stop and move focus to the section content without changing the address.
@@ -2048,7 +2053,7 @@ Chief-confirmed on 2026-11-20 (fix-round-1 brief). Riders that moved with #1096:
 - **SC-004**: Every key of D-4 rows 1–7 appears in `/config/pending-restart` after a save that differs from the running value; rows 8–10 never appear as `restart_required`; a failed hot apply appears as `apply_failed`.
 - **SC-005**: 100 % of Datasets D-1, D-2, D-12 and D-16 rows produce the stated status with `validate_inbound` on and off. Refused rows leave `config.json` byte-identical and the four effective values unchanged after a fresh load; Accepted rows store their intended change and leave the four effective values unchanged; Fence rows give the existing fence's status. D-12 rows marked RED fail on `c2f8f8e735` with fixture F1 (saved RED log), and removing the guard makes every Refused row fail again (mutation check).
 - **SC-006**: 88 of 88 map rows found in their mapped place (hands-on G-18, D-9 automated).
-- **SC-009**: 0 serious or critical axe violations on each of the 11 sections; every control ≥ 44 × 44 px at 390 px.
+- **SC-009**: 0 serious or critical axe violations on each of the 12 sections; every control ≥ 44 × 44 px at 390 px.
 - **SC-012**: 0 lost changes in the two-tab test (both orders), and 0 "not saved" labels on values the server holds (unknown-result and saved-not-applied tests).
 - SC-007, SC-008: moved to `signed-in-browsers-spec.md`.
 
@@ -2058,7 +2063,7 @@ Chief-confirmed on 2026-11-20 (fix-round-1 brief). Riders that moved with #1096:
 
 | Deliverable | How a person or agent reaches it | Check |
 |---|---|---|
-| Settings screen (11 sections) | Route `/settings` (`src/routes/_app/settings.tsx`), from the account menu, the Omnipus chat gear and the in-app links of FR-009 | Playwright opens it from the account menu, not only by URL |
+| Settings screen (12 sections) | Route `/settings` (`src/routes/_app/settings.tsx`), from the account menu, the Omnipus chat gear and the in-app links of FR-009 | Playwright opens it from the account menu, not only by URL |
 | Profile → Chat display | Route `/profile` (`src/routes/_app/profile.tsx`) | G-17 |
 | `/settings/retention` | Called by Data & retention; registered next to `/settings/memory` | route-table test asserts the path and its middleware |
 | `RestartGatedKeys` additions, `apply_failed` entries | Read by `GET /config/pending-restart`, shown by the restart banner | G-11, order 10 |
@@ -2075,7 +2080,7 @@ Chief-confirmed on 2026-11-20 (fix-round-1 brief). Riders that moved with #1096:
 
 | ID | Page | TODO |
 |---|---|---|
-| DOC-001 | `docs/settings.md` | Rewrite the overview: 11 sections in three groups, what each holds, the search box |
+| DOC-001 | `docs/settings.md` | Rewrite the overview: 12 sections in three groups, what each holds, the search box |
 | DOC-002 | `docs/settings.md` | Rewrite the old-tab → new-place map table from FR-003 and the 88-row map (`devices` → Providers for now) |
 | DOC-003 | `docs/settings.md` | The save rule (Save bar, Discard, leave prompts), the four save outcomes and what "Saved, but not in use yet" means, the password once per Save, the Needs restart badge, the restart banner (including "saved, not applied"), and what the restart window does when the port changes (it shows the new address and the proxy instruction, and the person opens the new address once the old one stops answering; it cannot check the new address from the old page); what "This setting was changed somewhere else" means; Third-party agents saves all three programs together |
 | DOC-004 | `docs/settings.md` | Data & retention: two settings with ranges and defaults, Keep forever for memory, the legacy config-file switch and its notice, that `/settings/retention` is the only write path and `PUT /config` refuses retention changes; "Clear all chat history" wording |
@@ -2097,7 +2102,7 @@ docs-verifier audits DOC-001 to DOC-011 and DOC-013 against the landed behaviour
 
 | Requirement | User Story | BDD Scenario(s) | Test Name(s) | DOC |
 |---|---|---|---|---|
-| FR-001 | US-1 | Person opens Settings and sees 11 sections in three groups | settingsRoute.legacyTabs.test; G-01 | DOC-001 |
+| FR-001 | US-1 | Person opens Settings and sees 12 sections in three groups | settingsRoute.legacyTabs.test; G-01 | DOC-001 |
 | FR-002 | US-1 | Reload keeps the open section; Browser Back moves to the previous section | settingsRoute.legacyTabs.test | DOC-001 |
 | FR-003 | US-1 | Old and new section links land in the right place; Unknown section name falls back to Providers; Sign-in is hidden in this package | settingsRoute.legacyTabs.test (D-3) | DOC-002, DOC-011 |
 | FR-004 | US-1 | The "No context length" link pre-fills a model override | settingsRoute.legacyTabs.test (D-3 rows 13–14) | DOC-006 |

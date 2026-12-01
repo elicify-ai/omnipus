@@ -123,6 +123,9 @@ func (a *restAPI) patchPermissionSettings(w http.ResponseWriter, r *http.Request
 	a.configMu.Unlock()
 	if err != nil {
 		slog.Error("rest: write permission settings", "error", err)
+		if writeRequestRefusal(w, err) {
+			return
+		}
 		jsonErr(w, http.StatusInternalServerError, permNotSaved)
 		return
 	}

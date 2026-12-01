@@ -33,7 +33,7 @@ func (a *restAPI) decodeChannelWrite(doc map[string]any, mutate func(map[string]
 	}
 	// FR-018: the outbound guard runs on every channel save step, before
 	// the file is written (T-8).
-	if err = guardedConfigMutate(mutate, a.outboundDedicatedWrite)(doc); err != nil {
+	if err = guardedProgramsMutate(guardedConfigMutate(mutate, a.outboundDedicatedWrite), a.programsDedicatedWrite)(doc); err != nil {
 		return nil, nil, err
 	}
 	stampConfigVersion(doc)
@@ -180,8 +180,9 @@ func (a *restAPI) orderedConfigJSONLockedWith(store *channels.PairingAttempts, f
 		}
 		return a.applyWrittenConfigLocked(out)
 	}
+	published := a.agentLoop.GetConfig()
 	orderSource := &config.Config{}
-	orderSource.CopyChannelOrderFrom(a.agentLoop.GetConfig())
+	orderSource.CopyChannelOrderFrom(published)
 	orders := fixed
 	if orders == nil {
 		orders = store.LockChannels(liveChannelIDs(a.agentLoop.GetConfig()))
@@ -196,6 +197,12 @@ func (a *restAPI) orderedConfigJSONLockedWith(store *channels.PairingAttempts, f
 	out, err := commitConfigUpdate(a.configPath(), func(doc map[string]any) error {
 		before, next, err := a.decodeChannelWrite(doc, mutate)
 		if err != nil {
+			return err
+		}
+		// Office preview D9: a write that would give agents write access
+		// to a document preview program folder is refused, measured against
+		// the live config read before the config.json lock (C-19 lock order).
+		if err = a.refuseProgramAccessAgainst(published, next); err != nil {
 			return err
 		}
 		next.CopyChannelOrderFrom(orderSource)

@@ -58,9 +58,14 @@ import { isReAuthCancelled } from './useReAuthGate'
 import { GatewayRestartModal } from './GatewayRestartModal'
 import { PasswordBadge } from './SaveBar'
 import { settingsRow } from './settingsSections'
+import { useSettingsShell } from './SettingsShellContext'
+
+// The toast that says God Mode was switched (T-06).
+const GOD_MODE_CHANGE_TOAST = 'god-mode-change-toast'
 
 export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolean } = {}) {
   const { addToast } = useUiStore()
+  const shell = useSettingsShell()
   const stepUp = useStepUp()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -143,10 +148,16 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
         // "Later", same as any other restart-gated setting).
         addToast({ message: 'God-mode authorized — restart the gateway to activate it', variant: 'error' })
         setRestartModalOpen(true)
+      } else if (shell.saveBarVisible) {
+        // S-15 F11: on a phone a toast covers the Save bar and swallows taps
+        // on Discard for its 5 seconds. While the bar shows, the page's own
+        // announcement says it instead; the switch shows the new state.
+        shell.announce(next ? 'God-mode enabled' : 'God-mode disabled')
       } else {
         addToast({
           message: next ? 'God-mode enabled' : 'God-mode disabled',
           variant: next ? 'error' : 'success',
+          testId: GOD_MODE_CHANGE_TOAST,
         })
       }
     },
@@ -217,6 +228,11 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
   // this effect on every away-and-back to the Gateway tab and steal focus
   // again (review round 2, finding 1). Only `focus` is dropped — the
   // ?tab=gateway the indicators pair with it stays.
+  // U-04 (T-04, S-F02): when this replace navigation renders, the router's
+  // scroll restoration writes the Settings scroller's cached position (the
+  // previous section's, or 0) over the scrollIntoView above, leaving the
+  // focused button below a phone's viewport. Dropping a query parameter is
+  // not a new page, so the scroll stays where it is.
   useEffect(() => {
     if (!focusOnMount || isLoading) return
     document.getElementById('god-mode-control')?.scrollIntoView({ block: 'center' })
@@ -225,8 +241,20 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
       to: '/settings',
       search: (prev) => ({ ...prev, focus: undefined }),
       replace: true,
+      resetScroll: false,
     })
   }, [focusOnMount, isLoading, navigate])
+  // T-06 (S-15 F11, switch first): a change toast still showing when the
+  // Save bar appears would cover Discard on a phone and swallow a tap. It
+  // leaves then; it was already announced and the switch shows the state.
+  const saveBarVisible = shell.saveBarVisible
+  useEffect(() => {
+    if (!saveBarVisible) return
+    const { toasts, removeToast } = useUiStore.getState()
+    for (const toast of toasts) {
+      if (toast.testId === GOD_MODE_CHANGE_TOAST) removeToast(toast.id)
+    }
+  }, [saveBarVisible])
 
   return (
     <div className="space-y-[var(--space-2-5)]" {...settingsRow('God Mode')}>

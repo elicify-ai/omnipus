@@ -38,7 +38,7 @@
 // helper, the same as the harness this file copies.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
@@ -147,8 +147,8 @@ beforeEach(() => {
   })
 })
 
-describe('FR-001 — 11 sections in three groups; no section named opens Providers', () => {
-  it('D-3 row 1: the list shows the three groups and the 11 sections, Providers open; no old tab, no Sign-in', async () => {
+describe('FR-001 — 12 sections in three groups; no section named opens Providers', () => {
+  it('D-3 row 1: the list shows the three groups and the 12 sections, Providers open; no old tab, no Sign-in', async () => {
     // The about read is still in flight: the UI table's Settings-shell row
     // says the list shows at once (and FR-067's Callout is error-gated — the
     // old "no error while loading" assertion, now resting on FR-067 itself).
@@ -160,17 +160,26 @@ describe('FR-001 — 11 sections in three groups; no section named opens Provide
       'BLOCKED RED (FR-001/D-3 row 1): with no section named, Providers must be open',
     ).toBeInTheDocument()
     expect(screen.getByTestId('settings-nav-providers')).toHaveAttribute('aria-current', 'page')
-    // FR-001: three groups, eleven sections in this order.
+    // FR-001/C-6: three groups, twelve sections in this exact order.
     for (const group of ['AI & agents', 'Security', 'System']) {
       expect(screen.getByText(group), `group ${group} must be listed`).toBeInTheDocument()
     }
     const expectedIds = [
       'providers', 'memory', 'system-agents', 'third-party-agents', 'limits',
-      'protection', 'sandbox', 'keys', 'gateway', 'data', 'about',
+      'protection', 'sandbox', 'keys', 'programs', 'gateway', 'data', 'about',
     ] as const
     for (const id of expectedIds) {
       expect(screen.getByTestId(`settings-nav-${id}`), `section link ${id} must exist`).toBeInTheDocument()
     }
+    const sections = within(screen.getByRole('navigation', { name: 'Settings sections' }))
+    const links = sections.getAllByRole('link')
+    expect(links).toHaveLength(12)
+    expect(links.map((link) => link.getAttribute('data-testid'))).toEqual(expectedIds.map((id) => `settings-nav-${id}`))
+    expect(sections.getAllByRole('group').map((group) =>
+      within(group).getByText(/^(AI & agents|Security|System)$/).textContent))
+      .toEqual(['AI & agents', 'Security', 'System'])
+    expect(within(sections.getByRole('group', { name: /^Security$/ })).getAllByRole('link')
+      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
     // FR-001: the old tabs and Sign-in MUST NOT appear.
     for (const retired of ['models', 'performance', 'integrations', 'security', 'chat', 'devices']) {
       expect(screen.queryByTestId(`settings-nav-${retired}`), `retired tab ${retired} must not appear`).not.toBeInTheDocument()
