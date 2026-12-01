@@ -25,6 +25,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/security"
+	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -121,6 +122,9 @@ func (a *restAPI) agentSkillEntries(ac *config.AgentConfig) ([]gen.AgentSkillEnt
 	if err != nil {
 		return nil, err
 	}
+	if settings, err = skillperm.CompletePersistedSkillSettings(a.homePath, settings); err != nil {
+		return nil, err
+	}
 	var agentSkills *config.AgentSkillsCfg
 	if ac.Tools != nil {
 		agentSkills = ac.Tools.Skills
@@ -160,8 +164,10 @@ func (a *restAPI) agentSkillEntries(ac *config.AgentConfig) ([]gen.AgentSkillEnt
 	return out, nil
 }
 
-// globalSkillPolicy is the stored global permission of a skill key; an
-// installed skill with no stored value is ask (C-2, ST-Q3 B).
+// globalSkillPolicy is the global permission of a skill key in settings,
+// which agentSkillEntries has completed for every installed skill
+// (skillperm.CompletePersistedSkillSettings). A key it still lacks is ask
+// (C-2, ST-Q3 B).
 func globalSkillPolicy(settings config.PersistedSkillSettings, key string) string {
 	if v := settings.Policies[key]; v != "" {
 		return v

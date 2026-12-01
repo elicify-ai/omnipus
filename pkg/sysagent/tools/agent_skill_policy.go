@@ -11,6 +11,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentmutation"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	wsstore "github.com/elicify-ai/omnipus/pkg/workspace"
@@ -159,11 +160,16 @@ func skillClampSentence(clamped []skillClamp) string {
 }
 
 // skillPermissionRows is get_agent's skill_permissions (C-9). It reads the
-// skill settings from config.json, as the turn's skill authority does, so
-// the reported value is the one that runs.
+// skill settings from config.json, as the turn's skill authority does, and
+// completes an installed skill with no stored value at the value the
+// turn-start heal stores (skillperm.CompletePersistedSkillSettings), so the
+// reported value is the one that runs.
 func (d *Deps) skillPermissionRows(home string, a *config.AgentConfig) ([]tools.AgentSkillPermissionRow, error) {
 	settings, err := config.ReadPersistedSkillSettings(home)
 	if err != nil {
+		return nil, err
+	}
+	if settings, err = skillperm.CompletePersistedSkillSettings(home, settings); err != nil {
 		return nil, err
 	}
 	settings.GodMode = settings.GodMode || d.godModeActive()

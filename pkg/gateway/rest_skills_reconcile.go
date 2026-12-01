@@ -4,14 +4,12 @@
 
 package gateway
 
-// Skills & Tools C-19 / FR-080: GET /skills is a reconcile entry. Once the
-// one-time C-19 upgrade is done it runs the C-2 skill-map self-heal, the
-// heal of the config load and the turn start (skillperm.HealConfigFile):
-// project-skill keys seen for the first time are stored, and the keys of a
-// deleted workspace or a removed project folder leave
-// sandbox.skill_policies, sandbox.skill_visibility and every agent record's
-// skills.policies. Before the upgrade is done it changes nothing: the
-// upgrade gives the keys their planned values first (spec line 154).
+// Skills & Tools C-19 / FR-080: GET /skills is a reconcile entry. It runs
+// the C-2 skill-map self-heal, the heal of the config load and the turn
+// start (skillperm.HealConfigFile): skill keys seen for the first time are
+// stored, and the keys of a deleted workspace or a removed project folder
+// leave sandbox.skill_policies, sandbox.skill_visibility and every agent
+// record's skills.policies.
 //
 // The live config takes the healed global maps, and the gone keys leave the
 // live agent copies in the same step, so GET /agents/{id}/tools (which reads

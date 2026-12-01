@@ -237,6 +237,25 @@ func CompleteSkillMaps(home string, installedKeys []string, policies, visibility
 	return outPolicies, outVisibility, nil
 }
 
+// CompletePersistedSkillSettings returns s with its global skill
+// permissions completed, by CompleteSkillMaps, for every installed skill of
+// home that has no stored value: the C-2 read model for the readers that
+// decide per agent (GET /agents/{id}/tools, get_agent), so they show the
+// value the next write stores. A stored value is kept as it is, an
+// unrecognised one read as deny included (C-3). It writes nothing.
+func CompletePersistedSkillSettings(home string, s config.PersistedSkillSettings) (config.PersistedSkillSettings, error) {
+	installed, err := skills.InstalledSkillKeys(filepath.Join(home, "skills"))
+	if err != nil {
+		return s, fmt.Errorf("skillperm: list installed skills: %w", err)
+	}
+	policies, _, err := CompleteSkillMaps(home, installed, s.Policies, nil)
+	if err != nil {
+		return s, err
+	}
+	s.Policies = policies
+	return s, nil
+}
+
 // readKnownBuiltins reads the record without taking its lock (an atomic
 // write is never seen torn). With no record, the first record is seeded in
 // memory from the built-ins that already hold a stored permission; seeded
