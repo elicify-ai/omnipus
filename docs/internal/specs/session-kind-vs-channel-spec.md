@@ -646,6 +646,7 @@ Green before and after (regression guards): T-06, T-16, T-18, T-23. (T-08 is no 
 |---|---|
 | `pkg/agent/stop_redirect_root_r3_test.go` :: `TestStopRedirectRoot_R1_ChannelChatWithoutChatIDIsRefusedAndTurnKeepsRunning` | Delete; superseded by T-15 (ADR D2(b)). The one sanctioned test removal. |
 | `pkg/agent/parent_wake_channel_red_test.go` :: `TestWakeChannel_MainBecomesWebchatStoredUntouched` | Row "webchat peer" (line 68): want `webchat` + session id (ADR D2 corner). Other rows unchanged. |
+| `pkg/agent/steer_launcher_test.go` :: `TestLaunch_SteeredPersistsRequiredMetadataAndActiveGoal` | `ReportingTarget` assertion: want self (`webchat` + session id) instead of `webchat`/`chat-42`. The fixture steers from a channel-type session (DS-1 row 14), whose reporting target deliberately changes to self (FR-004, ADR D2). Added after the gate review of 2026-12-01. |
 
 No other existing test changes: with no read-time clean-up, `parent_wake_session_red_test.go:70` (`NewSession(chat, "main")` reads back `"main"`) and the `sessioncore_u1_*` fixtures keep passing as they are.
 

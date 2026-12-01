@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import types
 from pathlib import Path
 import re
 import shutil
@@ -358,6 +359,20 @@ class SessionKindLabels1931Test(unittest.TestCase):
                          self.backup / "sessions" / sid / "meta.json"):
                 new = path.stat()
                 self.assertEqual((old.st_uid, old.st_gid), (new.st_uid, new.st_gid), f"owner kept: {path}")
+
+    def test_copy_owner_restores_the_original_owner_when_it_differs(self):  # MIN-2 (gate: no root needed)
+        module = self.load_module()
+        target = self.root / "owner-probe"
+        target.write_text("x", encoding="utf-8")
+        mine = os.lstat(target)
+        original = types.SimpleNamespace(st_uid=mine.st_uid + 7, st_gid=mine.st_gid + 9)
+        with mock.patch.object(module.os, "chown") as chown:
+            module._copy_owner(str(target), original)
+        chown.assert_called_once_with(str(target), original.st_uid, original.st_gid)
+        same = types.SimpleNamespace(st_uid=mine.st_uid, st_gid=mine.st_gid)
+        with mock.patch.object(module.os, "chown") as chown:
+            module._copy_owner(str(target), same)
+        chown.assert_not_called()
 
     def test_symlinked_meta_or_session_folder_is_refused(self):  # MIN-3
         self.seed(corrupt=False)
