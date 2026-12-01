@@ -39,12 +39,24 @@ package gateway
 // regression (admission rejects an already-cancelled context on entry and
 // stops reacting to a later cancel), the old test could still pass with the
 // cancel winning the race; this one fails at the bounded wait.
+//
+// Round 5 (review R1): "queued" is tightened once more. The goroutine must
+// be BLOCKED in the admission select — header state [select] (runtime.Stack
+// appends the wait duration as [select, N minutes]) — and the Admit frame
+// must sit ABOVE the HandleLibrary frame (runtime.Stack prints the top
+// frame first). Under D3's regression a stack snapshot can catch the
+// handler inside Admit BEFORE its entry check while the goroutine is still
+// runnable; both frames are already on one stack, so the old predicate
+// accepted it and the test could cancel too early and pass without a
+// queued waiter. The blocked-select header and the frame order reject that
+// snapshot; the new control test pins each state.
 
 import (
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -76,17 +88,47 @@ const (
 	queuedAdmissionFrame = "pkg/preview.(*Service).Admit"
 )
 
-// goroutineQueuedAtAdmission reports whether ONE goroutine block carries
-// both the route entry and the admission frame — i.e. that request is
-// parked in preview.(*Service).Admit below its HandleLibrary frame.
+// goroutineQueuedAtAdmission reports whether ONE goroutine block is a
+// request parked in preview.(*Service).Admit waiting for the held slot:
+// the block's goroutine header must state a BLOCKED select, the admission
+// frame must sit ABOVE the route entry frame (runtime.Stack prints the top
+// frame first — the waiter is INSIDE Admit, below its HandleLibrary
+// frame), and both frames must be on the one stack.
+//
+// Round 5 (review R1): the frame pair alone still accepted a request that
+// had ENTERED admission without waiting yet — a [runnable]/[running] block
+// carrying both frames is the exact snapshot D3's regression needs to pass
+// the premise check before it stops reacting to the later cancel. The
+// blocked-select header rejects it: only a goroutine parked in the
+// admission select qualifies, never one merely en route ([runnable],
+// [running]) or mid-transition ([syscall], [IO wait]).
 func goroutineQueuedAtAdmission(block string) bool {
-	return strings.Contains(block, handlerEntryFrame) && strings.Contains(block, queuedAdmissionFrame)
+	header, body, ok := strings.Cut(block, "\n")
+	if !ok || !queuedWaitHeader.MatchString(header) {
+		return false
+	}
+	admitAt := strings.Index(body, queuedAdmissionFrame)
+	handlerAt := strings.Index(body, handlerEntryFrame)
+	return admitAt >= 0 && handlerAt >= 0 && admitAt < handlerAt
 }
 
+// queuedWaitHeader matches a runtime.Stack goroutine header ONLY for a
+// blocked select wait:
+//
+//	goroutine 7 [select]:
+//	goroutine 7 [select, 2 minutes]:
+//
+// Any other state — [runnable], [running], [syscall], [IO wait], [chan
+// receive], [sleep] and the rest — is not a parked admission wait
+// (round 5 / R1).
+var queuedWaitHeader = regexp.MustCompile(`^goroutine \d+ \[select(, .*)?\]:$`)
+
 // dumpHasQueuedRequest splits a runtime.Stack dump into per-goroutine
-// blocks (blank-line separated) and qualifies only a block carrying BOTH
-// frames. A dump where the frames live in two different goroutines never
-// qualifies (delta D3).
+// blocks (blank-line separated) and qualifies only a block whose goroutine
+// is blocked in the admission select with the Admit frame above its route
+// entry — both frames, blocked-select header, frame order (round 5 / R1).
+// A dump where the frames live in two different goroutines never qualifies
+// (delta D3).
 func dumpHasQueuedRequest(dump string) bool {
 	for _, block := range strings.Split(dump, "\n\n") {
 		if goroutineQueuedAtAdmission(block) {
@@ -98,9 +140,10 @@ func dumpHasQueuedRequest(dump string) bool {
 
 // requestQueuedAtAdmission reports whether some goroutine is parked in
 // preview.(*Service).Admit BELOW the route entry this test launched, on the
-// SAME stack — i.e. the live request has reached the held-slot wait and is
-// queued there (not merely launched, not already answered, and not a
-// different goroutine's admission wait).
+// SAME stack, blocked in the admission select (round 5 / R1) — i.e. the
+// live request has reached the held-slot wait and is queued there (not
+// merely launched or en route, not already answered, and not a different
+// goroutine's admission wait).
 func requestQueuedAtAdmission() bool {
 	buf := make([]byte, 2<<20) // 2 MiB: every goroutine stack of this test process
 	n := runtime.Stack(buf, true)
@@ -134,6 +177,46 @@ func TestLibraryOfficePDF_QueuedDetector_RequiresBothFramesInOneGoroutineBlock(t
 		"instrument: the admission frame alone must NOT qualify — the route entry must be on the same stack (delta D3)")
 }
 
+// queuedBlock builds ONE synthetic goroutine block in runtime.Stack's
+// format: the header line first (the goroutine's state), then frames
+// top-down — the INNERMOST call is printed first, so a request parked
+// inside preview.(*Service).Admit below its HandleLibrary frame lists the
+// admission frame ABOVE the route entry frame. admissionAboveRoute=false
+// builds the impossible reverse order for the round-5 rejection control.
+func queuedBlock(headerState string, admissionAboveRoute bool) string {
+	header := "goroutine 7 [" + headerState + "]:\n"
+	admit := "github.com/elicify-ai/omnipus/" + queuedAdmissionFrame + "(...)\n\t/y.go:2 +0x2\n"
+	route := "github.com/elicify-ai/omnipus/" + handlerEntryFrame + "(...)\n\t/z.go:3 +0x3\n"
+	if admissionAboveRoute {
+		return header + admit + route
+	}
+	return header + route + admit
+}
+
+// TestLibraryOfficePDF_QueuedDetector_RequiresBlockedSelectWaitAndFrameOrder
+// is the round-5 control set for the premise detector (review R1, fed
+// synthetic blocks so it never depends on live scheduling): a block
+// qualifies only while the goroutine is BLOCKED in the admission select —
+// a request that has entered admission but not started waiting is
+// [runnable]/[running] (or mid-transition [syscall]/[IO wait]) and must
+// NOT qualify, or the test could cancel before the request is ever queued
+// (D3's counterexample) — and the admission frame must sit ABOVE the route
+// entry, the only order a real parked waiter can show.
+func TestLibraryOfficePDF_QueuedDetector_RequiresBlockedSelectWaitAndFrameOrder(t *testing.T) {
+	require.True(t, dumpHasQueuedRequest(queuedBlock("select", true)),
+		"instrument: a goroutine parked in a select between the held slot and ctx.Done must qualify (round 5 / R1)")
+	require.True(t, dumpHasQueuedRequest(queuedBlock("select, 2 minutes", true)),
+		"instrument: runtime.Stack appends the wait duration to a parked select — still a blocked admission wait, still qualifies (round 5 / R1)")
+
+	for _, state := range []string{"runnable", "running", "syscall", "IO wait"} {
+		require.False(t, dumpHasQueuedRequest(queuedBlock(state, true)),
+			"instrument: header state "+state+" is not a blocked admission wait — a request that has entered admission without waiting yet must not qualify, or the cancel fires before the request is ever queued (round 5 / R1)")
+	}
+
+	require.False(t, dumpHasQueuedRequest(queuedBlock("select", false)),
+		"instrument: the admission frame must sit ABOVE the route entry (runtime.Stack prints the top frame first) — HandleLibrary above Admit is not a request parked in admission (round 5 / R1)")
+}
+
 func TestLibraryOfficePDF_CancelWhileSlotHeld_HandlerReturnsBeforeRelease(t *testing.T) {
 	f := newOfficePdfFixture(t)
 	// Route existence is probed with a NON-stall file: a stall input on a
@@ -163,11 +246,14 @@ func TestLibraryOfficePDF_CancelWhileSlotHeld_HandlerReturnsBeforeRelease(t *tes
 	// preview.(*Service).Admit waiting for the held office slot — BEFORE
 	// cancelling, so the cancel below cannot win a launch race. Round 4
 	// (delta D3): "queued" means BOTH frames on ONE goroutine stack (see
-	// requestQueuedAtAdmission). Then confirm the handler has not already
+	// requestQueuedAtAdmission). Round 5 (review R1): it also means the
+	// goroutine is BLOCKED in the admission select with the Admit frame
+	// above the route entry — a runnable snapshot inside Admit proves only
+	// entry, not the wait. Then confirm the handler has not already
 	// returned: nothing else can free the slot, so a returned handler here
 	// means the request never queued.
 	require.Eventually(t, requestQueuedAtAdmission, 10*time.Second, 5*time.Millisecond,
-		"the request must be provably parked in preview.(*Service).Admit below its HandleLibrary frame (one goroutine stack) waiting for the held office slot before the cancel (spec §4 item 7 / FR-005 cancels an ALREADY-QUEUED request; without this observation the test exercises a request cancelled before it ever waited, and split-frame snapshots prove nothing — delta D3)")
+		"the request must be provably parked in preview.(*Service).Admit below its HandleLibrary frame (one goroutine stack, blocked in the admission select) waiting for the held office slot before the cancel (spec §4 item 7 / FR-005 cancels an ALREADY-QUEUED request; without this observation the test exercises a request cancelled before it ever waited, and split-frame or runnable snapshots prove nothing — delta D3, round 5 / R1)")
 	select {
 	case <-done:
 		t.Fatal("the handler returned before the cancel — the request was never queued at the held slot; the queued-cancel premise is broken (F3)")
