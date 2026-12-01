@@ -162,9 +162,9 @@ const SECTION_NAMES = [
 ];
 const SECURITY_NAMES = ['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'];
 const PROGRAMS_READ = '**/api/v1/programs';
-// M61-5(c) retains the merged C-6 endpoint oracle. The S1 contract separately
-// defines /programs/settings: a browser request to that path is a mismatch to
-// report, never permission to rewrite C-6's expectation silently.
+// Settings C-6 corrected by 5cfdb112d: the switch saves through S1's
+// /programs/settings endpoint. The exact browser request-path assertion
+// below remains independent of this response-holding seam.
 const PROGRAMS_WRITE = '**/api/v1/programs/settings';
 
 async function programsEvidence(page: Page, info: TestInfo, label: string) {
@@ -180,8 +180,8 @@ async function readPrograms(gateway: import('./fixtures/gateway-process').Gatewa
 
 async function webChatInitiallyOn(gateway: import('./fixtures/gateway-process').GatewayProcess) {
   const loaded = await readPrograms(gateway);
-  // S1 FR-009/S-41: fresh web-chat permission is on. No setup write to a
-  // disputed endpoint may hide the actual request made by the real switch.
+  // S1 FR-009/S-41: fresh web-chat permission is on. No setup write may
+  // hide the actual request made by the real switch.
   expect(loaded.web_chat_allowed, 'S1 FR-009: web-chat use starts on').toBe(true);
   return loaded;
 }
@@ -329,8 +329,8 @@ test.describe('Settings Programs — address, search and immediate saving', () =
       expect(dialogs).toEqual([]);
       await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
       expect(new URL(request.url()).pathname,
-        'BLOCKED M61-5(c): merged Settings C-6 requires PUT /settings/programs; do not silently substitute S1 /programs/settings')
-        .toBe('/api/v1/settings/programs');
+        'C-6 (corrected spec 5cfdb112d): the real switch must use exactly PUT /programs/settings')
+        .toBe('/api/v1/programs/settings');
     } finally {
       release();
       // A failure must still drain the owned route before page teardown.
