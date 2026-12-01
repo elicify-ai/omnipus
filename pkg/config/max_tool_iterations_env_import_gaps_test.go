@@ -116,6 +116,16 @@ func TestEnvImport_PreservesEveryOtherKey(t *testing.T) {
 	if err := os.WriteFile(p, before, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Settle the C-2 self-heal first (spec line 154: the heal runs inside
+	// every UpdateConfigFile call) and re-read: the comparison below must
+	// measure the import's change against the settled document, so the heal's
+	// own additions (sandbox.skill_* maps) are part of "every other key" that
+	// must survive, not part of the measured change.
+	settleSelfHeal(t, p)
+	before, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv(mtiEnvVar, "80")
 	if _, err := LoadConfig(p); err != nil {
 		t.Fatalf("LoadConfig: %v", err)

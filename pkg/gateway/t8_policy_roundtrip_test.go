@@ -66,6 +66,16 @@ func TestT8Permissions_PersonToolsAndGlobalScreensRoundTrip(t *testing.T) {
 		cfg := api.agentLoop.GetConfig()
 		cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
 		require.NoError(t, cfgfile.Save(api.configPath(), cfg))
+		// Settle the self-heal the direct save above skipped (see
+		// newPermissionsAPI's settle note): Save re-creates an unhealed stored
+		// document, and the no-op-save oracle below — "the whole read model
+		// must come back identical" (C-2) — must measure the PATCH, not the
+		// heal's Dataset D7 fresh-install fill-in landing inside the first
+		// write (D7: "the fresh-install levels the self-heal fills in";
+		// row 7: a second start writes nothing).
+		if _, err := config.UpdateConfigFile(api.configPath(), nil); err != nil {
+			t.Fatalf("settle the self-heal before the round trip: %v", err)
+		}
 		globalGet := getPermissions(t, api, routes)
 		require.Equal(t, http.StatusOK, globalGet.Code, "GET /security/permissions must exist (C-2): %s", globalGet.Body.String())
 		var globalView map[string]json.RawMessage

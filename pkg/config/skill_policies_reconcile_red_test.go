@@ -21,6 +21,10 @@ package config
 // production entry point.
 
 import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/tests/helpers/nativebinding"
@@ -136,15 +140,93 @@ func assertStringMap(t *testing.T, what string, got, want map[string]string) {
 // C-2 puts the self-heal in "the same pattern as ReconcileToolPolicyCeiling" and
 // after the one-time migrations of C-19; the ceiling twin runs at boot and on
 // every reload from pkg/gateway/gateway_sandbox.go::repairAndValidateToolPolicyCoverage.
-// This can only be checked after GREEN, so it is a loud BLOCKED leaf (never a
-// skip); the test author replaces it at test-side reconciliation with a check
-// that loads a config.json missing the skill keys through the real boot or
-// reload path and reads back Ask and name_and_description, and CHECK then
-// mutates the bound function and requires it to fail.
+//
+// Replaced at round-21 test-side reconciliation (item 4): the heal now binds
+// through pkg/skillperm's registration (config.RegisterSkillMapHeal) into
+// config.UpdateConfigFile, which the load and reload both drive (spec line
+// 154), so the check this comment prescribed is writable — a config.json
+// missing the skill keys is loaded through the real load path and Ask and
+// name_and_description are read back, in memory and on disk. CHECK's
+// obligation to mutate the bound function and watch this test die stays.
 func TestSkillPolicyReconcile_LoadPathRunsTheSelfHeal(t *testing.T) {
-	t.Fatal("BLOCKED: gateway boot and every config reload are not shown to run " +
-		"the skill-map self-heal through the function reconcileSkillMapsOf binds " +
-		"to, after the C-19 one-time migrations — required by C-2 (self-heal, same " +
-		"pattern as ReconcileToolPolicyCeiling) and S-17; an additive function " +
-		"nothing calls must never turn this green")
+	home := t.TempDir()
+	configPath := filepath.Join(home, "config.json")
+	seed := `{"version":` + mtiItoa(CurrentVersion) + `,"agents":{"defaults":{"workspace":"./workspace"},"list":[]},` +
+		`"sandbox":{"skill_policies":{"plan":"deny"}},"providers":[]}`
+	if err := os.WriteFile(configPath, []byte(seed), 0o600); err != nil {
+		t.Fatalf("write seed: %v", err)
+	}
+	// An installed non-builtin skill the heal must see (pkg/skillperm/
+	// inventory.go::readInstalledSkills lists <home>/skills/<key>/SKILL.md).
+	// Non-builtin on purpose: a built-in with no stored value would take the
+	// ST-Q10 A newer-release Allow branch on a fresh home and mask the Ask
+	// this obligation reads back.
+	skillDir := filepath.Join(home, "skills", "weatherskill")
+	if err := os.MkdirAll(skillDir, 0o700); err != nil {
+		t.Fatalf("mkdir skill: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(skillDir, "SKILL.md"), []byte("---\nname: weatherskill\n---\n"), 0o600); err != nil {
+		t.Fatalf("write SKILL.md: %v", err)
+	}
+
+	// The real load path (boot and reload both end here): LoadConfig runs the
+	// C-2 self-heal inside its UpdateConfigFile pass (spec line 154) and
+	// decodes the healed document.
+	cfg, err := LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	if got := cfg.Sandbox.SkillPolicies["weatherskill"]; got != "ask" {
+		t.Errorf("in-memory skill_policies[weatherskill] = %q after the load, want \"ask\" "+
+			"(ST-Q3 B: a skill key with no stored global permission gets Ask) — the load path does not run the C-2 self-heal", got)
+	}
+	if got := cfg.Sandbox.SkillVisibility["weatherskill"]; got != "name_and_description" {
+		t.Errorf("in-memory skill_visibility[weatherskill] = %q after the load, want \"name_and_description\" "+
+			"(C-2: a key with no stored level gets name_and_description)", got)
+	}
+	if got := cfg.Sandbox.SkillPolicies["plan"]; got != "deny" {
+		t.Errorf("in-memory skill_policies[plan] = %q after the load, want the stored \"deny\" "+
+			"(C-3: the heal is additive and never overwrites a stored value)", got)
+	}
+
+	// On disk: the same healed entries read back from the stored document —
+	// the heal's load write must reach config.json, not only memory.
+	view, err := ReadConfigView(configPath)
+	if err != nil {
+		t.Fatalf("read stored document: %v", err)
+	}
+	var stored struct {
+		Sandbox struct {
+			SkillPolicies   map[string]string `json:"skill_policies"`
+			SkillVisibility map[string]string `json:"skill_visibility"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(view, &stored); err != nil {
+		t.Fatalf("parse stored document: %v", err)
+	}
+	if got := stored.Sandbox.SkillPolicies["weatherskill"]; got != "ask" {
+		t.Errorf("on-disk skill_policies[weatherskill] = %q, want \"ask\" — the heal's load write must reach config.json", got)
+	}
+	if got := stored.Sandbox.SkillVisibility["weatherskill"]; got != "name_and_description" {
+		t.Errorf("on-disk skill_visibility[weatherskill] = %q, want \"name_and_description\"", got)
+	}
+
+	// The recomputed heal is settled: a second load — the heal "recomputed
+	// from disk at every load" (spec line 154) — writes nothing. This is also
+	// the settled shape every write-family byte-identity test of this
+	// package seeds before asserting on its own feature's writer.
+	settled, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read settled document: %v", err)
+	}
+	if _, err := LoadConfig(configPath); err != nil {
+		t.Fatalf("second load: %v", err)
+	}
+	again, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read back after second load: %v", err)
+	}
+	if !bytes.Equal(settled, again) {
+		t.Errorf("the second load rewrote config.json — the heal recomputed from disk must be settled once applied:\n%s", again)
+	}
 }

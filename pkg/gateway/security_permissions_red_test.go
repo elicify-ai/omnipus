@@ -63,6 +63,17 @@ func newPermissionsAPI(t *testing.T) (*restAPI, routeTable) {
 	api := buildExecutorTestAPI(t) // Its native OMNIPUS_HOME is the same home the routes serve.
 	t.Setenv(config.EnvConfig, filepath.Join(api.homePath, "config.json"))
 	installPlanSkillFixture(t, api.homePath) // C-23 known installed key used by the permission rows.
+	// Boot-shaped settle (round 21, item 4, TEST-STALE fixture repair): a real
+	// boot heals config.json inside its load — spec a6fff3715 line 154, the
+	// heal "runs inside every config.UpdateConfigFile call ... recomputed from
+	// disk at every load" — so in production every GET this API serves reads a
+	// healed file. The fixture's direct config write skips that pass; settle it
+	// through the one writer once, so a subtest's first PATCH is not the write
+	// that lands the C-2/C-6 heal's own additions (Dataset D6 row 3's "only
+	// `bash` changed" measures the request, not the heal's fill-in).
+	if _, err := config.UpdateConfigFile(filepath.Join(api.homePath, "config.json"), nil); err != nil {
+		t.Fatalf("settle the C-2 self-heal of the fixture config: %v", err)
+	}
 	// The fixture clears the token; restore it so through-the-mux
 	// requests authenticate via the env bearer path.
 	t.Setenv("OMNIPUS_BEARER_TOKEN", permissionsTestBearer)

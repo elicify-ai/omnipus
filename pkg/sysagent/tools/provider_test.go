@@ -119,7 +119,17 @@ func TestProviderConfigure_SelectsNewVersionWithoutOverwritingExistingRef(t *tes
 // TestProviderConfigure_AppendsEntryForNewProvider adds a referenced entry when
 // the provider has no config entry yet.
 func TestProviderConfigure_AppendsEntryForNewProvider(t *testing.T) {
-	cfg := &config.Config{}
+	// Seed an EXPLICIT empty providers list (round 21, item 4, TEST-STALE):
+	// under the C-19 named-operation contract, configure_provider on a file
+	// without a providers key "writes the default list with its one change,
+	// because that is the only stored form of 'the defaults, with this
+	// provider changed'" (spec a6fff3715, "Defaults are written only by the
+	// operation that changes them"), so the pre-branch expectation of exactly
+	// one stored row measured the old whole-struct save. An explicitly stored
+	// empty list "stays empty when loaded, so configure_provider appends only
+	// its one row there, as today" (same paragraph) — the scenario that keeps
+	// this test's Len-1 property exact.
+	cfg := &config.Config{Providers: []*config.ModelConfig{}}
 	deps, store, _ := newProviderTestDeps(t, cfg)
 
 	ref := IssueProviderReferenceForTest(t, deps, "cohere", "", "sk-co")
@@ -394,7 +404,13 @@ func TestListModels_ResponseShape(t *testing.T) {
 //
 // Traces to: docs/internal/specs/tool-test-plan-2026-06.md §3.14
 func TestProviderConfigure_APIBaseIsStored(t *testing.T) {
-	cfg := &config.Config{}
+	// Explicit empty providers list — see
+	// TestProviderConfigure_AppendsEntryForNewProvider: on a file without the
+	// key, configure_provider writes the default list with its one change
+	// (spec, "Defaults are written only by the operation that changes them"),
+	// so the Len-1 assertion needs the explicitly-empty seed, which stays
+	// empty under the load and receives only the configured row.
+	cfg := &config.Config{Providers: []*config.ModelConfig{}}
 	deps, _, _ := newProviderTestDeps(t, cfg)
 
 	ref := IssueProviderReferenceForTest(t, deps, "openai", "https://api.openai.com/v1", "sk-test")
@@ -593,7 +609,13 @@ func TestProviderTest_DescriptionDisclosesLocalAlwaysOK(t *testing.T) {
 func TestProviderConfigure_WideCatalogProviderConfigures(t *testing.T) {
 	for _, name := range []string{"xai", "togetherai"} {
 		t.Run(name, func(t *testing.T) {
-			cfg := &config.Config{}
+			// Explicit empty providers list — see
+			// TestProviderConfigure_AppendsEntryForNewProvider: on a file
+			// without the key, configure_provider writes the default list
+			// with its one change (spec, "Defaults are written only by the
+			// operation that changes them"); the explicit empty list keeps
+			// this test's one-stored-row assertion exact.
+			cfg := &config.Config{Providers: []*config.ModelConfig{}}
 			deps, store, _ := newProviderTestDeps(t, cfg)
 
 			ref := IssueProviderReferenceForTest(t, deps, name, "", "sk-test-"+name)
