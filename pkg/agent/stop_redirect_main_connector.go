@@ -62,13 +62,7 @@ func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.
 	// capture and tell the chat here, or the answer is suppressed and nobody
 	// hears. A request already answered or settled is left alone.
 	onFailed := func(cause error) bool {
-		if _, open := al.pendingRequests.Load(admitted.TranscriptEntryID); !open {
-			return false
-		}
-		logger.ErrorCF("agent", "redirect: the admitted instruction's turn failed",
-			map[string]any{"session_id": mainID, "request_id": admitted.TranscriptEntryID, "error": cause.Error()})
-		al.withdrawMainConnectorRedirect(msg, mainID, admitted.TranscriptEntryID)
-		return true
+		return al.mainRedirectTurnEnded(msg, mainID, admitted.TranscriptEntryID, cause)
 	}
 	if err == nil && al.runRevivedOrdinaryTurnNotifying(admitted, resolveScopeKey(route, admitted.SessionKey), onFailed) {
 		return
@@ -78,6 +72,43 @@ func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.
 			map[string]any{"session_id": mainID, "request_id": admitted.TranscriptEntryID, "error": err.Error()})
 	}
 	al.withdrawMainConnectorRedirect(msg, mainID, admitted.TranscriptEntryID)
+}
+
+// mainRedirectTurnEnded settles the capture of a Main connector redirect after
+// its detached turn ended (cause is nil for a normal end). It reports true when
+// it settled the capture, so the caller skips the turn's own error reply.
+//
+// A request already answered or settled is left alone. A turn the person
+// stopped (a cancellation error, or a normal end while the Main is stopped) is
+// withdrawn silently: the Stop already told the chat, and the redirect was
+// applied, so "not applied, send it again" would be false, and a reminder must
+// not answer the stopped request later. Any other failure withdraws the
+// capture and tells the chat.
+func (al *AgentLoop) mainRedirectTurnEnded(msg bus.InboundMessage, mainID, requestID string, cause error) bool {
+	if _, open := al.pendingRequests.Load(requestID); !open {
+		return false
+	}
+	stopped := cause != nil && (errors.Is(cause, ErrTurnCanceled) || errors.Is(cause, context.Canceled))
+	if cause == nil {
+		if !al.receiverStopped(mainID) {
+			return false
+		}
+		stopped = true
+	}
+	if stopped {
+		al.settleRequest(requestID)
+		if ledger := al.RequestLedger(); ledger != nil {
+			if dErr := ledger.Discard(mainID, requestID); dErr != nil {
+				logger.ErrorCF("agent", "redirect: the stopped turn's capture could not be withdrawn",
+					map[string]any{"session_id": mainID, "request_id": requestID, "error": dErr.Error()})
+			}
+		}
+		return true
+	}
+	logger.ErrorCF("agent", "redirect: the admitted instruction's turn failed",
+		map[string]any{"session_id": mainID, "request_id": requestID, "error": cause.Error()})
+	al.withdrawMainConnectorRedirect(msg, mainID, requestID)
+	return true
 }
 
 // withdrawMainConnectorRedirect discards a captured redirect whose turn could

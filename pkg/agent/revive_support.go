@@ -141,8 +141,8 @@ func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey s
 // runs on the turn's goroutine when processMessage returns an error or the turn
 // panics. A caller whose instruction is owed an answer a plain reply cannot
 // carry (a Main answering a connector request, #1931 FR-028) uses it to tell
-// the person; without it that failure reaches nobody. onFailed returns true
-// when it already told the person: the turn's own error reply is then not
+// the person; without it that failure reaches nobody. onFailed also runs with a
+// nil error when the turn ended normally. It returns true when it already told the person: the turn's own error reply is then not
 // published (for a Main connector turn that reply would raise a false
 // plain-answer refusal and an owner-wake against a request just withdrawn).
 func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, sessionKey string, onFailed func(error) bool) bool {
@@ -277,6 +277,12 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 				// provider-originated text with typed copy.
 				response = userVisibleTurnError(err)
 			}
+		} else if onFailed != nil {
+			// A turn that ended without an error can still have been stopped by
+			// the person (a Stop landing while tools ran exits nil); the hook
+			// settles that state. Its result is not needed: the reply below is
+			// published as for any turn.
+			onFailed(nil)
 		}
 		if response != "" {
 			al.publishResponseIfNeeded(turnCtx, ag, msg.Channel, msg.ChatID, response, msg.SessionID)
