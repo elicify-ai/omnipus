@@ -202,6 +202,24 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 				if response == "" {
 					response = "Error processing message: the agent turn failed unexpectedly. Please try again."
 				}
+				// A caller that supplied onFailed owns the failure notice. It runs
+				// first and the generic frame is not published: ag is still nil
+				// here, so that frame cannot tell an answered Main connector
+				// request from an unanswered one and would raise a false
+				// plain-answer refusal (and an owner-wake) either way.
+				owned := onFailed != nil
+				if owned {
+					func() {
+						defer func() {
+							if pr := recover(); pr != nil {
+								logger.ErrorCF("agent", "Panic in the failure hook of a revived ordinary-root turn",
+									map[string]any{"panic": pr, "session_key": sessionKey, "channel": msg.Channel, "chat_id": msg.ChatID})
+							}
+						}()
+						onFailed(fmt.Errorf("the turn panicked: %v", r))
+					}()
+					published = true
+				}
 				if !published {
 					func() {
 						defer func() {
@@ -215,9 +233,6 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 						al.publishResponseIfNeeded(termCtx, ag, msg.Channel, msg.ChatID, response, msg.SessionID)
 					}()
 					published = true
-				}
-				if onFailed != nil {
-					onFailed(fmt.Errorf("the turn panicked: %v", r))
 				}
 				panic(r)
 			}
