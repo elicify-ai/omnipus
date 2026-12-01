@@ -121,47 +121,12 @@ func TestSSRFConfig_AllowInternalRemainsStringList(t *testing.T) {
 
 // --- SkillTrustLevel UnmarshalJSON ---
 
-// TestSkillTrustLevel_UnmarshalJSON_ValidValues confirms all three canonical
-// strings round-trip through UnmarshalJSON without error.
-func TestSkillTrustLevel_UnmarshalJSON_ValidValues(t *testing.T) {
-	cases := []struct {
-		raw  string
-		want SkillTrustLevel
-	}{
-		{`"block_unverified"`, SkillTrustBlockUnverified},
-		{`"warn_unverified"`, SkillTrustWarnUnverified},
-		{`"allow_all"`, SkillTrustAllowAll},
-	}
-	for _, tc := range cases {
-		t.Run(tc.raw, func(t *testing.T) {
-			var got SkillTrustLevel
-			if err := json.Unmarshal([]byte(tc.raw), &got); err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != tc.want {
-				t.Errorf("got %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-// TestSkillTrustLevel_UnmarshalJSON_UppercaseRejected confirms that
-// uppercased variants ("BLOCK_UNVERIFIED") are rejected at decode time.
-func TestSkillTrustLevel_UnmarshalJSON_UppercaseRejected(t *testing.T) {
-	var got SkillTrustLevel
-	if err := json.Unmarshal([]byte(`"BLOCK_UNVERIFIED"`), &got); err == nil {
-		t.Fatal("expected error for BLOCK_UNVERIFIED, got nil")
-	}
-}
-
-// TestSkillTrustLevel_UnmarshalJSON_UnknownRejected confirms that arbitrary
-// unknown strings are rejected at decode time.
-func TestSkillTrustLevel_UnmarshalJSON_UnknownRejected(t *testing.T) {
-	var got SkillTrustLevel
-	if err := json.Unmarshal([]byte(`"ridiculous"`), &got); err == nil {
-		t.Fatal("expected error for unknown value, got nil")
-	}
-}
+// The three tests that lived here (the old trust words round-tripping, an
+// uppercase word rejected, an unknown word rejected) went away with the old
+// trust words (#1963, founder decision Q39 A, 2026-11-30): a stored value that
+// is not recognised no longer fails the load, it reads as Deny and logs one
+// Error line (spec C-3). That behaviour is tested at the gateway level by
+// TestUnknownStoredPermission_ReadsAsDeny.
 
 // TestSkillTrustLevel_UnmarshalJSON_EmptyAccepted confirms that the empty
 // string is accepted (omitted field in config.json).

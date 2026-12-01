@@ -13,6 +13,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,7 +80,7 @@ func fix1CreatePatchedWorkerTool(t *testing.T, api *restAPI) *config.AgentConfig
 	t.Helper()
 	deps := &systools.Deps{
 		Home: api.homePath, ConfigPath: api.configPath(), GetCfg: api.agentLoop.GetConfig, MutateConfig: api.agentLoop.MutateConfig,
-		SaveConfigLocked: func(cfg *config.Config) error { return config.SaveConfig(api.configPath(), cfg) },
+		UpdateConfigLocked: cfgfile.UpdateLocked(api.configPath(), api.agentLoop.GetConfig),
 	}
 	result := systools.NewAgentCreateTool(deps).Execute(context.Background(), map[string]any{
 		"agent_type": "Subagent", "name": "FIX1 Patched Worker", "description": "FIX1 native Worker patch precedence",

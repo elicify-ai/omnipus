@@ -11,6 +11,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,7 +58,7 @@ func newWU4P0AConfiguredFixture(t *testing.T, consumer string) (*issue1277Fixtur
 		t.Fatalf("unknown P0-a consumer %q", consumer)
 	}
 	require.NoError(t, f.store.Set(ref, wu4P0AValue))
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	return f, ref
 }
 
@@ -204,7 +205,7 @@ func wu4P0ARequireScopedDamage(t *testing.T, consumer, boundary string) {
 	wu4P0ARequireReadableSiblings(t, store)
 
 	f.cfg.Gateway.LogLevel = "debug" // A successful update must actually apply an unrelated setting.
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	require.NotPanics(t, func() {
 		switch boundary {
 		case "boot":
@@ -265,11 +266,11 @@ func TestWU4P0AHealthyConfiguredConsumersApplyAllBoundaries(t *testing.T) {
 			runtime := f.startRuntimeState(t, cfg, bundle)
 			require.Equal(t, wu4P0AValue, bundle.GetString(ref))
 			f.cfg.Gateway.LogLevel = "debug"
-			require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+			require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 			require.NoError(t, runtime.api.refreshConfigAndRewireServices(f.configPath))
 			require.Equal(t, "debug", runtime.api.agentLoop.GetConfig().Gateway.LogLevel)
 			f.cfg.Gateway.LogLevel = "info"
-			require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+			require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 			candidate, err := config.LoadConfigWithStore(f.configPath, store)
 			require.NoError(t, err)
 			require.NoError(t, executeReload(t.Context(), runtime.api.agentLoop, candidate, &runtime.provider,

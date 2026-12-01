@@ -87,6 +87,17 @@ func wu7ConnectJourney(t *testing.T, f *wu7LiveFixture, agentID, accessValue str
 	require.NoError(t, err)
 	require.Len(t, record.Recipients, 1)
 	accessRef := secretrequest.ReferenceBase(record.Recipients[0]) + ".v1"
+	// The configure's save committed the channel with a new pairing
+	// generation; CheckConfigSnapshot correctly fences the next channel write
+	// until that save is APPLIED (the swap-time BindSavedConfigRead carries
+	// the generation into the live view — gateway_reload.go
+	// reloadConfigForSwap runs inside the cycle before pending clears). A
+	// real gateway's watcher lands that reload in the sub-second gap before
+	// the model's connect turn; this fixture's scripted model is faster than
+	// the cycle, so the journey waits for the owning reload here — the same
+	// confirmed state production timing gives the user.
+	require.NoError(t, waitForReload(w.al, w.svc.reloadOutcome),
+		"the reload carrying the configure's commit must complete before the connect")
 	w.provider.appendDefaultScript([]providers.LLMResponse{
 		wu7Search("wj-load-connect", "connect_channel"),
 		wu7Call("wj-connect", "connect_channel", map[string]any{

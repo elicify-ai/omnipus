@@ -41,11 +41,14 @@ package gateway
 // on, the schema's own 400 answers before the handler runs; that validator's
 // text is not the spec's, so it is not pinned here.
 //
-// Expected RED at the backend's round 18 (2f632361c): the generated update type
-// no longer has the field, so the decoder drops it. With the switch beside a
-// valid setting the handler answers 200 and stores the valid setting; with the
-// switch alone it answers 400 only because no recognised setting is left ("at
-// least one performance setting is required"), which is not the refusal's text.
+// Observed RED at the backend's round 18 (2f632361c): the five rows that carry a
+// valid setting beside the switch answered 200, and the two rows with the switch
+// alone answered 400 "at least one performance setting is required", which is
+// not the refusal's text. The cause is read from the handler, not observed: the
+// generated update type no longer has the field, so the decoder drops it. What
+// the 200 stored was not observed either: no red row reached an assertion about
+// stored state. Observed GREEN at the backend's round 19 (a6f81812d): all seven
+// rows and the control passed.
 //
 // Not covered: what the upgrade does with a stored tools.manifest.compressed
 // (the founder's rule: no upgrade tests until the Chief Architect rules); the

@@ -117,7 +117,7 @@ func newNativeSkillHarnessWithBody(t *testing.T, trust, permission, skillMarkdow
 	cfg.Sandbox.SkillTrust = config.SkillTrustLevel(trust)
 	cfg.Sandbox.ToolPolicies["Skill"] = "allow"
 	cfg.Sandbox.ToolPolicies["install_skill"] = "ask"
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg)
 	require.NoError(t, json.Unmarshal([]byte(`{"skill_policies":{"notes-helper":"`+permission+`"}}`), &cfg.Sandbox))
 	for _, id := range []string{"test-agent", "peer-agent"} {
 		record := config.AgentConfig{ID: id, Name: id, Type: config.AgentTypeCustom, Skills: []string{"notes-helper"}, Tools: coreagent.NewCustomAgentToolsCfg()}

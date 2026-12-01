@@ -16,6 +16,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // Oracle: fix-round-1 dispatch item 4 / SFH F1. The requested 503 and exact
@@ -50,7 +51,7 @@ func TestPermissionsPatchSavedButNotActiveThenRetryRefreshesGuidance(t *testing.
 	t.Cleanup(msgBus.Close)
 	loop := mustAgentLoop(t, cfg, msgBus, provider)
 	api := &restAPI{agentLoop: loop, homePath: home, reloadOutcome: &reloadOutcomeTracker{}}
-	require.NoError(t, config.SaveConfig(api.configPath(), cfg))
+	require.NoError(t, cfgfile.Save(api.configPath(), cfg))
 	seedAgentEntities(t, home, cfg.Agents.List)
 
 	// The real route table, authenticated by the env bearer exactly as a signed-in request is.

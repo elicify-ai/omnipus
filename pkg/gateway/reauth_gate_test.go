@@ -299,6 +299,10 @@ func TestAgentToolsPUT_NoReAuthToken_Succeeds(t *testing.T) {
 		}
 		policies[name] = policy
 	}
+	// C-21: `Skill` has no per-agent permission; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too"). The ceiling echo
+	// above would otherwise carry the fixed `Skill: allow` row into the body.
+	delete(policies, "Skill")
 	policies["bash"] = "allow"
 	policies["read_file"] = "allow"
 	bodyJSON, err := json.Marshal(map[string]any{

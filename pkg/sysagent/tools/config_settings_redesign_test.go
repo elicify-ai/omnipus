@@ -124,8 +124,9 @@ func TestSetConfig_RefusesPerformanceValues(t *testing.T) {
 
 	t.Run("D16 row 7: tools.manifest.compressed is refused with the C-22 text, not the retired Settings path", func(t *testing.T) {
 		deps, cfg := newTestDeps(t)
-		if !cfg.Tools.Manifest.Compressed {
-			t.Fatalf("fixture: DefaultConfig().Tools.Manifest.Compressed must be true (pkg/config pins this default)")
+		before, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("fixture config did not marshal: %v", err)
 		}
 		res := systools.NewConfigSetTool(deps).Execute(context.Background(),
 			map[string]any{"key": "tools.manifest.compressed", "value": false})
@@ -142,15 +143,20 @@ func TestSetConfig_RefusesPerformanceValues(t *testing.T) {
 		if strings.Contains(res.ForLLM, "Settings →") {
 			t.Errorf("refusal must not name the retired Settings path (C-22 moved the guard): %s", res.ForLLM)
 		}
-		if !cfg.Tools.Manifest.Compressed {
-			t.Errorf("refused write changed the config: Compressed must stay true")
+		after, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("config did not marshal after the refusal: %v", err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Errorf("refused write changed the stored config (a refusal stores nothing)")
 		}
 	})
 
 	t.Run("D16 row 8: parent tools.manifest is refused at or under the key, with the C-22 text", func(t *testing.T) {
 		deps, cfg := newTestDeps(t)
-		if !cfg.Tools.Manifest.Compressed {
-			t.Fatalf("fixture: DefaultConfig().Tools.Manifest.Compressed must be true")
+		before, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("fixture config did not marshal: %v", err)
 		}
 		res := systools.NewConfigSetTool(deps).Execute(context.Background(),
 			map[string]any{"key": "tools.manifest", "value": map[string]any{}})
@@ -169,8 +175,12 @@ func TestSetConfig_RefusesPerformanceValues(t *testing.T) {
 		if strings.Contains(res.ForLLM, "Settings →") {
 			t.Errorf("refusal must not name the retired Settings path (C-22 moved the guard): %s", res.ForLLM)
 		}
-		if !cfg.Tools.Manifest.Compressed {
-			t.Errorf("refused write changed the config: Compressed must stay true")
+		after, err := json.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("config did not marshal after the refusal: %v", err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Errorf("refused write changed the stored config (a refusal stores nothing)")
 		}
 	})
 }
@@ -1050,10 +1060,9 @@ func TestSettingsAgentWriteParity(t *testing.T) {
 			deps, cfg := newTestDeps(t)
 			// The stored config before the write, marshaled once — the
 			// refusal-unchanged oracle (any JSON-visible field that moves is a
-			// changed state, whatever the receipt claims) — plus the two
-			// C-7-protected Performance values the accepted-setter branch
+			// changed state, whatever the receipt claims) — plus the
+			// C-7-protected Performance value the accepted-setter branch
 			// asserts below (restored, CHECK R4-01).
-			compressedBefore := cfg.Tools.Manifest.Compressed
 			iterationsBefore := cfg.Agents.Defaults.MaxToolIterations
 			before, err := json.Marshal(cfg)
 			if err != nil {
@@ -1132,10 +1141,8 @@ func TestSettingsAgentWriteParity(t *testing.T) {
 				// values exactly one write path (Settings → Limits, with the
 				// password) — set_config is not it, for the target or as a
 				// side effect of another accepted write.
-				if cfg.Tools.Manifest.Compressed != compressedBefore {
-					t.Errorf("accepted write for %q changed tools.manifest.compressed "+
-						"(C-7 #936: a Performance value has one write path and set_config is not it)", tc.key)
-				}
+				// tools.manifest.compressed, the other value this check once held,
+				// is retired (C-22 row 3): only the iteration limit remains.
 				if cfg.Agents.Defaults.MaxToolIterations != iterationsBefore {
 					t.Errorf("accepted write for %q changed agents.defaults.max_tool_iterations "+
 						"(C-7 #936/#904: the protected default must not move)", tc.key)

@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,7 +39,7 @@ func q7AuditAuth(t *testing.T, f *wu6Fixture, sid string) func(string, string, s
 		if err := cfg.SetUserTokenHash(q7AuditApprover, bearer); err != nil {
 			return err
 		}
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	owner := q7AuditApprover
 	require.NoError(t, f.al.GetSessionStore().SetMeta(sid, session.MetaPatch{Owner: &owner}))

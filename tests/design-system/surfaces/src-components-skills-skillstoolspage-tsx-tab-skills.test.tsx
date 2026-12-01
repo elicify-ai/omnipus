@@ -13,8 +13,9 @@
 // at b27c64109): S-45 and User Story 6 AS1 (tab names carry counts), S-57 and US-6
 // AS2 / US-7 AS7 (grouping, counts, collapsed, no empty category), S-26 and US-4 AS1
 // (the Unverified skills block comes first with all three meanings visible), S-66 and
-// US-10 AS1 (loading), the "Skills tab" row of "UI Screens and States" (empty, error,
-// partial) and S-131 (unfinished upgrade). No expected value was read from the page.
+// US-10 AS1 (loading) and the "Skills tab" row of "UI Screens and States" (empty, error,
+// partial). The unfinished-upgrade state (S-131) is retired with the notice itself (founder
+// rule 2026-11-28, spec C-19 "Nothing is left behind"). No expected value was read from the page.
 //
 // Asserted elsewhere (Part H, rulings F3 and F4): the ORDER of the tabs, Skills,
 // External tools (MCP), Omnipus tools (S-45, US-6 AS1, FR-001), is pinned in
@@ -67,7 +68,7 @@ const permissions = useSkillPermissionNetwork(() => ({
 
 let Page: ComponentType
 beforeEach(async () => {
-  Page = await requireSkillsToolsPage('skills-tools-redesign-spec S-45, S-57, S-26, S-66, S-131 and the "Skills tab" row of UI Screens and States')
+  Page = await requireSkillsToolsPage('skills-tools-redesign-spec S-45, S-57, S-26, S-66 and the "Skills tab" row of UI Screens and States')
   vi.resetAllMocks()
   useUiStore.setState({ toasts: [] })
   resetWorld()
@@ -227,37 +228,5 @@ describe('Skills tab surface unit contract', () => {
     const row = await screen.findByTestId('skill-row-weather')
     for (const badge of within(row).queryAllByRole('button', { name: CHOICES })) expect(badge, 'a row is read-only without permissions').toBeDisabled()
     expect(permissions().patches(), 'nothing was written').toEqual([])
-  })
-
-  it('S-131 UI states Partial: an unfinished upgrade names the agents and says their old skill limits still apply', async () => {
-    world.skills = [skill('weather')]
-    // C-2 PermissionSettings.upgrade_unfinished: two entries, served by the permissions endpoint.
-    ;(permissions().stored as unknown as Record<string, unknown>).upgrade_unfinished = [
-      { agent_id: 'mia', reason: 'write_failed' },
-      { agent_id: 'jim', reason: 'unreadable' },
-    ]
-    vi.mocked(api.fetchAgents).mockResolvedValue([
-      { id: 'mia', name: 'Mia', type: 'custom', status: 'active' },
-      { id: 'jim', name: 'Jim', type: 'custom', status: 'active' },
-    ] as unknown as Awaited<ReturnType<typeof api.fetchAgents>>)
-    renderPage(Page)
-
-    // S-131, verbatim.
-    expect(
-      await screen.findByText(
-        'The upgrade has not finished for 2 agents: Mia (its settings file could not be saved), Jim (its settings file could not be read). Their old skill limits still apply.',
-        { exact: false },
-      ),
-    ).toBeInTheDocument()
-  })
-
-  it('S-131 control: with no unfinished upgrade the Skills tab shows no upgrade notice', async () => {
-    world.skills = [skill('weather')]
-    renderPage(Page)
-
-    // Settled: the permissions were read and the tab shows its group.
-    await waitFor(() => expect(permissions().seen.filter(({ method }) => method === 'GET').length).toBeGreaterThan(0))
-    await waitFor(() => expect(headerReadings()).toEqual(['tools 1']))
-    expect(screen.queryByText(/The upgrade has not finished/)).toBeNull()
   })
 })

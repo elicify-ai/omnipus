@@ -10,12 +10,12 @@ package agent
 // skill_visibility_manifest_red_test.go, typed `any` and called by field name
 // through tests/helpers/structcall, and fails loud (BLOCKED) while it is nil.
 //
-// File order matters. skills_tools_d9_bindings_test.go (the backend's) assigns
-// the same seam from the test-only wrapper toolLevelTurnPlan; Go runs init
-// functions in file-name order, and this file's name sorts after that one, so
-// this assignment is the one that holds until the backend deletes its wrapper
-// and its line. tests/helpers/nativebinding accepts only a direct, named
-// production function or method expression of the module (here pkg/tools), so a
+// This init is the only assignment of the seam. The backend's
+// skills_tools_d9_bindings_test.go once assigned it too, from the test-only
+// wrapper toolLevelTurnPlan; commit 3dcf9b305 deleted that wrapper and its
+// line (FR-066: one copy of the C-15 logic), so no init order matters any
+// more. tests/helpers/nativebinding accepts only a direct, named production
+// function or method expression of the module (here pkg/tools), so a
 // test-side stand-in cannot satisfy it.
 
 import "github.com/elicify-ai/omnipus/pkg/tools"

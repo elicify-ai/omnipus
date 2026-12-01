@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -56,13 +57,13 @@ func newWU4BFixture(t *testing.T) *wu4bFixture {
 		defer func() { f.loopHeld = false; f.events = append(f.events, "loop-unlock") }()
 		return mutate(fn)
 	}
-	save := d.SaveConfigLocked
-	d.SaveConfigLocked = func(c *config.Config) error {
+	save := d.UpdateConfigLocked
+	d.UpdateConfigLocked = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 		require.True(t, f.configHeld)
 		require.True(t, f.loopHeld)
 		f.saves++
 		f.events = append(f.events, "save")
-		return save(c)
+		return save(change, opts...)
 	}
 	d.ReloadFunc = func() error { f.unlocked(t); f.reloads++; return nil }
 	d.ReconcileMCP = func(context.Context) error { f.unlocked(t); f.reconciles++; return nil }
@@ -84,7 +85,7 @@ func (f *wu4bFixture) unlocked(t *testing.T) {
 
 func (f *wu4bFixture) persist(t *testing.T) {
 	t.Helper()
-	require.NoError(t, config.SaveConfig(f.d.ConfigPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.d.ConfigPath, f.cfg))
 }
 
 // Literal recipients in the mismatch matrices are independent of the tool's

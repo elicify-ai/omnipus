@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -214,6 +215,11 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 	require.NoError(t, store.Set("q3-preexisting-control", "WU4B-Q3-EXISTING-CONTROL"))
 	f := &q3NativeFixture{home: home, al: al, bus: msgBus, provider: provider, store: store, approver: &q3ApprovalEdge{}, configPath: filepath.Join(home, "config.json"), logPath: filepath.Join(home, "native-turn.jsonl")}
 	var mutationMu sync.Mutex
+	// Built before WireSysagentDeps, per cfgfile.UpdateLocked's contract: the
+	// save captures the live config pointer at construction, outside the
+	// mutation wrapper (this fixture's MutateConfig is its own mutex, not the
+	// loop's, but the construction-time capture keeps to the one contract).
+	save := cfgfile.UpdateLocked(f.configPath, al.GetConfig)
 	al.WireSysagentDeps(&systools.Deps{
 		Home: home, ConfigPath: f.configPath, GetCfg: al.GetConfig, CredStore: store,
 		MutateConfig: func(fn func(*config.Config) error) error {
@@ -221,9 +227,12 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 			defer mutationMu.Unlock()
 			return fn(al.GetConfig())
 		},
-		SaveConfigLocked: func(c *config.Config) error { f.saves++; return config.SaveConfig(f.configPath, c) },
-		ReloadFunc:       func() error { f.reloads++; return nil },
-		ReconcileMCP:     func(context.Context) error { f.reconciles++; return nil },
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			f.saves++
+			return save(change, opts...)
+		},
+		ReloadFunc:   func() error { f.reloads++; return nil },
+		ReconcileMCP: func(context.Context) error { f.reconciles++; return nil },
 		ListProviderModels: func(ctx context.Context, p catalog.Protocol, base, key string, checker providers.URLChecker) ([]string, error) {
 			f.listings++
 			return q3OfflineListing(ctx, p, base, key, checker)
@@ -237,7 +246,7 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 	f.sid = main.ID
 	owner := "wu4b-q3-owner"
 	require.NoError(t, al.GetSessionStore().SetMeta(main.ID, session.MetaPatch{Owner: &owner}))
-	require.NoError(t, config.SaveConfig(f.configPath, al.GetConfig()))
+	require.NoError(t, cfgfile.Save(f.configPath, al.GetConfig()))
 	f.memoryBefore, err = json.Marshal(al.GetConfig())
 	require.NoError(t, err)
 	f.configBefore, err = os.ReadFile(f.configPath)

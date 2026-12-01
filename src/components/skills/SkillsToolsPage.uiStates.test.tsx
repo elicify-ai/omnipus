@@ -54,11 +54,13 @@
 //   - "trust block skeleton" and the "(outline)" look of the empty-state button:
 //     the spec names no element or style hook for either, and a test that
 //     guessed a selector would pin a name the spec never gave.
-//   - Skills-tab Partial "The upgrade has not finished for <n> agents", the
-//     Omnipus-tools Partial and the Full-skill size and warning (FR-079): the
-//     spec named no wire field for them until the amendment of 2026-11-25
+//   - Skills-tab Partial "The upgrade has not finished for <n> agents" is
+//     retired with the notice itself (founder rule 2026-11-28: the upgrade
+//     leaves no state, so no screen reports one; S-131 is gone from the spec).
+//   - The Omnipus-tools Partial and the Full-skill size and warning (FR-079):
+//     the spec named no wire field for them until the amendment of 2026-11-25
 //     (commit b27c64109, ruling spec-gaps-1). They are pinned where the
-//     amendment puts them: S-131 and S-132 in SkillsToolsPage.states.test.tsx
+//     amendment puts them: S-132 in SkillsToolsPage.states.test.tsx
 //     (test 30) and S-130 in SkillsToolsPage.fullSize.test.tsx (test 66).
 //
 // Only the network edge is doubled: the permissions endpoint at fetch and the

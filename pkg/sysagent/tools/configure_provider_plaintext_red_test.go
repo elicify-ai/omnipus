@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // plaintextSecretSentinel is the value BDD-6.8 refuses. It is not a real key.
@@ -43,11 +44,11 @@ func TestConfigureProvider_RefusesPlaintext(t *testing.T) {
 	}
 
 	deps := &systools.Deps{
-		Home:             home,
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(*config.Config) error { return nil },
-		CredStore:        store,
+		Home:               home,
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfig(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.RefuseWrite("configure_provider refuses a plaintext key before it writes anything"),
+		CredStore:          store,
 	}
 	tool := systools.NewProviderConfigureTool(deps)
 

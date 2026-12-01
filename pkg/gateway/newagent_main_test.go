@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // newAgentCreateToolDeps wires systools.Deps the way gateway.go::wireSystemTools
@@ -36,7 +37,7 @@ func newAgentCreateToolDeps(env *u1Env) *systools.Deps {
 		ConfigPath:           filepath.Join(env.home, "config.json"),
 		GetCfg:               al.GetConfig,
 		MutateConfig:         al.MutateConfig,
-		SaveConfigLocked:     func(*config.Config) error { return nil },
+		UpdateConfigLocked:   cfgfile.RefuseWrite("create_agent and set_agent_permissions write entity files, not config.json"),
 		EnsureWorkspaceMains: env.api.ensureWorkspaceMains,
 		UpsertAgentFastFunc: func(string) error {
 			return al.MutateConfig(func(cfg *config.Config) error {

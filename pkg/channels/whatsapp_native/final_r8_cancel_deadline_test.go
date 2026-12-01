@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 func finalNativeStartedResource(t *testing.T) (*nativeFixture, *whatsmeow.Client) {
@@ -114,7 +115,14 @@ func finalNativeDeadlineCase(t *testing.T) {
 	configPath := filepath.Join(t.TempDir(), "config.json")
 	d := &systools.Deps{ConfigPath: configPath, GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, PairingAttempts: func() *channels.PairingAttempts { return f.store },
 		LockConfigWrites: func() func() { writeMu.Lock(); return writeMu.Unlock },
-		SaveConfigLocked: func(c *config.Config) error { close(held); <-resume; return config.SaveConfig(configPath, c) },
+		// The settings writer stalls at its write, inside the held order lock, as
+		// the removed save did: the real writer (config.UpdateConfigFile on the
+		// config path, as the gateway wires it) runs once the test releases it.
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			close(held)
+			<-resume
+			return cfgfile.UpdateLocked(configPath, al.GetConfig)(change, opts...)
+		},
 	}
 	revision := finalNativeRevision(t, d)
 	var writeOK bool

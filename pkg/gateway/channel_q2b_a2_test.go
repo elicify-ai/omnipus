@@ -10,6 +10,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -72,7 +73,7 @@ func TestChannelsQ2B_A2_DirectWriterAuditsVerificationAtSave(t *testing.T) {
 		inst := cfg.Channels["discord"]
 		inst.Enabled = true
 		cfg.Channels["discord"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	adapter := cq2DiscordEdge(f, true, "")
 	const sid, callID = "cq2-a2-direct-session", "cq2-a2-direct-call"

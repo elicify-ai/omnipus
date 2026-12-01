@@ -53,9 +53,8 @@ func TestWU4B_MCPMinimalAttachPreservesEveryOtherFieldAndGrant(t *testing.T) {
 		t.Run(map[bool]string{false: "omitted_descriptor", true: "matching_effective_descriptor"}[explicitDescriptor], func(t *testing.T) {
 			f := newWU4BFixture(t)
 			tool, args, ref := wu4bMatchingSelection(t, f, "add_mcp_server")
-			deferred := false
 			s := f.cfg.Tools.MCP.Servers["fixture"]
-			s.Type, s.Enabled, s.Deferred = "", false, &deferred // effective stdio, disabled
+			s.Type, s.Enabled = "", false // effective stdio, disabled
 			s.Env = map[string]string{"NON_SECRET_SETTING": "literal-control"}
 			s.EnvFile = "/fixture/non-secret-env-file"
 			s.Headers = map[string]string{"X-Fixture-Setting": "unchanged"}

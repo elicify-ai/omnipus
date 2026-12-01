@@ -12,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -26,7 +27,7 @@ func TestT8Permissions_PersonToolsAndGlobalScreensRoundTrip(t *testing.T) {
 		_, err := store.CreateState(custom.ID, &custom, "custom policy colleague")
 		require.NoError(t, err)
 		cfg.Agents.List = append(cfg.Agents.List, custom)
-		require.NoError(t, config.SaveConfig(api.configPath(), cfg))
+		require.NoError(t, cfgfile.Save(api.configPath(), cfg))
 		// Persisting a custom entity does not register its runtime instance.
 		// Use the actual create path's registry wiring before the Tools GET;
 		// an unrelated unregistered-agent 404 is not screens-save evidence.
@@ -64,7 +65,7 @@ func TestT8Permissions_PersonToolsAndGlobalScreensRoundTrip(t *testing.T) {
 		api, routes := newPermissionsAPI(t)
 		cfg := api.agentLoop.GetConfig()
 		cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
-		require.NoError(t, config.SaveConfig(api.configPath(), cfg))
+		require.NoError(t, cfgfile.Save(api.configPath(), cfg))
 		globalGet := getPermissions(t, api, routes)
 		require.Equal(t, http.StatusOK, globalGet.Code, "GET /security/permissions must exist (C-2): %s", globalGet.Body.String())
 		var globalView map[string]json.RawMessage

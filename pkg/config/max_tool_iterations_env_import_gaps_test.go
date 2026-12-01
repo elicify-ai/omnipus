@@ -65,7 +65,7 @@ func TestEnvImport_FreshInstall_MarkerWrittenOnFirstPersist(t *testing.T) {
 	if got := cfg.Agents.Defaults.MaxToolIterations; got != 80 {
 		t.Fatalf("fresh-install in-memory global = %d, want 80 (the env value applies on the first boot)", got)
 	}
-	if err := SaveConfig(p, cfg); err != nil {
+	if err := saveConfigForTest(p, cfg); err != nil {
 		t.Fatalf("first persist: %v", err)
 	}
 	d := mtiDiskDefaults(t, p)
@@ -86,7 +86,7 @@ func TestEnvImport_FreshInstall_LaterAdminSaveWins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fresh-install LoadConfig: %v", err)
 	}
-	if saveErr := SaveConfig(p, cfg); saveErr != nil {
+	if saveErr := saveConfigForTest(p, cfg); saveErr != nil {
 		t.Fatalf("first persist: %v", saveErr)
 	}
 	mtiSetDiskGlobal(t, p, 150)

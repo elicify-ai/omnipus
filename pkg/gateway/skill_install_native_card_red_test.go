@@ -66,6 +66,13 @@ func testNativeSkillInstallCard(t *testing.T, policy, answer string) {
 	manager := skills.NewRegistryManager()
 	manager.AddRegistry(network)
 	installer := tools.NewInstallSkillTool(manager, root)
+	// Part T: the agent loop wires the live trust setting into the install_skill it
+	// registers (pkg/agent/loop_wire.go). This tool is built by hand, has no such
+	// source, and since round 19 refuses an unverified skill, which the registry
+	// below offers. Give it the same source the loop gives the real one: the live
+	// config's trust, which this chain's harness stores as Ask (C-12 rows 6 and 8).
+	// No assertion of this chain changed.
+	installer.SetSkillTrust(func() config.SkillTrustLevel { return h.api.agentLoop.GetConfig().Sandbox.EffectiveSkillTrust() })
 	if _, ok := any(installer).(tools.ApprovalPreparer); !ok {
 		t.Fatal("BLOCKED: actual install_skill has no native pre-card staging/pin implementation — required by C-12 rows 6–8 and S-118; never replace the installer or insert a card to pass this chain")
 	}

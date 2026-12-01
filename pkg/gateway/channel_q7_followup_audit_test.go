@@ -9,6 +9,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -42,7 +43,7 @@ func TestQ7FollowupS3_RealAuditBindsEachConsentDecisionToItsCall(t *testing.T) {
 				toolName, args = "get_agent", map[string]any{"id": "mia", "fields": []any{"name"}}
 				require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 					cfg.Sandbox.ToolPolicies[toolName] = "ask"
-					return config.SaveConfig(f.f1277.configPath, cfg)
+					return cfgfile.Save(f.f1277.configPath, cfg)
 				}))
 				_, err := f.al.UpsertAgentFast(f.al.GetConfig(), "omnipus")
 				require.NoError(t, err)

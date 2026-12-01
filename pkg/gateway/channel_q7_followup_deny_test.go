@@ -6,6 +6,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -13,7 +14,7 @@ func q7FollowupStoredPolicies(t *testing.T, f *wu6Fixture, caller, global, perAg
 	t.Helper()
 	require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 		cfg.Sandbox.ToolPolicies["set_channel_outbound"] = global
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	store := agentstore.New(f.f1277.home)
 	state, err := store.ReadState(caller)
