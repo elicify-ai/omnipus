@@ -131,7 +131,7 @@ Each connector's panel (**Configure** on the Connectors page) has a **Programs**
 - Binding the connector to another workspace or agent turns its switch off, so the switch never carries over to an agent you did not choose.
 - If saving the switch fails, it returns to its previous position with **Not confirmed** and **Retry**.
 - A command that ran without its programs because of this switch adds a short notice naming the channel.
-- A `/stop-redirect` typed in this channel's chat follows this switch: the redirected answer is still work started by a message from this channel. A redirect sent from the web view of the same conversation chosen from the slash menu also follows it. A redirect sent to a main conversation as its own web redirect, or a `/stop-redirect` line typed as an ordinary message in the web chat, follows the web Programs setting instead.
+- A `/stop-redirect` typed in this channel's chat follows this switch: the redirected answer is still work started by a message from this channel. A redirect sent from the web view of the same conversation chosen from the slash menu also follows it, unless the conversation has no recorded chat address (it then continues in its own web chat and follows the web Programs setting). A redirect sent to a main conversation as its own web redirect, or a `/stop-redirect` line typed as an ordinary message in the web chat, follows the web Programs setting instead.
 
 Programs themselves are connected in Settings → Programs. Only a person signed in to the web app can change this switch; `set_config` cannot.
 
