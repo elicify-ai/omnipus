@@ -59,6 +59,22 @@ const (
 // rest_reload_write_deadline.go::reloadWaitResponseSlack).
 const officePDFWriteSlack = 30 * time.Second
 
+// handleLibraryReadRoute serves the Library's two read-only GET routes that
+// share one method rule: inline-disposition and office-pdf. HandleLibrary
+// calls it for both so that function gains no branch per route (gocyclo
+// budget, scripts/check-gocyclo-budget.sh).
+func (a *restAPI) handleLibraryReadRoute(w http.ResponseWriter, r *http.Request, workspaceID, route string) {
+	if r.Method != http.MethodGet {
+		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if route == "office-pdf" {
+		a.handleLibraryOfficePDF(w, r, workspaceID)
+		return
+	}
+	a.handleLibraryInlineDisposition(w, r, workspaceID)
+}
+
 // handleLibraryOfficePDF serves GET /library/{workspace_id}/office-pdf?path=.
 // Order (spec §4.1): workspace (404), path (400), the shared Library source
 // locator (download's 403/404/500 answers), extension (415), size (413),

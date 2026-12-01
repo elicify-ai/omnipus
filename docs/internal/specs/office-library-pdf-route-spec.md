@@ -1,5 +1,7 @@
 # Feature Specification: Office files open in the Library through the PDF route (epic #2034, landing 1)
 
+Status: Draft
+
 | | |
 |---|---|
 | **Created** | 2026-11-30 (backend-lead, plan-spec) |

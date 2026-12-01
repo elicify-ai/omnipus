@@ -314,7 +314,7 @@ func (o officeConversion) run(ctx context.Context, input []byte, ext string) ([]
 	}
 	// The input file's name is fixed text plus one of three known endings,
 	// never a piece of the person's file name.
-	inName := ""
+	var inName string
 	switch strings.ToLower(ext) {
 	case ".docx":
 		inName = "document.docx"
