@@ -393,35 +393,57 @@ test.describe('Settings Programs — retained S1 section states', () => {
   });
 
   test('Programs states: failed refresh preserves real rows with the exact stale hint and Retry recovers', async ({ page, programsS1: f }, info) => {
-    f.holdCheck();
     expect((await f.gateway.apiFetch('PUT', '/api/v1/programs/github/credential', { value: 'tok_valid_12345' })).status).toBe(200);
+    await expect.poll(async () => (await githubConnection(f.gateway)).state).toBe('connected');
     await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
     const section = page.getByTestId('programs-section');
     const github = section.getByTestId('program-github');
-    await expect(github.getByText('Checking the account…', { exact: true })).toBeVisible();
-    // A row's cells inject layout tabs/newlines into innerText. Preserve the
-    // exact DOM-text invariant on both sides, rather than compare innerText
-    // with toHaveText's textContent representation.
-    const originalNames = await section.getByTestId('programs-table').getByRole('row').allTextContents();
+    await expect(github.getByText('Connected as octocat', { exact: true })).toBeVisible();
+    // Page boot is outside S1's 20 s account-check window. Start a NEW real
+    // held check through the already-loaded row's Check again action.
+    f.holdCheck();
+    const checkStartedAt = performance.now();
+    let heldForMs: number | undefined;
+    const releaseCheck = () => {
+      if (heldForMs !== undefined) return;
+      f.releaseCheck();
+      heldForMs = performance.now() - checkStartedAt;
+      console.log(`R64 check hold: ${heldForMs.toFixed(1)} ms; S1 deadline: 20000 ms`);
+      expect(heldForMs, 'premise: hold exceeded the 20 s account-check deadline').toBeLessThan(20_000);
+    };
     let failing = true;
     let failures = 0;
-    await page.route(PROGRAMS_READ, async (route) => {
+    const failRefresh = async (route: Route) => {
       if (!failing) return route.continue();
       failures++;
       await route.fulfill({ status: 503, json: { error: 'Test Programs refresh unavailable.' } });
-    });
-    const stale = section.getByTestId('programs-refresh-error');
-    await expect(stale.getByText('Could not refresh — this list may be out of date.', { exact: true })).toBeVisible();
-    expect(failures, 'instrument: a later Programs GET really failed').toBeGreaterThan(0);
-    expect(await section.getByTestId('programs-table').getByRole('row').allTextContents(),
-      'the failed refresh retains every original row, cell and action').toEqual(originalNames);
-    await expect(stale.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
-    await programsEvidence(page, info, 'programs-stale-rows');
-    failing = false;
-    f.releaseCheck();
-    await stale.getByRole('button', { name: 'Retry', exact: true }).click();
-    await expect(github.getByText('Connected as octocat', { exact: true })).toBeVisible();
-    await expect(stale).toHaveCount(0);
+    };
+    try {
+      await github.getByRole('button', { name: 'Check again', exact: true }).click();
+      await expect(github.getByText('Checking the account…', { exact: true })).toBeVisible();
+      // A row's cells inject layout tabs/newlines into innerText. Preserve the
+      // exact DOM-text invariant on both sides, rather than compare innerText
+      // with toHaveText's textContent representation.
+      const originalNames = await section.getByTestId('programs-table').getByRole('row').allTextContents();
+      await page.route(PROGRAMS_READ, failRefresh);
+      const stale = section.getByTestId('programs-refresh-error');
+      await expect(stale.getByText('Could not refresh — this list may be out of date.', { exact: true })).toBeVisible();
+      expect(failures, 'instrument: a later Programs GET really failed').toBeGreaterThan(0);
+      expect(await section.getByTestId('programs-table').getByRole('row').allTextContents(),
+        'the failed refresh retains every original row, cell and action').toEqual(originalNames);
+      await expect(stale.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled();
+      // The row-retention assertion is complete. Release before slow evidence
+      // capture; reads still fail until the same real Retry step below.
+      releaseCheck();
+      await programsEvidence(page, info, 'programs-stale-rows');
+      failing = false;
+      await stale.getByRole('button', { name: 'Retry', exact: true }).click();
+      await expect(github.getByText('Connected as octocat', { exact: true })).toBeVisible();
+      await expect(stale).toHaveCount(0);
+    } finally {
+      try { releaseCheck(); }
+      finally { await page.unroute(PROGRAMS_READ, failRefresh); }
+    }
   });
 
   test('C-6: a failed immediate switch returns on with Not confirmed and Retry, then saves without a Save bar', async ({ page, programsS1: f }, info) => {
@@ -492,6 +514,27 @@ test('FR-075: all three Programs search results scroll their own setting into vi
         const result = page.getByTestId('settings-search-results').getByRole('link')
           .filter({ has: page.getByText(label, { exact: true }) });
         await expect(result).toHaveCount(1);
+        // Sample real browser motion at the clicked row's first current mark,
+        // not after several slow protocol/expectation round trips. No clock,
+        // animation, DOM attribute or scroll operation is changed by this probe.
+        await page.evaluate(() => {
+          const samples = new Map<Element, { animations: number; flashOnce: boolean }>();
+          Reflect.set(window, 'r64FlashSamples', samples);
+          const observer = new MutationObserver(() => {
+            for (const row of document.querySelectorAll('[data-settings-row-target]')) {
+              if (samples.has(row)) continue;
+              const animations = row.getAnimations();
+              samples.set(row, {
+                animations: animations.length,
+                flashOnce: animations.length === 1 && animations[0].effect?.getTiming().iterations === 1
+                  && Number(animations[0].effect?.getTiming().duration) > 0
+                  && ['running', 'finished'].includes(animations[0].playState),
+              });
+            }
+          });
+          Reflect.set(window, 'r64FlashObserver', observer);
+          observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-settings-row-target'] });
+        });
         await result.click();
         await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
         const witness = label === 'Connected programs'
@@ -509,17 +552,17 @@ test('FR-075: all three Programs search results scroll their own setting into vi
           // A mark on the whole section must not credit an off-screen switch.
           const rect = own.getBoundingClientRect();
           const receivers = Reflect.get(window, 'r63ScrollReceivers') as Element[];
-          const animations = row?.getAnimations() ?? [];
+          const samples = Reflect.get(window, 'r64FlashSamples') as Map<Element, { animations: number; flashOnce: boolean }>;
+          const early = row ? samples.get(row) : undefined;
+          (Reflect.get(window, 'r64FlashObserver') as MutationObserver).disconnect();
           return {
             ownRowIsMarked: row !== null && marked.length === 1 && marked[0] === row,
             current: row?.getAttribute('aria-current') === 'true',
             scrolled: row !== null && receivers.some((el) => el === row || row.contains(el)),
             inViewport: rect !== undefined && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth,
             focusOutsideRow: row !== null && !row.contains(document.activeElement),
-            animations: animations.length,
-            flashOnce: animations.length === 1 && animations[0].effect?.getTiming().iterations === 1
-              && Number(animations[0].effect?.getTiming().duration) > 0
-              && ['running', 'finished'].includes(animations[0].playState),
+            animations: early?.animations ?? -1, // missing observation must fail, even under reduced motion
+            flashOnce: early?.flashOnce ?? false,
           };
         });
         // Smooth scrolling is asynchronous. Wait for the named control itself
@@ -600,13 +643,13 @@ for (const operation of ['delete', 'add'] as const) {
     expect(ErrorResponse.parse(await response.json()).error, 'S1 exact error catalog; do not derive expected reason from output').toBe(reason);
     const errorNotice = page.locator('[role="alert"]').filter({ has: page.locator('button[aria-label="Dismiss"]') });
     await expect(errorNotice, 'the credential error toast, not the unrelated restart warning, must render').toBeVisible();
+    await expect(page.locator('[role="alert"]').filter({ hasText: reason }),
+      'RED S1 FR-048: the person must see the program name and Settings → Programs, not a generic refresh/retry').toBeVisible();
     expect(await page.evaluate(() => Reflect.get(window, 'r63CredentialSuccess')), 'S-128 refusal is never success').toEqual([]);
     await expect(page.getByRole('status').filter({ hasText: /Credential .* (saved|removed)/ })).toHaveCount(0);
     expect(await githubConnection(f.gateway), 'S-128: generic mutation leaves the connected account and generation unchanged').toEqual(before);
     expect((await f.gateway.apiFetch('GET', '/api/v1/secrets')).body, 'S-128: program secret metadata is unchanged').toEqual(secrets.body);
     await programsEvidence(page, info, `owned-key-${operation}-refusal`);
-    await expect(page.locator('[role="alert"]').filter({ hasText: reason }),
-      'RED S1 FR-048: the person must see the program name and Settings → Programs, not a generic refresh/retry').toBeVisible();
   });
 }
 
