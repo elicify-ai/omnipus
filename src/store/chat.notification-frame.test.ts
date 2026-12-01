@@ -34,7 +34,7 @@ describe('chat handleFrame → notifications store (#264)', () => {
         read: false,
         created_at_ms: 42,
         revision: 1,
-        target: { screen: 'agent', agent_id: 'agent-1' },
+        target: { screen: 'chat', session_id: 'sess-7' },
       },
     }
 
@@ -44,6 +44,11 @@ describe('chat handleFrame → notifications store (#264)', () => {
     expect(s.order).toEqual(['n-1'])
     expect(s.unreadCount).toBe(1)
     expect(s.byId['n-1'].type).toBe('schedule_failed')
-    expect(s.byId['n-1'].scheduleId).toBe('sched-7')
+    // G1 (§7.1 line 599, §7.6): the click-through session comes from
+    // `target.session_id`; the removed top-level `schedule_id` has no
+    // successor on the wire (the legacy internal field stays unset until
+    // WP-4 reworks navigation on `target`).
+    expect(s.byId['n-1'].sessionId).toBe('sess-7')
+    expect(s.byId['n-1'].scheduleId).toBeUndefined()
   })
 })

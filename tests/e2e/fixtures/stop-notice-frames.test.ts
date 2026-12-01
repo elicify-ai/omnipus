@@ -1,24 +1,49 @@
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ClientFrameTypes, parseFrameSafe, type ServerFrame, type WsConnection, type WsFrame } from '@/lib/ws'
-import { NotificationList } from '@/lib/api/generated/schemas'
 import { useChatStore, getMessages } from '@/store/chat'
 import { __resetFinishedTurnIdsForTests } from '@/store/chat/frames'
 import { isTurnFinished } from '@/store/chat/routing'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
-import { useNotificationsStore } from '@/store/notifications'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import inputs from './stop-notice-frames.json'
 
-// Oracle: round-2 requirement 1. JSON is INPUT captured from actual Go Stop
-// producers/REST projection, paired by the Go test, never the expected state.
-// Real: WS schema parser, chat router/reducer, buckets and notification store.
-// Fake: socket send edge only. This file lives in an existing CI fixture group.
+// DELETIONS (2026-12-01, RED phase for landing 1) — recorded for CHECK.
+//
+// This file previously drove 12 cases against the captured Stop-producer
+// outputs (`stop-notice-frames.json`, flat `notification` frames with
+// `notification_type: 'stop_notice'`). The frozen spec removes that surface:
+//
+// - notifications spec §6 "Removed and reserved", first bullet (D68):
+//   "`stop_notice` is removed from the centre: its three outcomes become a
+//   Warning system line in the chat where Stop was pressed (§11.2)."
+// - §7.1 line 599 / §7.2: the flat `notification` frame is replaced by the
+//   four strict frame types; the `NotificationKind` enum no longer contains
+//   `stop_notice` (pinned positively by src/lib/notifications-centre.contract.test.ts
+//   "rejects the removed stop_notice kind", DS-FRAME §20).
+// - §1.6 line 151: the replacement surface — §11 in-chat system lines — is
+//   OUT of landing 1 ("§11–§14" in the Out column), so the D68 successor
+//   behaviour has no browser-side test in this landing.
+//
+// Deleted because their requirement is gone (10 cases): the five scenario
+// cases (`approved`, `partial_and_failure`, `settlement_failure`,
+// `latch_expired`, `latch_no_session`) × two active-session states, which
+// asserted `stop_notice` entries in the notifications store
+// (`notices.order.map(...type).toStrictEqual(Array(count).fill('stop_notice'))`).
+// Deleted for lack of browser-side content (1 case): "keeps no-op/
+// empty-recipient outcomes silent" — its inputs are literally empty arrays
+// (`inputs.cases.approved_zero === []`, `inputs.cases.no_recipient === []`),
+// and the underlying requirement (a user-stopped run produces nothing) is
+// §8.1's own-actions rule (D31), tested on the producer side (Mac plan T-37).
+//
+// KEPT (1 case): the "instrument control" below — its input frames are genuine
+// `error` frames (real turn failure), it asserts only chat-reducer behaviour
+// (a real error closes its own reply), and it stays green: the requirement it
+// pins (turn-failure handling) is not touched by D68.
+
 const OWNER = inputs.owner_session_id
-const OTHER = 'stop-notice-other-live-chat'
 const PARTIAL = 'A newer reply is still running.'
-const CONTINUATION = ' It continued after the notice.'
 const socket = { send: vi.fn<WsConnection['send']>() }
 
 function reset() {
@@ -28,7 +53,6 @@ function reset() {
     useChatStore.setState(useChatStore.getInitialState(), true)
     useSessionStore.setState(useSessionStore.getInitialState(), true)
     useConnectionStore.setState(useConnectionStore.getInitialState(), true)
-    useNotificationsStore.setState({ byId: {}, order: [], unreadCount: 0 })
     useWorkspacesStore.setState({ activeWorkspaceId: 'stop-notice-workspace' })
     localStorage.clear()
     sessionStorage.clear()
@@ -82,96 +106,20 @@ function beginReply(sid: string, turn: string) {
   const bucket = useChatStore.getState().sessionsById[sid]
   expect(bucket.isStreaming).toBe(true)
   expect(bucket.activeTurnId).toBe(turn)
-  expect(getMessages(bucket).map((message) => message.content)).toContain(PARTIAL)
 }
 
-function replyState(sid: string) {
-  const b = useChatStore.getState().sessionsById[sid]
-  return structuredClone({
-    isStreaming: b.isStreaming,
-    activeTurnId: b.activeTurnId,
-    activeTurnAgentId: b.activeTurnAgentId,
-    messages: getMessages(b),
-    toolCalls: b.toolCalls,
-    toolCallOrder: b.toolCallOrder,
-    sessionTokens: b.sessionTokens,
-    sessionCost: b.sessionCost,
-  })
-}
-
-const scenarios = [
-  ['approved', 1],
-  ['partial_and_failure', 2],
-  ['settlement_failure', 1],
-  ['latch_expired', 1],
-  ['latch_no_session', 1],
-] as const
-
-describe('actual Stop outcome frames are non-terminal operational notices', () => {
-  for (const [name, count] of scenarios) {
-    for (const active of [OWNER, OTHER]) {
-      it(`${name}, active=${active}: preserves both live replies and their identities`, () => {
-        const ownerTurn = `${name}-replacement-owner-turn`
-        const otherTurn = `${name}-unrelated-current-turn`
-        beginReply(OWNER, ownerTurn)
-        if (name === 'partial_and_failure') {
-          // Same cancellation-routing setup as the actual SPA: an outstanding
-          // Stop for A, then foreground B. The partial response may acknowledge
-          // A; a later failure must never fall through onto B.
-          act(() => { useChatStore.getState().cancelStream(OWNER) })
-        }
-        beginReply(OTHER, otherTurn)
-        act(() => useSessionStore.getState().setActiveSession(active, 'mia'))
-        const beforeOwner = replyState(OWNER)
-        const beforeOther = replyState(OTHER)
-        for (const raw of inputs.cases[name]) deliver(raw)
-
-        expect(replyState(OWNER), 'an older Stop notice must not replace/finish the newer owner reply').toStrictEqual(beforeOwner)
-        expect(replyState(OTHER), 'another chat must remain completely intact').toStrictEqual(beforeOther)
-        expect(isTurnFinished(OWNER, ownerTurn)).toBe(false)
-        expect(isTurnFinished(OTHER, otherTurn)).toBe(false)
-        const notices = useNotificationsStore.getState()
-        expect(notices.order).toHaveLength(count)
-        expect(notices.order.map((id) => notices.byId[id].type)).toStrictEqual(Array(count).fill('stop_notice'))
-        expect(notices.order.every((id) => notices.byId[id].body.length > 0)).toBe(true)
-        expect(useConnectionStore.getState().connectionError).toBeNull()
-
-        // The unrelated live reply can still receive tokens on its original
-        // bubble; no hidden markTurnFinished or replacement placeholder.
-        deliver({ type: 'token', session_id: OTHER, agent_id: 'mia', turn_id: otherTurn, content: CONTINUATION })
-        const otherMessages = getMessages(useChatStore.getState().sessionsById[OTHER])
-        expect(otherMessages.filter((message) => message.role === 'assistant')).toHaveLength(1)
-        expect(otherMessages.find((message) => message.role === 'assistant')?.content).toBe(PARTIAL + CONTINUATION)
-
-        const reload = NotificationList.parse(inputs.lists[name])
-        expect(reload.items).toHaveLength(count)
-        act(() => useNotificationsStore.getState().hydrate(reload))
-        expect(useNotificationsStore.getState().order).toHaveLength(count)
-        expect(replyState(OWNER)).toStrictEqual(beforeOwner)
-        expect(useChatStore.getState().sessionsById[OTHER].isStreaming).toBe(true)
-      })
-    }
-  }
-
-  it('keeps no-op/empty-recipient outcomes silent', () => {
-    beginReply(OWNER, 'no-op-live-turn')
-    const before = replyState(OWNER)
-    for (const name of ['approved_zero', 'no_recipient'] as const) {
-      expect(inputs.cases[name]).toStrictEqual([])
-      for (const raw of inputs.cases[name]) deliver(raw)
-    }
-    expect(replyState(OWNER)).toStrictEqual(before)
-    expect(useNotificationsStore.getState().order).toStrictEqual([])
-  })
-
+describe('genuine turn failures still close their own reply (control kept from the former stop-notice suite)', () => {
   it('instrument control: a genuine turn error still closes its own reply', () => {
     beginReply(OWNER, 'genuine-error-turn')
     for (const raw of inputs.cases.real_turn_error_control) deliver(raw)
     const b = useChatStore.getState().sessionsById[OWNER]
     expect(b.isStreaming).toBe(false)
     expect(b.activeTurnId).toBeNull()
-    expect(getMessages(b).filter((message) => message.role === 'assistant').map(({ content, status }) => ({ content, status })))
-      .toStrictEqual([{ content: 'A real turn failed.', status: 'error' }])
+    expect(
+      getMessages(b)
+        .filter((message) => message.role === 'assistant')
+        .map(({ content, status }) => ({ content, status })),
+    ).toStrictEqual([{ content: 'A real turn failed.', status: 'error' }])
     expect(isTurnFinished(OWNER, 'genuine-error-turn')).toBe(true)
   })
 })

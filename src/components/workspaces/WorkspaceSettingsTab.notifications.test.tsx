@@ -1,0 +1,178 @@
+// WorkspaceSettingsTab.notifications.test.tsx — §9.3 "Workspace → Settings
+// tab": the "Notifications for this workspace" section (R-PREF-2, US-4).
+//
+// ORACLE: notifications spec §9.3 (the section, the per-field three-option
+// segmented control "Use global · On · Off", Needs-you shown locked,
+// "System-wide kinds are not listed (R-PREF-2)"), §9.1 (workspace overrides
+// exist for Tasks & plans and Needs-you kinds only, per field, resolved
+// independently — US-4 AC-6), §7.3 (the PATCH carries base_revision; "Use
+// global" removes the override). The kind/field counts below are derived from
+// §6: 5 Tasks & plans kinds + 3 Needs-you kinds are workspace-overridable →
+// 8 kinds × 2 fields = 16 overridable fields. Never the code under test.
+//
+// MOCK BOUNDARY: '@/lib/api' (REST) and the router only, per the harness of
+// WorkspaceSettingsTab.test.tsx; the preferences GET/ PATCH stand-ins answer
+// with harness fixtures shaped by the generated contract types.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { Workspace } from '@/lib/api'
+import type { NotificationPreferences, NotificationPreferencesUpdate } from '@/lib/api/generated/openapi-types'
+
+const apiMocks = vi.hoisted(() => ({
+  getNotificationPreferences: vi.fn<() => Promise<NotificationPreferences>>(),
+  updateNotificationPreferences: vi.fn<(u: NotificationPreferencesUpdate) => Promise<NotificationPreferences>>(),
+  fetchWorkspaceInstructions: vi.fn(),
+  updateWorkspaceInstructions: vi.fn(),
+  updateWorkspace: vi.fn(),
+}))
+
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
+  return { ...actual, useNavigate: () => vi.fn() }
+})
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchWorkspaceInstructions: () => apiMocks.fetchWorkspaceInstructions(),
+    updateWorkspaceInstructions: () => apiMocks.updateWorkspaceInstructions(),
+    updateWorkspace: () => apiMocks.updateWorkspace(),
+    getNotificationPreferences: () => apiMocks.getNotificationPreferences(),
+    updateNotificationPreferences: (u: NotificationPreferencesUpdate) => apiMocks.updateNotificationPreferences(u),
+  }
+})
+
+import { WorkspaceSettingsTab } from './WorkspaceSettingsTab'
+import { makePreferences } from '@/test/notifications-harness'
+
+const WORKSPACE_ID = 'ws-test-001'
+
+const mockWorkspace: Workspace = {
+  revision: '0'.repeat(64),
+  id: WORKSPACE_ID,
+  name: 'Test Workspace',
+  description: 'A test workspace',
+  status: 'active',
+  pinned: false,
+  pin_order: 0,
+  task_count: 0,
+  is_default: false,
+  core_team: [],
+  created_at: '2026-01-01T00:00:00Z',
+  updated_at: '2026-01-01T00:00:00Z',
+}
+
+function makeClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+function renderTab() {
+  return render(
+    <QueryClientProvider client={makeClient()}>
+      <WorkspaceSettingsTab workspace={mockWorkspace} />
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  apiMocks.fetchWorkspaceInstructions.mockResolvedValue({ content: '', revision: 'a'.repeat(64) })
+  apiMocks.getNotificationPreferences.mockResolvedValue(makePreferences())
+  apiMocks.updateNotificationPreferences.mockImplementation(async (u) => makePreferences({ revision: (u.base_revision ?? 0) + 1 }))
+})
+
+describe('§9.3 — Notifications for this workspace', () => {
+  it('the workspace settings carry the notifications section (§9.3)', () => {
+    renderTab()
+    expect(
+      screen.queryByText('Notifications for this workspace'),
+      'BLOCKED: §9.3 not implemented — the workspace Settings tab has no notifications section',
+    ).not.toBeNull()
+  })
+
+  it('offers per-field tri-state rows for exactly the 8 overridable kinds (§9.1, §9.3, R-PREF-2)', async () => {
+    renderTab()
+    expect(
+      screen.queryByText('Notifications for this workspace'),
+      'BLOCKED: §9.3 not implemented — the workspace Settings tab has no notifications section',
+    ).not.toBeNull()
+
+    await waitFor(
+      () => {
+        expect(screen.queryAllByRole('button', { name: 'Use global' }).length).toBeGreaterThan(0)
+      },
+      { timeout: 2000 },
+    ).catch(() => {
+      expect(
+        screen.queryAllByRole('button', { name: 'Use global' }).length,
+        'BLOCKED: §9.3 tri-state not implemented — "Use global · On · Off" per field',
+      ).toBeGreaterThan(0)
+    })
+
+    // §6 × §9.1: 5 Tasks & plans + 3 Needs-you kinds are overridable, per
+    // field → 16 tri-state fields. A 17th would mean a System-wide kind is
+    // listed — exactly what R-PREF-2 forbids.
+    expect(
+      screen.queryAllByRole('button', { name: 'Use global' }).length,
+      '§9.3/R-PREF-2: 8 kinds × 2 fields — and no System-wide kind among them',
+    ).toBe(16)
+
+    // Needs-you fields are shown locked: their Off options cannot be chosen.
+    const offOptions = screen.getAllByRole('button', { name: 'Off' })
+    expect(offOptions.length, 'each of the 16 fields offers Off').toBe(16)
+    const lockedOff = offOptions.filter((el) => el.hasAttribute('disabled'))
+    expect(lockedOff.length, '§9.3: the 6 Needs-you fields (3 kinds × 2) are locked').toBe(6)
+  })
+
+  it('setting a field On sends the workspace override in the PATCH; back to Use global removes it (§7.3, §9.1)', async () => {
+    renderTab()
+    const section = screen.queryByText('Notifications for this workspace')
+    expect(section, 'BLOCKED: §9.3 not implemented — the workspace notifications section').not.toBeNull()
+
+    await waitFor(
+      () => {
+        expect(screen.queryAllByRole('button', { name: 'Off' }).length).toBe(16)
+      },
+      { timeout: 2000 },
+    ).catch(() => {
+      expect(screen.queryAllByRole('button', { name: 'Off' }).length, 'BLOCKED: §9.3 tri-state rows missing').toBe(16)
+    })
+
+    // The first unlocked Off belongs to a Tasks & plans field (§6 order:
+    // needs-you rows render locked; the first selectable Off is overridable).
+    const firstFreeOff = screen.getAllByRole('button', { name: 'Off' }).find((el) => !el.hasAttribute('disabled'))
+    expect(firstFreeOff, 'setup: an unlocked Off option exists').toBeDefined()
+    fireEvent.click(firstFreeOff!)
+
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalled()
+    })
+    const sent = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
+    expect(sent?.base_revision, '§7.3: the PATCH carries base_revision').toBe(1)
+    const overrides = sent?.workspaces?.[WORKSPACE_ID] ?? {}
+    const overriddenKinds = Object.keys(overrides)
+    expect(
+      overriddenKinds.length,
+      '§9.1: exactly one field override is set for this workspace',
+    ).toBe(1)
+
+    // Back to "Use global": the override is removed (§9.2 — a field set to
+    // inherit removes that override).
+    apiMocks.updateNotificationPreferences.mockClear()
+    const useGlobal = screen.getAllByRole('button', { name: 'Use global' }).find((el) => !el.hasAttribute('disabled'))
+    expect(useGlobal, 'setup: an unlocked Use global option exists').toBeDefined()
+    fireEvent.click(useGlobal!)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalled()
+    })
+    const removed = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
+    const after = removed?.workspaces?.[WORKSPACE_ID] ?? {}
+    expect(
+      Object.keys(after).length,
+      '§9.2: Use global removes the override (the workspace drops toward empty)',
+    ).toBe(0)
+  })
+})

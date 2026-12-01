@@ -1,0 +1,272 @@
+// NotificationsSection.saveflow.test.tsx — §9.3 save flows and §9.2 update
+// protocol, browser-side: the unreadable-file confirm-and-replace flow, the
+// AutoSaveIndicator states ("Saved" / "Saving…" / "Not saved — Retry"), the
+// 409 preferences_changed flow (FormError + Reload settings, unsaved edit
+// kept), the 400 rejection flow (reason + revert), and the serialised
+// auto-saves rule (one request in flight per screen; later edits queued).
+//
+// ORACLE: notifications spec §9.3 state table, §9.2 (update protocol +
+// serialisation), §7.3 (the one 409 body, G2), §9.1 (load_state unreadable,
+// replace_unreadable). Never the code under test.
+//
+// MOCK BOUNDARY: '@/lib/api' (the REST client) only; sibling settings
+// sections stubbed as in src/components/screens/SettingsScreen.test.tsx.
+
+import { act } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { AboutInfo } from '@/lib/api'
+import type { NotificationPreferences, NotificationPreferencesUpdate } from '@/lib/api/generated/openapi-types'
+
+const apiMocks = vi.hoisted(() => ({
+  getNotificationPreferences: vi.fn<() => Promise<NotificationPreferences>>(),
+  updateNotificationPreferences: vi.fn<(u: NotificationPreferencesUpdate) => Promise<NotificationPreferences>>(),
+}))
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchAboutInfo: vi.fn().mockResolvedValue({
+      version: '0.1.0',
+      go_version: 'go1.24',
+      os: 'linux',
+      arch: 'amd64',
+      uptime_seconds: 100,
+    } satisfies AboutInfo),
+    getNotificationPreferences: () => apiMocks.getNotificationPreferences(),
+    updateNotificationPreferences: (u: NotificationPreferencesUpdate) => apiMocks.updateNotificationPreferences(u),
+  }
+})
+
+vi.mock('@/components/settings/ProvidersSection', () => ({ ProvidersSection: () => null }))
+vi.mock('@/components/settings/IntegrationsSection', () => ({ IntegrationsSection: () => null }))
+vi.mock('@/components/settings/SecuritySection', () => ({ SecuritySection: () => null }))
+vi.mock('@/components/settings/GatewaySection', () => ({ GatewaySection: () => null }))
+vi.mock('@/components/settings/DataSection', () => ({ DataSection: () => null }))
+vi.mock('@/components/settings/AboutSection', () => ({ AboutSection: () => null }))
+vi.mock('@/components/settings/DevicesSection', () => ({ DevicesSection: () => null }))
+vi.mock('@/components/settings/PerformanceSection', () => ({ PerformanceSection: () => null }))
+vi.mock('@/components/settings/ChatSection', () => ({ ChatSection: () => null }))
+vi.mock('@/components/settings/MemorySection', () => ({ MemorySection: () => null }))
+vi.mock('@/components/settings/ContextSection', () => ({ ContextSection: () => null }))
+
+import { SettingsScreen } from '@/components/screens/SettingsScreen'
+import { makePreferences } from '@/test/notifications-harness'
+
+function makeClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+function renderScreen() {
+  return render(
+    <QueryClientProvider client={makeClient()}>
+      <SettingsScreen />
+    </QueryClientProvider>,
+  )
+}
+
+async function openNotificationsSection(): Promise<HTMLButtonElement[]> {
+  const tab = screen.queryByRole('tab', { name: 'Notifications' })
+  expect(
+    tab,
+    'BLOCKED: §9.3 not implemented — Settings has no Notifications tab (new tab beside Chat)',
+  ).not.toBeNull()
+  fireEvent.click(tab!)
+  await waitFor(() => {
+    expect(screen.queryAllByRole('switch', { name: 'Notify me' }).length).toBeGreaterThan(0)
+  })
+  return screen.getAllByRole('switch', { name: 'Notify me' }) as HTMLButtonElement[]
+}
+
+// Radix Switch renders a button[role=switch][aria-checked]; its state is
+// aria-checked, never .checked (there is no input element).
+function isChecked(el: HTMLButtonElement): boolean {
+  return el.getAttribute('aria-checked') === 'true'
+}
+
+/** The first unlocked, ON Notify-me switch (§6: task_failed et al.). */
+function firstUnlockedOn(switches: HTMLButtonElement[]): HTMLButtonElement {
+  const chosen = switches.find((el) => !el.disabled && isChecked(el))
+  expect(chosen, 'setup: an unlocked, ON switch exists among the §6 defaults').toBeDefined()
+  return chosen!
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  apiMocks.getNotificationPreferences.mockResolvedValue(makePreferences())
+  apiMocks.updateNotificationPreferences.mockImplementation(async (u) =>
+    makePreferences({ revision: (u.base_revision ?? 0) + 1 }),
+  )
+})
+
+describe('§9.3 save flows', () => {
+  it('a save shows "Saving…" then "Saved" (AutoSaveIndicator states, §9.3)', async () => {
+    let resolveSave: (p: NotificationPreferences) => void = () => {}
+    apiMocks.updateNotificationPreferences.mockImplementationOnce(
+      () => new Promise<NotificationPreferences>((resolve) => (resolveSave = resolve)),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches)
+
+    fireEvent.click(target)
+    expect(
+      await screen.findByText('Saving…', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §9.3 auto-save not implemented — flipping a switch saves without an explicit Save button and shows "Saving…"',
+    ).not.toBeNull()
+    await act(async () => {
+      resolveSave(makePreferences({ revision: 2 }))
+    })
+    expect(await screen.findByText('Saved', {}, { timeout: 2000 }), '§9.3: the indicator ends at "Saved"').not.toBeNull()
+  })
+
+  it('a failed save shows "Not saved — Retry" (§9.3)', async () => {
+    apiMocks.updateNotificationPreferences.mockRejectedValueOnce(new Error('network down'))
+    renderScreen()
+    const switches = await openNotificationsSection()
+
+    fireEvent.click(firstUnlockedOn(switches))
+    expect(
+      await screen.findByText('Not saved — Retry', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §9.3 save-failure not implemented — the indicator must show "Not saved — Retry"',
+    ).not.toBeNull()
+  })
+
+  it('409 preferences_changed: FormError "These settings changed in another tab." with Reload settings; the edit stays visible (§7.3, §9.3)', async () => {
+    const current = makePreferences({ revision: 9 })
+    apiMocks.updateNotificationPreferences.mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { status: 409, code: 'preferences_changed', body: { error: 'conflict', code: 'preferences_changed', current } }),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches)
+    const wasChecked = isChecked(target)
+
+    fireEvent.click(target)
+    expect(
+      await screen.findByText('These settings changed in another tab.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §9.3 save conflict not implemented — the pinned FormError copy',
+    ).not.toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Reload settings' }),
+      '§9.3: the conflict offers Reload settings',
+    ).not.toBeNull()
+    expect(
+      isChecked(target),
+      '§9.3: the unsaved edit is kept visible until reload',
+    ).toBe(!wasChecked)
+
+    // Reload settings refetches and the switches reflect the current truth.
+    fireEvent.click(screen.getByRole('button', { name: 'Reload settings' }))
+    await waitFor(() => {
+      expect(apiMocks.getNotificationPreferences.mock.calls.length).toBeGreaterThanOrEqual(2)
+    })
+  })
+
+  it('400: the FormError shows the reason and the switch returns to its saved value (§9.3, §9.2)', async () => {
+    apiMocks.updateNotificationPreferences.mockRejectedValueOnce(
+      Object.assign(new Error('locked'), { status: 400, code: 'notification_switch_locked' }),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches)
+    const savedValue = isChecked(target)
+
+    fireEvent.click(target)
+    const alert = await screen.findByRole('alert', {}, { timeout: 2000 }).catch(() => null)
+    expect(
+      alert,
+      'BLOCKED: §9.3 save rejection not implemented — a FormError announces the reason',
+    ).not.toBeNull()
+    await waitFor(
+      () => {
+        expect(
+          isChecked(target),
+          '§9.3: the switch returns to its saved value after the 400',
+        ).toBe(savedValue)
+      },
+      { timeout: 2000 },
+    )
+  })
+
+  it('serialised auto-saves: one request in flight; the next edit queues until it lands (§9.2)', async () => {
+    let resolveFirst: (p: NotificationPreferences) => void = () => {}
+    apiMocks.updateNotificationPreferences.mockImplementationOnce(
+      () => new Promise<NotificationPreferences>((resolve) => (resolveFirst = resolve)),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const first = firstUnlockedOn(switches)
+    const second = switches.filter((el) => !el.disabled && el !== first)[1]
+
+    fireEvent.click(first)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.click(second)
+    expect(
+      apiMocks.updateNotificationPreferences,
+      'BLOCKED: §9.2 serialised auto-saves not implemented — a second edit while one save is in flight must queue, not fire',
+    ).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveFirst(makePreferences({ revision: 2 }))
+    })
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
+    })
+  })
+})
+
+describe('§9.1 unreadable file — confirm before replacing', () => {
+  it('unreadable: the banner shows, and the first save confirms then sends replace_unreadable: true (§9.1, §9.2, §9.3)', async () => {
+    apiMocks.getNotificationPreferences.mockResolvedValue(
+      makePreferences({ load_state: 'unreadable' }),
+    )
+    // The fake server answers any PATCH; the assertion below is what the
+    // BROWSER SENT (replace_unreadable), not what the server did with it.
+    apiMocks.updateNotificationPreferences.mockImplementation(async (u) =>
+      makePreferences({ revision: (u.base_revision ?? 0) + 1 }),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+
+    expect(
+      screen.queryByText('Your saved notification settings could not be read. Defaults are in effect.'),
+      'BLOCKED: §9.3 unreadable state not implemented — the pinned banner copy with Retry',
+    ).not.toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' }),
+      '§9.3: the unreadable banner offers Retry',
+    ).not.toBeNull()
+
+    const target = firstUnlockedOn(switches)
+    fireEvent.click(target)
+
+    // The FIRST save opens the confirm-dialog "Replace the saved settings?".
+    const dialog = await screen.findByRole('alertdialog', {}, { timeout: 2000 }).catch(() => null)
+    expect(
+      dialog,
+      'BLOCKED: §9.1 replace-unreadable confirm not implemented — the first save must ask before replacing',
+    ).not.toBeNull()
+    expect(
+      within(dialog!).queryByText('Replace the saved settings?'),
+      '§9.3: the confirm-dialog carries the pinned copy',
+    ).not.toBeNull()
+
+    const confirm = dialog!.querySelector('[data-confirm-dialog-action]') as HTMLButtonElement | null
+    expect(confirm, 'the catalogue confirm-dialog exposes its confirm action').not.toBeNull()
+    await act(async () => {
+      fireEvent.click(confirm!)
+    })
+    await waitFor(() => {
+      const sent = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
+      expect(
+        sent?.replace_unreadable,
+        'BLOCKED: §9.2 replace_unreadable not sent — the confirmed save must carry replace_unreadable: true',
+      ).toBe(true)
+    })
+  })
+})

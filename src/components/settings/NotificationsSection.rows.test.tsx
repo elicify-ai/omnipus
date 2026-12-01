@@ -1,0 +1,192 @@
+// NotificationsSection.rows.test.tsx — §9.3 "Settings → Notifications" (new
+// tab beside Chat in SettingsScreen): the row structure (R-PREF-1), the 11
+// landing-1 kinds only (§1.6), the Needs-you locks with their copy (§9.1,
+// D69/D67), the "Also pop up" disable rule (§9.1), and the Loading /
+// Load-failed / defaults states of §9.3's state table.
+//
+// ORACLE: notifications spec §9.3 (UI + state table), §9.1 (locks, the
+// disable rule, load_state), §1.6 line 154 (exactly the 11 produced kinds in
+// the settings screens), §6 (the kind → category grouping). Never the code
+// under test.
+//
+// MOCK BOUNDARY: '@/lib/api' (the REST client) only — the preferences GET is
+// answered with harness fixtures shaped by the generated contract types; the
+// sibling settings sections are stubbed to keep the render light (same as
+// src/components/screens/SettingsScreen.test.tsx). No production component
+// under test is stubbed.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import type { AboutInfo } from '@/lib/api'
+import type { NotificationPreferences } from '@/lib/api/generated/openapi-types'
+
+const apiMocks = vi.hoisted(() => ({
+  getNotificationPreferences: vi.fn<() => Promise<NotificationPreferences>>(),
+}))
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchAboutInfo: vi.fn().mockResolvedValue({
+      version: '0.1.0',
+      go_version: 'go1.24',
+      os: 'linux',
+      arch: 'amd64',
+      uptime_seconds: 100,
+    } satisfies AboutInfo),
+    getNotificationPreferences: () => apiMocks.getNotificationPreferences(),
+  }
+})
+
+vi.mock('@/components/settings/ProvidersSection', () => ({ ProvidersSection: () => null }))
+vi.mock('@/components/settings/IntegrationsSection', () => ({ IntegrationsSection: () => null }))
+vi.mock('@/components/settings/SecuritySection', () => ({ SecuritySection: () => null }))
+vi.mock('@/components/settings/GatewaySection', () => ({ GatewaySection: () => null }))
+vi.mock('@/components/settings/DataSection', () => ({ DataSection: () => null }))
+vi.mock('@/components/settings/AboutSection', () => ({ AboutSection: () => null }))
+vi.mock('@/components/settings/DevicesSection', () => ({ DevicesSection: () => null }))
+vi.mock('@/components/settings/PerformanceSection', () => ({ PerformanceSection: () => null }))
+vi.mock('@/components/settings/ChatSection', () => ({ ChatSection: () => null }))
+vi.mock('@/components/settings/MemorySection', () => ({ MemorySection: () => null }))
+vi.mock('@/components/settings/ContextSection', () => ({ ContextSection: () => null }))
+
+import { SettingsScreen } from '@/components/screens/SettingsScreen'
+import { makePreferences } from '@/test/notifications-harness'
+
+function makeClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+}
+
+function renderScreen() {
+  return render(
+    <QueryClientProvider client={makeClient()}>
+      <SettingsScreen />
+    </QueryClientProvider>,
+  )
+}
+
+function notificationsTab(): HTMLElement {
+  const tab = screen.queryByRole('tab', { name: 'Notifications' })
+  expect(
+    tab,
+    'BLOCKED: §9.3 not implemented — Settings has no Notifications tab (new tab beside Chat)',
+  ).not.toBeNull()
+  return tab!
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  apiMocks.getNotificationPreferences.mockResolvedValue(makePreferences())
+})
+
+describe('§9.3 — the tab, the rows and the locks', () => {
+  it('Settings has a Notifications tab (§9.3)', () => {
+    renderScreen()
+    notificationsTab()
+  })
+
+  it('lists exactly the 11 landing-1 kinds with Notify me and Also pop up switches (§1.6, §9.3)', async () => {
+    renderScreen()
+    fireEvent.click(notificationsTab())
+
+    // Exactly 11 of each switch — a 12th row (a landing-2 kind, §1.6) would
+    // break this count; so would a missing row.
+    await waitFor(() => {
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+    })
+    expect(screen.getAllByRole('switch', { name: 'Also pop up' })).toHaveLength(11)
+
+    // §9.3: three category groups.
+    expect(screen.getByText('Needs you'), 'the Needs you group').toBeInTheDocument()
+    expect(screen.getByText('Tasks & plans'), 'the Tasks & plans group').toBeInTheDocument()
+    expect(screen.getByText('System-wide'), 'the System-wide group').toBeInTheDocument()
+  })
+
+  it('the three Needs-you rows are locked on with their copy (§9.1, D69)', async () => {
+    renderScreen()
+    fireEvent.click(notificationsTab())
+
+    await waitFor(() => {
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+    })
+    // Both switches of the three Needs-you kinds are on and locked (disabled).
+    const locked = screen.getAllByRole('switch').filter((el) => (el as HTMLInputElement).disabled)
+    expect(locked.length, '§9.1: exactly the 6 switches of the 3 Needs-you kinds are locked').toBe(6)
+    for (const el of locked) {
+      expect(el, 'D69: a locked switch is always on').toBeChecked()
+    }
+    const copies = screen.getAllByText('Always on — an agent is waiting for you')
+    expect(copies.length, '§9.3: the lock copy shows on every Needs-you row').toBe(3)
+  })
+
+  it('"Also pop up" is disabled where "Notify me" is off (§9.1)', async () => {
+    renderScreen()
+    fireEvent.click(notificationsTab())
+
+    await waitFor(() => {
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+    })
+    const notify = screen.getAllByRole('switch', { name: 'Notify me' })
+    const popups = screen.getAllByRole('switch', { name: 'Also pop up' })
+    // §6 landing-1 defaults: task_started, task_finished, goal_reached and
+    // goal_given_up ship Notify me off (the pairs are asserted by position,
+    // not by naming a kind's display label, which §9.3 leaves to the UI).
+    // Every off-notify switch has a disabled pop-up sibling; knowledge_drift
+    // (notify on, pop-up off) must stay ENABLED — off is not disabled.
+    const offNotify = notify.filter((el) => el.getAttribute('aria-checked') !== 'true')
+    expect(offNotify.length, '§6: four kinds ship with Notify me off').toBe(4)
+    const notifyIndex = new Map(notify.map((el, i) => [el, i]))
+    for (const el of offNotify) {
+      expect(
+        popups[notifyIndex.get(el)!],
+        '§9.1: Also pop up is disabled while Notify me is off',
+      ).toBeDisabled()
+    }
+  })
+})
+
+describe('§9.3 state table — Loading, Load failed, defaults', () => {
+  it('Loading: skeleton while the preferences fetch is in flight, no switches', async () => {
+    apiMocks.getNotificationPreferences.mockReturnValueOnce(new Promise<NotificationPreferences>(() => {}))
+    renderScreen()
+    fireEvent.click(notificationsTab())
+
+    await waitFor(() => {
+      expect(apiMocks.getNotificationPreferences).toHaveBeenCalled()
+    })
+    expect(
+      document.querySelector('.skeleton-shimmer'),
+      'BLOCKED: §9.3 Loading not implemented — skeleton rows while the fetch is in flight',
+    ).not.toBeNull()
+    expect(screen.queryAllByRole('switch').length, '§9.3: no switches while loading').toBe(0)
+  })
+
+  it('Load failed: query-error-state with Retry and NO switches (never default-looking switches)', async () => {
+    apiMocks.getNotificationPreferences.mockRejectedValueOnce(new Error('gateway down'))
+    renderScreen()
+    fireEvent.click(notificationsTab())
+
+    const failed = await waitFor(
+      () => screen.getByTestId('query-error-state'),
+      { timeout: 2000 },
+    ).catch(() => null)
+    expect(
+      failed,
+      'BLOCKED: §9.3 Load failed not implemented — query-error-state with Retry',
+    ).not.toBeNull()
+    expect(screen.getAllByRole('switch').length, '§9.3: no switches on a failed load').toBe(0)
+  })
+
+  it('load_state "defaults" renders the switches like "ok" (§9.1: a fresh install is normal)', async () => {
+    apiMocks.getNotificationPreferences.mockResolvedValueOnce(makePreferences({ load_state: 'defaults' }))
+    renderScreen()
+    fireEvent.click(notificationsTab())
+
+    await waitFor(() => {
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+    })
+    expect(screen.queryByTestId('query-error-state'), 'defaults is a healthy state').toBeNull()
+  })
+})

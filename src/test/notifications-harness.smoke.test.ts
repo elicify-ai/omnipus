@@ -1,15 +1,15 @@
-// notifications-harness.smoke.test.ts — smoke test for the PROVISIONAL
-// Notifications #1604 harness (src/test/notifications-harness.ts).
+// notifications-harness.smoke.test.ts — smoke test for the Notifications
+// landing-1 harness (src/test/notifications-harness.ts).
 //
 // This file proves ONE thing only: the harness plumbing itself works — a fed
 // frame is received by a consumer, and the fake REST layer returns the §7.3
 // response shapes with spec-derived failure codes. It asserts NOTHING about
-// the notification centre feature: no production centre/store code exists yet
-// (WP-0 contracts are unpushed; spec in grill round 3), and feature behaviour
-// is RED's job once it does.
+// the notification centre feature: WP-4 UI/store behaviour is RED's subject in
+// the dedicated test files, not here.
 //
-// Every expected value below is derived from the spec snapshot sections cited
-// in the assertion comment (§7.1–§7.3, §9.2), never from running product code.
+// Every expected value below is derived from the frozen spec
+// (docs/internal/specs/notifications-spec.md, sections cited per assertion),
+// never from running product code.
 
 import { describe, expect, it } from 'vitest'
 
@@ -18,7 +18,8 @@ import {
   FakeNotificationPushChannel,
   FakeNotificationsRestApi,
   NotificationStoreSink,
-  ALL_NOTIFICATION_KINDS,
+  LANDING1_KINDS,
+  LANDING2_KINDS,
   makeClearedFrame,
   makeChangedFrame,
   makeCreatedFrame,
@@ -29,7 +30,7 @@ import {
   makePreferencesUpdate,
 } from './notifications-harness'
 
-describe('notifications harness: fixture builders produce the §7 shapes', () => {
+describe('notifications harness: fixture builders produce the frozen §7 shapes', () => {
   it('makeNotification fills every §7.1 required field with §6-derived category, severity and target', () => {
     // §6 catalogue row for task_failed: tasks_plans / error / On / task screen;
     // §7.6: a task target requires workspace_id + task_id.
@@ -40,28 +41,37 @@ describe('notifications harness: fixture builders produce the §7 shapes', () =>
     expect(n.severity).toBe('error')
     expect(n.read).toBe(false)
     expect(n.revision).toBe(1)
-    expect(n.persisted).toBe(true)
-    expect(n.live_seq).toBe(0)
     expect(n.target.screen).toBe('task')
     expect(n.target.workspace_id).toBe('ws-fixture')
     expect(n.target.task_id).toBe('task-fixture')
+    // Founder N2 = A: the volatile mode is gone — a fixture must not carry
+    // `persisted` or `live_seq` (§7.1, §8.4.2 "Removed 2026-12-01").
+    expect(Object.hasOwn(n, 'persisted')).toBe(false)
+    expect(Object.hasOwn(n, 'live_seq')).toBe(false)
   })
 
-  it('a needs_you kind gets the locked §6 row and a chat target with a session id', () => {
-    // §6: approval_requested — needs_you / needs_you severity; §7.6: a chat
-    // target requires session_id.
+  it('a needs_you kind gets the locked §6 row and a chat target with a session id inside target (G1)', () => {
+    // §6: approval_requested — needs_you / needs_you severity; §7.6 + §7.1
+    // line 599: session_id lives in `target`, schedule_id is removed.
     const n = makeNotification({ type: 'approval_requested' })
     expect(n.category).toBe('needs_you')
     expect(n.severity).toBe('needs_you')
     expect(n.target.screen).toBe('chat')
     expect(n.target.session_id).toBe('session-fixture')
+    expect(Object.hasOwn(n, 'schedule_id')).toBe(false)
+    expect(Object.hasOwn(n, 'session_id')).toBe(false)
   })
 
-  it('exposes all 19 Part-1 kinds (§6: the catalogue is closed)', () => {
-    expect(ALL_NOTIFICATION_KINDS).toHaveLength(19)
-    expect(ALL_NOTIFICATION_KINDS).toContain('knowledge_drift')
-    expect(ALL_NOTIFICATION_KINDS).not.toContain('stop_notice') // removed, §6
-    expect(ALL_NOTIFICATION_KINDS).not.toContain('notification_delivery_failed') // Part-2 only, §6
+  it('exposes the 11 landing-1 kinds and the 8 landing-2 kinds separately (§1.6)', () => {
+    expect(LANDING1_KINDS).toHaveLength(11)
+    expect(LANDING2_KINDS).toHaveLength(8)
+    // §6: stop_notice is removed (D68), notification_delivery_failed is Part-2
+    // reserved — neither is a kind at all.
+    expect(LANDING1_KINDS).not.toContain('stop_notice')
+    expect(LANDING1_KINDS).not.toContain('notification_delivery_failed')
+    // §1.6: the 8 incident/memory/disk kinds are landing 2.
+    expect(LANDING2_KINDS).toContain('provider_unreachable')
+    expect(LANDING2_KINDS).toContain('resources_low')
   })
 
   it('makeNotificationList derives unread_count from read:false items (§7.1)', () => {
@@ -72,13 +82,19 @@ describe('notifications harness: fixture builders produce the §7 shapes', () =>
     expect(list.items).toHaveLength(2)
     expect(list.unread_count).toBe(1)
     expect(list.revision).toBe(1)
-    expect(list.live_seq).toBe(0)
+    expect(Object.hasOwn(list, 'live_seq')).toBe(false) // N2 = A
   })
 
-  it('makePreferences defaults global switches to the §6 per-kind defaults and locks the three Needs-you kinds', () => {
+  it('makePreferences carries exactly the 11 landing-1 catalogue kinds and locks the three Needs-you kinds', () => {
     const prefs = makePreferences()
     expect(prefs.load_state).toBe('ok')
-    expect(prefs.catalogue).toHaveLength(19)
+    // §1.6 line 154: GET /notification-preferences lists ONLY the 11 produced
+    // kinds; the settings screens likewise.
+    expect(prefs.catalogue).toHaveLength(11)
+    for (const kind of LANDING2_KINDS) {
+      expect(prefs.catalogue.some((row) => row.kind === kind)).toBe(false)
+      expect(Object.hasOwn(prefs.global, kind)).toBe(false)
+    }
     // §6: task_finished Off/Off, task_failed On/On, knowledge_drift On but pop-up Off.
     expect(prefs.global.task_finished).toEqual({ notify: false, popup: false })
     expect(prefs.global.task_failed).toEqual({ notify: true, popup: true })
@@ -136,7 +152,7 @@ describe('notifications harness: fake push channel delivers §7.2 frames to a co
     channel.emit(makeCreatedFrame(makeNotification({ id: 'c-2' })))
     channel.emit(makeCreatedFrame(makeNotification({ id: 'c-3', read: true })))
 
-    channel.emit(makeClearedFrame(['c-1', 'c-2'], { revision: 7, live_seq: 0 }))
+    channel.emit(makeClearedFrame(['c-1', 'c-2'], { revision: 7 }))
     expect(sink.items.has('c-1')).toBe(false)
     expect(sink.items.has('c-2')).toBe(false)
     expect(sink.items.has('c-3')).toBe(true)
@@ -149,7 +165,7 @@ describe('notifications harness: fake push channel delivers §7.2 frames to a co
     expect(sink.removals).toEqual(['c-1', 'c-2', 'c-1', 'c-2']) // recorded, not fatal
   })
 
-  it('a notification_deleted frame removes one item and carries both counters (§7.2)', () => {
+  it('a notification_deleted frame removes one item and carries only id + revision (§7.2, N2 = A)', () => {
     const channel = new FakeNotificationPushChannel()
     const sink = new NotificationStoreSink()
     channel.subscribe((frame) => sink.applyFrame(frame))
@@ -158,29 +174,29 @@ describe('notifications harness: fake push channel delivers §7.2 frames to a co
     // The item must be present BEFORE the removal frame — otherwise the
     // removal assertion below could hold vacuously (nothing was ever there).
     expect(sink.items.has('d-1')).toBe(true)
-    channel.emit(makeDeletedFrame('d-1', { revision: 9, live_seq: 3 }))
+    channel.emit(makeDeletedFrame('d-1', { revision: 9 }))
     expect(sink.items.has('d-1')).toBe(false)
 
-    const frame = makeDeletedFrame('d-1', { revision: 9, live_seq: 3 })
+    const frame = makeDeletedFrame('d-1', { revision: 9 })
     expect(frame.type).toBe('notification_deleted')
-    if (frame.type === 'notification_deleted') {
-      expect(frame.revision).toBe(9)
-      expect(frame.live_seq).toBe(3)
-    }
+    expect(frame.revision).toBe(9)
+    // N2 = A: no live_seq on removal frames.
+    expect(Object.hasOwn(frame, 'live_seq')).toBe(false)
+    const cleared = makeClearedFrame(['x'], { revision: 3 })
+    expect(Object.hasOwn(cleared, 'live_seq')).toBe(false)
   })
 })
 
 describe('notifications harness: fake REST layer answers the §7.3 surface', () => {
   it('lists the seeded dataset and reports 404 when deleting an unknown id (§7.3)', async () => {
     const api = new FakeNotificationsRestApi()
-    const seeded = makeNotificationList([makeNotification({ id: 'kept-1' })], { revision: 4, live_seq: 2 })
+    const seeded = makeNotificationList([makeNotification({ id: 'kept-1' })], { revision: 4 })
     api.seed(seeded)
 
     const listed = await api.listNotifications()
     expect(listed.items.map((n) => n.id)).toEqual(['kept-1'])
     expect(listed.unread_count).toBe(1)
     expect(listed.revision).toBe(4)
-    expect(listed.live_seq).toBe(2)
 
     const err = await api.deleteNotification('never-existed').then(
       () => null,
@@ -203,7 +219,7 @@ describe('notifications harness: fake REST layer answers the §7.3 surface', () 
     expect(after.items).toHaveLength(0)
   })
 
-  it('rejects a stale base_revision with 409 preferences_changed carrying the current preferences (§9.2)', async () => {
+  it('rejects a stale base_revision with the ONE 409 body, current present (G2, §7.3)', async () => {
     const prefs = makePreferences({ revision: 5 })
     const api = new FakeNotificationsRestApi(prefs)
     const err = await api.updateNotificationPreferences(makePreferencesUpdate({ base_revision: 4 })).then(
@@ -214,10 +230,14 @@ describe('notifications harness: fake REST layer answers the §7.3 surface', () 
     const conflict = err as FakeApiError
     expect(conflict.status).toBe(409)
     expect(conflict.code).toBe('preferences_changed')
-    expect(conflict.body).toBe(prefs) // §7.3: the body is the current preferences
+    // G2: body is NotificationPreferencesConflict; `current` present here and
+    // carries the current preferences.
+    const body = conflict.body as { code: string; current?: unknown }
+    expect(body.code).toBe('preferences_changed')
+    expect(body.current).toBe(prefs)
   })
 
-  it('refuses an update while unreadable without replace_unreadable, and accepts it with the flag (§9.1, §9.2)', async () => {
+  it('refuses an update while unreadable without replace_unreadable (no current), and accepts it with the flag (§9.1, §9.2, G2)', async () => {
     const prefs = makePreferences({ revision: 2, load_state: 'unreadable' })
     const api = new FakeNotificationsRestApi(prefs)
 
@@ -230,6 +250,8 @@ describe('notifications harness: fake REST layer answers the §7.3 surface', () 
     expect(refused).toBeInstanceOf(FakeApiError)
     expect((refused as FakeApiError).status).toBe(409)
     expect((refused as FakeApiError).code).toBe('preferences_unreadable')
+    // G2: `current` is ABSENT for preferences_unreadable.
+    expect(((refused as FakeApiError).body as { current?: unknown }).current).toBeUndefined()
 
     const accepted = await api.updateNotificationPreferences(
       makePreferencesUpdate({ base_revision: 2, replace_unreadable: true, global: { task_failed: { notify: false } } }),
@@ -239,21 +261,20 @@ describe('notifications harness: fake REST layer answers the §7.3 surface', () 
     expect(accepted.load_state).toBe('unreadable') // the fake flips nothing server-side; the UI owns that flow
   })
 
-  it('failNext injects a one-shot failure, then the op recovers (harness failure injection)', async () => {
+  it('failNext injects a one-shot 500 notification_store_unwritable, then the op recovers (§7.3 mark-read failure)', async () => {
     const api = new FakeNotificationsRestApi()
-    api.seed(makeNotificationList([]))
-    api.failNext('list', 500, 'notification_store_unwritable')
+    api.seed(makeNotificationList([makeNotification({ id: 'mr-1' })]))
+    api.failNext('markRead', 500, 'notification_store_unwritable')
 
-    const err = await api.listNotifications().then(
+    const err = await api.markNotificationRead('mr-1').then(
       () => null,
       (e: unknown) => e,
     )
     expect(err).toBeInstanceOf(FakeApiError)
     expect((err as FakeApiError).status).toBe(500)
     expect((err as FakeApiError).code).toBe('notification_store_unwritable')
-
-    const recovered = await api.listNotifications()
-    expect(recovered.items).toEqual([])
+    // §7.3: "nothing changed, nothing pushed" — the item stays unread.
+    expect((await api.listNotifications()).items[0]?.read).toBe(false)
   })
 
   it('records every call so tests can assert what the code under test invoked', async () => {

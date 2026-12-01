@@ -1,11 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, within, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 
 import { NotificationPanel } from './NotificationPanel'
 import { useUiStore } from '@/store/ui'
 import { useNotificationsStore } from '@/store/notifications'
 import type { Notification, NotificationCreatedFrame } from '@/lib/api/generated/asyncapi-types'
-import * as telemetry from '@/lib/telemetry'
 
 const mockNavigate = vi.fn()
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -120,13 +119,25 @@ describe('NotificationPanel (#264)', () => {
     })
   })
 
-  it('clicking a schedule notification navigates to the Board tab', () => {
+  it('clicking an agent-target entry navigates to that agent (§7.6)', () => {
+    // §7.6: a gateway schedule job that failed before any session existed
+    // carries target { screen: 'agent', agent_id } and "opening it shows that
+    // agent" (S-19). RED gate: the panel still routes only the legacy
+    // sessionId path — target-aware navigation is WP-4 (§8.6 row action).
     useNotificationsStore.getState().apply(frame({ id: 's', title: 'Sched' }))
 
     render(<NotificationPanel />)
     fireEvent.click(screen.getByText('Sched'))
 
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/tasks' })
+    expect(
+      mockNavigate,
+      'BLOCKED: §7.6 target navigation not implemented — an agent target must open that agent',
+    ).toHaveBeenCalled()
+    const arg = mockNavigate.mock.calls[0]?.[0] as unknown
+    expect(
+      JSON.stringify(arg),
+      '§7.6: the destination must address the target\'s agent (agent-1)',
+    ).toContain('agent-1')
   })
 
   it('does not render the mark-all-read action when nothing is unread', () => {
@@ -141,35 +152,34 @@ describe('NotificationPanel (#264)', () => {
     expect(within(region.closest('button')!).getByText('Schedule failed')).toBeInTheDocument()
   })
 
-  describe('best-effort mark-read failures — observability without UI disruption', () => {
+  describe('mark-read rejected with 500 — the frozen §8.6 behaviour', () => {
     afterEach(() => {
       vi.restoreAllMocks()
     })
 
-    it('logs a telemetry event when markNotificationRead fails, with no error UI', async () => {
-      markNotificationRead.mockImplementationOnce(() => Promise.reject(new Error('network down')))
-      const logErrorSpy = vi.spyOn(telemetry, 'logError')
+    // §8.6 Mutation failed row: "A mark read or mark all read rejected with
+    // 500 `notification_store_unwritable` leaves the items unread." The old
+    // best-effort behaviour (optimistic read kept on failure) is superseded.
+    function storeUnwritable(): Promise<never> {
+      return Promise.reject(Object.assign(new Error('store unwritable'), { status: 500, code: 'notification_store_unwritable' }))
+    }
+
+    it('a rejected mark-read leaves the item unread (§8.6 Mutation failed)', async () => {
+      markNotificationRead.mockImplementationOnce(storeUnwritable)
 
       useNotificationsStore.getState().apply(frame({ id: 'a', title: 'Go', session_id: 'sess-3' }))
       render(<NotificationPanel />)
       fireEvent.click(screen.getByText('Go'))
 
-      // The optimistic local read state applies immediately regardless of
-      // the pending server call's outcome — no error toast, no reverted state.
-      expect(useNotificationsStore.getState().byId['a'].read).toBe(true)
-
-      await waitFor(() => {
-        expect(logErrorSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ event: 'notificationMarkReadFailed', notificationId: 'a' })
-        )
-      })
-      // Still no error UI surfaced anywhere in the document.
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(
+        useNotificationsStore.getState().byId['a']?.read,
+        'BLOCKED: §8.6 mark-read 500 leaves the item unread — not implemented',
+      ).toBe(false)
+      expect(useNotificationsStore.getState().unreadCount, '§8.6: the unread badge is unchanged').toBe(1)
     })
 
-    it('logs a telemetry event when markAllNotificationsRead fails, with no error UI', async () => {
-      markAllNotificationsRead.mockImplementationOnce(() => Promise.reject(new Error('network down')))
-      const logErrorSpy = vi.spyOn(telemetry, 'logError')
+    it('a rejected mark-all-read leaves every item unread (§8.6 Mutation failed)', async () => {
+      markAllNotificationsRead.mockImplementationOnce(storeUnwritable)
 
       const store = useNotificationsStore.getState()
       store.apply(frame({ id: 'a' }))
@@ -177,15 +187,13 @@ describe('NotificationPanel (#264)', () => {
       render(<NotificationPanel />)
       fireEvent.click(screen.getByText('Mark all read'))
 
-      // Local state is cleared immediately, independent of the server call.
-      expect(useNotificationsStore.getState().unreadCount).toBe(0)
-
-      await waitFor(() => {
-        expect(logErrorSpy).toHaveBeenCalledWith(
-          expect.objectContaining({ event: 'notificationMarkAllReadFailed' })
-        )
-      })
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      const s = useNotificationsStore.getState()
+      expect(
+        s.byId['a']?.read,
+        'BLOCKED: §8.6 mark-all-read 500 leaves the items unread — not implemented',
+      ).toBe(false)
+      expect(s.byId['b']?.read, '§8.6: both items stay unread').toBe(false)
+      expect(s.unreadCount, '§8.6: the badge is unchanged').toBe(2)
     })
   })
 })
