@@ -13,6 +13,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
 // panicProvider2 makes the turn panic inside processMessage.
@@ -22,6 +23,53 @@ func (panicProvider2) Chat(context.Context, []providers.Message, []providers.Too
 	panic("1931 test: provider panic")
 }
 func (panicProvider2) GetDefaultModel() string { return "panic-1931" }
+
+// Final-gate finding: a person's Stop on the redirected turn is not a failure.
+// The turn returns a cancellation error; the capture is withdrawn silently (no
+// "not applied, send it again", the Stop already answered the chat) and no
+// plain-answer refusal or owner-wake follows.
+func TestRedirect1931_MainConnectorRedirectStoppedTurnIsWithdrawnSilently(t *testing.T) {
+	f, deps := bound1931Fixture(t)
+	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
+	require.NoError(t, err)
+	msg, err := f.al.ordinaryRedirectMessage(m.ID, instruction1931, "telegram:42", connInst, chat1931)
+	require.NoError(t, err)
+	p := provider1931(t, f.al, "never delivered")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.al.continueOrdinaryAfterStop(context.Background(), msg, 5*time.Second)
+	}()
+	select {
+	case <-p.entered:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the redirected turn never reached the provider")
+	}
+	_, err = f.al.StopSession(context.Background(), StopRequest{
+		SessionID: m.ID, By: steer.Principal{Kind: steer.PrincipalKindHuman, ID: "telegram:42"}, Channel: connInst,
+	})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		for _, c := range captures1931(t, f, m.ID) {
+			if !c.Discarded {
+				return false
+			}
+		}
+		return len(captures1931(t, f, m.ID)) == 1
+	}, 15*time.Second, 50*time.Millisecond, "a stopped redirect's capture must be withdrawn")
+	<-done
+	time.Sleep(300 * time.Millisecond)
+	for {
+		out, sent := addrDrainOutbound(f.bus)
+		if !sent {
+			break
+		}
+		require.NotContains(t, out.Content, "Redirect was not applied", "a Stop is not a failed redirect: %q", out.Content)
+	}
+	require.Empty(t, deps.errorFrames(), "a stopped turn is not a plain answer that was held back")
+	wake, woke := addrDrainInbound(t, f.bus)
+	require.False(t, woke, "no owner-wake for a stopped request: %+v", wake)
+}
 
 // F-SF1 (panic path): a panic in the detached turn withdraws the capture and
 // tells the chat once, and raises no plain-answer refusal either.
