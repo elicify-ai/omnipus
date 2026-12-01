@@ -1302,17 +1302,21 @@ func (a *restAPI) HandleNotifications(w http.ResponseWriter, r *http.Request) {
 }
 
 // toNotification projects an internal notification onto the generated wire type.
+// toNotification projects a stored notification onto the generated wire type.
+// WP-0 (notifications spec §7) is a mechanical move only: session_id moved into
+// target, and the new fields (category, target.screen, revision, persisted,
+// live_seq) stay zero until WP-1's router sets them. schedule_id has no field
+// in NotificationTarget (§7.6), so it is no longer projected.
 func toNotification(n notifications.Notification) gen.Notification {
 	g := gen.Notification{
 		Id:          n.ID,
-		Type:        gen.NotificationType(n.Type),
+		Type:        n.Type,
 		Title:       n.Title,
 		Body:        strPtr(n.Body),
-		Severity:    gen.NotificationSeverity(n.Severity),
+		Severity:    n.Severity,
 		Read:        n.Read,
 		CreatedAtMs: n.CreatedAtMs,
-		ScheduleId:  strPtr(n.ScheduleID),
-		SessionId:   strPtr(n.SessionID),
+		Target:      gen.NotificationTarget{SessionId: strPtr(n.SessionID)},
 		AgentId:     strPtr(n.AgentID),
 	}
 	if n.UpdatedAtMs != 0 {
@@ -1335,20 +1339,9 @@ func (a *restAPI) handleListNotifications(w http.ResponseWriter, user *config.Us
 		}
 		items = append(items, toNotification(n))
 	}
-	// Round-trip the generated Notification slice into NotificationList. The
-	// NotificationList element is structurally identical to gen.Notification, so
-	// this maps cleanly with no hand-written wire-format struct (#8).
-	buf, mErr := json.Marshal(map[string]any{"notifications": items, "unread_count": unread})
-	if mErr != nil {
-		jsonErr(w, http.StatusInternalServerError, "internal server error")
-		return
-	}
-	var out gen.NotificationList
-	if uErr := json.Unmarshal(buf, &out); uErr != nil {
-		jsonErr(w, http.StatusInternalServerError, "internal server error")
-		return
-	}
-	jsonOK(w, out)
+	// NotificationList.items is []gen.Notification (cross-file x-go-type), so
+	// the list is built directly. revision and live_seq stay zero until WP-1.
+	jsonOK(w, gen.NotificationList{Items: items, UnreadCount: unread})
 }
 
 func boolPtrIfTrue(b bool) *bool {

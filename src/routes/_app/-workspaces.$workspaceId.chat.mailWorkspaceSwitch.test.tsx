@@ -27,7 +27,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/api')>(),
   fetchAppState: vi.fn(async () => ({ onboarding_complete: true })),
   validateToken: vi.fn(async () => ({})),
-  fetchNotifications: vi.fn(async () => ({ notifications: [], unread_count: 0 })),
+  fetchNotifications: vi.fn(async () => ({ items: [], unread_count: 0, revision: 0, live_seq: 0 })),
   fetchTasks: vi.fn(async () => []),
   fetchAgents: vi.fn(async () => [{ figure: 'Omnipus', role: 'general', id: 'mia', name: 'Mia' }]),
   fetchVersion: vi.fn(async () => ({ version: 'test', build_sha: 'test' })),

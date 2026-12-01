@@ -4,7 +4,7 @@ import { render, screen, fireEvent, within, waitFor } from '@testing-library/rea
 import { NotificationPanel } from './NotificationPanel'
 import { useUiStore } from '@/store/ui'
 import { useNotificationsStore } from '@/store/notifications'
-import type { NotificationFrame } from '@/lib/api/generated/asyncapi-types'
+import type { Notification, NotificationCreatedFrame } from '@/lib/api/generated/asyncapi-types'
 import * as telemetry from '@/lib/telemetry'
 
 const mockNavigate = vi.fn()
@@ -20,15 +20,30 @@ vi.mock('@/lib/api', () => ({
   markAllNotificationsRead: () => markAllNotificationsRead(),
 }))
 
-function frame(over: Partial<NotificationFrame> & { id: string }): NotificationFrame {
+// WP-0 (notifications spec §7.2) mechanical retype: the flat `notification`
+// frame became `notification_created` carrying the full Notification; the
+// session click-through moved into `target` (§7.1).
+function frame(
+  { session_id, ...over }: Partial<Notification> & { id: string; session_id?: string },
+): NotificationCreatedFrame {
   return {
-    type: 'notification',
-    notification_type: 'schedule_failed',
-    title: 'Schedule failed',
-    severity: 'error',
-    read: false,
-    created_at_ms: Date.now(),
-    ...over,
+    type: 'notification_created',
+    popup: false,
+    notification: {
+      type: 'schedule_failed',
+      category: 'tasks_plans',
+      title: 'Schedule failed',
+      severity: 'error',
+      read: false,
+      created_at_ms: Date.now(),
+      revision: 1,
+      persisted: true,
+      live_seq: 0,
+      target: session_id
+        ? { screen: 'chat', session_id }
+        : { screen: 'agent', agent_id: 'agent-1' },
+      ...over,
+    },
   }
 }
 
@@ -108,7 +123,7 @@ describe('NotificationPanel (#264)', () => {
   })
 
   it('clicking a schedule notification navigates to the Board tab', () => {
-    useNotificationsStore.getState().apply(frame({ id: 's', title: 'Sched', schedule_id: 'sched-1' }))
+    useNotificationsStore.getState().apply(frame({ id: 's', title: 'Sched' }))
 
     render(<NotificationPanel />)
     fireEvent.click(screen.getByText('Sched'))

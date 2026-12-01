@@ -1,0 +1,108 @@
+title: NotificationPreferences
+description: >
+  The authenticated user's per-kind notification switches (notifications
+  spec §7.3, §9). Resolution per event and per field: the workspace
+  override for the event's workspace (Needs-you and Tasks & plans kinds
+  only) → `global` → the catalogue default. `load_state: defaults` means no
+  preferences file exists yet (fresh install); `unreadable` means a file
+  exists but could not be read, and the defaults are in effect until the
+  user confirms a save with `replace_unreadable: true` (§9.1).
+type: object
+additionalProperties: false
+required:
+  - revision
+  - load_state
+  - catalogue
+  - global
+  - workspaces
+properties:
+  revision:
+    type: integer
+    format: int64
+    minimum: 0
+    description: +1 per accepted update; the `base_revision` the next update must send.
+  load_state:
+    type: string
+    enum:
+      - ok
+      - defaults
+      - unreadable
+  catalogue:
+    type: array
+    description: Read-only. One entry for every Part-1 kind (NotificationKind).
+    items:
+      type: object
+      additionalProperties: false
+      required:
+        - kind
+        - category
+        - workspace_overridable
+        - default_notify
+        - default_popup
+        - notify_locked
+        - popup_locked
+      properties:
+        kind:
+          $ref: ./NotificationKind.yaml
+        category:
+          type: string
+          enum:
+            - needs_you
+            - tasks_plans
+            - system_wide
+        workspace_overridable:
+          type: boolean
+          description: False for System-wide kinds (global only, R-PREF-2).
+        default_notify:
+          type: boolean
+        default_popup:
+          type: boolean
+        notify_locked:
+          type: boolean
+          description: True for the three Needs-you kinds (D69, D67).
+        popup_locked:
+          type: boolean
+          description: True for the three Needs-you kinds (D69, D67).
+  global:
+    type: object
+    description: >
+      Map of NotificationKind → its two switches. Every kind is present.
+      "Also pop up" is effective only when "Notify me" is on.
+    additionalProperties:
+      type: object
+      additionalProperties: false
+      required:
+        - notify
+        - popup
+      properties:
+        notify:
+          type: boolean
+        popup:
+          type: boolean
+  workspaces:
+    type: object
+    description: >
+      Map of workspace id → map of NotificationKind → field overrides. Only
+      workspace-overridable kinds appear, and only workspaces with at least
+      one field that is not `inherit`.
+    additionalProperties:
+      type: object
+      additionalProperties:
+        type: object
+        additionalProperties: false
+        required:
+          - notify
+          - popup
+        properties:
+          notify:
+            type: string
+            enum:
+              - inherit
+              - "on"
+              - "off"
+          popup:
+            type: string
+            enum:
+              - inherit
+              - "on"
+              - "off"

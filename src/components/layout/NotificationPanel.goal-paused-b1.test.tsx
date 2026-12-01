@@ -3,7 +3,7 @@
 // No generated future enum constant or handwritten wire interface; exercise runtime validation.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { NotificationFrame as NotificationFrameSchema } from '@/lib/api/generated/ws-schemas'
+import { NotificationCreatedFrame as NotificationFrameSchema } from '@/lib/api/generated/ws-schemas'
 import { parseFrameSafe } from '@/lib/ws'
 import { useChatStore } from '@/store/chat'
 import { useNotificationsStore } from '@/store/notifications'
@@ -17,10 +17,22 @@ vi.mock('@tanstack/react-router', async (original) => {
 })
 vi.mock('@/lib/api', () => ({ markNotificationRead: (id: string) => mocks.markRead(id), markAllNotificationsRead: () => mocks.markAll() }))
 
-function input(kind: string) {
-  return { type: 'notification', id: 'b1-runtime-frame', notification_type: kind,
+// WP-0 (notifications spec §7.2) mechanical retype: the flat `notification`
+// frame became `notification_created` carrying the full Notification; the
+// session click-through moved into `target` (§7.1). `fields` keeps the flat
+// values the assertions below read.
+function fields(kind: string) {
+  return { id: 'b1-runtime-frame', kind,
     title: 'B1 paused fixture chat', body: 'blocked', severity: 'warning', read: false,
     created_at_ms: 42, session_id: 'b1-session', agent_id: 'b1-agent' }
+}
+function input(kind: string) {
+  const f = fields(kind)
+  return { type: 'notification_created', popup: false, notification: {
+    id: f.id, type: f.kind, category: 'needs_you', title: f.title, body: f.body,
+    severity: f.severity, read: f.read, created_at_ms: f.created_at_ms,
+    revision: 1, persisted: true, live_seq: 0,
+    target: { screen: 'chat', session_id: f.session_id }, agent_id: f.agent_id } }
 }
 
 describe('B1 generated closed enum to actual notification panel', () => {
@@ -34,18 +46,18 @@ describe('B1 generated closed enum to actual notification panel', () => {
     expect(NotificationFrameSchema.safeParse(raw).success).toBe(true)
     const parsed = parseFrameSafe(raw)
     expect(parsed).not.toBeNull()
-    if (parsed === null || parsed.type !== 'notification') throw new Error('SETUP: actual validator did not accept known notification')
+    if (parsed === null || parsed.type !== 'notification_created') throw new Error('SETUP: actual validator did not accept known notification')
     useChatStore.getState().handleFrame(parsed)
     expect(useNotificationsStore.getState().order).toEqual(['b1-runtime-frame'])
   })
   it('accepts goal_paused at runtime then renders and links through the existing generic panel', () => {
-    const raw = input('goal_paused')
+    const raw = fields('goal_paused')
     // Expected success comes from the B1 contract requirement, not today's generated enum.
-    const validated = NotificationFrameSchema.safeParse(raw)
+    const validated = NotificationFrameSchema.safeParse(input('goal_paused'))
     expect(validated.success).toBe(true)
-    const parsed = parseFrameSafe(raw)
+    const parsed = parseFrameSafe(input('goal_paused'))
     expect(parsed).not.toBeNull()
-    if (parsed === null || parsed.type !== 'notification') throw new Error('B1 goal_paused rejected by actual generated runtime validator')
+    if (parsed === null || parsed.type !== 'notification_created') throw new Error('B1 goal_paused rejected by actual generated runtime validator')
     useChatStore.getState().handleFrame(parsed)
     const state = useNotificationsStore.getState()
     expect(state.order).toEqual(['b1-runtime-frame'])

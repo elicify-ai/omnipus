@@ -1,15 +1,19 @@
 import { create } from 'zustand'
 
-import type { Notification, NotificationList } from '@/lib/api/generated/openapi-types'
-import type { NotificationFrame } from '@/lib/api/generated/asyncapi-types'
+import type { NotificationList } from '@/lib/api/generated/openapi-types'
+import type {
+  Notification,
+  NotificationChangedFrame,
+  NotificationCreatedFrame,
+} from '@/lib/api/generated/asyncapi-types'
 
 // #264 — dedicated Notifications store backing the header notification center
-// (bell + unread badge + dropdown). It is fed from two sources that disagree on
-// one field name, and normalizes both into a single internal NotifItem shape:
+// (bell + unread badge + dropdown). REST items and the notification_created /
+// notification_changed frames both carry the same `Notification`, normalized
+// into a single internal NotifItem shape.
 //
-//   • REST `Notification` (openapi)   → event class is `type`
-//   • WS   `NotificationFrame` (async)→ event class is `notification_type`
-//     (its `type` is the WS discriminator literal "notification")
+// WP-0 (notifications spec §7) is a mechanical retype only. The revision-based
+// reconciliation, delete/clear frames and the new fields belong to WP-4.
 //
 // hydrate() seeds from REST on mount; apply() prepends a live WS frame and bumps
 // the unread count. markRead/markAllRead manage per-user read state optimistically
@@ -17,7 +21,7 @@ import type { NotificationFrame } from '@/lib/api/generated/asyncapi-types'
 
 export interface NotifItem {
   id: string
-  /** Normalized event class (REST `type` / WS `notification_type`). */
+  /** Event class (`Notification.type`). */
   type: Notification['type']
   title: string
   body: string
@@ -38,26 +42,11 @@ function fromRest(n: Notification): NotifItem {
     severity: n.severity,
     read: n.read,
     createdAtMs: n.created_at_ms,
-    scheduleId: n.schedule_id,
-    sessionId: n.session_id,
+    // schedule_id is no longer on the wire (spec §7.1/§7.6); scheduleId stays
+    // undefined until WP-4 reworks navigation on `target`.
+    scheduleId: undefined,
+    sessionId: n.target.session_id,
     agentId: n.agent_id,
-  }
-}
-
-function fromFrame(f: NotificationFrame): NotifItem {
-  return {
-    id: f.id,
-    // Normalize the WS field-name difference: WS carries the event class in
-    // `notification_type` (its `type` is the "notification" discriminator).
-    type: f.notification_type,
-    title: f.title,
-    body: f.body ?? '',
-    severity: f.severity,
-    read: f.read,
-    createdAtMs: f.created_at_ms,
-    scheduleId: f.schedule_id,
-    sessionId: f.session_id,
-    agentId: f.agent_id,
   }
 }
 
@@ -70,7 +59,7 @@ interface NotificationsStore {
   unreadCount: number
 
   /** Apply a live WS frame: prepend (or replace existing id) + bump unread. */
-  apply: (frame: NotificationFrame) => void
+  apply: (frame: NotificationCreatedFrame | NotificationChangedFrame) => void
   /** Replace state from a REST list (initial hydrate / refetch). */
   hydrate: (list: NotificationList) => void
   /** Mark one read; idempotent (decrements unread at most once per item). */
@@ -86,7 +75,7 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
 
   apply: (frame) =>
     set((s) => {
-      const item = fromFrame(frame)
+      const item = fromRest(frame.notification)
       const existing = s.byId[item.id]
       const byId = { ...s.byId, [item.id]: item }
       // Newest-first: a brand-new id goes to the front; a coalesced update
@@ -105,7 +94,7 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
       const byId: Record<string, NotifItem> = {}
       const order: string[] = []
       // REST returns newest-first; preserve that order.
-      for (const n of list.notifications) {
+      for (const n of list.items) {
         const item = fromRest(n)
         byId[item.id] = item
         order.push(item.id)

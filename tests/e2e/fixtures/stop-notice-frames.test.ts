@@ -144,7 +144,7 @@ describe('actual Stop outcome frames are non-terminal operational notices', () =
         expect(otherMessages.find((message) => message.role === 'assistant')?.content).toBe(PARTIAL + CONTINUATION)
 
         const reload = NotificationList.parse(inputs.lists[name])
-        expect(reload.notifications).toHaveLength(count)
+        expect(reload.items).toHaveLength(count)
         act(() => useNotificationsStore.getState().hydrate(reload))
         expect(useNotificationsStore.getState().order).toHaveLength(count)
         expect(replyState(OWNER)).toStrictEqual(beforeOwner)

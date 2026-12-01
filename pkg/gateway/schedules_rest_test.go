@@ -423,9 +423,9 @@ func TestNotificationsAPI_ListAndRead(t *testing.T) {
 
 	var list gen.NotificationList
 	require.NoError(t, json.Unmarshal(wl.Body.Bytes(), &list))
-	require.Len(t, list.Notifications, 1)
+	require.Len(t, list.Items, 1)
 	assert.Equal(t, 1, list.UnreadCount)
-	id := list.Notifications[0].Id
+	id := list.Items[0].Id
 
 	// Mark read.
 	rr := withUser(

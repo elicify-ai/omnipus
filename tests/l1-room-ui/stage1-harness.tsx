@@ -70,7 +70,7 @@ export class Stage1Network extends Network {
       onboarding_complete: true, dev_mode_bypass: false,
       identity: { mode: 'platform', edition: 'hosted', signed_in: true },
     }
-    const notifications: NotificationList = { notifications: [], unread_count: 0 }
+    const notifications: NotificationList = { items: [], unread_count: 0, revision: 0, live_seq: 0 }
     const version: VersionResponse = { version: '0.1.1', build_sha: 'ca09d06f9' }
     const about: AboutResponse = {
       version: '0.1.1', go_version: 'go1.26.9', os: 'linux', arch: 'amd64',

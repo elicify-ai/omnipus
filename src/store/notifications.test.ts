@@ -1,18 +1,28 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 
-import type { NotificationFrame } from '@/lib/api/generated/asyncapi-types'
+import type { Notification, NotificationCreatedFrame } from '@/lib/api/generated/asyncapi-types'
 import type { NotificationList } from '@/lib/api/generated/openapi-types'
 import { useNotificationsStore } from '@/store/notifications'
 
-function frame(over: Partial<NotificationFrame> & { id: string }): NotificationFrame {
+// WP-0 (notifications spec §7.2) mechanical retype: the flat `notification`
+// frame became `notification_created` carrying the full Notification.
+function frame(over: Partial<Notification> & { id: string }): NotificationCreatedFrame {
   return {
-    type: 'notification',
-    notification_type: 'schedule_failed',
-    title: 'Schedule failed',
-    severity: 'error',
-    read: false,
-    created_at_ms: 1_000,
-    ...over,
+    type: 'notification_created',
+    popup: false,
+    notification: {
+      type: 'schedule_failed',
+      category: 'tasks_plans',
+      title: 'Schedule failed',
+      severity: 'error',
+      read: false,
+      created_at_ms: 1_000,
+      revision: 1,
+      persisted: true,
+      live_seq: 0,
+      target: { screen: 'agent', agent_id: 'agent-1' },
+      ...over,
+    },
   }
 }
 
@@ -23,7 +33,7 @@ describe('notifications store (#264)', () => {
 
   it('apply() prepends, increments unread, and normalizes notification_type -> type', () => {
     const store = useNotificationsStore.getState()
-    store.apply(frame({ id: 'a', schedule_id: 'sched-1', body: 'boom', created_at_ms: 1 }))
+    store.apply(frame({ id: 'a', body: 'boom', created_at_ms: 1 }))
     store.apply(frame({ id: 'b', created_at_ms: 2 }))
 
     const s = useNotificationsStore.getState()
@@ -83,26 +93,37 @@ describe('notifications store (#264)', () => {
     useNotificationsStore.getState().apply(frame({ id: 'stale' }))
 
     const list: NotificationList = {
-      notifications: [
+      items: [
         {
           id: 'n2',
           type: 'schedule_failed',
+          category: 'tasks_plans',
           title: 'newer',
           severity: 'warning',
           read: false,
           created_at_ms: 200,
-          session_id: 'sess-9',
+          revision: 2,
+          persisted: true,
+          live_seq: 0,
+          target: { screen: 'chat', session_id: 'sess-9' },
         },
         {
           id: 'n1',
           type: 'schedule_failed',
+          category: 'tasks_plans',
           title: 'older',
           severity: 'info',
           read: true,
           created_at_ms: 100,
+          revision: 1,
+          persisted: true,
+          live_seq: 0,
+          target: { screen: 'agent', agent_id: 'agent-1' },
         },
       ],
       unread_count: 1,
+      revision: 2,
+      live_seq: 0,
     }
     useNotificationsStore.getState().hydrate(list)
 

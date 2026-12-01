@@ -99,7 +99,7 @@ func unhealthyDriftReport(root string) knowledge.DriftReport {
 // contracts/components/schemas/Notification.yaml and regenerating; renaming the
 // notifications.TypeKnowledgeDrift constant's value.
 func TestDriftNotificationType_IsAMemberOfTheContractEnum(t *testing.T) {
-	assert.True(t, gen.NotificationType(notifications.TypeKnowledgeDrift).Valid(),
+	assert.True(t, gen.NotificationKind(notifications.TypeKnowledgeDrift).Valid(),
 		"notifications.TypeKnowledgeDrift (%q) is not a member of the generated "+
 			"Notification.type enum. A notification carrying it is dropped by the SPA's "+
 			"zod guard and the operator is told nothing — which is the defect this "+

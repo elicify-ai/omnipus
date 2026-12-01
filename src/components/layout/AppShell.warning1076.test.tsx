@@ -24,7 +24,7 @@ vi.mock('@/lib/api', async (original) => {
     ...api, // fetchAgents and its HTTP/validation/reporting path stay real.
     fetchAppState: vi.fn<typeof api.fetchAppState>().mockResolvedValue({ onboarding_complete: true,
       dev_mode_bypass: false, identity: { mode: 'local', edition: 'core', signed_in: true, blocked_reason: 'none' } }),
-    fetchNotifications: vi.fn<typeof api.fetchNotifications>().mockResolvedValue({ notifications: [], unread_count: 0 }),
+    fetchNotifications: vi.fn<typeof api.fetchNotifications>().mockResolvedValue({ items: [], unread_count: 0, revision: 0, live_seq: 0 }),
     fetchTasks: vi.fn<typeof api.fetchTasks>().mockResolvedValue([]),
     fetchWorkspaces: vi.fn<typeof api.fetchWorkspaces>().mockResolvedValue([]),
     fetchSessions: vi.fn<typeof api.fetchSessions>().mockResolvedValue([]),
