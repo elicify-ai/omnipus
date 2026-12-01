@@ -152,7 +152,10 @@ request carries a PDF again: the agent's model gets page images or the text.
 
 ### What previews need
 
-Most installs already have both components:
+Most installs already have both components. The Library's view of Office
+files needs only LibreOffice. For Office files, agents need LibreOffice to
+preview them; the PDF renderer is only needed for page images, and without it
+the agent still gets the PDF or its text.
 
 | How you installed Omnipus | LibreOffice and PDF renderer |
 |---|---|
@@ -343,8 +346,13 @@ Every completed preview is written to the audit log as the event
 when they apply, `converted_without_sandbox` and `memory_limit_not_enforced`
 with their reasons, so you can find runs that were not fully confined later.
 
-Previews are for agents and the chat. This adds no Office preview to the
-Library panel.
+The Library panel uses the same LibreOffice conversion to show `.docx`,
+`.xlsx` and `.pptx` files as pages (see
+[Office documents](library.md#office-documents)), under exactly the limits
+above: 50 MiB input, the 120-second budget including the wait for the single
+LibreOffice slot that agents' previews also use, and the same memory limits,
+which on macOS are best effort. The Library view needs only LibreOffice; it
+does not use the PDF renderer, because your browser draws the pages.
 
 ## PDFs you attach to a message
 

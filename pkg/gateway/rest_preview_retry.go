@@ -11,10 +11,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -145,7 +143,7 @@ func (a *restAPI) handlePreviewRetry(w http.ResponseWriter, r *http.Request, ses
 		jsonErr(w, http.StatusInternalServerError, "the preview retry could not start: "+err.Error())
 		return
 	}
-	src, status, code := loc.read(rec, ext)
+	src, status, code := readPreviewRetrySource(loc, rec, ext)
 	if status == 0 && svc.ComponentStatus().Renderer != "ready" {
 		status, code = http.StatusServiceUnavailable, previewRetryCodeUnavailable
 	}
@@ -251,30 +249,13 @@ func recordedInt(v any) int {
 	return 0
 }
 
-// previewRetryLocation is a Retry source located in the session workspace's
-// Library and opened, but not yet read: the open handle is read once, after
-// admission (AD-6), so the checked version and the rendered bytes are the
-// same bytes.
-type previewRetryLocation struct {
-	root     *library.Root
-	file     *os.File
-	hostPath string
-	policy   fspolicy.FSPolicy
-}
-
-func (l *previewRetryLocation) close() {
-	if l.file != nil {
-		_ = l.file.Close()
-	}
-	_ = l.root.Close()
-}
-
 // locatePreviewRetrySource maps the recorded file to a Library path of the
-// session's workspace and opens it through the Library root. status is 0
-// on success; otherwise 403 (not a Library file, refused by the Library,
-// protected, or missing) or 500. Nothing is read here.
-func (a *restAPI) locatePreviewRetrySource(workspaceID string, rec recordedPreview, ext string) (*previewRetryLocation, int, string) {
-	notInLibrary := func() (*previewRetryLocation, int, string) {
+// session's workspace and opens it through the shared Library source helper
+// (library_source_read.go::openLibrarySource). status is 0 on success;
+// otherwise 403 (not a Library file, refused by the Library, protected, or
+// missing) or 500. Nothing is read here.
+func (a *restAPI) locatePreviewRetrySource(workspaceID string, rec recordedPreview, ext string) (*librarySource, int, string) {
+	notInLibrary := func() (*librarySource, int, string) {
 		return nil, http.StatusForbidden, previewRetryCodeNotInLibrary
 	}
 	if workspaceID == "" || !workspace.Exists(a.homePath, workspaceID) || !previewRetryExt(ext) {
@@ -289,48 +270,37 @@ func (a *restAPI) locatePreviewRetrySource(workspaceID string, rec recordedPrevi
 	if !ok {
 		return notInLibrary()
 	}
-	// The Library's own protected-file rule (the carve-out guard its file
-	// search applies): a protected file is refused like a file outside it.
-	policy, err := fspolicy.EffectiveFSPolicy(context.Background(), workDir, "", true, a.homePath, "", workspaceID)
-	if err != nil {
-		logsafeError("rest: preview retry: library policy could not be built", "workspace_id", workspaceID, "error", err)
+	src, err := a.openLibrarySource(workspaceID, rel)
+	switch {
+	case err == nil:
+		return src, 0, ""
+	case errors.Is(err, errLibrarySourceInternal):
 		return nil, http.StatusInternalServerError, ""
-	}
-	root, err := library.OpenRoot(a.homePath, workspaceID)
-	if err != nil {
-		logsafeError("rest: preview retry: open library root failed", "workspace_id", workspaceID, "error", err)
-		return nil, http.StatusInternalServerError, ""
-	}
-	hostPath := root.HostPath(rel)
-	if fspolicy.IsCarveOut(hostPath, policy) {
-		_ = root.Close()
+	default:
+		// Missing, a directory, outside the root, protected or otherwise
+		// refused by the Library: never a 409 (ruling Part 1 rule 3).
 		return notInLibrary()
 	}
-	f, _, err := root.OpenFileForDownload(rel)
-	if err != nil {
-		// Missing, a directory, outside the root or otherwise refused by
-		// the Library: never a 409 (ruling Part 1 rule 3).
-		_ = root.Close()
-		return notInLibrary()
-	}
-	return &previewRetryLocation{root: root, file: f, hostPath: hostPath, policy: policy}, 0, ""
 }
 
-// read reads the opened source once (bounded by the 50 MiB limit) and
-// checks its version. status is 0 on success, 409 for a different version,
-// or 500 for a read failure.
-func (l *previewRetryLocation) read(rec recordedPreview, ext string) (*previewRetrySource, int, string) {
-	data, err := io.ReadAll(io.LimitReader(l.file, preview.MaxInputBytes+1))
-	if err != nil {
-		logsafeError("rest: preview retry: source read failed", "error", err)
-		return nil, http.StatusInternalServerError, ""
-	}
-	if len(data) > preview.MaxInputBytes || sourceVersion(data) != rec.sourceVersion {
+// readPreviewRetrySource reads the opened source once (bounded by the 50 MiB
+// limit) and checks its version. status is 0 on success, 409 for a different
+// version, or 500 for a read failure.
+func readPreviewRetrySource(loc *librarySource, rec recordedPreview, ext string) (*previewRetrySource, int, string) {
+	data, err := loc.readBounded()
+	if errors.Is(err, errLibrarySourceTooLarge) {
 		// The recorded preview fit the 50 MiB limit, so a larger file is a
 		// changed file too.
 		return nil, http.StatusConflict, previewRetryCodeChanged
 	}
-	return &previewRetrySource{rec: rec, ext: ext, data: data, hostPath: l.hostPath, policy: l.policy}, 0, ""
+	if err != nil {
+		logsafeError("rest: preview retry: source read failed", "error", err)
+		return nil, http.StatusInternalServerError, ""
+	}
+	if sourceVersion(data) != rec.sourceVersion {
+		return nil, http.StatusConflict, previewRetryCodeChanged
+	}
+	return &previewRetrySource{rec: rec, ext: ext, data: data, hostPath: loc.hostPath, policy: loc.policy}, 0, ""
 }
 
 func previewRetryExt(ext string) bool {
