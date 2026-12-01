@@ -46,9 +46,25 @@
 //     imported the axe rows fail with "BLOCKED:" (never skip). Declaring it as a
 //     devDependency is a request to the implementer (test-disputes D30).
 //
-// Not in this file: the other rows the spec lists for b2-preview-result.test.tsx
-// (B2-S-051 result text, 053, 054, 056, 060 ...). B2-S-059 and B2-S-073 are not
-// defined in revision 7 and are not invented here.
+// Not in this file: the r7 rows the delta did not keep (B2-S-053, 054, 056,
+// 060 ...). B2-S-059 and B2-S-073 are not defined in revision 7 and are not
+// invented here.
+//
+// r10 additions (delta traceability: B2A-11 and B2A-21 name this file):
+//   - B2A-11's list half: the preview lists the agents with their final names
+//     (guard — the render is data-driven today; the row protects the
+//     several-agent list through the rewrite).
+//   - B2A-21's page half: the Result step's three forms — added (N agents),
+//     undone, undone with work removed; the undone forms name each agent
+//     removed with the cascade's five counts. Oracle: delta rows B2A-19/21
+//     plus the kept r7 texts (line 787 "<N> agents were added to <workspace>
+//     .", one agent: B1 text; line 986 the undone lead; line 988 the
+//     work-removed lead; screen table line 788) and r9's wire derivation
+//     (`removed_with_work` rows: new_id + the five counters of
+//     RunAgentDeleteCascade, no why; 500 carries details.staging_id). The
+//     contract is not frozen (B2A-24 is GREEN's first step); a different
+//     wording or field name is a test-side reconciliation, reported, never a
+//     silent edit.
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
@@ -292,7 +308,7 @@ interface Network {
   release: () => void
 }
 
-function installNetwork(result: B2Result, hold: boolean): Network {
+function installNetwork(result: B2Result, hold: boolean, failWith?: { status: number; body: Record<string, unknown> }): Network {
   const applyBodies: string[] = []
   const lossWarningOnScreenAtApply: boolean[] = []
   let release: () => void = () => {}
@@ -307,6 +323,7 @@ function installNetwork(result: B2Result, hold: boolean): Network {
       applyBodies.push(String((init as RequestInit | undefined)?.body))
       lossWarningOnScreenAtApply.push((document.body.textContent ?? '').includes(LOSS_WARNING))
       await gate
+      if (failWith) return jsonResponse(failWith.status, failWith.body)
       return jsonResponse(200, result)
     }
     throw new Error(`unexpected fetch in test: ${u}`)
@@ -370,6 +387,7 @@ async function axeViolations(root: Element): Promise<string[]> {
   } catch (err) {
     throw new Error(
       `BLOCKED: axe-core cannot be imported (${String(err)}) - required by spec B2-S-142 and FR-046 ("Vitest axe"); declare axe-core as a devDependency`,
+      { cause: err },
     )
   }
   const results = await axe.run(root, {
@@ -468,6 +486,155 @@ describe('B2-S-142 (UI half): the loss warning is shown before a multi-agent imp
     const { container } = await openStep('confirm', 1)
     expect(await axeViolations(container), 'axe violations on the one-agent Confirm step').toEqual([])
   }, 30_000)
+})
+
+// The kept r7 texts for the result forms the delta carries forward (quoted,
+// never read off a screen): line 787 for the added form (one agent keeps the
+// B1 text — guarded by the B2-S-052 row above), lines 986 and 988 for the two
+// undone leads, and the screen table's line 788 for the undone form's
+// Start over action.
+const ADDED_N_LEAD = (n: number, workspace: string) => `${n} agents were added to ${workspace}.`
+const UNDONE_LEAD = 'The import failed and was undone. Nothing was added.'
+const WORK_REMOVED_LEAD =
+  'The import failed and was undone. Nothing was added. Some agents had already been used or changed, and were removed together with their work:'
+
+// One removed_with_work row: the agent identity plus the cascade's five
+// counts (r9 derivation; RunAgentDeleteCascade's own counters — no why).
+interface RemovedRow {
+  new_id: string
+  name: string
+  sessions_deleted: number
+  sessions_kept_shared: number
+  tasks_unassigned: number
+  workspaces_updated: number
+  delegation_lines_removed: number
+}
+
+function removedRow(new_id: string, name: string, counts: [number, number, number, number, number]): RemovedRow {
+  return {
+    new_id,
+    name,
+    sessions_deleted: counts[0],
+    sessions_kept_shared: counts[1],
+    tasks_unassigned: counts[2],
+    workspaces_updated: counts[3],
+    delegation_lines_removed: counts[4],
+  }
+}
+
+// The 500 answer's details (B2A-19: details.staging_id; B2A-21: the removed
+// agents with the cascade's counts). The server's own error string is
+// deliberately NOT the page's mapped text, so a pass proves the page read the
+// code, not the server sentence.
+function undoneBody(rows: RemovedRow[]): Record<string, unknown> {
+  return {
+    code: 'import_rolled_back',
+    error: 'import undone after a step failure (server text, never shown verbatim)',
+    details: { staging_id: STAGING_ID, removed_with_work: rows },
+  }
+}
+
+describe('B2A-11 (list half): the import preview lists the agents with their final names', () => {
+  it('[guard] a three-agent preview lists every agent, its final name and the renamed markers', async () => {
+    await openStep('preview', 3)
+    // BUNDLES[3]: X renamed to "X (imported)"; Y kept; a second Y renamed to
+    // "Y (imported)". The rows carry source name, the arrow, the final name,
+    // and the renamed marker exactly on the renamed rows.
+    expect(screen.getByText('X (imported)'), 'X\'s final name is listed').toBeInTheDocument()
+    expect(screen.getAllByText('Y'), 'both Y rows name Y (kept row and source of the renamed row)').toHaveLength(2)
+    expect(screen.getByText('Y (imported)'), 'the second Y\'s final name is listed').toBeInTheDocument()
+    const marker = 'renamed: an agent with this name exists; it is not changed'
+    expect(screen.getAllByText(marker), 'the renamed marker sits on exactly the renamed rows').toHaveLength(2)
+  })
+})
+
+describe('B2A-21 (page half): the Result step has the three forms', () => {
+  // Reaches the answer to Import being a 500 whose body is `body`, the same
+  // in-wizard transition the other rows use.
+  async function openUndone(members: Member[], body: Record<string, unknown>) {
+    mockUpload.mockResolvedValue(previewOf(members))
+    mockFetchAgent.mockResolvedValue(agentFixture())
+    installNetwork(resultOf(members), false, { status: 500, body })
+    renderPage()
+    await chooseBundle()
+    await screen.findByText('Will be added')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Added as new. Existing agents are never changed.')
+    // The workspace list must have resolved before the Import button renders
+    // (the Confirm step shows it only with workspaces) — the same wait
+    // openStep makes.
+    await screen.findByRole('combobox')
+    const importButton = screen.getByRole('button', { name: 'Import' })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    await act(async () => {
+      fireEvent.click(importButton)
+    })
+  }
+
+  // The smallest block around one of the agent's names that carries all of
+  // that agent's counter values — and none of the other agent's, so a merged
+  // list of numbers cannot pass for per-agent attribution.
+  function blockOf(name: string, values: string[], otherValues: string[]): HTMLElement {
+    const nameEls = screen.getAllByText(name)
+    expect(nameEls.length, `${name} is named on the undone result`).toBeGreaterThan(0)
+    for (const start of nameEls) {
+      let node: HTMLElement | null = start as HTMLElement
+      while (node) {
+        const text = node.textContent ?? ''
+        if (values.every((v) => text.includes(v))) {
+          for (const other of otherValues) {
+            expect(text.includes(other), `${name}'s block carries only its own counts (found the other agent's ${other})`).toBe(false)
+          }
+          return node
+        }
+        node = node.parentElement
+      }
+    }
+    throw new Error(`${name}: no block carries its five cascade counts (${values.join(', ')})`)
+  }
+
+  it('[RED] added (N agents): every added agent is listed with the N-agents lead', async () => {
+    await openStep('result', 3)
+    expect(screen.getByText(ADDED_N_LEAD(3, 'General'))).toBeInTheDocument()
+    expect(screen.getAllByText('X (imported)').length, 'X\'s final name is listed').toBeGreaterThan(0)
+    expect(screen.getAllByText('Y').length, 'Y\'s final name is listed').toBeGreaterThan(0)
+    expect(screen.getAllByText('Y (imported)').length, 'the second Y\'s final name is listed').toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Import another' })).toBeInTheDocument()
+  })
+
+  it('[RED] undone: the lead text names the undo and every removed agent is named', async () => {
+    // The scenario: a create-rule refusal of the bundle's third agent is a
+    // step failure (B2A-13), so the import undoes (B2A-18) and answers 500
+    // import_rolled_back (B2A-19). Agents 1 and 2 were added as pendings and
+    // discarded — removed, with no cascade work — and agent 3 was never
+    // created, so the answer names exactly the two removed agents.
+    const rows = [
+      removedRow('a-new-1', 'X (imported)', [0, 0, 0, 0, 0]),
+      removedRow('a-new-2', 'Y', [0, 0, 0, 0, 0]),
+    ]
+    await openUndone(BUNDLES[3], undoneBody(rows))
+    expect(screen.getByText(UNDONE_LEAD)).toBeInTheDocument()
+    expect(screen.getAllByText('X (imported)').length, 'every removed agent is named').toBeGreaterThan(0)
+    expect(screen.getAllByText('Y').length, 'every removed agent is named').toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Start over' }), 'the undone form offers Start over').toBeInTheDocument()
+    // The form is the Result step's (B2A-21): the stepper's current step is
+    // Result (B1 rule: aria-current="step" marks the current step).
+    expect(document.querySelector('[aria-current="step"]')?.textContent, 'the undone form is the Result step\'s form (B2A-21)').toBe('Result')
+  })
+
+  it('[RED] undone with work removed: the work lead and, per agent, its own five cascade counts', async () => {
+    // Two published agents, each with distinct multi-digit counts, so the
+    // numbers cannot collide with each other, the staging id or the ids.
+    const writer = removedRow('a-new-1', 'Writer', [12, 13, 14, 15, 16])
+    const editor = removedRow('a-new-2', 'Editor', [21, 22, 23, 24, 25])
+    await openUndone(BUNDLES[2], undoneBody([writer, editor]))
+    expect(screen.getByText(WORK_REMOVED_LEAD), 'the undone-with-work lead is shown').toBeInTheDocument()
+    const writerBlock = blockOf('Writer', ['12', '13', '14', '15', '16'], ['21', '22', '23', '24', '25'])
+    const editorBlock = blockOf('Editor', ['21', '22', '23', '24', '25'], ['12', '13', '14', '15', '16'])
+    expect(writerBlock).not.toBe(editorBlock, 'each agent carries its own counts, not one merged list')
+    expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
+    expect(document.querySelector('[aria-current="step"]')?.textContent, 'the work-removed form is the Result step\'s form (B2A-21)').toBe('Result')
+  })
 })
 
 describe('instrument controls', () => {
