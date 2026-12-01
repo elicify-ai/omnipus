@@ -731,6 +731,44 @@ func TestLibraryOfficePDF_BusySlotTimesOut504(t *testing.T) {
 		"after the busy deadline the slot is released and a following conversion succeeds (S-24)")
 }
 
+// TestLibraryOfficePDF_RouteOwnsItsBudget504 guards the route's OWN 120 s
+// deadline (FR-009). Every other timeout row gives the request a short
+// test-owned deadline, which the route's WithDeadline inherits, so a route that
+// lost its own deadline would still pass them. Here the request has NO
+// deadline: the slot is held and only the route's own budget can end the wait.
+// The outer guard fails the test (instead of hanging) if no answer comes.
+// Real wall clock (about 120 s), so it runs in the real-program CI job only.
+func TestLibraryOfficePDF_RouteOwnsItsBudget504(t *testing.T) {
+	f := newOfficePdfFixture(t)
+	f.seed(t, "second.docx", officePdfStallData(t))
+	requireRouteExists(t, f.get(t, "second.docx"))
+
+	svc := officePdfSharedStallOffice(t, f)
+	held, err := svc.Admit(context.Background(), true)
+	require.NoError(t, err, "instrument: the slot is free; the test takes it to model a busy office slot")
+
+	start := time.Now()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.get(t, "second.docx") }()
+
+	var w *httptest.ResponseRecorder
+	select {
+	case w = <-done:
+	case <-time.After(preview.CallTimeout + 30*time.Second):
+		held.Release() // lets the stuck request end so the goroutine does not leak
+		t.Fatalf("no answer within %s: the route has lost its own %s deadline (FR-009)",
+			preview.CallTimeout+30*time.Second, preview.CallTimeout)
+	}
+	elapsed := time.Since(start)
+	held.Release()
+
+	message := requireEnvelopeError(t, w, http.StatusGatewayTimeout, "office_preview_timed_out", f.api.homePath, "second.docx")
+	require.Equal(t, officePdfTimeoutSentence, message)
+	require.GreaterOrEqual(t, elapsed, preview.CallTimeout-5*time.Second,
+		"the wait ran to the route's own budget, not to a shorter caller deadline")
+	require.Less(t, elapsed, preview.CallTimeout+25*time.Second)
+}
+
 // --- T-22 -------------------------------------------------------------------
 
 func TestLibraryOfficePDF_MissingRendererStillServes(t *testing.T) {
