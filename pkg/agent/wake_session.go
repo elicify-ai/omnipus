@@ -8,6 +8,7 @@ import (
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -168,12 +169,20 @@ func (al *AgentLoop) WakeSession(ctx context.Context, recipientSessionID, reason
 	}
 	channel, chatID := wakeStreamAddress(meta)
 	publishKind := reason
-	if source, ok := ctx.Value(wakeSourceKey{}).(wakeSource); ok && source.publishKind != "" {
-		publishKind = source.publishKind
+	// The woken turn carries the reporting helper's saved origin; a wake with
+	// no authenticated reporting helper (a creator notice) stays unresolved.
+	provenance := bus.UnresolvedProvenance()
+	if source, ok := ctx.Value(wakeSourceKey{}).(wakeSource); ok {
+		if source.publishKind != "" {
+			publishKind = source.publishKind
+		}
+		if source.childID != "" {
+			provenance = al.wakeProvenance(source.childID)
+		}
 	}
 	err = al.asyncNotifier.WakeParentAlways(ctx, publishKind, tools.MessageParentWakeEvent{
 		Channel: channel, ChatID: chatID, AgentID: rec.AgentID, TranscriptSessionID: recipientSessionID,
-		Content: body, MessageID: outcomeID, Generation: rec.Generation,
+		Content: body, MessageID: outcomeID, Generation: rec.Generation, Provenance: provenance,
 	})
 	if err != nil {
 		return result, fmt.Errorf("wake session: publish: %w", err)
