@@ -25,6 +25,7 @@ import { useState } from 'react'
 import type { ReactNode } from 'react'
 import { render, screen, waitFor, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { LibraryVersionedResult } from '@/lib/api'
 import type { PreviewHeaderSlotProvider as PreviewHeaderSlotProviderType } from './previewHeaderSlot'
 
 // Rebound fresh in beforeEach, from the SAME `vi.resetModules()` generation
@@ -43,10 +44,35 @@ vi.mock('@/lib/api', async (importOriginal) => {
   return {
     ...actual,
     putLibraryContentBinary: vi.fn(),
+    // Epic #2034 T-0/T-15/T-16 — passthrough spies, added additively: each one
+    // delegates to the real module function so every pre-existing test keeps
+    // its exact behaviour, while the office tests can count calls (the
+    // versioned download fetch is the only version-token source, so "zero
+    // calls" is the no-token-captured oracle). `fetchLibraryOfficePdf` does
+    // not exist in the real module yet (that absence is the RED); the
+    // optional call keeps the stub inert until the implementation lands, at
+    // which point the passthrough reaches the real bytes fetch.
+    downloadLibraryFileVersioned: vi.fn(
+      (workspaceId: string, path: string, signal?: AbortSignal) =>
+        actual.downloadLibraryFileVersioned(workspaceId, path, signal),
+    ),
+    fetchLibraryOfficePdf: vi.fn(
+      (workspaceId: string, path: string, signal?: AbortSignal) =>
+        (
+          actual as {
+            fetchLibraryOfficePdf?: (
+              workspaceId: string,
+              path: string,
+              signal?: AbortSignal,
+            ) => Promise<ArrayBuffer>
+          }
+        ).fetchLibraryOfficePdf?.(workspaceId, path, signal),
+    ),
   }
 })
 
 import { libraryDownloadUrl, LibraryVersionConflictError } from '@/lib/api'
+import { ApiError } from '@/lib/api-error'
 import type { LibraryEntry } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 
@@ -230,6 +256,12 @@ interface FetchLog {
 }
 
 let fetchLog: FetchLog[] = []
+/** Epic #2034 gate fix (test-analysis F3): when set, the fake server answers
+ *  /office-pdf fetches with exactly these bytes (no ETag — the office route
+ *  carries no version token), so a test can assert byte identity across the
+ *  API → getDocument boundary. Null keeps the shared binaryResponse default,
+ *  so every existing test keeps its exact behaviour. */
+let officePdfBody: ArrayBuffer | null = null
 /** Asset paths (relative to /pdfjs/) the fake server should answer with the
  *  SPA's index.html and HTTP 200 — the FR-018b trap. */
 let htmlShellFor: string[] = []
@@ -322,6 +354,7 @@ beforeEach(async () => {
   h.annotationLayerConstructorArgs = []
   h.annotationLayerRenderArgs = []
   fetchLog = []
+  officePdfBody = null
   htmlShellFor = []
   workerConstructions = []
   workerThrows = null
@@ -339,6 +372,17 @@ beforeEach(async () => {
   const api = await import('@/lib/api')
   mockedPutBinary = vi.mocked(api.putLibraryContentBinary)
   mockedPutBinary.mockReset()
+
+  // Epic #2034 T-0/T-16 — the `vi.mock('@/lib/api')` factory's passthrough
+  // spies are created once per file and `vi.resetModules()` does not re-run
+  // the factory, so their call history would carry every earlier test's calls
+  // into the office tests: T-0's "zero versioned-download calls" oracle and
+  // T-16's "exactly two office calls" oracle each counted other tests'
+  // traffic (measured: 29 and 4). `mockClear` wipes ONLY the call log —
+  // `mockReset` here would also strip the passthrough implementation and
+  // break every default-source test that rides it.
+  vi.mocked(api.downloadLibraryFileVersioned).mockClear()
+  vi.mocked(api.fetchLibraryOfficePdf).mockClear()
   // ADR-083 EMB-007 — putLibraryContentBinary now returns the wrapped
   // {data, version} shape; `version` here is deliberately DIFFERENT from the
   // load's own "v1:initial" (binaryResponse's default ETag) so a test can
@@ -367,6 +411,17 @@ beforeEach(async () => {
         if (htmlShellFor.includes(rel)) return Promise.resolve(htmlShellResponse())
         if (rel === 'asset-manifest.json') return Promise.resolve(jsonResponse(MANIFEST))
         return Promise.resolve(binaryResponse())
+      }
+      if (url.includes('/office-pdf')) {
+        // The office route serves BYTES with no version token (FR-019): no
+        // ETag header, and the body the test planted when it needs a
+        // distinctive one (the bytes-to-canvas contract row below).
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/pdf' }),
+          arrayBuffer: () => Promise.resolve(officePdfBody ?? new ArrayBuffer(8)),
+        } as unknown as Response)
       }
       if (url.includes('/api/v1/library/')) return Promise.resolve(binaryResponse())
       return Promise.reject(new Error(`unexpected fetch: ${url}`))
@@ -1401,5 +1456,377 @@ describe('LibrarySignaturePad — D-43 the dialog is wide enough for its own can
     const dialog = await screen.findByTestId('library-pdf-signature-dialog')
     expect(dialog.className).toContain('sm:max-w-xl')
     expect(dialog.className).not.toContain('sm:max-w-md')
+  })
+})
+
+// ===========================================================================
+// Epic #2034 landing 1 — the office source (spec §10 T-0, T-15, T-16)
+//
+// Oracles come from office-library-pdf-route-spec.md only: with
+// `source="office-pdf"` the component (a) fetches the office route, not the
+// versioned download (FR-017), (b) captures NO version token — the token's
+// only source is downloadLibraryFileVersioned, so zero calls to it is the
+// no-token oracle (FR-019, addendum point 6), (c) offers no edit/fill/sign
+// entry (FR-019, S-16), (d) issues no non-GET request to the library API —
+// the converted PDF must never be saved over the source .docx (S-28, the
+// chief addendum's "failing test written first"), and (e) on failure shows
+// the ONE error card with the server's sentence and a working Retry (FR-021,
+// S-5/S-10). The default (download) source keeps its byte-identical /download
+// fetch (FR-017's regression half, T-15).
+//
+// These tests were written BEFORE the `source` prop exists; the RED reason for
+// each is named in the report at /workspace/.cache/tmp/g3j0/review-2034-tests/.
+// ===========================================================================
+
+const OFFICE_ENTRY: LibraryEntry = {
+  name: 'report.docx',
+  path: 'reports/report.docx',
+  is_dir: false,
+  is_hidden: false,
+  size: 4096,
+  modified_at: '2026-08-22T10:15:00Z',
+  is_text_editable: false,
+}
+
+/** Renders the component with an optional `source` prop and the same module
+ *  generation discipline the shared harness uses. Returns the api module so a
+ *  test can configure its passthrough spies BEFORE asserting. */
+async function renderOfficePreview(source?: 'download' | 'office-pdf') {
+  const mod = await import('./LibraryPdfPreview')
+  const api = await import('@/lib/api')
+  const rendered = render(
+    <HeaderSlotHarness>
+      <mod.LibraryPdfPreview workspaceId="ws-1" entry={OFFICE_ENTRY} {...(source ? { source } : {})} />
+    </HeaderSlotHarness>,
+  )
+  return { api, ...rendered }
+}
+
+/** Library-API fetches that are not plain GETs. The converted PDF must never
+ *  be PUT back over the source file, so any such entry fails the test. */
+function nonGetLibraryFetches(): FetchLog[] {
+  return fetchLog.filter(
+    (l) => l.url.includes('/api/v1/library/') && l.init?.method !== undefined && l.init.method !== 'GET',
+  )
+}
+
+describe('LibraryPdfPreview — the office source is strictly view-only (spec T-0, S-28/S-16)', () => {
+  it('captures no version token, offers no edit or signature entry, and issues no write to the library API', async () => {
+    const { api } = await renderOfficePreview('office-pdf')
+    const mockedVersioned = vi.mocked(api.downloadLibraryFileVersioned)
+    const mockedPut = vi.mocked(api.putLibraryContentBinary)
+
+    await documentOptions()
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    // (b) No version token: the only token source is the versioned download
+    // fetch. Dies on: the office path reusing downloadLibraryFileVersioned
+    // (which would capture the source file's ETag as a save token).
+    expect(
+      mockedVersioned.mock.calls,
+      'the office fetch must not go through downloadLibraryFileVersioned — it is the only version-token source, so a call here means the office path captured a token (FR-019)',
+    ).toHaveLength(0)
+
+    // (c) No edit/fill/sign entry — ABSENT, not merely disabled (CHECK
+    // finding 3, fix round 2). The spec (FR-019, S-16) says the View/Edit
+    // switch "is not rendered" and no fill/sign control exists; a rendered
+    // but disabled control would ship a dead Edit affordance on a view-only
+    // converted PDF and still pass the old `if (edit) toBeDisabled()` shape
+    // (measured in the CHECK audit: the disabled-switch mutant stayed green
+    // at 39/39). Absence strictly subsumes "not enabled": this acceptance
+    // set is a strict subset of the old one.
+    expect(
+      screen.queryByTestId('library-pdf-mode-edit'),
+      'the office source must not render the View/Edit switch at all — disabled is not enough (FR-019, S-16)',
+    ).toBeNull()
+    expect(
+      screen.queryByTestId('library-pdf-add-signature'),
+      'the office source must not render a signature entry at all (FR-019, S-16)',
+    ).toBeNull()
+
+    // (d) The save path is unreachable: no PUT anywhere, and the binary save
+    // (putLibraryContentBinary, the write that would corrupt the .docx) was
+    // never invoked.
+    expect(nonGetLibraryFetches(), 'no non-GET library request may be issued from the office source (FR-019, S-28)').toEqual([])
+    expect(mockedPut, 'the converted PDF must never be saved over the source .docx (addendum point 6)').not.toHaveBeenCalled()
+  })
+})
+
+describe('LibraryPdfPreview — where the office bytes come from (spec T-15, FR-017/FR-018)', () => {
+  it('source="office-pdf" fetches /library/{id}/office-pdf?path=… with credentials', async () => {
+    await renderOfficePreview('office-pdf')
+    await documentOptions()
+
+    const officeFetches = fetchLog.filter((l) => l.url.includes('/office-pdf'))
+    expect(
+      officeFetches,
+      'with source="office-pdf" the component must fetch the office route (FR-017) — it fetched none, so the prop is not wired',
+    ).not.toHaveLength(0)
+    const target = new URL(officeFetches[0].url, 'http://localhost')
+    expect(target.pathname).toBe('/api/v1/library/ws-1/office-pdf')
+    expect(target.searchParams.get('path')).toBe('reports/report.docx')
+    expect(officeFetches[0].init?.credentials, 'the office fetch carries the session cookie (FR-017)').toBe('include')
+  })
+
+  it('the default source still fetches /download and never the office route (regression half)', async () => {
+    await renderOfficePreview(undefined)
+    await documentOptions()
+
+    const libraryFetches = fetchLog.filter((l) => l.url.includes('/api/v1/library/'))
+    expect(libraryFetches, 'the pdf kind keeps its versioned /download fetch').not.toHaveLength(0)
+    expect(libraryFetches.some((l) => l.url.includes('/download')), 'the default source fetches /download (FR-017)').toBe(true)
+    expect(libraryFetches.some((l) => l.url.includes('/office-pdf')), 'the default source must not touch the office route').toBe(false)
+  })
+
+  // The bytes-to-canvas contract (test-analysis finding F3, FR-017/FR-021):
+  // the office bytes the route serves must reach getDocument({ data })
+  // UNCHANGED. The URL/credentials row above proves the request is right;
+  // this row proves the PAYLOAD is — a broken byte handoff would stop every
+  // Office file from opening while a "a viewer rendered" assertion stayed
+  // green, and the PDF.js stand-in accepts any data. Dies on: any
+  // substitution of the bytes between fetchLibraryOfficePdf's ArrayBuffer
+  // and PDF.js's input, confined to the office branch or not.
+  it('delivers the office bytes unchanged into getDocument({ data })', async () => {
+    // Distinctive from the download body (8 zero bytes) and from any
+    // constant: squares, planted through the office fetch only.
+    const officeBytes = new Uint8Array([1, 4, 9, 16, 25, 36, 49, 64])
+    officePdfBody = officeBytes.buffer
+    await renderOfficePreview('office-pdf')
+    const args = await documentOptions()
+    expect(args.data, 'the office payload reaches PDF.js as an ArrayBuffer (FR-021)').toBeInstanceOf(ArrayBuffer)
+    expect(new Uint8Array(args.data as ArrayBuffer)).toEqual(officeBytes)
+  })
+})
+
+describe('LibraryPdfPreview — the office error card (spec T-16, S-5/S-10)', () => {
+  it('a 503 envelope renders the server sentence as the error text with exactly one card, and Retry re-issues the same request', async () => {
+    // The server's purpose-written sentence (spec §5.3: the card shows the
+    // envelope's error field; the exact wording is the server's, the test
+    // asserts it lands verbatim rather than as generic text).
+    const sentence = 'Office preview is not set up. Register the Office preview component with "omnipus office register".'
+    const { api } = await renderOfficePreview('office-pdf')
+    const mockedOffice = vi.mocked(api.fetchLibraryOfficePdf)
+    mockedOffice.mockRejectedValueOnce(new ApiError(503, sentence, { code: 'office_preview_not_set_up' }))
+
+    const card = await screen.findByTestId('library-pdf-error')
+    // The legacy Error.message contract prefixes "503: " to the sentence;
+    // the spec's "verbatim" oracle is that the server's sentence itself is
+    // on the card, not a generic substitute for it.
+    expect(card, 'the server sentence must land on the one error card (FR-021)').toHaveTextContent(sentence)
+
+    // Exactly one card (S-10): no second error surface, no toast for the
+    // load failure itself.
+    expect(screen.getAllByTestId('library-pdf-error')).toHaveLength(1)
+    expect(useUiStore.getState().toasts.filter((t) => t.variant === 'error')).toHaveLength(0)
+
+    // Retry re-issues the SAME office request once (FR-021).
+    fireEvent.click(screen.getByTestId('library-pdf-retry'))
+    await waitFor(() => expect(mockedOffice).toHaveBeenCalledTimes(2))
+    expect(mockedOffice.mock.calls[1].slice(0, 2)).toEqual(mockedOffice.mock.calls[0].slice(0, 2))
+  })
+})
+
+// ===========================================================================
+// Epic #2034 landing 1, fix round 2 — the office fetch waits for the SERVER,
+// not for the 120 s download clock (CHECK finding 1; chief ruling, binding).
+//
+// The server's conversion budget is preview.CallTimeout = 120 s INCLUDING the
+// wait for the single office slot, and the server's 504 sentence is what the
+// person must see. The client's byte-download clock (PDF_DOWNLOAD_TIMEOUT_MS
+// = 120_000) starts FIRST, so on a stalled conversion the client wins: the
+// viewer aborts at 120 s and renders "That is the network connection…"
+// instead of the server's 504 sentence. The ruling gives the OFFICE fetch its
+// own deadline — OFFICE_PDF_TIMEOUT_MS = 150_000, placed next to
+// PDF_DOWNLOAD_TIMEOUT_MS in LibraryPdfPreview.tsx — long enough for the
+// server's 504 to arrive first; the network message may then never mask it.
+//
+// RED reasons, 2026-11-30 (all three office-clock tests fail now):
+//   1. the constants test — OFFICE_PDF_TIMEOUT_MS does not exist yet
+//      ("expected undefined to be 150000"); this is the named RED reason.
+//   2. the 120 s / 150 s clock test — downloadTimeoutMs() guards the office
+//      fetch too today, so the fetch IS aborted at 120 s.
+//   3. the stalled-then-504 test — that abort lands the network message on
+//      the card, so the server's 504 sentence never shows.
+// The fourth test (the default source still times out at 120 s) passes by
+// design today and is the regression guard: fix round 2's new clock must not
+// move the DOWNLOAD source's shipped 120 s deadline.
+//
+// Fake timers drive the REAL constants — no __setPdfDownloadTimeoutForTests
+// override, which would erase the very number under test. RTL's waitFor is
+// never used here (it cannot see fake-timer advancement under Vitest); every
+// step is act() + advanceTimersByTimeAsync + synchronous queries. The fetch
+// stand-ins sit at the process edge (the api module's byte fetch), model a
+// STALLED server the way a real fetch does — never settling on their own,
+// rejecting only when the caller's abort signal fires — so the only thing
+// that can end the wait is the component's own clock.
+// ===========================================================================
+
+describe('LibraryPdfPreview — the office fetch waits for the server, not the download clock (fix round 2, finding 1)', () => {
+  // The route's one fixed 504 sentence (spec §3.2; the Go side pins the same
+  // string in rest_library_office_pdf_test.go::officePdfTimeoutSentence).
+  const TIMEOUT_SENTENCE = 'The conversion to PDF took longer than the 120-second limit.'
+  // The fragment that identifies the component's own network-blame message
+  // ("…That is the network connection, not the PDF parser…") — the text the
+  // ruling forbids on a stalled-then-504 load.
+  const NETWORK_MESSAGE_FRAGMENT = 'That is the network connection'
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** A byte-fetch stand-in for one stalled load: never settles on its own,
+   *  records whether the caller's abort fired, and can be handed the
+   *  server's late 504 (which a real server answers in exactly the window
+   *  this ruling is about — after the old 120 s client clock, inside the
+   *  150 s one). Generic over the fetch's own resolved shape, so the same
+   *  stand-in models both the office bytes fetch and the versioned
+   *  download. */
+  function stalledFetch<T>(signal?: AbortSignal): {
+    promise: Promise<T>
+    aborts: () => boolean
+    answer504: () => void
+  } {
+    let aborted = false
+    let rejectPending: ((err: unknown) => void) | undefined
+    const promise = new Promise<T>((_resolve, reject) => {
+      rejectPending = reject
+      signal?.addEventListener('abort', () => {
+        aborted = true
+        reject(new DOMException('The operation was aborted.', 'AbortError'))
+      })
+    })
+    return {
+      promise,
+      aborts: () => aborted,
+      answer504: () => rejectPending?.(new ApiError(504, TIMEOUT_SENTENCE, { code: 'office_preview_timed_out' })),
+    }
+  }
+
+  /** Drains the mount→pool→assets→import chain until the byte fetch is
+   *  genuinely in flight (the instrument gate every clock step below relies
+   *  on), without advancing the fake clock past 0. Takes the mock's call
+   *  list itself. */
+  async function drainToInFlightFetch(mockCalls: unknown[]): Promise<void> {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(
+      mockCalls,
+      'instrument: the byte fetch must be in flight before any clock is advanced',
+    ).toHaveLength(1)
+  }
+
+  it('declares OFFICE_PDF_TIMEOUT_MS = 150_000 beside the download timeout (chief ruling)', async () => {
+    const mod = await import('./LibraryPdfPreview')
+    const officeTimeout = (mod as { OFFICE_PDF_TIMEOUT_MS?: number }).OFFICE_PDF_TIMEOUT_MS
+    expect(
+      officeTimeout,
+      'OFFICE_PDF_TIMEOUT_MS does not exist yet — the named RED reason of fix round 2. Declare it (150_000, ms) next to PDF_DOWNLOAD_TIMEOUT_MS in LibraryPdfPreview.tsx and make it the office fetch\'s byte-download deadline (chief ruling: server budget preview.CallTimeout = 120 s including the slot queue, plus a 30 s margin)',
+    ).toBe(150_000)
+    expect(
+      mod.PDF_DOWNLOAD_TIMEOUT_MS,
+      'the download clock itself is unchanged — the office clock is a separate constant, not a raise of the shared one',
+    ).toBe(120_000)
+  })
+
+  it('does not abort the office fetch at 120 s; aborts it by 150 s when the server never answers', async () => {
+    vi.useFakeTimers()
+    const { api } = await renderOfficePreview('office-pdf')
+    let stalled: { promise: Promise<ArrayBuffer>; aborts: () => boolean; answer504: () => void } | undefined
+    vi.mocked(api.fetchLibraryOfficePdf).mockImplementationOnce((_ws, _path, signal) => {
+      stalled = stalledFetch<ArrayBuffer>(signal)
+      return stalled.promise
+    })
+    await drainToInFlightFetch(vi.mocked(api.fetchLibraryOfficePdf).mock.calls)
+    if (!stalled) throw new Error('instrument: the office fetch never started')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(
+      stalled.aborts(),
+      'the office fetch must NOT be aborted at 120 s — the download clock (PDF_DOWNLOAD_TIMEOUT_MS) guards it today, so the client wins the race against the server\'s own 120 s budget and its 504 sentence never arrives (chief ruling, finding 1)',
+    ).toBe(false)
+    expect(
+      screen.queryByTestId('library-pdf-error'),
+      'no error card at 120 s — the server still has time to answer its 504',
+    ).toBeNull()
+    expect(screen.queryByTestId('library-pdf-loading')).not.toBeNull()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000)
+    })
+    expect(
+      stalled.aborts(),
+      'when the server never answers at all, the office fetch must abort by OFFICE_PDF_TIMEOUT_MS (150 s) — the viewer may not wait forever either',
+    ).toBe(true)
+    expect(
+      screen.getByTestId('library-pdf-error'),
+      'the pure-timeout card states the clock that actually fired, so the card and the clock cannot disagree',
+    ).toHaveTextContent('150 seconds')
+  })
+
+  it("shows the server's 504 sentence — never the network message — when the stalled server answers just past 120 s", async () => {
+    vi.useFakeTimers()
+    const { api } = await renderOfficePreview('office-pdf')
+    let stalled: { promise: Promise<ArrayBuffer>; aborts: () => boolean; answer504: () => void } | undefined
+    vi.mocked(api.fetchLibraryOfficePdf).mockImplementationOnce((_ws, _path, signal) => {
+      stalled = stalledFetch<ArrayBuffer>(signal)
+      return stalled.promise
+    })
+    await drainToInFlightFetch(vi.mocked(api.fetchLibraryOfficePdf).mock.calls)
+    if (!stalled) throw new Error('instrument: the office fetch never started')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000)
+    })
+    expect(
+      screen.queryByTestId('library-pdf-error'),
+      'precondition: at 120 s the viewer must still be waiting — aborting here is what lands the network message instead of the server\'s 504 sentence (chief ruling, finding 1)',
+    ).toBeNull()
+
+    stalled.answer504()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const card = screen.getByTestId('library-pdf-error')
+    expect(card, "the server's 504 sentence must land verbatim on the one error card (FR-021, S-8)").toHaveTextContent(TIMEOUT_SENTENCE)
+    expect(
+      card,
+      'the network message must never replace the server\'s 504 sentence — "the person must always see the server\'s 504 sentence, never the network message" (chief ruling)',
+    ).not.toHaveTextContent(NETWORK_MESSAGE_FRAGMENT)
+  })
+
+  it("the default source's download still times out at 120 s (regression guard on the shipped clock)", async () => {
+    vi.useFakeTimers()
+    const { api } = await renderOfficePreview(undefined)
+    let stalledDownload:
+      | { promise: Promise<LibraryVersionedResult<ArrayBuffer>>; aborts: () => boolean; answer504: () => void }
+      | undefined
+    vi.mocked(api.downloadLibraryFileVersioned).mockImplementationOnce((_ws, _path, signal) => {
+      stalledDownload = stalledFetch<LibraryVersionedResult<ArrayBuffer>>(signal)
+      return stalledDownload.promise
+    })
+    await drainToInFlightFetch(vi.mocked(api.downloadLibraryFileVersioned).mock.calls)
+    if (!stalledDownload) throw new Error('instrument: the download fetch never started')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(119_999)
+    })
+    expect(stalledDownload.aborts(), 'one millisecond inside the boundary, the download must still be waiting').toBe(false)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(
+      stalledDownload.aborts(),
+      'a normal PDF download still aborts at exactly PDF_DOWNLOAD_TIMEOUT_MS (120 s) — the office clock must not have moved it',
+    ).toBe(true)
+    expect(
+      screen.getByTestId('library-pdf-error'),
+      'the download timeout card names the 120 s clock that fired (SILENT-FAILURES-pdf-pool finding 3, unchanged)',
+    ).toHaveTextContent('120 seconds')
   })
 })
