@@ -66,6 +66,10 @@ const officePDFWriteSlack = 30 * time.Second
 // conversion under the 120 s call deadline, which also covers the wait for
 // the single office slot (504).
 func (a *restAPI) handleLibraryOfficePDF(w http.ResponseWriter, r *http.Request, workspaceID string) {
+	if r.Method != http.MethodGet {
+		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
 	if !workspace.Exists(a.homePath, workspaceID) {
 		jsonErr(w, http.StatusNotFound, "workspace not found")
 		return

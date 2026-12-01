@@ -312,7 +312,20 @@ func (o officeConversion) run(ctx context.Context, input []byte, ext string) ([]
 	if err := os.WriteFile(filepath.Join(dirs["profile/user"], "registrymodifications.xcu"), []byte(profileSettings), 0o600); err != nil {
 		return nil, "", programFailure("conversion failed: scratch unavailable")
 	}
-	inPath := filepath.Join(dirs["in"], "document"+ext)
+	// The input file's name is fixed text plus one of three known endings,
+	// never a piece of the person's file name.
+	inName := ""
+	switch strings.ToLower(ext) {
+	case ".docx":
+		inName = "document.docx"
+	case ".xlsx":
+		inName = "document.xlsx"
+	case ".pptx":
+		inName = "document.pptx"
+	default:
+		return nil, "", programFailure("conversion failed: unsupported file type")
+	}
+	inPath := filepath.Join(dirs["in"], inName)
 	if err := os.WriteFile(inPath, input, 0o600); err != nil {
 		return nil, "", programFailure("conversion failed: scratch unavailable")
 	}
