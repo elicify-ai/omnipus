@@ -55,7 +55,7 @@
 
 import { expect, type Page, type Route } from '@playwright/test'
 import type { AgentCreateRequestSubagent3p, PendingRestartEntry, SandboxConfig, WorkspaceCreateRequest } from '../../src/lib/api/generated/openapi-types'
-import { Agent as AgentSchema, Provider as ProviderSchema, Workspace as WorkspaceSchema } from '../../src/lib/api/generated/schemas'
+import { Agent as AgentSchema, ErrorResponse as ErrorResponseSchema, Provider as ProviderSchema, Workspace as WorkspaceSchema } from '../../src/lib/api/generated/schemas'
 import { test } from './fixtures/settings-person-session'
 import { E2E_PRIMARY } from './fixtures/e2e-model'
 
@@ -209,14 +209,15 @@ test.describe('G-07 — the split save (US-2 AS7)', () => {
     await expect(prompt, 'BLOCKED RED (G-07a/US-3): saving Limits must raise the password prompt').toBeVisible()
     expect(writes.context, 'no write may fire before the prompt is answered').toBe(0)
     expect(writes.performance, 'no write may fire before the prompt is answered').toBe(0)
-    await prompt.getByLabel('Password').fill(ADMIN_PASSWORD)
+    await prompt.getByLabel('Password', { exact: true }).fill(ADMIN_PASSWORD)
     await prompt.getByRole('button', { name: 'Confirm' }).click()
 
     // Exact outcome 1 — not saved: the refused value keeps its draft with
     // the seam's message under it, and the bar counts exactly one failure
     // (spec G-07(a) expected result).
     await expect(page.getByLabel('Default context window')).toHaveValue('32000')
-    await expect(page.getByText(SEAM_MESSAGE)).toBeVisible()
+    // The Save bar also repeats the cause; G-07(a) requires the field error.
+    await expect(page.getByTestId('context-section').getByText(SEAM_MESSAGE, { exact: true })).toBeVisible()
     await expect(page.getByText('1 change could not be saved')).toBeVisible()
     // Exact outcome 2 — saved: exactly one PUT reached the real gateway per
     // endpoint (FR-015: each changed value goes to its own endpoint once).
@@ -231,17 +232,38 @@ test.describe('G-07 — the split save (US-2 AS7)', () => {
     await expect(page.getByLabel('Default context window')).not.toHaveValue('32000')
   })
 
-  test('(b) a real server refusal is shown under its field: the Codex path', async ({ page }) => {
-    // No seam: the REAL gateway validates the path and refuses (spec G-07(b),
-    // FR-015 BDD "A real server refusal is shown under its field").
+  test('(b) a real server refusal is shown under its field: the Codex path', async ({ page, adminApi }) => {
+    // No seam: spec G-07(b)/FR-015 requires the code on the wire and the
+    // server's MESSAGE under its field, not a machine code in the UI.
+    const saved = await adminApi.get('/api/v1/settings/third-party-agents')
+    expect(saved.status(), 'G-07b: read the real saved settings before the refused write').toBe(200)
+    const original = await saved.json()
     await openSettings(page, '?tab=third-party-agents')
     const codexPath = page.getByLabel('Codex program path')
     await expect(codexPath, 'BLOCKED RED (G-07b): the Third-party agents section must render the Codex row').toBeVisible()
     await codexPath.fill('/opt/omnipus-test/no-such-codex')
+    const refusedWrite = page.waitForResponse((response) => response.request().method() === 'PUT'
+      && new URL(response.url()).pathname === '/api/v1/settings/third-party-agents')
     await page.getByRole('button', { name: /save changes/i }).click()
-    await expect(page.getByText(/cli_path_invalid/),
-      'RED (G-07b): the real server cli_path_invalid refusal must appear under the Codex path field').toBeVisible({ timeout: 10_000 })
+    const response = await refusedWrite
+    expect(response.status(), 'G-07b: the real path check refuses with 400').toBe(400)
+    const refusal = ErrorResponseSchema.parse(await response.json())
+    expect(refusal, 'FR-015: exact structured refusal for the spec\'s nonexistent Codex path').toMatchObject({
+      code: 'cli_path_invalid', field: 'clis.codex.path', details: { check: 'not_found' },
+    })
+    // Relational oracle from FR-015: the same server message must be the
+    // field's accessible error, not merely appear in an unrelated toast.
+    const errorId = await codexPath.getAttribute('aria-describedby')
+    expect(errorId, 'G-07b: the Codex field must identify its inline error').not.toBeNull()
+    const inlineError = page.locator(`[id="${errorId}"]`)
+    await expect(inlineError,
+      'RED (G-07b): the real server cli_path_invalid message must appear under the Codex path field').toBeVisible({ timeout: 10_000 })
+    await expect(inlineError).toHaveAttribute('role', 'alert')
+    await expect(inlineError).toHaveText(refusal.error)
     await expect(page.getByLabel('Codex program path')).toHaveValue('/opt/omnipus-test/no-such-codex')
+    const unchanged = await adminApi.get('/api/v1/settings/third-party-agents')
+    expect(unchanged.status(), 'G-07b: saved settings still read after the refusal').toBe(200)
+    expect(await unchanged.json(), 'FR-015: the refused path must not alter saved settings').toEqual(original)
   })
 
   test('(c) the screen refuses a 0 Model-override context length itself and sends nothing', async ({ page }) => {
@@ -474,7 +496,7 @@ test.describe('U1-5 — 390px real touch hit geometry (US-9 AS5, FR-070)', () =>
   })
 })
 
-test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075, FR-063, FR-109)', () => {
+test.describe('US-9 — focus and stacked dialogs (FR-068, FR-069)', () => {
   test('FR-068: the skip link is the first Tab stop and moves focus without changing the address', async ({ page }) => {
     await openSettings(page)
     await page.keyboard.press('Tab')
@@ -583,12 +605,13 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       'RED (FR-069/R4-06 clarified): after one action closes the confirm and its side panel, focus must go to the control that opened the outermost dialog that closed — the exact seeded provider opener').toBeFocused()
   })
 
+})
+
+test.describe('US-9 — loading and motion (FR-065, FR-075)', () => {
   test('FR-065: every section shows Loading with a spinner and skeleton cards while its reads answer (R2-05: all eleven sections)', async ({ page }) => {
-    // Declared read seam per section: hold THAT section's own reads so its
-    // loading state stays mounted long enough to assert on. The shell's boot
-    // reads are never held, so the shell and the list render and the opened
-    // section is the only thing pending. Paths are the sections' real GET
-    // endpoints (src/lib/api/*).
+    // Declared read seam: hold each section's own GETs before a cold SPA
+    // entry. Hash-only navigation preserves the shell's fresh agents cache;
+    // an already-answered read is not FR-065's pending-read premise.
     const sections: Array<{ section: string; tab: string; reads: string[] }> = [
       { section: 'Providers', tab: 'providers', reads: ['**/api/v1/providers', '**/api/v1/providers/default-model', '**/api/v1/integrations/providers'] },
       { section: 'Memory & recaps', tab: 'memory', reads: ['**/api/v1/settings/memory'] },
@@ -603,31 +626,40 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       { section: 'About', tab: 'about', reads: ['**/api/v1/about', '**/api/v1/version'] },
     ]
     for (const { section, tab, reads } of sections) {
+      await page.goto('about:blank')
       let release: (() => void) | undefined
+      let heldReads = 0
       const held = new Promise<void>((resolve) => { release = resolve })
       const hold = async (route: Route): Promise<void> => {
+        if (route.request().method() !== 'GET') return route.continue()
+        heldReads += 1
         await held
         await route.continue()
       }
       for (const pattern of reads) await page.route(pattern, hold)
-      await openSettings(page, `?tab=${tab}`)
-      await expect(page.getByText(`Loading ${section}…`),
-        `RED (FR-065): ${section} must show Loading <section>… while its reads answer`).toBeVisible()
-      // FR-065: a spinner AND skeleton cards during the load.
-      const spinner = page.locator('#settings-content .animate-spin')
-      await expect(spinner.first(), `RED (FR-065): ${section}'s loading state must carry a spinner`).toBeVisible()
-      // Catalogued Skeleton appears after motion.loading.delay (400ms).
-      // Match skeleton.stories.tsx's 5s browser observation bound; the kit's
-      // fake-clock tests own the exact delay, not this held-read journey.
-      await expect.poll(
-        () => page.locator('#settings-content [data-slot="skeleton"], #settings-content .skeleton-shimmer, #settings-content [class*="skeleton"]').count(),
-        { message: `RED (FR-065): ${section}'s loading state must show skeleton cards`, timeout: 5_000 },
-      ).toBeGreaterThan(0)
+      try {
+        await openSettings(page, `?tab=${tab}`)
+        await expect.poll(() => heldReads, { message: `FR-065 premise: ${section} has an unanswered read` }).toBeGreaterThan(0)
+        await expect(page.getByText(`Loading ${section}…`),
+          `RED (FR-065): ${section} must show Loading <section>… while its reads answer`).toBeVisible()
+        // FR-065: a spinner AND skeleton cards during the load.
+        const spinner = page.locator('#settings-content .animate-spin')
+        await expect(spinner.first(), `RED (FR-065): ${section}'s loading state must carry a spinner`).toBeVisible()
+        // Catalogued Skeleton appears after motion.loading.delay (400ms).
+        // Match skeleton.stories.tsx's 5s browser observation bound; the kit's
+        // fake-clock tests own the exact delay, not this held-read journey.
+        await expect.poll(
+          () => page.locator('#settings-content [data-slot="skeleton"], #settings-content .skeleton-shimmer, #settings-content [class*="skeleton"]').count(),
+          { message: `RED (FR-065): ${section}'s loading state must show skeleton cards`, timeout: 5_000 },
+        ).toBeGreaterThan(0)
 
-      release?.()
-      await expect(page.getByRole('heading', { name: section, level: 2 })).toBeVisible({ timeout: 10_000 })
-      await expect(page.getByText(`Loading ${section}…`)).not.toBeVisible()
-      for (const pattern of reads) await page.unroute(pattern, hold)
+        release?.()
+        await expect(page.getByRole('heading', { name: section, level: 2 })).toBeVisible({ timeout: 10_000 })
+        await expect(page.getByText(`Loading ${section}…`)).not.toBeVisible()
+      } finally {
+        release?.()
+        for (const pattern of reads) await page.unroute(pattern, hold)
+      }
     }
   })
 
@@ -670,7 +702,9 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     // clarification 2026-11-21, CHECK R4-05). The `data-settings-row*`
     // names are the build's selectors, not the oracle.
     await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill('port')
-    await page.getByTestId('settings-search-results').getByRole('link').first().click()
+    // A fuzzy search can return other settings first; FR-075 targets Port.
+    await page.getByTestId('settings-search-results').getByRole('link')
+      .filter({ has: page.getByText('Port', { exact: true }) }).click()
     await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible({ timeout: 10_000 })
     const row = page.locator('[data-settings-row="port"]')
     await expect(row, 'RED (FR-075/R4-05): the searched row must exist in the opened section').toBeVisible()
@@ -698,7 +732,9 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
     // persistent or looping glow is not the flash the spec names.
     await openSettings(page)
     await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill('port')
-    await page.getByTestId('settings-search-results').getByRole('link').first().click()
+    // A fuzzy search can return other settings first; FR-075 targets Port.
+    await page.getByTestId('settings-search-results').getByRole('link')
+      .filter({ has: page.getByText('Port', { exact: true }) }).click()
     await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible({ timeout: 10_000 })
     const row = page.locator('[data-settings-row="port"]')
     await expect(row, 'RED (FR-075/R4-05): the searched row must exist in the opened section').toBeVisible()
@@ -716,6 +752,9 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       'FR-075: the flash runs once — the highlight must be a one-iteration animation, not a persistent or looping glow').toBe('1')
   })
 
+})
+
+test.describe('US-9 — restart and cross-links (FR-063, FR-109)', () => {
   test('FR-063 (G-10 new-address leg): restarted=1 says the gateway restarted on an empty list, shows the banner when a key is still listed', async ({ page }) => {
     // Declared read seam: this leg is driven on the new address, where the
     // real gateway would answer; the suite intercepts only the

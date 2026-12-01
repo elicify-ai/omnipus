@@ -321,7 +321,10 @@ test.describe('operator controls', () => {
 
     // Spec UI Screens and States delegates wording to app.js::limits:
     // unset is not a configured 2000, but the running backstop is not hidden.
-    const parallel = panel.getByRole('spinbutton', { name: 'Max parallel agents', exact: true });
+    // Empty is a real state, not the number zero. Locate the specified label
+    // without assuming that an empty-capable numeric editor is a spinbutton.
+    const parallel = panel.getByLabel('Max parallel agents', { exact: true });
+    await expect(parallel).toBeEditable();
     await expect(parallel).toHaveValue('');
     await expect(parallel).toHaveAttribute('placeholder', 'No limit');
     await expect(panel.getByText('Empty means no fixed limit. 1 or more. Above 2,000 the server may run out of threads.', { exact: true })).toBeVisible();
