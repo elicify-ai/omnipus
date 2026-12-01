@@ -1620,46 +1620,6 @@ func FixtureAuditLogUpdateResponse_Edge() AuditLogUpdateResponse {
 	}
 }
 
-// ── SkillTrustUpdateRequest ───────────────────────────────────────────────────
-// Traces to: contracts/components/schemas/SkillTrustUpdateRequest.yaml
-
-func FixtureSkillTrustUpdateRequest_Populated() SkillTrustUpdateRequest {
-	return SkillTrustUpdateRequest{Level: SkillTrustUpdateRequestLevel("block_unverified")}
-}
-
-func FixtureSkillTrustUpdateRequest_ZeroValue() SkillTrustUpdateRequest {
-	return SkillTrustUpdateRequest{}
-}
-
-func FixtureSkillTrustUpdateRequest_Edge() SkillTrustUpdateRequest {
-	return SkillTrustUpdateRequest{Level: SkillTrustUpdateRequestLevel("allow_all")}
-}
-
-// ── SkillTrustUpdateResponse ──────────────────────────────────────────────────
-// Traces to: contracts/components/schemas/SkillTrustUpdateResponse.yaml
-
-func FixtureSkillTrustUpdateResponse_Populated() SkillTrustUpdateResponse {
-	warning := strPtr("allow_all disables hash verification — community skills run without integrity checks")
-	return SkillTrustUpdateResponse{
-		Saved:           true,
-		RequiresRestart: false,
-		AppliedLevel:    SkillTrustUpdateResponseAppliedLevel("allow_all"),
-		Warning:         warning,
-	}
-}
-
-func FixtureSkillTrustUpdateResponse_ZeroValue() SkillTrustUpdateResponse {
-	return SkillTrustUpdateResponse{}
-}
-
-func FixtureSkillTrustUpdateResponse_Edge() SkillTrustUpdateResponse {
-	return SkillTrustUpdateResponse{
-		Saved:           true,
-		RequiresRestart: false,
-		AppliedLevel:    SkillTrustUpdateResponseAppliedLevel("block_unverified"),
-	}
-}
-
 // ── PromptGuardUpdateRequest ──────────────────────────────────────────────────
 // Traces to: contracts/components/schemas/PromptGuardUpdateRequest.yaml
 

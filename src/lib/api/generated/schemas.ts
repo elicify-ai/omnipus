@@ -8811,9 +8811,6 @@ export const AgentSession = z
     updated_at: z.string().datetime({ offset: true }),
   })
   .passthrough();
-export const GlobalToolPolicies = z.object({
-  policies: z.record(z.enum(["allow", "ask", "deny"])),
-});
 export const RateLimitConfig = z
   .object({
     enabled: z.boolean(),
@@ -8822,9 +8819,6 @@ export const RateLimitConfig = z
   })
   .partial()
   .passthrough();
-export const SkillTrustResponse = z.object({
-  level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-});
 export const PerformanceReloadFailedDetails: z.ZodType<PerformanceReloadFailedDetails> =
   z.object({
     stage: z.enum(["refresh", "reload"]),
@@ -8846,15 +8840,6 @@ export const PerformanceReloadFailedError: z.ZodType<PerformanceReloadFailedErro
     code: z.string(),
     details: PerformanceReloadFailedDetails,
   });
-export const SkillTrustUpdateRequest = z.object({
-  level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-});
-export const SkillTrustUpdateResponse = z.object({
-  saved: z.boolean(),
-  requires_restart: z.boolean(),
-  applied_level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-  warning: z.string().optional(),
-});
 export const CreateEmailDraftResult = z.object({
   created: z.boolean(),
   message_id: z.string(),
@@ -15543,7 +15528,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "get",
     path: "/security/permissions",
     alias: "getPermissionSettings",
-    description: `Skills &amp; Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. Replaces GET /security/tool-policies and GET /security/skill-trust, which this package retires (C-22 row 6).
+    description: `Skills &amp; Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. It replaces the retired GET routes for tool policies and skill trust (C-22 row 6).
 `,
     requestFormat: "json",
     response: PermissionSettings,

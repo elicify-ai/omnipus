@@ -4304,27 +4304,6 @@ func (e GatewayRestartResponseStatus) Valid() bool {
 	}
 }
 
-// Defines values for GlobalToolPoliciesPolicies.
-const (
-	GlobalToolPoliciesPoliciesAllow GlobalToolPoliciesPolicies = "allow"
-	GlobalToolPoliciesPoliciesAsk   GlobalToolPoliciesPolicies = "ask"
-	GlobalToolPoliciesPoliciesDeny  GlobalToolPoliciesPolicies = "deny"
-)
-
-// Valid indicates whether the value is a known member of the GlobalToolPoliciesPolicies enum.
-func (e GlobalToolPoliciesPolicies) Valid() bool {
-	switch e {
-	case GlobalToolPoliciesPoliciesAllow:
-		return true
-	case GlobalToolPoliciesPoliciesAsk:
-		return true
-	case GlobalToolPoliciesPoliciesDeny:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for GoalCriteriaAuthorKind.
 const (
 	GoalCriteriaAuthorKindAgent GoalCriteriaAuthorKind = "agent"
@@ -12080,69 +12059,6 @@ func (e SkillInstallReviewStatusState) Valid() bool {
 	}
 }
 
-// Defines values for SkillTrustResponseLevel.
-const (
-	SkillTrustResponseLevelAllowAll        SkillTrustResponseLevel = "allow_all"
-	SkillTrustResponseLevelBlockUnverified SkillTrustResponseLevel = "block_unverified"
-	SkillTrustResponseLevelWarnUnverified  SkillTrustResponseLevel = "warn_unverified"
-)
-
-// Valid indicates whether the value is a known member of the SkillTrustResponseLevel enum.
-func (e SkillTrustResponseLevel) Valid() bool {
-	switch e {
-	case SkillTrustResponseLevelAllowAll:
-		return true
-	case SkillTrustResponseLevelBlockUnverified:
-		return true
-	case SkillTrustResponseLevelWarnUnverified:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for SkillTrustUpdateRequestLevel.
-const (
-	SkillTrustUpdateRequestLevelAllowAll        SkillTrustUpdateRequestLevel = "allow_all"
-	SkillTrustUpdateRequestLevelBlockUnverified SkillTrustUpdateRequestLevel = "block_unverified"
-	SkillTrustUpdateRequestLevelWarnUnverified  SkillTrustUpdateRequestLevel = "warn_unverified"
-)
-
-// Valid indicates whether the value is a known member of the SkillTrustUpdateRequestLevel enum.
-func (e SkillTrustUpdateRequestLevel) Valid() bool {
-	switch e {
-	case SkillTrustUpdateRequestLevelAllowAll:
-		return true
-	case SkillTrustUpdateRequestLevelBlockUnverified:
-		return true
-	case SkillTrustUpdateRequestLevelWarnUnverified:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for SkillTrustUpdateResponseAppliedLevel.
-const (
-	SkillTrustUpdateResponseAppliedLevelAllowAll        SkillTrustUpdateResponseAppliedLevel = "allow_all"
-	SkillTrustUpdateResponseAppliedLevelBlockUnverified SkillTrustUpdateResponseAppliedLevel = "block_unverified"
-	SkillTrustUpdateResponseAppliedLevelWarnUnverified  SkillTrustUpdateResponseAppliedLevel = "warn_unverified"
-)
-
-// Valid indicates whether the value is a known member of the SkillTrustUpdateResponseAppliedLevel enum.
-func (e SkillTrustUpdateResponseAppliedLevel) Valid() bool {
-	switch e {
-	case SkillTrustUpdateResponseAppliedLevelAllowAll:
-		return true
-	case SkillTrustUpdateResponseAppliedLevelBlockUnverified:
-		return true
-	case SkillTrustUpdateResponseAppliedLevelWarnUnverified:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for SlashCommandDelivery.
 const (
 	SlashCommandDeliveryAgent  SlashCommandDelivery = "agent"
@@ -19293,15 +19209,6 @@ type GatewayStatus struct {
 	// Version Gateway binary version string (e.g. "0.1.0" or the git short-sha for dev builds).
 	Version *string `json:"version,omitempty"`
 }
-
-// GlobalToolPolicies Global tool policy configuration returned by GET /api/v1/security/tool-policies and accepted by PUT /api/v1/security/tool-policies.
-type GlobalToolPolicies struct {
-	// Policies Complete per-tool policy map. Every static builtin tool name (the full catalog: general + browser + system.*-legacy-named sysagent tools) MUST be present as an explicit, literal key with an "allow"/"ask"/"deny" value — this is not a sparse override set with a fallback default. There is no default_policy field; coverage is enforced by hard validation at boot and at every write, never a silent runtime default. Never null — always the full map.
-	Policies map[string]GlobalToolPoliciesPolicies `json:"policies"`
-}
-
-// GlobalToolPoliciesPolicies defines model for GlobalToolPolicies.Policies.
-type GlobalToolPoliciesPolicies string
 
 // Goal The unified goal / criteria record (ADR-086 D1 — a goal is its own stored entity, addressed by its own id, and is NOT represented as fields on a session or a task; ADR-053 §Contract Surface, S1 — "one criteria model, two authors"). A chat `/goal` and a standalone Task's criteria are judged against the SAME `AcceptanceCriterion` model (REUSED, never duplicated — a second goal store is a DoD-11 blocking finding). Authored two ways: `chat_compiled` (agent-compiled from user intent via the SMART goal compiler, US-3) or `task_explicit` (explicit at task creation). TYPE-ONLY on the wire (D-E, 2026-09-11, OQ-2 ANSWERED): registered in `components.schemas` and referenced by NO path — there is no `GET`/`PATCH /api/v1/goals/{id}` and no `GoalUpdateRequest.yaml`, in this delivery or as a follow-up. The SPA reaches goal state through `GoalStatusFrame` (WS) and through the task shapes' `dod`/`criteria`. RESHAPED from the pre-existing four-field stub (`binding_kind [session|task|plan]`/`binding_id`/`attempts_max`/`judge_rounds_max`/ `state [active|done|failed|cleared]`) by this delivery — see the joint ADR-084/ADR-085/ADR-086 delivery plan's C-05, R-14, R-31, OQ-1.
 type Goal struct {
@@ -28046,42 +27953,6 @@ type SkillTrustApprovalRequest struct {
 	Revision string `json:"revision"`
 }
 
-// SkillTrustResponse Skill trust level returned by GET /api/v1/security/skill-trust.
-type SkillTrustResponse struct {
-	// Level Current skill trust level. Controls how unverified community skills are handled.
-	Level SkillTrustResponseLevel `json:"level"`
-}
-
-// SkillTrustResponseLevel Current skill trust level. Controls how unverified community skills are handled.
-type SkillTrustResponseLevel string
-
-// SkillTrustUpdateRequest Request body for PUT /api/v1/security/skill-trust. Updates the skill trust level; controls how unverified community skills are handled.
-type SkillTrustUpdateRequest struct {
-	// Level New skill trust level.
-	Level SkillTrustUpdateRequestLevel `json:"level"`
-}
-
-// SkillTrustUpdateRequestLevel New skill trust level.
-type SkillTrustUpdateRequestLevel string
-
-// SkillTrustUpdateResponse Response from PUT /api/v1/security/skill-trust. Returns save status and the now-active skill trust level.
-type SkillTrustUpdateResponse struct {
-	// AppliedLevel The skill trust level now active.
-	AppliedLevel SkillTrustUpdateResponseAppliedLevel `json:"applied_level"`
-
-	// RequiresRestart Always false — skill trust is hot-reloaded.
-	RequiresRestart bool `json:"requires_restart"`
-
-	// Saved True when the configuration was successfully persisted to disk.
-	Saved bool `json:"saved"`
-
-	// Warning Present when allow_all is selected — warns that hash verification is disabled.
-	Warning *string `json:"warning,omitempty"`
-}
-
-// SkillTrustUpdateResponseAppliedLevel The skill trust level now active.
-type SkillTrustUpdateResponseAppliedLevel string
-
 // SlashCommand A single slash command available on a given surface, as returned by GET /api/v1/commands. The web chat palette renders these. Aliases and deprecated command names are NOT returned as separate entries.
 type SlashCommand struct {
 	// Aliases Hidden back-compat alias names (without slash). Informational only — aliases are not shown as separate palette entries.
@@ -31786,12 +31657,6 @@ type UpdateSandboxConfigJSONRequestBody = SandboxConfigUpdate
 
 // UpdateSessionScopeJSONRequestBody defines body for UpdateSessionScope for application/json ContentType.
 type UpdateSessionScopeJSONRequestBody = SessionScopeRequest
-
-// UpdateSkillTrustJSONRequestBody defines body for UpdateSkillTrust for application/json ContentType.
-type UpdateSkillTrustJSONRequestBody = SkillTrustUpdateRequest
-
-// UpdateGlobalToolPoliciesJSONRequestBody defines body for UpdateGlobalToolPolicies for application/json ContentType.
-type UpdateGlobalToolPoliciesJSONRequestBody = GlobalToolPolicies
 
 // CreateSessionJSONRequestBody defines body for CreateSession for application/json ContentType.
 type CreateSessionJSONRequestBody = SessionCreateRequest

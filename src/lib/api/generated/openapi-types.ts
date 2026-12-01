@@ -776,32 +776,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/security/tool-policies": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get global tool policies
-         * @deprecated
-         * @description Returns the current global tool policy configuration from sandbox.tool_policies and sandbox.default_tool_policy.
-         */
-        get: operations["getGlobalToolPolicies"];
-        /**
-         * Update global tool policies
-         * @deprecated
-         * @description Persists new global tool policies to config.json under the sandbox key and waits until the running-agent reload has finished. Changes are audit-logged (SEC-15). HTTP 200 means the policies were saved and the reload completed and was confirmed, so running agents are enforcing the saved policies. A reload that fails, or that does not confirm, does not roll the save back and is not HTTP 200: the response is 503 with ErrorResponse. This operation is not the dev_mode_bypass guard.
-         */
-        put: operations["updateGlobalToolPolicies"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/security/permissions": {
         parameters: {
             query?: never;
@@ -811,7 +785,7 @@ export interface paths {
         };
         /**
          * Get global tool and skill permissions, levels and skill trust
-         * @description Skills & Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. Replaces GET /security/tool-policies and GET /security/skill-trust, which this package retires (C-22 row 6).
+         * @description Skills & Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. It replaces the retired GET routes for tool policies and skill trust (C-22 row 6).
          */
         get: operations["getPermissionSettings"];
         put?: never;
@@ -839,32 +813,6 @@ export interface paths {
          */
         get: operations["getExecProxyStatus"];
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/security/skill-trust": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get skill trust level
-         * @deprecated
-         * @description Returns the current skill trust level from sandbox.skill_trust. Default is "warn_unverified" when not set.
-         */
-        get: operations["getSkillTrust"];
-        /**
-         * Update skill trust level
-         * @deprecated
-         * @description Persists the new skill trust level to config.sandbox.skill_trust. Only the three canonical values are accepted (case-sensitive). Changes are audit-logged.
-         */
-        put: operations["updateSkillTrust"];
         post?: never;
         delete?: never;
         options?: never;
@@ -10187,22 +10135,6 @@ export interface components {
          */
         ToolPolicy: "allow" | "ask" | "deny";
         /**
-         * GlobalToolPolicies
-         * @description Global tool policy configuration returned by GET /api/v1/security/tool-policies and accepted by PUT /api/v1/security/tool-policies.
-         */
-        GlobalToolPolicies: {
-            /**
-             * @description Complete per-tool policy map. Every static builtin tool name (the full catalog: general + browser + system.*-legacy-named sysagent tools) MUST be present as an explicit, literal key with an "allow"/"ask"/"deny" value — this is not a sparse override set with a fallback default. There is no default_policy field; coverage is enforced by hard validation at boot and at every write, never a silent runtime default. Never null — always the full map.
-             * @example {
-             *       "bash": "ask",
-             *       "browser_evaluate": "deny"
-             *     }
-             */
-            policies: {
-                [key: string]: "allow" | "ask" | "deny";
-            };
-        };
-        /**
          * ModelVisibility
          * @description What the model is told about a tool or a skill each turn (Skills & Tools spec C-1). hidden = not listed, still findable by search; name_only = listed by name; name_and_description = listed by name and a one-line description, loaded on demand; full = the complete tool definition every turn, or (for a skill) its whole instructions from the start of each chat, but only when the skill's outcome for that agent is allowed. A level never decides whether a tool or skill may run; an effective deny hides the item whatever its level.
          * @example name_and_description
@@ -11021,18 +10953,6 @@ export interface components {
              * @example 127.0.0.1:19000
              */
             address?: string;
-        };
-        /**
-         * SkillTrustResponse
-         * @description Skill trust level returned by GET /api/v1/security/skill-trust.
-         */
-        SkillTrustResponse: {
-            /**
-             * @description Current skill trust level. Controls how unverified community skills are handled.
-             * @example warn_unverified
-             * @enum {string}
-             */
-            level: "block_unverified" | "warn_unverified" | "allow_all";
         };
         /**
          * PromptGuardResponse
@@ -13400,45 +13320,6 @@ export interface components {
              * @example true
              */
             applied_enabled: boolean;
-        };
-        /**
-         * SkillTrustUpdateRequest
-         * @description Request body for PUT /api/v1/security/skill-trust. Updates the skill trust level; controls how unverified community skills are handled.
-         */
-        SkillTrustUpdateRequest: {
-            /**
-             * @description New skill trust level.
-             * @example block_unverified
-             * @enum {string}
-             */
-            level: "block_unverified" | "warn_unverified" | "allow_all";
-        };
-        /**
-         * SkillTrustUpdateResponse
-         * @description Response from PUT /api/v1/security/skill-trust. Returns save status and the now-active skill trust level.
-         */
-        SkillTrustUpdateResponse: {
-            /**
-             * @description True when the configuration was successfully persisted to disk.
-             * @example true
-             */
-            saved: boolean;
-            /**
-             * @description Always false — skill trust is hot-reloaded.
-             * @example false
-             */
-            requires_restart: boolean;
-            /**
-             * @description The skill trust level now active.
-             * @example warn_unverified
-             * @enum {string}
-             */
-            applied_level: "block_unverified" | "warn_unverified" | "allow_all";
-            /**
-             * @description Present when allow_all is selected — warns that hash verification is disabled.
-             * @example skill_trust=allow_all disables hash verification — configure a trusted skills registry instead
-             */
-            warning?: string;
         };
         /**
          * PromptGuardUpdateRequest
@@ -22333,83 +22214,6 @@ export interface operations {
             };
         };
     };
-    getGlobalToolPolicies: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current global tool policies. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GlobalToolPolicies"];
-                };
-            };
-            /** @description Missing or invalid bearer token. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    updateGlobalToolPolicies: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["GlobalToolPolicies"];
-            };
-        };
-        responses: {
-            /** @description The policies were saved and the in-memory reload completed and was confirmed. Running agents are enforcing the returned policies. This status is not used when the save succeeded but the reload failed or did not confirm. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["GlobalToolPolicies"];
-                };
-            };
-            /** @description Invalid policy values. Also refused, nothing saved: storing allow for an always-ask tool — "set_channel_outbound always asks for approval; it can be set to ask or deny, not allow" (channels spec FR-037, T-10 row 15). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            /** @description The policies were saved and were not rolled back, but they could not be applied to running agents because the reload failed or did not confirm. Retrying the same update, or restarting Omnipus, is the recovery. This 503 is not 503BypassActive and does not mean dev_mode_bypass refused the write. The error field is exactly "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus." No other field is required. The response must not say the write was undone. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    /**
-                     * @example {
-                     *       "error": "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
-                     *     }
-                     */
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
     getPermissionSettings: {
         parameters: {
             query?: never;
@@ -22518,70 +22322,6 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-        };
-    };
-    getSkillTrust: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current skill trust level. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SkillTrustResponse"];
-                };
-            };
-            /** @description Missing or invalid bearer token. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    updateSkillTrust: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SkillTrustUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description Updated skill trust level. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SkillTrustUpdateResponse"];
-                };
-            };
-            /** @description Invalid trust level value. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            503: components["responses"]["503BypassActive"];
         };
     };
     getPromptGuard: {
@@ -31103,7 +30843,6 @@ export type SessionScopeResponse = components["schemas"]["SessionScopeResponse"]
 export type ToolRegistryEntry = components["schemas"]["ToolRegistryEntry"];
 export type AgentToolEntry = components["schemas"]["AgentToolEntry"];
 export type ToolPolicy = components["schemas"]["ToolPolicy"];
-export type GlobalToolPolicies = components["schemas"]["GlobalToolPolicies"];
 export type ModelVisibility = components["schemas"]["ModelVisibility"];
 export type SkillCategory = components["schemas"]["SkillCategory"];
 export type PermissionSettings = components["schemas"]["PermissionSettings"];
@@ -31131,7 +30870,6 @@ export type AuditLogResponse = components["schemas"]["AuditLogResponse"];
 export type AuditLogToggle = components["schemas"]["AuditLogToggle"];
 export type RateLimitConfig = components["schemas"]["RateLimitConfig"];
 export type ExecProxyStatus = components["schemas"]["ExecProxyStatus"];
-export type SkillTrustResponse = components["schemas"]["SkillTrustResponse"];
 export type PromptGuardResponse = components["schemas"]["PromptGuardResponse"];
 export type PendingRestartEntry = components["schemas"]["PendingRestartEntry"];
 export type GatewayRestartResponse = components["schemas"]["GatewayRestartResponse"];
@@ -31203,8 +30941,6 @@ export type DevicesResponse = components["schemas"]["DevicesResponse"];
 export type StorageStats = components["schemas"]["StorageStats"];
 export type AuditLogToggleRequest = components["schemas"]["AuditLogToggleRequest"];
 export type AuditLogUpdateResponse = components["schemas"]["AuditLogUpdateResponse"];
-export type SkillTrustUpdateRequest = components["schemas"]["SkillTrustUpdateRequest"];
-export type SkillTrustUpdateResponse = components["schemas"]["SkillTrustUpdateResponse"];
 export type PromptGuardUpdateRequest = components["schemas"]["PromptGuardUpdateRequest"];
 export type PromptGuardUpdateResponse = components["schemas"]["PromptGuardUpdateResponse"];
 export type RateLimitsResponse = components["schemas"]["RateLimitsResponse"];
