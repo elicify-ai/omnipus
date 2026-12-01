@@ -497,8 +497,8 @@ func (f *b1CompFixture) saved(t *testing.T, user string) []notifications.Notific
 
 func TestGoalPauseB1BootContract(t *testing.T) {
 	t.Run("GeneratedClosedEnum", func(t *testing.T) {
-		require.True(t, gen.NotificationType("knowledge_drift").Valid())
-		assert.True(t, gen.NotificationType("goal_paused").Valid())
+		require.True(t, gen.NotificationKind("knowledge_drift").Valid())
+		assert.True(t, gen.NotificationKind("goal_paused").Valid())
 	})
 	for _, failed := range []bool{true, false} {
 		name := "FiveCompleted"

@@ -1,0 +1,33 @@
+title: NotificationKind
+description: >
+  The closed catalogue of notification kinds (notifications spec §6, R-EV-1;
+  19 Part-1 kinds). The one vocabulary for the notification centre, the
+  per-kind preferences and, later, external delivery and a mobile client.
+  A producer call with a kind not in this list fails without storing or
+  pushing. `stop_notice` was removed (D68); `notification_delivery_failed`
+  is reserved for Part 2 and is deliberately NOT a member.
+
+
+  Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline
+  in components.schemas.Notification.type — keep both copies in sync by hand.
+type: string
+enum:
+  - approval_requested
+  - question_asked
+  - goal_paused
+  - task_started
+  - task_finished
+  - task_failed
+  - schedule_finished
+  - schedule_failed
+  - goal_reached
+  - goal_given_up
+  - provider_unreachable
+  - provider_error
+  - provider_quota_exhausted
+  - provider_rate_limited
+  - provider_connections_failing
+  - connection_restored
+  - resources_low
+  - concurrency_reduced
+  - knowledge_drift

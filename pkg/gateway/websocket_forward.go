@@ -351,32 +351,36 @@ func (f *eventForwardState) onNotification(evt agent.Event) {
 	if p.Recipient != agent.NotificationAdminBroadcast && f.wc.userID != p.Recipient {
 		return
 	}
-	notifF := generated.NotificationFrame{
-		Type:             string(generated.WsFrameTypeNotification),
-		Id:               p.ID,
-		NotificationType: p.NotificationType,
-		Title:            p.Title,
-		Severity:         p.Severity,
-		Read:             p.Read,
-		CreatedAtMs:      p.CreatedAtMs,
+	// WP-0 (notifications spec §7.2) is a mechanical move only: the flat
+	// notification frame became notification_created carrying the full
+	// Notification. popup stays false (no pop-up today) and the new fields
+	// (category, target.screen, revision; the created/changed split) stay
+	// zero until WP-1's router sets them.
+	n := generated.Notification{
+		Id:          p.ID,
+		Type:        p.NotificationType,
+		Title:       p.Title,
+		Severity:    p.Severity,
+		Read:        p.Read,
+		CreatedAtMs: p.CreatedAtMs,
 	}
 	if p.Body != "" {
 		body := p.Body
-		notifF.Body = &body
-	}
-	if p.ScheduleID != "" {
-		sid := p.ScheduleID
-		notifF.ScheduleId = &sid
+		n.Body = &body
 	}
 	if p.SessionID != "" {
 		ses := p.SessionID
-		notifF.SessionId = &ses
+		n.Target.SessionId = &ses
 	}
 	if p.AgentID != "" {
 		aid := p.AgentID
-		notifF.AgentId = &aid
+		n.AgentId = &aid
 	}
-	sendConnGenFrame(f.wc, string(generated.WsFrameTypeNotification), notifF)
+	notifF := generated.NotificationCreatedFrame{
+		Type:         string(generated.WsFrameTypeNotificationCreated),
+		Notification: n,
+	}
+	sendConnGenFrame(f.wc, string(generated.WsFrameTypeNotificationCreated), notifF)
 }
 
 // onTaskStatusChanged forwards agent.EventKindTaskStatusChanged to this connection.

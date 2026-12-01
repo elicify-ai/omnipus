@@ -6,7 +6,7 @@
 // Do not edit directly — re-run: node scripts/_gen-asyncapi-types.mjs
 // These extend the REST schemas above with all WS frame types.
 
-export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
+export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "notification_changed", "notification_deleted", "notification_cleared", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
 
 export const HistoryEntryOrigin = z
   .object({
@@ -1202,19 +1202,83 @@ export const WhatsAppPairingSubscribeFrame = z
   })
   .strict();
 
-export const NotificationFrame = z
+export const NotificationTargetBase = z
   .object({
-    type: z.literal("notification"),
+    screen: z.enum(["chat", "task", "plan", "agent", "providers_settings", "performance_settings", "knowledge_base"]),
+    workspace_id: z.string().min(1).optional(),
+    session_id: z.string().min(1).optional(),
+    task_id: z.string().min(1).optional(),
+    run_id: z.string().min(1).optional(),
+    plan_id: z.string().min(1).optional(),
+    agent_id: z.string().min(1).optional(),
+    root_path: z.string().min(1).optional(),
+    collection_id: z.string().min(1).optional(),
+    provider_id: z.string().min(1).optional(),
+  })
+  .strict();
+
+export const NotificationTarget = NotificationTargetBase.refine((v) => ((v["screen"] === undefined || ["chat"].includes(v["screen"])) && v["session_id"] !== undefined) || ((v["screen"] === undefined || ["task"].includes(v["screen"])) && v["workspace_id"] !== undefined && v["task_id"] !== undefined) || ((v["screen"] === undefined || ["plan"].includes(v["screen"])) && v["workspace_id"] !== undefined && v["plan_id"] !== undefined) || ((v["screen"] === undefined || ["agent"].includes(v["screen"])) && v["agent_id"] !== undefined) || ((v["screen"] === undefined || ["providers_settings","performance_settings"].includes(v["screen"]))) || ((v["screen"] === undefined || ["knowledge_base"].includes(v["screen"])) && v["workspace_id"] !== undefined && v["root_path"] !== undefined && v["collection_id"] !== undefined), {
+  message: "does not satisfy the schema's anyOf constraint",
+});
+
+export const Notification = z
+  .object({
     id: z.string().min(1),
-    notification_type: z.enum(["schedule_failed", "knowledge_drift", "goal_paused", "stop_notice"]),
+    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift"]),
+    category: z.enum(["needs_you", "tasks_plans", "system_wide"]),
+    severity: z.enum(["info", "success", "warning", "error", "needs_you"]),
     title: z.string().min(1),
     body: z.string().optional(),
-    severity: z.enum(["info", "warning", "error"]),
     read: z.boolean(),
+    resolved_at_ms: z.number().int().optional(),
     created_at_ms: z.number().int(),
-    schedule_id: z.string().optional(),
-    session_id: z.string().optional(),
+    updated_at_ms: z.number().int().optional(),
+    revision: z.number().int().min(0),
+    workspace_id: z.string().optional(),
+    target: NotificationTarget,
+    provider_id: z.string().optional(),
+    provider: z.string().optional(),
+    affected_chat_count: z.number().int().min(0).optional(),
+    causes: z.array(z
+    .object({
+      provider: z.string(),
+      reason: z.enum(["dns_failure", "connection_refused", "network_unreachable", "tls_failure", "timed_out", "connection_dropped", "http_status", "invalid_response", "unknown"]),
+    })
+    .strict()).max(10).optional(),
+    causes_omitted: z.number().int().min(0).optional(),
     agent_id: z.string().optional(),
+  })
+  .strict();
+
+export const NotificationCreatedFrame = z
+  .object({
+    type: z.literal("notification_created"),
+    notification: Notification,
+    popup: z.boolean(),
+  })
+  .strict();
+
+export const NotificationChangedFrame = z
+  .object({
+    type: z.literal("notification_changed"),
+    change: z.enum(["updated", "read", "resolved"]),
+    notification: Notification,
+  })
+  .strict();
+
+export const NotificationDeletedFrame = z
+  .object({
+    type: z.literal("notification_deleted"),
+    id: z.string().min(1),
+    revision: z.number().int().min(0),
+  })
+  .strict();
+
+export const NotificationClearedFrame = z
+  .object({
+    type: z.literal("notification_cleared"),
+    cleared_ids: z.array(z.string().min(1)).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    revision: z.number().int().min(0),
   })
   .strict();
 
@@ -1904,7 +1968,10 @@ export const WsFrame = z.discriminatedUnion("type", [
   DevicePairingRequestFrame,
   WhatsAppPairingFrame,
   WhatsAppPairingSubscribeFrame,
-  NotificationFrame,
+  NotificationCreatedFrame,
+  NotificationChangedFrame,
+  NotificationDeletedFrame,
+  NotificationClearedFrame,
   BrowserAttachFrame,
   BrowserInputFrame,
   BrowserControlFrame,

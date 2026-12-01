@@ -117,7 +117,7 @@ const APP_STATE_OK: AppState = {
   dev_mode_bypass: false,
   identity: DEFAULT_IDENTITY,
 }
-const NOTIFICATIONS_EMPTY: NotificationList = { notifications: [], unread_count: 0 }
+const NOTIFICATIONS_EMPTY: NotificationList = { items: [], unread_count: 0, revision: 0 }
 
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })

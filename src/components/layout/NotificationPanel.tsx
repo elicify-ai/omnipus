@@ -19,7 +19,9 @@ import { logError } from '@/lib/telemetry'
 // severity-colored dot). Clicking an item marks it read and navigates to its
 // click-through target (session id → that session; else schedule id → Board via /tasks).
 
-const SEVERITY_COLOR: Record<NotifItem['severity'], string> = {
+// WP-0 retype only: `success` and `needs_you` (notifications spec §7.1) get
+// their colours with the centre rework (WP-4); until then they render uncoloured.
+const SEVERITY_COLOR: Partial<Record<NotifItem['severity'], string>> = {
   info: 'var(--color-accent)',
   warning: 'var(--color-warning)',
   error: 'var(--color-error)',

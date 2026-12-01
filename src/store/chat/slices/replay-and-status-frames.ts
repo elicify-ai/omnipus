@@ -11,7 +11,8 @@ import { queryClient } from '@/lib/queryClient'
 import type {
   WhatsAppPairingFrame,
   KnowledgeIndexProgressFrame,
-  NotificationFrame,
+  NotificationCreatedFrame,
+  NotificationChangedFrame,
   GoalStatusFrame,
   LoopStatusFrame,
   JudgeVerdictFrame,
@@ -1386,12 +1387,17 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
           break
         }
 
-        case 'notification': {
+        case 'notification_created':
+        case 'notification_changed': {
           // #264: global (not session-tied) — push into the dedicated
           // Notifications store backing the header notification center. Mirrors
           // the #283 whatsapp_pairing case: accessed via getState() at frame
           // time so chatStore stays decoupled from the notifications store.
-          useNotificationsStore.getState().apply(frame as NotificationFrame)
+          // WP-0 retype only; notification_deleted / notification_cleared and
+          // the reconciliation rule are WP-4 (notifications spec §8.4).
+          useNotificationsStore
+            .getState()
+            .apply(frame as NotificationCreatedFrame | NotificationChangedFrame)
           break
         }
 

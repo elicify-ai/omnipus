@@ -10,7 +10,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 
 import { useChatStore } from './chat'
 import { useNotificationsStore } from './notifications'
-import type { NotificationFrame } from '@/lib/api/generated/asyncapi-types'
+import type { NotificationCreatedFrame } from '@/lib/api/generated/asyncapi-types'
 
 describe('chat handleFrame → notifications store (#264)', () => {
   beforeEach(() => {
@@ -18,16 +18,24 @@ describe('chat handleFrame → notifications store (#264)', () => {
   })
 
   it('routes a notification frame into the notifications store and normalizes the type', () => {
-    const frame: NotificationFrame = {
-      type: 'notification',
-      id: 'n-1',
-      notification_type: 'schedule_failed',
-      title: 'Daily report failed',
-      body: 'provider overloaded',
-      severity: 'error',
-      read: false,
-      created_at_ms: 42,
-      schedule_id: 'sched-7',
+    // WP-0 (notifications spec §7.2) mechanical retype: the flat
+    // `notification` frame became `notification_created`. schedule_id is no
+    // longer on the wire (§7.1/§7.6), so the fixture cannot carry it.
+    const frame: NotificationCreatedFrame = {
+      type: 'notification_created',
+      popup: false,
+      notification: {
+        id: 'n-1',
+        type: 'schedule_failed',
+        category: 'tasks_plans',
+        title: 'Daily report failed',
+        body: 'provider overloaded',
+        severity: 'error',
+        read: false,
+        created_at_ms: 42,
+        revision: 1,
+        target: { screen: 'agent', agent_id: 'agent-1' },
+      },
     }
 
     useChatStore.getState().handleFrame(frame)
