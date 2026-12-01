@@ -219,6 +219,41 @@ describe('LibraryPdfPreview #2035 — the office card carries the server sentenc
   })
 })
 
+// Round 3 (silent-failure finding): the strip in item 1a exists for the
+// SERVER's status envelope — api-error.ts's legacy `${status}: ${message}`
+// contract, where status is a three-digit HTTP status. An ordinary Error is
+// not that envelope: there is no server status to strip, so its message
+// must reach the card verbatim, prefix included. "12" is not an HTTP
+// status, so "12: invalid object reference" survives; a genuine ApiError
+// still loses its number on the same card. The card swallowing or mangling
+// a non-API error's diagnostic text is the silent failure this guards.
+describe('LibraryPdfPreview #2035 — an ordinary Error reaches the card verbatim; only a genuine ApiError loses its status number', () => {
+  it('a plain Error whose message starts "12: " keeps that prefix on the card', async () => {
+    const { api } = await renderCard('office-pdf')
+    vi.mocked(api.fetchLibraryOfficePdf).mockRejectedValueOnce(new Error('12: invalid object reference'))
+    const card = await screen.findByTestId('library-pdf-error')
+    expect(
+      card,
+      'an ordinary Error carries no server status envelope, so the card must show its message verbatim — the "12: " prefix is the diagnostic, not a status to strip (spec §4 item 1a: the strip is for api-error.ts\'s "${status}: ${message}")',
+    ).toHaveTextContent('12: invalid object reference')
+  })
+
+  it('a genuine ApiError 403 still loses its "403: " prefix on the same card', async () => {
+    const { api } = await renderCard('office-pdf')
+    vi.mocked(api.fetchLibraryOfficePdf).mockRejectedValueOnce(
+      new ApiError(403, 'You do not have access to this file.', { code: 'forbidden' }),
+    )
+    const card = await screen.findByTestId('library-pdf-error')
+    expect(card, 'the ApiError\'s user message must still reach the card (spec §4 item 1a)').toHaveTextContent(
+      'You do not have access to this file.',
+    )
+    expect(
+      card,
+      'a genuine ApiError keeps losing the status number on this card — the strip must survive the ordinary-Error case above (spec §4 item 1a)',
+    ).not.toHaveTextContent('403:')
+  })
+})
+
 describe('LibraryPdfPreview #2035 — the error-card heading splits Office from plain PDF (1b)', () => {
   it('an Office file\'s card is headed "This document could not be displayed."', async () => {
     const { api } = await renderCard('office-pdf')

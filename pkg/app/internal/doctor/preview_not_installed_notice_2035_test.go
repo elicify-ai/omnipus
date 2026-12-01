@@ -38,6 +38,17 @@ const specItem3OfficeSentence = `Office preview is not installed. Re-run the Omn
 // sentence and says the renderer gets the same shape with this command).
 const specItem3RendererCommand = "omnipus pdf-renderer register <folder>"
 
+// Round 3 (review F2): the shape's per-component installer pieces. The
+// Office sentence is spelled out by the spec, so the renderer's are its
+// "same shape" mirror images: its own opt-out flag, never the Office one,
+// and an opening that names its own component ("Office preview is not
+// installed" ⇒ "PDF renderer is not installed").
+const (
+	specItem3OfficeFlag     = "--without-office"
+	specItem3RendererFlag   = "--without-pdf-renderer"
+	specItem3RendererOpened = "PDF renderer is not installed"
+)
+
 // TestDoctor_OfficeMissing_NoticeIsSpecItem3Sentence is T-03's Office half:
 // with LibreOffice not installed, omnipus doctor carries exactly the spec's
 // item-3 sentence as a preview warning.
@@ -90,6 +101,13 @@ func TestDoctor_RendererMissing_NoticeIsSpecItem3Shape(t *testing.T) {
 				"the Office not-installed notice keeps naming the Office register command with its folder (FR-003, spec §4 item 3)")
 			require.NotContains(t, w.message, specItem3RendererCommand,
 				"the Office notice must not carry the PDF renderer's command — the two notices stay distinct (spec §4 item 3)")
+			// Round 3 (review F2), the reverse pin, explicit so a future
+			// loosening of the exact-equality oracle cannot silently let the
+			// notices swap flags:
+			require.Contains(t, w.message, specItem3OfficeFlag,
+				"the Office notice names the Office installer opt-out flag (spec §4 item 3, F2)")
+			require.NotContains(t, w.message, specItem3RendererFlag,
+				"the Office notice must not carry the renderer's flag — a person who opted out of Office would be told to change the wrong component (F2)")
 			continue
 		}
 		message := strings.ToLower(w.message)
@@ -99,6 +117,15 @@ func TestDoctor_RendererMissing_NoticeIsSpecItem3Shape(t *testing.T) {
 				"the renderer's not-installed notice must carry the foldered command (FR-003, spec §4 item 3)")
 			require.Contains(t, w.message, "Re-run the Omnipus installer",
 				"the renderer's not-installed notice must point at the installer first (spec §4 item 3)")
+			// Round 3 (review F2): the renderer's own shape pieces — its
+			// opening names the renderer, and its installer advice names the
+			// renderer's own opt-out flag, never the Office one.
+			require.True(t, strings.HasPrefix(w.message, specItem3RendererOpened),
+				"the renderer's not-installed notice must open with %q — the same shape as the Office notice's own opening (spec §4 item 3, F2); got:\n%s", specItem3RendererOpened, w.message)
+			require.Contains(t, w.message, "(without "+specItem3RendererFlag+")",
+				"the renderer's installer advice must carry the renderer's own opt-out flag (spec §4 item 3 shape, F2):\n%s", w.message)
+			require.NotContains(t, w.message, specItem3OfficeFlag,
+				"the renderer's notice must not carry the Office flag — a person who opted out of the renderer would be told to change the wrong component and still have no page previews (F2)")
 		}
 	}
 	require.True(t, officeNoticeSeen,

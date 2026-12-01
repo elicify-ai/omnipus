@@ -39,6 +39,15 @@ func TestOfficePreview_DoctorMissingOptionalComponentsIsSilent(t *testing.T) {
 	require.Contains(t, renderer[0], "not installed")
 	require.Contains(t, renderer[0], "Re-run the Omnipus installer")
 	require.Contains(t, renderer[0], "omnipus pdf-renderer register <folder>")
+	// Round 3 (review F2, mirrored): the renderer notice opens with its own
+	// component and carries the renderer's own installer flag, never the
+	// Office one — the spec item-3 shape's per-component pieces.
+	require.True(t, strings.HasPrefix(renderer[0], "PDF renderer is not installed"),
+		"the renderer's not-installed notice must open with its own component, mirroring the Office notice's opening (spec §4 item 3, F2):\n%s", renderer[0])
+	require.Contains(t, renderer[0], "(without --without-pdf-renderer)",
+		"the renderer's installer advice must carry the renderer's own opt-out flag (spec §4 item 3 shape, F2):\n%s", renderer[0])
+	require.NotContains(t, renderer[0], "--without-office",
+		"the renderer's notice must not carry the Office flag — wrong-component advice leaves the renderer opt-out in place (F2)")
 }
 
 func TestOfficePreview_DoctorDamagedComponentsStillWarn(t *testing.T) {
