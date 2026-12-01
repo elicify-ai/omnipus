@@ -32,6 +32,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { ProgramPasteDialog, replaceProgramEntry } from './ProgramPasteDialog'
 import { ProgramCustomDialog } from './ProgramCustomDialog'
 import { ProgramDeleteDialog, ProgramDisconnectDialog } from './ProgramConfirmDialogs'
+import { settingsRow } from './settingsSections'
 
 const CHECKING_POLL_MS = 1_000
 
@@ -177,7 +178,7 @@ function WebChatSetting({ list }: { list: ProgramList }) {
   })
   const checked = save.isPending && save.variables !== undefined ? save.variables : list.web_chat_allowed
   return (
-    <Card className="p-[var(--space-3)] space-y-[var(--space-2)]" aria-busy={save.isPending || undefined}>
+    <Card className="p-[var(--space-3)] space-y-[var(--space-2)]" aria-busy={save.isPending || undefined} {...settingsRow('Programs in web chat')}>
       <div className="flex items-start justify-between gap-[var(--space-3)]">
         <div className="flex-1 min-w-0">
           <p id="programs-web-chat-label" className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
@@ -248,7 +249,7 @@ export function ProgramsSection(): React.ReactElement {
 
   return (
     <div className="space-y-[var(--space-3)]" data-testid="programs-section">
-      <div className="flex items-center gap-[var(--space-2)]">
+      <div className="flex items-center gap-[var(--space-2)]" {...settingsRow('Connected programs')}>
         <Plug size={18} className="text-[var(--color-secondary)]" aria-hidden="true" />
         <h2 className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">Connected programs</h2>
       </div>
@@ -277,7 +278,7 @@ export function ProgramsSection(): React.ReactElement {
             </Callout>
           )}
           <ProgramRows entries={list.entries} actions={actions} />
-          <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
+          <div className="flex flex-wrap items-center justify-between gap-[var(--space-2)]" {...settingsRow('Custom programs')}>
             {customCount === 0 ? (
               <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">No custom programs</p>
             ) : <span />}
