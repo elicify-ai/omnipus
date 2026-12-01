@@ -5,7 +5,7 @@ Status: Draft
 | | |
 |---|---|
 | **Created** | 2026-12-01 (Team C lead, plan-spec). Rewritten the same day as wording-only after founder Q60 |
-| **Status** | Draft. Awaits the Chief Architect's short spec check, then freeze, then the failing tests. No build before the check (Q38 rule 4) |
+| **Status** | Draft. Chief Architect short check: fits with these changes (1 Dec 2026), applied; next freeze, then the failing tests. No build before the check (Q38 rule 4) |
 | **Epic** | elicify-ai/omnipus#2034, landing 2. Work item elicify-ai/omnipus#2035 "Omnipus agent cannot set up document preview components itself (LibreOffice, PDF renderer); person must run a terminal command" |
 | **Founder decisions** | Q56 A, 1 Dec 2026: the wording items ride on an already planned landing, no separate landing. Q57, 1 Dec 2026: "If it can not do it now it needs to be fixed, it is a bug." Q58, 1 Dec 2026: "It does not matter, omnipus needs the capability." Q60, 1 Dec 2026 09:04Z: the agent-setup action is **parked** in #2035; the install and update path is fixed instead; a follow-up on further limits of the setup tool is epic #2042 (Later, no work yet) |
 | **Chief Architect** | Brief https://github.com/elicify-ai/omnipus/issues/2035#issuecomment-7305911593. Ruling 1 Dec 2026: no text may promise "Ask Omnipus to set it up" while the action is parked; items 2 and 3 point to the installer (re-run it, without `--without-office`) or to `omnipus office register <folder>` |
@@ -45,9 +45,9 @@ Old texts are copied from the code at the baseline. A row marked ❓ is not comp
 | 5 | Error card and API message `pkg/preview/office_convert.go::OfficeNotSetUpMessage`; viewer texts that mirror it (`src/lib/api/library.office-pdf.test.ts`, `src/components/library/preview/LibraryPdfPreview.test.tsx`) | Tells the person to type `omnipus office register` without a folder | `Office preview is not set up. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>".` |
 | 3 | `omnipus doctor` preview notice, `pkg/app/internal/doctor/preview.go` (WARN-PREVIEW-002 and the not-installed notice) | `register the Office preview component with "omnipus office register"` (no folder) | `Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.` Same shape for the PDF renderer with `omnipus pdf-renderer register <folder>` |
 | 2 | Agent-visible texts: the `preview_document` result when Office is missing (`pkg/preview/service.go`), the descriptions of `preview_document` (`pkg/tools/preview_document.go`, placeholder) and `show_to_user` (`pkg/tools/show_to_user.go`), and one line in the prompt rule at `pkg/agent/context.go` | Missing-Office result: `Office preview is not installed. Re-run the Omnipus installer with the Office preview component, or register LibreOffice with "omnipus office register" (PDF preview works without it).` Descriptions: placeholder text | Missing-Office result: `Office preview is not installed. Ask the person to re-run the Omnipus installer, or to run "omnipus office register <folder>". PDF preview works without it.` Descriptions (Chief Architect brief): `read_file` reads a file's content (a PDF goes to the model as a PDF where the model supports it); `preview_document` checks how a .docx, .xlsx, .pptx or .pdf looks, page by page; `show_to_user` shows a file to the person; each names the other two in one line |
-| 1a (F06) | Shared error card, `src/components/library/preview/LibraryPdfPreview.tsx` (`data-testid="library-pdf-error"`). **Shown for every PDF error, not only Office files**, because the card is shared | Heading `This PDF could not be displayed.` (the error line below it and the `Try again` button stay) | `This document could not be displayed.` |
-| 1b (F07) | Viewer heading | ❓ the exact string is not found in the code at the baseline; the ruling file named by the project manager is not on this pod | ❓ to be named by the Chief Architect or Team B, then written with the voice skill |
-| 1c (F08) | Download watchdog, `src/components/library/preview/LibraryPdfPreview.loadEffect.ts`, the `downloadTimedOut` branch (about lines 316 to 319) | `This PDF did not finish downloading within <N> seconds. That is the network connection, not the PDF parser — check the connection and try again.` | `This document did not finish loading within <N> seconds. Try again; if it keeps failing, check your connection.` (it no longer claims the cause: for an Office file the wait can be the conversion, not the network) |
+| 1a (F06) | The error line in the Library PDF error card, `src/components/library/preview/LibraryPdfPreview.tsx` (`data-testid="library-pdf-error"`). The line is made by `src/lib/api-error.ts` line 173 as `${status}: ${message}` | `503: Office preview is not installed…` (status number in front of the server's sentence) | The card shows the server's sentence **without** the status number. `api-error.ts` is **not** changed (every screen uses it; Chief Architect ruling 1 Dec 2026). Only the Library PDF card strips it |
+| 1b (F07) | The card heading, `LibraryPdfPreview.tsx` line 1694 | `This PDF could not be displayed.` | **Office file only:** `This document could not be displayed.` A plain PDF keeps today's text |
+| 1c (F08) | Download watchdog, `src/components/library/preview/LibraryPdfPreview.loadEffect.ts`, the `downloadTimedOut` branch (lines 316 to 319) | `This PDF did not finish downloading within <N> seconds. That is the network connection, not the PDF parser — check the connection and try again.` | **Office file only:** `This document did not finish loading within <N> seconds. Try again; if it keeps failing, check your connection.` (for an Office file the wait can be the conversion, so it does not blame the network). A plain PDF keeps today's text |
 | 7 | Test only: `pkg/gateway/rest_library_office_pdf_test.go::TestLibraryOfficePDF_RouteOwnsItsBudget504` | The 150 s guard path fails without cancelling the request first | Cancel, bounded wait, then release (FR-005) |
 
 ## 5. Test plan (failing tests first)
@@ -59,10 +59,10 @@ Old texts are copied from the code at the baseline. A row marked ❓ is not comp
 | T-03 | The doctor notice and the not-installed notice carry the item 3 sentences, for Office and for the renderer | Unit |
 | T-04 | The `preview_document` missing-Office result equals the item 2 sentence | Unit |
 | T-05 | The three tool descriptions each name the other two (item 2) | Unit |
-| T-06 | A scan of every user- and agent-visible string finds no phrase promising that Omnipus or the agent sets up or registers Office preview itself (FR-002); the scan must first find a planted offender (false-green check) | Unit |
+| T-06 | Dropped (Chief Architect, 1 Dec 2026: a scan for promise phrases is fuzzy and costly). FR-002 is proven for these texts by T-01 | n/a |
 | T-07 | Every `omnipus office register` and `omnipus pdf-renderer register` mention carries `<folder>` (FR-003) | Unit |
 | T-08 | Item 7: with the slot held and the request cancelled, the handler returns and no goroutine is left running; the 150 s guard path no longer fails the run | Unit |
-| T-09 | Viewer F06 to F08 render the new sentences (filled in when the ❓ row is closed) | Component |
+| T-09 | Viewer: for an Office file the card shows the server sentence without the status number (1a), the Office heading (1b) and, after a stalled download, the Office timeout sentence (1c); for a plain PDF the card heading and the timeout sentence are unchanged. Includes the status-number case for a non-Office error | Component |
 
 No real-LibreOffice test is added or removed; `scripts/office-preview-real/real-tests.txt` is unchanged.
 
@@ -76,5 +76,5 @@ Texts only; nothing new to register. A person or agent actually reads them: T-02
 
 ## 8. Open items
 
-- ❓ Item 1b (F07): the exact viewer heading string.
+- None blocking. The Office-only viewer sentences (1b, 1c) are proposals; Team B (frontend) co-owns them with Team C.
 - Voice check of the new sentences (FR-004): the lead runs `omnipus-voice`; the founder reviews the pattern, not each message (decision N3).
