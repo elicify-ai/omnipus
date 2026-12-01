@@ -55,7 +55,7 @@ func newTestDepsWithCredStore(t *testing.T) (*systools.Deps, *config.Config) {
 		Home:               dir,
 		ConfigPath:         filepath.Join(dir, "config.json"),
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
 		UpdateConfigLocked: cfgfile.UpdateLocked(path, getCfg),
 		CredStore:          store,
 	}

@@ -50,7 +50,7 @@ func newPublishWarningDeps(t *testing.T, reloadFunc func() error, upsertFastFunc
 	deps := &systools.Deps{
 		Home:                home,
 		GetCfg:              getCfg,
-		MutateConfig:        testMutateConfig(&mu, getCfg),
+		MutateConfig:        testMutateConfigInPlace(&mu, getCfg),
 		UpdateConfigLocked:  cfgfile.RefuseWrite("create_agent writes entity files, never config.json"),
 		ReloadFunc:          reloadFunc,
 		UpsertAgentFastFunc: upsertFastFunc,

@@ -29,14 +29,110 @@ import (
 	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
-// testMutateConfig is a simple mutex-serialized MutateConfig for use in tests
-// that do not have a real AgentLoop. It serializes concurrent calls exactly as
-// AgentLoop.MutateConfig does, making -race tests valid.
-func testMutateConfig(mu *sync.Mutex, getCfg func() *config.Config) func(fn func(*config.Config) error) error {
+// testCfgSource is the fixture's live-config slot for tests that exercise the
+// MutateConfig contract. getCfg is the GetConfig half — a locked read, like
+// AgentLoop.GetConfig's RLock (pkg/agent/loop_accessors.go) — and publish is
+// the swap half. Build one with newTestCfgSource.
+type testCfgSource struct {
+	mu  sync.Mutex
+	cfg *config.Config
+}
+
+func newTestCfgSource(initial *config.Config) (*testCfgSource, func() *config.Config) {
+	src := &testCfgSource{cfg: initial}
+	return src, src.getCfg
+}
+
+func (s *testCfgSource) getCfg() *config.Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg
+}
+
+// testMutateConfig follows the AgentLoop.MutateConfig contract
+// (pkg/agent/loop_config.go::mutateConfigLocked): serialize calls, hand fn a
+// deep clone, and publish the clone by pointer swap only when fn succeeds. fn
+// never receives — and never mutates — the pointer getCfg returns, so a
+// reader that takes the pointer once and reads the object afterwards is never
+// racing a writer; that is the invariant the F3 race guard
+// (agent_tools_config_save_race_red_test.go) holds the fixture to.
+func testMutateConfig(src *testCfgSource) func(fn func(*config.Config) error) error {
+	return func(fn func(*config.Config) error) error {
+		src.mu.Lock()
+		defer src.mu.Unlock()
+		clone, err := src.cfg.Clone()
+		if err != nil {
+			return fmt.Errorf("test fixture: clone config for mutation: %w", err)
+		}
+		if err := fn(clone); err != nil {
+			return err
+		}
+		src.cfg = clone
+		return nil
+	}
+}
+
+// testMutateConfigInPlace is the single-threaded fixture: fn receives the live
+// pointer getCfg returns and mutates it in place, serialized by mu. It does
+// NOT follow the AgentLoop.MutateConfig publication contract. A test that
+// exercises publication, refusal, concurrency or any -race pair must use
+// testMutateConfig(newTestCfgSource(...)) instead: assertions that read a
+// captured cfg variable after a mutation only hold while mutation is in-place,
+// and in-place mutation of the handed-out pointer is exactly the shape the F3
+// race guard exists to catch.
+func testMutateConfigInPlace(mu *sync.Mutex, getCfg func() *config.Config) func(fn func(*config.Config) error) error {
 	return func(fn func(*config.Config) error) error {
 		mu.Lock()
 		defer mu.Unlock()
 		return fn(getCfg())
+	}
+}
+
+// TestMutateConfigFixture_FnNeverGetsTheLivePointer pins the fixture's own
+// contract (the F3 fixture defect, coordinator ruling on round 22): fn
+// receives a deep clone, never the pointer getCfg returns; a failed fn
+// publishes nothing; a successful fn publishes a NEW pointer and the object
+// an earlier getCfg call handed out stays untouched. Oracle: the
+// AgentLoop.MutateConfig contract, pkg/agent/loop_config.go::mutateConfigLocked
+// ("Deep copy so fn's mutations never touch the live object GetConfig handed
+// out (and still hands out) to concurrent unlocked readers").
+func TestMutateConfigFixture_FnNeverGetsTheLivePointer(t *testing.T) {
+	src, getCfg := newTestCfgSource(config.DefaultConfig())
+	before := getCfg()
+
+	mutErr := errors.New("fn refuses")
+	var saw *config.Config
+	err := testMutateConfig(src)(func(c *config.Config) error {
+		saw = c
+		return mutErr
+	})
+	if !errors.Is(err, mutErr) {
+		t.Fatalf("fn's own error must come back, got %v", err)
+	}
+	if saw == before {
+		t.Fatal("fn received the pointer getCfg returns: the fixture hands out the live object, breaking the MutateConfig contract")
+	}
+	if getCfg() != before {
+		t.Fatal("a failed mutation published: getCfg no longer returns the config from before the failed fn")
+	}
+
+	handedOut := getCfg()
+	err = testMutateConfig(src)(func(c *config.Config) error {
+		c.Gateway.Port = 9999
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("a successful mutation must not error, got %v", err)
+	}
+	published := getCfg()
+	if published == handedOut {
+		t.Fatal("a successful mutation did not publish a new pointer: fn mutated the live object in place")
+	}
+	if handedOut.Gateway.Port == 9999 {
+		t.Fatal("the object getCfg handed out was mutated by fn: no deep-copy isolation between fn and the handed-out pointer")
+	}
+	if published.Gateway.Port != 9999 {
+		t.Fatalf("the mutation was not published: gateway.port = %d, want 9999", published.Gateway.Port)
 	}
 }
 
@@ -65,7 +161,7 @@ func newTestDeps(t *testing.T) (*systools.Deps, *config.Config) {
 		Home:               home,
 		ConfigPath:         configPath,
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
 		UpdateConfigLocked: cfgfile.UpdateLocked(configPath, getCfg),
 		CredStore:          nil,
 	}
@@ -89,7 +185,7 @@ func newTestDepsWithRealSave(t *testing.T) (*systools.Deps, string) {
 		Home:               dir,
 		ConfigPath:         cfgPath,
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
 		UpdateConfigLocked: cfgfile.UpdateLocked(cfgPath, getCfg),
 		CredStore:          nil,
 	}
@@ -144,7 +240,7 @@ func newTestDepsWithHome(t *testing.T) (*systools.Deps, string) {
 		Home:               home,
 		ConfigPath:         filepath.Join(home, "config.json"),
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
 		UpdateConfigLocked: cfgfile.RefuseWrite("the agent, workspace and session tools that use this fixture never write config.json"),
 		CredStore:          nil,
 	}
@@ -458,15 +554,13 @@ func TestAgentUpdate_RejectsInvalidColor(t *testing.T) {
 // race coverage is validated by the integration test TestConcurrentRESTAndSysagentConfigWrite
 // in this file. Run with -race to catch data races within the WithConfig/MutateConfig boundary.
 func TestWithConfig_SerializesReaderWriter(t *testing.T) {
-	cfg := config.DefaultConfig()
-	var mu sync.Mutex
-	getCfg := func() *config.Config { return cfg }
+	src, getCfg := newTestCfgSource(config.DefaultConfig())
 
 	deps := &systools.Deps{
 		Home:               t.TempDir(),
 		ConfigPath:         filepath.Join(t.TempDir(), "config.json"),
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfig(src),
 		UpdateConfigLocked: cfgfile.RefuseWrite("create_agent writes entity files, never config.json"),
 		CredStore:          nil,
 	}
@@ -514,9 +608,9 @@ func TestWithConfig_SerializesReaderWriter(t *testing.T) {
 		}()
 	}
 
-	// Readers: read cfg.Agents.List via MutateConfig (same lock path as REST
-	// handlers that call GetConfig → RLock). Here we simulate a concurrent
-	// reader by acquiring the mutex in read mode via a secondary lock.
+	// Readers: read cfg.Agents.List via getCfg (same lock path as REST
+	// handlers that call GetConfig → RLock). The fixture's getCfg takes the
+	// same lock the publish swap takes, mirroring the production reader.
 	const numReaders = 4
 	wg.Add(numReaders)
 	for range numReaders {
@@ -527,13 +621,7 @@ func TestWithConfig_SerializesReaderWriter(t *testing.T) {
 				case <-ctx.Done():
 					return
 				default:
-					// Simulate REST reader: reads under same mutex as MutateConfig.
-					// In production, REST uses al.mu.RLock via GetConfig(); here
-					// testMutateConfig uses a plain Mutex for simplicity, so readers
-					// must also acquire it to exercise the race detector.
-					mu.Lock()
 					_ = len(getCfg().Agents.List)
-					mu.Unlock()
 				}
 			}
 		}()
@@ -553,14 +641,13 @@ func TestWithConfig_SerializesReaderWriter(t *testing.T) {
 func TestSystemConfigSet_RollbackOnSaveFailure(t *testing.T) {
 	cfg := config.DefaultConfig()
 	originalPort := cfg.Gateway.Port
-	var mu sync.Mutex
-	getCfg := func() *config.Config { return cfg }
+	src, getCfg := newTestCfgSource(cfg)
 
 	deps := &systools.Deps{
 		Home:         t.TempDir(),
 		ConfigPath:   filepath.Join(t.TempDir(), "config.json"),
 		GetCfg:       getCfg,
-		MutateConfig: testMutateConfig(&mu, getCfg),
+		MutateConfig: testMutateConfig(src),
 		// Not committed: the write fails before the rename (C-19 "Commit point").
 		UpdateConfigLocked: func(func(map[string]any) error, ...config.UpdateOption) (config.ConfigWrite, error) {
 			return config.ConfigWrite{}, errors.New("disk full")
@@ -578,8 +665,8 @@ func TestSystemConfigSet_RollbackOnSaveFailure(t *testing.T) {
 		t.Fatal("expected error on save failure, got success")
 	}
 	// Nothing of the failed write may be published: the port keeps its value.
-	if cfg.Gateway.Port != originalPort {
-		t.Errorf("gateway.port changed by a failed write: got %v, want %v", cfg.Gateway.Port, originalPort)
+	if live := getCfg(); live.Gateway.Port != originalPort {
+		t.Errorf("gateway.port changed by a failed write: got %v, want %v", live.Gateway.Port, originalPort)
 	}
 }
 
@@ -601,19 +688,16 @@ func TestSystemConfigSet_RollbackOnSaveFailure(t *testing.T) {
 //
 // Must be run with -race to be useful: go test -race ./pkg/sysagent/...
 func TestConcurrentRESTAndSysagentConfigWrite(t *testing.T) {
-	cfg := config.DefaultConfig()
-	var mu sync.Mutex
-	getCfg := func() *config.Config { return cfg }
-
 	// restConfigMu simulates the REST layer's configMu.
 	var restConfigMu sync.Mutex
 
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	src, getCfg := newTestCfgSource(config.DefaultConfig())
 	deps := &systools.Deps{
 		Home:               t.TempDir(),
 		ConfigPath:         cfgPath,
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfig(src),
 		UpdateConfigLocked: cfgfile.UpdateLocked(cfgPath, getCfg),
 		CredStore:          nil,
 	}

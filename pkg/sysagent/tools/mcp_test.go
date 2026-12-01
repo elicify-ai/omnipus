@@ -30,7 +30,7 @@ func newTestDepsWithEmptySessions() *systools.Deps {
 		Home:               "/tmp/omnipus-test",
 		ConfigPath:         "/tmp/omnipus-test/config.json",
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
 		UpdateConfigLocked: cfgfile.RefuseWrite("get_usage is a read-only report"),
 		ListSessions: func() ([]*session.UnifiedMeta, []error) {
 			return nil, nil

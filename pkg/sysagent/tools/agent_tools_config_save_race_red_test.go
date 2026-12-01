@@ -4,36 +4,37 @@
 
 package systools_test
 
-// RED for qa-lead finding F3 (Skills & Tools #1963, round 20): the agent
-// create, update and permissions tools read the live config OUTSIDE the
-// config-write lock — knownToolPolicies (agent_inventory.go:111) ranges
-// cfg.Sandbox.ToolPolicies via d.GetCfg() with no lock — while a named
-// config operation's publication (WithConfigOperation → installStoredView →
-// restoreConfig, config_operation.go) rewrites that same live config. The
-// behavioural requirement is the C-19 lock discipline (frozen spec
-// a6fff3715): config writes run "under the config writer lock … the
-// path-keyed in-process mutex", and an operation publishes "inside
-// MutateConfig's callback under the already-held loop lock" — an unlocked
-// read of the same live config is a data race (undefined behaviour), proven
-// by the race detector, not by output assertions.
+// A GUARD for the MutateConfig contract (Skills & Tools #1963; qa-lead
+// finding F3, rounds 20-21). The coordinator ruling on round 22 settled F3 as
+// a TEST-FIXTURE defect, not a production defect: production wires
+// Deps.MutateConfig to AgentLoop.MutateConfig (pkg/gateway/gateway.go), whose
+// mutateConfigLocked (pkg/agent/loop_config.go::mutateConfigLocked) deep-clones
+// the config, runs fn on the clone and publishes by pointer swap — so
+// installStoredView/restoreConfig only ever write a private clone, and the
+// unlocked knownToolPolicies read (agent_inventory.go:117) of an earlier
+// GetCfg pointer is race-free. This test keeps that settlement guarded: if the
+// fixture (testMutateConfig, agent_test.go) regresses to handing fn the live
+// pointer, or any code path starts mutating a config object a GetCfg caller
+// already holds, the race detector fires here again.
 //
-// Why this test exists: TestConcurrentRESTAndSysagentConfigWrite (U157,
-// ta/multi/U157/) reproduces exactly this race — read side
-// agent_inventory.go:117, write side restoreConfig/installStoredView — but
-// only in 1 of 3 -count=3 runs: its create-only reader loop collides with
-// the save's install window too rarely. This test widens the window: the
-// three tools whose code paths call knownToolPolicies (create agent.go:484,
-// update agent_update_adr090.go:153, permissions agent_permissions.go:139)
-// read in tight loops while 250 named config saves publish. The update and
-// permissions calls use format-valid ids that exist nowhere
-// (validateID, deps.go:521, is format-only): their knownToolPolicies read
-// happens BEFORE store.MutateState fails on the unknown id, so every call
-// reaches the racing read without writing any file.
+// History: committed red as 2b47a3beb against the then-current fixture; the
+// fixture now follows the contract (clone, fn on the clone, publish) and the
+// test passes at -race -count=3. It stays as the contract's regression guard.
+//
+// Shape: the three tools whose code paths call knownToolPolicies (create
+// agent.go:484, update agent_update_adr090.go:153, permissions
+// agent_permissions.go:139) read in tight loops while 250 named config saves
+// publish. The update and permissions calls use format-valid ids that exist
+// nowhere (validateID, deps.go:521, is format-only): their knownToolPolicies
+// read happens BEFORE store.MutateState fails on the unknown id, so every call
+// reaches the read without writing any file.
 //
 // Oracle: the race detector. A passing run reports no data race; a failing
-// run's report must name agent_inventory.go (knownToolPolicies) on one side
-// and config_operation.go (installStoredView/restoreConfig) on the other.
-// A race naming any other pair is reported separately, not as F3 evidence.
+// run's report names the racing pair — report it separately and never widen
+// the fixture to absorb it. The behavioural requirement behind the contract is
+// the C-19 lock discipline (frozen spec a6fff3715): an operation publishes
+// "inside MutateConfig's callback under the already-held loop lock", and
+// readers take GetConfig's lock when they acquire the pointer.
 
 import (
 	"context"
@@ -49,16 +50,14 @@ import (
 )
 
 func TestAgentTools_KnownPoliciesReads_ConcurrentWithNamedConfigSave(t *testing.T) {
-	cfg := config.DefaultConfig()
-	var mu sync.Mutex
-	getCfg := func() *config.Config { return cfg }
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "config.json")
+	src, getCfg := newTestCfgSource(config.DefaultConfig())
 	deps := &systools.Deps{
 		Home:               dir,
 		ConfigPath:         cfgPath,
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfig(src),
 		UpdateConfigLocked: cfgfile.UpdateLocked(cfgPath, getCfg),
 		CredStore:          nil,
 	}

@@ -46,7 +46,7 @@ func TestConfigureProvider_RefusesPlaintext(t *testing.T) {
 	deps := &systools.Deps{
 		Home:               home,
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfigInPlace(&mu, getCfg),
 		UpdateConfigLocked: cfgfile.RefuseWrite("configure_provider refuses a plaintext key before it writes anything"),
 		CredStore:          store,
 	}

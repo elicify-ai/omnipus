@@ -38,7 +38,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -49,7 +48,9 @@ import (
 // newStoredDocDeps builds Deps on a real temp config.json whose writer is
 // the plain production passthrough (cfgfile.UpdateFile): no live-capture
 // sync, so the stored document — null entry included — is what the change
-// callback reads inside the lock.
+// callback reads inside the lock. The MutateConfig half follows the
+// AgentLoop.MutateConfig contract (clone, fn on the clone, publish) because
+// this is a publication test: a refused save must publish nothing.
 func newStoredDocDeps(t *testing.T) (*systools.Deps, string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -58,13 +59,12 @@ func newStoredDocDeps(t *testing.T) (*systools.Deps, string) {
 	if err := cfgfile.Save(cfgPath, cfg); err != nil {
 		t.Fatalf("seed config.json: %v", err)
 	}
-	var mu sync.Mutex
-	getCfg := func() *config.Config { return cfg }
+	src, getCfg := newTestCfgSource(cfg)
 	return &systools.Deps{
 		Home:               dir,
 		ConfigPath:         cfgPath,
 		GetCfg:             getCfg,
-		MutateConfig:       testMutateConfig(&mu, getCfg),
+		MutateConfig:       testMutateConfig(src),
 		UpdateConfigLocked: cfgfile.UpdateFile(cfgPath),
 		CredStore:          nil,
 	}, cfgPath
