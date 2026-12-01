@@ -342,10 +342,20 @@ export function SettingsScreen({
   // (`data-settings-row-target`, `aria-current`); the stylesheet flashes it
   // once and leaves the flash out under reduced motion. Focus stays where
   // the section put it. A repeat click on the same result jumps again.
+  // When the section's data is already loaded, the row exists before the
+  // router has finished this navigation; the router's scroll restoration
+  // (main.tsx `scrollRestoration`) then writes back the content's saved
+  // scrollTop and undoes the jump. So the row is scrolled to once more right
+  // after that restore, in the router's next `onRendered` (our listener runs
+  // after the router's restorer in the same emit, as in useHistoryViewport).
   useEffect(() => {
     const root = contentRef.current
     if (!root || !targetRow) return
     let marked: HTMLElement | null = null
+    const scrollToRow = (row: HTMLElement) => {
+      const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      row.scrollIntoView?.({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+    }
     const mark = (): boolean => {
       const row = root.querySelector<HTMLElement>(`[data-settings-row="${targetRow}"]`)
       if (!row) return false
@@ -355,8 +365,7 @@ export function SettingsScreen({
       void row.offsetWidth
       row.setAttribute('data-settings-row-target', '')
       row.setAttribute('aria-current', 'true')
-      const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      row.scrollIntoView?.({ block: 'center', behavior: reduce ? 'auto' : 'smooth' })
+      scrollToRow(row)
       return true
     }
     let observer: MutationObserver | null = null
@@ -367,13 +376,25 @@ export function SettingsScreen({
       })
       observer.observe(root, { childList: true, subtree: true })
     }
+    // Once only: later navigations restore their own positions as usual.
+    // No router (routerless render) or a partial stand-in: nothing restores.
+    let unsubscribe: (() => void) | undefined
+    if (typeof router?.subscribe === 'function') {
+      unsubscribe = router.subscribe('onRendered', () => {
+        unsubscribe?.()
+        unsubscribe = undefined
+        const row = marked as HTMLElement | null
+        if (row?.isConnected) scrollToRow(row)
+      })
+    }
     return () => {
       observer?.disconnect()
+      unsubscribe?.()
       const row = marked as HTMLElement | null
       row?.removeAttribute('data-settings-row-target')
       row?.removeAttribute('aria-current')
     }
-  }, [section, targetRow, rowJump, phoneShowsSection])
+  }, [section, targetRow, rowJump, phoneShowsSection, router])
   useEffect(() => {
     if (requestedTab !== undefined || prefillOverride) setPhoneShowsSection(true)
   }, [requestedTab, section, prefillOverride])
