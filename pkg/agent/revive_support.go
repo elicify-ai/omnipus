@@ -141,8 +141,11 @@ func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey s
 // runs on the turn's goroutine when processMessage returns an error or the turn
 // panics. A caller whose instruction is owed an answer a plain reply cannot
 // carry (a Main answering a connector request, #1931 FR-028) uses it to tell
-// the person; without it that failure reaches nobody.
-func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, sessionKey string, onFailed func(error)) bool {
+// the person; without it that failure reaches nobody. onFailed returns true
+// when it already told the person: the turn's own error reply is then not
+// published (for a Main connector turn that reply would raise a false
+// plain-answer refusal and an owner-wake against a request just withdrawn).
+func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, sessionKey string, onFailed func(error) bool) bool {
 	// Tracked in activeRequests so shutdown drains it (#265), like the
 	// unroutable path.
 	if !al.beginActiveRequest() {
@@ -250,8 +253,8 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 					"chat_id":     msg.ChatID,
 					"error":       err.Error(),
 				})
-			if onFailed != nil {
-				onFailed(err)
+			if onFailed != nil && onFailed(err) {
+				return
 			}
 			if response == "" {
 				// ADR-051 §RD5: never surface raw err text in the reply —
