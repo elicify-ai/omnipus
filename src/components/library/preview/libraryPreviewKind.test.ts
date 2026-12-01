@@ -163,6 +163,52 @@ describe('classifyLibraryEntry — the three new kinds (ADR-067 D15)', () => {
 })
 
 // ---------------------------------------------------------------------------
+// Epic #2034 — the office kind (spec §5.1, T-13; S-2, S-19, D-4, D-19)
+// ---------------------------------------------------------------------------
+
+describe('classifyLibraryEntry — the office kind (epic #2034)', () => {
+  it('classifies each of the three OOXML extensions as office, never as a download card', () => {
+    // Dies on: the office kind not existing (today every one of these falls
+    // to 'other' — the download card US-1 exists to replace), or on dropping
+    // any one extension from OFFICE_EXTS.
+    expect(classifyLibraryEntry({ name: 'report.docx', is_text_editable: false })).toBe('office')
+    expect(classifyLibraryEntry({ name: 'q.xlsx', is_text_editable: false })).toBe('office')
+    expect(classifyLibraryEntry({ name: 'deck.pptx', is_text_editable: false })).toBe('office')
+  })
+
+  it('classifies office extensions case-insensitively (S-19)', () => {
+    expect(classifyLibraryEntry({ name: 'Report.DOCX', is_text_editable: false })).toBe('office')
+    expect(classifyLibraryEntry({ name: 'Q.XLSX', is_text_editable: false })).toBe('office')
+    expect(classifyLibraryEntry({ name: 'Deck.PPTX', is_text_editable: false })).toBe('office')
+  })
+
+  it('decides office on the extension alone, regardless of the server text hint (FR-015)', () => {
+    expect(classifyLibraryEntry({ name: 'notes.docx', is_text_editable: true })).toBe('office')
+    expect(classifyLibraryEntry({ name: 'notes.docx', is_text_editable: false })).toBe('office')
+  })
+
+  it('keeps the mime-driven image check ahead of the office check (D-19, purely additive)', () => {
+    // Dies on: placing the office check above the two mime-driven checks —
+    // which would reclassify this row and show up in the TableDiff guard as
+    // an unintended sixth row.
+    expect(classifyLibraryEntry({ name: 'report.docx', mime: 'image/png', is_text_editable: false })).toBe('image')
+  })
+
+  it('refuses the legacy binary formats and every other extension (D-4, §8.2.12)', () => {
+    // The decided scope is exactly .docx/.xlsx/.pptx; widening is a new
+    // decision. Dies on: adding .doc/.xls/.ppt/.odt/.rtf (or any other) to
+    // OFFICE_EXTS.
+    expect(classifyLibraryEntry({ name: 'old.doc', is_text_editable: false })).toBe('other')
+    expect(classifyLibraryEntry({ name: 'old.xls', is_text_editable: false })).toBe('other')
+    expect(classifyLibraryEntry({ name: 'old.ppt', is_text_editable: false })).toBe('other')
+    expect(classifyLibraryEntry({ name: 'page.odt', is_text_editable: false })).toBe('other')
+    expect(classifyLibraryEntry({ name: 'doc.rtf', is_text_editable: false })).toBe('other')
+    // A .pdf keeps its native kind — the office route is office-only (§8.2.10).
+    expect(classifyLibraryEntry({ name: 'file.pdf', is_text_editable: false })).toBe('pdf')
+  })
+})
+
+// ---------------------------------------------------------------------------
 // Spec test 1 — TestClassifyLibraryEntry_TableDiffIsExactlyIntended
 // (SC-013, HIGH-risk release gate)
 // ---------------------------------------------------------------------------
@@ -268,6 +314,24 @@ const CLASSIFICATION_CORPUS: CorpusCase[] = [
   { label: 'Invoices.base marked text-editable', name: 'Invoices.base', is_text_editable: true },
   { label: 'INVOICES.BASE (uppercase)', name: 'INVOICES.BASE', is_text_editable: false },
   { label: 'Invoices.base with mime image/png', name: 'Invoices.base', mime: 'image/png', is_text_editable: false },
+  // --- office: epic #2034's diff group (spec §5.1, T-13) ---
+  { label: 'report.docx', name: 'report.docx', is_text_editable: false },
+  { label: 'q.xlsx', name: 'q.xlsx', is_text_editable: false },
+  { label: 'deck.pptx', name: 'deck.pptx', is_text_editable: false },
+  { label: 'Report.DOCX (uppercase)', name: 'Report.DOCX', is_text_editable: false },
+  { label: 'notes.docx marked text-editable', name: 'notes.docx', is_text_editable: true },
+  // Precedence lock (spec §5.1, D-19): the mime-driven image check must keep
+  // winning over the extension-only office check, as it does for every kind.
+  { label: 'report.docx with mime image/png', name: 'report.docx', mime: 'image/png', is_text_editable: false },
+  // Refusal rows (spec D-4): the legacy binary formats and every other
+  // extension stay where they are — the office kind is exactly the three
+  // OOXML types (FR-007, §8.2.12).
+  { label: 'old.doc', name: 'old.doc', is_text_editable: false },
+  { label: 'old.xls', name: 'old.xls', is_text_editable: false },
+  { label: 'old.ppt', name: 'old.ppt', is_text_editable: false },
+  { label: 'page.odt marked text-editable', name: 'page.odt', is_text_editable: true },
+  { label: 'doc.rtf', name: 'doc.rtf', is_text_editable: false },
+  { label: 'doc.rtf marked text-editable', name: 'doc.rtf', is_text_editable: true },
 ]
 
 /** Generated from HEAD's classifier before the ADR-067 change. Do not edit. */
@@ -338,6 +402,23 @@ const PRE_CHANGE_CLASSIFICATION: Record<string, LibraryPreviewKind> = {
   "Invoices.base marked text-editable": 'text',
   "INVOICES.BASE (uppercase)": 'other',
   "Invoices.base with mime image/png": 'image',
+  // Epic #2034 office rows, generated the same way: before the office kind
+  // exists, every .docx/.xlsx/.pptx name falls through by the pre-change
+  // rules — extension-unknown → download card ('other'), or the server's
+  // text hint when it says editable ('text'); the image-mime hint wins as it
+  // does for every name.
+  "report.docx": 'other',
+  "q.xlsx": 'other',
+  "deck.pptx": 'other',
+  "Report.DOCX (uppercase)": 'other',
+  "notes.docx marked text-editable": 'text',
+  "report.docx with mime image/png": 'image',
+  "old.doc": 'other',
+  "old.xls": 'other',
+  "old.ppt": 'other',
+  "page.odt marked text-editable": 'text',
+  "doc.rtf": 'other',
+  "doc.rtf marked text-editable": 'text',
 }
 
 /**
@@ -368,6 +449,16 @@ const INTENDED_DIFF: Record<string, LibraryPreviewKind> = {
   'song.flac': 'audio',
   'song.MP3 (uppercase)': 'audio',
   'song.wav marked text-editable': 'audio',
+  // Epic #2034 (spec §5.1): exactly the office group moves, exactly onto
+  // 'office' — the three OOXML extensions, uppercase included, the server's
+  // text hint notwithstanding (FR-015: extension-only, additive). The mime
+  // precedence row and every legacy-format row are deliberately NOT here:
+  // they must stay where the pre-change fixture has them.
+  'report.docx': 'office',
+  'q.xlsx': 'office',
+  'deck.pptx': 'office',
+  'Report.DOCX (uppercase)': 'office',
+  'notes.docx marked text-editable': 'office',
 }
 
 describe('TestClassifyLibraryEntry_TableDiffIsExactlyIntended (SC-013)', () => {
@@ -432,6 +523,11 @@ const SAMPLE_PER_KIND: Record<LibraryPreviewKind, { name: string; is_text_editab
   mermaid: { name: 'diagram.mmd', is_text_editable: true },
   text: { name: 'main.ts', is_text_editable: true },
   other: { name: 'archive.zip', is_text_editable: false },
+  // Epic #2034 (T-13): the office kind joins the per-kind guards. The row
+  // sample classifies 'office' only once the kind exists, which is exactly
+  // the tripwire: until then these two guards fail loudly instead of an
+  // office row silently slipping past the thumbnail and dispatch guards.
+  office: { name: 'report.docx', is_text_editable: false },
 }
 
 const KINDS_WITH_INLINE_THUMBNAILS: readonly LibraryPreviewKind[] = ['image', 'video']

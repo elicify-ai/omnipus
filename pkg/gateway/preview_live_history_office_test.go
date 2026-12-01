@@ -24,7 +24,10 @@ func officeReceiveMedia(t *testing.T, conn *wsConn) generated.MediaFrame {
 		require.NoError(t, json.Unmarshal(raw, &frame))
 		require.Equal(t, "media", frame.Type)
 		return frame
-	case <-time.After(2 * time.Second):
+	// 10 s, not 2 s: a cold first render took 1.9 s on a quiet machine and
+	// missed 2 s in the race-detector CI job (#2041, RetryRouteParity). The
+	// wait only bounds a frame that never comes; it adds no delay when it does.
+	case <-time.After(10 * time.Second):
 		t.Fatal("live preview media frame did not reach its bound connection")
 		return generated.MediaFrame{}
 	}
