@@ -387,7 +387,10 @@ describe('Security API helpers', () => {
 
   describe('fetchPendingRestart', () => {
     it('GET /api/v1/config/pending-restart — happy path', async () => {
-      const payload = [{ key: 'security.prompt_guard', applied_value: 'low', persisted_value: 'high' }]
+      // PendingRestartEntry (generated schema) requires reason:
+      // 'restart_required' | 'apply_failed' — the mock carries the contract
+      // shape, not a legacy optional field.
+      const payload = [{ key: 'security.prompt_guard', applied_value: 'low', persisted_value: 'high', reason: 'restart_required' }]
       fetchSpy.mockResolvedValueOnce(makeOkResponse(payload))
 
       const { fetchPendingRestart } = await import('./api')
@@ -1147,32 +1150,14 @@ describe('updateConfig: sends wire shape to backend', () => {
     expect(gw.bind_address).toBeUndefined()
   })
 
-  it('translates data.session_retention_days → storage.retention.session_days', async () => {
-    const rawConfigResponse = {
-      gateway: { host: '127.0.0.1', port: 8080 },
-      security: {},
-      storage: { retention: { session_days: 30 } },
-    }
+  // The data.session_retention_days → storage.retention.session_days PUT
+  // translation is retired with the Settings redesign #1519's FR-044: retention
+  // has ONE write path (PUT /settings/retention) and PUT /config refuses a
+  // body that changes it — frontendToRawConfig intentionally never serialises
+  // `data` (src/lib/api/config.ts). The translation this test pinned no longer
+  // exists; the wire-shape properties of this describe stay covered by the
+  // sibling cases.
 
-    fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify(rawConfigResponse), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-
-    const { updateConfig } = await import('./api')
-    await updateConfig({ data: { session_retention_days: 30 } })
-
-    const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit]
-    const body = JSON.parse(init.body as string) as Record<string, unknown>
-
-    // storage.retention.session_days must be present; data.session_retention_days must not.
-    const storage = body.storage as Record<string, unknown>
-    const retention = storage.retention as Record<string, unknown>
-    expect(retention.session_days).toBe(30)
-    expect(body.data).toBeUndefined()
-  })
 
   it('does not include dev_mode_bypass in the PUT body (blocked server-side)', async () => {
     const rawConfigResponse = {

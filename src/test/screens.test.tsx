@@ -41,6 +41,11 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
   useParams: () => ({}),
   useSearch: () => ({}),
+  // NewSkillMenu (Skills screen) reads the router instance directly
+  // (router?.navigate); the fixed mock above predates that call site.
+  useRouter: () => ({ navigate: vi.fn() }),
+  // SettingsScreen's FR-014 leave guard reads only status/reset/proceed.
+  useBlocker: () => ({ status: 'idle', reset: vi.fn(), proceed: vi.fn() }),
 }))
 
 vi.mock('@/assets/logo/omnipus-avatar.svg?url', () => ({ default: '/mock-avatar.svg' }))
