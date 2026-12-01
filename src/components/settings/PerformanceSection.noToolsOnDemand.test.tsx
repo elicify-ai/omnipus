@@ -1,8 +1,11 @@
 // Order 48 / CHECK F19. S-44 and C-22 row 2: the retired switch is absent,
-// and a Max parallel agents change survives confirmation, sends only the
-// remaining field, stays unsaved while the reply is held, then shows Saved.
-// Only the HTTP edge and debounce clock are controlled; real section,
-// step-up dialog, mutation, HTTP validation and UI store stay in the chain.
+// and a Max parallel agents change saves through the section's Save bar
+// (FR-010 — the old 600 ms debounce + "Change the performance settings?"
+// confirm dialog are retired), sends only the retained field, stays unsaved
+// while the reply is held, then clears its draft and shows the acknowledged
+// value. Only the HTTP edge and the shell's password prompt are controlled;
+// real section, shell Save bar, mutation, HTTP validation and UI store stay
+// in the chain.
 // GREEN and mutation/proof-of-failability remain deferred to independent CHECK.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act, cleanup } from '@testing-library/react'
@@ -10,6 +13,21 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AppState, PerformanceSettings, PerformanceSettingsUpdate } from '@/lib/api/generated/openapi-types'
 import { useUiStore } from '@/store/ui'
 import { PerformanceSection } from './PerformanceSection'
+
+// The FR-026 prompt is shell-owned (SettingsShellContext ships with the
+// redesign); loaded lazily and failing loudly as BLOCKED RED, never as a
+// collection error (PerformanceSection.test.tsx precedent).
+type ShellCtx = typeof import('./SettingsShellContext')
+async function loadShellContext() {
+  try {
+    return await vi.importActual<ShellCtx>('./SettingsShellContext')
+  } catch {
+    throw new Error(
+      'BLOCKED RED (FR-010/FR-026/FR-027, S-44): the Settings shell context (SettingsShellContext) does not ' +
+        'exist yet — required to save the retained field through the one Save bar',
+    )
+  }
+}
 
 // Post-removal read shape from S-44/C-22: no tools_on_demand. Distinct retained
 // values let a follow-up GET show the acknowledged cap without changing peers.
@@ -73,8 +91,41 @@ afterEach(async () => {
 async function renderSection() {
   const view = render(<QueryClientProvider client={client}><PerformanceSection /></QueryClientProvider>)
   await tick()
-  expect(screen.getByLabelText('Max parallel agents')).toHaveValue(4)
+  // numberRow renders a text input (inputMode="numeric"), so jest-dom reads
+  // the string value; the property pinned is the same: the field shows the
+  // configured 4.
+  expect(screen.getByLabelText('Max parallel agents')).toHaveValue('4')
   return view
+}
+
+/** The Save-bar render: the shell supplies the one password prompt (FR-026). */
+async function renderSectionWithShell() {
+  const prompts: string[][] = []
+  const requestPassword = vi.fn(async (labels: string[]) => {
+    prompts.push(labels)
+    return 'reauth-tok'
+  })
+  const { SettingsShellContext } = await loadShellContext()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SettingsShellContext.Provider
+        value={{
+          announce: () => {},
+          setDraftCount: () => {},
+          offerRestart: () => {},
+          refreshPendingRestart: () => {},
+          requestPassword,
+          saveBarVisible: false,
+          setSaveBarVisible: () => {},
+        }}
+      >
+        <PerformanceSection />
+      </SettingsShellContext.Provider>
+    </QueryClientProvider>,
+  )
+  await tick()
+  expect(screen.getByLabelText('Max parallel agents')).toHaveValue('4')
+  return { view, prompts, requestPassword }
 }
 
 describe('PerformanceSection — no tools-on-demand control after the removal (order 48)', () => {
@@ -83,26 +134,40 @@ describe('PerformanceSection — no tools-on-demand control after the removal (o
     expect(screen.queryByText(/load tools on demand/i)).not.toBeInTheDocument()
   })
 
-  it('S-44: confirms the exact retained-field save, waits for its ACK, then shows Saved and the confirmed value', async () => {
-    await renderSection()
+  it('S-44: confirms the exact retained-field save, waits for its ACK, then clears the draft and shows the acknowledged value', async () => {
+    const { prompts } = await renderSectionWithShell()
+    // FR-010: the change is a draft on the Save bar — no debounce, no
+    // confirm dialog, nothing sent. (The file runs fake timers, so waiting
+    // goes through tick(), never RTL's real-interval findBy* queries.)
     fireEvent.change(screen.getByLabelText('Max parallel agents'), { target: { value: '8' } })
-    // Existing Limits debounce is 600 ms; this is not the C-16 queue's timing.
-    await tick(700)
-    const dialog = screen.getByRole('alertdialog')
-    expect(dialog).toHaveTextContent('Change the performance settings?')
+    await tick()
+    expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument()
     expect(writes).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Change performance settings' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    // FR-026: exactly one prompt, listing the password-marked row by its
+    // visible label (the Limits move table marks PUT /performance).
+    await tick()
+    expect(prompts).toEqual([['Max parallel agents']])
     await tick()
     expect(writes).toHaveLength(1)
-    // Soft only so the same real save can finish and independently prove the
-    // ACK/success path even while today's retired extra field is still RED.
+    // FR-015/C-22 row 2: only the retained field is sent — no tools_on_demand,
+    // no other member (the consent token travels as the client call's second
+    // argument, not in the body).
     expect.soft(writes).toEqual([{ max_parallel_agents: 8 }])
+    // While the reply is held, nothing acknowledges the save.
     expect(screen.queryByText('Saved')).not.toBeInTheDocument()
+    expect(screen.getByText(/1 unsaved change/)).toBeInTheDocument()
     stored = { ...SETTINGS, max_parallel_agents: 8, effective_max_parallel_agents: 8 }
     releaseSave(reply(stored))
     await tick()
-    expect(screen.getByText('Saved')).toBeInTheDocument()
-    expect(screen.getByLabelText('Max parallel agents')).toHaveValue(8)
+    // ACK observables that belong to the SECTION: the draft clears and the
+    // resolved-value panel refetches to the acknowledged value. The bar's
+    // 'Saved' flash is the shell's FR-018 signal (saveBar.counting.test);
+    // this harness mounts the section with only the prompt seam, no bar UI.
+    expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Currently in use: 8 parallel agents/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Max parallel agents')).toHaveValue('8')
     expect(writes).toHaveLength(1)
     expect(useUiStore.getState().toasts.filter((toast) => toast.variant === 'error')).toEqual([])
   })

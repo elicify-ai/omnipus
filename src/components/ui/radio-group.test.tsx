@@ -1,11 +1,14 @@
 /**
  * radio-group.test.tsx — the shared WAI-ARIA radio-group primitive
- * (RadioGroup / RadioGroupItem) built for the 4 audited "radio-group member"
+ * (RadioGroup / RadioGroupItem) built for the audited "radio-group member"
  * call sites: AltitudeToggle.tsx, WorkspaceTasksTab.tsx's ViewSwitcher (both
- * already roving-tabindex with Left/Right/Up/Down arrow-key navigation),
- * PromptGuardSection.tsx and SkillTrustSection.tsx (role="radiogroup"/"radio"
- * with every option at a fixed tabIndex=0 and no arrow-key handling at all —
- * a pre-existing gap this component fixes for real, not just visually).
+ * already roving-tabindex with Left/Right/Up/Down arrow-key navigation), and
+ * PromptGuardSection.tsx (role="radiogroup"/"radio" with every option at a
+ * fixed tabIndex=0 and no arrow-key handling at all — a pre-existing gap
+ * this component fixes for real, not just visually). The fourth audited
+ * call site, SkillTrustSection.tsx, was retired (Q-B; S-131 per founder
+ * Q39 A) — the Skills & Tools trust block that replaced it is covered in
+ * SkillsToolsPage.trust.test.tsx.
  *
  * Every `describe` block below models one of those real shapes so the C2
  * lanes rewriting those files can swap with confidence.
@@ -345,12 +348,13 @@ describe('RadioGroup — real call-site shapes', () => {
     expect(screen.getByTestId('tasks-view-list')).toHaveAttribute('tabindex', '-1')
   })
 
-  // PromptGuardSection.tsx / SkillTrustSection.tsx: full-width vertical card
-  // rows with a label + subtitle. Pre-existing gap this component fixes for
-  // real: neither original had ANY arrow-key handling — every option sat at
-  // a fixed tabIndex=0. This RadioGroup gives both roving tabindex and
-  // arrow/Home/End navigation for the first time.
-  it('vertical card rows with label + subtitle (PromptGuardSection / SkillTrustSection shape)', () => {
+  // PromptGuardSection.tsx: full-width vertical card rows with a label +
+  // subtitle. Pre-existing gap this component fixes for real: the original
+  // had NO arrow-key handling — every option sat at a fixed tabIndex=0. This
+  // RadioGroup gives roving tabindex and arrow/Home/End navigation for the
+  // first time. (SkillTrustSection.tsx, the second card-row call site this
+  // shape was built from, was retired — Q-B; S-131 per founder Q39 A.)
+  it('vertical card rows with label + subtitle (PromptGuardSection shape)', () => {
     const LEVELS = [
       { value: 'off', label: 'Off', subtitle: 'No sanitisation.' },
       { value: 'standard', label: 'Standard', subtitle: 'Sanitises common injection patterns.' },
