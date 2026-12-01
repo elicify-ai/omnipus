@@ -294,6 +294,9 @@ test.describe('G-13 — retention values (US-5 AS1–AS4)', () => {
 })
 
 test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () => {
+  // Part 59 Option A / D-8: phone touch targets use coarse-pointer CSS,
+  // not the fine-pointer desktop sizes at the same narrow viewport.
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
   // G-04 spot-checks 3 sections (spec's hands-on note); the control-size
   // sweep runs over every visible control of each opened section AND, on the
   // list, over the chrome a person uses to get there — nav, search, global
@@ -303,6 +306,8 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
   test('list first; every section is reached from the list and returns to it; no sideways scroll; controls ≥ 44 px', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await openSettings(page)
+    expect(await page.evaluate(() => window.matchMedia('(pointer: coarse)').matches),
+      'instrument: G-04 must measure real coarse-pointer touch targets').toBe(true)
     // FR-008: the list shows first — no section content beside it.
     await expect(page.getByRole('heading', { name: 'Providers', level: 2 }),
       'BLOCKED RED (G-04/FR-008): at 390 px the list must show first, no section beside it').not.toBeVisible()
@@ -329,11 +334,15 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
         })
         .map((el) => {
           const r = el.getBoundingClientRect()
+          // Same active hit-area layer as U1-5 / design-system rule 12.
+          const before = window.getComputedStyle(el, '::before')
+          const expanded = el.hasAttribute('data-ds-action') && before.content !== 'none'
+            && before.content !== 'normal' && before.pointerEvents !== 'none' && before.position === 'absolute'
           return {
             where: area(el),
             name: el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30) ?? el.tagName,
-            w: Math.round(r.width),
-            h: Math.round(r.height),
+            w: expanded ? Math.max(r.width, Number.parseFloat(before.width) || 0) : r.width,
+            h: expanded ? Math.max(r.height, Number.parseFloat(before.height) || 0) : r.height,
           }
         })
         .filter((m) => m.w < 44 || m.h < 44)
@@ -365,7 +374,15 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
           })
           .map((el) => {
             const r = el.getBoundingClientRect()
-            return { name: el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30) ?? el.tagName, w: Math.round(r.width), h: Math.round(r.height) }
+            const before = window.getComputedStyle(el, '::before')
+            const expanded = el.hasAttribute('data-ds-action') && before.content !== 'none'
+              && before.content !== 'normal' && before.pointerEvents !== 'none' && before.position === 'absolute'
+            return {
+              name: el.getAttribute('aria-label') ?? el.textContent?.trim().slice(0, 30) ?? el.tagName,
+              // No rounding up: a target below 44px must still fail.
+              w: expanded ? Math.max(r.width, Number.parseFloat(before.width) || 0) : r.width,
+              h: expanded ? Math.max(r.height, Number.parseFloat(before.height) || 0) : r.height,
+            }
           })
           .filter((m) => m.w < 44 || m.h < 44)
       })
@@ -599,8 +616,13 @@ test.describe('US-9 — accessibility and states (FR-068, FR-069, FR-065, FR-075
       // FR-065: a spinner AND skeleton cards during the load.
       const spinner = page.locator('#settings-content .animate-spin')
       await expect(spinner.first(), `RED (FR-065): ${section}'s loading state must carry a spinner`).toBeVisible()
-      const skeletonCount = await page.locator('#settings-content [data-slot="skeleton"], #settings-content .skeleton-shimmer, #settings-content [class*="skeleton"]').count()
-      expect(skeletonCount, `RED (FR-065): ${section}'s loading state must show skeleton cards`).toBeGreaterThan(0)
+      // Catalogued Skeleton appears after motion.loading.delay (400ms).
+      // Match skeleton.stories.tsx's 5s browser observation bound; the kit's
+      // fake-clock tests own the exact delay, not this held-read journey.
+      await expect.poll(
+        () => page.locator('#settings-content [data-slot="skeleton"], #settings-content .skeleton-shimmer, #settings-content [class*="skeleton"]').count(),
+        { message: `RED (FR-065): ${section}'s loading state must show skeleton cards`, timeout: 5_000 },
+      ).toBeGreaterThan(0)
 
       release?.()
       await expect(page.getByRole('heading', { name: section, level: 2 })).toBeVisible({ timeout: 10_000 })
