@@ -121,11 +121,6 @@ func (a *restAPI) patchPermissionSettings(w http.ResponseWriter, r *http.Request
 	}
 	a.configMu.Unlock()
 	if err != nil {
-		// Skills & Tools C-19: a save refused because the skill list is
-		// incomplete is 409 skills_not_listable, never the generic 500.
-		if writeSkillListRefusal(w, err) {
-			return
-		}
 		slog.Error("rest: write permission settings", "error", err)
 		jsonErr(w, http.StatusInternalServerError, permNotSaved)
 		return
@@ -341,6 +336,9 @@ func validateToolVisibilityPatch(in map[string]string, known map[string]struct{}
 }
 
 // permissionChanges lists the keys whose value differs from the stored one.
+// An unrecognised stored permission or trust value (C-3) never counts as
+// equal to the request, and its old value is recorded as "unrecognised",
+// never the stored text (C-2).
 func permissionChanges(stored sandboxSection, req permissionPatch) []permissionChange {
 	var out []permissionChange
 	current := map[string]map[string]string{
@@ -355,18 +353,40 @@ func permissionChanges(stored sandboxSection, req permissionPatch) []permissionC
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if old := current[m.field][k]; old != in[k] {
+			old, present := current[m.field][k]
+			if present && !storedPermissionRecognised(m.field, k, old) {
+				out = append(out, permissionChange{field: m.field, key: k, old: config.UnrecognisedValue, new: in[k]})
+				continue
+			}
+			if old != in[k] {
 				out = append(out, permissionChange{field: m.field, key: k, old: old, new: in[k]})
 			}
 		}
 	}
 	if req.trust != nil {
+		if !config.IsRecognisedSkillTrust(stored.SkillTrust) {
+			out = append(out, permissionChange{field: "skill_trust", old: config.UnrecognisedValue, new: *req.trust})
+			return out
+		}
 		old := string(config.SkillTrustOf(stored.SkillTrust))
 		if old != *req.trust || stored.SkillTrust != *req.trust {
 			out = append(out, permissionChange{field: "skill_trust", old: old, new: *req.trust})
 		}
 	}
 	return out
+}
+
+// storedPermissionRecognised reports whether a stored value of one of the
+// page's maps is recognised. Levels are not permissions and are always
+// compared as stored (C-3).
+func storedPermissionRecognised(field, key, stored string) bool {
+	switch field {
+	case "tool_policies":
+		return config.IsRecognisedToolPermission(key, stored)
+	case "skill_policies":
+		return config.IsRecognisedSkillPermission(stored)
+	}
+	return true
 }
 
 // applyPermissionChanges writes the changed keys into a raw config map.
@@ -399,10 +419,8 @@ type sandboxSection struct { // not-wire-format: the server reads its own config
 	SkillTrust      string            `json:"skill_trust"`
 }
 
-// readSandboxSection reads the stored values from config.json.
-//
-// It reads the converted view (config.ReadConfigView, Skills & Tools C-19
-// B17), so GET and the PATCH compare see the same values as the turns.
+// readSandboxSection reads the stored values from config.json as stored,
+// unrecognised values included (config.ReadConfigView).
 func readSandboxSection(path string) (sandboxSection, error) {
 	var doc struct {
 		Sandbox sandboxSection `json:"sandbox"`
@@ -422,7 +440,8 @@ func readSandboxSection(path string) (sandboxSection, error) {
 
 // readPermissionSettings is the C-2 read model: the stored maps, with every
 // installed skill shown at its default (ask, name_and_description) until a
-// value is stored for it.
+// value is stored for it. An unrecognised stored trust or permission value
+// reads as deny (C-3).
 func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	stored, err := readSandboxSection(a.configPath())
 	if err != nil {
@@ -441,7 +460,7 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 		SkillTrust:      gen.ToolPolicy(trust),
 	}
 	for k, v := range stored.ToolPolicies {
-		out.Policies[k] = gen.ToolPolicy(v)
+		out.Policies[k] = gen.ToolPolicy(config.ToolPermissionOf(k, v))
 	}
 	for k, v := range stored.ToolVisibility {
 		out.Visibility[k] = gen.ModelVisibility(v)
@@ -451,7 +470,7 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 		out.SkillVisibility[k] = gen.ModelVisibility(config.VisibilityNameAndDescription)
 	}
 	for k, v := range stored.SkillPolicies {
-		out.SkillPolicies[k] = gen.ToolPolicy(v)
+		out.SkillPolicies[k] = gen.ToolPolicy(config.SkillPermissionOf(v))
 	}
 	for k, v := range stored.SkillVisibility {
 		out.SkillVisibility[k] = gen.ModelVisibility(v)

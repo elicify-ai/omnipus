@@ -52,14 +52,7 @@ func validateSubmittedBuiltinToolPolicyMap[V ~string](submitted map[string]V) co
 // /tools and omitted. Call inside the store mutation, using its current record.
 // This never seeds/backfills an absent entry. Supplied reservations follow normal
 // replacement/override intent, including an explicit removal of a local override.
-//
-// A stored old Skill value is kept as well: a record whose C-19 conversion
-// is deferred still holds it, and only that conversion removes it (Skills &
-// Tools C-21 row); a writer never removes it itself.
 func retainReservedBuiltinToolPolicies[V ~string](replacement, current map[string]config.ToolPolicy, submitted map[string]V) {
-	if old, ok := current[config.SkillToolName]; ok {
-		replacement[config.SkillToolName] = old
-	}
 	implemented := submittedBuiltinToolPolicyNames(map[string]string(nil))
 	declared := buildKnownBuiltinToolNames()
 	for name, policy := range current {

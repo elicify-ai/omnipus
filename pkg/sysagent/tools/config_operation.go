@@ -23,11 +23,11 @@ import (
 // agent-loop lock, and publishes the stored result:
 //
 //   - committed (with or without an error after the rename) or no change:
-//     the clone becomes the config decoded from the converted view of the
-//     stored bytes, with the clone's runtime-only state kept, and
-//     MutateConfig publishes it, so the live config equals the file;
-//   - refused (op's own check, the outbound guard, the skill-list check) or
-//     not saved: the callback returns the error, MutateConfig discards the
+//     the clone becomes the config decoded from the stored bytes, with the
+//     clone's runtime-only state kept, and MutateConfig publishes it, so the
+//     live config equals the file;
+//   - refused (op's own check, the outbound guard) or not saved: the
+//     callback returns the error, MutateConfig discards the
 //     clone, and after MutateConfig returned the stored view is installed by
 //     a second MutateConfig, carrying the live runtime-only state of that
 //     moment, never the rejected clone's.
@@ -92,9 +92,8 @@ func (d *Deps) WithConfigOperation(op func(m map[string]any) error, opts ...conf
 }
 
 // installStoredView replaces the JSON-serialized fields of cfg with the
-// config decoded from the converted view of stored, keeping cfg's
-// runtime-only state (agent roster, sensitive-value sources, channel-order
-// state), and installs the kept old Skill value of a deferred file.
+// config decoded from stored, keeping cfg's runtime-only state (agent
+// roster, sensitive-value sources, channel-order state).
 func (d *Deps) installStoredView(cfg *config.Config, stored []byte) error {
 	if stored == nil {
 		return nil
@@ -107,11 +106,7 @@ func (d *Deps) installStoredView(cfg *config.Config, stored []byte) error {
 	if err != nil {
 		return fmt.Errorf("encode the saved settings: %w", err)
 	}
-	if err := restoreConfig(cfg, view); err != nil {
-		return err
-	}
-	cfg.Sandbox.SetKeptSkillPolicy(fresh.Sandbox.KeptSkillPolicy())
-	return nil
+	return restoreConfig(cfg, view)
 }
 
 // docObject returns the object at the path in m, or nil when a member is

@@ -82,17 +82,9 @@ func goneProjectKeys(home string, keys []string) (map[string]struct{}, error) {
 // workspaceProjectKeys lists the project keys of workspace w's mounts.
 // complete is false when a mount record or a mount could not be read in full.
 func workspaceProjectKeys(home, w string) (map[string]struct{}, bool) {
-	keys, reason, _ := workspaceProjectKeysChecked(home, w)
-	return keys, reason == ""
-}
-
-// workspaceProjectKeysChecked lists the project keys of workspace w's
-// mounts. reason is empty when the answer is complete; otherwise it is
-// mount_record_unreadable or mount_unavailable, with the observed cause.
-func workspaceProjectKeysChecked(home, w string) (keys map[string]struct{}, reason, cause string) {
 	mounts, ok, dropped := workspace.LoadMountsWithDropStatus(home, w)
 	if !ok || dropped {
-		return nil, config.SkillListMountRecordUnreadable, "the folder list of workspace " + w + " can't be read"
+		return nil, false
 	}
 	pm := make([]skills.ProjectMount, 0, len(mounts))
 	for _, m := range mounts {
@@ -102,13 +94,13 @@ func workspaceProjectKeysChecked(home, w string) (keys map[string]struct{}, reas
 	if err != nil {
 		logger.WarnCF(logComponent, "project skill keys: a mount could not be read in full; its workspace keeps its keys",
 			map[string]any{"workspace_id": w, "error": err.Error()})
-		return nil, config.SkillListMountUnavailable, "a folder of workspace " + w + " isn't available (" + err.Error() + ")"
+		return nil, false
 	}
 	out := make(map[string]struct{}, len(shelf))
 	for _, ps := range shelf {
 		out[config.ProjectSkillKey(w, ps.ID)] = struct{}{}
 	}
-	return out, "", ""
+	return out, true
 }
 
 func keySetRaw(names []string) map[string]struct{} {

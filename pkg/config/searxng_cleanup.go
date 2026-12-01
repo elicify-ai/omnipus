@@ -25,9 +25,6 @@ func scrubSearXNGConfig(cfg *Config, path string, onSelfHeal SelfHealWriteHook) 
 		})
 	})
 	if err != nil {
-		if loadRepairRefused("searxng_removal", path, err) {
-			return nil
-		}
 		return fmt.Errorf("persist SearXNG removal in config.json: %w", err)
 	}
 	if !touched {

@@ -13428,12 +13428,6 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         description: `Resource not found.`,
         schema: ErrorResponse,
       },
-      {
-        status: 409,
-        description: `Not saved: config.json still holds a skill permission from before the upgrade and the skills it applies to can&#x27;t be listed right now (code skills_not_listable, details.reason and details.workspace_id). Save again once they can be read.
-`,
-        schema: ErrorResponse,
-      },
     ],
   },
   {
@@ -13470,12 +13464,6 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 404,
         description: `Resource not found.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 409,
-        description: `Not saved: config.json still holds a skill permission from before the upgrade and the skills it applies to can&#x27;t be listed right now (code skills_not_listable, details.reason and details.workspace_id). Save again once they can be read.
-`,
         schema: ErrorResponse,
       },
     ],

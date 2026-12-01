@@ -5,8 +5,8 @@
 package config
 
 // Skills & Tools C-2: the skill-map self-heal runs inside UpdateConfigFile
-// (config_file_write.go), after the C-19 conversion, on every load and every
-// write. It needs the installed skills of the home and the built-in skill
+// (config_file_write.go), after the caller's change, on every load and
+// every write. It needs the installed skills of the home and the built-in skill
 // names, which live in pkg/skills; pkg/skills imports this package, so the
 // heal itself lives in pkg/skillperm and registers with RegisterSkillMapHeal.
 

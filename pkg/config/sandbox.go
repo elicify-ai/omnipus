@@ -23,28 +23,17 @@ const (
 	SkillTrustAllowAll SkillTrustLevel = "allow_all"
 )
 
-// UnmarshalJSON validates and deserializes a SkillTrustLevel from JSON.
-// Rejects unknown values at decode time so config.json with a typo fails fast
-// at boot instead of silently resolving to the zero value.
+// UnmarshalJSON decodes a stored sandbox.skill_trust value as it is stored.
+// A value outside allow, ask and deny is an unrecognised stored value: it
+// never refuses the load and reads as deny (C-3, CA ruling Q-A; the load
+// normalizes it and logs it).
 func (l *SkillTrustLevel) UnmarshalJSON(data []byte) error {
 	var s string
 	if err := json.Unmarshal(data, &s); err != nil {
 		return err
 	}
-	switch SkillTrustLevel(s) {
-	case SkillTrustAllow, SkillTrustAsk, SkillTrustDeny,
-		SkillTrustBlockUnverified, SkillTrustWarnUnverified, SkillTrustAllowAll:
-		// The old words still decode so the C-19 conversion can read and
-		// replace them (C-3).
-		*l = SkillTrustLevel(s)
-		return nil
-	case "":
-		// empty string means field was omitted — keep zero value
-		*l = ""
-		return nil
-	default:
-		return fmt.Errorf("invalid skill_trust: %q (use allow, ask or deny)", s)
-	}
+	*l = SkillTrustLevel(s)
+	return nil
 }
 
 // FilesystemModel mirrors sandbox.FilesystemModel as a config-side type, the
@@ -498,10 +487,10 @@ type OmnipusSandboxConfig struct {
 	AuditLogFromDefault bool `json:"-"`
 
 	// SkillTrust decides installs and loads of unverified skills (C-3):
-	// allow, ask (also the meaning of an empty value) or deny. An old word
-	// (block_unverified, warn_unverified, allow_all) is converted by the
-	// C-19 config.json conversion; decoding still accepts one. allow turns
-	// off the check for unverified skills.
+	// allow, ask (also the meaning of an empty value) or deny. Any other
+	// stored value, an old word (block_unverified, warn_unverified,
+	// allow_all) included, reads as deny. allow turns off the check for
+	// unverified skills.
 	SkillTrust SkillTrustLevel `json:"skill_trust,omitempty"`
 
 	// SkillPolicies is the global permission of every skill, keyed by the
@@ -516,11 +505,6 @@ type OmnipusSandboxConfig struct {
 
 	// SkillVisibility is what the model sees about each skill (C-1).
 	SkillVisibility map[string]string `json:"skill_visibility,omitempty"`
-
-	// keptSkill is the old global Skill value of a config.json whose
-	// conversion waits for a complete skill list (C-19, W-02): the value of
-	// every skill without its own value. In memory only, never serialized.
-	keptSkill ToolPolicy
 
 	// PromptInjectionLevel controls how aggressively the prompt guard
 	// sanitizes untrusted tool results (SEC-25). Valid: "low", "medium"

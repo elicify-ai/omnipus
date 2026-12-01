@@ -127,26 +127,18 @@ func ProjectSkillRefusalText(skill, workspace string, reason SkillDenyReason) st
 }
 
 // SkillPolicyValues returns the global value of key and the agent's own
-// override. Where a skill has no global value of its own, the kept old Skill
-// value of a config.json whose conversion is deferred applies, else Ask
-// (C-19, W-02); where the agent has no override, its kept old Skill value
-// applies, else none ("").
+// override. A skill with no global value of its own is Ask, the value the
+// self-heal adds (C-2); an agent with no override has none ("").
 func SkillPolicyValues(cfg *config.Config, agentSkills *config.AgentSkillsCfg, key string) (global, agent config.ToolPolicy) {
 	key = config.NormalizeSkillKey(key)
 	if cfg != nil {
 		global = config.ToolPolicy(cfg.Sandbox.SkillPolicies[key])
-		if global == "" {
-			global = cfg.Sandbox.KeptSkillPolicy()
-		}
 		if global == "" {
 			global = config.ToolPolicyAsk
 		}
 	}
 	if agentSkills != nil {
 		agent = agentSkills.Policies[key]
-		if agent == "" {
-			agent = agentSkills.KeptSkillPolicy()
-		}
 	}
 	return global, agent
 }

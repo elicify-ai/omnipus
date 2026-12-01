@@ -56,9 +56,9 @@ type agentCreateInput struct {
 	MaxToolIterations *int
 	Executor          *executorRequestInput // subagent_3p only
 	// SkillPolicies are per-skill values for granted skills (package
-	// import only: a package agent's Skill ask or deny, translated by the
-	// C-19 step A rule, plus the package's own per-skill values; Skills &
-	// Tools C-21 row). Keys are skill keys of Skills.
+	// import only: a package agent's Skill ask or deny, translated into
+	// per-skill values by omnpkg's mapSkillToolPolicy, plus the package's own
+	// per-skill values; Skills & Tools C-21 row). Keys are skill keys of Skills.
 	SkillPolicies map[string]config.ToolPolicy
 }
 

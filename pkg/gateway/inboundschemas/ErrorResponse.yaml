@@ -50,12 +50,6 @@ properties:
       name_suffix_exhausted, import_rolled_back and
       import_rollback_incomplete (details.failed_step C1 or C2,
       details.leftovers, details.agent_id, details.staging_id).
-      "skills_not_listable" is a 409 from PATCH /security/permissions,
-      DELETE /mcp-servers/{id} and PATCH /mcp-servers/{id}: nothing was
-      saved, because config.json still holds a skill permission from before
-      the upgrade and the skills it applies to can't be listed right now, so
-      saving would lose it (details.reason, details.workspace_id; the error
-      text says what to do).
     example: "csrf_missing"
   field:
     type: string
@@ -74,10 +68,4 @@ properties:
       `keys`, an array of the dotted config keys the body changed (for
       example ["gateway.log_level", "context.mcp_result_cap"]), which are
       also recorded as apply_failed entries in GET /config/pending-restart.
-      For `skills_not_listable`: `reason`, one of `mount_unavailable` (a
-      workspace folder mount isn't available), `mount_record_unreadable`
-      (a workspace's folder list can't be read), `skills_folder_unreadable`
-      (the skills folder can't be read) and `workspace_list_unreadable` (the
-      list of workspaces can't be read); and `workspace_id`, present when
-      one workspace is the cause.
     additionalProperties: true

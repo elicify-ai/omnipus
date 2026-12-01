@@ -39,10 +39,6 @@ const CurrentVersion = 1
 
 // Config is the current config structure with version support
 type Config struct {
-	// trustFrom and trustTo carry the old trust word the boot load converted
-	// (C-3); in memory only (TrustConversion).
-	trustFrom, trustTo string
-
 	Version  int                              `json:"version"             yaml:"-"` // schema version for migration
 	Agents   AgentsConfig                     `json:"agents"              yaml:"-"`
 	Bindings []AgentBinding                   `json:"bindings,omitempty"  yaml:"-"`
@@ -728,24 +724,7 @@ type AgentToolsCfg struct {
 // run time (strictest wins). No backfill (Hard Constraint 6).
 type AgentSkillsCfg struct {
 	Policies map[string]ToolPolicy `json:"policies"`
-
-	// kept is the agent's old per-agent Skill value while its record keeps
-	// its old form (C-19 inventory rule, W-02): the agent's value of every
-	// skill without its own override. In memory only, never serialized.
-	kept ToolPolicy
 }
-
-// KeptSkillPolicy is the agent's kept old Skill value, "" when none.
-func (c *AgentSkillsCfg) KeptSkillPolicy() ToolPolicy {
-	if c == nil {
-		return ""
-	}
-	return c.kept
-}
-
-// SetKeptSkillPolicy installs the kept old Skill value on a record read
-// with its converted view (pkg/skillperm read overlay).
-func (c *AgentSkillsCfg) SetKeptSkillPolicy(v ToolPolicy) { c.kept = v }
 
 // ToolPolicy defines the access policy for a tool on a specific agent.
 // TODO(#70): Consolidate with policy.ToolPolicy to avoid duplicate type definitions.
@@ -2561,20 +2540,15 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		logger.Errorf("failed to read config file: %v", err)
 		return nil, err
 	}
-	data, conversion, err := loadConvertedConfigBytes(path, onSelfHeal)
+	data, err := loadConfigBytes(path, onSelfHeal)
 	if err != nil {
 		return nil, err
 	}
-	cfg, err := decodeConfigData(data, path, onSelfHeal)
-	if err != nil {
-		return nil, err
-	}
-	cfg.applyLoadConversion(conversion)
-	return cfg, nil
+	return decodeConfigData(data, path, onSelfHeal)
 }
 
 // DecodeDocument decodes a config.json document the way the load decodes
-// the converted view: the same decoders, defaults, normalisation and checks.
+// the stored file: the same decoders, defaults, normalisation and checks.
 // It is pure: no file access, no lock, no repair write and no load warning
 // (Skills & Tools C-19 named operations), so a change callback may call it
 // on the document read inside the writer lock.
@@ -2587,34 +2561,17 @@ func DecodeDocument(m map[string]any) (*Config, error) {
 }
 
 // DecodeConfigView decodes stored config.json bytes (a ConfigWrite.Bytes)
-// into the config the turns use: the converted view of the bytes, with the
-// deferred-file projection and its kept old Skill value, decoded as
-// DecodeDocument does. path names the file whose home holds the skills, for
-// the skill list an old-shape file needs. It takes no lock and writes
-// nothing; the trust-conversion audit belongs to the boot load only.
+// into the config the turns use, as DecodeDocument does. path names the
+// file the bytes came from; it is not read. It takes no lock and writes
+// nothing.
 func DecodeConfigView(path string, stored []byte) (*Config, error) {
-	m, err := decodeConfigObject(stored)
-	if err != nil {
+	if _, err := decodeConfigObject(stored); err != nil {
 		return nil, err
 	}
-	var inv SkillInventory
-	if hasOldShapeConfig(m) {
-		inv = readSkillInventory(filepath.Dir(path))
-	}
-	view, conv, err := ConvertConfigJSON(stored, inv)
-	if err != nil {
-		return nil, err
-	}
-	cfg, err := decodeConfigData(view, "", nil)
-	if err != nil {
-		return nil, err
-	}
-	conv.TrustFrom, conv.TrustTo = "", ""
-	cfg.applyLoadConversion(conv)
-	return cfg, nil
+	return decodeConfigData(stored, "", nil)
 }
 
-// decodeConfigData is the load's decode of the converted view data. path ""
+// decodeConfigData is the load's decode of the stored data. path ""
 // is the pure decode (DecodeDocument): the load-time repairs change only the
 // decoded config, never the file, and the boot-only work and load warnings
 // are skipped.
@@ -2653,6 +2610,10 @@ func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*
 		if err != nil {
 			return nil, err
 		}
+		// C-3 (CA ruling Q-A): an unrecognised stored trust or permission
+		// value reads as deny, with one Error line per value per load. The
+		// file is never rewritten for it.
+		normalizeSandboxPermissions(&cfg.Sandbox, path)
 		// Remove unsupported SearXNG settings and roles from the persisted
 		// file before later load-time repairs read it again. A failed rewrite
 		// is a visible load error, not an in-memory-only correction. The

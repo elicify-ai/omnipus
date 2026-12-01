@@ -304,8 +304,7 @@ func removeGrantInMemory(a *config.AgentConfig, key string) bool {
 
 // healSkillPolicyMaps runs the C-2 skill-map self-heal through the one
 // config.json writer (after the built-in sync) and adds the healed keys to
-// the in-memory config. The heal is skipped while config.json still holds an
-// old-shape value. It never stops the gateway: a failure is logged at error
+// the in-memory config. It never stops the gateway: a failure is logged at error
 // level and the heal runs again at the next start (its record of known
 // built-ins is only grown after config.json is written).
 func healSkillPolicyMaps(cfg *config.Config, _, configPath string) {

@@ -442,9 +442,6 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 			credFailure()
 			return
 		}
-		if writeSkillListRefusal(w, err) {
-			return
-		}
 		if strings.Contains(err.Error(), "already exists") {
 			// Race-guard fired: a same-named server was created concurrently,
 			// between the pre-check above and this write. Roll back any env
@@ -718,9 +715,6 @@ func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id str
 		}
 		return nil
 	}); err != nil {
-		if writeSkillListRefusal(w, err) {
-			return
-		}
 		slog.Error("rest: delete mcp server", "id", id, "error", err)
 		jsonServerFailure(w, http.StatusInternalServerError, "could not save config", err)
 		return
@@ -1117,9 +1111,6 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 				err = fmt.Errorf("%w; credential-store rollback also failed: %v "+
 					"(a stored header secret may now differ from before this request)", err, rerr)
 			}
-		}
-		if writeSkillListRefusal(w, err) {
-			return
 		}
 		if mcpPatchValidationMsg != "" {
 			jsonErr(w, http.StatusUnprocessableEntity, mcpPatchValidationMsg)

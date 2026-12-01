@@ -36,8 +36,9 @@ func acceptedPolicyName(name string, known map[string]struct{}) bool {
 // current is never mutated, including on refusal.
 func ApplyToolPolicyChanges(current map[string]config.ToolPolicy, patch ToolPolicyChanges, known map[string]struct{}) (map[string]config.ToolPolicy, error) {
 	// Skill has no per-agent value (Skills & Tools C-21 row): set allow is
-	// accepted and not stored, set ask or deny is refused, and a removal is
-	// a no-op (a stored old value leaves only through the C-19 conversion).
+	// accepted and not stored, set ask or deny is refused. A stored value
+	// (unrecognised, so read as deny, C-3) leaves when Skill is set to allow
+	// or removed.
 	if v, ok := patch.Set[config.SkillToolName]; ok && v != config.ToolPolicyAllow {
 		return nil, &FieldError{Code: InvalidInput, Fields: []string{"tool_policy_changes.set"},
 			Reason: config.AgentSkillToolRefusal, Message: config.AgentSkillToolRefusal}
@@ -69,14 +70,12 @@ func ApplyToolPolicyChanges(current map[string]config.ToolPolicy, patch ToolPoli
 	}
 	for name, policy := range patch.Set {
 		if name == config.SkillToolName {
+			delete(out, name)
 			continue
 		}
 		out[name] = policy
 	}
 	for _, name := range patch.Remove {
-		if name == config.SkillToolName {
-			continue
-		}
 		delete(out, name)
 	}
 	return out, nil

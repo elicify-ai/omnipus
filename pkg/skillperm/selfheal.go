@@ -6,9 +6,9 @@ package skillperm
 
 // Skills & Tools C-2 self-heal of the two skill maps, the skills twin of
 // ReconcileToolPolicyCeiling. It runs inside config.UpdateConfigFile, after
-// the C-19 conversion, on every load and every write of config.json, and is
-// skipped while the document still holds an old-shape value (a file whose
-// conversion waits for a complete skill list). It also removes the project
+// the caller's change, on every load and every write of config.json. It
+// never overwrites a stored value, an unrecognised one included (C-3). It
+// also removes the project
 // keys of a deleted workspace or a removed project folder
 // (project_keys_gone.go, FR-080), and gives a tool or MCP server with no
 // stored level its fresh-install starting level (C-6, Dataset D7 row 18).
@@ -51,7 +51,6 @@ func init() {
 	config.RegisterSkillMapHeal(func(home string, m map[string]any) (bool, func() error, error) {
 		return healSkillMaps(home, m, skills.DefaultSkillNames())
 	})
-	config.RegisterSkillInventory(ReadSkillInventory)
 }
 
 // HealSkillMaps runs the C-2 self-heal on a config.json document m of home,
@@ -64,8 +63,8 @@ func HealSkillMaps(home string, m map[string]any) (changed bool, err error) {
 }
 
 // HealConfigFile runs the heal on the config.json at configPath through the
-// one writer (a write with no change of its own) and returns the skill maps
-// of the converted view afterwards, for the caller's in-memory config.
+// one writer (a write with no change of its own) and returns the stored
+// skill maps afterwards, for the caller's in-memory config.
 func HealConfigFile(configPath string) (policies, visibility map[string]string, err error) {
 	if _, err := config.UpdateConfigFile(configPath, nil); err != nil {
 		return nil, nil, fmt.Errorf("skillperm: self-heal: %w", err)
@@ -120,10 +119,8 @@ func healSkillMaps(home string, m map[string]any, builtins []string) (bool, func
 			installedBuiltins[k] = struct{}{}
 		}
 	}
-	for _, keys := range ReadSkillInventory(home).ProjectByWorkspace {
-		for _, k := range keys {
-			installed[k] = false
-		}
+	for _, k := range readProjectSkillKeys(home) {
+		installed[k] = false
 	}
 
 	removed, err := removeGoneProjectKeysFromConfig(home, rawPolicies, rawVisibility)

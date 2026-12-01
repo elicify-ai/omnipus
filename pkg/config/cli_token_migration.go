@@ -87,9 +87,6 @@ func migrateCLITokenOutOfUsers(cfg *Config, cfgPath string, onSelfHeal SelfHealW
 	}
 
 	written, healErr := migrateCLITokenOnDisk(cfgPath)
-	if healErr != nil && loadRepairRefused("cli_token_relocation", cfgPath, healErr) {
-		return
-	}
 	if healErr != nil {
 		logger.WarnF("failed to persist CLI-token relocation to config.json; "+
 			"runtime behavior is still correct (in-memory state is migrated), "+

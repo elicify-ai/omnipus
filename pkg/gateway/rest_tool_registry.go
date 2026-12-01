@@ -251,10 +251,17 @@ func (a *restAPI) HandleAgentToolsRegistry(w http.ResponseWriter, r *http.Reques
 
 	if agentInstance != nil {
 		allTools := agentInstance.Tools.GetAll()
-		filtered, policyMap := tools.FilterToolsByPolicy(allTools, agentType, policyCfg)
+		_, policyMap := tools.FilterToolsByPolicy(allTools, agentType, policyCfg)
 
 		surface := tools.ToolSurface{Levels: cfg.Sandbox.ToolVisibility}
-		for _, t := range filtered {
+		// Every tool the agent holds is listed, a denied one included, so a
+		// Deny (stored, or an unrecognised value read as Deny, Skills & Tools
+		// C-3) reads as deny here. An MCP tool not assigned to the agent is
+		// not the agent's and is left out, as get_agent does.
+		for _, t := range allTools {
+			if !tools.MCPAssignmentAllows(t, policyCfg) {
+				continue
+			}
 			name := t.Name()
 			// This fallback is provably dead today: FilterToolsByPolicy always
 			// sets an entry in policyMap for every tool it returns. It is a

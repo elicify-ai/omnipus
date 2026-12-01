@@ -639,9 +639,8 @@ func (a *restAPI) updateConfigJSONLocked(mutate func(m map[string]any) error) er
 // writeConfigJSONLocked is updateConfigJSONLocked's write phase: one
 // config.UpdateConfigFile call (Skills & Tools C-19 one writer rule) whose
 // change applies mutate and stamps the version, returning the stored bytes
-// after the call. Its errors are the mutate function's own, a refusal such
-// as *config.SkillListIncompleteError, or a read / parse / write failure of
-// config.json — never a refresh or credential-resolution failure, which only
+// after the call. Its errors are the mutate function's own, or a read /
+// parse / write failure of config.json — never a refresh or credential-resolution failure, which only
 // applyWrittenConfigLocked can return. PUT /performance (#904) relies on
 // that split to log a write failure's real cause without ever logging
 // credential-derived text. Called while a.configMu is held; mutate must not

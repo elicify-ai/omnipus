@@ -18,7 +18,7 @@ func ReadPersistedToolCeiling(home string) (map[string]ToolPolicy, error) {
 	for k, v := range DefaultToolPolicyCeiling() {
 		out[k] = ToolPolicy(v)
 	}
-	raw, _, err := readConfigView(filepath.Join(home, "config.json"))
+	raw, err := ReadConfigView(filepath.Join(home, "config.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return out, nil
@@ -34,31 +34,27 @@ func ReadPersistedToolCeiling(home string) (map[string]ToolPolicy, error) {
 		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	for k, v := range doc.Sandbox.ToolPolicies {
-		out[k] = ToolPolicy(v)
+		out[k] = ToolPermissionOf(k, v)
 	}
 	return out, nil
 }
 
 // PersistedSkillSettings is the skill part of config.json as the next load
-// sees it (C-2, C-3): the global skill values, the trust value (old words
-// converted) and God Mode.
+// sees it (C-2, C-3): the global skill values, the trust value and God
+// Mode. An unrecognised stored value reads as deny.
 type PersistedSkillSettings struct {
 	// Policies is nil when config.json carries no sandbox.skill_policies at
-	// all (a home the upgrade has not reached yet).
+	// all.
 	Policies map[string]string
 	Trust    SkillTrustLevel
 	GodMode  bool
-	// Kept is the old global Skill value of a config.json whose conversion
-	// waits for a complete skill list: the value of every skill without its
-	// own value (C-19, W-02). "" otherwise.
-	Kept ToolPolicy
 }
 
 // ReadPersistedSkillSettings reads the skill settings from config.json under
 // home. A missing file yields the defaults (no map, trust ask, God Mode off).
 func ReadPersistedSkillSettings(home string) (PersistedSkillSettings, error) {
 	out := PersistedSkillSettings{Trust: SkillTrustAsk}
-	raw, conv, err := readConfigView(filepath.Join(home, "config.json"))
+	raw, err := ReadConfigView(filepath.Join(home, "config.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return out, nil
@@ -76,15 +72,17 @@ func ReadPersistedSkillSettings(home string) (PersistedSkillSettings, error) {
 		return out, fmt.Errorf("parse config: %w", err)
 	}
 	out.Policies = doc.Sandbox.SkillPolicies
+	for k, v := range out.Policies {
+		out.Policies[k] = string(SkillPermissionOf(v))
+	}
 	out.Trust = SkillTrustOf(doc.Sandbox.SkillTrust)
-	out.Kept = ToolPolicy(conv.KeptSkill)
 	out.GodMode = doc.Sandbox.GodMode
 	return out, nil
 }
 
 // PersistedVisibility is the level part of config.json (C-1, C-6, C-15).
-// Tools is nil when config.json carries no sandbox.tool_visibility (a home
-// the tool-loading conversion has not reached yet); Skills likewise.
+// Tools is nil when config.json carries no sandbox.tool_visibility; Skills
+// likewise.
 type PersistedVisibility struct {
 	Tools  map[string]string
 	Skills map[string]string
@@ -95,7 +93,7 @@ type PersistedVisibility struct {
 // yields no maps.
 func ReadPersistedVisibility(home string) (PersistedVisibility, error) {
 	var out PersistedVisibility
-	raw, _, err := readConfigView(filepath.Join(home, "config.json"))
+	raw, err := ReadConfigView(filepath.Join(home, "config.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return out, nil

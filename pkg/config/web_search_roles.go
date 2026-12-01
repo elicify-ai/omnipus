@@ -220,9 +220,6 @@ func MigrateWebSearchRoles(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 		ran = decideWebSearchRoles(m, web, &tavilyDepth, &glmSize)
 		return nil
 	})
-	if err != nil && loadRepairRefused("web_search_roles", cfgPath, err) {
-		return
-	}
 	if err != nil {
 		logger.WarnF("failed to persist web-search roles migration to config.json; runtime behavior is still correct "+
 			"(in-memory state is migrated), but the next boot will retry", map[string]any{

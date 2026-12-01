@@ -6,7 +6,7 @@ package config
 
 // The one writer of config.json (Skills & Tools C-19 "One writer rule"):
 // every write of config.json, whatever its reason, is one
-// read-convert-change-heal-replace cycle under the file's ordinary writer
+// read-change-heal-replace cycle under the file's ordinary writer
 // lock: a process-wide mutex keyed by the cleaned absolute path, then the
 // sidecar config.json.lock. Both are taken inside UpdateConfigFile, so every
 // caller is covered. The lock is a leaf: while it is held nothing takes
@@ -30,12 +30,10 @@ import (
 // stored document after the call: the bytes written, or the stored bytes
 // when nothing was written (unchanged, refused or not saved). Committed is
 // true once the rename replaced config.json, or, when the document needed no
-// write, once a BeforeRename step completed. Deferred is true when the
-// file's conversion waits for a complete skill list (C-19 inventory rule).
+// write, once a BeforeRename step completed.
 type ConfigWrite struct {
 	Bytes     []byte
 	Committed bool
-	Deferred  bool
 }
 
 // UpdateOption configures one UpdateConfigFile call.
@@ -45,8 +43,8 @@ type updateOptions struct {
 	beforeRename []func(final map[string]any) error
 }
 
-// BeforeRename runs step inside the lock after change and the
-// skill-list check have passed and before the temp file is created, also
+// BeforeRename runs step inside the lock after change has passed and
+// before the temp file is created, also
 // when the document is unchanged. Its error means not saved. UpdateConfigFile
 // never undoes anything step wrote. It is the only place a writer may have
 // an effect outside config.json (for example a credential-store write).
@@ -58,60 +56,15 @@ func BeforeRename(step func(final map[string]any) error) UpdateOption {
 	}
 }
 
-// SkillListIncompleteError refuses a save that would remove the last old
-// value of a file whose conversion is deferred (founder answer Q-UPG1 A).
-type SkillListIncompleteError struct {
-	// Reason is mount_unavailable, mount_record_unreadable,
-	// skills_folder_unreadable or workspace_list_unreadable.
-	Reason string
-	// WorkspaceID names the workspace when one workspace is the cause.
-	WorkspaceID string
-	// Place is the workspace's display name, "the installed skills" or
-	// "your workspaces".
-	Place string
-}
-
-// The four reasons of SkillListIncompleteError.
-const (
-	SkillListMountUnavailable        = "mount_unavailable"
-	SkillListMountRecordUnreadable   = "mount_record_unreadable"
-	SkillListSkillsFolderUnreadable  = "skills_folder_unreadable"
-	SkillListWorkspaceListUnreadable = "workspace_list_unreadable"
-)
-
-// Error is the sentence every surface shows (omnipus-voice).
-func (e *SkillListIncompleteError) Error() string {
-	return "Not saved: the skills in " + e.Place + " can't be read right now (" + skillListCause(e.Reason) +
-		"), and saving this change would lose the permission they carried over from before. Save again once they can be read."
-}
-
-func skillListCause(reason string) string {
-	switch reason {
-	case SkillListMountUnavailable:
-		return "its folder isn't available"
-	case SkillListMountRecordUnreadable:
-		return "its folder list can't be read"
-	case SkillListSkillsFolderUnreadable:
-		return "the skills folder can't be read"
-	case SkillListWorkspaceListUnreadable:
-		return "the list of workspaces can't be read"
-	}
-	return "the skill list is incomplete"
-}
-
 // SkillMapHeal is the C-2 self-heal of the two skill maps, run inside
-// UpdateConfigFile on the converted document. It edits m in place and
+// UpdateConfigFile on the document after the caller's change. It edits m in place and
 // reports whether it changed it. effects, when non-nil, is the heal's work
 // outside config.json (known built-ins, agent-record cleanup); it runs after
 // UpdateConfigFile released its lock and returned without an error.
 type SkillMapHeal func(home string, m map[string]any) (changed bool, effects func() error, err error)
 
-// SkillInventoryReader lists the skills of a home (C-19 inventory rule).
-type SkillInventoryReader func(home string) SkillInventory
-
 var (
 	skillMapHeal      SkillMapHeal
-	skillInventory    SkillInventoryReader
 	configFileLocksMu sync.Mutex
 	configFileLocks   = map[string]*sync.Mutex{} // cleaned absolute path
 )
@@ -119,17 +72,6 @@ var (
 // RegisterSkillMapHeal installs the heal UpdateConfigFile runs. It is
 // called from a package init (pkg/skillperm), before any write.
 func RegisterSkillMapHeal(fn SkillMapHeal) { skillMapHeal = fn }
-
-// RegisterSkillInventory installs the inventory reader the conversion uses.
-// It is called from a package init (pkg/skillperm), before any write.
-func RegisterSkillInventory(fn SkillInventoryReader) { skillInventory = fn }
-
-func readSkillInventory(home string) SkillInventory {
-	if skillInventory == nil {
-		return SkillInventory{Complete: true}
-	}
-	return skillInventory(home)
-}
 
 func configFileMutex(path string) *sync.Mutex {
 	key := filepath.Clean(path)
@@ -149,11 +91,6 @@ func configFileMutex(path string) *sync.Mutex {
 // updateResult is UpdateConfigFile's full result, for the load.
 type updateResult struct {
 	ConfigWrite
-	// view is the converted view the readers decode: the written bytes, or
-	// the in-memory conversion of the stored bytes.
-	view []byte
-	// conversion is what the conversion of this call found.
-	conversion ConfigConversion
 	// written is true when this call renamed new bytes into place.
 	written bool
 	// missing is true when config.json did not exist.
@@ -161,13 +98,11 @@ type updateResult struct {
 }
 
 // UpdateConfigFile is the one entry every config.json writer goes through.
-// Inside both locks it reads the stored bytes, converts them (C-19 step B,
-// or leaves them as stored when the conversion is deferred), runs change on
-// that document, refuses a change that would remove a deferred file's last
-// old value, runs the heal (step C, skipped while an old value remains),
-// runs the BeforeRename steps, and writes with fileutil.WriteFileAtomic only
-// when the document differs from the stored one. A missing config.json is
-// treated as an empty document and written only when change adds something.
+// Inside both locks it reads the stored bytes, runs change on that document,
+// runs the self-heal (C-2), runs the BeforeRename steps, and writes with
+// fileutil.WriteFileAtomic only when the document differs from the stored
+// one. A missing config.json is treated as an empty document and written
+// only when change adds something.
 func UpdateConfigFile(path string, change func(m map[string]any) error, opts ...UpdateOption) (ConfigWrite, error) {
 	res, err := updateConfigFile(path, change, opts...)
 	return res.ConfigWrite, err
@@ -223,30 +158,13 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 
 	var stored map[string]any
 	var doc map[string]any
-	var inv SkillInventory
 	if res.missing {
 		doc = map[string]any{}
 	} else {
-		stored, err = decodeConfigObject(raw)
-		if err != nil {
+		if stored, err = decodeConfigObject(raw); err != nil {
 			return nil, err
 		}
-		if hasOldShapeConfig(stored) {
-			inv = readSkillInventory(home)
-		}
-		view, conv, convErr := ConvertConfigJSON(raw, inv)
-		if convErr != nil {
-			return nil, convErr
-		}
-		res.conversion = conv
-		res.view = view
-		res.Deferred = conv.Deferred
-		if conv.Deferred {
-			logDeferredConfig(path, inv)
-			doc = cloneJSONMap(stored)
-		} else if doc, err = decodeConfigObject(view); err != nil {
-			return nil, err
-		}
+		doc = cloneJSONMap(stored)
 	}
 
 	if change != nil {
@@ -254,12 +172,9 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 			return nil, err
 		}
 	}
-	if res.Deferred && !hasOldShapeConfig(doc) {
-		return nil, inv.incompleteError()
-	}
 
 	var effects func() error
-	if !res.missing && !res.Deferred && !hasOldShapeConfig(doc) && skillMapHeal != nil {
+	if !res.missing && skillMapHeal != nil {
 		var healErr error
 		_, effects, healErr = skillMapHeal(home, doc)
 		if healErr != nil {
@@ -281,9 +196,6 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 		if len(o.beforeRename) > 0 {
 			res.Committed = true
 		}
-		if res.view == nil {
-			res.view = raw
-		}
 		return effects, nil
 	}
 
@@ -294,39 +206,20 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 	if err := fileutil.WriteFileAtomic(path, out, 0o600); err != nil {
 		if errors.Is(err, fileutil.ErrAfterCommit) {
 			res.Committed, res.written, res.Bytes = true, true, out
-			res.view = convertedViewOf(out)
 		}
 		return nil, err
 	}
 	res.Committed, res.written, res.Bytes = true, true, out
-	res.view = convertedViewOf(out)
 	return effects, nil
 }
 
-// convertedViewOf returns the converted view of bytes just written; they
-// hold an old value only when the conversion was deferred, and then the
-// view keeps its projection.
-func convertedViewOf(b []byte) []byte {
-	view, _, err := ConvertConfigJSON(b, SkillInventory{})
-	if err != nil {
-		return b
-	}
-	return view
-}
-
-func logDeferredConfig(path string, inv SkillInventory) {
-	logger.ErrorCF("config", "Skill permissions in "+filepath.Base(path)+" keep their old form because "+
-		inv.Incomplete+"; they apply as before until every skill can be listed.",
-		map[string]any{"path": path, "reason": inv.Reason, "workspace_id": inv.WorkspaceID})
-}
-
-// loadConvertedConfigBytes is the load's pass through the one writer: it
-// converts and heals config.json (written when the file can be written) and
-// returns the converted view the load decodes, with what the conversion
-// found. When the write fails, or the locks cannot be taken, the load goes
-// on with config.ReadConfigView of the stored bytes and logs an Error naming
-// the file; it never decodes bytes it did not read.
-func loadConvertedConfigBytes(path string, onSelfHeal SelfHealWriteHook) ([]byte, ConfigConversion, error) {
+// loadConfigBytes is the load's pass through the one writer: it heals
+// config.json (written when the file can be written) and returns the bytes
+// the load decodes. When the write fails, or the locks cannot be taken, the
+// load goes on with the stored bytes and the heal's result in memory, writes
+// nothing and logs one Error naming the file (C-19 "A config.json that
+// cannot be written"); it never decodes bytes it did not read.
+func loadConfigBytes(path string, onSelfHeal SelfHealWriteHook) ([]byte, error) {
 	res, err := updateConfigFile(path, nil)
 	if err == nil || res.Committed {
 		if err != nil {
@@ -336,46 +229,46 @@ func loadConvertedConfigBytes(path string, onSelfHeal SelfHealWriteHook) ([]byte
 		if res.written && onSelfHeal != nil {
 			onSelfHeal(res.Bytes)
 		}
-		return res.view, res.conversion, nil
+		return res.Bytes, nil
 	}
-	view, conv, viewErr := readConfigView(path)
-	if viewErr != nil {
-		return nil, ConfigConversion{}, errors.Join(err, viewErr)
+	raw, readErr := ReadConfigView(path)
+	if readErr != nil {
+		return nil, errors.Join(err, readErr)
 	}
-	logger.ErrorCF("config", filepath.Base(path)+" could not be written; its stored values are used in their converted form, and the next start tries again",
+	logger.ErrorCF("config", path+" could not be written; its stored values are used with the self-heal applied in memory, and the next load tries again",
 		map[string]any{"path": path, "error": err.Error()})
-	// Nothing was stored, so no trust conversion happened in this start.
-	conv.TrustFrom, conv.TrustTo = "", ""
-	return view, conv, nil
+	return healInMemory(path, raw), nil
 }
 
-// applyLoadConversion keeps what the boot load's conversion found on the
-// loaded config, in memory only.
-func (c *Config) applyLoadConversion(conv ConfigConversion) {
-	c.trustFrom, c.trustTo = conv.TrustFrom, conv.TrustTo
-	if conv.Deferred {
-		c.Sandbox.keptSkill = ToolPolicy(conv.KeptSkill)
+// healInMemory runs the self-heal on the stored bytes without writing
+// anything, and without the heal's work outside config.json (it never runs
+// after a failed write). A heal that fails is logged at Error and the stored
+// bytes are used as they are.
+func healInMemory(path string, raw []byte) []byte {
+	if skillMapHeal == nil {
+		return raw
 	}
-}
-
-// TrustConversion reports the old trust word this load's conversion wrote
-// and its translation (C-3). ok is false when the load converted none. It is
-// never serialized and never consulted by a later start.
-func (c *Config) TrustConversion() (from, to string, ok bool) {
-	if c == nil || c.trustFrom == "" {
-		return "", "", false
+	doc, err := decodeConfigObject(raw)
+	if err != nil {
+		return raw
 	}
-	return c.trustFrom, c.trustTo, true
+	changed, _, healErr := skillMapHeal(filepath.Dir(path), doc)
+	if healErr != nil {
+		logger.ErrorCF("config", "the skill self-heal of "+path+" failed; the stored values are used as they are",
+			map[string]any{"path": path, "error": healErr.Error()})
+		return raw
+	}
+	if !changed {
+		return raw
+	}
+	out, err := json.Marshal(doc)
+	if err != nil {
+		logger.ErrorCF("config", "the healed view of "+path+" could not be encoded; the stored values are used as they are",
+			map[string]any{"path": path, "error": err.Error()})
+		return raw
+	}
+	return out
 }
-
-// KeptSkillPolicy is the old global Skill value of a config.json whose
-// conversion is deferred: the value of every skill without its own value
-// (C-19, W-02). "" when the file is converted.
-func (c *OmnipusSandboxConfig) KeptSkillPolicy() ToolPolicy { return c.keptSkill }
-
-// SetKeptSkillPolicy installs the kept old Skill value on a config decoded
-// from a converted view (publication of a system-agent save).
-func (c *OmnipusSandboxConfig) SetKeptSkillPolicy(v ToolPolicy) { c.keptSkill = v }
 
 // CreateConfigFileIfAbsent writes data as config.json when no file exists,
 // under the same locks as UpdateConfigFile, re-checking absence inside them.
@@ -406,29 +299,17 @@ func CreateConfigFileIfAbsent(path string, data []byte) (created bool, err error
 	return created, err
 }
 
-// ReadConfigView returns the converted view of the stored config.json: the
-// output of ConvertConfigJSON over the stored bytes, so every reader sees
-// the same values as the turns (C-19 "A file that cannot be written"). It
-// takes no lock and writes nothing.
+// ReadConfigView returns the stored config.json bytes, checked to be one
+// JSON object. It takes no lock and writes nothing.
 func ReadConfigView(path string) ([]byte, error) {
-	view, _, err := readConfigView(path)
-	return view, err
-}
-
-func readConfigView(path string) ([]byte, ConfigConversion, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, ConfigConversion{}, err
+		return nil, err
 	}
-	stored, err := decodeConfigObject(raw)
-	if err != nil {
-		return nil, ConfigConversion{}, err
+	if _, err := decodeConfigObject(raw); err != nil {
+		return nil, err
 	}
-	var inv SkillInventory
-	if hasOldShapeConfig(stored) {
-		inv = readSkillInventory(filepath.Dir(path))
-	}
-	return ConvertConfigJSON(raw, inv)
+	return raw, nil
 }
 
 // applyRawEdit runs a byte-level edit of an older load-time repair on the
@@ -487,17 +368,4 @@ func cloneJSONValue(v any) any {
 		return out
 	}
 	return v
-}
-
-// loadRepairRefused reports whether a load-time repair's write was refused
-// because the file's skill list is incomplete (Q-UPG1 A); the repair is then
-// skipped with an Error and the load goes on with the stored values.
-func loadRepairRefused(repair, path string, err error) bool {
-	var incomplete *SkillListIncompleteError
-	if !errors.As(err, &incomplete) {
-		return false
-	}
-	logger.ErrorCF("config", "a load-time repair of "+filepath.Base(path)+" was skipped: "+incomplete.Error(),
-		map[string]any{"repair": repair, "path": path, "reason": incomplete.Reason, "workspace_id": incomplete.WorkspaceID})
-	return true
 }

@@ -6,15 +6,15 @@ package config
 
 // Skills & Tools redesign (#1963), the config half: the skill-trust
 // vocabulary (C-3), the model-visibility levels (C-1, C-6), the skill-map
-// self-heal (C-2), and the pure planners the C-19 conversion uses (C-18,
-// Dataset D7). Everything here is a pure function of its inputs.
+// self-heal (C-2) and the service-coverage rule (C-18). Everything here is
+// a pure function of its inputs.
 
 import (
 	"sort"
 	"strings"
 )
 
-// The skill-trust vocabulary after the C-3 upgrade. Trust applies to
+// The skill-trust vocabulary (C-3). Trust applies to
 // unverified skills only; it is a resolution-time floor, not a stored
 // permission layer (C-0).
 const (
@@ -24,19 +24,17 @@ const (
 )
 
 // SkillTrustOf reads a stored sandbox.skill_trust value as allow / ask /
-// deny (C-3). Empty means ask (today's empty value meant warn_unverified).
-// An old word is converted by the C-19 config.json conversion; reading one
-// here is decode tolerance only, with the same translation. An unknown
-// value is refused at decode time (UnmarshalJSON); a raw caller gets ask.
+// deny (C-3). Empty means ask, the fresh-install default. Any other value,
+// the words of earlier releases included, is unrecognised and reads as deny
+// (CA ruling Q-A).
 func SkillTrustOf(stored string) SkillTrustLevel {
 	switch v := SkillTrustLevel(stored); v {
 	case SkillTrustAllow, SkillTrustAsk, SkillTrustDeny:
 		return v
+	case "":
+		return SkillTrustAsk
 	}
-	if to, old := oldTrustWords[stored]; old {
-		return SkillTrustLevel(to)
-	}
-	return SkillTrustAsk
+	return SkillTrustDeny
 }
 
 // EffectiveSkillTrust returns the trust value to enforce for a loaded
@@ -204,49 +202,6 @@ func SetGlobalSkillPolicy(cfg *Config, key, value string) {
 		cfg.Sandbox.SkillPolicies = map[string]string{}
 	}
 	cfg.Sandbox.SkillPolicies[NormalizeSkillKey(key)] = value
-}
-
-// SkillUpgradeAgent is one agent's input to the C-19 step A translation.
-type SkillUpgradeAgent struct {
-	ID string `json:"id"`
-	// OldSkill is the agent's stored per-agent value for the Skill tool,
-	// "" when it had none.
-	OldSkill string   `json:"old_skill"`
-	Granted  []string `json:"granted"`
-	// ProjectSkills are the project-skill keys of the agent's mounts.
-	ProjectSkills []string `json:"project_skills"`
-}
-
-// PlanAgentSkillOverrides is C-19 step A: the agent's old Skill value of ask
-// or deny, as given (C-4 "stored as given, floored at run time"), for each
-// skill granted to it that is in installed and each project skill of its
-// mounts. An old allow is not copied (an allow override never changes a
-// strictest-wins outcome, S-16), and an agent with no old value gets nil:
-// translation, never backfill (Hard Constraint 6).
-func PlanAgentSkillOverrides(a SkillUpgradeAgent, installed []string) map[string]string {
-	if ToolPolicy(a.OldSkill) != ToolPolicyAsk && ToolPolicy(a.OldSkill) != ToolPolicyDeny {
-		return nil
-	}
-	have := make(map[string]struct{}, len(installed))
-	for _, k := range installed {
-		have[NormalizeSkillKey(k)] = struct{}{}
-	}
-	out := map[string]string{}
-	for _, g := range a.Granted {
-		k := NormalizeSkillKey(g)
-		if _, ok := have[k]; ok {
-			out[k] = a.OldSkill
-		}
-	}
-	for _, p := range a.ProjectSkills {
-		if k := NormalizeSkillKey(p); k != "" {
-			out[k] = a.OldSkill
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }
 
 func isToolPolicyValue(v string) bool {

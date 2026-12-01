@@ -4,10 +4,8 @@
 
 package skillperm
 
-// Skills & Tools C-19 inventory rule (review NM-02): a conversion that turns
-// an old Skill value into one value per skill needs every skill, so the list
-// is read with errors kept. "Could not be read" is never "empty": only a
-// missing skills folder counts as empty and complete.
+// The skills the self-heal gives keys to: the installed skills of a home and
+// the project skills of every workspace (C-2, C-19).
 
 import (
 	"errors"
@@ -17,58 +15,34 @@ import (
 	"sort"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
-// ReadSkillInventory lists the installed skills of home and the project
-// skills of every workspace. Complete is false, with the observed cause,
-// when the skills folder, a skill's SKILL.md, the workspace list, a mount
-// record or a mount folder cannot be read in full.
-func ReadSkillInventory(home string) config.SkillInventory {
-	inv := config.SkillInventory{ProjectByWorkspace: map[string][]string{}, Complete: true}
-	installed, err := readInstalledSkills(home)
-	if err != nil {
-		markIncomplete(&inv, config.SkillListSkillsFolderUnreadable, "", "the installed skills",
-			"the skills folder can't be read ("+err.Error()+")")
-	}
-	inv.Installed = installed
+// readProjectSkillKeys lists the project skill keys of every workspace of
+// home. A workspace whose mounts cannot be read in full is left out, and so
+// is every workspace when the workspace list cannot be read; each is logged
+// at Warn. The heal only adds keys, so a skipped workspace gets its keys at
+// a later heal.
+func readProjectSkillKeys(home string) []string {
 	ids, err := workspace.ListWorkspaceIDs(home)
 	if err != nil {
-		markIncomplete(&inv, config.SkillListWorkspaceListUnreadable, "", "your workspaces",
-			"the list of workspaces can't be read ("+err.Error()+")")
-		return inv
+		logger.WarnCF(logComponent, "skill self-heal: the list of workspaces could not be read; project skills are healed later",
+			map[string]any{"error": err.Error()})
+		return nil
 	}
 	sort.Strings(ids)
+	var out []string
 	for _, w := range ids {
-		keys, reason, cause := workspaceProjectKeysChecked(home, w)
-		if reason != "" {
-			markIncomplete(&inv, reason, w, workspacePlace(home, w), cause)
+		keys, complete := workspaceProjectKeys(home, w)
+		if !complete {
+			logger.WarnCF(logComponent, "skill self-heal: the project skills of a workspace could not be read; they are healed later",
+				map[string]any{"workspace_id": w})
 			continue
 		}
-		if len(keys) > 0 {
-			inv.ProjectByWorkspace[w] = sortedKeys(keys)
-		}
+		out = append(out, sortedKeys(keys)...)
 	}
-	return inv
-}
-
-// markIncomplete records the first observed cause; later ones only keep the
-// list incomplete.
-func markIncomplete(inv *config.SkillInventory, reason, workspaceID, place, cause string) {
-	if !inv.Complete {
-		return
-	}
-	inv.Complete = false
-	inv.Reason, inv.WorkspaceID, inv.Place, inv.Incomplete = reason, workspaceID, place, cause
-}
-
-// workspacePlace is the workspace's display name, or its id when it has
-// none.
-func workspacePlace(home, w string) string {
-	if name, _, ok := workspace.LoadTitle(home, w); ok && name != "" {
-		return name
-	}
-	return w
+	return out
 }
 
 // readInstalledSkills lists the installed skill keys of home. A missing
@@ -101,20 +75,4 @@ func readInstalledSkills(home string) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, firstErr
-}
-
-// agentProjectSkills lists the project skills of the workspaces agent id
-// belongs to. complete is false, with the cause, when one of them cannot be
-// read in full.
-func agentProjectSkills(home, id string) (keys []string, complete bool, cause string) {
-	ws, _ := workspace.FindAllForAgent(home, id)
-	sort.Strings(ws)
-	for _, w := range ws {
-		found, reason, why := workspaceProjectKeysChecked(home, w)
-		if reason != "" {
-			return nil, false, why
-		}
-		keys = append(keys, sortedKeys(found)...)
-	}
-	return keys, true, ""
 }

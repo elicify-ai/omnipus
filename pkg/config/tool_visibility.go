@@ -5,13 +5,9 @@
 package config
 
 // Starting levels of tools (Skills & Tools C-6, Dataset D7). A fresh install,
-// and the self-heal for a tool or server with no stored level, start from the
-// compression-on rows of D7: the 36 tools below Full, serve_web Name and
-// short description, every other static tool and every MCP server Hidden.
-// The C-19 config.json conversion reads the old manifest switches of an
-// older config.json (compressed, preview_all_lazy, each server's deferred)
-// once, in the same write that removes them, so what each agent is sent
-// after the conversion equals what it was sent before (ST-Q4 B).
+// and the self-heal for a tool or server with no stored level, start from
+// these rows: the 36 tools below Full, serve_web Name and short description,
+// every other static tool and every MCP server Hidden.
 
 // fullStartingLevelTools start at the full level. It is the list the old
 // manifest sent in full (ADR-071/ADR-090, pkg/tools/manifest.go at
@@ -31,54 +27,12 @@ var fullStartingLevelTools = map[string]struct{}{
 // nameAndDescriptionStartingTools start at Name and short description.
 var nameAndDescriptionStartingTools = map[string]struct{}{"serve_web": {}}
 
-// VisibilityConversionServer is one MCP server's old state.
-type VisibilityConversionServer struct {
-	ID       string `json:"id"`
-	Deferred *bool  `json:"deferred"`
-}
-
-// VisibilityConversionInput is the old state the conversion reads:
-// tools.manifest.compressed, tools.manifest.preview_all_lazy,
-// tools.mcp.discovery.enabled and each server's deferred, plus the static
-// tools, servers and skills to give levels.
-type VisibilityConversionInput struct {
-	Compressed       bool
-	PreviewAllLazy   bool
-	DiscoveryEnabled bool
-	StaticTools      []string
-	Servers          []VisibilityConversionServer
-	Skills           []string
-}
-
-// PlanToolVisibilityConversion returns the starting levels of Dataset D7:
-// static tools by name, MCP servers as mcp_<server>_* (so an offline server
-// and tools a server adds later get the level), skills by key. Pure: a replay
-// recomputes the same plan.
-func PlanToolVisibilityConversion(in VisibilityConversionInput) map[string]string {
-	out := map[string]string{}
-	for _, name := range in.StaticTools {
-		out[name] = staticToolStartingLevel(in, name)
-	}
-	for _, s := range in.Servers {
-		if s.ID == "" {
-			continue
-		}
-		out[MCPServerWildcardKey(s.ID)] = mcpServerStartingLevel(in, s)
-	}
-	for _, k := range in.Skills {
-		if k = NormalizeSkillKey(k); k != "" {
-			out[k] = VisibilityNameAndDescription
-		}
-	}
-	return out
-}
-
-func staticToolStartingLevel(in VisibilityConversionInput, name string) string {
+// staticToolStartingLevel is the starting level of a static tool: a locked
+// tool's fixed level, Full for the tools above, Name and short description
+// for serve_web, Hidden for the rest.
+func staticToolStartingLevel(name string) string {
 	if lvl, ok := LockedToolVisibility(name); ok {
 		return lvl
-	}
-	if !in.Compressed {
-		return VisibilityFull
 	}
 	if _, ok := fullStartingLevelTools[name]; ok {
 		return VisibilityFull
@@ -86,29 +40,7 @@ func staticToolStartingLevel(in VisibilityConversionInput, name string) string {
 	if _, ok := nameAndDescriptionStartingTools[name]; ok {
 		return VisibilityNameAndDescription
 	}
-	if in.PreviewAllLazy {
-		return VisibilityNameAndDescription
-	}
 	return VisibilityHidden
-}
-
-// mcpServerStartingLevel mirrors the old request pipeline: in a compressed
-// request every MCP tool was lazy and search-only (hidden), except that
-// preview_all_lazy previewed a server registered visible; with compressed
-// off an effectively deferred server (discovery on, deferred unset or true;
-// pkg/agent/loop_mcp.go::serverIsDeferred) was hidden, any other full.
-func mcpServerStartingLevel(in VisibilityConversionInput, s VisibilityConversionServer) string {
-	deferred := in.DiscoveryEnabled && (s.Deferred == nil || *s.Deferred)
-	if in.Compressed {
-		if in.PreviewAllLazy && !deferred {
-			return VisibilityNameAndDescription
-		}
-		return VisibilityHidden
-	}
-	if deferred {
-		return VisibilityHidden
-	}
-	return VisibilityFull
 }
 
 // ResolveToolVisibility returns the stored level of a tool: a locked tool's
@@ -145,7 +77,7 @@ func SkillLoadKey(slug string, grantedInstalled bool, projectWorkspace string) s
 // stored level (D7 row 18): Full for the 36 tools above and the locked
 // tools, Name and short description for serve_web, Hidden for the rest.
 func FreshInstallToolLevel(name string) string {
-	return staticToolStartingLevel(VisibilityConversionInput{Compressed: true}, name)
+	return staticToolStartingLevel(name)
 }
 
 // FreshInstallServerLevel is the starting level of an MCP server with no
