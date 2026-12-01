@@ -72,7 +72,7 @@ const DEFAULT_IDENTITY: AppState['identity'] = {
   blocked_reason: 'signed_out',
 }
 const APP_STATE_OK: AppState = { onboarding_complete: true, dev_mode_bypass: false, identity: DEFAULT_IDENTITY }
-const NOTIFICATIONS_EMPTY: NotificationList = { items: [], unread_count: 0, revision: 0, live_seq: 0 }
+const NOTIFICATIONS_EMPTY: NotificationList = { items: [], unread_count: 0, revision: 0 }
 
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })

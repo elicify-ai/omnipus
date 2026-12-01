@@ -1061,16 +1061,12 @@ type Notification struct {
 	CausesOmitted *int  `json:"causes_omitted,omitempty"`
 	CreatedAtMs   int64 `json:"created_at_ms"`
 	// Minted by the router before any branch (FR-005).
-	Id string `json:"id"`
-	// 0 when the latest state is saved; otherwise the recipient's volatile counter at its latest unsaved change (§8.4.1).
-	LiveSeq int64 `json:"live_seq"`
-	// False while the item's latest change exists only in the server's memory (volatile, §8.4.2).
-	Persisted    bool    `json:"persisted"`
+	Id           string  `json:"id"`
 	Provider     *string `json:"provider,omitempty"`
 	ProviderId   *string `json:"provider_id,omitempty"`
 	Read         bool    `json:"read"`
 	ResolvedAtMs *int64  `json:"resolved_at_ms,omitempty"`
-	// The recipient store's revision at this item's last saved change; 0 when never saved (§8.4).
+	// The recipient store's revision at this item's last change — the one ordering counter (§8.4); a tab applies an upsert only when it is newer than what it holds.
 	Revision int64              `json:"revision"`
 	Severity string             `json:"severity"`
 	Target   NotificationTarget `json:"target"`
@@ -1088,25 +1084,23 @@ type NotificationChangedFrame struct {
 	Type         string       `json:"type"`
 }
 
-// NotificationClearedFrame — Server → client. Several notification-centre entries were removed at once (Clear all, or a sweep; notifications spec §7.2). One operation that removes more than 1,000 items is one store change sent as consecutive frames of at most 1,000 disjoint ids, all carrying that operation's counters. Idempotent: removing an absent id is a no-op. Delivered only to the recipient user's connections; not session-sequenced.
+// NotificationClearedFrame — Server → client. Several notification-centre entries were removed at once (Clear all, or a sweep; notifications spec §7.2). One frame per operation, carrying all of its ids and the store revision right after the removal. Idempotent: removing an absent id is a no-op. Delivered only to the recipient user's connections; not session-sequenced.
 type NotificationClearedFrame struct {
 	ClearedIds []string `json:"cleared_ids"`
-	LiveSeq    int64    `json:"live_seq"`
 	Revision   int64    `json:"revision"`
 	Type       string   `json:"type"`
 }
 
-// NotificationCreatedFrame — Server → client. A new notification-centre entry (notifications spec §7.2). `popup` is the server's verdict from the recipient's preferences; the browser never re-derives it. Delivered only to the recipient user's connections; not session-sequenced. Volatile items travel here too, with `persisted: false` and `live_seq` > 0.
+// NotificationCreatedFrame — Server → client. A new notification-centre entry (notifications spec §7.2). `popup` is the server's verdict from the recipient's preferences; the browser never re-derives it. Delivered only to the recipient user's connections; not session-sequenced.
 type NotificationCreatedFrame struct {
 	Notification Notification `json:"notification"`
 	Popup        bool         `json:"popup"`
 	Type         string       `json:"type"`
 }
 
-// NotificationDeletedFrame — Server → client. One notification-centre entry was removed (user delete or a sweep of one item; notifications spec §7.2). Carries both counters as they stand right after the removal; §8.4.3 says which one governs each local item. Delivered only to the recipient user's connections; not session-sequenced.
+// NotificationDeletedFrame — Server → client. One notification-centre entry was removed (user delete or a sweep of one item; notifications spec §7.2). Carries the store revision right after the removal; a tab removes its item only when this is newer than the revision it holds (§8.4.3). Delivered only to the recipient user's connections; not session-sequenced.
 type NotificationDeletedFrame struct {
 	Id       string `json:"id"`
-	LiveSeq  int64  `json:"live_seq"`
 	Revision int64  `json:"revision"`
 	Type     string `json:"type"`
 }

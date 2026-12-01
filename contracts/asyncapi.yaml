@@ -874,8 +874,8 @@ operations:
     action: receive
     channel:
       $ref: '#/channels/chat'
-    summary: 'Several notification-centre entries were removed at once (Clear all or a sweep), in batches of at most 1,000
-      ids. Delivered only to the recipient user''s connections; not session-sequenced (notifications spec §7.2).
+    summary: 'Several notification-centre entries were removed at once (Clear all or a sweep), one frame per operation
+      with all its ids. Delivered only to the recipient user''s connections; not session-sequenced (notifications spec §7.2).
 
       '
     messages:
@@ -7891,8 +7891,6 @@ components:
         - read
         - created_at_ms
         - revision
-        - persisted
-        - live_seq
         - target
       properties:
         id:
@@ -7956,15 +7954,7 @@ components:
           type: integer
           format: int64
           minimum: 0
-          description: The recipient store's revision at this item's last saved change; 0 when never saved (§8.4).
-        persisted:
-          type: boolean
-          description: False while the item's latest change exists only in the server's memory (volatile, §8.4.2).
-        live_seq:
-          type: integer
-          format: int64
-          minimum: 0
-          description: 0 when the latest state is saved; otherwise the recipient's volatile counter at its latest unsaved change (§8.4.1).
+          description: The recipient store's revision at this item's last change — the one ordering counter (§8.4); a tab applies an upsert only when it is newer than what it holds.
         workspace_id:
           type: string
         target:
@@ -8014,8 +8004,7 @@ components:
         Server → client. A new notification-centre entry (notifications spec
         §7.2). `popup` is the server's verdict from the recipient's
         preferences; the browser never re-derives it. Delivered only to the
-        recipient user's connections; not session-sequenced. Volatile items
-        travel here too, with `persisted: false` and `live_seq` > 0.
+        recipient user's connections; not session-sequenced.
       type: object
       additionalProperties: false
       required:
@@ -8059,17 +8048,16 @@ components:
       title: NotificationDeletedFrame
       description: >
         Server → client. One notification-centre entry was removed (user
-        delete or a sweep of one item; notifications spec §7.2). Carries both
-        counters as they stand right after the removal; §8.4.3 says which one
-        governs each local item. Delivered only to the recipient user's
-        connections; not session-sequenced.
+        delete or a sweep of one item; notifications spec §7.2). Carries the
+        store revision right after the removal; a tab removes its item only
+        when this is newer than the revision it holds (§8.4.3). Delivered
+        only to the recipient user's connections; not session-sequenced.
       type: object
       additionalProperties: false
       required:
         - type
         - id
         - revision
-        - live_seq
       properties:
         type:
           type: string
@@ -8081,27 +8069,20 @@ components:
           type: integer
           format: int64
           minimum: 0
-        live_seq:
-          type: integer
-          format: int64
-          minimum: 0
     NotificationClearedFrame:
       title: NotificationClearedFrame
       description: >
         Server → client. Several notification-centre entries were removed at
-        once (Clear all, or a sweep; notifications spec §7.2). One operation
-        that removes more than 1,000 items is one store change sent as
-        consecutive frames of at most 1,000 disjoint ids, all carrying that
-        operation's counters. Idempotent: removing an absent id is a no-op.
-        Delivered only to the recipient user's connections; not
-        session-sequenced.
+        once (Clear all, or a sweep; notifications spec §7.2). One frame per
+        operation, carrying all of its ids and the store revision right after
+        the removal. Idempotent: removing an absent id is a no-op. Delivered
+        only to the recipient user's connections; not session-sequenced.
       type: object
       additionalProperties: false
       required:
         - type
         - cleared_ids
         - revision
-        - live_seq
       properties:
         type:
           type: string
@@ -8109,16 +8090,11 @@ components:
         cleared_ids:
           type: array
           minItems: 1
-          maxItems: 1000
           uniqueItems: true
           items:
             type: string
             minLength: 1
         revision:
-          type: integer
-          format: int64
-          minimum: 0
-        live_seq:
           type: integer
           format: int64
           minimum: 0

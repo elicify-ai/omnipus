@@ -1,17 +1,14 @@
 title: NotificationList
 description: >
   A snapshot of the authenticated user's notification centre (notifications
-  spec §7.1, §8.4). `items` holds the saved entries and the volatile ones
-  (`persisted: false`); each id appears once. `revision` is the store
-  revision and `live_seq` the recipient's volatile counter at the moment
-  the snapshot was read — the browser uses both as snapshot floors
-  (§8.4.3).
+  spec §7.1, §8.4). Each id appears once. `revision` is the store
+  revision at the moment the snapshot was read; a refetch replaces the
+  browser's list (§8.4.3).
 type: object
 required:
   - items
   - unread_count
   - revision
-  - live_seq
 additionalProperties: false
 properties:
   items:
@@ -29,8 +26,3 @@ properties:
     format: int64
     minimum: 0
     description: The store revision when the snapshot was read.
-  live_seq:
-    type: integer
-    format: int64
-    minimum: 0
-    description: The recipient's volatile counter when the snapshot was read.

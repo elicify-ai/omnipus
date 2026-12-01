@@ -4,7 +4,9 @@
 // validated by the generated Zod schemas and by the WsFrame discriminated
 // union the SPA edge validator (ws.ts) drives. The Go half lives in
 // pkg/api/generated/notifications_centre_contract_test.go. DS-FRAME rows 11
-// and 17-19 belong to landing 2 and are not here.
+// and 17-19 belong to landing 2 and are not here. Founder N2 = A dropped the
+// volatile mode (`persisted`, `live_seq`); the Chief Architect's landing-1
+// check dropped the 1,000-id batching of notification_cleared.
 
 import { describe, it, expect } from 'vitest'
 import {
@@ -32,8 +34,6 @@ const item = {
   read: false,
   created_at_ms: 1_760_000_000_000,
   revision: 7,
-  persisted: true,
-  live_seq: 0,
   target: { screen: 'chat', session_id: 'sess-1' },
 }
 
@@ -58,9 +58,10 @@ describe('notification_created (DS-FRAME rows 1, 4)', () => {
     expect(NotificationCreatedFrame.safeParse(frame).success).toBe(true)
     expect(WsFrame.safeParse(frame).success).toBe(true)
   })
-  it('accepts a volatile item (persisted false, live_seq > 0)', () => {
-    const volatile = { ...item, persisted: false, live_seq: 1_760_000_000_000_001, revision: 0 }
-    expect(NotificationCreatedFrame.safeParse({ ...frame, notification: volatile }).success).toBe(true)
+  it('rejects a notification carrying persisted or live_seq (N2 = A dropped them)', () => {
+    expect(NotificationCreatedFrame.safeParse({ ...frame, notification: { ...item, persisted: false } }).success).toBe(false)
+    expect(NotificationCreatedFrame.safeParse({ ...frame, notification: { ...item, live_seq: 1 } }).success).toBe(false)
+    expect(WsFrame.safeParse({ ...frame, notification: { ...item, live_seq: 1 } }).success).toBe(false)
   })
   it('rejects a created frame without the notification object', () => {
     const { notification: _omit, ...missing } = frame
@@ -87,10 +88,14 @@ describe('notification_changed (DS-FRAME rows 2, 3, 14)', () => {
 })
 
 describe('notification_deleted (DS-FRAME rows 5, 6)', () => {
-  const frame = { type: 'notification_deleted', id: 'n-1', revision: 8, live_seq: 0 }
-  it('accepts id, revision and live_seq', () => {
+  const frame = { type: 'notification_deleted', id: 'n-1', revision: 8 }
+  it('accepts id and revision', () => {
     expect(NotificationDeletedFrame.safeParse(frame).success).toBe(true)
     expect(WsFrame.safeParse(frame).success).toBe(true)
+  })
+  it('rejects a deleted frame carrying live_seq (N2 = A)', () => {
+    expect(NotificationDeletedFrame.safeParse({ ...frame, live_seq: 0 }).success).toBe(false)
+    expect(WsFrame.safeParse({ ...frame, live_seq: 0 }).success).toBe(false)
   })
   it('rejects a deleted frame carrying a notification object', () => {
     expect(NotificationDeletedFrame.safeParse({ ...frame, notification: item }).success).toBe(false)
@@ -98,15 +103,15 @@ describe('notification_deleted (DS-FRAME rows 5, 6)', () => {
   })
 })
 
-describe('notification_cleared (DS-FRAME rows 7, 8, 13)', () => {
-  const frame = (cleared_ids: string[]) => ({ type: 'notification_cleared', cleared_ids, revision: 9, live_seq: 0 })
-  it('accepts 1,000 ids', () => {
-    expect(NotificationClearedFrame.safeParse(frame(ids(1000))).success).toBe(true)
-    expect(WsFrame.safeParse(frame(ids(1000))).success).toBe(true)
+describe('notification_cleared (DS-FRAME row 7; no batching)', () => {
+  const frame = (cleared_ids: string[]) => ({ type: 'notification_cleared', cleared_ids, revision: 9 })
+  it('accepts one frame with all of an operation\'s ids (no batch cap; 2,500 sits on no old boundary)', () => {
+    expect(NotificationClearedFrame.safeParse(frame(ids(2500))).success).toBe(true)
+    expect(WsFrame.safeParse(frame(ids(2500))).success).toBe(true)
   })
-  it('rejects 1,001 ids', () => {
-    expect(NotificationClearedFrame.safeParse(frame(ids(1001))).success).toBe(false)
-    expect(WsFrame.safeParse(frame(ids(1001))).success).toBe(false)
+  it('rejects a cleared frame carrying live_seq (N2 = A)', () => {
+    expect(NotificationClearedFrame.safeParse({ ...frame(['n-1']), live_seq: 0 }).success).toBe(false)
+    expect(WsFrame.safeParse({ ...frame(['n-1']), live_seq: 0 }).success).toBe(false)
   })
   it('rejects 0 ids', () => {
     expect(NotificationClearedFrame.safeParse(frame([])).success).toBe(false)
@@ -127,6 +132,9 @@ describe('Notification (DS-FRAME rows 9, 10, 15, 16)', () => {
   })
   it('rejects 11 causes', () => {
     expect(Notification.safeParse({ ...failing, causes: causes(11) }).success).toBe(false)
+  })
+  it('rejects persisted (N2 = A)', () => {
+    expect(Notification.safeParse({ ...item, persisted: true }).success).toBe(false)
   })
   it('rejects a top-level session_id (moved into target)', () => {
     expect(Notification.safeParse({ ...item, session_id: 'sess-1' }).success).toBe(false)
@@ -150,9 +158,12 @@ describe('NotificationTarget (§7.6, DS-TARGET)', () => {
 })
 
 describe('NotificationList (§7.1)', () => {
-  const list = { items: [item], unread_count: 1, revision: 7, live_seq: 0 }
+  const list = { items: [item], unread_count: 1, revision: 7 }
   it('accepts items with the snapshot counters', () => {
     expect(NotificationList.safeParse(list).success).toBe(true)
+  })
+  it('rejects a list carrying live_seq (N2 = A)', () => {
+    expect(NotificationList.safeParse({ ...list, live_seq: 0 }).success).toBe(false)
   })
   it('rejects a list without revision', () => {
     const { revision: _omit, ...missing } = list
@@ -181,5 +192,10 @@ describe('notification preferences (§7.3, DS-FRAME row 12)', () => {
     expect(NotificationPreferences.safeParse({ ...preferences, load_state: 'broken' }).success).toBe(false)
     expect(NotificationPreferencesUpdate.safeParse({ global: { task_failed: { popup: false } } }).success).toBe(false)
     expect(NotificationPreferencesConflict.safeParse({ error: 'x', code: 'notification_switch_locked' }).success).toBe(false)
+  })
+  it('rejects an unknown top-level field on each preferences shape (strict)', () => {
+    expect(NotificationPreferences.safeParse({ ...preferences, live_seq: 0 }).success).toBe(false)
+    expect(NotificationPreferencesUpdate.safeParse({ base_revision: 4, external: true }).success).toBe(false)
+    expect(NotificationPreferencesConflict.safeParse({ error: 'changed', code: 'preferences_changed', retry: true }).success).toBe(false)
   })
 })

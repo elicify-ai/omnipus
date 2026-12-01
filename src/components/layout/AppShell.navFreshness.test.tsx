@@ -69,7 +69,7 @@ describe('AppShell roster and member freshness (T-11, FR-010)', () => {
     vi.restoreAllMocks()
     setVisibility('visible')
     vi.mocked(api.fetchAppState).mockResolvedValue(APP_STATE)
-    vi.mocked(api.fetchNotifications).mockResolvedValue({ items: [], unread_count: 0, revision: 0, live_seq: 0 } satisfies NotificationList)
+    vi.mocked(api.fetchNotifications).mockResolvedValue({ items: [], unread_count: 0, revision: 0 } satisfies NotificationList)
   })
 
   afterEach(() => {

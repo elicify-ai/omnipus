@@ -354,8 +354,8 @@ func (f *eventForwardState) onNotification(evt agent.Event) {
 	// WP-0 (notifications spec §7.2) is a mechanical move only: the flat
 	// notification frame became notification_created carrying the full
 	// Notification. popup stays false (no pop-up today) and the new fields
-	// (category, target.screen, revision, persisted, live_seq; the
-	// created/changed split) stay zero until WP-1's router sets them.
+	// (category, target.screen, revision; the created/changed split) stay
+	// zero until WP-1's router sets them.
 	n := generated.Notification{
 		Id:          p.ID,
 		Type:        p.NotificationType,

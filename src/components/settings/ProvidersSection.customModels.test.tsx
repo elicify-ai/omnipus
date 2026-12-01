@@ -154,7 +154,7 @@ function installServer(providers: () => Provider[], onPut: () => Response) {
     if (method === 'GET' && path === '/api/v1/activity') return jsonResponse({ events: [] })
     if (method === 'GET' && path === '/api/v1/performance') return jsonResponse({})
     if (method === 'GET' && path === '/api/v1/notifications') {
-      return jsonResponse({ items: [], unread_count: 0, revision: 0, live_seq: 0 } satisfies NotificationList)
+      return jsonResponse({ items: [], unread_count: 0, revision: 0 } satisfies NotificationList)
     }
     if (method === 'GET' && path === '/api/v1/version') {
       return jsonResponse({ version: '0.1.1', build_sha: 'dev' } satisfies VersionResponse)

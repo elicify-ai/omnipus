@@ -19,8 +19,6 @@ required:
   - read
   - created_at_ms
   - revision
-  - persisted
-  - live_seq
   - target
 properties:
   id:
@@ -71,21 +69,9 @@ properties:
     format: int64
     minimum: 0
     description: >
-      The recipient store's revision at this item's last saved change; 0
-      when the item was never saved (§8.4).
-  persisted:
-    type: boolean
-    description: >
-      False while the item's latest change exists only in the server's
-      memory — a volatile item (store write failed, or no account exists;
-      §8.4.2).
-  live_seq:
-    type: integer
-    format: int64
-    minimum: 0
-    description: >
-      0 when the item's latest state is saved; otherwise the recipient's
-      volatile counter at its latest unsaved change (§8.4.1).
+      The recipient store's revision at this item's last change — the one
+      ordering counter (§8.4; founder N2 = A dropped the volatile mode). A
+      tab applies an upsert only when this is newer than what it holds.
   workspace_id:
     type: string
     description: The workspace the event belongs to (per-workspace preferences and navigation).

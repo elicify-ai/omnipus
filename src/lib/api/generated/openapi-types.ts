@@ -2754,14 +2754,14 @@ export interface paths {
         };
         /**
          * List the authenticated user's notifications
-         * @description A snapshot of the caller's notification centre: saved and volatile entries (`persisted: false`), each id once, plus the store revision and the volatile counter at read time (notifications spec §7.1, §8.4).
+         * @description A snapshot of the caller's notification centre: each id once, plus the store revision at read time (notifications spec §7.1, §8.4).
          */
         get: operations["listNotifications"];
         put?: never;
         post?: never;
         /**
          * Clear all of the user's notifications
-         * @description Removes every saved and volatile entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as `notification_cleared` batches of at most 1,000 ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when the file could not be written: nothing is removed and nothing is pushed.
+         * @description Removes every entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as one `notification_cleared` frame with all its ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when the file could not be written: nothing is removed and nothing is pushed.
          */
         delete: operations["clearNotifications"];
         options?: never;
@@ -2780,7 +2780,7 @@ export interface paths {
         put?: never;
         /**
          * Mark all of the user's notifications read
-         * @description Applies to saved and volatile entries; each change is pushed to every connection of the caller (FR-007). A read state that cannot be written is kept as a volatile change (§8.4.2), not reported as a failure.
+         * @description Each change is pushed to every connection of the caller (FR-007). 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
          */
         post: operations["markAllNotificationsRead"];
         delete?: never;
@@ -2803,7 +2803,7 @@ export interface paths {
         post?: never;
         /**
          * Delete one notification
-         * @description Removes one saved or volatile entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as `notification_deleted` (notifications spec §7.2, §7.3).
+         * @description Removes one entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as `notification_deleted` (notifications spec §7.2, §7.3).
          */
         delete: operations["deleteNotification"];
         options?: never;
@@ -2824,7 +2824,7 @@ export interface paths {
         put?: never;
         /**
          * Mark one notification read
-         * @description Applies to a saved or a volatile entry; the change is pushed to every connection of the caller (FR-007). A read state that cannot be written is kept as a volatile change (§8.4.2), not reported as a failure. 404 only when the id is neither saved nor volatile.
+         * @description The change is pushed to every connection of the caller (FR-007). 404 when the caller has no entry with this id. 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
          */
         post: operations["markNotificationRead"];
         delete?: never;
@@ -2842,7 +2842,7 @@ export interface paths {
         };
         /**
          * Get the user's notification preferences
-         * @description The catalogue (read-only, every Part-1 kind), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
+         * @description The catalogue (read-only, every kind this server produces), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
          */
         get: operations["getNotificationPreferences"];
         put?: never;
@@ -16329,7 +16329,7 @@ export interface components {
         };
         /**
          * NotificationList
-         * @description A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). `items` holds the saved entries and the volatile ones (`persisted: false`); each id appears once. `revision` is the store revision and `live_seq` the recipient's volatile counter at the moment the snapshot was read — the browser uses both as snapshot floors (§8.4.3).
+         * @description A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). Each id appears once. `revision` is the store revision at the moment the snapshot was read; a refetch replaces the browser's list (§8.4.3).
          */
         NotificationList: {
             /** @description Newest first. */
@@ -16341,11 +16341,6 @@ export interface components {
              * @description The store revision when the snapshot was read.
              */
             revision: number;
-            /**
-             * Format: int64
-             * @description The recipient's volatile counter when the snapshot was read.
-             */
-            live_seq: number;
         };
         /**
          * NotificationKind
@@ -16375,7 +16370,7 @@ export interface components {
             revision: number;
             /** @enum {string} */
             load_state: "ok" | "defaults" | "unreadable";
-            /** @description Read-only. One entry for every Part-1 kind (NotificationKind). */
+            /** @description Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds. */
             catalogue: {
                 kind: components["schemas"]["NotificationKind"];
                 /** @enum {string} */
@@ -16389,7 +16384,7 @@ export interface components {
                 /** @description True for the three Needs-you kinds (D69, D67). */
                 popup_locked: boolean;
             }[];
-            /** @description Map of NotificationKind → its two switches. Every kind is present. "Also pop up" is effective only when "Notify me" is on. */
+            /** @description Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on. */
             global: {
                 [key: string]: {
                     notify: boolean;
@@ -16410,7 +16405,7 @@ export interface components {
         };
         /**
          * NotificationPreferencesUpdate
-         * @description Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; an unknown kind is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
+         * @description Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; a kind absent from this server's catalogue (even one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
          */
         NotificationPreferencesUpdate: {
             /** Format: int64 */
@@ -20170,16 +20165,9 @@ export interface components {
             updated_at_ms?: number;
             /**
              * Format: int64
-             * @description The recipient store's revision at this item's last saved change; 0 when the item was never saved (§8.4).
+             * @description The recipient store's revision at this item's last change — the one ordering counter (§8.4; founder N2 = A dropped the volatile mode). A tab applies an upsert only when this is newer than what it holds.
              */
             revision: number;
-            /** @description False while the item's latest change exists only in the server's memory — a volatile item (store write failed, or no account exists; §8.4.2). */
-            persisted: boolean;
-            /**
-             * Format: int64
-             * @description 0 when the item's latest state is saved; otherwise the recipient's volatile counter at its latest unsaved change (§8.4.1).
-             */
-            live_seq: number;
             /** @description The workspace the event belongs to (per-workspace preferences and navigation). */
             workspace_id?: string;
             target: components["schemas"]["NotificationTarget"];
@@ -26835,7 +26823,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Notifications, unread count and the snapshot counters. */
+            /** @description Notifications, unread count and the snapshot revision. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -26893,6 +26881,15 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["401Unauthorized"];
+            /** @description `notification_store_unwritable` — the notification file could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     deleteNotification: {
@@ -26915,7 +26912,7 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
-            /** @description `notification_store_unwritable` — removing a saved entry could not be written; nothing was removed or pushed. */
+            /** @description `notification_store_unwritable` — the removal could not be written; nothing was removed or pushed. */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -26946,6 +26943,15 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            /** @description `notification_store_unwritable` — the read state could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getNotificationPreferences: {
@@ -26992,7 +26998,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPreferences"];
                 };
             };
-            /** @description The update was rejected and nothing was written. `code` is one of `unknown_notification_kind`, `notification_switch_locked`, `system_wide_kind_global_only` or `unknown_workspace`. */
+            /** @description The update was rejected and nothing was written. `code` is one of `unknown_notification_kind`, `notification_switch_locked`, `system_wide_kind_global_only` or `unknown_workspace`. `unknown_notification_kind` also answers a kind that is absent from this server's catalogue (the one GET returns), even when the NotificationKind enum lists it. */
             400: {
                 headers: {
                     [name: string]: unknown;

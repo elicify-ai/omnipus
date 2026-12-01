@@ -171,7 +171,7 @@ describe('MailPanel — attachment download error surfacing (silent-failure fix)
     fetchNotifications.mockReset()
     fetchTasks.mockReset()
     fetchAppState.mockResolvedValue({ dev_mode_bypass: false })
-    fetchNotifications.mockResolvedValue({ items: [], unread_count: 0, revision: 0, live_seq: 0 })
+    fetchNotifications.mockResolvedValue({ items: [], unread_count: 0, revision: 0 })
     fetchTasks.mockResolvedValue([])
     fetchAgents.mockResolvedValue([{ figure: 'Omnipus', role: 'general', id: 'mia', name: 'Mia' }])
     fetchMailboxes.mockResolvedValue([

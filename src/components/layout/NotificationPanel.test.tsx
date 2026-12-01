@@ -37,8 +37,6 @@ function frame(
       read: false,
       created_at_ms: Date.now(),
       revision: 1,
-      persisted: true,
-      live_seq: 0,
       target: session_id
         ? { screen: 'chat', session_id }
         : { screen: 'agent', agent_id: 'agent-1' },

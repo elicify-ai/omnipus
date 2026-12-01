@@ -10,7 +10,10 @@
 // types, so the generated types can express every valid shape; the
 // unknown-field negatives are also refused by a strict decode into the
 // generated type. DS-FRAME rows 11 and 17-19 (SystemLine, retry/fallback text,
-// LLMError) belong to landing 2 and are not here.
+// LLMError) belong to landing 2 and are not here. Founder N2 = A dropped the
+// volatile mode (`persisted`, `live_seq`), and the Chief Architect's landing-1
+// check dropped the 1,000-id batching of notification_cleared: those fields
+// are refused and one frame carries all of an operation's ids.
 package generated
 
 import (
@@ -33,8 +36,6 @@ func centreNotification() Notification {
 		Read:        false,
 		CreatedAtMs: 1_760_000_000_000,
 		Revision:    7,
-		Persisted:   true,
-		LiveSeq:     0,
 		Target:      NotificationTarget{Screen: "chat", SessionId: &sess},
 	}
 }
@@ -94,10 +95,15 @@ func TestNotificationCentreContract_CreatedFrame(t *testing.T) {
 	delete(missing, "notification")
 	mustFailAsyncAPI(t, "NotificationCreatedFrame", missing, "notification is required")
 
-	// Volatile items travel in the same frame: persisted false, live_seq > 0.
-	volatile := centreNotification()
-	volatile.Persisted, volatile.LiveSeq, volatile.Revision = false, 1_760_000_000_000_001, 0
-	mustPassAsyncAPI(t, "NotificationCreatedFrame", NotificationCreatedFrame{Type: "notification_created", Notification: volatile})
+	// N2 = A: the volatile mode is gone, so a notification carrying
+	// persisted or live_seq is refused.
+	for field, value := range map[string]any{"persisted": false, "live_seq": 1} {
+		withField := centreAsMap(t, created)
+		inner, ok := withField["notification"].(map[string]any)
+		require.True(t, ok, "SETUP: notification must decode to an object")
+		inner[field] = value
+		mustFailAsyncAPI(t, "NotificationCreatedFrame", withField, field+" was dropped (N2 = A)")
+	}
 }
 
 func TestNotificationCentreContract_ChangedFrame(t *testing.T) {
@@ -121,8 +127,8 @@ func TestNotificationCentreContract_ChangedFrame(t *testing.T) {
 }
 
 func TestNotificationCentreContract_DeletedFrame(t *testing.T) {
-	// DS-FRAME row 5: id, revision and live_seq is valid.
-	deleted := NotificationDeletedFrame{Type: string(WsFrameTypeNotificationDeleted), Id: "n-1", Revision: 8, LiveSeq: 0}
+	// DS-FRAME row 5: id and revision is valid.
+	deleted := NotificationDeletedFrame{Type: string(WsFrameTypeNotificationDeleted), Id: "n-1", Revision: 8}
 	mustPassAsyncAPI(t, "NotificationDeletedFrame", deleted)
 
 	// DS-FRAME row 6: carrying a notification object is invalid.
@@ -131,19 +137,28 @@ func TestNotificationCentreContract_DeletedFrame(t *testing.T) {
 	mustFailAsyncAPI(t, "NotificationDeletedFrame", withItem, "notification_deleted carries no notification")
 	strictDecodeFails(t, withItem, &NotificationDeletedFrame{})
 
+	// N2 = A: revision is the only counter; live_seq is refused.
+	withSeq := centreAsMap(t, deleted)
+	withSeq["live_seq"] = 0
+	mustFailAsyncAPI(t, "NotificationDeletedFrame", withSeq, "live_seq was dropped (N2 = A)")
+	strictDecodeFails(t, withSeq, &NotificationDeletedFrame{})
+
 	empty := centreAsMap(t, deleted)
 	empty["id"] = ""
 	mustFailAsyncAPI(t, "NotificationDeletedFrame", empty, "id is non-empty")
 }
 
 func TestNotificationCentreContract_ClearedFrame(t *testing.T) {
-	// DS-FRAME row 13: 1,000 ids is valid.
-	mustPassAsyncAPI(t, "NotificationClearedFrame",
-		NotificationClearedFrame{Type: string(WsFrameTypeNotificationCleared), ClearedIds: centreIDs(1000), Revision: 9, LiveSeq: 0})
+	// Landing-1 check change 2: one frame per operation with all its ids — no
+	// batch cap. 2,500 sits on no former batch boundary.
+	cleared := NotificationClearedFrame{Type: string(WsFrameTypeNotificationCleared), ClearedIds: centreIDs(2500), Revision: 9}
+	mustPassAsyncAPI(t, "NotificationClearedFrame", cleared)
 
-	// DS-FRAME row 8: 1,001 ids is invalid.
-	mustFailAsyncAPI(t, "NotificationClearedFrame",
-		NotificationClearedFrame{Type: "notification_cleared", ClearedIds: centreIDs(1001), Revision: 9}, "at most 1,000 ids")
+	// N2 = A: live_seq is refused.
+	withSeq := centreAsMap(t, NotificationClearedFrame{Type: "notification_cleared", ClearedIds: []string{"n-1"}, Revision: 9})
+	withSeq["live_seq"] = 0
+	mustFailAsyncAPI(t, "NotificationClearedFrame", withSeq, "live_seq was dropped (N2 = A)")
+	strictDecodeFails(t, withSeq, &NotificationClearedFrame{})
 
 	// DS-FRAME row 7: 0 ids is invalid.
 	mustFailAsyncAPI(t, "NotificationClearedFrame",
@@ -186,6 +201,11 @@ func TestNotificationCentreContract_Notification(t *testing.T) {
 			none["target"] = map[string]any{"screen": "none"}
 			schema.fail(t, "Notification", none, "there is no none screen")
 
+			// N2 = A: persisted is refused.
+			saved := centreAsMap(t, centreNotification())
+			saved["persisted"] = true
+			schema.fail(t, "Notification", saved, "persisted was dropped (N2 = A)")
+
 			// The removed stop_notice kind is not in the closed catalogue.
 			stop := centreAsMap(t, centreNotification())
 			stop["type"] = "stop_notice"
@@ -207,12 +227,17 @@ func TestNotificationCentreContract_Target(t *testing.T) {
 }
 
 func TestNotificationCentreContract_List(t *testing.T) {
-	list := NotificationList{Items: []Notification{centreNotification()}, UnreadCount: 1, Revision: 7, LiveSeq: 0}
+	list := NotificationList{Items: []Notification{centreNotification()}, UnreadCount: 1, Revision: 7}
 	mustPassComponent(t, "NotificationList", list)
 
 	missing := centreAsMap(t, list)
 	delete(missing, "revision")
 	mustFailComponent(t, "NotificationList", missing, "revision is required")
+
+	withSeq := centreAsMap(t, list)
+	withSeq["live_seq"] = 0
+	mustFailComponent(t, "NotificationList", withSeq, "live_seq was dropped (N2 = A)")
+	strictDecodeFails(t, withSeq, &NotificationList{})
 
 	old := centreAsMap(t, list)
 	old["notifications"] = old["items"]

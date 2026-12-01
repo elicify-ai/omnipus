@@ -29,7 +29,9 @@ properties:
       - unreadable
   catalogue:
     type: array
-    description: Read-only. One entry for every Part-1 kind (NotificationKind).
+    description: >
+      Read-only. One entry for every kind this server produces — a subset
+      of NotificationKind while a landing ships only some kinds.
     items:
       type: object
       additionalProperties: false
@@ -66,7 +68,7 @@ properties:
   global:
     type: object
     description: >
-      Map of NotificationKind → its two switches. Every kind is present.
+      Map of NotificationKind → its two switches. Every catalogue kind is present.
       "Also pop up" is effective only when "Notify me" is on.
     additionalProperties:
       type: object

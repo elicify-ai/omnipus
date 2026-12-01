@@ -2954,8 +2954,6 @@ type NotificationList = {
     created_at_ms: number;
     updated_at_ms?: number | undefined;
     revision: number;
-    persisted: boolean;
-    live_seq: number;
     workspace_id?: string | undefined;
     target: {
       screen:
@@ -2990,7 +2988,6 @@ type NotificationList = {
   }>;
   unread_count: number;
   revision: number;
-  live_seq: number;
 };
 type NotificationKind =
   | "approval_requested"
@@ -6844,8 +6841,7 @@ export const NotificationList: z.ZodType<NotificationList> = z.object({
   ),
   unread_count: z.number().int().gte(0),
   revision: z.number().int().gte(0),
-  live_seq: z.number().int().gte(0),
-});
+}).strict();
 export const NotificationPreferences: z.ZodType<NotificationPreferences> =
   z.object({
     revision: z.number().int().gte(0),
@@ -6870,7 +6866,7 @@ export const NotificationPreferences: z.ZodType<NotificationPreferences> =
         })
       )
     ),
-  });
+  }).strict();
 export const NotificationPreferencesUpdate = z.object({
   base_revision: z.number().int().gte(0),
   replace_unreadable: z.boolean().optional().default(false),
@@ -6889,13 +6885,13 @@ export const NotificationPreferencesUpdate = z.object({
       )
     )
     .optional(),
-});
+}).strict();
 export const NotificationPreferencesConflict: z.ZodType<NotificationPreferencesConflict> =
   z.object({
     error: z.string().min(1),
     code: z.enum(["preferences_changed", "preferences_unreadable"]),
     current: NotificationPreferences.optional(),
-  });
+  }).strict();
 export const WorkspaceDelegationEdge: z.ZodType<WorkspaceDelegationEdge> =
   z.object({
     from_agent: z.string().min(1),
@@ -13438,7 +13434,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "get",
     path: "/notification-preferences",
     alias: "getNotificationPreferences",
-    description: `The catalogue (read-only, every Part-1 kind), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
+    description: `The catalogue (read-only, every kind this server produces), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
 `,
     requestFormat: "json",
     response: NotificationPreferences,
@@ -13473,7 +13469,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `The update was rejected and nothing was written. &#x60;code&#x60; is one of &#x60;unknown_notification_kind&#x60;, &#x60;notification_switch_locked&#x60;, &#x60;system_wide_kind_global_only&#x60; or &#x60;unknown_workspace&#x60;.
+        description: `The update was rejected and nothing was written. &#x60;code&#x60; is one of &#x60;unknown_notification_kind&#x60;, &#x60;notification_switch_locked&#x60;, &#x60;system_wide_kind_global_only&#x60; or &#x60;unknown_workspace&#x60;. &#x60;unknown_notification_kind&#x60; also answers a kind that is absent from this server&#x27;s catalogue (the one GET returns), even when the NotificationKind enum lists it.
 `,
         schema: ErrorResponse,
       },
@@ -13499,7 +13495,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "get",
     path: "/notifications",
     alias: "listNotifications",
-    description: `A snapshot of the caller&#x27;s notification centre: saved and volatile entries (&#x60;persisted: false&#x60;), each id once, plus the store revision and the volatile counter at read time (notifications spec §7.1, §8.4).
+    description: `A snapshot of the caller&#x27;s notification centre: each id once, plus the store revision at read time (notifications spec §7.1, §8.4).
 `,
     requestFormat: "json",
     response: NotificationList,
@@ -13520,7 +13516,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "delete",
     path: "/notifications",
     alias: "clearNotifications",
-    description: `Removes every saved and volatile entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as &#x60;notification_cleared&#x60; batches of at most 1,000 ids (notifications spec §7.2, §7.3). 500 with code &#x60;notification_store_unwritable&#x60; when the file could not be written: nothing is removed and nothing is pushed.
+    description: `Removes every entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as one &#x60;notification_cleared&#x60; frame with all its ids (notifications spec §7.2, §7.3). 500 with code &#x60;notification_store_unwritable&#x60; when the file could not be written: nothing is removed and nothing is pushed.
 `,
     requestFormat: "json",
     response: z.void(),
@@ -13542,7 +13538,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "delete",
     path: "/notifications/:id",
     alias: "deleteNotification",
-    description: `Removes one saved or volatile entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as &#x60;notification_deleted&#x60; (notifications spec §7.2, §7.3).
+    description: `Removes one entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as &#x60;notification_deleted&#x60; (notifications spec §7.2, §7.3).
 `,
     requestFormat: "json",
     parameters: [
@@ -13566,7 +13562,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `&#x60;notification_store_unwritable&#x60; — removing a saved entry could not be written; nothing was removed or pushed.
+        description: `&#x60;notification_store_unwritable&#x60; — the removal could not be written; nothing was removed or pushed.
 `,
         schema: ErrorResponse,
       },
@@ -13576,7 +13572,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/notifications/:id/read",
     alias: "markNotificationRead",
-    description: `Applies to a saved or a volatile entry; the change is pushed to every connection of the caller (FR-007). A read state that cannot be written is kept as a volatile change (§8.4.2), not reported as a failure. 404 only when the id is neither saved nor volatile.
+    description: `The change is pushed to every connection of the caller (FR-007). 404 when the caller has no entry with this id. 500 with code &#x60;notification_store_unwritable&#x60; when the file could not be written: nothing is marked read and nothing is pushed.
 `,
     requestFormat: "json",
     parameters: [
@@ -13598,13 +13594,19 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         description: `Resource not found.`,
         schema: ErrorResponse,
       },
+      {
+        status: 500,
+        description: `&#x60;notification_store_unwritable&#x60; — the read state could not be written; nothing was marked read or pushed.
+`,
+        schema: ErrorResponse,
+      },
     ],
   },
   {
     method: "post",
     path: "/notifications/read-all",
     alias: "markAllNotificationsRead",
-    description: `Applies to saved and volatile entries; each change is pushed to every connection of the caller (FR-007). A read state that cannot be written is kept as a volatile change (§8.4.2), not reported as a failure.
+    description: `Each change is pushed to every connection of the caller (FR-007). 500 with code &#x60;notification_store_unwritable&#x60; when the file could not be written: nothing is marked read and nothing is pushed.
 `,
     requestFormat: "json",
     response: z.void(),
@@ -13612,6 +13614,12 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `&#x60;notification_store_unwritable&#x60; — the notification file could not be written; nothing was marked read or pushed.
+`,
         schema: ErrorResponse,
       },
     ],
@@ -20841,8 +20849,6 @@ export const Notification = z
     created_at_ms: z.number().int(),
     updated_at_ms: z.number().int().optional(),
     revision: z.number().int().min(0),
-    persisted: z.boolean(),
-    live_seq: z.number().int().min(0),
     workspace_id: z.string().optional(),
     target: NotificationTarget,
     provider_id: z.string().optional(),
@@ -20880,16 +20886,14 @@ export const NotificationDeletedFrame = z
     type: z.literal("notification_deleted"),
     id: z.string().min(1),
     revision: z.number().int().min(0),
-    live_seq: z.number().int().min(0),
   })
   .strict();
 
 export const NotificationClearedFrame = z
   .object({
     type: z.literal("notification_cleared"),
-    cleared_ids: z.array(z.string().min(1)).min(1).max(1000).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    cleared_ids: z.array(z.string().min(1)).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
     revision: z.number().int().min(0),
-    live_seq: z.number().int().min(0),
   })
   .strict();
 

@@ -31,7 +31,7 @@ function input(kind: string) {
   return { type: 'notification_created', popup: false, notification: {
     id: f.id, type: f.kind, category: 'needs_you', title: f.title, body: f.body,
     severity: f.severity, read: f.read, created_at_ms: f.created_at_ms,
-    revision: 1, persisted: true, live_seq: 0,
+    revision: 1,
     target: { screen: 'chat', session_id: f.session_id }, agent_id: f.agent_id } }
 }
 

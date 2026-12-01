@@ -1234,8 +1234,6 @@ export const Notification = z
     created_at_ms: z.number().int(),
     updated_at_ms: z.number().int().optional(),
     revision: z.number().int().min(0),
-    persisted: z.boolean(),
-    live_seq: z.number().int().min(0),
     workspace_id: z.string().optional(),
     target: NotificationTarget,
     provider_id: z.string().optional(),
@@ -1273,16 +1271,14 @@ export const NotificationDeletedFrame = z
     type: z.literal("notification_deleted"),
     id: z.string().min(1),
     revision: z.number().int().min(0),
-    live_seq: z.number().int().min(0),
   })
   .strict();
 
 export const NotificationClearedFrame = z
   .object({
     type: z.literal("notification_cleared"),
-    cleared_ids: z.array(z.string().min(1)).min(1).max(1000).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
+    cleared_ids: z.array(z.string().min(1)).min(1).refine((items) => new Set(items).size === items.length, { message: "items must be unique" }),
     revision: z.number().int().min(0),
-    live_seq: z.number().int().min(0),
   })
   .strict();
 

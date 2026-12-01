@@ -39,8 +39,6 @@ const driftFrame: NotificationCreatedFrame = {
     read: false,
     created_at_ms: 1_760_000_000_000,
     revision: 1,
-    persisted: true,
-    live_seq: 0,
     target: { screen: 'knowledge_base', workspace_id: 'ws-1', root_path: 'team-vault', collection_id: 'col-1' },
   },
 }

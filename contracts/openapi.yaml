@@ -9733,17 +9733,15 @@ paths:
       operationId: listNotifications
       summary: List the authenticated user's notifications
       description: >
-        A snapshot of the caller's notification centre: saved and volatile
-        entries (`persisted: false`), each id once, plus the store revision
-        and the volatile counter at read time (notifications spec §7.1,
-        §8.4).
+        A snapshot of the caller's notification centre: each id once, plus
+        the store revision at read time (notifications spec §7.1, §8.4).
       tags:
       - notifications
       security:
       - BearerAuth: []
       responses:
         '200':
-          description: Notifications, unread count and the snapshot counters.
+          description: Notifications, unread count and the snapshot revision.
           content:
             application/json:
               schema:
@@ -9756,11 +9754,10 @@ paths:
       operationId: clearNotifications
       summary: Clear all of the user's notifications
       description: >
-        Removes every saved and volatile entry of the caller, waiting
-        Needs-you entries included (D80) — clearing never approves, denies
-        or cancels a request. One store change, pushed as
-        `notification_cleared` batches of at most 1,000 ids (notifications
-        spec §7.2, §7.3). 500 with code `notification_store_unwritable` when
+        Removes every entry of the caller, waiting Needs-you entries
+        included (D80) — clearing never approves, denies or cancels a
+        request. One store change, pushed as one `notification_cleared`
+        frame with all its ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when
         the file could not be written: nothing is removed and nothing is
         pushed.
       tags:
@@ -9785,10 +9782,9 @@ paths:
       operationId: markAllNotificationsRead
       summary: Mark all of the user's notifications read
       description: >
-        Applies to saved and volatile entries; each change is pushed to every
-        connection of the caller (FR-007). A read state that cannot be
-        written is kept as a volatile change (§8.4.2), not reported as a
-        failure.
+        Each change is pushed to every connection of the caller (FR-007).
+        500 with code `notification_store_unwritable` when the file could
+        not be written: nothing is marked read and nothing is pushed.
       tags:
       - notifications
       security:
@@ -9798,6 +9794,14 @@ paths:
           description: All marked read. No response body.
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            `notification_store_unwritable` — the notification file could not
+            be written; nothing was marked read or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /notifications/{id}:
     parameters:
     - name: id
@@ -9809,7 +9813,7 @@ paths:
       operationId: deleteNotification
       summary: Delete one notification
       description: >
-        Removes one saved or volatile entry. A waiting Needs-you entry may be
+        Removes one entry. A waiting Needs-you entry may be
         deleted (D80) — there is no 409, and deleting never approves, denies
         or cancels the request. The removal is pushed as
         `notification_deleted` (notifications spec §7.2, §7.3).
@@ -9826,8 +9830,8 @@ paths:
           $ref: '#/components/responses/404NotFound'
         '500':
           description: >
-            `notification_store_unwritable` — removing a saved entry could not
-            be written; nothing was removed or pushed.
+            `notification_store_unwritable` — the removal could not be
+            written; nothing was removed or pushed.
           content:
             application/json:
               schema:
@@ -9843,10 +9847,10 @@ paths:
       operationId: markNotificationRead
       summary: Mark one notification read
       description: >
-        Applies to a saved or a volatile entry; the change is pushed to every
-        connection of the caller (FR-007). A read state that cannot be
-        written is kept as a volatile change (§8.4.2), not reported as a
-        failure. 404 only when the id is neither saved nor volatile.
+        The change is pushed to every connection of the caller (FR-007).
+        404 when the caller has no entry with this id. 500 with code
+        `notification_store_unwritable` when the file could not be written:
+        nothing is marked read and nothing is pushed.
       tags:
       - notifications
       security:
@@ -9858,12 +9862,20 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '500':
+          description: >
+            `notification_store_unwritable` — the read state could not be
+            written; nothing was marked read or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /notification-preferences:
     get:
       operationId: getNotificationPreferences
       summary: Get the user's notification preferences
       description: >
-        The catalogue (read-only, every Part-1 kind), the global switches and
+        The catalogue (read-only, every kind this server produces), the global switches and
         the per-workspace overrides (notifications spec §7.3, §9.1).
       tags:
       - notifications
@@ -9908,6 +9920,9 @@ paths:
             The update was rejected and nothing was written. `code` is one of
             `unknown_notification_kind`, `notification_switch_locked`,
             `system_wide_kind_global_only` or `unknown_workspace`.
+            `unknown_notification_kind` also answers a kind that is absent
+            from this server's catalogue (the one GET returns), even when the
+            NotificationKind enum lists it.
           content:
             application/json:
               schema:

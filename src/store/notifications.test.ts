@@ -18,8 +18,6 @@ function frame(over: Partial<Notification> & { id: string }): NotificationCreate
       read: false,
       created_at_ms: 1_000,
       revision: 1,
-      persisted: true,
-      live_seq: 0,
       target: { screen: 'agent', agent_id: 'agent-1' },
       ...over,
     },
@@ -103,8 +101,6 @@ describe('notifications store (#264)', () => {
           read: false,
           created_at_ms: 200,
           revision: 2,
-          persisted: true,
-          live_seq: 0,
           target: { screen: 'chat', session_id: 'sess-9' },
         },
         {
@@ -116,14 +112,11 @@ describe('notifications store (#264)', () => {
           read: true,
           created_at_ms: 100,
           revision: 1,
-          persisted: true,
-          live_seq: 0,
           target: { screen: 'agent', agent_id: 'agent-1' },
         },
       ],
       unread_count: 1,
       revision: 2,
-      live_seq: 0,
     }
     useNotificationsStore.getState().hydrate(list)
 

@@ -1301,11 +1301,10 @@ func (a *restAPI) HandleNotifications(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// toNotification projects an internal notification onto the generated wire type.
 // toNotification projects a stored notification onto the generated wire type.
 // WP-0 (notifications spec §7) is a mechanical move only: session_id moved into
-// target, and the new fields (category, target.screen, revision, persisted,
-// live_seq) stay zero until WP-1's router sets them. schedule_id has no field
+// target, and the new fields (category, target.screen, revision) stay zero
+// until WP-1's router sets them. schedule_id has no field
 // in NotificationTarget (§7.6), so it is no longer projected.
 func toNotification(n notifications.Notification) gen.Notification {
 	g := gen.Notification{
@@ -1340,7 +1339,7 @@ func (a *restAPI) handleListNotifications(w http.ResponseWriter, user *config.Us
 		items = append(items, toNotification(n))
 	}
 	// NotificationList.items is []gen.Notification (cross-file x-go-type), so
-	// the list is built directly. revision and live_seq stay zero until WP-1.
+	// the list is built directly. revision stays zero until WP-1.
 	jsonOK(w, gen.NotificationList{Items: items, UnreadCount: unread})
 }
 

@@ -5,8 +5,8 @@ description: >
   update is refused with 409 `preferences_changed`. A field set to
   `inherit` removes that one field's override; a workspace whose fields are
   all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are
-  NotificationKind ids; an unknown kind is answered with 400
-  `unknown_notification_kind`, a System-wide kind under a workspace with
+  NotificationKind ids; a kind absent from this server's catalogue (even
+  one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with
   400 `system_wide_kind_global_only`, an unknown workspace with 400
   `unknown_workspace` and a locked switch set off with 400
   `notification_switch_locked`. The Part-2 `external` switch is reserved by

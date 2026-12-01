@@ -1103,8 +1103,6 @@ export interface Notification {
   created_at_ms: number;
   updated_at_ms?: number;
   revision: number;
-  persisted: boolean;
-  live_seq: number;
   workspace_id?: string;
   target: NotificationTarget;
   provider_id?: string;
@@ -1134,14 +1132,12 @@ export interface NotificationDeletedFrame {
   type: "notification_deleted";
   id: string;
   revision: number;
-  live_seq: number;
 }
 
 export interface NotificationClearedFrame {
   type: "notification_cleared";
   cleared_ids: Array<string>;
   revision: number;
-  live_seq: number;
 }
 
 export interface BrowserAttachFrame {

@@ -23135,13 +23135,10 @@ type ModelTokens struct {
 // Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 type NotificationKind string
 
-// NotificationList A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). `items` holds the saved entries and the volatile ones (`persisted: false`); each id appears once. `revision` is the store revision and `live_seq` the recipient's volatile counter at the moment the snapshot was read — the browser uses both as snapshot floors (§8.4.3).
+// NotificationList A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). Each id appears once. `revision` is the store revision at the moment the snapshot was read; a refetch replaces the browser's list (§8.4.3).
 type NotificationList struct {
 	// Items Newest first.
 	Items []Notification `json:"items"`
-
-	// LiveSeq The recipient's volatile counter when the snapshot was read.
-	LiveSeq int64 `json:"live_seq"`
 
 	// Revision The store revision when the snapshot was read.
 	Revision int64 `json:"revision"`
@@ -23152,7 +23149,7 @@ type NotificationList struct {
 
 // NotificationPreferences The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
 type NotificationPreferences struct {
-	// Catalogue Read-only. One entry for every Part-1 kind (NotificationKind).
+	// Catalogue Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds.
 	Catalogue []struct {
 		Category      NotificationPreferencesCatalogueCategory `json:"category"`
 		DefaultNotify bool                                     `json:"default_notify"`
@@ -23173,7 +23170,7 @@ type NotificationPreferences struct {
 		WorkspaceOverridable bool `json:"workspace_overridable"`
 	} `json:"catalogue"`
 
-	// Global Map of NotificationKind → its two switches. Every kind is present. "Also pop up" is effective only when "Notify me" is on.
+	// Global Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on.
 	Global map[string]struct {
 		Notify bool `json:"notify"`
 		Popup  bool `json:"popup"`
@@ -23213,7 +23210,7 @@ type NotificationPreferencesConflict struct {
 
 	// Current The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
 	Current *struct {
-		// Catalogue Read-only. One entry for every Part-1 kind (NotificationKind).
+		// Catalogue Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds.
 		Catalogue []struct {
 			Category      NotificationPreferencesConflictCurrentCatalogueCategory `json:"category"`
 			DefaultNotify bool                                                    `json:"default_notify"`
@@ -23234,7 +23231,7 @@ type NotificationPreferencesConflict struct {
 			WorkspaceOverridable bool `json:"workspace_overridable"`
 		} `json:"catalogue"`
 
-		// Global Map of NotificationKind → its two switches. Every kind is present. "Also pop up" is effective only when "Notify me" is on.
+		// Global Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on.
 		Global map[string]struct {
 			Notify bool `json:"notify"`
 			Popup  bool `json:"popup"`
@@ -23275,7 +23272,7 @@ type NotificationPreferencesConflictCurrentWorkspacesNotify string
 // NotificationPreferencesConflictCurrentWorkspacesPopup defines model for NotificationPreferencesConflict.Current.Workspaces.Popup.
 type NotificationPreferencesConflictCurrentWorkspacesPopup string
 
-// NotificationPreferencesUpdate Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; an unknown kind is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
+// NotificationPreferencesUpdate Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; a kind absent from this server's catalogue (even one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
 type NotificationPreferencesUpdate struct {
 	BaseRevision int64 `json:"base_revision"`
 

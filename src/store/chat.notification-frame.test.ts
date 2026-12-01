@@ -34,8 +34,6 @@ describe('chat handleFrame → notifications store (#264)', () => {
         read: false,
         created_at_ms: 42,
         revision: 1,
-        persisted: true,
-        live_seq: 0,
         target: { screen: 'agent', agent_id: 'agent-1' },
       },
     }
