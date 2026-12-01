@@ -29,6 +29,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/security"
+	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -439,9 +440,11 @@ func readSandboxSection(path string) (sandboxSection, error) {
 }
 
 // readPermissionSettings is the C-2 read model: the stored maps, with every
-// installed skill shown at its default (ask, name_and_description) until a
-// value is stored for it. An unrecognised stored trust or permission value
-// reads as deny (C-3).
+// installed skill that has no stored value shown at the value the self-heal
+// gives it at the next write (skillperm.CompleteSkillMaps): allow for a
+// built-in skill of a newer release (ST-Q10 A, R5-02), ask for any other
+// skill (ST-Q3 B), name_and_description for the level. It writes nothing.
+// An unrecognised stored trust or permission value reads as deny (C-3).
 func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	stored, err := readSandboxSection(a.configPath())
 	if err != nil {
@@ -465,14 +468,15 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	for k, v := range stored.ToolVisibility {
 		out.Visibility[k] = gen.ModelVisibility(v)
 	}
-	for _, k := range installed {
-		out.SkillPolicies[k] = gen.ToolPolicy(config.ToolPolicyAsk)
-		out.SkillVisibility[k] = gen.ModelVisibility(config.VisibilityNameAndDescription)
+	skillPolicies, skillVisibility, err := skillperm.CompleteSkillMaps(
+		a.homePath, installed, stored.SkillPolicies, stored.SkillVisibility)
+	if err != nil {
+		return gen.PermissionSettings{}, fmt.Errorf("complete the skill permissions: %w", err)
 	}
-	for k, v := range stored.SkillPolicies {
+	for k, v := range skillPolicies {
 		out.SkillPolicies[k] = gen.ToolPolicy(config.SkillPermissionOf(v))
 	}
-	for k, v := range stored.SkillVisibility {
+	for k, v := range skillVisibility {
 		out.SkillVisibility[k] = gen.ModelVisibility(v)
 	}
 	return out, nil

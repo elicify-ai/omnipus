@@ -98,26 +98,15 @@ func healSkillMaps(home string, m map[string]any, builtins []string) (bool, func
 	rawVisibility := childMap(sandbox, "skill_visibility")
 	rawToolVisibility := childMap(sandbox, "tool_visibility")
 
-	recordPath := filepath.Join(home, "system", knownBuiltinsName)
-	known, seeded, err := readKnownBuiltins(recordPath, builtins, rawPolicies)
-	if err != nil {
-		return false, nil, err
-	}
-	current := keySet(builtins)
-	installed := map[string]bool{}
-	installedBuiltins := map[string]struct{}{}
+	recordPath := knownBuiltinsPath(home)
 	installedKeys, listErr := readInstalledSkills(home)
 	if listErr != nil {
 		logger.WarnCF(logComponent, "skill self-heal: some installed skills could not be listed; only the listed ones are healed",
 			map[string]any{"error": listErr.Error()})
 	}
-	for _, k := range installedKeys {
-		_, isBuiltin := current[k]
-		_, wasKnown := known[k]
-		installed[k] = isBuiltin && !wasKnown
-		if isBuiltin {
-			installedBuiltins[k] = struct{}{}
-		}
+	installed, seeded, installedBuiltins, err := classifyInstalled(home, installedKeys, rawPolicies, builtins)
+	if err != nil {
+		return false, nil, err
 	}
 	for _, k := range readProjectSkillKeys(home) {
 		installed[k] = false
@@ -194,11 +183,65 @@ func attachNonEmpty(m map[string]any, key string, v map[string]any) {
 	attachMap(m, key, v)
 }
 
+func knownBuiltinsPath(home string) string {
+	return filepath.Join(home, "system", knownBuiltinsName)
+}
+
+// classifyInstalled is the one ST-Q10 A / R5-02 rule: it maps each installed
+// skill key to whether it is a built-in skill shipped by a newer release, a
+// current built-in the known-builtins record of home does not hold (with no
+// record: one that holds no stored permission). The heal and the permissions
+// read model (CompleteSkillMaps) both take their C-2 defaults from it. It
+// writes nothing; seeded and installedBuiltins are what the heal's growth
+// step records.
+func classifyInstalled[V any](home string, installedKeys []string, storedPolicies map[string]V, builtins []string) (
+	installed map[string]bool, seeded, installedBuiltins map[string]struct{}, err error,
+) {
+	known, seeded, err := readKnownBuiltins(knownBuiltinsPath(home), builtins, storedPolicies)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	current := keySet(builtins)
+	installed = map[string]bool{}
+	installedBuiltins = map[string]struct{}{}
+	for _, raw := range installedKeys {
+		k := config.NormalizeSkillKey(raw)
+		if k == "" {
+			continue
+		}
+		_, isBuiltin := current[k]
+		_, wasKnown := known[k]
+		installed[k] = isBuiltin && !wasKnown
+		if isBuiltin {
+			installedBuiltins[k] = struct{}{}
+		}
+	}
+	return installed, seeded, installedBuiltins, nil
+}
+
+// CompleteSkillMaps is the C-2 read model of the two skill maps: the stored
+// maps, with every key of installedKeys that has no stored value completed
+// at the value the heal gives it (config.ReconcileSkillPolicyMaps with
+// classifyInstalled): allow for a built-in skill of a newer release, ask for
+// any other skill, name_and_description for the level. It writes nothing,
+// neither config.json nor the known-builtins record, so a read between an
+// install and the next write shows what that write stores (R5-02, ST-Q3 B).
+func CompleteSkillMaps(home string, installedKeys []string, policies, visibility map[string]string) (
+	map[string]string, map[string]string, error,
+) {
+	installed, _, _, err := classifyInstalled(home, installedKeys, policies, skills.DefaultSkillNames())
+	if err != nil {
+		return nil, nil, err
+	}
+	outPolicies, outVisibility := config.ReconcileSkillPolicyMaps(policies, visibility, installed)
+	return outPolicies, outVisibility, nil
+}
+
 // readKnownBuiltins reads the record without taking its lock (an atomic
 // write is never seen torn). With no record, the first record is seeded in
 // memory from the built-ins that already hold a stored permission; seeded
 // is that set, written by the growth step.
-func readKnownBuiltins(path string, builtins []string, storedPolicies map[string]any) (known, seeded map[string]struct{}, err error) {
+func readKnownBuiltins[V any](path string, builtins []string, storedPolicies map[string]V) (known, seeded map[string]struct{}, err error) {
 	raw, err := os.ReadFile(path)
 	if err == nil {
 		var rec knownBuiltinsRecord
