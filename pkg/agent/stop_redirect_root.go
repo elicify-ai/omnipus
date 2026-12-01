@@ -83,10 +83,7 @@ func (al *AgentLoop) ordinaryRedirectMessage(sessionID, instruction, userID, rep
 	if err != nil || meta == nil {
 		return none, fmt.Errorf("redirect: read session %q: %w", sessionID, errors.Join(err, errNilMeta(meta)))
 	}
-	channel, chatID, instanceID, err := ordinaryRedirectRoute(sessionID, meta, replyChannel, replyChatID)
-	if err != nil {
-		return none, err
-	}
+	channel, chatID, instanceID := ordinaryRedirectRoute(sessionID, meta, replyChannel, replyChatID)
 	agentID := strings.TrimSpace(meta.AgentID)
 	if lifecycle := al.GetSessionLifecycleStore(); lifecycle != nil {
 		if rec, loadErr := lifecycle.Load(sessionID); loadErr == nil && strings.TrimSpace(rec.AgentID) != "" {
