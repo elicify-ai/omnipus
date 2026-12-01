@@ -1436,7 +1436,7 @@ Expected values below come from this spec, the cited contract schemas, the wiref
 - **When** `<section>` opens
 - **Then** it shows "Loading `<section>`…" with a spinner and skeleton cards
 
-**Examples**: the 11 section names in US-1 AS1.
+**Examples**: the 11 section names in US-1 AS1 other than Programs. Exception: Programs keeps S1's Skeleton rows and shows no "Loading Programs…" sentence (FR-065, C-6).
 
 #### Scenario: A section that cannot load
 **Traces to**: User Story 9, Acceptance Scenario 2
@@ -1473,7 +1473,7 @@ Expected values below come from this spec, the cited contract schemas, the wiref
 - **When** `<section>` opens
 - **Then** every visible control measures at least 44 × 44 px and the page has no horizontal scroll
 
-**Examples**: the 11 section names in US-1 AS1.
+**Examples**: the 11 section names in US-1 AS1 other than Programs, and Programs once its rows have loaded (its loading state is S1's Skeleton rows, with no "Loading Programs…" sentence; FR-065, C-6).
 
 #### Scenario: Saving is announced
 **Traces to**: User Story 9, Acceptance Scenario 6
@@ -1721,7 +1721,7 @@ Rows 1–12 and 29 of the round-0 order moved to `signed-in-browsers-spec.md`.
 | # | Input | Boundary Type | Expected Output | Traces to | Notes |
 |---|---|---|---|---|---|
 | 1 | (none) | Default | Providers | BDD Scenario: Person opens Settings and sees 12 sections in three groups | |
-| 2 | providers, memory, system-agents, third-party-agents, limits, protection, sandbox, keys, gateway, data, about | New ids | that section | BDD Scenario: Old and new section links land in the right place | ids per wireframe `app.js::SECTIONS`, minus `signin` (hidden) |
+| 2 | providers, memory, system-agents, third-party-agents, limits, protection, sandbox, keys, programs, gateway, data, about | New ids | that section | BDD Scenario: Old and new section links land in the right place | ids of the 12 sections in BDD Scenario: Person opens Settings and sees 12 sections in three groups; `signin` is hidden |
 | 3 | models | Legacy | Limits | BDD Scenario: Old and new section links land in the right place | |
 | 4 | performance | Legacy | Limits | same | |
 | 5 | integrations | Legacy | Providers (Voice input) | same | web search is in Skills & Tools |
