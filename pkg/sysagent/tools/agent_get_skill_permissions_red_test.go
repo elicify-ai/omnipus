@@ -23,8 +23,8 @@ package systools_test
 // now stored through the product's own writers:
 //   - the global values: config.SetGlobalSkillPolicy (it changes the loaded
 //     config only; "persisting it is the caller's write", its doc says) and
-//     config.SaveConfig, the writer every other test of this package uses for
-//     the config file get_agent reads (config.ReadPersistedSkillSettings);
+//     cfgfile.Save, the seeding writer every other test of this package uses
+//     for the config file get_agent reads (config.ReadPersistedSkillSettings);
 //   - Mia's own value: the agent record the store persists
 //     (AgentConfig.Tools.Skills.Policies through agentstore.Create).
 // Both are then read back from disk by an independent reader (the raw
@@ -56,6 +56,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/tests/helpers/agentrecord"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 
 	"github.com/stretchr/testify/require"
 )
@@ -84,7 +85,7 @@ func storeGlobalSkillSettings(t *testing.T, cfg *config.Config, cfgPath string) 
 	config.SetGlobalSkillPolicy(cfg, "plan", "ask")
 	config.SetGlobalSkillPolicy(cfg, "deep-research", "allow")
 	cfg.Sandbox.SkillTrust = config.SkillTrustAllow
-	require.NoError(t, config.SaveConfig(cfgPath, cfg))
+	require.NoError(t, cfgfile.Save(cfgPath, cfg))
 	raw, err := os.ReadFile(cfgPath)
 	require.NoError(t, err)
 	var stored struct {

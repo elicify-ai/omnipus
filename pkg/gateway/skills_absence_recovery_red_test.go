@@ -25,6 +25,7 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -90,7 +91,7 @@ func TestSkillsPartialAbsence_ActualRestartRESTGrantReadAndDelete(t *testing.T) 
 			cfg.Agents.List[0].Tools = &config.AgentToolsCfg{Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{"write_file": config.ToolPolicyAllow, "edit_skill": config.ToolPolicyAllow, "get_skill": config.ToolPolicyAllow}}}
 			_, err := agentstore.New(home).Update("agent-a", func(a *config.AgentConfig) error { *a = cfg.Agents.List[0]; return nil })
 			require.NoError(t, err)
-			require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+			require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 			// Construction-time membership fixture; the mount is still persisted
 			// by the real mount API and resolved by the real turn constructor.
 			require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{ID: "skills-recovery", Name: "Recovery fixture", Status: "active", CoreTeam: []string{"agent-a"}, CreatedAt: "2026-10-31T00:00:00Z", UpdatedAt: "2026-10-31T00:00:00Z"}))

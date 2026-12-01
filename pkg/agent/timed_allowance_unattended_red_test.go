@@ -86,8 +86,8 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 			cfg.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia"}, {ID: "jim", Name: "Jim"}}
 			cfg.Sandbox.AutoApprove, cfg.Sandbox.GodMode = false, false
 			cfg.Sandbox.ToolPolicies["delete_task"] = row.global
-			cfg.Tools.Manifest.Compressed = false // Discovery is not the consent boundary.
-			cfg.Planning.GoalMaxRounds = 1        // the run ends after its one scripted tool call (runRealUnattendedTask).
+			everyToolFull(cfg)             // Discovery is not the consent boundary.
+			cfg.Planning.GoalMaxRounds = 1 // the run ends after its one scripted tool call (runRealUnattendedTask).
 			args := map[string]any{"task_id": "s123-target-task"}
 			encodedArgs, err := json.Marshal(args)
 			require.NoError(t, err)
@@ -252,8 +252,8 @@ func testS123TimedAnswerAndOneHourExpiry(t *testing.T) {
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia"}, {ID: "jim", Name: "Jim"}}
 	cfg.Sandbox.AutoApprove, cfg.Sandbox.GodMode = false, false
 	cfg.Sandbox.ToolPolicies["delete_task"] = "ask"
-	cfg.Tools.Manifest.Compressed = false // Discovery is not the consent boundary.
-	cfg.Planning.GoalMaxRounds = 1        // each run ends after its one scripted tool call (runRealUnattendedTask).
+	everyToolFull(cfg)             // Discovery is not the consent boundary.
+	cfg.Planning.GoalMaxRounds = 1 // each run ends after its one scripted tool call (runRealUnattendedTask).
 	args := map[string]any{"task_id": "s123-target-task"}
 	encodedArgs, err := json.Marshal(args)
 	require.NoError(t, err)

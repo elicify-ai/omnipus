@@ -61,7 +61,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/session"
-	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -642,15 +641,6 @@ func (rc *runContextWithOptions) initializeLoggingAndDataModel() (error, bool) {
 
 // loadConfigAndProvider loads credentials and configuration, seeds agents, and installs the provider catalog.
 func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
-	// Skills & Tools C-19: the one-time skill-permissions upgrade rewrites
-	// config.json and the agent records, so it runs before config is loaded
-	// and therefore before the agent loop can start any turn. A failed agent
-	// write is logged by the upgrade naming the agent; that agent stays
-	// pending and the next boot retries it.
-	if err := skillperm.Run(rc.homePath, skillperm.Options{}); err != nil {
-		slog.Error("gateway: skill permissions upgrade did not finish", "error", err)
-	}
-
 	// Construct and unlock the credential store BEFORE loading config, per the
 	// documented credential boot contract (ADR-004).
 	// Implements BRD SEC-22/SEC-23 deny-by-default behavior.
@@ -1522,8 +1512,10 @@ func (rc *runContextWithOptions) wireSystemTools() {
 		ConfigPath:   rc.configPath,
 		GetCfg:       rc.agentLoop.GetConfig,
 		MutateConfig: rc.agentLoop.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error {
-			return config.SaveConfig(rc.configPath, c)
+		// Skills & Tools C-19: system-agent saves are named operations,
+		// each one config.UpdateConfigFile call.
+		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+			return config.UpdateConfigFile(rc.configPath, change, opts...)
 		},
 		// omnipus-system-agent FR-085: tool writes to providers, MCP servers
 		// and channel instances take the Settings config write lock first
@@ -1758,6 +1750,9 @@ func (rc *runContextWithOptions) startBackgroundServices() {
 		}()
 		rc.agentLoop.Run(rc.agentLoopCtx)
 	}()
+	// C-26, Dataset D17 row 9: a timed address allowance that ends during a
+	// running command revokes the command's egress token.
+	rc.startAllowanceExpirySweep()
 
 	// Launch the nightly retention sweep goroutine. Uses ctx (not agentLoopCtx)
 	// so it shuts down on gateway stop regardless of agent-loop liveness.

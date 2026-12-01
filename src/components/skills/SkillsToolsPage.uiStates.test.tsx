@@ -54,11 +54,13 @@
 //   - "trust block skeleton" and the "(outline)" look of the empty-state button:
 //     the spec names no element or style hook for either, and a test that
 //     guessed a selector would pin a name the spec never gave.
-//   - Skills-tab Partial "The upgrade has not finished for <n> agents", the
-//     Omnipus-tools Partial and the Full-skill size and warning (FR-079): the
-//     spec named no wire field for them until the amendment of 2026-11-25
+//   - Skills-tab Partial "The upgrade has not finished for <n> agents" is
+//     retired with the notice itself (founder rule 2026-11-28: the upgrade
+//     leaves no state, so no screen reports one; S-131 is gone from the spec).
+//   - The Omnipus-tools Partial and the Full-skill size and warning (FR-079):
+//     the spec named no wire field for them until the amendment of 2026-11-25
 //     (commit b27c64109, ruling spec-gaps-1). They are pinned where the
-//     amendment puts them: S-131 and S-132 in SkillsToolsPage.states.test.tsx
+//     amendment puts them: S-132 in SkillsToolsPage.states.test.tsx
 //     (test 30) and S-130 in SkillsToolsPage.fullSize.test.tsx (test 66).
 //
 // Only the network edge is doubled: the permissions endpoint at fetch and the
@@ -204,6 +206,14 @@ async function openToolsGroup() {
 
 const PERMISSION_WORDS = /^(allow|ask|deny)$/i
 
+// Every Allow / Ask / Deny control on the page: the badges of the rows are toggle buttons and the three choices of
+// the trust block are radios (spec "Accessibility and Keyboard": a radio group of three badges). A check over the
+// whole page has to look at both roles; a button-only query returns nothing for the trust block and passes without it.
+const everyChoice = () => [
+  ...screen.queryAllByRole('button', { name: PERMISSION_WORDS }),
+  ...screen.queryAllByRole('radio', { name: PERMISSION_WORDS }),
+]
+
 describe('SkillsToolsPage — Skills tab states (UI Screens and States, row "Skills tab")', () => {
   it('Loading / FR-050: while the skills request is unanswered, no trust choice can be used', async () => {
     vi.mocked(api.fetchSkills).mockImplementation(NEVER)
@@ -212,7 +222,7 @@ describe('SkillsToolsPage — Skills tab states (UI Screens and States, row "Ski
     expect(await screen.findByText('Loading skills…')).toBeInTheDocument()
     // The table draws a trust block skeleton, so there may be no choices at
     // all; any that are drawn must be disabled (FR-050: no write while loading).
-    for (const choice of screen.queryAllByRole('button', { name: PERMISSION_WORDS })) {
+    for (const choice of everyChoice()) {
       expect(choice, 'a trust choice is disabled while loading').toBeDisabled()
     }
   })
@@ -269,7 +279,7 @@ describe('SkillsToolsPage — Skills tab states (UI Screens and States, row "Ski
     renderPage()
 
     expect(await screen.findByText(cause)).toBeInTheDocument()
-    for (const choice of screen.queryAllByRole('button', { name: PERMISSION_WORDS })) {
+    for (const choice of everyChoice()) {
       expect(choice, 'no choice is enabled while the list failed').toBeDisabled()
     }
     expect(permissions().patches(), 'nothing was written').toEqual([])

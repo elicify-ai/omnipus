@@ -113,6 +113,9 @@ func ADR090RolePolicyInventory(id CoreAgentID) map[string]config.ToolPolicy {
 			}
 		}
 	}
+	// Skill reports allow for every role: its permission is fixed and set
+	// per skill (C-6); no seed stores it.
+	result[config.SkillToolName] = allow
 	return result
 }
 
@@ -126,6 +129,9 @@ func adr090SparseRolePolicies(id CoreAgentID) map[string]config.ToolPolicy {
 	// Omnipus returned above and keeps no local entry for any tool it
 	// supports, edit_skill included (skills spec r15 §10).
 	for _, name := range allStaticToolNames {
+		if name == config.SkillToolName {
+			continue // no per-agent value (Skills & Tools C-21 row)
+		}
 		if intended[name] != config.ToolPolicy(ceiling[name]) {
 			result[name] = intended[name]
 		}
@@ -142,7 +148,7 @@ func adr090SparseRolePolicies(id CoreAgentID) map[string]config.ToolPolicy {
 	// rides this list so Mia and Jim persist an explicit "ask" while the
 	// fresh ceiling is ask, and keep it when an operator raises the
 	// ceiling to allow.
-	for _, name := range []string{"ToolSearch", "Skill", "grep", "send_email", "reply", "add_mcp_server", "environment_setup", "edit_skill"} {
+	for _, name := range []string{"ToolSearch", "grep", "send_email", "reply", "add_mcp_server", "environment_setup", "edit_skill"} {
 		result[name] = intended[name]
 	}
 	return result

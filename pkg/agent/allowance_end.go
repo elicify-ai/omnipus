@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
@@ -45,12 +46,15 @@ func (al *AgentLoop) EndAllowancesFor(ctx context.Context, logger *audit.Logger,
 		return nil
 	}
 	ended := al.approvalGrants.EndFor(c.AgentIDs, c.Key)
+	// The entry names the changed key as its permission map stores it (C-26
+	// Audit): a skill's bare key, without the store's "skill:" prefix.
+	changedKey := strings.TrimPrefix(c.Key, security.AllowanceSubjectSkillPrefix)
 	var errs []error
 	revoked := map[string]bool{}
 	for _, e := range ended {
 		if err := audit.EmitAllowanceEnded(ctx, logger, audit.AllowanceEnded{
 			AgentID: e.AgentID, Kind: e.Kind, Subject: e.Subject,
-			Key: c.Key, Old: c.Old, New: c.New,
+			Key: changedKey, Old: c.Old, New: c.New,
 		}); err != nil {
 			errs = append(errs, err)
 		}
@@ -67,6 +71,36 @@ func (al *AgentLoop) EndAllowancesFor(ctx context.Context, logger *audit.Logger,
 func (al *AgentLoop) EndAgentAllowances(agentID string) {
 	for _, tok := range al.approvalGrants.ClearAgent(agentID) {
 		al.sandboxEgressProxy.RevokeRunToken(tok)
+	}
+}
+
+// allowanceSweepInterval is how often RunAllowanceExpirySweep looks for
+// ended timed network allowances.
+const allowanceSweepInterval = time.Second
+
+// SweepEndedAllowances revokes the live egress tokens of every agent whose
+// timed network allowance has ended (C-26, Dataset D17 row 9): a running
+// command's next new connection is refused, and the command keeps running.
+// The tokens stay registered, so the agent's next command re-pushes the
+// addresses still allowed.
+func (al *AgentLoop) SweepEndedAllowances() {
+	for _, tok := range al.approvalGrants.SweepEndedNetwork() {
+		al.sandboxEgressProxy.RevokeRunToken(tok)
+	}
+}
+
+// RunAllowanceExpirySweep calls SweepEndedAllowances every
+// allowanceSweepInterval until ctx ends.
+func (al *AgentLoop) RunAllowanceExpirySweep(ctx context.Context) {
+	ticker := time.NewTicker(allowanceSweepInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			al.SweepEndedAllowances()
+		}
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/goal"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -344,7 +345,7 @@ func c1PerformanceRefreshFailure(t *testing.T, patch map[string]any) {
 func c1PerformanceBootLive(t *testing.T) {
 	f := b1CompBoot(t, false, false)
 	f.arm(t)
-	require.NoError(t, config.SaveConfig(filepath.Join(f.home, "config.json"), f.al.GetConfig()))
+	require.NoError(t, cfgfile.Save(filepath.Join(f.home, "config.json"), f.al.GetConfig()))
 	api := &restAPI{agentLoop: f.al, homePath: f.home}
 	same := f.pe
 	sid, gid := f.sid, f.gid

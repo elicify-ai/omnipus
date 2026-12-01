@@ -9,6 +9,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -153,7 +154,7 @@ func TestWU3SharedWritesRejectStaleAndMissingRevisionsBeforeSideEffects(t *testi
 				providerRef := systools.IssueProviderReferenceForTest(t, d, "openai", "https://loser.wu3.invalid/v1", "wu3-loser-key")
 				channelRef := systools.IssueCardReferencesForTest(t, d, secretrequest.Input{Instance: "telegram", Field: "token"}, "wu3-loser-key")[0]
 				mcpRef := systools.IssueCardReferencesForTest(t, d, secretrequest.Input{Server: "notion", EnvKey: "KEY"}, "wu3-loser-key")[0]
-				require.NoError(t, config.SaveConfig(d.ConfigPath, cfg))
+				require.NoError(t, cfgfile.Save(d.ConfigPath, cfg))
 				configBefore := wu3ReadFile(t, d.ConfigPath)
 				credsBefore := wu3ReadFile(t, d.Home+"/credentials.json")
 				memoryBefore, err := json.Marshal(cfg)
@@ -179,7 +180,7 @@ func TestWU3SharedWritesRejectStaleAndMissingRevisionsBeforeSideEffects(t *testi
 					ch := cfg.Channels["telegram"]
 					ch.Enabled = false
 					cfg.Channels["telegram"] = ch
-					require.NoError(t, config.SaveConfig(d.ConfigPath, cfg))
+					require.NoError(t, cfgfile.Save(d.ConfigPath, cfg))
 					configBefore = wu3ReadFile(t, d.ConfigPath)
 					memoryBefore, err = json.Marshal(cfg)
 					require.NoError(t, err)
@@ -217,7 +218,7 @@ func TestWU3AbsentProviderTokenDoesNotOverwriteNewSettingsEntry(t *testing.T) {
 	d, cfg := wu3Deps(t)
 	// The plan correctly carried absent; another writer then added the entry.
 	cfg.Providers = []*config.ModelConfig{{Provider: "ollama", Model: "winner-model", APIBase: "http://winner.wu3.invalid/v1"}}
-	require.NoError(t, config.SaveConfig(d.ConfigPath, cfg))
+	require.NoError(t, cfgfile.Save(d.ConfigPath, cfg))
 	before := wu3ReadFile(t, d.ConfigPath)
 	result := systools.NewProviderConfigureTool(d).Execute(context.Background(), map[string]any{"name": "ollama", "api_base": "http://loser.wu3.invalid/v1", "expected_revision": "absent"})
 	assert.True(t, result.IsError, "absent is a real precondition, not a bypass")

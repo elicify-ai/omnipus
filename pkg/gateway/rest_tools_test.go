@@ -111,6 +111,9 @@ func TestUpdateAgentTools_RegistryReloadCompletesBeforeResponse(t *testing.T) {
 			policies[name] = config.ToolPolicyDeny
 		}
 	}
+	// C-21: `Skill` has no per-agent permission; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too").
+	delete(policies, "Skill")
 	state, err := agentstore.New(api.homePath).ReadState("test-agent")
 	require.NoError(t, err)
 	reqBody := map[string]any{
@@ -172,6 +175,9 @@ func TestUpdateAgentTools_ReloadTimeout_Returns503NotSilent200(t *testing.T) {
 			policies[name] = config.ToolPolicyDeny
 		}
 	}
+	// C-21: `Skill` has no per-agent permission; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too").
+	delete(policies, "Skill")
 	state, err := agentstore.New(api.homePath).ReadState("test-agent")
 	require.NoError(t, err)
 	reqBody := map[string]any{
@@ -374,6 +380,10 @@ func TestUpdateAgentTools_D86_GetBodyRoundTripsThroughPut(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(echo["config"], &cfgPart))
 	require.Equal(t, "deny", cfgPart.Builtin.Policies["bash"], "precondition: bash is denied before the write")
+	// C-21 (spec, per-agent `Skill` row): the GET keeps reporting `Skill: allow` in
+	// the complete builtin.policies map, as a reported value that is never stored.
+	require.Equal(t, "allow", cfgPart.Builtin.Policies["Skill"],
+		"instrument: the GET reports the fixed Skill row, so the echo below carries it back")
 	cfgPart.Builtin.Policies["bash"] = "ask"
 	cfgRaw, err := json.Marshal(cfgPart)
 	require.NoError(t, err)
@@ -392,8 +402,12 @@ func TestUpdateAgentTools_D86_GetBodyRoundTripsThroughPut(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, config.ToolPolicy("ask"), got.Tools.Builtin.Policies["bash"],
 		"the value edited inside config.builtin.policies must be the one persisted")
-	assert.Len(t, got.Tools.Builtin.Policies, len(cfgPart.Builtin.Policies),
-		"the whole map from config.builtin must be persisted, not an empty one")
+	// The echoed `Skill: allow` is accepted and not stored (C-21), so the stored
+	// map is the whole reported map minus that one reported-only row.
+	_, storedSkill := got.Tools.Builtin.Policies["Skill"]
+	assert.False(t, storedSkill, "C-21: the reported Skill row is accepted and never stored per agent")
+	assert.Len(t, got.Tools.Builtin.Policies, len(cfgPart.Builtin.Policies)-1,
+		"the whole map from config.builtin, minus the reported-only Skill row, must be persisted, not an empty one")
 }
 
 func TestUpdateAgentTools_D86_NeitherShapeStillRejected400(t *testing.T) {
@@ -915,11 +929,18 @@ func TestUpdateAgentTools_ReloadFailure_Returns503(t *testing.T) {
 	for name := range known {
 		policies[name] = "deny"
 	}
+	// C-21: `Skill` has no per-agent permission; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too"), so it is neither
+	// in the map nor among the names this request overrides.
+	delete(policies, "Skill")
 	policies["read_file"] = "allow"
 	state, err := agentstore.New(tmpDir).ReadState("reload-test-agent")
 	require.NoError(t, err)
 	overrides := make([]string, 0, len(known))
 	for name := range known {
+		if name == "Skill" {
+			continue
+		}
 		overrides = append(overrides, name)
 	}
 	bodyBytes, err := json.Marshal(map[string]any{"revision": state.Revision, "override_names": overrides, "builtin": map[string]any{"policies": policies}})

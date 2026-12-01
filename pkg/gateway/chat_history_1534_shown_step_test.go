@@ -17,9 +17,10 @@ import (
 // whether to cut already-saved text is founder Q1, deliberately unresolved here.
 func Test1534Shown_ServerMovedToNextStepDiscardsLaterMessage(t *testing.T) {
 	home, cfg := historyD16Config(t)
-	// Custom fixture tools are not in the compressed shipped manifest. Use the
-	// existing plain-definitions path so this real tool is actually offered.
-	cfg.Tools.Manifest.Compressed = false
+	// A custom fixture tool is not in the static catalog, so it has no stored
+	// level and would resolve Hidden. Store it Full so this real tool is
+	// actually offered.
+	everyToolFull(cfg, "stop1534_checkpoint_step")
 	tool := newStopWholeTurnGateTool("stop1534_checkpoint_step")
 	provider := &stopWholeTurnE2EProvider{steps: []stopWholeTurnStep{
 		{stream: "FIRST-STEP", content: "FIRST-STEP", toolCalls: []providers.ToolCall{stopWholeTurnToolCall("checkpoint-tool", tool.Name())}},

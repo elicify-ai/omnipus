@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/catalog"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // newProviderTestDeps builds a Deps wired to an in-memory config + an unlocked
@@ -33,15 +34,15 @@ func newProviderTestDeps(t *testing.T, cfg *config.Config) (*Deps, *credentials.
 	require.NoError(t, credentials.Unlock(store))
 	t.Cleanup(store.Close)
 	path := filepath.Join(home, "config.json")
-	require.NoError(t, config.SaveConfig(path, cfg))
+	require.NoError(t, cfgfile.Save(path, cfg))
 	reloaded := false
 	deps := &Deps{
 		Home: home, ConfigPath: path,
-		GetCfg:           func() *config.Config { return cfg },
-		MutateConfig:     func(fn func(*config.Config) error) error { return fn(cfg) },
-		SaveConfigLocked: func(cfg *config.Config) error { return config.SaveConfig(path, cfg) },
-		CredStore:        store,
-		ReloadFunc:       func() error { reloaded = true; return nil },
+		GetCfg:             func() *config.Config { return cfg },
+		MutateConfig:       func(fn func(*config.Config) error) error { return fn(cfg) },
+		UpdateConfigLocked: cfgfile.UpdateLocked(path, func() *config.Config { return cfg }),
+		CredStore:          store,
+		ReloadFunc:         func() error { reloaded = true; return nil },
 		// FR-031: configure_provider checks the saved entry with a model
 		// listing. Unit tests never reach a real provider endpoint; a test of
 		// the check itself replaces this stub or points api_base at a local server.

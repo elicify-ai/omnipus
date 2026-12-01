@@ -302,12 +302,13 @@ func removeGrantInMemory(a *config.AgentConfig, key string) bool {
 	return changed
 }
 
-// healSkillPolicyMaps runs the C-2 skill-map self-heal and adds the healed
-// keys to the in-memory config. It never stops the gateway: a failure is
-// logged at error level and the heal runs again at the next start (its
-// record of known built-ins is only grown after config.json is written).
-func healSkillPolicyMaps(cfg *config.Config, homePath, configPath string) {
-	policies, visibility, _, err := skillperm.SelfHeal(homePath, configPath, skills.DefaultSkillNames())
+// healSkillPolicyMaps runs the C-2 skill-map self-heal through the one
+// config.json writer (after the built-in sync) and adds the healed keys to
+// the in-memory config. It never stops the gateway: a failure is logged at error
+// level and the heal runs again at the next start (its record of known
+// built-ins is only grown after config.json is written).
+func healSkillPolicyMaps(cfg *config.Config, _, configPath string) {
+	policies, visibility, err := skillperm.HealConfigFile(configPath)
 	if err != nil {
 		slog.Error("gateway: skill permission self-heal did not finish; it runs again at the next start", "error", err)
 		return
@@ -315,20 +316,6 @@ func healSkillPolicyMaps(cfg *config.Config, homePath, configPath string) {
 	if cfg == nil {
 		return
 	}
-	cfg.Sandbox.SkillPolicies = addMissingKeys(cfg.Sandbox.SkillPolicies, policies)
-	cfg.Sandbox.SkillVisibility = addMissingKeys(cfg.Sandbox.SkillVisibility, visibility)
-}
-
-// addMissingKeys returns dst with every key of src that dst does not hold.
-func addMissingKeys(dst, src map[string]string) map[string]string {
-	for k, v := range src {
-		if _, ok := dst[k]; ok {
-			continue
-		}
-		if dst == nil {
-			dst = make(map[string]string, len(src))
-		}
-		dst[k] = v
-	}
-	return dst
+	cfg.Sandbox.SkillPolicies = config.ApplyHealedSkillKeys(cfg.Sandbox.SkillPolicies, policies)
+	cfg.Sandbox.SkillVisibility = config.ApplyHealedSkillKeys(cfg.Sandbox.SkillVisibility, visibility)
 }

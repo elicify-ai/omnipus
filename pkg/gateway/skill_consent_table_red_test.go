@@ -15,6 +15,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +38,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/helpers/agentrecord"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -209,7 +211,7 @@ func newNativeD10Harness(t *testing.T, trust, permission string) (*nativeSkillHa
 	cfg.Sandbox.AuditLog = true
 	cfg.Sandbox.SkillTrust = config.SkillTrustLevel(trust)
 	cfg.Sandbox.ToolPolicies["Skill"], cfg.Sandbox.ToolPolicies["install_skill"] = "allow", "ask"
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg)
 	require.NoError(t, json.Unmarshal([]byte(`{"skill_policies":{"notes-helper":"`+permission+`"}}`), &cfg.Sandbox))
 	for _, id := range []string{"test-agent", "peer-agent"} {
 		record := config.AgentConfig{ID: id, Name: id, Type: config.AgentTypeCustom, Skills: []string{"notes-helper"}, Tools: coreagent.NewCustomAgentToolsCfg()}
@@ -281,7 +283,7 @@ func seedNativeD10(t *testing.T, in d10RawInput) (*nativeSkillHarness, string, *
 		// this name") before the first-sight question under test could be asked: an order fault in
 		// the fixture, hidden until the roster fix let the turn run. A real update installs the
 		// shipped folder first and binds the grants after it. Every D10#18 assertion is unchanged.
-		if _, statErr := os.Stat(filepath.Join(h.api.homePath, "skills", key)); os.IsNotExist(statErr) {
+		if _, statErr := os.Stat(filepath.Join(h.api.homePath, "skills", key)); errors.Is(statErr, os.ErrNotExist) {
 			require.NoError(t, skills.ExportEmbeddedPackage(key, filepath.Join(h.api.homePath, "skills", key)))
 		} else {
 			require.NoError(t, statErr)
@@ -306,7 +308,6 @@ func seedNativeD10(t *testing.T, in d10RawInput) (*nativeSkillHarness, string, *
 		sandbox, ok := document["sandbox"].(map[string]any)
 		require.True(t, ok, "fixture config sandbox must be an object")
 		sandbox["skill_policies"] = map[string]string{} // no stored value for this newly shipped built-in
-		sandbox["migrations"] = map[string]string{"skill_permissions": "done"}
 		body, err := json.Marshal(document)
 		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(h.api.homePath, "config.json"), body, 0o600))
@@ -386,7 +387,7 @@ func seedNativeD10(t *testing.T, in d10RawInput) (*nativeSkillHarness, string, *
 		cfg = loaded
 	}
 	assertNativeD10RawInputs(t, cfg, key, in)
-	require.NoError(t, config.SaveConfig(filepath.Join(h.api.homePath, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(h.api.homePath, "config.json"), cfg))
 	require.NoError(t, h.api.agentLoop.ReloadProviderAndConfig(context.Background(), h.script, cfg))
 	for _, record := range cfg.Agents.List {
 		inst, ok := h.api.agentLoop.GetRegistry().GetAgent(record.ID)
@@ -939,6 +940,12 @@ func prepareNativeD10Install(t *testing.T, h *nativeSkillHarness, in d10RawInput
 	manager := skills.NewRegistryManager()
 	manager.AddRegistry(&nativeD10Registry{body: in.currentBody, verified: in.verified})
 	installer := tools.NewInstallSkillTool(manager, filepath.Join(h.api.homePath, "skills"))
+	// Part T: the agent loop wires the live trust setting into the install_skill it
+	// registers (pkg/agent/loop_wire.go). This tool is built by hand, has no such
+	// source, and since round 19 refuses an unverified skill. Give it the same
+	// source the loop gives the real one: the live config's trust, which every
+	// D10 install row (#23 to #26) stores as Ask. No assertion of this table changed.
+	installer.SetSkillTrust(func() config.SkillTrustLevel { return h.api.agentLoop.GetConfig().Sandbox.EffectiveSkillTrust() })
 	if _, ok := any(installer).(tools.ApprovalPreparer); !ok {
 		t.Fatal("BLOCKED: native install pre-card staging is not implemented — required by C-12 rows 6–8/D10#23–26; no seeded approval or fake installer")
 	}
@@ -1040,7 +1047,7 @@ func nativeD10StagedFiles(t *testing.T, home string) []string {
 	root := filepath.Join(home, "skills")
 	require.DirExists(t, root, "known-positive actual installed shelf before trusting an absent staging container")
 	_, err := os.Stat(filepath.Join(root, ".staging"))
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	require.NoError(t, err)

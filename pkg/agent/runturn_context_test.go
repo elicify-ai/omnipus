@@ -523,14 +523,14 @@ func TestRunTurn_InjectedSpanSubjectToD5(t *testing.T) {
 	// knowledge tool family for EVERY agent (registerKnowledgeTools,
 	// instance.go — ADR-067 D7). At the time this was misdiagnosed as a
 	// tool-CATALOG-growth problem and "fixed" by raising W to 55,000 (B ≈
-	// 48.6k) — see recallInjectionFixture's Compressed=true comment for the
+	// 48.6k) — see recallInjectionFixture's fresh-install-levels comment for the
 	// real cause: decideRecallInjection's sentToolSurfaceTokens-based check
 	// was silently taking its "compressed manifest OFF" fallback (because
 	// this fixture's bare cfg literal never set
-	// cfg.Tools.Manifest.Compressed), charging a full JSON schema for EVERY
+	// the old "Load tools on demand" switch, since deleted), charging a full JSON schema for EVERY
 	// registered tool regardless of manifest tier or allow/deny policy — an
 	// order-of-magnitude over-count no real install produces, since
-	// config.DefaultConfig() always ships Compressed=true. Raising W papered
+	// config.DefaultConfig() always shipped the switch on. Raising W papered
 	// over the symptom without fixing that; it only bought headroom until
 	// the next unconditional tool registration used it up.
 	//
@@ -541,12 +541,11 @@ func TestRunTurn_InjectedSpanSubjectToD5(t *testing.T) {
 	// from ~45.2k to ~47.4k — past B again and failing this same
 	// precondition a second time, by the same mechanism, one merge later.
 	//
-	// recallInjectionFixture now sets Compressed=true (the shipped
-	// default), so this check takes its REAL path: knowledge_base_create,
+	// recallInjectionFixture now stores no levels (the fresh-install levels
+	// are the shipped default), so this check takes its REAL path: knowledge_base_create,
 	// knowledge_list and every sibling knowledge/grep tool are
-	// ManifestLazy+SearchOnly (pkg/tools/manifest.go), costing one compact
-	// manifest-note line each — not a full schema — until an agent actually
-	// loads one via ToolSearch. Catalog growth no longer perturbs this
+	// Hidden (Dataset D7 row 18), costing no manifest-note line and no
+	// schema until an agent actually loads one via ToolSearch. Catalog growth no longer perturbs this
 	// fixture's margin, so 55,000 is not a razor-edge number chasing a
 	// moving uncompressed total: it only needs the small seeded window plus
 	// the 410-token span to fit the REAL (now much smaller) tool surface at

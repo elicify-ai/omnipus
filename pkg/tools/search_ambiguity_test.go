@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 )
 
@@ -198,21 +199,24 @@ func TestAdministrativeToolNames_Drift(t *testing.T) {
 		}
 	}
 
-	// Assertion 3: every administrative name must resolve to Tier 3
-	// (ManifestSearchOnly) — the narrowing is meaningless for a Tier 1/2
-	// tool, so promoting one out of Tier 3 must force a re-decision.
+	// Assertion 3: every administrative name starts a fresh install Hidden
+	// (Dataset D7 row 18: lazy and unlisted, reachable only through
+	// ToolSearch) — the narrowing is meaningless for a tool that is sent every
+	// turn, so promoting one out of that level must force a re-decision.
+	// stop_plan is one of the 36 tools that start Full.
+	var fresh ToolSurface
 	for _, n := range got {
 		if n == "stop_plan" {
-			if tier := ToolManifestTier(n); tier != ManifestFull {
+			if tier := fresh.TierOf(n); tier != ManifestFull {
 				t.Errorf("ADR-090 upfront administrative tool %q resolves %v, want ManifestFull", n, tier)
 			}
 			continue
 		}
-		if tier := ToolManifestTier(n); tier != ManifestLazy {
+		if tier := fresh.TierOf(n); tier != ManifestLazy {
 			t.Errorf("administrative tool %q resolves ManifestTier %v, want ManifestLazy", n, tier)
 		}
-		if vis := ToolManifestVisibility(n); vis != ManifestSearchOnly {
-			t.Errorf("administrative tool %q resolves ManifestVisibility %v, want ManifestSearchOnly", n, vis)
+		if lvl := fresh.LevelOf(n); lvl != config.VisibilityHidden {
+			t.Errorf("administrative tool %q starts at level %q, want %q (D7 row 18)", n, lvl, config.VisibilityHidden)
 		}
 	}
 

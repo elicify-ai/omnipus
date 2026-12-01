@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // newTestDepsWithCredStore creates a Deps backed by a real (unlocked) credential
@@ -45,18 +46,18 @@ func newTestDepsWithCredStore(t *testing.T) (*systools.Deps, *config.Config) {
 	t.Cleanup(store.Close)
 	cfg := config.DefaultConfig()
 	path := filepath.Join(dir, "config.json")
-	if err := config.SaveConfig(path, cfg); err != nil {
+	if err := cfgfile.Save(path, cfg); err != nil {
 		t.Fatalf("fixture config: %v", err)
 	}
 	var mu sync.Mutex
 	getCfg := func() *config.Config { return cfg }
 	deps := &systools.Deps{
-		Home:             dir,
-		ConfigPath:       filepath.Join(dir, "config.json"),
-		GetCfg:           getCfg,
-		MutateConfig:     testMutateConfig(&mu, getCfg),
-		SaveConfigLocked: func(cfg *config.Config) error { return config.SaveConfig(path, cfg) },
-		CredStore:        store,
+		Home:               dir,
+		ConfigPath:         filepath.Join(dir, "config.json"),
+		GetCfg:             getCfg,
+		MutateConfig:       testMutateConfig(&mu, getCfg),
+		UpdateConfigLocked: cfgfile.UpdateLocked(path, getCfg),
+		CredStore:          store,
 	}
 	return deps, cfg
 }

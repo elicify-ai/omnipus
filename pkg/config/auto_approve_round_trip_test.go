@@ -35,7 +35,7 @@ func TestSaveConfig_ExplicitAutoApproveFalseSurvivesRoundTrip(t *testing.T) {
 	}
 	cfg.Sandbox.AutoApprove = false
 
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 

@@ -29,6 +29,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -61,7 +62,7 @@ func seedGateFixture(t *testing.T, shelf, slug, permission, editSkill string, ne
 	cfg := config.DefaultConfig()
 	cfg.Agents.List = []config.AgentConfig{mia}
 	cfg.Sandbox.ToolPolicies["edit_skill"] = "allow"
-	require.NoError(t, config.SaveConfig(filepath.Join(f.home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(f.home, "config.json"), cfg))
 	require.NoError(t, workspace.SaveRecord(f.home, workspace.Workspace{ID: "w1", Name: "D14 W1", Status: "active", CoreTeam: []string{"mia"}}))
 	f.work, err = workspace.EnsureWorkDir(f.home, "w1")
 	require.NoError(t, err)

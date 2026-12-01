@@ -22,6 +22,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -31,7 +32,7 @@ func q7PolicyFixture(t *testing.T) *wu7LiveFixture {
 	t.Setenv("OMNIPUS_BEARER_TOKEN", t14Bearer)
 	require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 		cfg.Gateway.DevModeBypass = false
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	control := t14Request(t, f.wu6Fixture, http.MethodGet, "/api/v1/status", "", true)
 	require.Equal(t, http.StatusOK, control.Code, "instrument: actual authenticated route and bearer authentication")
@@ -94,6 +95,9 @@ func q7PolicyPayload(t *testing.T, f *wu6Fixture, endpoint, id, policy string, c
 		for name := range full {
 			full[name] = "deny"
 		}
+		// C-21: `Skill` has no per-agent permission, so a per-agent Skill deny is
+		// refused; a complete map leaves the tool out.
+		delete(full, "Skill")
 		full["set_channel_outbound"] = policy
 		if clearOverride {
 			delete(full, "set_channel_outbound")
@@ -223,7 +227,7 @@ func TestQ7T35_ClearingOmnipusOverrideRestoresOnlyGlobalInheritance(t *testing.T
 				f := q7PolicyFixture(t)
 				require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 					cfg.Sandbox.ToolPolicies["set_channel_outbound"] = global
-					return config.SaveConfig(f.f1277.configPath, cfg)
+					return cfgfile.Save(f.f1277.configPath, cfg)
 				}))
 				url, raw := q7PolicyPayload(t, f.wu6Fixture, endpoint, "omnipus", "deny", false)
 				rec := t14Request(t, f.wu6Fixture, http.MethodPut, url, raw, true)

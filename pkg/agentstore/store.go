@@ -171,6 +171,7 @@ func (s *Store) Get(id string) (*config.AgentConfig, error) {
 	if err := confirmExactAgentID(filepath.Join(s.inner.Dir(), id+".json"), id, ""); err != nil {
 		return nil, fmt.Errorf("agentstore: get %q: %w", id, err)
 	}
+	s.normalizeRead(cfg)
 	return cfg, nil
 }
 
@@ -189,6 +190,9 @@ func (s *Store) List() (agents []config.AgentConfig, skipped []string, err error
 	agents, skipped, err = s.inner.List()
 	if err != nil {
 		return nil, nil, fmt.Errorf("agentstore: list: %w", err)
+	}
+	for i := range agents {
+		s.normalizeRead(&agents[i])
 	}
 	return agents, skipped, nil
 }
@@ -228,9 +232,7 @@ func (s *Store) Create(id string, cfg *config.AgentConfig) error {
 	if err != nil {
 		return fmt.Errorf("agentstore: create %q: %w", id, err)
 	}
-	if s.notifier != nil {
-		s.notifier.AgentUpserted(id, cfg)
-	}
+	s.notifyWritten(id, cfg)
 	return nil
 }
 
@@ -242,15 +244,13 @@ func (s *Store) Update(id string, mutate func(*config.AgentConfig) error) (*conf
 	var updated *config.AgentConfig
 	err := s.withSkillsLock(func() error {
 		var updateErr error
-		updated, updateErr = s.inner.Update(id, s.bindingMutate(mutate))
+		updated, updateErr = s.updateRecord(id, s.bindingMutate(mutate))
 		return updateErr
 	})
 	if err != nil {
 		return nil, fmt.Errorf("agentstore: update %q: %w", id, err)
 	}
-	if s.notifier != nil {
-		s.notifier.AgentUpserted(id, updated)
-	}
+	s.notifyWritten(id, updated)
 	return updated, nil
 }
 

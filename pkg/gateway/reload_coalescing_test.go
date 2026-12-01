@@ -143,6 +143,7 @@ func newReloadHarness(t *testing.T) *reloadHarness {
 	seedAgentEntities(t, tmpDir, cfg.Agents.List)
 
 	provider := providers.LLMProvider(&restMockProvider{})
+	coverFixedSkillRow(cfg) // C-21: the harness ceiling carries the fixed `Skill: allow` row the real boot adds.
 	al := mustAgentLoop(t, cfg, bus.NewMessageBus(), provider)
 
 	h := &reloadHarness{

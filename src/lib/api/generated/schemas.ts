@@ -1932,11 +1932,6 @@ type PermissionSettings = {
   visibility: {};
   skill_visibility: {};
   skill_trust: ToolPolicy;
-  upgrade_unfinished?: Array<SkillUpgradeUnfinishedAgent> | undefined;
-};
-type SkillUpgradeUnfinishedAgent = {
-  agent_id: string;
-  reason: "write_failed" | "unreadable";
 };
 type PermissionSettingsPatch = Partial<{
   policies: {};
@@ -2081,7 +2076,6 @@ type PerformanceSettings = Partial<{
   max_parallel_agents: number;
   effective_max_parallel_agents: number;
   max_parallel_agents_configured: boolean;
-  tools_on_demand: boolean;
   goal_max_rounds: number;
   goal_reminder_quiet_seconds: number;
   goal_stalled_checkin_enabled: boolean;
@@ -2103,7 +2097,6 @@ type PerformancePendingApply = {
   stage: "refresh" | "reload";
   changed_fields: Array<
     | "max_parallel_agents"
-    | "tools_on_demand"
     | "goal_max_rounds"
     | "goal_reminder_quiet_seconds"
     | "goal_stalled_checkin_enabled"
@@ -2113,7 +2106,6 @@ type PerformancePendingApply = {
 };
 type PerformanceSettingsUpdate = Partial<{
   max_parallel_agents: number;
-  tools_on_demand: boolean;
   goal_max_rounds: number;
   goal_reminder_quiet_seconds: number;
   goal_stalled_checkin_enabled: boolean;
@@ -2138,7 +2130,6 @@ type PerformanceReloadFailedDetails = {
   stage: "refresh" | "reload";
   changed_fields: Array<
     | "max_parallel_agents"
-    | "tools_on_demand"
     | "goal_max_rounds"
     | "goal_reminder_quiet_seconds"
     | "goal_stalled_checkin_enabled"
@@ -5434,18 +5425,12 @@ export const ToolApprovalResponse: z.ZodType<ToolApprovalResponse> = z
     not_applied_reason: z.string().min(1).max(500).optional(),
   })
   .passthrough();
-export const SkillUpgradeUnfinishedAgent: z.ZodType<SkillUpgradeUnfinishedAgent> =
-  z.object({
-    agent_id: z.string(),
-    reason: z.enum(["write_failed", "unreadable"]),
-  });
 export const PermissionSettings: z.ZodType<PermissionSettings> = z.object({
   policies: z.record(ToolPolicy),
   skill_policies: z.record(ToolPolicy),
   visibility: z.record(ModelVisibility),
   skill_visibility: z.record(ModelVisibility),
   skill_trust: ToolPolicy,
-  upgrade_unfinished: z.array(SkillUpgradeUnfinishedAgent).optional(),
 });
 export const PermissionSettingsPatch: z.ZodType<PermissionSettingsPatch> = z
   .object({
@@ -5625,7 +5610,6 @@ export const PerformancePendingApply: z.ZodType<PerformancePendingApply> =
     changed_fields: z.array(
       z.enum([
         "max_parallel_agents",
-        "tools_on_demand",
         "goal_max_rounds",
         "goal_reminder_quiet_seconds",
         "goal_stalled_checkin_enabled",
@@ -5639,7 +5623,6 @@ export const PerformanceSettings: z.ZodType<PerformanceSettings> = z
     max_parallel_agents: z.number().int().gte(1),
     effective_max_parallel_agents: z.number().int().gte(1),
     max_parallel_agents_configured: z.boolean(),
-    tools_on_demand: z.boolean(),
     goal_max_rounds: z.number().int().gte(1),
     goal_reminder_quiet_seconds: z.number().int().gte(30).lte(3600),
     goal_stalled_checkin_enabled: z.boolean(),
@@ -5656,7 +5639,6 @@ export const MaxToolIterationsConfirmedAgent: z.ZodType<MaxToolIterationsConfirm
 export const PerformanceSettingsUpdate: z.ZodType<PerformanceSettingsUpdate> = z
   .object({
     max_parallel_agents: z.number().int().gte(0),
-    tools_on_demand: z.boolean(),
     goal_max_rounds: z.number().int().gte(1),
     goal_reminder_quiet_seconds: z.number().int().gte(30).lte(3600),
     goal_stalled_checkin_enabled: z.boolean(),
@@ -8829,9 +8811,6 @@ export const AgentSession = z
     updated_at: z.string().datetime({ offset: true }),
   })
   .passthrough();
-export const GlobalToolPolicies = z.object({
-  policies: z.record(z.enum(["allow", "ask", "deny"])),
-});
 export const RateLimitConfig = z
   .object({
     enabled: z.boolean(),
@@ -8840,16 +8819,12 @@ export const RateLimitConfig = z
   })
   .partial()
   .passthrough();
-export const SkillTrustResponse = z.object({
-  level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-});
 export const PerformanceReloadFailedDetails: z.ZodType<PerformanceReloadFailedDetails> =
   z.object({
     stage: z.enum(["refresh", "reload"]),
     changed_fields: z.array(
       z.enum([
         "max_parallel_agents",
-        "tools_on_demand",
         "goal_max_rounds",
         "goal_reminder_quiet_seconds",
         "goal_stalled_checkin_enabled",
@@ -8865,15 +8840,6 @@ export const PerformanceReloadFailedError: z.ZodType<PerformanceReloadFailedErro
     code: z.string(),
     details: PerformanceReloadFailedDetails,
   });
-export const SkillTrustUpdateRequest = z.object({
-  level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-});
-export const SkillTrustUpdateResponse = z.object({
-  saved: z.boolean(),
-  requires_restart: z.boolean(),
-  applied_level: z.enum(["block_unverified", "warn_unverified", "allow_all"]),
-  warning: z.string().optional(),
-});
 export const CreateEmailDraftResult = z.object({
   created: z.boolean(),
   message_id: z.string(),
@@ -15562,7 +15528,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "get",
     path: "/security/permissions",
     alias: "getPermissionSettings",
-    description: `Skills &amp; Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. Replaces GET /security/tool-policies and GET /security/skill-trust, which this package retires (C-22 row 6).
+    description: `Skills &amp; Tools spec C-2. Returns the complete stored maps: tool permissions, skill permissions, tool levels, skill levels and skill trust. It replaces the retired GET routes for tool policies and skill trust (C-22 row 6).
 `,
     requestFormat: "json",
     response: PermissionSettings,

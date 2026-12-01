@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -31,7 +32,7 @@ func TestRefreshConfigAndRewireServices_UnreadableChannelCredentialApplies(t *te
 	api := f.startAPI(t, cfg, bundle)
 	issue1277TamperSingleEntry(t, f, issue1277BrokenRef)
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	require.NoError(t, api.refreshConfigAndRewireServices(f.configPath),
 		"single unreadable secret must not reject an unrelated Settings edit")
 	require.Equal(t, "debug", api.agentLoop.GetConfig().Gateway.LogLevel)
@@ -55,7 +56,7 @@ func TestRefreshConfigAndRewireServices_MissingChannelCredentialApplies(t *testi
 	api := f.startAPI(t, cfg, bundle)
 	require.NoError(t, f.store.Delete(issue1277BrokenRef))
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	require.NoError(t, api.refreshConfigAndRewireServices(f.configPath),
 		"a deleted integration secret must not reject an unrelated Settings edit")
 	require.Equal(t, "debug", api.agentLoop.GetConfig().Gateway.LogLevel)
@@ -82,12 +83,12 @@ func TestRefreshConfigAndRewireServices_UnreadableMailboxCredentialApplies(t *te
 			"healthy": {Enabled: true, WorkspaceID: "healthy", PasswordRef: healthyRef, IMAPHost: "127.0.0.1", IMAPPort: 993, SMTPHost: "127.0.0.1", Username: "qa1277-healthy@example.invalid"},
 		},
 	}
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	cfg, bundle, _ := f.boot(t)
 	api := f.startAPI(t, cfg, bundle)
 	issue1277TamperSingleEntry(t, f, badRef)
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	require.NoError(t, api.refreshConfigAndRewireServices(f.configPath),
 		"one unreadable mailbox password must not reject refresh or affect other integrations")
 	require.Equal(t, "debug", api.agentLoop.GetConfig().Gateway.LogLevel)

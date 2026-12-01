@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,7 +39,7 @@ func bootFixture(t *testing.T) (string, *config.Config) {
 	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
 	cfg.Agents.List = []config.AgentConfig{{ID: "agent-a", Name: "Agent A", Skills: []string{"handoff"}}}
 	require.NoError(t, agentstore.New(home).Create("agent-a", &cfg.Agents.List[0]))
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	old := skillsBootReport
 	t.Cleanup(func() { skillsBootReport = old })
 	return home, cfg

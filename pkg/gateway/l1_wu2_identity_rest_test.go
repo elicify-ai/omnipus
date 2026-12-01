@@ -177,6 +177,9 @@ func TestL1WU2RESTOmnipusPolicyWrites_Ask422DenyAcceptedAndZeroWrite(t *testing.
 					for name := range full {
 						full[name] = "deny"
 					}
+					// C-21: `Skill` has no per-agent permission, so a per-agent Skill
+					// deny is refused; a complete map leaves the tool out.
+					delete(full, "Skill")
 					full["bash"] = policy
 					url = "/api/v1/agents/omnipus"
 					payload = map[string]any{"revision": before.Revision, "tools_cfg": map[string]any{"builtin": map[string]any{"policies": full}}}

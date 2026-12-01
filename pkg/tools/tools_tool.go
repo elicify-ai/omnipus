@@ -66,6 +66,12 @@ type ToolsTool struct {
 	// (e.g. "denied by policy", "unknown tool (did you mean 'X'?)").
 	canLoad    func(ctx context.Context, name string) (ok bool, reason string)
 	markLoaded func(ctx context.Context, names []string) (loaded map[string]any, rejected []string)
+	// skillHome is the Omnipus home whose installed skills a query also
+	// searches (C-17), decided from skillInputs; "" or nil searches none.
+	skillHome   string
+	skillInputs SkillSearchInputs
+	// levels reads the stored tool levels the turn uses (C-15).
+	levels func() ToolSurface
 
 	// BM25 engine cache (version-keyed, atomic-pointer + mutex for rebuild).
 	cacheMu sync.Mutex
@@ -89,6 +95,15 @@ func (t *ToolsTool) SetResolver(
 ) {
 	t.canLoad = canLoad
 	t.markLoaded = markLoaded
+}
+
+// SetSkillSearch sets the Omnipus home whose installed skills a query also
+// searches for the calling agent, and the live settings it decides from
+// (C-17, C-11). The loop that registers ToolSearch sets both, so the search
+// does not depend on a kernel sandbox being in force and decides from the
+// same values as a Skill load.
+func (t *ToolsTool) SetSkillSearch(home string, inputs SkillSearchInputs) {
+	t.skillHome, t.skillInputs = home, inputs
 }
 
 func (t *ToolsTool) Name() string           { return "ToolSearch" }
@@ -140,7 +155,7 @@ func (t *ToolsTool) Execute(ctx context.Context, args map[string]any) *ToolResul
 	query, _ := args["query"].(string)
 	if strings.TrimSpace(query) != "" {
 		// C-17: the granted, not-denied skills of the agent are found too.
-		return withSkillHits(t.execSearchAndLoad(ctx, query), searchAgentSkills(ctx, query, t.maxSearchResults))
+		return withSkillHits(t.execSearchAndLoad(ctx, query), searchAgentSkills(ctx, t.skillHome, t.skillInputs, query, t.maxSearchResults))
 	}
 
 	// Neither provided.
@@ -528,15 +543,19 @@ func parseNamesArg(args map[string]any) ([]string, error) {
 	}
 }
 
-// searchSurface is the stored tool levels ToolSearch reads (C-15). An
-// unreadable config keeps the pre-conversion tiers for this call and says
-// so in the log: the target tool's own permission still applies.
+// SetLevelSource sets where ToolSearch reads the stored tool levels: the
+// loop that registers it hands in the reader its turns use, so ToolSearch's
+// load and search answers follow the same levels as the turn's request and
+// More tools block (C-15), with or without a kernel sandbox in force.
+func (t *ToolsTool) SetLevelSource(levels func() ToolSurface) {
+	t.levels = levels
+}
+
+// searchSurface is the stored tool levels ToolSearch reads (C-15). With no
+// level source (the catalog-shape stub) the pre-conversion tiers apply.
 func (t *ToolsTool) searchSurface() ToolSurface {
-	surface, err := registeredToolSurface()
-	if err != nil {
-		logger.ErrorCF("tools", "ToolSearch: stored tool levels unreadable; using the pre-conversion tiers for this call",
-			map[string]any{"error": err.Error()})
+	if t.levels == nil {
 		return ToolSurface{}
 	}
-	return surface
+	return t.levels()
 }

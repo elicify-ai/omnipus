@@ -183,8 +183,8 @@ func (al *AgentLoop) sentToolSurfaceTokens(agent *AgentInstance, transcriptID, s
 
 	cfg := al.GetConfig()
 	surface := al.readTurnToolSurface()
-	if cfg == nil || (!surface.Leveled() && !cfg.Tools.Manifest.Compressed) {
-		// Uncompressed: every tool is sent as a full def.
+	if cfg == nil {
+		// No loaded config: every tool is sent as a full def.
 		return estimateToolDefsTokens(agent.Tools.ToProviderDefs())
 	}
 

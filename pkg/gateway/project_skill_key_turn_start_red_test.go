@@ -19,28 +19,21 @@ import (
 )
 
 // TestProjectSkillKey_SlugAddedAfterMountGetsAskAtNextTurn: Skills & Tools
-// C-19 key table (spec line 387): a project key is created "when Omnipus
-// first reads W's project shelf (turn start or reconcile)", starting at Ask
-// (ST-Q3 B) with the level name_and_description. A skill folder dropped onto
-// the shelf after the mount, with no reload in between, gets its key at the
-// next turn: the Skill call then raises the ordinary permission card instead
-// of failing closed on a missing key.
+// C-19 key table: a project key is created "when Omnipus first reads W's
+// project shelf (turn start or reconcile)", starting at Ask (ST-Q3 B) with
+// the level name_and_description. A skill folder dropped onto the shelf after
+// the mount, with no reload in between, gets its key at the next turn: the
+// Skill call then raises the ordinary permission card instead of failing
+// closed on a missing key.
+//
+// Re-created for spec rev 13b (C-19, "each file converts itself, nothing marks
+// the upgrade"): the earlier form wrote an upgrade marker into config.json
+// before the turn. Nothing marks the upgrade any more, so the file is used as
+// the harness stored it, in the current shape.
 func TestProjectSkillKey_SlugAddedAfterMountGetsAskAtNextTurn(t *testing.T) {
 	h, _ := newNativeD10Harness(t, "allow", "allow")
 	file := seedNativeD10Project(t, h, nativeSkillR1)
-
-	// The C-19 upgrade is done, as on every upgraded install.
 	configPath := filepath.Join(h.api.homePath, "config.json")
-	raw, err := os.ReadFile(configPath)
-	require.NoError(t, err)
-	var document map[string]any
-	require.NoError(t, json.Unmarshal(raw, &document))
-	sandbox, ok := document["sandbox"].(map[string]any)
-	require.True(t, ok)
-	sandbox["migrations"] = map[string]string{"skill_permissions": "done"}
-	raw, err = json.Marshal(document)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(configPath, raw, 0o600))
 
 	// A skill folder dropped onto the mounted shelf after the mount.
 	lateDir := filepath.Join(filepath.Dir(filepath.Dir(file)), "late-notes")
@@ -58,7 +51,7 @@ func TestProjectSkillKey_SlugAddedAfterMountGetsAskAtNextTurn(t *testing.T) {
 	require.NotNil(t, snap.Skill, "the load raises the skill's own card")
 	assert.Equal(t, key, snap.Skill.Key)
 
-	raw, err = os.ReadFile(configPath)
+	raw, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	var onDisk struct {
 		Sandbox struct {

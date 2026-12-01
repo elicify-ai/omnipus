@@ -29,7 +29,7 @@ The installation-wide tool-permission editor and the unverified-skill trust cont
 
 To tighten one agent, open that agent's **Tools & Permissions** panel. This does not change the installation-wide ceiling: an agent's setting can only be stricter, never looser. See [tools](tools.md) for how the two combine.
 
-For scripts, saving a global policy and applying it to running agents are separate steps. A saved-but-not-applied response from `PUT /api/v1/security/tool-policies` means running agents may still use the previous policies. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps. There is no global-policy auto-save indicator in the current web app.
+For scripts, saving a global permission and applying it to running agents are separate steps. A saved-but-not-applied response from `PATCH /api/v1/security/permissions` means running agents may still use the previous permissions. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps. There is no global-policy auto-save indicator in the current web app.
 
 On a new installation the shell tool, `bash`, is set to **Ask**.
 
@@ -776,6 +776,16 @@ The check only asks whether an agent could have planted the program. It does not
 On Windows the path must be a full drive or network (UNC) path to an `.exe`, `.cmd` or `.bat` file, without short `8.3` names (such as `PROGRA~1`) or alternate data streams. **Windows junctions are not followed yet:** a program reached through a junction (a Windows folder link) that points into an agent-writable folder is not recognised as being there. Use the check on Windows only for programs installed outside agent folders and reached without junctions.
 
 When the check passes, Omnipus runs exactly the file it checked, by the same path, with no further lookup — on Linux, macOS and Windows alike. An empty or whitespace-only path is reported as **missing-binary** and nothing starts; any other path is checked exactly as given, surrounding spaces included. Passing the check does not sandbox the program: external command-line workers run outside the Omnipus sandbox (see [sandbox limitations](operations/sandbox-limitations.md#external-command-line-workers-run-outside-the-omnipus-sandbox)).
+
+## Settings stored by a release before Skills & Tools
+
+Omnipus does not convert settings stored by an older release when it starts. A missing setting gets its fresh-install default.
+
+- **Trust.** Skill trust is **Allow**, **Ask** or **Deny**. A missing or empty trust value means Ask.
+- **A permission value Omnipus does not recognise reads as Deny.** This covers skill trust, the global permission of a tool, service or skill, and an agent's own tool and skill permissions. Any other text counts as unrecognised, for example the older trust words `block_unverified`, `warn_unverified` and `allow_all`, a different letter case such as `Deny`, a typo or an empty permission. For the `Skill` tool only `allow` is recognised, so a stored `ask` or `deny` there also reads as Deny and the agents it applies to load no skill through it. Omnipus still loads the file, shows Deny for that setting and acts on it exactly as a stored Deny: for trust, every unverified install and load is refused. God Mode lifts a global Deny as usual, but never trust or an agent's own value. Each load of the file logs one error line per such value, naming the file and the setting, for example: "Unrecognised permission value in /home/mia/.omnipus/config.json at sandbox.skill_trust; Omnipus treats it as Deny until it is saved again." The line never repeats the stored text. The file keeps the value until you save that setting again; the audit entry of that save records the old value as `unrecognised`.
+- **A settings file that cannot be written.** If Omnipus cannot write `config.json` (for example its folder is not writable or the disk is full), it logs an error naming the file and keeps going with the stored values plus the defaults for missing settings, in memory only. A save made in that state is reported as not saved: "Not saved: the settings file could not be written."
+
+**Edit settings files by hand only while Omnipus is stopped.** This covers `config.json` and the agent files under `entities/agents/`. Omnipus reads and writes them under its own locks, and a hand edit made while any Omnipus process runs can be overwritten or can overwrite a change Omnipus just saved.
 
 ## Limits and things to watch
 

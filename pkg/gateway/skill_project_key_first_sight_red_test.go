@@ -42,8 +42,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/config"
-
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -68,7 +67,7 @@ func applyNativeD10Sandbox(t *testing.T, h *nativeSkillHarness, fragment map[str
 			t.Fatalf("BLOCKED: native sandbox.%s input is not implemented — required by C-2/C-19", member)
 		}
 	}
-	require.NoError(t, config.SaveConfig(filepath.Join(h.api.homePath, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(h.api.homePath, "config.json"), cfg))
 	require.NoError(t, h.api.agentLoop.ReloadProviderAndConfig(context.Background(), h.script, cfg))
 	for _, record := range cfg.Agents.List {
 		inst, ok := h.api.agentLoop.GetRegistry().GetAgent(record.ID)
@@ -78,28 +77,14 @@ func applyNativeD10Sandbox(t *testing.T, h *nativeSkillHarness, fragment map[str
 	return fields
 }
 
-// markNativeD10UpgradeDone records that the one-time skill-permission upgrade of C-19 is done,
-// as it is on every upgraded install and on every fresh install after its first start
-// (skills-tools-redesign-spec.md line 401: "sandbox.migrations.skill_permissions = done ... then
-// the C-2 self-heal"; line 153: the self-heal "runs after the one-time migrations of C-19").
-// Before that marker exists the system is mid-upgrade and the old per-agent limits still
-// apply, so a test of the first-sight key creation must start from the upgraded state: without
-// the marker it would test the mid-upgrade state, which the spec leaves to the upgrade itself.
-func markNativeD10UpgradeDone(t *testing.T, h *nativeSkillHarness) {
-	t.Helper()
-	fields := applyNativeD10Sandbox(t, h, map[string]any{"migrations": map[string]string{"skill_permissions": "done"}})
-	var migrations map[string]string
-	require.NoError(t, json.Unmarshal(fields["migrations"], &migrations))
-	require.Equal(t, "done", migrations["skill_permissions"], "the live configuration holds the upgrade marker")
-}
-
-// storeNativeD10Permission stores one skill-permission value of an upgraded install (marker
-// included) in sandbox.skill_policies. The stored value is read back from the marshalled sandbox.
+// storeNativeD10Permission stores one skill-permission value in sandbox.skill_policies. The
+// stored value is read back from the marshalled sandbox. Nothing marks the file as "upgraded":
+// C-19 ("each file converts itself, nothing marks the upgrade") leaves no marker, so a file in
+// the current shape is simply the current shape.
 func storeNativeD10Permission(t *testing.T, h *nativeSkillHarness, key, value string) {
 	t.Helper()
 	fields := applyNativeD10Sandbox(t, h, map[string]any{
 		"skill_policies": map[string]string{key: value},
-		"migrations":     map[string]string{"skill_permissions": "done"},
 	})
 	var policies map[string]string
 	require.NoError(t, json.Unmarshal(fields["skill_policies"], &policies))
@@ -177,7 +162,6 @@ func TestProjectSkillKey_StartsAtAskAtFirstSight(t *testing.T) {
 	const key = "project:d10/notes-helper"
 	h, _ := newNativeD10Harness(t, "allow", "allow") // installed key notes-helper: allow, trust Allow
 	seedNativeD10Project(t, h, nativeSkillR2)        // mount d10 with project skill notes-helper
-	markNativeD10UpgradeDone(t, h)                   // an upgraded install (C-19 upgrade done)
 	// The fixture stores nothing for this key. C-19 lets the product create it at "turn start or
 	// reconcile", so whether it already exists before the turn is recorded, not required: what is
 	// required is that it exists, at Ask, by the time the load raises its card.

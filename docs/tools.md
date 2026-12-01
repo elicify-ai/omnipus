@@ -139,13 +139,17 @@ Supplying the reserved name explicitly follows the normal replacement rules;
 on the dedicated tool-settings endpoint, `override_names` controls which supplied
 values are saved as per-agent overrides.
 
-For the global-policy endpoint, `PUT /api/v1/security/tool-policies`, check the
-save result before assuming the new permissions are active:
+Global permissions are saved through `PATCH /api/v1/security/permissions`, which
+changes only the keys it names. Check the save result before assuming the new
+permissions are active:
 
 | Response | Meaning and recovery |
 |---|---|
-| HTTP 200 | The policies were saved and the running-agent reload completed successfully. |
-| HTTP 503 with an `error` saying the settings were saved but could not be applied | The save remains in place, but the reload failed or could not be confirmed. Retry the same update, or restart Omnipus. Do not assume running agents are using the saved policies yet. |
+| HTTP 200 | The permissions were saved and the running-agent reload completed successfully. |
+| HTTP 503 with an `error` saying the settings were saved but could not be applied | The save remains in place, but the reload failed or could not be confirmed. Retry the same update, or restart Omnipus. Do not assume running agents are using the saved permissions yet. |
+| HTTP 500 "Not saved: the settings file could not be written." | Nothing was saved. |
+
+The older routes `/api/v1/security/tool-policies` and `/api/v1/security/skill-trust` are gone.
 
 ## Allow, ask and deny
 

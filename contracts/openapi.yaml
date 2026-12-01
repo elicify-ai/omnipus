@@ -1501,8 +1501,6 @@ components:
       $ref: ./components/schemas/AgentToolEntry.yaml
     ToolPolicy:
       $ref: ./components/schemas/ToolPolicy.yaml
-    GlobalToolPolicies:
-      $ref: ./components/schemas/GlobalToolPolicies.yaml
     ModelVisibility:
       $ref: ./components/schemas/ModelVisibility.yaml
     SkillCategory:
@@ -1511,8 +1509,6 @@ components:
       $ref: ./components/schemas/PermissionSettings.yaml
     PermissionSettingsPatch:
       $ref: ./components/schemas/PermissionSettingsPatch.yaml
-    SkillUpgradeUnfinishedAgent:
-      $ref: ./components/schemas/SkillUpgradeUnfinishedAgent.yaml
     AgentSkillsCfg:
       $ref: ./components/schemas/AgentSkillsCfg.yaml
     AgentSkillEntry:
@@ -1559,8 +1555,6 @@ components:
       $ref: ./components/schemas/RateLimitConfig.yaml
     ExecProxyStatus:
       $ref: ./components/schemas/ExecProxyStatus.yaml
-    SkillTrustResponse:
-      $ref: ./components/schemas/SkillTrustResponse.yaml
     PromptGuardResponse:
       $ref: ./components/schemas/PromptGuardResponse.yaml
     PendingRestartEntry:
@@ -1810,10 +1804,6 @@ components:
       $ref: ./components/schemas/AuditLogToggleRequest.yaml
     AuditLogUpdateResponse:
       $ref: ./components/schemas/AuditLogUpdateResponse.yaml
-    SkillTrustUpdateRequest:
-      $ref: ./components/schemas/SkillTrustUpdateRequest.yaml
-    SkillTrustUpdateResponse:
-      $ref: ./components/schemas/SkillTrustUpdateResponse.yaml
     PromptGuardUpdateRequest:
       $ref: ./components/schemas/PromptGuardUpdateRequest.yaml
     PromptGuardUpdateResponse:
@@ -4605,88 +4595,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-  /security/tool-policies:
-    get:
-      operationId: getGlobalToolPolicies
-      summary: Get global tool policies
-      deprecated: true
-      description: 'Returns the current global tool policy configuration from sandbox.tool_policies and sandbox.default_tool_policy.
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Current global tool policies.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GlobalToolPolicies'
-        '401':
-          description: Missing or invalid bearer token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-    put:
-      operationId: updateGlobalToolPolicies
-      summary: Update global tool policies
-      deprecated: true
-      description: >
-        Persists new global tool policies to config.json under the sandbox key
-        and waits until the running-agent reload has finished. Changes are
-        audit-logged (SEC-15). HTTP 200 means the policies were saved and the
-        reload completed and was confirmed, so running agents are enforcing the
-        saved policies. A reload that fails, or that does not confirm, does not
-        roll the save back and is not HTTP 200: the response is 503 with
-        ErrorResponse. This operation is not the dev_mode_bypass guard.
-      tags:
-      - Security
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/GlobalToolPolicies'
-      responses:
-        '200':
-          description: >
-            The policies were saved and the in-memory reload completed and was
-            confirmed. Running agents are enforcing the returned policies. This
-            status is not used when the save succeeded but the reload failed or
-            did not confirm.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/GlobalToolPolicies'
-        '400':
-          description: >
-            Invalid policy values. Also refused, nothing saved: storing allow
-            for an always-ask tool — "set_channel_outbound always asks for
-            approval; it can be set to ask or deny, not allow" (channels spec
-            FR-037, T-10 row 15).
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '503':
-          description: >
-            The policies were saved and were not rolled back, but they could
-            not be applied to running agents because the reload failed or did
-            not confirm. Retrying the same update, or restarting Omnipus,
-            is the recovery. This 503 is not 503BypassActive and does not mean
-            dev_mode_bypass refused the write. The error field is exactly
-            "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
-            No other field is required. The response must not say the write was
-            undone.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error: "The settings were saved, but could not be applied to running agents. Retry applying the change, or restart Omnipus."
   /security/permissions:
     get:
       operationId: getPermissionSettings
@@ -4694,8 +4602,8 @@ paths:
       description: >
         Skills & Tools spec C-2. Returns the complete stored maps: tool
         permissions, skill permissions, tool levels, skill levels and skill
-        trust. Replaces GET /security/tool-policies and GET
-        /security/skill-trust, which this package retires (C-22 row 6).
+        trust. It replaces the retired GET routes for tool policies and
+        skill trust (C-22 row 6).
       tags:
       - Security
       responses:
@@ -4796,61 +4704,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
-  /security/skill-trust:
-    get:
-      operationId: getSkillTrust
-      summary: Get skill trust level
-      deprecated: true
-      description: 'Returns the current skill trust level from sandbox.skill_trust. Default is "warn_unverified" when not set.
-
-        '
-      tags:
-      - Security
-      responses:
-        '200':
-          description: Current skill trust level.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SkillTrustResponse'
-        '401':
-          description: Missing or invalid bearer token.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-    put:
-      operationId: updateSkillTrust
-      summary: Update skill trust level
-      deprecated: true
-      description: 'Persists the new skill trust level to config.sandbox.skill_trust. Only the three canonical values are accepted (case-sensitive). Changes are audit-logged.
-
-        '
-      tags:
-      - Security
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SkillTrustUpdateRequest'
-      responses:
-        '200':
-          description: Updated skill trust level.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SkillTrustUpdateResponse'
-        '400':
-          description: Invalid trust level value.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-        '401':
-          $ref: '#/components/responses/401Unauthorized'
-        '503':
-          $ref: '#/components/responses/503BypassActive'
   /security/prompt-guard:
     get:
       operationId: getPromptGuard

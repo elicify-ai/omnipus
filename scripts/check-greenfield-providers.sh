@@ -168,8 +168,9 @@ GENERIC_EXEMPT_LINES = {
         'return nil, fmt.Errorf("read config for CLI-token migration: %w", err)',
         'return nil, fmt.Errorf("parse config for CLI-token migration: %w", unmarshalErr)',
         'if username, _ := um["username"].(string); username == legacyCLIUsername {',
-        'return nil, fmt.Errorf("serialize config for CLI-token migration: %w", err)',
-        'return nil, fmt.Errorf("write config for CLI-token migration: %w", writeErr)',
+        # C-19 B14 (one config.json writer): the reviewed CLI-token relocation now
+        # writes through UpdateConfigFile; same mechanism, rewritten write line.
+        'return nil, fmt.Errorf("write config for CLI-token migration: %w", err)',
     },
     'pkg/config/config.go': {
         # ADR-096 web-search roles marker — founder decision 2026-09-27: amend ADR-067
@@ -238,13 +239,13 @@ GENERIC_EXEMPT_LINES = {
         'web.RolesMigratedAt = time.Now().UTC().Format(time.RFC3339)',
         'logger.WarnCF("config", "web-search roles migration: a switched-off DuckDuckGo was the live provider (final fallback branch); turning the flag back on", map[string]any{',
         'logger.InfoCF("config", "web-search roles migration: a keyed provider with a stored, resolving key was switched off; treating it as the operator\'s default (the UI\'s \'Set active\' never set enabled:true)", map[string]any{',
-        'written, err := writeMigratedConfig(cfgPath, m, w, web, step9, step8, &tavilyDepth, &glmSize)',
+        # C-19 B14 (one config.json writer): the reviewed web-roles migration now
+        # patches the document inside UpdateConfigFile instead of writing it itself.
+        'patchMigratedConfig(w, web, step9, step8, tavilyDepth, glmSize)',
         '"(in-memory state is migrated), but the next boot will retry", map[string]any{',
         'logger.InfoCF("config", "web-search roles migration wrote tavily.search_depth", map[string]any{',
         'logger.InfoCF("config", "web-search roles migration wrote glm_search.content_size", map[string]any{',
-        'func writeMigratedConfig(',
-        'return nil, fmt.Errorf("serialize config for web-roles migration: %w", err)',
-        'return nil, fmt.Errorf("write config for web-roles migration: %w", err)',
+        'func patchMigratedConfig(',
         'if marker, present := w["roles_migrated_at"].(string); present && marker != "" {',
         'logger.WarnF("failed to persist web-search roles migration to config.json; runtime behavior is still correct "+',
         'w["roles_migrated_at"] = web.RolesMigratedAt',

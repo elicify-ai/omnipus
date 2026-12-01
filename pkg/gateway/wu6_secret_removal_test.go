@@ -44,6 +44,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 const (
@@ -206,7 +207,7 @@ func newWU6Fixture(t *testing.T) *wu6Fixture {
 	f.cfg.Sandbox.ToolPolicies["remove_secret"] = "ask"
 	f.cfg.Sandbox.ToolPolicies["request_secret"] = "allow"
 	f.cfg.Sandbox.ToolPolicies["bash"] = "allow"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 
 	provider := newWU6ScriptedProvider()
 	cfg, bundle, store := f.boot(t)
@@ -237,12 +238,12 @@ func newWU6Fixture(t *testing.T) *wu6Fixture {
 	// real reload opt in through newWU7LiveFixture; the secret-listing,
 	// attention and pairing fixtures keep their existing runtime boundary.
 	al.WireSysagentDeps(&systools.Deps{
-		Home:             f.home,
-		ConfigPath:       f.configPath,
-		GetCfg:           al.GetConfig,
-		MutateConfig:     al.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(f.configPath, c) },
-		CredStore:        store,
+		Home:               f.home,
+		ConfigPath:         f.configPath,
+		GetCfg:             al.GetConfig,
+		MutateConfig:       al.MutateConfig,
+		UpdateConfigLocked: cfgfile.UpdateLocked(f.configPath, al.GetConfig),
+		CredStore:          store,
 	})
 	t.Cleanup(func() { stopAndCleanupServices(svc, 5*time.Second, false) })
 	require.NoError(t, mgr.StartAll(context.Background()), "the shared listener and healthy channels must start")
@@ -540,7 +541,7 @@ func TestWU6RemoveSecret_InUse_Approved_DegradedNextBoot(t *testing.T) {
 		Provider: "qa1277-second", Model: "health-probe", Models: []string{"health-probe"}, Custom: true,
 		Protocol: "openai-compatible", APIBase: "http://127.0.0.1:1/v1", APIKeyRef: issue1277HealthyRef,
 	})
-	require.NoError(w.t, config.SaveConfig(w.f1277.configPath, w.f1277.cfg))
+	require.NoError(w.t, cfgfile.Save(w.f1277.configPath, w.f1277.cfg))
 	// Wire the real reload trigger (the #1277 deletion test drives it the
 	// same way) so the approved removal's live apply is real.
 	w.svc.reloadTrigger = newReloadTrigger(w.svc, w.api.agentLoop)

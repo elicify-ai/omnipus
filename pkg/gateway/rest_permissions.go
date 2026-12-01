@@ -29,7 +29,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/security"
-	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -337,6 +336,9 @@ func validateToolVisibilityPatch(in map[string]string, known map[string]struct{}
 }
 
 // permissionChanges lists the keys whose value differs from the stored one.
+// An unrecognised stored permission or trust value (C-3) never counts as
+// equal to the request, and its old value is recorded as "unrecognised",
+// never the stored text (C-2).
 func permissionChanges(stored sandboxSection, req permissionPatch) []permissionChange {
 	var out []permissionChange
 	current := map[string]map[string]string{
@@ -351,18 +353,40 @@ func permissionChanges(stored sandboxSection, req permissionPatch) []permissionC
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if old := current[m.field][k]; old != in[k] {
+			old, present := current[m.field][k]
+			if present && !storedPermissionRecognised(m.field, k, old) {
+				out = append(out, permissionChange{field: m.field, key: k, old: config.UnrecognisedValue, new: in[k]})
+				continue
+			}
+			if old != in[k] {
 				out = append(out, permissionChange{field: m.field, key: k, old: old, new: in[k]})
 			}
 		}
 	}
 	if req.trust != nil {
-		old, _ := config.MigrateLegacySkillTrust(stored.SkillTrust)
+		if !config.IsRecognisedSkillTrust(stored.SkillTrust) {
+			out = append(out, permissionChange{field: "skill_trust", old: config.UnrecognisedValue, new: *req.trust})
+			return out
+		}
+		old := string(config.SkillTrustOf(stored.SkillTrust))
 		if old != *req.trust || stored.SkillTrust != *req.trust {
 			out = append(out, permissionChange{field: "skill_trust", old: old, new: *req.trust})
 		}
 	}
 	return out
+}
+
+// storedPermissionRecognised reports whether a stored value of one of the
+// page's maps is recognised. Levels are not permissions and are always
+// compared as stored (C-3).
+func storedPermissionRecognised(field, key, stored string) bool {
+	switch field {
+	case "tool_policies":
+		return config.IsRecognisedToolPermission(key, stored)
+	case "skill_policies":
+		return config.IsRecognisedSkillPermission(stored)
+	}
+	return true
 }
 
 // applyPermissionChanges writes the changed keys into a raw config map.
@@ -387,7 +411,7 @@ func applyPermissionChanges(m map[string]any, changes []permissionChange) {
 }
 
 // sandboxSection is the part of config.json this page reads.
-type sandboxSection struct {
+type sandboxSection struct { // not-wire-format: the server reads its own config.json sandbox section here; GET and PATCH /security/permissions return the generated gen.PermissionSettings.
 	ToolPolicies    map[string]string `json:"tool_policies"`
 	SkillPolicies   map[string]string `json:"skill_policies"`
 	ToolVisibility  map[string]string `json:"tool_visibility"`
@@ -395,12 +419,13 @@ type sandboxSection struct {
 	SkillTrust      string            `json:"skill_trust"`
 }
 
-// readSandboxSection reads the stored values from config.json.
+// readSandboxSection reads the stored values from config.json as stored,
+// unrecognised values included (config.ReadConfigView).
 func readSandboxSection(path string) (sandboxSection, error) {
 	var doc struct {
 		Sandbox sandboxSection `json:"sandbox"`
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := config.ReadConfigView(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return doc.Sandbox, nil
 	}
@@ -415,7 +440,8 @@ func readSandboxSection(path string) (sandboxSection, error) {
 
 // readPermissionSettings is the C-2 read model: the stored maps, with every
 // installed skill shown at its default (ask, name_and_description) until a
-// value is stored for it.
+// value is stored for it. An unrecognised stored trust or permission value
+// reads as deny (C-3).
 func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	stored, err := readSandboxSection(a.configPath())
 	if err != nil {
@@ -425,7 +451,7 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 	if err != nil {
 		return gen.PermissionSettings{}, fmt.Errorf("list installed skills: %w", err)
 	}
-	trust, _ := config.MigrateLegacySkillTrust(stored.SkillTrust)
+	trust := string(config.SkillTrustOf(stored.SkillTrust))
 	out := gen.PermissionSettings{
 		Policies:        map[string]gen.ToolPolicy{},
 		SkillPolicies:   map[string]gen.ToolPolicy{},
@@ -434,7 +460,7 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 		SkillTrust:      gen.ToolPolicy(trust),
 	}
 	for k, v := range stored.ToolPolicies {
-		out.Policies[k] = gen.ToolPolicy(v)
+		out.Policies[k] = gen.ToolPolicy(config.ToolPermissionOf(k, v))
 	}
 	for k, v := range stored.ToolVisibility {
 		out.Visibility[k] = gen.ModelVisibility(v)
@@ -444,26 +470,10 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 		out.SkillVisibility[k] = gen.ModelVisibility(config.VisibilityNameAndDescription)
 	}
 	for k, v := range stored.SkillPolicies {
-		out.SkillPolicies[k] = gen.ToolPolicy(v)
+		out.SkillPolicies[k] = gen.ToolPolicy(config.SkillPermissionOf(v))
 	}
 	for k, v := range stored.SkillVisibility {
 		out.SkillVisibility[k] = gen.ModelVisibility(v)
-	}
-	// C-19 "The notice" (ruling spec-gaps-1): the agents the upgrade has not
-	// finished for, read from the ledger on every request; absent when none.
-	unfinished, err := skillperm.UnfinishedAgents(a.homePath)
-	if err != nil {
-		return gen.PermissionSettings{}, fmt.Errorf("read the skill permissions upgrade ledger: %w", err)
-	}
-	if len(unfinished) > 0 {
-		list := make([]gen.SkillUpgradeUnfinishedAgent, 0, len(unfinished))
-		for _, u := range unfinished {
-			list = append(list, gen.SkillUpgradeUnfinishedAgent{
-				AgentId: u.AgentID,
-				Reason:  gen.SkillUpgradeUnfinishedAgentReason(u.Reason),
-			})
-		}
-		out.UpgradeUnfinished = &list
 	}
 	return out, nil
 }

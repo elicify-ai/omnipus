@@ -163,7 +163,7 @@ func ensureInfraToolsExecutable(
 func stripInfraToolDefs(in []tools.Tool) []tools.Tool {
 	out := make([]tools.Tool, 0, len(in))
 	for _, t := range in {
-		if tools.ToolManifestTier(t.Name()) == tools.ManifestInfra {
+		if tools.IsInfraManifestTool(t.Name()) {
 			continue
 		}
 		out = append(out, t)
@@ -184,11 +184,11 @@ func stripInfraToolDefs(in []tools.Tool) []tools.Tool {
 // registry (ts.agent.Tools) even when FilterToolsByPolicy removed them.
 // A deny-by-default agent (e.g. Ava) would otherwise lose `tools`, making
 // lazy tools permanently unreachable. Infra tools are registration-gated (they
-// are only present when Compressed=true or MCP discovery is on), not policy-gated.
+// are registration-gated), not policy-gated.
 //
-// When cfg.Tools.Manifest.Compressed is false, the caller must use
+// A loop with no loaded config and no stored levels uses
 // tools.ToolsToProviderDefs directly — this helper is only called on the
-// compressed code-path.
+// compressed code-path (turnState.manifestCompressed).
 func (al *AgentLoop) buildCompressedToolDefs(ts *turnState, policyFiltered []tools.Tool) ([]providers.ToolDefinition, error) {
 	loaded := al.retainedTools(ts, policyFiltered)
 
@@ -286,14 +286,6 @@ func (al *AgentLoop) appendGoalDoorsAfterEscape(ts *turnState, policyFiltered, s
 // The returned string is ephemeral — rebuilt every turn, never persisted.
 func (al *AgentLoop) buildToolManifestNote(ts *turnState, policyFiltered []tools.Tool) string {
 	loaded := al.manifestLoadedTools(ts)
-
-	// ADR-071 §4.3.1(b)/FR-042: read the live PreviewAllLazy revert flag from
-	// the current config and push it into tools.ToolManifestVisibility's
-	// single chokepoint before rendering. A single atomic store per turn; no
-	// restart required to flip the revert.
-	if cfg := al.GetConfig(); cfg != nil {
-		tools.SetPreviewAllLazy(cfg.Tools.Manifest.PreviewAllLazy)
-	}
 
 	// Collect only the lazy tier tools; the surface filters further (infra
 	// and full are excluded inside it, and stored levels pick each line).

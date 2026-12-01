@@ -10,6 +10,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,7 +77,7 @@ func TestChannelsQ2B13_RefusalResultsNeverDiscloseStoredState(t *testing.T) {
 					inst := cfg.Channels[tc.platform]
 					inst.Identity = &config.ChannelIdentity{Kind: "agent", ID: "mia"}
 					cfg.Channels[tc.platform] = inst
-					return config.SaveConfig(f.f1277.configPath, cfg)
+					return cfgfile.Save(f.f1277.configPath, cfg)
 				}))
 				revision = t14Read(t, f, tc.platform).Revision
 				args["expected_revision"] = revision
@@ -181,7 +182,7 @@ func TestChannelsQ2B15_GodModeAndAutoStillPrepareAndAsk(t *testing.T) {
 		inst := cfg.Channels["discord"]
 		inst.Enabled = true
 		cfg.Channels["discord"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	adapter := cq2DiscordEdge(f, true, "")
 	args := q7Args("discord", "agent_may_start", t14Read(t, f, "discord").Revision, []string{"222"})
@@ -209,7 +210,7 @@ func TestChannelsQ2B16_HeadlessOrGlobalDenyNeverPreview(t *testing.T) {
 				if kind == "global_deny" {
 					cfg.Sandbox.ToolPolicies["set_channel_outbound"] = "deny"
 				}
-				return config.SaveConfig(f.f1277.configPath, cfg)
+				return cfgfile.Save(f.f1277.configPath, cfg)
 			}))
 			_, err := f.al.UpsertAgentFast(f.al.GetConfig(), "mia")
 			require.NoError(t, err)

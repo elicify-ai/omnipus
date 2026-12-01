@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -59,7 +60,7 @@ func q7DiscordFixture(t *testing.T) (*wu6Fixture, *t13Adapter) {
 		inst := cfg.Channels["discord"]
 		inst.Enabled = true
 		cfg.Channels["discord"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	adapter := &t13Adapter{BaseChannel: channels.NewBaseChannel("discord", nil, f.bus, nil)}
 	adapter.SetRunning(true)

@@ -5,23 +5,26 @@
 package skillperm
 
 // Skills & Tools C-2 self-heal of the two skill maps, the skills twin of
-// ReconcileToolPolicyCeiling. It runs on every config load once the
-// one-time upgrade (Run, C-19) is done, again at every start after the
-// built-in sync, and at a turn start that finds a project skill with no
-// stored key (C-19: the key is created when Omnipus first reads the
-// workspace's project shelf). It is additive and never overwrites: a skill key with no
-// stored permission gets ask (ST-Q3 B), except a built-in skill shipped by
-// a newer release, which gets allow, its shipped default (ST-Q10 A); a key
-// with no stored level gets name_and_description.
+// ReconcileToolPolicyCeiling. It runs inside config.UpdateConfigFile, after
+// the caller's change, on every load and every write of config.json. It
+// never overwrites a stored value, an unrecognised one included (C-3). It
+// also removes the project
+// keys of a deleted workspace or a removed project folder
+// (project_keys_gone.go, FR-080), and gives a tool or MCP server with no
+// stored level its fresh-install starting level (C-6, Dataset D7 row 18).
+// It is otherwise additive and never overwrites: a skill key with no stored
+// permission gets ask (ST-Q3 B), except a built-in skill shipped by a newer
+// release, which gets allow, its shipped default (ST-Q10 A); a key with no
+// stored level gets name_and_description.
 //
 // "Shipped by a newer release" needs a memory of the built-ins this home
-// already had. It is kept in system/known-builtin-skills.json. The first
-// heal that finds no record writes it from the built-ins that already hold
-// a stored permission (the upgrade or an earlier heal gave them one),
-// before config.json is touched. The record grows to the installed
-// built-ins only after config.json holds the healed maps, so a failed
-// config write is healed the same way at the next load or start, and a
-// built-in the sync has not installed yet is still new when it arrives.
+// already had: system/known-builtin-skills.json. The heal only reads it
+// (inside the config.json lock). Its growth is work outside config.json and
+// runs after UpdateConfigFile returned without an error, committed or not:
+// under its own path mutex and sidecar lock it re-reads the stored set and
+// writes the union with the built-ins installed and healed in this run, never
+// a smaller or older set (W4-02, R5-02). A first record is seeded from the
+// built-ins that already hold a stored permission.
 
 import (
 	"encoding/json"
@@ -30,9 +33,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
@@ -43,48 +48,70 @@ type knownBuiltinsRecord struct {
 }
 
 func init() {
-	config.RegisterSkillMapHeal(HealIfUpgraded)
+	config.RegisterSkillMapHeal(func(home string, m map[string]any) (bool, func() error, error) {
+		return healSkillMaps(home, m, skills.DefaultSkillNames())
+	})
 }
 
-// HealIfUpgraded is the heal run by every config load and by the turn
-// start that first reads a project shelf (C-19). The config.json at
-// configPath lives in the home it heals. Before the C-19 upgrade is done
-// it does nothing: the upgrade runs first and gives the existing skills
-// their keys.
-func HealIfUpgraded(configPath string) (policies, visibility map[string]string, written []byte, err error) {
-	raw, err := readJSONMap(configPath)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("skillperm: self-heal: %w", err)
-	}
-	if childMap(childMap(raw, "sandbox"), "migrations")[MigrationName] != stateDone {
-		return nil, nil, nil, nil
-	}
-	return SelfHeal(filepath.Dir(configPath), configPath, skills.DefaultSkillNames())
+// HealSkillMaps runs the C-2 self-heal on a config.json document m of home,
+// in place, and reports whether it changed m. It writes nothing outside m;
+// config.UpdateConfigFile runs it (with its work outside config.json) on
+// every load and write.
+func HealSkillMaps(home string, m map[string]any) (changed bool, err error) {
+	changed, _, err = healSkillMaps(home, m, skills.DefaultSkillNames())
+	return changed, err
 }
 
-// SelfHeal runs the C-2 self-heal over the skills of home and writes the
-// added keys into the config.json at configPath. builtins are the current
-// built-in skill names. It returns the stored skill_policies and
-// skill_visibility maps after the heal, for the caller's in-memory config,
-// and the bytes written to config.json (nil when nothing was added).
-func SelfHeal(home, configPath string, builtins []string) (policies, visibility map[string]string, written []byte, err error) {
-	cfg, err := readJSONMap(configPath)
-	if err != nil {
-		return nil, nil, nil, fmt.Errorf("skillperm: self-heal: %w", err)
+// HealConfigFile runs the heal on the config.json at configPath through the
+// one writer (a write with no change of its own) and returns the stored
+// skill maps afterwards, for the caller's in-memory config.
+func HealConfigFile(configPath string) (policies, visibility map[string]string, err error) {
+	if _, err := config.UpdateConfigFile(configPath, nil); err != nil {
+		return nil, nil, fmt.Errorf("skillperm: self-heal: %w", err)
 	}
-	sandbox := ensureMap(cfg, "sandbox")
-	rawPolicies := ensureMap(sandbox, "skill_policies")
-	rawVisibility := ensureMap(sandbox, "skill_visibility")
+	view, err := config.ReadConfigView(configPath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("skillperm: self-heal: read %s: %w", filepath.Base(configPath), err)
+	}
+	var doc struct {
+		Sandbox struct {
+			SkillPolicies   map[string]string `json:"skill_policies"`
+			SkillVisibility map[string]string `json:"skill_visibility"`
+		} `json:"sandbox"`
+	}
+	if err := json.Unmarshal(view, &doc); err != nil {
+		return nil, nil, fmt.Errorf("skillperm: self-heal: parse %s: %w", filepath.Base(configPath), err)
+	}
+	policies, visibility = doc.Sandbox.SkillPolicies, doc.Sandbox.SkillVisibility
+	if policies == nil {
+		policies = map[string]string{}
+	}
+	if visibility == nil {
+		visibility = map[string]string{}
+	}
+	return policies, visibility, nil
+}
+
+func healSkillMaps(home string, m map[string]any, builtins []string) (bool, func() error, error) {
+	sandbox := childMap(m, "sandbox")
+	rawPolicies := childMap(sandbox, "skill_policies")
+	rawVisibility := childMap(sandbox, "skill_visibility")
+	rawToolVisibility := childMap(sandbox, "tool_visibility")
 
 	recordPath := filepath.Join(home, "system", knownBuiltinsName)
-	known, err := loadOrSeedKnownBuiltins(recordPath, builtins, rawPolicies)
+	known, seeded, err := readKnownBuiltins(recordPath, builtins, rawPolicies)
 	if err != nil {
-		return nil, nil, nil, err
+		return false, nil, err
 	}
 	current := keySet(builtins)
 	installed := map[string]bool{}
 	installedBuiltins := map[string]struct{}{}
-	for _, k := range installedSkills(home) {
+	installedKeys, listErr := readInstalledSkills(home)
+	if listErr != nil {
+		logger.WarnCF(logComponent, "skill self-heal: some installed skills could not be listed; only the listed ones are healed",
+			map[string]any{"error": listErr.Error()})
+	}
+	for _, k := range installedKeys {
 		_, isBuiltin := current[k]
 		_, wasKnown := known[k]
 		installed[k] = isBuiltin && !wasKnown
@@ -92,81 +119,158 @@ func SelfHeal(home, configPath string, builtins []string) (policies, visibility 
 			installedBuiltins[k] = struct{}{}
 		}
 	}
-	for _, keys := range projectSkillsByWorkspace(home) {
-		for _, k := range keys {
-			installed[k] = false
-		}
+	for _, k := range readProjectSkillKeys(home) {
+		installed[k] = false
 	}
 
+	removed, err := removeGoneProjectKeysFromConfig(home, rawPolicies, rawVisibility)
+	if err != nil {
+		return false, nil, err
+	}
 	healedPolicies, healedVisibility := config.ReconcileSkillPolicyMaps(
 		stringValues(rawPolicies), stringValues(rawVisibility), installed)
 	added := addMissing(rawPolicies, healedPolicies)
 	added = addMissing(rawVisibility, healedVisibility) || added
-	if added {
-		written, err = json.MarshalIndent(cfg, "", "  ")
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("skillperm: self-heal: encode %s: %w", filepath.Base(configPath), err)
-		}
-		if err := fileutil.WriteFileAtomic(configPath, written, 0o600); err != nil {
-			return nil, nil, nil, fmt.Errorf("skillperm: self-heal: write %s: %w", filepath.Base(configPath), err)
-		}
-	}
+	added = healToolLevels(m, rawToolVisibility) || added
 
-	if err := growKnownBuiltins(recordPath, known, installedBuiltins); err != nil {
-		return nil, nil, nil, err
+	changed := added || removed
+	if changed {
+		attachMap(m, "sandbox", sandbox)
+		attachNonEmpty(sandbox, "skill_policies", rawPolicies)
+		attachNonEmpty(sandbox, "skill_visibility", rawVisibility)
+		attachNonEmpty(sandbox, "tool_visibility", rawToolVisibility)
 	}
-	return healedPolicies, healedVisibility, written, nil
+	effects := func() error {
+		var errs []error
+		if err := growKnownBuiltins(recordPath, seeded, installedBuiltins); err != nil {
+			errs = append(errs, err)
+		}
+		if err := removeGoneProjectKeysFromAgents(home); err != nil {
+			errs = append(errs, err)
+		}
+		return errors.Join(errs...)
+	}
+	return changed, effects, nil
 }
 
-// loadOrSeedKnownBuiltins reads the record, or writes the first one from the
-// built-ins that already hold a stored permission.
-func loadOrSeedKnownBuiltins(path string, builtins []string, storedPolicies map[string]any) (map[string]struct{}, error) {
+// healToolLevels gives each static tool and each MCP server without a stored
+// level its fresh-install starting level (C-6, D7 row 18). A server is
+// covered by an exact or wildcard key that matches its tools.
+func healToolLevels(m map[string]any, visibility map[string]any) bool {
+	stored := stringValues(visibility)
+	added := false
+	for _, name := range sortedKeys(config.DefaultToolPolicyCeiling()) {
+		if _, ok := visibility[name]; ok {
+			continue
+		}
+		visibility[name] = config.FreshInstallToolLevel(name)
+		added = true
+	}
+	servers := childMap(childMap(childMap(m, "tools"), "mcp"), "servers")
+	for _, id := range sortedKeys(servers) {
+		if config.ResolvePolicyFromMap(config.MCPServerProbe(id), stored) != "" {
+			continue
+		}
+		key := config.MCPServerWildcardKey(id)
+		if _, ok := visibility[key]; ok {
+			continue
+		}
+		visibility[key] = config.FreshInstallServerLevel()
+		added = true
+	}
+	return added
+}
+
+func attachMap(m map[string]any, key string, v map[string]any) {
+	if _, ok := m[key].(map[string]any); !ok {
+		m[key] = v
+	}
+}
+
+func attachNonEmpty(m map[string]any, key string, v map[string]any) {
+	if len(v) == 0 {
+		return
+	}
+	attachMap(m, key, v)
+}
+
+// readKnownBuiltins reads the record without taking its lock (an atomic
+// write is never seen torn). With no record, the first record is seeded in
+// memory from the built-ins that already hold a stored permission; seeded
+// is that set, written by the growth step.
+func readKnownBuiltins(path string, builtins []string, storedPolicies map[string]any) (known, seeded map[string]struct{}, err error) {
 	raw, err := os.ReadFile(path)
 	if err == nil {
 		var rec knownBuiltinsRecord
 		if parseErr := json.Unmarshal(raw, &rec); parseErr != nil {
-			return nil, fmt.Errorf("skillperm: parse %s: %w", knownBuiltinsName, parseErr)
+			return nil, nil, fmt.Errorf("skillperm: parse %s: %w", knownBuiltinsName, parseErr)
 		}
-		return keySet(rec.Keys), nil
+		return keySet(rec.Keys), nil, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("skillperm: read %s: %w", knownBuiltinsName, err)
+		return nil, nil, fmt.Errorf("skillperm: read %s: %w", knownBuiltinsName, err)
 	}
-	known := map[string]struct{}{}
+	known = map[string]struct{}{}
 	for k := range keySet(builtins) {
 		if _, stored := storedPolicies[k]; stored {
 			known[k] = struct{}{}
 		}
 	}
-	if err := writeKnownBuiltins(path, known); err != nil {
-		return nil, err
-	}
-	return known, nil
+	return known, known, nil
 }
 
-// growKnownBuiltins adds every installed built-in to the record.
-func growKnownBuiltins(path string, known, current map[string]struct{}) error {
-	grown := false
-	for k := range current {
-		if _, ok := known[k]; !ok {
-			known[k] = struct{}{}
-			grown = true
+var knownBuiltinsLocks sync.Map // cleaned path -> *sync.Mutex
+
+// growKnownBuiltins re-reads the stored record under its own path mutex and
+// sidecar lock and writes the union of the stored set, the seed (only when
+// no record exists yet) and the built-ins installed in this run. It writes
+// nothing when that adds nothing and never a smaller set.
+func growKnownBuiltins(path string, seed, installedBuiltins map[string]struct{}) error {
+	muAny, _ := knownBuiltinsLocks.LoadOrStore(filepath.Clean(path), &sync.Mutex{})
+	mu := muAny.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("skillperm: create %s: %w", filepath.Dir(path), err)
+	}
+	return fileutil.WithFlock(fileutil.SidecarLockPath(path), func() error {
+		stored := map[string]struct{}{}
+		exists := false
+		raw, err := os.ReadFile(path)
+		switch {
+		case err == nil:
+			var rec knownBuiltinsRecord
+			if parseErr := json.Unmarshal(raw, &rec); parseErr != nil {
+				return fmt.Errorf("skillperm: parse %s: %w", knownBuiltinsName, parseErr)
+			}
+			stored = keySet(rec.Keys)
+			exists = true
+		case !errors.Is(err, os.ErrNotExist):
+			return fmt.Errorf("skillperm: read %s: %w", knownBuiltinsName, err)
 		}
-	}
-	if !grown {
-		return nil
-	}
-	return writeKnownBuiltins(path, known)
+		union := make(map[string]struct{}, len(stored)+len(installedBuiltins))
+		for k := range stored {
+			union[k] = struct{}{}
+		}
+		if !exists {
+			for k := range seed {
+				union[k] = struct{}{}
+			}
+		}
+		for k := range installedBuiltins {
+			union[k] = struct{}{}
+		}
+		if exists && len(union) == len(stored) {
+			return nil
+		}
+		return writeKnownBuiltins(path, union)
+	})
 }
 
 func writeKnownBuiltins(path string, known map[string]struct{}) error {
-	keys := sortedKeys(known)
-	raw, err := json.MarshalIndent(knownBuiltinsRecord{Keys: keys}, "", "  ")
+	raw, err := json.MarshalIndent(knownBuiltinsRecord{Keys: sortedKeys(known)}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("skillperm: encode %s: %w", knownBuiltinsName, err)
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("skillperm: create %s: %w", filepath.Dir(path), err)
 	}
 	if err := fileutil.WriteFileAtomic(path, raw, 0o600); err != nil {
 		return fmt.Errorf("skillperm: write %s: %w", knownBuiltinsName, err)
@@ -212,4 +316,22 @@ func addMissing(raw map[string]any, healed map[string]string) bool {
 		}
 	}
 	return added
+}
+
+const logComponent = "skillperm"
+
+func childMap(m map[string]any, key string) map[string]any {
+	if c, ok := m[key].(map[string]any); ok {
+		return c
+	}
+	return map[string]any{}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

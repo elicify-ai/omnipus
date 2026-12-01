@@ -7,8 +7,11 @@ package config
 // functions whose signature matches the seam are bound here. Every other
 // seam stays unbound (loud BLOCKED) until the test author reconciles it
 // with the real function named in the backend handoff.
+//
+// The trust-migration seam is gone: MigrateLegacySkillTrust was deleted, and
+// the start-up upgrade path with it (founder decision Q39 A, 2026-11-30), so no
+// conversion seam is left to bind here.
 
 func init() {
-	migrateLegacySkillTrustOf = MigrateLegacySkillTrust
 	reconcileSkillMapsOf = ReconcileSkillPolicyMaps
 }

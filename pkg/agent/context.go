@@ -37,13 +37,12 @@ type ContextBuilder struct {
 	splitOnMarker bool
 
 	// manifestDiscoveryActive gates the "Tool Discovery" prompt section
-	// (finding 1 / GH #657): true when cfg.Tools.Manifest.Compressed is
-	// active, i.e. the 3-tier tool-manifest system is in effect and some
-	// tools are hidden from the callable-defs list until searched for. This
+	// (finding 1 / GH #657): true when some tools are kept out of the
+	// callable-defs list until searched for (the stored levels, C-6). This
 	// used to be (wrongly) gated on the unrelated MCP-discovery config
-	// (cfg.Tools.MCP.Discovery.UseBM25/UseRegex, default OFF) while the
-	// manifest system defaults ON — so a default install rendered no
-	// discovery guidance at all. Set via WithToolDiscovery.
+	// (cfg.Tools.MCP.Discovery.UseBM25/UseRegex, default OFF), so a default
+	// install rendered no discovery guidance at all. Set via
+	// WithToolDiscovery.
 	manifestDiscoveryActive bool
 
 	// skillAllowlist enforces the per-agent skill allowlist at skill resolution
@@ -242,13 +241,11 @@ func (cb *ContextBuilder) WithChannelsInjector(fn func(workspaceID, sessionID st
 	return cb
 }
 
-// WithToolDiscovery gates the "Tool Discovery" prompt section on whether the
-// 3-tier tool-manifest system is active for this agent (finding 1 / GH #657):
-// pass cfg.Tools.Manifest.Compressed. When active, some tools are hidden from
-// the callable-defs list every turn and must be found via ToolSearch first —
-// the rendered rule explains this. When inactive (legacy full-manifest mode,
-// every tool sent every turn), there is nothing to discover, so the rule is
-// omitted.
+// WithToolDiscovery gates the "Tool Discovery" prompt section (finding 1 /
+// GH #657). When active, some tools are kept out of the callable-defs list
+// every turn and must be found via ToolSearch first — the rendered rule
+// explains this. When inactive (every tool sent every turn), there is
+// nothing to discover, so the rule is omitted.
 func (cb *ContextBuilder) WithToolDiscovery(active bool) *ContextBuilder {
 	cb.manifestDiscoveryActive = active
 	return cb

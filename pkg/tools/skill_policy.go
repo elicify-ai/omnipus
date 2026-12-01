@@ -87,7 +87,7 @@ func ResolveSkillDecision(in SkillDecisionInput) SkillDecision {
 	}
 	d := SkillDecision{Outcome: SkillOutcomeAllow, PermissionOpen: merged == config.ToolPolicyAsk}
 	if !in.Verified {
-		switch trust, _ := config.MigrateLegacySkillTrust(string(in.Trust)); config.SkillTrustLevel(trust) {
+		switch config.SkillTrustOf(string(in.Trust)) {
 		case config.SkillTrustDeny:
 			return SkillDecision{Outcome: SkillOutcomeDeny, Reason: SkillDenyTrust}
 		case config.SkillTrustAsk:
@@ -113,12 +113,29 @@ func SkillRefusalText(skill string, reason SkillDenyReason) string {
 	return ""
 }
 
-// SkillPolicyValues returns the stored global value of key and the agent's
-// own override ("" when absent).
+// ProjectSkillRefusalText words a deny of a project skill (C-11, S-102).
+// Refused by the project skill's own Deny, it names the project skill and
+// its workspace (workspace is its name, or its id when it has none), so the
+// person finds the row that refused it; any other reason is worded as
+// SkillRefusalText words it.
+func ProjectSkillRefusalText(skill, workspace string, reason SkillDenyReason) string {
+	if reason != SkillDenyPermission {
+		return SkillRefusalText(skill, reason)
+	}
+	return "The project skill `" + skill + "` in workspace \"" + workspace +
+		"\" is set to Deny in Skills & Tools. Change its permission there to use it."
+}
+
+// SkillPolicyValues returns the global value of key and the agent's own
+// override. A skill with no global value of its own is Ask, the value the
+// self-heal adds (C-2); an agent with no override has none ("").
 func SkillPolicyValues(cfg *config.Config, agentSkills *config.AgentSkillsCfg, key string) (global, agent config.ToolPolicy) {
 	key = config.NormalizeSkillKey(key)
 	if cfg != nil {
 		global = config.ToolPolicy(cfg.Sandbox.SkillPolicies[key])
+		if global == "" {
+			global = config.ToolPolicyAsk
+		}
 	}
 	if agentSkills != nil {
 		agent = agentSkills.Policies[key]

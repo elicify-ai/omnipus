@@ -14,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,8 +39,8 @@ func TestT_Tools_S63_ActualDispatchStoresEffortCallAndResult(t *testing.T) {
 	cfg.Sandbox.ToolPolicies["get_agent"] = string(config.ToolPolicyAllow)
 	al, store, _ := newContainmentLoop(t, cfg, scenario)
 	configPath := filepath.Join(home, "config.json")
-	require.NoError(t, config.SaveConfig(configPath, cfg))
-	deps := &systools.Deps{Home: home, ConfigPath: configPath, GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(configPath, c) }}
+	require.NoError(t, cfgfile.Save(configPath, cfg))
+	deps := &systools.Deps{Home: home, ConfigPath: configPath, GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, UpdateConfigLocked: cfgfile.UpdateLocked(configPath, al.GetConfig)}
 	reg := systools.BuildRegistry(deps)
 	ag, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
 	require.True(t, ok)

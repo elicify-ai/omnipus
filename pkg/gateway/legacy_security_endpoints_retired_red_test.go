@@ -3,14 +3,19 @@
 package gateway
 
 // Order 46 — TestLegacySecurityEndpoints_Retired (S-101; C-22 row 6;
-// Dataset row 9). Oracle: skills-tools-redesign-spec.md —
-//   S-101: "When a client calls GET /security/skill-trust, PUT
+// Dataset D3 row 18). Oracle: the frozen spec of the Skills & Tools redesign.
+//   S-101: Given a data folder whose stored trust is block_unverified, an older
+//        release's word, when a client calls GET /security/skill-trust, PUT
 //        /security/skill-trust, GET /security/tool-policies and PUT
-//        /security/tool-policies … each answers 404 and nothing is stored"
-//        (Given: a data folder whose stored trust is block_unverified).
+//        /security/tool-policies, the Then-clause is "each answers 404 and
+//        nothing is stored". The And-clause that Skills & Tools shows trust Deny
+//        for that stored word is asserted by TestUnknownStoredPermission_ReadsAsDeny
+//        (S-135, D3 row 1), not here.
+//   D3 row 18: PUT /security/skill-trust with warn_unverified answers 404 and
+//        stores nothing.
 //   C-22 row 6: the endpoints, their handlers, schemas, inbound schemas and
-//        API clients are retired, and "a guard test fails if any file in
-//        src/, pkg/, cmd/ or tests/ still calls either path".
+//        API clients are retired, and "A guard test fails if any file in src/,
+//        pkg/, cmd/ or tests/ still calls either path".
 //
 // The HTTP half drives the four calls through the REAL route table
 // (registerAdditionalEndpoints — the same call gateway.go makes; a direct
@@ -29,12 +34,16 @@ package gateway
 // subtree is caught, comment-only and excluded-subtree copies are not, and a
 // clean tree passes.
 //
-// RED today: rest.go registers both paths (adminWrap HandleSkillTrust;
-// withAuth HandleToolPolicies), so the calls answer 200 not 404 and the PUTs
-// store; the guard lists the callers that still exist (rest.go, the two
-// handlers, the TS clients, SecuritySection.tsx, useReAuthGate.tsx, the
-// legacy gateway/settings tests, tests/security and the e2e/harness specs,
-// and the inbound schemas C-22 row 6 deletes).
+// State of the tree this was written against: pkg/gateway/rest.go no longer
+// registers the four routes (a comment stands where they were), so the HTTP half
+// answers 404 at once and is a conformance guard that is green on arrival; its
+// control request proves the table is populated, so a 404 is the retired path's
+// own answer. The guard half is red: it lists what still names a retired path
+// (the four inbound schema files, src/lib/api/security.ts, src/lib/api/tools.ts,
+// tests/e2e/settings-redesign.spec.ts and tests/helpers/settings-gate-g1.tsx).
+// The handler files rest_skill_trust.go and rest_tool_policies.go name the paths
+// only in comment lines, which the guard skips by the established convention, so
+// it does not list them; their deletion is the backend's (CA ruling Q-B).
 import (
 	"io"
 	"net/http"
@@ -68,7 +77,7 @@ type legacySecurityCall struct {
 
 var legacySecurityCalls = []legacySecurityCall{
 	{http.MethodGet, legacySkillTrustPath, ""},
-	{http.MethodPut, legacySkillTrustPath, `{"level":"allow_all"}`},
+	{http.MethodPut, legacySkillTrustPath, `{"level":"warn_unverified"}`}, // D3 row 18's value
 	{http.MethodGet, legacyToolPoliciesPath, ""},
 	{http.MethodPut, legacyToolPoliciesPath, `{"policies":{"write_file":"allow"}}`},
 }
@@ -89,7 +98,7 @@ func TestLegacySecurityEndpoints_Retired(t *testing.T) {
 		api := newTestRestAPIWithHome(t)
 		t.Setenv("OMNIPUS_BEARER_TOKEN", packageTestBearer)
 		// S-101 Given: a data folder whose stored trust is block_unverified.
-		api.agentLoop.GetConfig().Sandbox.SkillTrust = config.SkillTrustBlockUnverified
+		api.agentLoop.GetConfig().Sandbox.SkillTrust = config.SkillTrustLevel("block_unverified")
 		policiesBefore := normalizedPolicies(api.agentLoop.GetConfig().Sandbox.ToolPolicies)
 
 		mux := http.NewServeMux()
@@ -107,13 +116,20 @@ func TestLegacySecurityEndpoints_Retired(t *testing.T) {
 				"S-101 / C-22 row 6: %s %s is retired and must answer 404", tc.method, tc.path)
 		}
 
+		// Instrument: the route table is populated. The four 404s above are then
+		// the retired paths' own answer and not the answer of an empty table.
+		control := httptest.NewRecorder()
+		mux.ServeHTTP(control, packageAuthRequest(t, http.MethodGet, "/api/v1/security/permissions", nil))
+		require.NotEqual(t, http.StatusNotFound, control.Code,
+			"instrument: GET /security/permissions is served by the same table, so a 404 on a retired path means that path is not registered")
+
 		// "nothing is stored": the PUT attempts leave sandbox.skill_trust at
 		// the given block_unverified and sandbox.tool_policies untouched.
 		// Read the LIVE config after the calls — the legacy PUTs trigger a
 		// reload that replaces the config object, so a pointer captured
 		// before the calls would read a stale snapshot.
 		after := api.agentLoop.GetConfig()
-		require.Equal(t, config.SkillTrustBlockUnverified, after.Sandbox.SkillTrust,
+		require.Equal(t, config.SkillTrustLevel("block_unverified"), after.Sandbox.SkillTrust,
 			"S-101: nothing is stored — the retired PUT must not change sandbox.skill_trust")
 		require.Equal(t, policiesBefore, normalizedPolicies(after.Sandbox.ToolPolicies),
 			"S-101: nothing is stored — the retired tool-policies PUT must not change sandbox.tool_policies")
@@ -199,7 +215,7 @@ func TestLegacySecurityEndpoints_Retired(t *testing.T) {
 
 // scanLegacySecurityPathCallers walks the four spec-named roots under root,
 // skipping generated/build subtrees and comment-only lines, and returns one
-// "path:line :: matched line" entry per offending file.
+// entry per offending file, shaped path:line :: matched line.
 func scanLegacySecurityPathCallers(t *testing.T, root string) []string {
 	t.Helper()
 	skipPaths := map[string]bool{

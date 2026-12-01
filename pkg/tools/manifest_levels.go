@@ -7,23 +7,20 @@ package tools
 // Skills & Tools C-1, C-15: the stored levels decide what each turn
 // advertises. One authority (ToolSurface) answers, per tool, whether its
 // definition is sent, which manifest line lists it and whether ToolSearch
-// can find it. A home the tool-loading conversion has not reached yet (no
-// sandbox.tool_visibility stored) keeps the pre-conversion tiers until the
-// boot upgrade writes the levels.
+// can find it. A tool with no stored level has its fresh-install starting
+// level (C-6, Dataset D7 row 18), the level the self-heal stores for it.
 
 import (
 	"fmt"
 	"hash/fnv"
-	"slices"
 	"sort"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
-// ToolSurface is one turn's stored tool levels. Levels is nil before the
-// conversion (legacy tiers apply).
+// ToolSurface is one turn's stored tool levels. Levels is nil when no level
+// could be read; every tool then has its fresh-install starting level.
 type ToolSurface struct {
 	Levels map[string]string
 }
@@ -37,23 +34,14 @@ func ReadToolSurface(home string) (ToolSurface, error) {
 	return ToolSurface{Levels: v.Tools}, nil
 }
 
-// registeredToolSurface reads the levels of the registered turn policy
-// home (the same home ToolSearch's skill hits read). No home: legacy.
-func registeredToolSurface() (ToolSurface, error) {
-	base, ok := sandbox.RegisteredTurnPolicyBase()
-	if !ok || base.HomePath == "" {
-		return ToolSurface{}, nil
-	}
-	return ReadToolSurface(base.HomePath)
-}
-
-// Leveled reports whether stored levels drive this surface.
+// Leveled reports whether stored levels were read for this surface.
 func (s ToolSurface) Leveled() bool { return s.Levels != nil }
 
-// LevelOf returns the stored level of name ("" before the conversion).
+// LevelOf returns the level of name: its stored level, or its fresh-install
+// starting level when the surface holds no levels.
 func (s ToolSurface) LevelOf(name string) string {
 	if s.Levels == nil {
-		return ""
+		return config.FreshInstallToolLevel(name)
 	}
 	return config.ResolveToolVisibility(name, s.Levels)
 }
@@ -62,10 +50,7 @@ func (s ToolSurface) LevelOf(name string) string {
 // infrastructure; a full level is sent every turn; every other level is
 // loaded on demand.
 func (s ToolSurface) TierOf(name string) ManifestTier {
-	if s.Levels == nil {
-		return ToolManifestTier(name)
-	}
-	if slices.Contains(InfraManifestToolNames(), name) {
+	if IsInfraManifestTool(name) {
 		return ManifestInfra
 	}
 	if s.LevelOf(name) == config.VisibilityFull {
@@ -80,8 +65,8 @@ func (s ToolSurface) Searchable(name string) bool {
 	return s.TierOf(name) == ManifestLazy
 }
 
-// Stamp is a short fingerprint of the stored levels ("" before the
-// conversion), for caches keyed by what the levels say.
+// Stamp is a short fingerprint of the stored levels ("" when none were
+// read), for caches keyed by what the levels say.
 func (s ToolSurface) Stamp() string {
 	if s.Levels == nil {
 		return ""
@@ -150,14 +135,10 @@ func (s ToolSurface) Plan(name, description string, denied bool) LevelPlan {
 	}
 }
 
-// BuildManifest renders the "More tools" block for this surface: the
-// pre-conversion tiers through BuildCompressedManifest, else one line per
-// not-loaded tool at name_only or name_and_description, grouped by
+// BuildManifest renders the "More tools" block for this surface: one line
+// per not-loaded tool at name_only or name_and_description, grouped by
 // category. "" when nothing is listed.
 func (s ToolSurface) BuildManifest(available []Tool, loaded map[string]bool) string {
-	if s.Levels == nil {
-		return BuildCompressedManifest(available, loaded)
-	}
 	grouped := make(map[ToolCategory][]string)
 	for _, t := range available {
 		n := t.Name()

@@ -60,36 +60,56 @@ func TestSkill_ResolvedAllowAcrossSeededRoster(t *testing.T) {
 }
 
 // TestSkill_ResolvedAllow_FreshCustomAgent verifies a newly created custom
-// agent — with NO explicit Skill policy in its own request payload — still
-// resolves Skill "allow" purely from NewCustomAgentToolsCfg's seed, the
-// shared structural-floor entry used by BOTH agent-creation paths (the REST
-// POST /api/v1/agents handler and the LLM-driven system.agent.create tool).
-// Mirrors TestToolSearch_ResolvedAllow_FreshCustomAgent's identical shape for
-// ToolSearch.
+// agent — with NO explicit Skill policy in its own request payload — stores
+// NO per-agent Skill value (NewCustomAgentToolsCfg is the shared seed of BOTH
+// agent-creation paths, the REST POST /api/v1/agents handler and the
+// LLM-driven system.agent.create tool) and still resolves Skill "allow"
+// through the real compositor merge with the reconciled global ceiling.
+//
+// Reconciled for the Skills & Tools redesign (#1963, spec C-21 row "per-agent
+// Skill tool value": "The core-agent seeds no longer write it"; C-19: a
+// per-agent Skill value is the only old-shape mark of an agent record). The
+// earlier body resolved the seed map alone and expected the seed to carry the
+// allow itself (ADR-090's every-seat floor); that is the retired rule, not a
+// weaker one: the capability the test guards (a fresh agent can load a
+// skill's content at all) is unchanged and is still asserted.
 func TestSkill_ResolvedAllow_FreshCustomAgent(t *testing.T) {
 	custom := coreagent.NewCustomAgentToolsCfg()
 	require.NotNil(t, custom, "NewCustomAgentToolsCfg must return a non-nil cfg")
 
+	_, stored := custom.Builtin.Policies["Skill"]
+	assert.False(t, stored,
+		"C-21: a fresh custom agent's seed must hold no per-agent Skill value (it has no permission of its own)")
+
+	cfg := config.DefaultConfig()
+	require.True(t, coreagent.SeedConfig(cfg))
 	polCfg := &tools.ToolPolicyCfg{
-		Policies: custom.Builtin.Policies,
+		Policies:       custom.Builtin.Policies,
+		GlobalPolicies: globalPolicyMap(cfg),
 	}
 	assert.Equal(t, "allow", tools.ResolveEffectivePolicy(polCfg, "Skill"),
-		"a freshly created custom agent must resolve Skill allow from its own seeded policy")
+		"a freshly created custom agent must resolve Skill allow through the real compositor merge with the global ceiling")
 }
 
-// TestSkill_Worker_InheritsGlobalCeiling_NoRedundantEntry verifies that the
-// Worker seed records an explicit Allow entry for Skill, as required by the
-// ADR-090 discovery/skill-loading floor. The historical test name is retained.
+// TestSkill_Worker_InheritsGlobalCeiling_NoRedundantEntry verifies what its
+// name says: the Worker seed stores NO per-agent Skill entry and resolves
+// Skill allow by inheriting the global ceiling.
+//
+// Reconciled for the Skills & Tools redesign (#1963, spec C-21: "The
+// core-agent seeds no longer write it"; test table row 71: "no seed writes a
+// per-agent Skill value (NM-03)"). The earlier body asserted an explicit
+// per-agent Allow entry (ADR-090's every-seat Skill floor, recorded in the
+// seed); that rule is retired, and the name is the older, now-correct one.
 func TestSkill_Worker_InheritsGlobalCeiling_NoRedundantEntry(t *testing.T) {
 	cfg := config.DefaultConfig()
 	require.True(t, coreagent.SeedConfig(cfg))
 
 	worker := findSeeded(t, cfg, string(coreagent.IDWorker))
 	require.NotNil(t, worker.Tools, "Worker must carry an explicit tools policy")
-	p, hasExplicitEntry := worker.Tools.Builtin.Policies["Skill"]
-	assert.True(t, hasExplicitEntry, "ADR-090 records the every-seat Skill floor explicitly")
-	assert.Equal(t, config.ToolPolicyAllow, p)
+	_, hasExplicitEntry := worker.Tools.Builtin.Policies["Skill"]
+	assert.False(t, hasExplicitEntry,
+		"C-21: the Worker seed must hold no per-agent Skill value; it inherits the global ceiling")
 
 	assert.Equal(t, "allow", resolveFor(t, cfg, string(coreagent.IDWorker), "Skill", nil),
-		"(Worker, Skill) must resolve allow")
+		"(Worker, Skill) must resolve allow through the global ceiling")
 }

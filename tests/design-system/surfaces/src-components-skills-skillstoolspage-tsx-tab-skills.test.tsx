@@ -13,8 +13,9 @@
 // at b27c64109): S-45 and User Story 6 AS1 (tab names carry counts), S-57 and US-6
 // AS2 / US-7 AS7 (grouping, counts, collapsed, no empty category), S-26 and US-4 AS1
 // (the Unverified skills block comes first with all three meanings visible), S-66 and
-// US-10 AS1 (loading), the "Skills tab" row of "UI Screens and States" (empty, error,
-// partial) and S-131 (unfinished upgrade). No expected value was read from the page.
+// US-10 AS1 (loading) and the "Skills tab" row of "UI Screens and States" (empty, error,
+// partial). The unfinished-upgrade state (S-131) is retired with the notice itself (founder
+// rule 2026-11-28, spec C-19 "Nothing is left behind"). No expected value was read from the page.
 //
 // Asserted elsewhere (Part H, rulings F3 and F4): the ORDER of the tabs, Skills,
 // External tools (MCP), Omnipus tools (S-45, US-6 AS1, FR-001), is pinned in
@@ -28,6 +29,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { screen, waitFor, within } from '@testing-library/react'
 import type { ComponentType } from 'react'
 import { ApiError } from '@/lib/api-error'
+import type { SkillCategory } from '@/lib/api/generated/openapi-types'
 import { useUiStore } from '@/store/ui'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -52,7 +54,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 import * as api from '@/lib/api'
 import { useSkillPermissionNetwork } from '../../helpers/skill-permission-network'
 import {
-  NEVER, groupDisclosures, groupName, headerReadings, openGroup, reading, renderPage, requireSkillsToolsPage,
+  NEVER, groupDisclosures, headerReadings, openGroup, reading, renderPage, requireSkillsToolsPage,
   resetWorld, serveWorld, service, serviceTools, skill, tool, world,
 } from './skills-tools-harness'
 
@@ -66,7 +68,7 @@ const permissions = useSkillPermissionNetwork(() => ({
 
 let Page: ComponentType
 beforeEach(async () => {
-  Page = await requireSkillsToolsPage('skills-tools-redesign-spec S-45, S-57, S-26, S-66, S-131 and the "Skills tab" row of UI Screens and States')
+  Page = await requireSkillsToolsPage('skills-tools-redesign-spec S-45, S-57, S-26, S-66 and the "Skills tab" row of UI Screens and States')
   vi.resetAllMocks()
   useUiStore.setState({ toasts: [] })
   resetWorld()
@@ -74,6 +76,24 @@ beforeEach(async () => {
 })
 
 const CHOICES = /^(allow|ask|deny)$/i
+
+// Every Allow / Ask / Deny control on the page. The permission badges of the rows are toggle buttons; the three
+// choices of the trust block are radios (spec "Accessibility and Keyboard": a radio group of three badges). A check
+// that every choice is disabled has to look at both roles, or it passes without ever seeing the trust block (Part I:
+// the page draws radios there now, and a button-only query returned nothing for the block).
+const choiceControls = () => [
+  ...screen.queryAllByRole('button', { name: CHOICES }),
+  ...screen.queryAllByRole('radio', { name: CHOICES }),
+]
+
+// The 13 category ids and the name each shows, in the wireframe's order (SKILL_CATS, then UNCAT). The names are
+// literal here; they are never read from the page (see the category test below for the oracles).
+const CATEGORY_NAMES: ReadonlyArray<readonly [SkillCategory, string]> = [
+  ['tools', 'Tools'], ['business', 'Business'], ['development', 'Development'], ['testing_security', 'Testing & Security'],
+  ['data_ai', 'Data & AI'], ['devops', 'DevOps'], ['documentation', 'Documentation'], ['content_media', 'Content & Media'],
+  ['research', 'Research'], ['lifestyle', 'Lifestyle'], ['databases', 'Databases'], ['blockchain', 'Blockchain'],
+  ['uncategorised', 'Uncategorised'],
+]
 
 describe('Skills tab surface unit contract', () => {
   it('S-45 US-6 AS1: the page opens on Skills and every tab name carries its count', async () => {
@@ -111,28 +131,25 @@ describe('Skills tab surface unit contract', () => {
     expect(screen.queryByRole('button', { name: /^blockchain/i })).toBeNull()
   })
 
-  // Part H (architect ruling F5; team-lead's wording pin). The spec's Assumptions (line 3326 at b27c64109) write
-  // the categories of the built-in skills as "Tools", "Business", "Research", "Testing & Security" and
-  // "Content & Media"; US-7 AS7 and S-104 write "Uncategorised". S-57 prints its group headers in capitals
-  // (RESEARCH 1, TOOLS 12, UNCATEGORISED 31): that is the look, and the capitals come from CSS (ruling F5), so
-  // the text of the name is compared as the spec spells it in prose, ampersand included. The ids are the
-  // SkillCategory values of the contract. Only these six names are pinned. The spec also writes Lifestyle
-  // (S-17, S-98, S-104) and Blockchain (S-57), for which this fixture has no skill, and writes no display name
-  // at all for five of the 13 ids (development, data_ai, devops, documentation, databases); that is reported
-  // as a spec gap in the pack.
-  it('Spec line 3326 and S-57: the category names the spec writes are the names a group header shows, ampersand included', async () => {
-    world.skills = [
-      skill('one-tools', { category: 'tools' }),
-      skill('one-business', { category: 'business' }),
-      skill('one-research', { category: 'research' }),
-      skill('one-testing', { category: 'testing_security' }),
-      skill('one-content', { category: 'content_media' }),
-      skill('one-none', { category: 'uncategorised' }),
-    ]
+  // Part H (architect ruling F5; team-lead's wording pin), widened in Part I (team-lead Q2: pin all 13). The
+  // ids are the SkillCategory values of the contract; the name is what a group header shows. S-57 prints its
+  // group headers in capitals (RESEARCH 1, TOOLS 12, UNCATEGORISED 31): that is the look, and the capitals come
+  // from CSS (ruling F5), so a name is compared as the spec spells it in prose, ampersand included. Oracles:
+  // the spec at b27c64109 writes eight of the 13 (Assumptions, line 3326: Tools, Business, Research, Testing &
+  // Security, Content & Media; US-7 AS7 and S-104: Uncategorised; S-17, S-98, S-104: Lifestyle; S-57:
+  // Blockchain) and no display name for the other five (development, data_ai, devops, documentation,
+  // databases, spec gap in the pack). For those five, and as the cross-check on the other eight, the oracle is
+  // the founder-approved wireframe, coordination repo handoffs/ui-redesign/skills-tools-wireframe/app.js:
+  // SKILL_CATS = Tools, Business, Development, Testing & Security, Data & AI, DevOps, Documentation, Content &
+  // Media, Research, Lifestyle, Databases, Blockchain, and UNCAT = Uncategorised (spec-sync item for the PR
+  // notes). Category number n holds n skills, so each header reads "<name> <n>" and ties its name to its own id.
+  it('Spec line 3326, S-57 and the approved wireframe: all 13 category names are the names a group header shows, ampersand included', async () => {
+    world.skills = CATEGORY_NAMES.flatMap(([category], at) =>
+      Array.from({ length: at + 1 }, (_, i) => skill(`${category}-${i}`, { category })))
     renderPage(Page)
 
-    await waitFor(() => expect(groupDisclosures()).toHaveLength(6))
-    expect(groupDisclosures().map(groupName).sort()).toEqual(['Business', 'Content & Media', 'Research', 'Testing & Security', 'Tools', 'Uncategorised'])
+    await waitFor(() => expect(groupDisclosures()).toHaveLength(13))
+    expect(groupDisclosures().map(reading).sort()).toEqual(CATEGORY_NAMES.map(([, name], at) => `${name} ${at + 1}`).sort())
   })
 
   it('US-6 AS2: category groups start collapsed and draw no skill row until one is opened', async () => {
@@ -157,7 +174,7 @@ describe('Skills tab surface unit contract', () => {
     // First block: it comes before the search field in the page.
     expect(block.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING, 'the block precedes the search field').toBeTruthy()
     expect(within(block).getByText('Unverified skills')).toBeInTheDocument()
-    expect(within(block).getAllByRole('button', { name: CHOICES }).map((button) => button.textContent)).toEqual(['Allow', 'Ask', 'Deny'])
+    expect(within(block).getAllByRole('radio', { name: CHOICES }).map((radio) => radio.textContent)).toEqual(['Allow', 'Ask', 'Deny'])
     // S-26's And: the three lines, each visible at once.
     for (const line of [
       'Unverified skills install and load without a check.',
@@ -177,7 +194,7 @@ describe('Skills tab surface unit contract', () => {
     for (const filter of [/^permission/i, /^what the model sees/i]) {
       for (const button of screen.getAllByRole('button', { name: filter })) expect(button, `filter ${filter} is disabled`).toBeDisabled()
     }
-    for (const badge of screen.queryAllByRole('button', { name: CHOICES })) expect(badge, 'no badge is enabled while loading').toBeDisabled()
+    for (const badge of choiceControls()) expect(badge, 'no badge or trust choice is enabled while loading').toBeDisabled()
   })
 
   it('UI states Empty: with no skill the trust block stays and the tab says No skills installed with Browse the catalog', async () => {
@@ -196,7 +213,7 @@ describe('Skills tab surface unit contract', () => {
 
     expect(await screen.findByText(cause)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /^retry$/i })).toBeEnabled()
-    for (const badge of screen.queryAllByRole('button', { name: CHOICES })) expect(badge, 'no badge is enabled after a failed load').toBeDisabled()
+    for (const badge of choiceControls()) expect(badge, 'no badge or trust choice is enabled after a failed load').toBeDisabled()
     expect(permissions().patches(), 'nothing was written').toEqual([])
   })
 
@@ -211,37 +228,5 @@ describe('Skills tab surface unit contract', () => {
     const row = await screen.findByTestId('skill-row-weather')
     for (const badge of within(row).queryAllByRole('button', { name: CHOICES })) expect(badge, 'a row is read-only without permissions').toBeDisabled()
     expect(permissions().patches(), 'nothing was written').toEqual([])
-  })
-
-  it('S-131 UI states Partial: an unfinished upgrade names the agents and says their old skill limits still apply', async () => {
-    world.skills = [skill('weather')]
-    // C-2 PermissionSettings.upgrade_unfinished: two entries, served by the permissions endpoint.
-    ;(permissions().stored as unknown as Record<string, unknown>).upgrade_unfinished = [
-      { agent_id: 'mia', reason: 'write_failed' },
-      { agent_id: 'jim', reason: 'unreadable' },
-    ]
-    vi.mocked(api.fetchAgents).mockResolvedValue([
-      { id: 'mia', name: 'Mia', type: 'custom', status: 'active' },
-      { id: 'jim', name: 'Jim', type: 'custom', status: 'active' },
-    ] as unknown as Awaited<ReturnType<typeof api.fetchAgents>>)
-    renderPage(Page)
-
-    // S-131, verbatim.
-    expect(
-      await screen.findByText(
-        'The upgrade has not finished for 2 agents: Mia (its settings file could not be saved), Jim (its settings file could not be read). Their old skill limits still apply.',
-        { exact: false },
-      ),
-    ).toBeInTheDocument()
-  })
-
-  it('S-131 control: with no unfinished upgrade the Skills tab shows no upgrade notice', async () => {
-    world.skills = [skill('weather')]
-    renderPage(Page)
-
-    // Settled: the permissions were read and the tab shows its group.
-    await waitFor(() => expect(permissions().seen.filter(({ method }) => method === 'GET').length).toBeGreaterThan(0))
-    await waitFor(() => expect(headerReadings()).toEqual(['tools 1']))
-    expect(screen.queryByText(/The upgrade has not finished/)).toBeNull()
   })
 })

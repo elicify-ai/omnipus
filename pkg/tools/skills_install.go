@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/elicify-ai/omnipus/pkg/utils"
@@ -32,7 +33,10 @@ type InstallSkillTool struct {
 	// directory, whereas this is always the same fixed global directory
 	// regardless of which agent or turn is calling.
 	globalSkillsDir string
-	mu              sync.Mutex
+	// skillTrust reads the live trust setting for unverified skills
+	// (SetSkillTrust); nil refuses every unverified skill (fail closed).
+	skillTrust func() config.SkillTrustLevel
+	mu         sync.Mutex
 }
 
 // publishInstalledSkill is a test-only override of the publication step,
@@ -64,6 +68,23 @@ func NewInstallSkillTool(registryMgr *skills.RegistryManager, globalSkillsDir st
 		mu:              sync.Mutex{},
 	}
 }
+
+// SetSkillTrust gives the tool the live trust setting for unverified skills
+// (Skills & Tools C-3). Under Deny an unverified skill is refused before
+// publication and before any approval card, with the same text as the
+// screen and REST install. Without a trust source the tool fails closed: an
+// unverified skill is refused once staged, before publication and before any
+// card; a verified skill still installs (team-lead ruling R2, 2026-11-28).
+func (t *InstallSkillTool) SetSkillTrust(trust func() config.SkillTrustLevel) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.skillTrust = trust
+}
+
+// installTrustUnavailableText is the refusal of an unverified skill when the
+// tool has no trust setting to apply (fail closed, R2): it cannot tell whether
+// the skill is allowed. The C-3 Deny sentence would be untrue here.
+const installTrustUnavailableText = "Skill trust is not available, so this unverified skill was not installed."
 
 // stagingDirName is the dedicated, non-scanned subdirectory of the global
 // skills directory that install_skill stages downloads into. It lives one
@@ -328,6 +349,14 @@ func (t *InstallSkillTool) stage(ctx context.Context, req *installRequest) (*sta
 	}
 	if result.IsMalwareBlocked {
 		return fail(ErrorResult(fmt.Sprintf("skill %q is flagged as malicious and cannot be installed", req.slug)))
+	}
+	if !result.Verified {
+		if t.skillTrust == nil {
+			return fail(ErrorResult(installTrustUnavailableText))
+		}
+		if t.skillTrust() == config.SkillTrustDeny {
+			return fail(ErrorResult(skills.InstallTrustDenyText))
+		}
 	}
 	revision, err := skills.ContentRevision(stageDir)
 	if err != nil {

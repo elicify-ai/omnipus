@@ -15,6 +15,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -46,7 +47,7 @@ func TestT19_ConfigureRejectsOutboundInAnySpelling_S34(t *testing.T) {
 					// not an unrelated reason to refuse the request.
 					inst.TokenRef = cfg.Channels["line.healthy"].ChannelAccessTokenRef
 					cfg.Channels[id] = inst
-					return config.SaveConfig(f.f1277.configPath, cfg)
+					return cfgfile.Save(f.f1277.configPath, cfg)
 				}))
 				control := t14Request(t, f, http.MethodPut, "/api/v1/channels/"+id+"/configure", `{"allow_from":["control"]}`, true)
 				require.Equal(t, http.StatusOK, control.Code, "instrument: this complete disabled instance can save ordinary fields: %s", control.Body.String())
@@ -77,7 +78,7 @@ func TestT19_ConfigureSaveWithoutOutboundKeepsStoredList_GuardRule3(t *testing.T
 		inst := cfg.Channels["line.healthy"]
 		inst.Outbound = &config.ChannelOutboundConfig{Policy: "reply_only", Targets: []string{}}
 		cfg.Channels["line.healthy"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	before := readOutboundConfigChannelsFile(t, f)
 	beforeInst, ok := before["line.healthy"].(map[string]any)
