@@ -47,7 +47,7 @@ async function openSettings(page: Page, search = '') {
  */
 async function jumpToRow(page: Page, query: string, sectionHeading: string, rowId: string) {
   await openSettings(page)
-  await page.getByTestId('settings-search').fill(query)
+  await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill(query)
   await page.getByTestId('settings-search-results').getByRole('link').first().click()
   await expect(page.getByRole('heading', { name: sectionHeading, level: 2 })).toBeVisible({ timeout: 10_000 })
   const row = page.locator(`[data-settings-row="${rowId}"]`)

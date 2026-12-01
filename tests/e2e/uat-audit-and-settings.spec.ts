@@ -230,30 +230,19 @@ test.describe('operator controls', () => {
    *   because that is what lets the suite drive onboarding before an admin
    *   account exists.
    *
-   * So the endpoint CANNOT return settings here. The previous version of this
-   * test asked the panel to render loaded content anyway, and once the panel was
-   * fixed to say WHY a load failed instead of rendering blank (3f3068104) that
-   * correct behaviour is what the assertion caught. Its own guard against a
-   * blank read could not have saved it either: it looked for "Could not load
-   * performance settings", a string the product has never emitted — the real
-   * wording is "Failed to load performance settings".
+   * These two rows intentionally keep that real refusal as their error-path
+   * premise; the persistence journeys use the existing non-bypass fixture.
    *
-   * Turning bypass off for the suite was rejected: it is load-bearing for
-   * onboarding and for auth.spec.ts (c), which asserts the bypass banner itself,
-   * and RequireNotBypass is a deliberate security control.
-   *
-   * The UAT-37 property is therefore checked in the two places it CAN be:
-   *
-   *   (e1) unintercepted — the real 503 must be EXPLAINED, never blank and never
-   *        a number, which is the 3f3068104 guarantee in its real environment;
-   *   (e2) intercepted — the shipped bundle, handed the payload a genuinely
-   *        unconfigured install produces, must render "automatic" and must not
-   *        present the backstop integer as a recommendation.
-   *
-   * (e2) follows the interception precedent this file already sets for the audit
-   * log above: the gateway cannot supply the state, so the state is supplied and
-   * the REAL rendering is what gets asserted. The component-level twin lives in
-   * src/components/settings/PerformanceSection.autoDefault.test.tsx.
+   * (e1) follows Settings FR-066: name the failed Agents and goals group,
+   * quote the cause and offer Retry; never invent loaded capacity.
+   * (e2) keeps the existing GET-only HTTP seam to supply an unset limit.
+   * The independent oracle is the approved Settings wireframe app.js::limits
+   * (spec UI Screens and States): the editable value is empty with No limit,
+   * while a separate Currently in use card may show the running backstop.
+   * Calling that backstop a recommendation, or filling it into the editable
+   * field as if the operator configured it, is the regression under test.
+   * The old global ban on the digits 2000 contradicted that running-value
+   * card. No new state, production mock, or persistence seam is introduced.
    */
   async function openPerformanceTab(page: Page) {
     await page.goto('/#/settings?tab=performance');
@@ -280,7 +269,11 @@ test.describe('operator controls', () => {
     // from "this install has no performance settings" to the operator reading
     // it. Asserting the Retry control (not just the sentence) also proves the
     // error branch rendered in full rather than a stray toast.
-    await expect(panel).toContainText(/Failed to load performance settings/i);
+    // FR-066: name the failed group and quote the real server cause. The
+    // former flat Performance tab's title is no longer the group name.
+    const failed = panel.getByTestId('performance-load-error');
+    await expect(failed).toContainText('Agents and goals');
+    await expect(failed).toContainText('this action is disabled while dev_mode_bypass is active');
     await expect(panel.locator('[data-testid="performance-retry-btn"]')).toBeVisible();
 
     // And even while failing it must not invent capacity.
@@ -288,7 +281,7 @@ test.describe('operator controls', () => {
     await expect(panel).not.toContainText(/2000 parallel agents/);
   });
 
-  test('(e2) an unconfigured install shows "automatic", never a 2000-shaped recommendation', async ({
+  test('(e2) an unconfigured limit stays empty, with the running backstop separate and never a recommendation', async ({
     page,
   }) => {
     // Exactly what getPerformance (pkg/gateway/rest_performance.go) returns on
@@ -298,10 +291,9 @@ test.describe('operator controls', () => {
     // OS-thread backstop, and max_parallel_agents_configured:false is the only
     // thing distinguishing this from an operator who deliberately typed 2000.
     //
-    // The backstop is put in BOTH integers on purpose. This payload hands the
-    // SPA the very number the shipped defect displayed, so an assertion that
-    // "2000 parallel agents" is absent can only pass if the SPA is genuinely
-    // reading max_parallel_agents_configured rather than rendering the integer.
+    // Both integers deliberately carry the old backstop, while configured is
+    // false. The editable value MUST stay empty; the separate running card
+    // must truthfully show the effective number (approved wireframe::limits).
     await page.route('**/api/v1/performance', async (route) => {
       if (route.request().method() !== 'GET') {
         await route.continue();
@@ -327,18 +319,14 @@ test.describe('operator controls', () => {
     await expect(panel.locator('[data-testid="performance-retry-btn"]')).toHaveCount(0);
     await expect(panel).toContainText(/Max parallel agents/i);
 
-    // The UAT-37 property itself. The backstop integer must not appear AT ALL
-    // — not as a recommendation, not as the effective value, not in the input.
-    // Under this payload 2000 has no legitimate source other than the field
-    // the panel is required to ignore, so the bare-number assertion is the
-    // strongest available here and carries no false positives.
-    //
-    // (Deliberately NOT a bare /Recommended/i: the Tool-loading control below
-    // says "Smaller messages, lower token use. Recommended." about an entirely
-    // different setting, and a guard that trips on it would be reporting the
-    // wrong defect. MEASURED — that is exactly what the first draft did.)
-    await expect(panel).toContainText(/automatic/i);
+    // Spec UI Screens and States delegates wording to app.js::limits:
+    // unset is not a configured 2000, but the running backstop is not hidden.
+    const parallel = panel.getByRole('spinbutton', { name: 'Max parallel agents', exact: true });
+    await expect(parallel).toHaveValue('');
+    await expect(parallel).toHaveAttribute('placeholder', 'No limit');
+    await expect(panel.getByText('Empty means no fixed limit. 1 or more. Above 2,000 the server may run out of threads.', { exact: true })).toBeVisible();
+    await expect(panel.getByText('Currently in use: 2000 parallel agents · without a limit, the number is bounded by available memory.', { exact: true })).toBeVisible();
     await expect(panel).not.toContainText(/Live system recommendation/i);
-    await expect(panel).not.toContainText('2000');
+    await expect(parallel, 'UAT-37: the physical backstop must never become the editable configured limit').not.toHaveValue('2000');
   });
 });
