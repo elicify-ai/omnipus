@@ -1,6 +1,6 @@
 # Feature Specification: Notifications and chat system messages
 
-**Created**: 2026-10-30 · **Revised**: 2026-10-31 (grill round-1 fix); 2026-11-01 (grill round-2 correction — the one final fix round; no third grill); 2026-11-05 (founder answers NS1, OQ-1, OQ-2 applied as D81–D83; W1 applied as D84); 2026-11-15 (**#1857 amendment — draft for review**: §13.8 turn-failure kinds and wording, FR-092/FR-093, §30.4 open questions, D85 placeholder — pending founder review); 2026-11-15 (**#1857 correction pass 1** after the architect read: the curated-text-on-`unknown` mechanism fixed (F-1), per-surface table added (§13.8.4), CLI classification pinned to a CLI-only function (R-2), A4/A5 narrowed per R-4, FR-093 restated to the no-stderr-on-the-wire status quo (R-7/OQ-1857-7), missing kinds M1–M10 added, wording fixes W1–W15, Mac team comment folded in); 2026-11-15 (**#1857 grill round-1 fix**: save stages split by observed producer (MAJ-001), resume/workspace causes separated (MAJ-002), parent surfaces separated — lifecycle summary / completion message / tool result (MAJ-003), the unknown-guard oracle corrected and split (MAJ-004), the §13.8.5 disposition matrix added (MAJ-005), integration tests from the real adapters + UAT rows (MAJ-006), upstream-refused attribution restored to `ambiguous` per R-2 (MAJ-007), nonfatal CLI diagnostics given their own state (MAJ-008); MIN-001…003 applied; §30.4 holds Q1–Q4 for the founder — until the answers the spec text follows the status quo); 2026-11-15 (**#1857 grill round-2 final fix** — the one final fix round: every save/goal disposition bound to the exact failed operation and caller, not the shared reporter (R2-MAJ-001) — the terminal continuation-stop failure split from the continuing receipt loss (new B23), finalization-without-an-answer (new B21) and the active-turn goal-read refusal (new B22) given their own rows, the completed-answer save bound to the finalize branches including the direct `Sessions.Save` emission, the late gateway failure marked turn-failing (B20); the builtin-only duplicate exemption removed — one code `tool_assembly_duplicate`, attribution `ambiguous`, two truthful variants, no generic negative control (R2-MAJ-003); B16 completed to four classes with the new `delegation_start_failed` storage refusal and W14's `{cli}` slots fixed (R2-MAJ-004); C11's baseline corrected — a nonfatal diagnostic currently emits/persists an error line — and the Settings disposition pinned with its retained failed-test behaviour (R2-MAJ-005); W15's re-run advice replaced with check-the-existing-result (R2-MAJ-006); the duplicated-argument Settings acceptance case added (R2-MIN-001); recounted 41 kinds, 27 can end generic today; §36 holds the round-2 dispositions); 2026-11-15 (**#1857 narrow correction after the independent check** — chief ruling A, not a new grill: every execution-state claim re-bound to the caller that decides it — B11's "answered" gated on a non-empty model response the emitter must carry (the `appendFinalModelResponse` branch runs for empty and default-response turns too), the direct `Sessions.Save` failure moved to B21 with no answer-state fact (it emits via `TranslateLLMError`, not the shared reporter, and is shared by stopped-silent, truncated-empty, default-response and answered turns), the stopped-silent-calls-the-reporter claim withdrawn, B14's "no active turn" scoping corrected (the mid-turn rubric-budget note reports inside an active turn and the turn continues), B7 bound to the root admission with the mid-turn steering-admission producer given its own truthful variant, B16's classes re-partitioned by error identity (`errors.Is` on the sentinels — the resume sentinel is returned from `reserveExternalConversation`, `beginExternalRun` and `driverForRun`, not only `startAndDrain`), B10's variants re-keyed to MCP-involved vs no-MCP-involved (all the code records is `CategoryMCP` vs everything else — "operator-configured"/"internal defect" removed as not decided by code), B19's "non-terminal" qualified by the shared reporter's `markTurnFailed` flag, B21/B22/B23 proposed copy reworded so no blind re-run is invited after earlier tool rounds, the six remaining `messageNotSavedError` producers given a named residual row B24 in the T-54 allow-list with per-site reasons, and `agent_request_limit` removed from the matrix-code list until OQ-1857-5 decides its scope; recounted 42 kinds, 28 can end generic today); 2026-11-18 (**#1857 amendment — founder answers applied (spec only)**: E1 = OQ-1857-1 **B** — an outside program's own error text never reaches the chat, fixed safe sentences only; E2 = OQ-1857-5 **A** — the own-rate-limiter correction B3/W11 is in scope, `agent_request_limit` restored to the contract list with its matrix row and oracle; E3 = OQ-1857-7 **A by chief ruling** (not answered by the founder's form; ruled to fit E1 B — technical details carry only program name, exit status, failure kind); E4 = OQ-1857-8 **A** — the pattern is kept, W1–W16 stay proposed until the founder reviews the corrected examples, exact-copy manifest tests wait for that review; E5 — the duplicate-flag prevention follow-up is issue #1880; E6 — no issue filed for the reserved `delegated_task_limit`, filing promises withdrawn; sec2 A — the two raw-error-text failure cases folded in as B25/B26 under the fail-closed copy rule, raw text in the server log only, and the already-compliant `stop_pending`/`secret_resume_pending` producers named; Settings-path gap G7 added to §37; recounted 44 kinds, 30 can end generic today); 2026-11-30 round-3 code-grounding corrections; three landings per founder N1b = A
+**Created**: 2026-10-30 · **Revised**: 2026-10-31 (grill round-1 fix); 2026-11-01 (grill round-2 correction — the one final fix round; no third grill); 2026-11-05 (founder answers NS1, OQ-1, OQ-2 applied as D81–D83; W1 applied as D84); 2026-11-15 (**#1857 amendment — draft for review**: §13.8 turn-failure kinds and wording, FR-092/FR-093, §30.4 open questions, D85 placeholder — pending founder review); 2026-11-15 (**#1857 correction pass 1** after the architect read: the curated-text-on-`unknown` mechanism fixed (F-1), per-surface table added (§13.8.4), CLI classification pinned to a CLI-only function (R-2), A4/A5 narrowed per R-4, FR-093 restated to the no-stderr-on-the-wire status quo (R-7/OQ-1857-7), missing kinds M1–M10 added, wording fixes W1–W15, Mac team comment folded in); 2026-11-15 (**#1857 grill round-1 fix**: save stages split by observed producer (MAJ-001), resume/workspace causes separated (MAJ-002), parent surfaces separated — lifecycle summary / completion message / tool result (MAJ-003), the unknown-guard oracle corrected and split (MAJ-004), the §13.8.5 disposition matrix added (MAJ-005), integration tests from the real adapters + UAT rows (MAJ-006), upstream-refused attribution restored to `ambiguous` per R-2 (MAJ-007), nonfatal CLI diagnostics given their own state (MAJ-008); MIN-001…003 applied; §30.4 holds Q1–Q4 for the founder — until the answers the spec text follows the status quo); 2026-11-15 (**#1857 grill round-2 final fix** — the one final fix round: every save/goal disposition bound to the exact failed operation and caller, not the shared reporter (R2-MAJ-001) — the terminal continuation-stop failure split from the continuing receipt loss (new B23), finalization-without-an-answer (new B21) and the active-turn goal-read refusal (new B22) given their own rows, the completed-answer save bound to the finalize branches including the direct `Sessions.Save` emission, the late gateway failure marked turn-failing (B20); the builtin-only duplicate exemption removed — one code `tool_assembly_duplicate`, attribution `ambiguous`, two truthful variants, no generic negative control (R2-MAJ-003); B16 completed to four classes with the new `delegation_start_failed` storage refusal and W14's `{cli}` slots fixed (R2-MAJ-004); C11's baseline corrected — a nonfatal diagnostic currently emits/persists an error line — and the Settings disposition pinned with its retained failed-test behaviour (R2-MAJ-005); W15's re-run advice replaced with check-the-existing-result (R2-MAJ-006); the duplicated-argument Settings acceptance case added (R2-MIN-001); recounted 41 kinds, 27 can end generic today; §36 holds the round-2 dispositions); 2026-11-15 (**#1857 narrow correction after the independent check** — chief ruling A, not a new grill: every execution-state claim re-bound to the caller that decides it — B11's "answered" gated on a non-empty model response the emitter must carry (the `appendFinalModelResponse` branch runs for empty and default-response turns too), the direct `Sessions.Save` failure moved to B21 with no answer-state fact (it emits via `TranslateLLMError`, not the shared reporter, and is shared by stopped-silent, truncated-empty, default-response and answered turns), the stopped-silent-calls-the-reporter claim withdrawn, B14's "no active turn" scoping corrected (the mid-turn rubric-budget note reports inside an active turn and the turn continues), B7 bound to the root admission with the mid-turn steering-admission producer given its own truthful variant, B16's classes re-partitioned by error identity (`errors.Is` on the sentinels — the resume sentinel is returned from `reserveExternalConversation`, `beginExternalRun` and `driverForRun`, not only `startAndDrain`), B10's variants re-keyed to MCP-involved vs no-MCP-involved (all the code records is `CategoryMCP` vs everything else — "operator-configured"/"internal defect" removed as not decided by code), B19's "non-terminal" qualified by the shared reporter's `markTurnFailed` flag, B21/B22/B23 proposed copy reworded so no blind re-run is invited after earlier tool rounds, the six remaining `messageNotSavedError` producers given a named residual row B24 in the T-54 allow-list with per-site reasons, and `agent_request_limit` removed from the matrix-code list until OQ-1857-5 decides its scope; recounted 42 kinds, 28 can end generic today); 2026-11-18 (**#1857 amendment — founder answers applied (spec only)**: E1 = OQ-1857-1 **B** — an outside program's own error text never reaches the chat, fixed safe sentences only; E2 = OQ-1857-5 **A** — the own-rate-limiter correction B3/W11 is in scope, `agent_request_limit` restored to the contract list with its matrix row and oracle; E3 = OQ-1857-7 **A by chief ruling** (not answered by the founder's form; ruled to fit E1 B — technical details carry only program name, exit status, failure kind); E4 = OQ-1857-8 **A** — the pattern is kept, W1–W16 stay proposed until the founder reviews the corrected examples, exact-copy manifest tests wait for that review; E5 — the duplicate-flag prevention follow-up is issue #1880; E6 — no issue filed for the reserved `delegated_task_limit`, filing promises withdrawn; sec2 A — the two raw-error-text failure cases folded in as B25/B26 under the fail-closed copy rule, raw text in the server log only, and the already-compliant `stop_pending`/`secret_resume_pending` producers named; Settings-path gap G7 added to §37; recounted 44 kinds, 30 can end generic today); 2026-11-30 round-3 code-grounding corrections; three landings per founder N1b = A; 2026-12-01 landing-1 scope, no cleared batching, volatile mode dropped (CA check, founder N2 A)
 **Status**: Approved
 **Status notes**: Approved (founder, 2026-11-07) — round-2 correction applied (R2-MAJ-002…014 and R2-MIN-001…004; dispositions in §34); founder decisions D63–D80 unchanged (§32); the items held for the founder are answered and applied: NS1 = A → D81 (R2-MAJ-001, mask the whole response before first-line extraction), OQ-1 = A → D82, OQ-2 = A → D83, W1 = A → D84 (server-loss banner and chat line, §11.3) (§30.2, §30.3, §32) — **amendment for #1857 in review** (draft: §13.8 not yet founder-approved; §30.4 open; D85 placeholder) — since resolved: exposure answers applied 2026-11-18 (D85), wording W1–W21 founder-approved 2026-11-18 (`docs/internal/specs/notifications-1857-pending-wording.md`), classification and assembly pieces already built (§13.8 implementation status, 2026-11-30)
 **Author**: architect (spec author), for team-lead (Mac squad)
@@ -25,7 +25,7 @@
 
 | Section | What it holds |
 |---|---|
-| §1 | Scope, build order, work packages, ownership, Epic and riders |
+| §1 | Scope, build order, work packages, ownership, Epic and riders, landing 1 scope |
 | §2 | Existing codebase context (GitNexus status, symbols, impact) |
 | §3 | Re-verified current state, with every difference from the requirements |
 | §4–§5 | User stories, behavioural contract, edge cases, non-behaviours (behavioural language only) |
@@ -86,7 +86,7 @@ External delivery through notification channels, R-EXT-1…12, R-SEC-3, R-SEC-4 
 
 All of Part 1 — the core **and** the pop-up clean-up (R-RM-1: 328 call sites, §16) — ships as **ordered work packages, frozen together into one cut, with one 5-reviewer gate and one landing**. There is no "clean-up rides a later landing" option: no gate approves code that is not in its cut commit (root `CLAUDE.md`, "Change sizes and the review gate"). Part 2 stays described, not built; describing it here costs about 10 % of the document and protects Part 1's contracts, so it is not split out.
 
-**Delivery update (2026-11-30, reference only).** The founder ruled **N1b = A** on 30 November: Part 1 ships in **three landings**, the notification centre first. That ruling governs the landing count stated above; this spec does not re-slice the work packages.
+**Delivery update (2026-11-30, reference only).** The founder ruled **N1b = A** on 30 November: Part 1 ships in **three landings**, the notification centre first. That ruling governs the landing count stated above. Landing 1's scope is §1.6; this spec does not slice landings 2 and 3.
 
 ### 1.4 Work packages, order and ownership
 
@@ -134,12 +134,28 @@ WP-6 is not a separate writer: its manifest (§13.5) is a task list, and each te
 | #645 item | Disposition in this spec |
 |---|---|
 | Defect 1 — no ID minted on no-recipient / store-failure paths | Fixed: one router mints the id first (§8.2, FR-005) |
-| Defect 2 — `hydrate` replaces the list | Fixed: revision-based reconciliation (§8.4, FR-010) |
+| Defect 2 — `hydrate` replaces the list | Fixed: no item is live-only any more — a failed store write makes no entry (§8.2) — so a refetch that replaces the list loses nothing; pushes apply by revision (§8.4, FR-010) |
 | Defect 3 — the only badge sits in the sidebar | Kept by D33/D34; pop-ups become the always-visible signal (§10) |
 | No file lock | Fixed on Linux and macOS with the sidecar lock convention; Windows keeps its documented in-process-only degradation (§15.3, FR-074) — residual for chief disposition |
 | Non-injective file-name sanitising | Fixed: every recipient file is named by a hash of the exact username (§15.2, FR-072) |
 | Synthetic identities (`_dev_bypass`, `_env_token`, `cli`) never receive stored notifications | Unchanged in Part 1; **Unknown** (not re-verified, AF-4); chief disposition |
 | "Unify with toasts, or give the centre its own" question | Superseded by REQ (D1, D2) and this spec |
+
+### 1.6 Landing 1 scope (founder N1b = A; Chief Architect landing-1 check, 2026-11-30)
+
+Landing 1 is the notification centre. This section is what landing 1 freezes; the rest of the spec still describes all of Part 1.
+
+| | In landing 1 | Out (landing 2 or 3) |
+|---|---|---|
+| Work packages | WP-0 centre shapes (§7.1–§7.3, the §7.6 `NotificationTarget`); WP-1 backend; WP-4 frontend (centre, preferences UI, pop-up host); WP-7 for the landing-1 behaviour (FR-091) | WP-0's other shapes (§7.4, §7.5); WP-2; WP-3; WP-4's local condition indicators (§10.2); WP-5; WP-6 |
+| Spec sections | §6 catalogue (enum, defaults, locks, coalesce keys, resolve triggers of the 11 kinds below); §7.1–§7.3 wire shapes; §8 centre (router, recipients, lifecycle, retention, delete and clear, the §7.6 targets each entry needs); §9 preferences; §10.1 pop-ups (server verdict and pop-up host); §15.1 masking of notification bodies; §15.2 file names; §15.3 locks; FR-090 outbound boundary | §7.4 provider shapes, §7.5 system lines, §10.2 page indicators, §11–§14, §16 removals; incident re-open (`provider_*` resolve triggers); DS-FRAME rows 11, 17–19; T-26, T-27, T-41, T-46 and the other five DS-SEC surfaces |
+| FRs | FR-001, FR-002 (the 11 kinds, see SC-001 below), FR-003…FR-010, FR-005a, FR-014…FR-021, FR-022 (centre producers: the §6 own-actions rule), FR-066, FR-067, FR-069, FR-070 (the centre body surface), FR-071, FR-072, FR-074, FR-083 (the landing-1 surfaces), FR-090, FR-091 (the landing-1 behaviour) | FR-011…FR-013, FR-023, FR-024, FR-030…FR-036, FR-040…FR-042, FR-050…FR-056, FR-060…FR-065, FR-068, FR-073, FR-080…FR-082 (incl. the audited own-action pop-up sites of FR-022), FR-092, FR-093 |
+
+- **Only the 11 produced kinds are visible.** Landing 1 produces `approval_requested`, `question_asked`, `goal_paused`, `task_started`, `task_finished`, `task_failed`, `schedule_finished`, `schedule_failed`, `goal_reached`, `goal_given_up` and `knowledge_drift`. The contract enum may list all 19 kinds. But `GET /notification-preferences` lists only these 11, and so do the settings screens and the centre filter. A `PATCH /notification-preferences` naming one of the 8 incident, memory or disk kinds (`provider_unreachable`, `provider_error`, `provider_quota_exhausted`, `provider_rate_limited`, `provider_connections_failing`, `connection_restored`, `resources_low`, `concurrency_reduced`) answers 400 `unknown_notification_kind` until landing 2, which adds them with their producers. A switch for a kind that can never fire is not shown.
+- **Test-plan correction.** The landing-1 test plan (coordination repo, `handoffs/notifications-1604-landing1/TEST-PLAN.md`) read that the 8 kinds' preferences rows ship now; the rule above replaces that reading. T-22 gains one row: the GET lists the 11 kinds, and a PATCH naming one of the 8 answers 400 `unknown_notification_kind`.
+- **SC-001 is judged per landing**, for that landing's kinds: 11 kinds at landing 1, all 19 at landing 2.
+- **O-6 — "that chat is open and visible" (FR-019).** The pop-up host decides it in one small screen-side function: the chat screen shows that session **and** `document.visibilityState === "visible"`. It uses the existing open-session state (`useSessionStore.activeSessionId`, already used by `src/store/chat/history-replay.ts` for the same question); if that value stays set on non-chat screens, it uses the router match for the session route instead. Screen only: no contract, no server field. Tests pin the function.
+- **O-8 — centre sheet width (§8.6).** The catalogued `src/components/ui/sheet.tsx` is not changed. The centre usage passes its width through the existing `widthClass` prop: full width below 480 px, 360 px above. Owner: Team B.
 
 ---
 
@@ -436,7 +452,7 @@ Primary flows:
 - When a connection problem starts, ends or repeats, the system writes a log line at the default level saying network or API.
 
 Error flows:
-- When the notification store cannot be written, the system still delivers the live entry and pop-up to open tabs, marks it as not saved, and logs an error.
+- When the notification store cannot be written, the system logs one error and makes no centre entry and no pop-up; a waiting request still shows its own card in its chat.
 - When the browser cannot reach the server, the system shows the app-wide indicator and a chat line, keeps retrying, and reports the outage when back — retrying the report until the server accepts it.
 - When the preferences cannot be read, the system uses the fresh-install defaults, keeps working, says so on the preferences screen, and replaces the saved preferences only after the user confirms.
 - When the centre cannot be loaded, the system says so with Retry instead of showing an empty list.
@@ -458,7 +474,7 @@ Boundary conditions:
 | User deletes an unhandled Needs-you entry | The entry is deleted; the request keeps waiting in its chat and the sidebar cue is unchanged |
 | Session metadata cannot be read for a session-scoped event | No notification for any account; the failure is logged (keeps today's goal-pause rule) |
 | An agent and a person share the same name | Recipients never come from task or plan attribution text, so the agent's name cannot route anything (§8.1) |
-| No user account exists (first start before onboarding) | Live pop-up only, with a minted id; nothing persisted; log warning |
+| No user account exists (first start before onboarding, or a dev-bypass install) | No entry and no pop-up; one log warning |
 | Detail level changed while a retry line is in progress | The in-progress line stays at every level (R-SL-5) |
 | Detail level raised after a failure arrived live | Its technical details appear (they were kept, not discarded) |
 | Page reloaded during a browser↔server outage | The outage is still reported once after reconnect (the record survives the reload in that tab) |
@@ -571,9 +587,7 @@ Rules:
 | `read` | yes | per-user read state |
 | `resolved_at_ms` | no, **new** | set when handled anywhere / condition cleared (R-NC-3) |
 | `created_at_ms`, `updated_at_ms` | yes / no | unchanged |
-| `revision` | yes, **new** | int64 ≥ 0: the recipient store's revision at this item's last **saved** change; 0 when the item was never saved (§8.4) |
-| `persisted` | yes, **new** | bool: false while the item's latest change exists only in the server's memory — a **volatile** item (store write failed, or no account exists; §8.4.2) |
-| `live_seq` | yes, **new** | int64 ≥ 0: 0 when the item's latest state is saved; otherwise the recipient's volatile counter at its latest unsaved change (§8.4.1) |
+| `revision` | yes, **new** | int64 ≥ 0: the recipient store's revision at this item's last change (§8.4) |
 | `workspace_id` | no, **new** | per-workspace preferences and navigation |
 | `target` | yes, **new** | `NotificationTarget`, §7.6 |
 | `provider_id`, `provider` | no, **new** | provider id and display name for System-wide provider kinds |
@@ -584,7 +598,7 @@ Rules:
 
 `schedule_id` and `session_id` move into `target` (greenfield, removed from the top level).
 
-`NotificationList` = `{ items: Notification[], unread_count: int, revision: int64, live_seq: int64 }` — `revision` is the store revision and `live_seq` the recipient's volatile counter at the moment the snapshot was read (§8.4). `items` holds the saved entries **and** the volatile ones (`persisted: false`). `unread_count` = items with `read: false` (a resolved item is read).
+`NotificationList` = `{ items: Notification[], unread_count: int, revision: int64 }` — `revision` is the store revision at the moment the snapshot was read (§8.4). `unread_count` = items with `read: false` (a resolved item is read).
 
 ### 7.2 Changed: the notification frames (`contracts/asyncapi.yaml`)
 
@@ -594,21 +608,20 @@ The single flat `NotificationFrame` is replaced by **four strict frame types**, 
 |---|---|---|
 | `notification_created` | `notification` (full `Notification`), `popup` (bool) | a new item. `popup` is the server's verdict from preferences; the browser never re-derives it |
 | `notification_changed` | `change` ∈ {`updated`, `read`, `resolved`}, `notification` (full `Notification`) | a change to an existing item. It has **no** `popup` field, so a change can never raise a pop-up |
-| `notification_deleted` | `id` (non-empty), `revision` (int64 ≥ 0), `live_seq` (int64 ≥ 0) | one item removed (user delete or sweep of one item) |
-| `notification_cleared` | `cleared_ids` (array of non-empty ids, 1…1,000, unique), `revision`, `live_seq` | several items removed at once (Clear all, or a sweep). Idempotent: removing an absent id is a no-op, so a replayed or duplicated frame changes nothing |
+| `notification_deleted` | `id` (non-empty), `revision` (int64 ≥ 0) | one item removed (user delete or sweep of one item) |
+| `notification_cleared` | `cleared_ids` (array of non-empty ids, at least 1, unique), `revision` | several items removed at once (Clear all, or a sweep): **one frame per operation, carrying all its ids**. Idempotent: removing an absent id is a no-op, so a replayed or duplicated frame changes nothing |
 
-- **Counters on removals.** Removal frames carry both counters as they stand right after the removal; §8.4.3 says which counter governs each local item (`revision` for a saved item, `live_seq` for a volatile one).
-- **Batches (round-2 R2-MAJ-004).** One operation that removes more than 1,000 items (Clear all, a sweep — D80 allows any number of waiting entries) is still **one** store change with one revision, sent as consecutive `notification_cleared` batches of at most 1,000 ids that all carry that operation's counters. Batches hold disjoint ids and each id is applied on its own by the per-item rule of §8.4.3, so no batch can invalidate another and their arrival order does not matter.
-- `WsFrameType` loses `notification` and gains `notification_created`, `notification_changed`, `notification_deleted`, `notification_cleared` (greenfield, no alias). Positive and negative contract fixtures exist for every variant, including 1,000 vs 1,001 ids and 10 vs 11 causes (DS-FRAME, §20). Volatile items travel in the same frames with `persisted: false` and `live_seq` > 0.
+- **Revision on removals.** Removal frames carry the store revision as it stands right after the removal (§8.4.3).
+- `WsFrameType` loses `notification` and gains `notification_created`, `notification_changed`, `notification_deleted`, `notification_cleared` (greenfield, no alias). Positive and negative contract fixtures exist for every variant, including 10 vs 11 causes (DS-FRAME, §20).
 
 ### 7.3 New and changed REST operations (`contracts/openapi.yaml`, tag `notifications`)
 
 | Operation id | Method + path | Request | Responses |
 |---|---|---|---|
 | `listNotifications` (existing) | GET `/notifications` | — | 200 `NotificationList` (now with `revision`) |
-| `markNotificationRead` / `markAllNotificationsRead` (existing paths) | unchanged | — | 204 for saved and volatile items; each change is pushed to every connection (FR-007). A read state that cannot be written is kept as a volatile change (§8.4.2), not reported as a failure; 404 unknown id |
-| `deleteNotification` | DELETE `/notifications/{id}` | — | 204 for a saved or a volatile item; 404 only when the id is neither saved nor volatile; 500 `notification_store_unwritable` when removing a saved item could not be written (nothing removed, nothing pushed; §8.6). **No 409**: a waiting Needs-you entry may be deleted (D80) |
-| `clearNotifications` | DELETE `/notifications` | — | 204; removes every saved and volatile entry of the caller, waiting ones included (D80), as one store change sent in batches (§7.2); 500 `notification_store_unwritable` when the file could not be written (nothing removed, nothing pushed) |
+| `markNotificationRead` / `markAllNotificationsRead` (existing paths) | unchanged | — | 204; each change is pushed to every connection (FR-007); 500 `notification_store_unwritable` when the read state could not be written (nothing changed, nothing pushed); 404 unknown id |
+| `deleteNotification` | DELETE `/notifications/{id}` | — | 204; 404 unknown id; 500 `notification_store_unwritable` when the removal could not be written (nothing removed, nothing pushed; §8.6). **No 409**: a waiting Needs-you entry may be deleted (D80) |
+| `clearNotifications` | DELETE `/notifications` | — | 204; removes every entry of the caller, waiting ones included (D80), as one store change sent as one `notification_cleared` frame (§7.2); 500 `notification_store_unwritable` when the file could not be written (nothing removed, nothing pushed) |
 | `getNotificationPreferences` | GET `/notification-preferences` | — | 200 `NotificationPreferences` |
 | `updateNotificationPreferences` | PATCH `/notification-preferences` | `NotificationPreferencesUpdate` | 200 `NotificationPreferences`; 400 codes of §5.3; 409 `preferences_changed` (body `NotificationPreferences`, current) or `preferences_unreadable` |
 | `reportConnectionOutage` | POST `/client-events/connection-outage` | `ConnectionOutageReport` | 204 (also for a repeated `report_id`); 400 `invalid_outage_report`; 429 with `Retry-After` |
@@ -737,7 +750,7 @@ Not a producer in Part 1 (unchanged behaviour): `/loop` fires (`LoopScheduler.Ru
 - **R1 — session-scoped.** The root session's `UnifiedMeta.Owner` (stamped by authentication when the session is created, `pkg/session/unified.go`). Readable and set → that user. Readable but empty (a session created by a schedule or channel with no authenticated user) → **every configured account**, until per-person access exists (#1421) (D83; founder answer OQ-2 = A). Unreadable → **no** recipient and one ERROR line (keeps `notifyGoalPaused`'s rule; D24).
 - **R2 — workspace object** (task, plan, Calendar schedule). **Every configured account**, until per-person access exists (#1421) (D83; founder answer OQ-2 = A, 2026-11-05). Background for the choice: no per-account access gate exists for workspace objects today (`pkg/gateway/rest_workspaces.go` caller comment: "all post-gate role/multi-user checks were removed"; issue #1421), so every account can already see and act on them; and `Task.Owner` / `Task.CreatedBy` / `Plan.Owner` / `job.CreatedBy` may hold either a person's or an agent's name (`pkg/task/task.go` NAMESPACE WARNING), so they are never used as recipients.
 - **R3 — system-wide.** Every configured account.
-- **No accounts at all** (first start before onboarding): a volatile item (§8.4.2) with a minted id, `persisted: false`, `revision: 0`, log WARN (closes #645 Defect 1).
+- **No accounts at all** (first start before onboarding, or a dev-bypass install): one WARN line, no entry and no pop-up. The WARN line is the trace #645 Defect 1 asked for.
 - Recipient lists are computed per call; nothing assumes one user (D24).
 
 ### 8.2 One producer path — the router
@@ -753,8 +766,7 @@ producer ──> router.Notify(kind, recipient input, title, body, target, coale
               │ 5. mint id at construction (never empty), mask title/body (§15.1)
               │ 6. under the recipient's sidecar lock (§15.3): coalesce on the unresolved key or
               │    create; bump the store revision; write atomically
-              │    write fails → log ERROR, keep the change in the volatile table, deliver it
-              │    with persisted:false and a new live_seq (§8.4.2)
+              │    write fails → log ERROR; no entry is made or changed, nothing pushed
               │ 7. emit `notification_created` {notification, popup} or
               │    `notification_changed` {change, notification} to that recipient
               v
@@ -779,44 +791,35 @@ Deleting or clearing never touches the underlying request (D80): an approval or 
 
 ### 8.4 Reconciliation between tabs, pushes and refetches (round-1 MAJ-003; round-2 R2-MAJ-002, R2-MAJ-003)
 
-#### 8.4.1 Two counters
+#### 8.4.1 One counter
 
-The server keeps two monotonic counters per recipient:
-- the **store revision**, persisted in the recipient's file and incremented once per saved change (create, update, read, resolve, delete, clear, sweep) under the lock;
-- the **volatile counter** `live_seq`, in memory, incremented once per unsaved change (§8.4.2); its next value is max(previous + 1, current Unix time in microseconds), so it keeps increasing across a server restart unless the system clock steps back.
+The server keeps one monotonic counter per recipient, the **store revision**: persisted in the recipient's file and incremented once per saved change (create, update, read, resolve, delete, clear, sweep) under the lock. A change that cannot be written makes no entry and pushes nothing (§8.2, §7.3), so every item a browser sees is saved.
 
-Every item carries `revision` (the store revision of its last saved change; 0 if never saved) and `live_seq` (0 when its latest state is saved). Every removal frame and every snapshot carries both counters, as they stand right after the removal or at the moment the snapshot was read.
+Every item carries `revision` (the store revision of its last change). Every removal frame and every snapshot carries the store revision as it stands right after the removal or at the moment the snapshot was read.
 
-#### 8.4.2 Volatile items (store write failed, or no account)
+#### 8.4.2 Removed (2026-12-01)
 
-When the recipient's store cannot be written, the router keeps the change in an in-memory **volatile table** for that recipient and pushes it with `persisted: false`, a new `live_seq`, and `revision` = the item's last saved revision (0 if it was never saved). This covers both a never-saved item and a failed update of a saved one (the file keeps the older saved state). The table holds at most 200 items per recipient (eviction like the count cap of §8.5, never an unresolved Needs-you item) and is lost when the server process stops. Volatile items:
-- are updated, coalesced and resolved by the router like saved ones (the router looks in the store, then in the volatile table);
-- are included in `GET /notifications` with `persisted: false`, so a page reload while the same server process runs keeps them; each id appears once — a volatile overlay is listed instead of the saved copy it overlays;
-- accept mark read, delete and Clear all through the normal REST calls (204; 404 only for an id that is neither saved nor volatile, §7.3);
-- become saved at the recipient's next successful write: the router first folds that recipient's volatile items into the file and pushes each one as a saved change (`persisted: true`, a new `revision`, `live_seq: 0`);
-- show "Not saved — lost if the server restarts" in the centre (§8.6).
+The volatile in-memory items of earlier drafts are dropped (founder N2 = A). A store write failure is handled by §8.2 step 6 and §7.3; no accounts at all by §8.1.
 
-A failed **delete or clear** of a saved item is never turned into a volatile change, because that would claim a removal that did not happen: the call returns 500 `notification_store_unwritable`, nothing is pushed, and the browser restores the item (§8.6).
+#### 8.4.3 One ordering rule on `revision`
 
-#### 8.4.3 One ordering rule for upserts, removals and snapshots
+One module, `src/store/notifications.ts`. For every id the browser keeps the revision it holds for that item. The rule:
 
-One module, `src/store/notifications.ts`, replacing today's replace-on-hydrate. For every id the browser keeps a **known revision** and a **known volatile value** — each the larger of the local item's value and the id's tombstone value — and two **snapshot floors**, F_r and F_v: the counters of the newest snapshot applied. The rule:
-
-> An incoming item state, or a removal, applies to an id only if it is newer **on the counter that governs it**. A saved state (`live_seq` 0) and the removal of a saved local item are governed by `revision`: they apply only if their revision is greater than the id's known revision **and** greater than F_r. A volatile state (`live_seq` > 0) and the removal of a volatile local item are governed by `live_seq`: they apply only if their `live_seq` is greater than the id's known volatile value **and** greater than F_v, and the volatile state's `revision` is not older than the local item's saved revision. A saved state whose revision is greater than a volatile local item's saved base replaces it — the saved write is newer.
+> A tab applies an upsert or a removal only when its `revision` is newer than what it holds for that item. A refetch replaces the list.
 
 Applied to each input:
 1. **Upsert** (`notification_created`, `notification_changed`): applies by the rule.
-2. **Removal** (`notification_deleted`, each id of a `notification_cleared` batch): removes the local item if the rule says the removal is newer (so a late old delete never removes a re-created item), and records a tombstone (id → both counters) unless a newer local item exists — also for an id this tab never saw, so a later stale upsert of it is rejected.
-3. **Snapshot** (`GET /notifications`, counters R and L): a snapshot that is not newer than the floors (R < F_r, or R = F_r and L ≤ F_v) is stale and ignored entirely. Otherwise each snapshot item is accepted by the rule (a tombstone or a newer local copy wins); local items the snapshot covers but does not contain are removed (saved items with revision ≤ R, volatile items with `live_seq` ≤ L — a volatile item missing from a newer snapshot was deleted or lost in a server restart); local items newer than the snapshot are kept. Then F_r = R and F_v = L, and every tombstone at or below the new floors is retired: the floor now rejects any older state, so the tombstone is no longer needed.
-4. **Refetch** on every successful WebSocket (re-)authentication and on window focus; the unread badge is recomputed from the merged list after every frame and every snapshot.
+2. **Removal** (`notification_deleted`, each id of a `notification_cleared` frame): removes the local item if the removal's revision is newer than the item's (so a late old delete never removes a re-created item); an absent id is a no-op.
+3. **Snapshot** (`GET /notifications`): replaces the list.
+4. **Refetch** on every successful WebSocket (re-)authentication and on window focus; the unread badge is recomputed from the list after every frame and every snapshot.
 
-Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete loses the entry on reconnect (US-2 AC-4); a slow GET never rolls back a newer push; a delayed older snapshot cannot bring back an entry deleted after it was read; an old upsert arriving after its tombstone was retired is rejected by the floor; a late old delete never removes a re-created entry; volatile updates and resolutions apply in order; a volatile entry turns into a saved one without flicker.
+Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete loses the entry on reconnect (US-2 AC-4); an older push never rolls back a newer one; a repeated clear changes nothing; a late old delete never removes a re-created entry.
 
 ### 8.5 Retention (R-NC-4, R-SEC-2; D23, D80)
 
-- **Age.** Every entry with `created_at_ms` ≥ 30 × 24 h old is deleted — waiting Needs-you entries included (D80; the request keeps waiting). Sweep at start-up, every 6 h, and on every write to that recipient's file; the sweep removes everything due for a recipient in one store change and sends the ids in `notification_cleared` batches of at most 1,000 (§7.2). Quarantined corrupt files (`<file>.corrupt-<unixnano>`, written by `pkg/notifications/store.go`) older than 30 days are deleted by the same sweep.
+- **Age.** Every entry with `created_at_ms` ≥ 30 × 24 h old is deleted — waiting Needs-you entries included (D80; the request keeps waiting). Sweep at start-up, every 6 h, and on every write to that recipient's file; the sweep removes everything due for a recipient in one store change and sends all its ids in one `notification_cleared` frame (§7.2). Quarantined corrupt files (`<file>.corrupt-<unixnano>`, written by `pkg/notifications/store.go`) older than 30 days are deleted by the same sweep.
 - **Count.** The cap of 50 stays as a safety bound, but eviction removes only handled or informational entries, oldest first; unresolved Needs-you entries are **never** evicted, so a file may hold more than 50 entries when more than 50 requests are waiting (MIN-002). The cap is therefore not a hard bound; the age rule is.
-- **Delete one / Clear all.** Real removal from the file, waiting entries included (D80); no 409. A Clear all of more than 1,000 entries is one store change sent as several batches (§7.2).
+- **Delete one / Clear all.** Real removal from the file, waiting entries included (D80); no 409. A Clear all is one store change sent as one `notification_cleared` frame (§7.2).
 
 ### 8.6 Centre UI and states (R-NC-2, R-NC-6; round-1 MAJ-016, MAJ-017)
 
@@ -834,8 +837,7 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 | Empty (filter) | items exist, none in this category | `empty-state` "Nothing under {category}" with **Show all** |
 | Load failed, nothing cached | fetch failed | `query-error-state` "Notifications could not be loaded." with **Retry**; never an empty list |
 | Load failed, cached items | refetch failed | cached list stays; a `FormError` line "Could not refresh — showing the last loaded list." with **Retry** |
-| Item not saved | `persisted: false` (volatile, §8.4.2) | row shows "Not saved — lost if the server restarts"; it can be opened, marked read and deleted like any entry, in every tab, and survives a page reload while the server keeps running |
-| Mutation failed | delete or Clear all rejected (500 `notification_store_unwritable`) or a network error | the item is restored (no optimistic loss) and the row or header shows "Could not delete — Retry" (or "Could not clear — Retry"); **Retry** repeats the same call. A read state that cannot be saved is not a failure: it becomes a not-saved change (§8.4.2) |
+| Mutation failed | delete or Clear all rejected (500 `notification_store_unwritable`) or a network error | the item is restored (no optimistic loss) and the row or header shows "Could not delete — Retry" (or "Could not clear — Retry"); **Retry** repeats the same call. A mark read or mark all read rejected with 500 leaves the items unread |
 | Target gone | navigation found 404 | the destination says "This … no longer exists." (§7.6); the entry stays |
 
 ---
@@ -1468,8 +1470,7 @@ security-lead reviews `pkg/notifications` (storage, deletion, file names, locks)
 | Per-user files | T/I — two usernames share a file | SHA-256 names + stored-username check (§15.2) | T-08 |
 | Provider text | I — partial key echo reaches screen, store or log | M1–M6 before persistence and wire (§15.1); the whole response is masked before a line is selected, so a split value is masked whole (D81, §13.3); short fragments without a known prefix are the documented limit (D82) | T-12, T-13, T-30, T-51 |
 | Provider text | T — HTML/Markdown injection via provider message | plain text rendering, control characters stripped (§13.3) | T-12, T-18 |
-| Lifecycle | T — a stale snapshot, a late upsert or a late delete shows the wrong state | one ordering rule over two counters, tombstones and snapshot floors (§8.4.3) | T-20, T-40 |
-| Lifecycle | D — more than 1,000 removals in one operation | one store change in independent batches of ≤ 1,000 ids (§7.2) | T-06, T-48 |
+| Lifecycle | T — a late upsert or a late delete shows the wrong state | one ordering rule on `revision`; a refetch replaces the list (§8.4.3) | T-20, T-40 |
 | Disk observation | D — the observer re-enters the store lock or feeds on its own writes | non-blocking queue drained outside every lock; notification and preference store writes excluded (§14.3) | T-24, T-46 |
 | Error display | T/I — unassembled or internal text shown as the main line | only the server's assembly sets `message_assembled` (§11.4) | T-45 |
 | Lifecycle | D — more than 50 waiting items | protected items never evicted; age rule bounds the file (§8.5) | T-05 |
@@ -1592,13 +1593,13 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 - **When** the router is called
 - **Then** the call returns an error and nothing is stored or pushed, and the error is logged
 
-#### S-07: Store write fails — live delivery still happens
+#### S-07: Store write fails — one error, no entry
 **Traces to**: US-1 AC-1 · **Category**: Error Path
 - **Given** the notifications folder is not writable
 - **When** a `task_failed` event occurs
-- **Then** the open tab receives the entry with a non-empty id, `persisted: false` and a pop-up
+- **Then** no centre entry is made and nothing is pushed to any tab (no pop-up)
 - **And** the log has one ERROR line naming the recipient and kind
-- **And** the entry shows "Not saved — lost if the server restarts" and is still listed after a page reload while the server keeps running
+- **And** marking an existing entry read answers 500 `notification_store_unwritable` and changes nothing in any tab
 
 #### S-08: Unreadable owner never broadcasts
 **Traces to**: US-1 AC-1 · **Category**: Error Path
@@ -1645,12 +1646,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 | resources_low (disk) | the next data-folder write succeeds |
 | goal_paused | the goal resumes |
 
-#### S-14: Refetch keeps volatile entries
-**Traces to**: US-2 AC-2 · **Category**: Edge Case
-- **Given** a volatile entry (`persisted: false`, revision 0, `live_seq` 10) shown in the centre
-- **When** the browser refetches the list on window focus while the server keeps running
-- **Then** the snapshot contains the entry, it is still shown, marked "Not saved — lost if the server restarts", and the badge count is unchanged
-- **And** after a server restart the next snapshot no longer contains it and the entry is removed (DS-RECON rows 5, 16)
+#### S-14: Removed (2026-12-01 — volatile entries dropped, founder N2 = A)
 
 #### S-15: Attribution text never chooses a recipient
 **Traces to**: US-1 AC-1 · **Category**: Error Path · per D83 (OQ-2 = A)
@@ -1693,36 +1689,30 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 **Traces to**: US-2 AC-4 · **Category**: Edge Case
 - **Given** tab B offline while tab A deletes entry E
 - **When** tab B reconnects and re-authenticates
-- **Then** tab B no longer shows E and its badge is recomputed
-- **And** a snapshot read before the delete that arrives after it does not bring E back (DS-RECON row 8)
+- **Then** tab B no longer shows E and its badge is recomputed (DS-RECON row 1)
 
-#### S-101: A slow snapshot never rolls back a newer push
+#### S-101: An older push never rolls back a newer one
 **Traces to**: US-2 AC-4 · **Category**: Edge Case
-- **Given** a list request answered with revision 10 and, before it arrives, a pushed update of entry F with revision 11
-- **When** the snapshot is applied
+- **Given** entry F shown at revision 11
+- **When** a `notification_changed` for F with revision 10 arrives
 - **Then** F keeps its revision-11 content (DS-RECON row 2)
-- **And** an older upsert that arrives after a newer snapshot retired its tombstone is ignored, while a genuinely newer update is applied (DS-RECON rows 9, 11, 12)
+- **And** a genuinely newer update is applied (DS-RECON row 5)
 
 #### S-102: A repeated clear frame changes nothing
 **Traces to**: US-2 AC-2 · **Category**: Edge Case
 - **Given** a `notification_cleared` frame already applied
 - **When** the same frame arrives again
 - **Then** the list and badge are unchanged
-- **And** a late deletion older than a re-created entry leaves the re-created entry in place (DS-RECON row 10)
+- **And** a late deletion older than a re-created entry leaves the re-created entry in place (DS-RECON row 4)
 
 #### S-103: Frame variants are strict
 **Traces to**: US-2 AC-1 · **Category**: Error Path
 - **Given** contract fixtures for every frame variant
-- **When** a `notification_changed` frame carrying a `popup` field, a `notification_changed` frame with `change: created`, a `notification_deleted` frame carrying a `notification` object, or a `notification_cleared` frame with 1,001 ids is validated by the generated Go types and the generated Zod schemas
-- **Then** validation fails in both; every positive fixture passes, including a 1,000-id batch (DS-FRAME)
+- **When** a `notification_changed` frame carrying a `popup` field, a `notification_changed` frame with `change: created`, or a `notification_deleted` frame carrying a `notification` object is validated by the generated Go types and the generated Zod schemas
+- **Then** validation fails in both; every positive fixture passes (DS-FRAME)
 
 
-#### S-125: A not-saved entry has a full lifecycle
-**Traces to**: US-2 AC-1, US-3 AC-3 · **Category**: Error Path
-- **Given** the notifications folder is not writable, tabs T1 and T2 open, and an approval requested in chat A
-- **When** the approval is handled in the chat, and later the user deletes the entry in T1
-- **Then** the entry appears in both tabs marked "Not saved — lost if the server restarts", turns "Handled" in both (each change with a higher `live_seq`), and the delete answers 204 and removes it from both tabs — no 404, no restore
-- **And** a second not-saved entry that is still listed when the folder becomes writable again is saved at the next write for that user: both tabs receive it with `persisted: true`, a revision and `live_seq` 0, and the "Not saved" mark disappears (DS-RECON rows 13–15)
+#### S-125: Removed (2026-12-01 — volatile entries dropped, founder N2 = A)
 
 #### S-128: Outline — knowledge drift opens the right folder
 **Traces to**: US-1 AC-5 · **Category**: Edge Case
@@ -1809,12 +1799,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 - **And** in both orders every tab converges to exactly what a following `GET /notifications` returns, the file is never half-written, and the revision increased once per change
 
 
-#### S-126: Clearing more than 1,000 entries
-**Traces to**: US-3 AC-4, AC-5 · **Category**: Edge Case
-- **Given** a user with 1,001 waiting Needs-you entries open in two tabs
-- **When** the user chooses Clear all and confirms
-- **Then** the server makes one store change and sends two `notification_cleared` batches (1,000 ids and 1 id) with the same revision; both tabs end with 0 entries and badge 0, whichever batch arrives first
-- **And** every underlying request is still pending in its chat
+#### S-126: Removed (2026-12-01 — no `notification_cleared` batching, Chief Architect landing-1 check)
 
 ### Feature: preferences
 
@@ -2352,8 +2337,8 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 **Traces to**: US-1 AC-4 · **Category**: Happy Path
 - **Given** the data folder's disk is full
 - **When** a session write fails for lack of space, then a notification-store write fails for lack of space, and later a session write succeeds
-- **Then** one `resources_low` (disk) entry opens — delivered as not saved, because the store cannot write either — and is resolved by the later session write
-- **And** the notification-store failure neither opens a second entry nor resolves the first, a repeated no-space failure only updates the entry, and no write blocks or waits on the notification lock
+- **Then** the `resources:disk` incident opens — its `resources_low` entry cannot be saved because the store cannot write either, so one ERROR is logged and no centre entry is made (§8.2) — and the incident is resolved by the later session write
+- **And** the notification-store failure neither opens a second incident nor resolves the first, a repeated no-space failure only updates the incident, and no write blocks or waits on the notification lock
 
 #### S-110: Unmeasurable memory shows a permanent line, no notification
 **Traces to**: US-4 AC-1 · **Category**: Alternate Path
@@ -2509,14 +2494,14 @@ Tests are written **before** code by the one qa-lead RED author; CHECK by a diff
 
 | # | Test name | Level | Traces to | What it proves |
 |---|---|---|---|---|
-| T-48 | contract fixtures: one positive and one negative fixture per frame variant and per new schema, validated by the generated Go types and the generated Zod schemas, incl. 1,000 vs 1,001 ids, 10 causes + `causes_omitted` vs 11 causes, `notification_changed` with `popup` or `change: created`, retry and fallback frames without `text`, `LLMError` with the removed `provider_message` (`make verify-contracts` plus a fixture test in `pkg/api/generated` and `src/lib/api/generated`) | Unit | S-103, S-126, S-127 | strict frames, DS-FRAME (WP-0, first) |
+| T-48 | contract fixtures: one positive and one negative fixture per frame variant and per new schema, validated by the generated Go types and the generated Zod schemas, incl. 10 causes + `causes_omitted` vs 11 causes, `notification_changed` with `popup` or `change: created`, retry and fallback frames without `text`, `LLMError` with the removed `provider_message` (`make verify-contracts` plus a fixture test in `pkg/api/generated` and `src/lib/api/generated`) | Unit | S-103, S-127 | strict frames, DS-FRAME (WP-0, first) |
 | T-01 | `pkg/notifications::TestRouterRejectsUnknownKind` | Unit | S-06 | closed enum |
-| T-02 | `pkg/notifications::TestRouterMintsIDWhenStoreFails` + `TestVolatileLifecycle` (create → update → resolve keep one id with rising `live_seq`; mark read, delete and Clear all of a volatile item answer 204; a failed update of a saved item keeps its saved revision as base; volatile items are listed by `GET /notifications`; folding into the file at the next successful write; a failed delete returns 500 and pushes nothing) | Unit | S-07, S-125 | #645 Defect 1 closed; `persisted: false`, revision 0, R2-MAJ-003 |
+| T-02 | `pkg/notifications::TestRouterMintsIDWhenStoreFails` (a failed write logs one ERROR, makes or changes no entry and pushes nothing; mark read, mark all read, delete and Clear all answer 500 `notification_store_unwritable` and push nothing) | Unit | S-07 | store write failure, founder N2 = A |
 | T-39 | `pkg/notifications::TestRecipientRules` (R1 set / empty / unreadable, R2 every account, R3, attribution fields ignored, no accounts) | Unit | S-08, S-15, S-16 | MAJ-005 |
 | T-03 | `pkg/notifications::TestRouterAppliesPreferences` (table: global, workspace per field, inherit, system-wide global only, three locked kinds, notify-off) | Unit | S-02, S-31, S-32, S-36, S-37 | resolution order |
-| T-04 | `pkg/notifications::TestRetentionSweepAgeBoundary` (incl. waiting entries and quarantine files; a sweep of more than 1,000 entries is one store change in batches) | Unit | S-20, S-25, S-26, S-126 | 30 days, D80 |
+| T-04 | `pkg/notifications::TestRetentionSweepAgeBoundary` (incl. waiting entries and quarantine files) | Unit | S-20, S-25, S-26 | 30 days, D80 |
 | T-05 | `pkg/notifications::TestCapNeverEvictsUnresolvedNeedsYou` (incl. > 50 protected) | Unit | S-21, S-27 | eviction rule |
-| T-06 | `pkg/notifications::TestDeleteAndClear` (waiting entries deletable; request untouched; idempotent clear; revision per change; Clear all of 1,001 entries → batches of 1,000 + 1 with one revision; failed delete → 500, nothing pushed) | Unit | S-22, S-23, S-24, S-28, S-102, S-126 | D80, real deletion |
+| T-06 | `pkg/notifications::TestDeleteAndClear` (waiting entries deletable; request untouched; idempotent clear; revision per change; failed delete → 500, nothing pushed) | Unit | S-22, S-23, S-24, S-28, S-102 | D80, real deletion |
 | T-07 | `pkg/notifications::TestResolveLifecycle` (created/updated/read/resolved, coalesce on unresolved key) | Unit | S-13, S-04 | lifecycle |
 | T-08 | `pkg/notifications::TestRecipientFileNames` (DS-NAME) | Unit | S-93 | SHA-256 names, stored-username check |
 | T-09 | `pkg/notifications::TestPreferencesLoadStates` (missing → defaults, corrupt → unreadable, never overwritten without replace flag) | Unit | S-35, S-38 | degraded mode |
@@ -2536,14 +2521,14 @@ Tests are written **before** code by the one qa-lead RED author; CHECK by a diff
 | T-17 | `src/lib/detailLevel.test.ts` (every L1–L11 × level, DS-DL, literal L6/L8) | Unit | S-60, S-65, S-66 | one rule |
 | T-18 | `src/components/chat/SystemLine.test.tsx` (5 types with accessible prefix, in-progress, reduced motion, action, details by level and kept across level changes, no empty quotes, plain-text provider message, retry clause filled from typed facts while the server text stays unchanged) | Unit | S-50, S-54, S-56, S-62, S-63, S-131 | renderer |
 | T-19 | `src/lib/systemLineAdapters.test.ts` (one row per §11.2 carrier) | Unit | S-50…S-55, S-107, S-117 | mapping |
-| T-20 | `src/store/notifications.test.ts` (frame types, badge counts, volatile items: "Not saved" text, kept across refetch while the server runs, mark read / delete / clear) | Unit | S-11, S-14, S-22, S-125 | store |
-| T-40 | `src/store/notifications.reconcile.test.ts` (DS-RECON rows 1–16: the one ordering rule — tombstones, snapshot floors, stale snapshots, late upserts and late deletes, volatile order, volatile → saved, refetch on re-auth) | Unit | S-14, S-100, S-101, S-102, S-125 | MAJ-003, R2-MAJ-002/003 |
+| T-20 | `src/store/notifications.test.ts` (frame types, badge counts, mark read / delete / clear) | Unit | S-11, S-22 | store |
+| T-40 | `src/store/notifications.reconcile.test.ts` (DS-RECON rows 1–6: the one revision rule — late upserts and late deletes ignored, newer ones applied, a refetch replaces the list, refetch on re-auth) | Unit | S-100, S-101, S-102 | MAJ-003, founder N2 = A |
 | T-41 | `src/lib/outageReport.test.ts` (DS-OUT-CLIENT: record, reload, pending queue kept in session storage and re-sent after a reload before the 204, queue ≤ 5 with the sixth dropping the oldest, backoff, 204/400/429, 24 h drop) | Unit | S-112, S-113, S-114, S-115 | MAJ-011 client |
 | T-43 | `src/lib/notificationTargets.test.ts` (DS-TARGET: every screen and action with its required ids; missing target text; knowledge drift through the real `KnowledgeLifecycle` holders: one mount, several mounts, mount removed, no mount) | Unit | S-05, S-59, S-128 | MAJ-013 |
 | T-21 | `src/components/ui/popupHost.test.tsx` (DS-PU: durations, hover and focus pause with remaining time, cap, "+N more" opens the centre, queued full duration, resolve removes, once-only announcement) | Unit | S-40, S-41, S-42, S-47, S-48 | pop-up rules |
-| T-22 | `pkg/gateway::TestNotificationRESTDeleteClearPrefs` (204/404, no 409 on delete, preference codes 400/409) | Integration | S-22…S-24, S-33, S-34, S-38, S-39, S-104 | REST contract codes |
+| T-22 | `pkg/gateway::TestNotificationRESTDeleteClearPrefs` (204/404, no 409 on delete, preference codes 400/409; landing 1: the preferences GET lists the 11 produced kinds and a PATCH naming one of the 8 incident, memory or disk kinds answers 400 `unknown_notification_kind`, §1.6) | Integration | S-22…S-24, S-33, S-34, S-38, S-39, S-104 | REST contract codes |
 | T-42 | `pkg/gateway::TestPreferencesRevisionAndInheritance` (DS-PREF) | Integration | S-37, S-38, S-39 | MAJ-012 |
-| T-23 | `pkg/gateway::TestNotificationChangePushedToAllRecipientConnections` (all four frame types, batches, recipient-only) | Integration | S-10, S-11, S-22 | cross-tab push |
+| T-23 | `pkg/gateway::TestNotificationChangePushedToAllRecipientConnections` (all four frame types, recipient-only) | Integration | S-10, S-11, S-22 | cross-tab push |
 | T-24 | `pkg/gateway::TestEveryKindHasLiveProducer` (one subtest per Part-1 kind driving the **real** producer of §8.1 — Calendar trigger, gateway runner, run lifecycle, plan engine, approval and card paths, attempt observation, memory hook, the disk hook driven by real writes failing with no space (a fault injected below `WriteFileAtomic`, through a session write and through the notification store's own write), the knowledge-drift producer through the real mount registry — reading `GET /notifications`) | Integration | S-01, S-05, S-18, S-19, S-109, S-128, S-129 | reachability (19 kinds) |
 | T-25 | `pkg/gateway::TestApprovalResolvedResolvesNotification` / `TestAskTerminalResolvesNotification` | Integration | S-10, S-12, S-13 | D19 |
 | T-26 | `pkg/gateway::TestProviderIncidentOneEntryAffectedChats` (incl. two chats: B recovers while A still retries or then fails — only the incident and B's line resolve) | Integration | S-04, S-130 | R-EV-3/4 |
@@ -2722,26 +2707,16 @@ All 33 cells of §12.2 (11 rows × 3 levels), one test case each; expected value
 
 #### DS-RECON — browser reconciliation (T-40)
 
-Notation: rev = `revision`, seq = `live_seq`; a snapshot is (R, L). Rows 8–16 are round-2 additions (R2-MAJ-002, R2-MAJ-003).
+Notation: rev = `revision`; a snapshot is R. Rewritten 2026-12-01 for the one-counter rule of §8.4.3 (founder N2 = A).
 
 | # | Local state | Arrives | Expected | Traces to |
 |---|---|---|---|---|
-| 1 | E rev 5 | snapshot R = 9 without E | E removed | S-100 |
-| 2 | F rev 11 (pushed) | snapshot R = 10 with F rev 8 | F stays at rev 11 | S-101 |
-| 3 | tombstone G @ rev 7 | `notification_changed` G rev 6 | ignored | S-101 |
-| 4 | tombstone G @ rev 7 | `notification_created` G rev 8 (re-created) | G shown | S-101 |
-| 5 | volatile H (rev 0, seq 10) | snapshot (R = 9, L = 9) without H — read before H existed | H kept, "Not saved" | S-14 |
-| 6 | cleared {A, B} applied | the same `notification_cleared` again | no change | S-102 |
-| 7 | — | WebSocket re-auth | one refetch | S-100 |
-| 8 | tombstone E @ rev 7 | delayed snapshot R = 6 containing E rev 5 | E stays removed | S-100 |
-| 9 | snapshot R = 8 without E applied, so tombstone E @ 7 retired | late `notification_changed` E rev 6 | ignored (rev ≤ F_r) | S-101 |
-| 10 | E rev 8 (re-created) | late `notification_deleted` E rev 7 | E stays at rev 8 | S-102 |
-| 11 | E rev 5 | `notification_changed` E rev 9 | applied (known-positive control) | S-101 |
-| 12 | snapshot R = 10 applied | snapshot R = 9 arrives late | ignored entirely | S-101 |
-| 13 | volatile H (rev 0, seq 10) | `notification_changed` H resolved (rev 0, seq 11), then read (rev 0, seq 12) | both applied, in order | S-125 |
-| 14 | saved E rev 5 | volatile E (rev 5, seq 13) from a failed update, then saved E rev 6 | the overlay shows "Not saved"; then rev 6 replaces it | S-07, S-125 |
-| 15 | volatile H (rev 0, seq 10) | `notification_deleted` H (rev R, seq 14) after the user's delete | H removed in every tab; no 404 | S-125 |
-| 16 | volatile H (rev 0, seq 10) | snapshot (R = 9, L = 12) without H — the server restarted | H removed | S-14 |
+| 1 | E rev 5 | snapshot R = 9 without E | E removed (the list is replaced) | S-100 |
+| 2 | F rev 11 (pushed) | `notification_changed` F rev 10 | ignored; F stays at rev 11 | S-101 |
+| 3 | cleared {A, B} applied | the same `notification_cleared` again | no change | S-102 |
+| 4 | E rev 8 (re-created) | late `notification_deleted` E rev 7 | E stays at rev 8 | S-102 |
+| 5 | E rev 5 | `notification_changed` E rev 9 | applied (known-positive control) | S-101 |
+| 6 | — | WebSocket re-auth | one refetch | S-100 |
 
 #### DS-FRAME — contract fixtures (T-48)
 
@@ -2753,15 +2728,15 @@ Each fixture is validated by the generated Go types **and** the generated Zod sc
 | 2 | `notification_changed` `read` carrying a `popup` field | invalid (no such field) | S-103 |
 | 3 | `notification_changed` `resolved` | valid | S-103 |
 | 4 | `notification_created` without the `notification` object | invalid | S-103 |
-| 5 | `notification_deleted` with id, `revision` and `live_seq` | valid | S-103 |
+| 5 | `notification_deleted` with id and `revision` | valid | S-103 |
 | 6 | `notification_deleted` with a `notification` object | invalid | S-103 |
 | 7 | `notification_cleared` with 0 ids | invalid | S-103 |
-| 8 | `notification_cleared` with 1,001 ids | invalid | S-103 |
+| 8 | removed 2026-12-01 (no `notification_cleared` batching) | — | — |
 | 9 | `Notification` with top-level `session_id` | invalid (moved into target) | S-103 |
 | 10 | `Notification` target screen `none` | invalid | S-05 |
 | 11 | `SystemLineFrame` historical copy without `history_origin` | invalid | S-106 |
 | 12 | `NotificationPreferencesUpdate` without `base_revision` | invalid | S-39 |
-| 13 | `notification_cleared` with 1,000 ids | valid | S-126 |
+| 13 | removed 2026-12-01 (no `notification_cleared` batching) | — | — |
 | 14 | `notification_changed` with `change: created` | invalid | S-103 |
 | 15 | `Notification` with 11 `causes` | invalid | S-127 |
 | 16 | `Notification` with 10 `causes` and `causes_omitted: 1` | valid | S-127 |
@@ -2844,13 +2819,13 @@ One row per `screen` and per action `kind` of §7.6: required ids present → na
 | FR-002 | Every Part-1 kind (19) MUST have its real producer of §8.1 wired at boot, proven by one integration subtest per kind that drives that producer and reads the entry through the REST list. | R-EV-1, DoD |
 | FR-003 | The system MUST create a centre entry only when the recipient's effective **Notify me** for the kind is on. | R-NC-1, R-PREF-1 |
 | FR-004 | Every entry MUST carry a category; the centre MUST filter by All / Needs you / Tasks & plans / System-wide, with counts. | R-NC-2 |
-| FR-005 | All producers MUST go through one router that rejects unknown kinds, resolves recipients by §8.1 R1–R3, mints a non-empty id before any branch, never broadcasts when a session owner is unreadable, and, when storage fails, keeps the change as a volatile item with a full lifecycle per §8.4.2 (listed, updated, resolved, marked read, deleted and cleared without a 404, saved at the next successful write). | R-NC-5, #645, R2-MAJ-003 |
+| FR-005 | All producers MUST go through one router that rejects unknown kinds, resolves recipients by §8.1 R1–R3, mints a non-empty id before any branch, never broadcasts when a session owner is unreadable, and, when storage fails, logs one ERROR and makes or changes no entry and pushes nothing (§8.2); with no accounts at all it logs one WARN and makes no entry and no pop-up (§8.1). | R-NC-5, #645, founder N2 = A |
 | FR-005a | Recipients MUST NOT be derived from task, plan or schedule attribution fields that may hold an agent's name. | R-NC-5, MAJ-005 |
 | FR-006 | Every entry MUST carry a `target` with the ids its screen requires (§7.6); activating the entry or its pop-up action MUST navigate there, and a missing object MUST be stated, not acted on. | R-NC-6, R-PU-4 |
-| FR-007 | Every lifecycle change (created, updated, read, resolved, deleted, cleared) MUST reach every connection of the recipient within 2 s through the four strict frame types of §7.2, removals of more than 1,000 ids in batches; every §6 resolve trigger MUST resolve the entry. | R-NC-3 |
+| FR-007 | Every lifecycle change (created, updated, read, resolved, deleted, cleared) MUST reach every connection of the recipient within 2 s through the four strict frame types of §7.2; every §6 resolve trigger MUST resolve the entry. | R-NC-3 |
 | FR-008 | Entries whose age is ≥ 30 days MUST be deleted from storage at start-up, every 6 h and on writes — waiting Needs-you entries included — and quarantined corrupt files older than 30 days MUST be deleted. | R-NC-4, R-SEC-2, D80 |
 | FR-009 | The count cap MUST never evict an unresolved Needs-you entry; delete and Clear all MUST work for every entry, waiting ones included, and MUST NOT approve, deny or cancel the underlying request. | R-NC-4, D80 |
-| FR-010 | The browser MUST reconcile pushes, removals and snapshots with the one ordering rule of §8.4.3 (two counters, tombstones, snapshot floors), so no delayed snapshot, late upsert or late delete can resurrect, roll back or remove the wrong state, and MUST refetch on every WebSocket re-authentication. | R-NC-3, #645 |
+| FR-010 | The browser MUST apply a pushed upsert or removal only when its `revision` is newer than what it holds for that item, MUST replace the list on every refetch (§8.4.3), and MUST refetch on every WebSocket re-authentication. | R-NC-3, #645 |
 | FR-011 | Provider failures MUST raise `provider_unreachable` for network-class failures and `provider_error` only for the provider- or account-level API conditions of D71, as distinct kinds; model-specific conditions MUST stay chat-only; the incident kind MUST be decided separately from the chat error code, so an authentication rejection keeps `provider_auth_failed` and its remedy in the chat. | R-EV-2, D71 |
 | FR-012 | A chat MUST get a provider/connection line only if one of its turns was hit by the event. | R-EV-3 |
 | FR-013 | A system-wide condition MUST produce one coalesced entry and at most one pop-up per episode, following the §14.3 state machine (10-min re-open without pop-up; restart keeps open entries open). | R-EV-4 |
@@ -2912,7 +2887,7 @@ One row per `screen` and per action `kind` of §7.6: required ids present → na
 
 | SC | Criterion |
 |---|---|
-| SC-001 | T-24 passes with one subtest per Part-1 kind (19 kinds), each through its §8.1 producer; 0 kinds without a producer. |
+| SC-001 | T-24 passes with one subtest per Part-1 kind (19 kinds), each through its §8.1 producer; 0 kinds without a producer. Judged per landing for that landing's kinds: 11 at landing 1, all 19 at landing 2 (§1.6). |
 | SC-002 | In the two-tab E2E (T-32), a handled approval disappears from the second tab in ≤ 2 s in 20/20 runs. |
 | SC-003 | Grep over runtime code only — `src/`, `pkg/`, `cmd/`, `internal/` (production and test files), with `docs/` and specs out of scope because they name these symbols on purpose: 0 definitions, imports or references of `ToolApprovalModal`, `INLINE_TOOL_APPROVALS_ENABLED`, `verboseChatEnabled` and `internet_lost`; the grep first finds a known-present symbol in the same scope (instrument check). |
 | SC-004 | Own-action pop-up call sites after WP-5: only the 2 dev-only sites; every removed site has a matching page-indicator test or a "page already shows it" citation; the 10 local conditions each have an indicator test (T-50). |
@@ -2923,7 +2898,7 @@ One row per `screen` and per action `kind` of §7.6: required ids present → na
 | SC-009 | After a 30-day sweep, `notifications/` holds no entry and no quarantine file whose age is ≥ 30 days. |
 | SC-010 | Every hands-on UAT row in §24 is PASS by the tester and upheld by the independent validator on the exact candidate commit. |
 | SC-011 | The wording manifest lists 392/392 ids with a disposition; every surviving id has final text and a self-check receipt (T-47). |
-| SC-012 | DS-RECON 16/16 and DS-OUT-CLIENT 10/10 rows pass; an offline-deleted entry is gone within 2 s of reconnect in T-31. |
+| SC-012 | DS-RECON 6/6 and DS-OUT-CLIENT 10/10 rows pass; an offline-deleted entry is gone within 2 s of reconnect in T-31. |
 | SC-013 | docs-verifier marks every claim on every §25 page (DOC-01…DOC-16) TRUE, with 0 missing pages and 0 missing TODOs. |
 
 ---
@@ -2934,9 +2909,9 @@ One row per `screen` and per action `kind` of §7.6: required ids present → na
 |---|---|---|---|---|
 | R-NC-1 | FR-003, FR-067 | S-01, S-02, S-09, S-17, S-129 | T-03, T-24, T-37 | DOC-01, DOC-05, DOC-06 |
 | R-NC-2 | FR-004, FR-083 | S-03, S-118 | T-31, T-49 | DOC-01 |
-| R-NC-3 | FR-007, FR-010, FR-066 | S-10, S-11, S-12, S-13, S-14, S-100, S-101, S-102, S-103, S-125 | T-07, T-20, T-23, T-25, T-32, T-40, T-48 | DOC-01, DOC-14 |
-| R-NC-4 | FR-008, FR-009 | S-20, S-21, S-22, S-23, S-24, S-25, S-26, S-27, S-28, S-29, S-126 | T-04, T-05, T-06, T-22, T-29a, T-31 | DOC-01 |
-| R-NC-5 | FR-005, FR-005a, FR-072 | S-07, S-08, S-15, S-16, S-93, S-125 | T-02, T-08, T-24, T-39, T-40 | DOC-01 (who receives what) |
+| R-NC-3 | FR-007, FR-010, FR-066 | S-10, S-11, S-12, S-13, S-100, S-101, S-102, S-103 | T-07, T-20, T-23, T-25, T-32, T-40, T-48 | DOC-01, DOC-14 |
+| R-NC-4 | FR-008, FR-009 | S-20, S-21, S-22, S-23, S-24, S-25, S-26, S-27, S-28, S-29 | T-04, T-05, T-06, T-22, T-29a, T-31 | DOC-01 |
+| R-NC-5 | FR-005, FR-005a, FR-072 | S-07, S-08, S-15, S-16, S-93 | T-02, T-08, T-24, T-39, T-40 | DOC-01 (who receives what) |
 | R-NC-6 | FR-006, FR-069 | S-05, S-18, S-19, S-43, S-128 | T-24, T-31, T-43 | DOC-01 |
 | R-EV-1 | FR-001, FR-002, FR-065, FR-067 | S-06, S-05, S-01, S-109, S-110, S-111, S-129 | T-01, T-24, T-37, T-46 | DOC-01, DOC-03 |
 | R-EV-2 | FR-011, FR-061 | S-50, S-51, S-80, S-123 | T-10, T-15, T-46 | DOC-08, DOC-09 |
@@ -3077,7 +3052,7 @@ The implementing leads draft every page below in the same cut (FR-091); `docs-ve
 
 | Id | Page | New / changed | TODOs |
 |---|---|---|---|
-| DOC-01 | `docs/notifications.md` | **new** | (1) The centre: where it is, the three categories and counts, "Handled", delete, Clear all, 30-day retention, what deleting does **not** do (a waiting approval keeps waiting). (2) Every kind with its default Notify / pop-up switches, the three always-on Needs-you kinds and why. (3) When pop-ups appear (durations, three at a time, "+N more", one action) and when they **never** do: results of your own actions, browser-only conditions (shown as banners or page notices instead), Needs-you in the chat you are looking at. (4) Who receives what with several accounts: every account for tasks, plans, Calendar schedules, sessions no signed-in person started, and system-wide events, until per-person access exists; a session a signed-in person started notifies only that person (D83). (5) Provider incidents: one entry per provider, re-opening within 10 minutes, "Connections to AI providers are failing", and that Omnipus never claims the internet is down. (6) Resources: memory and disk entries; the Performance line on hosts where memory can't be measured. (7) Keyboard use of the centre and pop-ups **Round-2 additions (R2-MAJ-014):** (a) "Not saved — lost if the server restarts": what it means, that the entry still works in every tab and survives a page reload while the server runs, and that a later successful save removes the mark (§8.4.2); (b) "Could not refresh — showing the last loaded list.": the list may be stale until Retry succeeds; (c) a failed delete or Clear all: the entry comes back with "Could not delete — Retry", and Retry repeats the action; a read state that could not be saved is shown as not saved, not as an error; (d) who receives task, plan and owner-less-session notifications — every configured account until per-person access exists (D83) |
+| DOC-01 | `docs/notifications.md` | **new** | (1) The centre: where it is, the three categories and counts, "Handled", delete, Clear all, 30-day retention, what deleting does **not** do (a waiting approval keeps waiting). (2) Every kind with its default Notify / pop-up switches, the three always-on Needs-you kinds and why. (3) When pop-ups appear (durations, three at a time, "+N more", one action) and when they **never** do: results of your own actions, browser-only conditions (shown as banners or page notices instead), Needs-you in the chat you are looking at. (4) Who receives what with several accounts: every account for tasks, plans, Calendar schedules, sessions no signed-in person started, and system-wide events, until per-person access exists; a session a signed-in person started notifies only that person (D83). (5) Provider incidents: one entry per provider, re-opening within 10 minutes, "Connections to AI providers are failing", and that Omnipus never claims the internet is down. (6) Resources: memory and disk entries; the Performance line on hosts where memory can't be measured. (7) Keyboard use of the centre and pop-ups **Round-2 additions (R2-MAJ-014):** (a) when notifications cannot be saved (for example a full disk), no new entry appears and the server log has the error; a waiting approval or question still shows its card in its chat (§8.2); (b) "Could not refresh — showing the last loaded list.": the list may be stale until Retry succeeds; (c) a failed delete or Clear all: the entry comes back with "Could not delete — Retry", and Retry repeats the action; a mark read that could not be saved leaves the entry unread; (d) who receives task, plan and owner-less-session notifications — every configured account until per-person access exists (D83) |
 | DOC-02 | `docs/using-omnipus-ui.md` | changed | Link to DOC-01. System lines in a chat: the five types, in-progress lines, actions, technical details. Detail levels Normal / Verbose / Debug in plain words, replacing every "Verbose chat" mention. Correct the approval paragraph ("Where an approval came from") that says pending requests appear "one at a time over the app" — approvals are inline only. Provider failures: the provider's own message is shown (masked); remove the "provider response details are live-only" caveat where `provider_says` now persists. The Stop outcome is a chat line. Browser-only notices (new version, out-of-sync chat, live-browser input) as page notices **Round-2 additions:** (a) in the existing "Panels beside chat" section: the banner "{panel} is open in another tab." — where it appears (the panel area of the tab you opened it in), that it stays until **Switch** succeeds or you close the panel in that tab, and the manual-switch sentence when the other tab cannot be focused (§16); keep the approval-origin correction above; (b) browser↔server loss: the exact line and banner text of §11.3 (D84), that they do not say whether your agents are still working, and how to tell afterwards (refreshed history shows finished work; a restart shows **Interrupted**, linking the existing "If the gateway restarts during a reply" section) |
 | DOC-03 | `docs/settings.md` | changed | New **Notifications** tab (switches, locks, defaults table, "settings could not be read" state, "changed in another tab"); Chat → **Detail level** replacing Verbose chat (line ~119); Performance: the unmeasurable-memory line **Round-2 addition:** for an unreadable notification settings file, state that **Retry** reads the file again, and that the first save asks "Replace the saved settings?" and replaces the file only after you confirm (§9.3); never claim the unreadable file was recovered |
 | DOC-04 | `docs/workspaces.md` | changed | Workspace Settings → "Notifications for this workspace": Use global / On / Off per switch; System-wide kinds are global only **Round-2 additions:** (a) the same Retry-versus-confirmed-replacement wording as DOC-03 for the workspace overrides, without claiming recovery; (b) in the existing "Adding agents" text (today "Added … · Undo"): the result area at the top of the team page, "Added {agent} to {team}." with **Undo** for 10 s, also when the added row is no longer in view (§16) |
@@ -3090,7 +3065,7 @@ The implementing leads draft every page below in the same cut (FR-091); `docs-ve
 | DOC-11 | `docs/operations/debug.md` | changed | The chat's **Debug** detail level (ids, request ids, full masked failure details; **not** raw successful provider traffic — tracked issue) vs the gateway's `--debug` start mode; neither shows unmasked secrets — link the tracked issue #1546 (proposed target 2026-12-15) where the page says raw successful traffic is not captured |
 | DOC-12 | `docs/security.md` | changed | What is masked in messages, details, the centre and logs (keys, partial echoes with a known prefix, bearer tokens, long opaque values); that a key stored in Omnipus is masked even when the provider's reply splits it across lines (D81 — this is not a limit and must not be described as one); a user-facing **limits** passage (D82): masking recognises known key shapes only, so a short fragment with no known prefix (for example the last few characters of a key, such as `…a1b2c3`) is not caught and is shown as the provider sent it; notifications deleted for real after 30 days or on delete |
 | DOC-13 | `docs/agents.md` | changed | Replace the "Verbose chat" mention (~229) with Detail level; agents report in their own chats, notifications are a user surface |
-| DOC-14 | `docs/protocol/websocket-protocol.md` | changed | The four notification frames and their fields (`change`, `popup`, `revision`, `live_seq`, `persisted`, `target`, `category`, `causes`), `system_line` frame with `history_origin`, `provider_retry` new fields, `LLMError.provider_says` / `failure_class` / `facts.host`, `provider_error` code **Round-2 additions (R2-MAJ-006, R2-MAJ-004, R2-MAJ-003):** the four notification frame types with `live_seq` and the batching of more than 1,000 removed ids; the ordering rule in one paragraph; `provider_retry.text` and the client-filled retry clause (countdown from `retry_at`/`sent_at`); `provider_fallback.text` and `replay_provider_fallback` with `provider_says` / `failure_class`; `message_assembled` replacing `provider_message`; which fields are persisted (`message`, `message_assembled`, `provider_says`, `failure_class`, `facts.provider`/`model`/`host`) and which are live-only (`detail`, `facts.http_status`, `facts.request_id`); `causes_omitted` |
+| DOC-14 | `docs/protocol/websocket-protocol.md` | changed | The four notification frames and their fields (`change`, `popup`, `revision`, `target`, `category`, `causes`), `system_line` frame with `history_origin`, `provider_retry` new fields, `LLMError.provider_says` / `failure_class` / `facts.host`, `provider_error` code **Round-2 additions (R2-MAJ-006, R2-MAJ-004, R2-MAJ-003):** the four notification frame types, one `notification_cleared` frame per operation; the ordering rule in one paragraph; `provider_retry.text` and the client-filled retry clause (countdown from `retry_at`/`sent_at`); `provider_fallback.text` and `replay_provider_fallback` with `provider_says` / `failure_class`; `message_assembled` replacing `provider_message`; which fields are persisted (`message`, `message_assembled`, `provider_says`, `failure_class`, `facts.provider`/`model`/`host`) and which are live-only (`detail`, `facts.http_status`, `facts.request_id`); `causes_omitted` |
 | DOC-15 | `docs/README.md` and `docs/operations/README.md` | changed | Index entries for DOC-01 and the updated DOC-11; check that the existing index entry for `docs/previews.md` (DOC-16) still describes its section, and add entries for any page this cut creates |
 | DOC-16 | `docs/previews.md` | changed | (round-2 R2-MAJ-014) The copy-link steps (today step 4, "Use the copy button on the card…"): the permanent helper text under **Copy link** saying who can open the link and until when (the link is the credential), and that the button's label reads "Copied" for 2 s instead of a pop-up (§16, S-99) |
 
@@ -3110,7 +3085,7 @@ No user-visible effect, so no page: the router refactor, file locking, the recip
 
 ### Browser (SPA) ↔ gateway
 - **Data in/out**: REST (notifications, preferences, outage report), WS frames (`notification_created`, `notification_changed`, `notification_deleted`, `notification_cleared`, `system_line`, `provider_retry`, `provider_fallback`, `error`).
-- **On failure**: SPA keeps live state; snapshots reconcile by revision and tombstones (§8.4); outage reports are retried with the same report id until accepted, rejected (400) or 24 h old (§14.4).
+- **On failure**: SPA keeps live state; pushes apply by revision and a refetch replaces the list (§8.4); outage reports are retried with the same report id until accepted, rejected (400) or 24 h old (§14.4).
 - **Development**: real gateway in integration/E2E tests.
 
 ### Operating system (memory, disk, network signals)
@@ -3129,7 +3104,7 @@ No user-visible effect, so no page: the router refactor, file locking, the recip
 | H1 | Happy | Fresh install, one workspace, two agents | Run a day of normal use (two scheduled tasks, one approval, one goal) | Centre holds only: the approval (handled), two schedule results, nothing else; no pop-up for any save |
 | H2 | Happy | Provider outage of 3 min across 4 active chats | Restore the provider | Exactly one outage entry, one restored entry, two pop-ups total; 4 chats each had one line; at Normal no line remains |
 | H3 | Happy | Detail level Debug on a long chat | Scroll and inspect any technical details | Internal ids and request ids visible; no secret anywhere in the DOM |
-| H4 | Error | Notifications folder made read-only | Trigger a failing scheduled task | Live pop-up appears; after a reload it is gone; gateway log explains |
+| H4 | Error | Notifications folder made read-only | Trigger a failing scheduled task | No centre entry and no pop-up; the gateway log has one ERROR |
 | H5 | Error | Provider returns a key echo in a non-JSON body | Fail a reply | Main line quotes the message with the key masked |
 | H6 | Edge | Laptop sleeps 2 h during a running reply, wakes | Open the app | One outage report logged whose observed duration is short (the loss is only noticed after waking) and whose longest possible duration is about 2 h; reply state truthful; no stale pop-ups (corrected at round 1: the browser cannot observe time asleep) |
 | H7 | Edge | Two browsers on the same account, one on Debug, one on Normal | Same failing chat | Each shows its own level; handling in one resolves in the other |
@@ -3330,7 +3305,7 @@ The Mac team's error-case comment on #1857 (posted 2026-11-15) is **incorporated
 - Preferences and notifications stay file-based per user (no new storage technology; Hard Constraint #1).
 - Detail level is per device; Debug is not persisted per user.
 - Kind ids are English snake_case and never shown to users.
-- Round 2: volatile table ≤ 200 items per recipient, lost on server restart; `live_seq` = max(previous + 1, Unix microseconds); removal batches ≤ 1,000 ids; `causes` ≤ 10 plus `causes_omitted`; disk observer queue 256 events with counted drops; several drift mounts → first by (`workspace_id`, mount name); the Switch banner stays until Switch succeeds or the panel is closed in that tab.
+- Round 2: `causes` ≤ 10 plus `causes_omitted`; disk observer queue 256 events with counted drops; several drift mounts → first by (`workspace_id`, mount name); the Switch banner stays until Switch succeeds or the panel is closed in that tab.
 
 ### 31.3 Accidental findings (notes to team-lead — not fixed here)
 
@@ -3397,7 +3372,7 @@ The Mac team's error-case comment on #1857 (posted 2026-11-15) is **incorporated
 |---|---|---|
 | MAJ-001 Lifecycle frames incompatible | Fixed: three strict frame types, no union; `popup` only on `created`; idempotent clear (round 2: four types, every invariant in the schema — §34) | §7.2, DS-FRAME, S-103, T-48 |
 | MAJ-002 System-line history contract | Fixed: content vs transport split; all four history stages named | §7.5, S-55, S-106, T-28 |
-| MAJ-003 Merge-on-refresh | Fixed: store revision, tombstones, snapshot rules, refetch on re-auth | §8.4, DS-RECON, S-100…S-102, T-40 |
+| MAJ-003 Merge-on-refresh | Fixed: store revision, tombstones, snapshot rules, refetch on re-auth. **Superseded 2026-12-01** (founder N2 = A): one revision rule, a refetch replaces the list (§8.4.3) | §8.4, DS-RECON, S-100…S-102, T-40 |
 | MAJ-004 Calendar producer | Fixed: source map with the Calendar trigger path and run-close classification | §8.1, S-01, S-09, S-18, T-37, T-24 |
 | MAJ-005 Owner not a safe recipient | Fixed by rules R1–R3 (attribution never used); recipients for workspace objects put to the founder | §8.1, S-15, S-16, T-39; **OQ-2 → D83** |
 | MAJ-006 Masking contract | Fixed: M1–M6, order of operations, failure drops text, DS-SEC rewritten; residual put to the founder | §15.1, §13.3, DS-SEC, S-90…S-94; **OQ-1 → D82** |
@@ -3439,9 +3414,9 @@ Round 2 was the fixed, final grill (`/Users/danielpiatkowski/AI-Agent-Workspace/
 | Finding | Disposition | Where |
 |---|---|---|
 | R2-MAJ-001 Masking after a lossy extraction step | Held for the founder at round 2 (security item); **answered NS1 = A → D81 (2026-11-05)**: the whole response is masked first, then the message is selected; a key split across two lines is tested through the real path (DS-SEC row 15, T-51) | §13.3, §15.1, §28, §30.2, S-92, DS-EXTRACT row 17, DS-SEC row 8, SC-006, DOC-12 |
-| R2-MAJ-002 Snapshot and tombstone resurrection | Corrected: one ordering rule for upserts, removals and snapshots; snapshot floors retire tombstones safely; tombstone checked on snapshot items; stale removals ignored; stale snapshots ignored; three interleavings plus a known-positive update added | §8.4.3, DS-RECON rows 8–12, S-100…S-102, T-40, FR-010 |
-| R2-MAJ-003 Revision-zero lifecycle | Corrected: volatile table with its own counter `live_seq`; volatile items listed, updated, resolved, marked read, deleted and cleared without a 404; failed update of a saved item keeps its base; folded into the file at the next successful write; failed delete/clear stays a visible failure | §7.1, §7.3, §8.4.1–8.4.2, §8.6, S-07, S-14, S-125, DS-RECON rows 13–16, T-02, T-20, T-40, FR-005 |
-| R2-MAJ-004 Bounded payloads vs legal states | Corrected: removals of more than 1,000 ids are one store change sent as independent batches; `causes` ≤ 10 plus `causes_omitted`, ordered | §7.1, §7.2, §8.5, §13.2, §13.6, §14.3, S-126, S-127, DS-FRAME rows 8, 13, 15, 16, DS-INC row 16, T-04, T-06, T-46, T-48 |
+| R2-MAJ-002 Snapshot and tombstone resurrection | Corrected: one ordering rule for upserts, removals and snapshots; snapshot floors retire tombstones safely; tombstone checked on snapshot items; stale removals ignored; stale snapshots ignored; three interleavings plus a known-positive update added. **Superseded 2026-12-01** (founder N2 = A): floors and tombstones dropped; one revision rule, a refetch replaces the list (§8.4.3, DS-RECON rewritten) | §8.4.3, DS-RECON rows 8–12, S-100…S-102, T-40, FR-010 |
+| R2-MAJ-003 Revision-zero lifecycle | Corrected: volatile table with its own counter `live_seq`; volatile items listed, updated, resolved, marked read, deleted and cleared without a 404; failed update of a saved item keeps its base; folded into the file at the next successful write; failed delete/clear stays a visible failure. **Superseded 2026-12-01** (founder N2 = A): the volatile mode is dropped; a failed write logs one ERROR and makes no entry, REST changes answer 500 (§8.2, §7.3); S-14 and S-125 removed | §7.1, §7.3, §8.4.1–8.4.2, §8.6, S-07, S-14, S-125, DS-RECON rows 13–16, T-02, T-20, T-40, FR-005 |
+| R2-MAJ-004 Bounded payloads vs legal states | Corrected: removals of more than 1,000 ids are one store change sent as independent batches; `causes` ≤ 10 plus `causes_omitted`, ordered. **Batch part superseded 2026-12-01** (Chief Architect landing-1 check): one `notification_cleared` frame per operation with all its ids; S-126 and DS-FRAME rows 8, 13 removed | §7.1, §7.2, §8.5, §13.2, §13.6, §14.3, S-126, S-127, DS-FRAME rows 8, 13, 15, 16, DS-INC row 16, T-04, T-06, T-46, T-48 |
 | R2-MAJ-005 Disk observer re-enters the store lock | Corrected: non-blocking bounded queue drained outside every lock; data-folder writes only; notification and preference store writes excluded both ways; no polling | §14.3, S-109, DS-INC rows 13, 18–20, T-24, T-46, FR-065 |
 | R2-MAJ-006 Retry/fallback text missing from the wire | Corrected: `ProviderRetryFrame.text` (cause sentence) plus one fixed retry clause filled from typed facts — one countdown composer; `ProviderFallbackFrame.text` = persisted note bytes; replay fields threaded through `ProviderFallbackNote.yaml`, the hand-synced inline copies in `contracts/asyncapi.yaml` and `Message.yaml` | §7.4, §11.2, §11.4, §13.2, S-51, S-131, DS-FRAME rows 17–18, T-18, FR-056 |
 | R2-MAJ-007 Trust gate drops assembled facts | Corrected: `provider_message` flag replaced by `message_assembled`, set only by the one assembly for any code; `judge_conclusion_failed` exclusion removed; own-limiter and raw text stay untrusted; tested through the display and replay accessors | §7.4, §11.4, §28, S-132, DS-FACT, DS-FRAME row 19, T-45, FR-056 |
@@ -3462,7 +3437,7 @@ Round 2 was the fixed, final grill (`/Users/danielpiatkowski/AI-Agent-Workspace/
 
 | Topic | Answer | Where |
 |---|---|---|
-| Ordering | One rule: an input applies to an id only if it is newer on the counter that governs it (`revision` for saved state, `live_seq` for volatile state) than both the id's known value (item or tombstone) and that counter's snapshot floor. Stale snapshots are ignored whole; tombstones retire when a floor covers them; removals older than a re-created item do nothing; volatile updates order by `live_seq` | §8.4.3 |
+| Ordering | **Superseded 2026-12-01** (founder N2 = A): one counter, `revision`. A tab applies an upsert or removal only when its revision is newer than what it holds for that item; a refetch replaces the list; removals older than a re-created item do nothing | §8.4.3 |
 | Wire content | Retry: `ProviderRetryFrame.text` holds the server's cause sentence; the browser appends one fixed manifest clause and fills only its numbers from `retry_at` / `sent_at` / `attempt` / `max_attempts` — the countdown is owned by the existing indicator. Fallback: `ProviderFallbackFrame.text` live = persisted note bytes = `ProviderFallbackNote.message` on replay. Replay facts live in `ProviderFallbackNote.yaml`, the inline copies in `contracts/asyncapi.yaml`, and `Message.yaml` | §7.4, §11.4 |
 | Observation | Dispatch is proven by a call-started flag each caller sets immediately before the provider call; disk events go through a non-blocking queue drained outside every lock and ignore the notification and preference stores' own writes | §14.2, §14.3 |
 | Outcome identity | A turn's execution owns its retry line and recovery record; a fallback cause is saved per (turn, model pair); a task run is classified by the immutable dispatch origin captured in `runTask`, and its outcome comes from the applied `completeTaskWithResult` | §11.3, §11.4, §8.1 |
