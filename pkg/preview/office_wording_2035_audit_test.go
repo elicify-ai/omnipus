@@ -37,7 +37,7 @@ package preview
 //     needle literals are bare commands by construction.
 //   - Test files: T-01's absence scan INCLUDES them on purpose (the TS
 //     mirror tests are exactly what the GREEN step updates with the
-//     production strings); T-07's folder scan is production and user docs
+//     production strings); T-07's folder scan is production code strings (docs excluded, CA ruling F3)
 //     only — a test's string constant is not user-visible, and command-PATH
 //     assertions (a cobra CommandPath() comparison) never carry a
 //     placeholder. See wordingIsTestFile.
@@ -395,7 +395,10 @@ func TestWording2035_RegisterCommandAlwaysNamesFolder(t *testing.T) {
 	// wordingIsTestFile; their mirror sentences are T-01's absence scan).
 	var found []string
 	wordingWalkFiles(t, func(rel, content string) error {
-		if wordingIsTestFile(rel) {
+		// Code strings only (Chief Architect ruling, 1 Dec 2026, F3): a doc
+		// line that merely names the command is not an instruction, so the
+		// docs are fixed by the docs update (FR-007), not scanned here.
+		if wordingIsTestFile(rel) || strings.HasSuffix(rel, ".md") {
 			return nil
 		}
 		found = append(found, scanRegisterMentions(rel, content)...)
