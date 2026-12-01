@@ -1,6 +1,8 @@
 # Spec #1931: A session's kind comes from `type`; `channel` only says where it lives; replies follow the turn's origin
 
-- **Status:** Draft for test authoring, revised after grill round 1 (BLOCK; `/workspace/logs/1931/spec/grill-round1.md`; changes in `/workspace/logs/1931/spec/fix-round1-changelog.md`) and grill round 2 (BLOCK; `/workspace/logs/1931/spec/grill-round2.md`; changes in `/workspace/logs/1931/spec/fix-round2-changelog.md`). All founder decisions applied (2026-11-28 06:03Z); no conditional requirements remain.
+Status: Draft
+
+- **Status detail:** Draft for test authoring, revised after grill round 1 (BLOCK; `/workspace/logs/1931/spec/grill-round1.md`; changes in `/workspace/logs/1931/spec/fix-round1-changelog.md`) and grill round 2 (BLOCK; `/workspace/logs/1931/spec/grill-round2.md`; changes in `/workspace/logs/1931/spec/fix-round2-changelog.md`). All founder decisions applied (2026-11-28 06:03Z); no conditional requirements remain.
 - **Date:** 2026-11-28
 - **Issue:** #1931 (P0, open), "Mid-turn redirect is refused in every Main chat (channel main, no peer id)"
 - **Grounding ADR:** `/workspace/logs/1931/adr-session-kind-vs-channel.md` (see its 2026-11-28 amendment). D1-D4, D6, D7 as written. D5 replaced by the founder's Q1 answer (one-time script, no read-time clean-up). D8 kept, reworded for the script. D3's web-view corner fixed to today's behaviour (Q2); D3 extended for a Main redirect typed in a connector (FR-028). Architect review: `/workspace/logs/1931/architect-review.md`.

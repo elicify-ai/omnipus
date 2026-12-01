@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -138,7 +139,7 @@ func require1931OnlyStoppedTurnError(t *testing.T, frames []soFrame, sessionID s
 		require.NoError(t, json.Unmarshal(frame.Raw, &got))
 		require.NotNil(t, got.Payload, "FR-008: redirect error is not a typed stop notification: %s", frame.Raw)
 		require.Equal(t, "turn_canceled", got.Payload.LlmError.Code, "FR-008: only the stopped turn's error is expected")
-		const message = "This turn was stopped before it finished."
+		message := agent.UserMessageForCode(agent.CodeTurnCanceled)
 		require.Equal(t, message, got.Message, "FR-008: no other error message is exempt")
 		require.Equal(t, message, got.Payload.LlmError.Message)
 		require.NotNil(t, got.SessionId)

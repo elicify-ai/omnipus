@@ -5,6 +5,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -80,7 +81,7 @@ func captures1931(t *testing.T, f *addrFixture, sid string) map[string]addressin
 	t.Helper()
 	path := filepath.Join(f.al.GetSessionStore().BaseDir(), sid, "requests.jsonl")
 	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return map[string]addressing.Capture{}
 	}
 	require.NoError(t, err)
@@ -347,7 +348,7 @@ func test1931BindingChange(t *testing.T, change string) {
 	require.Equal(t, before, fileTree1931(t, f.al.GetSessionStore().BaseDir()), "M and N must remain byte-identical")
 	if change != "rebound_existing_main" {
 		_, err := os.Stat(filepath.Join(f.al.GetSessionStore().BaseDir(), n))
-		require.True(t, os.IsNotExist(err), "rebind must not create N")
+		require.True(t, errors.Is(err, os.ErrNotExist), "rebind must not create N")
 	}
 	out, ok := addrDrainOutbound(f.bus)
 	require.True(t, ok)
