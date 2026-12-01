@@ -1,8 +1,7 @@
-// useSkillsTabNotices — the two warning callouts of the Skills tab:
-//   - the unfinished-upgrade notice (C-19 "The notice", S-131), from
-//     PermissionSettings.upgrade_unfinished, served by GET and every PATCH;
-//   - the Full-size warning (C-14 "Page warning", S-130, D18), from the
-//     figures GET /agents serves.
+// useSkillsTabNotices — the warning callout of the Skills tab: the Full-size
+// warning (C-14 "Page warning", S-130, D18), from the figures GET /agents
+// serves. The unfinished-upgrade notice (S-131) is retired with the upgrade
+// path (founder rule 2026-11-28, Q39 A).
 // GET /agents is read on mount, once more after each saved skill permission
 // or level, and on window focus (C-14 Freshness). When it fails the tab shows
 // no warning and no error: the rest of the tab is unaffected (D18 row 13).
@@ -12,7 +11,7 @@ import { useQuery } from '@tanstack/react-query'
 import { fetchAgents } from '@/lib/api'
 import type { PermissionSaveQueue } from '@/lib/permissionSaveQueue'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
-import { agentsOverHalf, fullSizeWarning, upgradeNotice, type AgentContextFigures } from './skillsToolsModel'
+import { agentsOverHalf, fullSizeWarning, type AgentContextFigures } from './skillsToolsModel'
 
 export function useSkillsTabNotices(queue: PermissionSaveQueue): ReactNode {
   const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents, refetchOnWindowFocus: true })
@@ -28,21 +27,10 @@ export function useSkillsTabNotices(queue: PermissionSaveQueue): ReactNode {
 
   const agents = (agentsQuery.isSuccess ? agentsQuery.data : []) as readonly AgentContextFigures[]
   const overHalf = agentsOverHalf(agents)
-  const unfinished = queue.stored?.upgrade_unfinished ?? []
-  const nameOf = (agentId: string) => (agentsQuery.data ?? []).find((agent) => agent.id === agentId)?.name
-
+  if (overHalf.length === 0) return null
   return (
-    <>
-      {unfinished.length > 0 && (
-        <Callout variant="warning">
-          <CalloutDescription>{upgradeNotice(unfinished, nameOf)}</CalloutDescription>
-        </Callout>
-      )}
-      {overHalf.length > 0 && (
-        <Callout variant="warning">
-          <CalloutDescription>{fullSizeWarning(overHalf)}</CalloutDescription>
-        </Callout>
-      )}
-    </>
+    <Callout variant="warning">
+      <CalloutDescription>{fullSizeWarning(overHalf)}</CalloutDescription>
+    </Callout>
   )
 }

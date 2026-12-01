@@ -195,8 +195,6 @@ export async function fetchAuditLog(): Promise<AuditLogResponse> {
 // These are separate from the pre-existing /security/* helpers above — they use
 // the canonical request/response shapes and are wired to the admin UI panels.
 
-export type SkillTrustLevel = 'block_unverified' | 'warn_unverified' | 'allow_all'
-
 export type PromptInjectionLevel = 'low' | 'medium' | 'high'
 
 // PendingRestartEntry — re-exported from generated openapi-types (no local body needed).

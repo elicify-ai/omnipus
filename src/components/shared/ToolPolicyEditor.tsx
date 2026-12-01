@@ -1,9 +1,9 @@
 /**
  * ToolPolicyEditor — THE shared collapsed-category tool editor.
  *
- * Replaces the duplicated logic in:
- *   - ToolsAndPermissions.tsx (per-agent)
- *   - GlobalToolPoliciesSection in SecuritySection.tsx (global)
+ * Used by ToolsAndPermissions.tsx (per-agent). The global grid lives on
+ * Skills & Tools (GET/PATCH /security/permissions); the old
+ * GlobalToolPoliciesSection was deleted with /security/tool-policies (C-22 row 6).
  *
  * Layout (top to bottom):
  * (The role presets are gone: Skills & Tools FR-022, founder T-Q6 A.)

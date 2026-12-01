@@ -110,7 +110,7 @@ export function ToolsAndPermissions({
   const isExternal = isExternalType(agentType)
   const toolsEditable = isEditable ?? !isLocked
 
-  // Re-auth gate — mirrors GlobalToolPoliciesSection (SecuritySection.tsx).
+  // Re-auth gate.
   // The gate opens a consent dialog if the server returns a re-auth 403.
   // On confirmation, the minted token is replayed into the mutation retry.
   const { runGated, dialog: reAuthDialog } = useReAuthGate({
@@ -184,8 +184,7 @@ export function ToolsAndPermissions({
   const [skillOverrides, setSkillOverrides] = useState<Record<string, ToolPolicy> | undefined>(undefined)
 
   // isDraftReady gates useAutoSave: stays false until the server data has
-  // arrived and hydrated editorValue. This prevents a spurious save on open
-  // (the same pattern used in GlobalToolPoliciesSection in SecuritySection.tsx).
+  // arrived and hydrated editorValue. This prevents a spurious save on open.
   const [isDraftReady, setIsDraftReady] = useState(false)
 
   // toolsRef always holds the latest `tools` prop. The save function reads
@@ -259,8 +258,6 @@ export function ToolsAndPermissions({
   //   - The save is coalesced (debounce collapses rapid edits into one PUT).
   //   - The unmount flush fires the final edit even if the user navigates away
   //     before the debounce settles.
-  //
-  // Mirrors GlobalToolPoliciesSection in SecuritySection.tsx exactly.
   const draft = useMemo(
     () => ({
       policies: editorValue.policies,

@@ -2,7 +2,7 @@
 // labels and the filter rules (spec FR-002 to FR-005, C-6).
 
 import type {
-  ModelVisibility, Skill, SkillCategory, SkillUpgradeUnfinishedAgent, ToolPolicy, ToolRegistryEntry,
+  ModelVisibility, Skill, SkillCategory, ToolPolicy, ToolRegistryEntry,
 } from '@/lib/api/generated/openapi-types'
 import type { PermissionSaveQueue, PermissionSection } from '@/lib/permissionSaveQueue'
 
@@ -198,24 +198,6 @@ export function agentsOverHalf(agents: readonly AgentContextFigures[]): string[]
 export function fullSizeWarning(names: readonly string[]): string {
   return `The skills set to Full take more than half of the model's context for ${names.join(', ')}. ` +
     'Set some of them to Name and short description, or choose a model with a larger context.'
-}
-
-const UNFINISHED_REASON_WORDS: Record<SkillUpgradeUnfinishedAgent['reason'], string> = {
-  write_failed: 'its settings file could not be saved',
-  unreadable: 'its settings file could not be read',
-}
-
-/**
- * The unfinished-upgrade notice (C-19 "The notice", S-131): each agent by
- * its name from GET /agents, else its id, with its reason in words.
- */
-export function upgradeNotice(
-  entries: readonly SkillUpgradeUnfinishedAgent[],
-  nameOf: (agentId: string) => string | undefined,
-): string {
-  const listed = entries.map((entry) => `${nameOf(entry.agent_id) ?? entry.agent_id} (${UNFINISHED_REASON_WORDS[entry.reason]})`)
-  const count = entries.length === 1 ? '1 agent' : `${entries.length} agents`
-  return `The upgrade has not finished for ${count}: ${listed.join(', ')}. Their old skill limits still apply.`
 }
 
 /** The list's search and two flat filters (FR-002). // not-wire-format */
