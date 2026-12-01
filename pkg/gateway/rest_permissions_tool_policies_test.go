@@ -6,27 +6,29 @@ package gateway
 
 // Skills & Tools redesign (#1963, epic #1519), fix round 4, Part B row 6.
 //
-// This file used to drive the retired `GET/PUT /security/tool-policies` handler
-// (`HandleToolPolicies`) directly. C-22 row 6 retires that handler with its schemas, and C-2
+// This file used to drive the retired `GET/PUT /security/tool-policies` route's
+// handler directly (the route, its handler, its schemas and their tests were
+// deleted by Q-B, commit 94a60dc29; the old case names below are git history,
+// not code). C-22 row 6 retires that handler with its schemas, and C-2
 // states "The legacy `PUT /security/tool-policies` is retired by this package (C-22), so `PATCH`
 // is the only writer of these maps." Every case below that described a property of the global
 // tool-policy ceiling is therefore re-driven through the real route table built by
 // registerAdditionalEndpoints (newPermissionsAPI, patchPermissions, getPermissions), with its
-// original oracle kept. Nothing here references the retired handler or its generated types, so the
-// file still compiles once the backend deletes them.
+// original oracle kept. Nothing here references the retired surface or its generated types, so the
+// file compiles with them gone.
 //
 // Oracles: skills-tools-redesign-spec.md C-2 (the PATCH rules and the "complete stored maps" read
 // model), C-22 row 6, Hard Constraint 6 (no `default_policy` on the wire).
 //
 // Retired with the old surface, each citing C-22 row 6 and C-2:
-//   - TestHandleToolPolicies_PUT_IncompleteCoverageRejected: it replaced the stored ceiling with a
+//   - the retired incomplete-coverage case: it replaced the stored ceiling with a
 //     sparse map and expected the coverage guard to refuse. PATCH names only the keys to change and
 //     "there is no delete through PATCH", so a request cannot uncover a tool; the property that
 //     remains ("a key the request does not name is never written") is asserted by
 //     TestPermissionsPatch_ToolPolicies_ReturnsPersistedValues and by S-82 in
 //     permissions_patch_per_key_red_test.go. The spec names no coverage guard for PATCH (reported
 //     as a spec silence).
-//   - TestHandleToolPolicies_PUT_SparseMapAccepted: a sparse map is now the only request shape;
+//   - the retired sparse-map case: a sparse map is now the only request shape;
 //     the persisted-values and read-back tests below send sparse maps and assert 200.
 //
 // The file name is kept because sibling test files cite it (rest_pending_restart_test.go).
@@ -92,9 +94,9 @@ func permDecodeMember(t *testing.T, w *httptest.ResponseRecorder, member string)
 	return m
 }
 
-// TestPermissionsGet_ReadModelShape carries TestHandleToolPolicies_GET_EmptyState's invariant onto
+// TestPermissionsGet_ReadModelShape carries the retired route's empty-state invariant onto
 // the replacement read model (C-2): every map member is an object, never null, and there is no
-// default_policy on the wire (Hard Constraint 6). The retired test's "policies is empty" state is
+// default_policy on the wire (Hard Constraint 6). The retired case's "policies is empty" state is
 // not carried: C-2's self-heal keeps the maps complete at every start.
 func TestPermissionsGet_ReadModelShape(t *testing.T) {
 	api, routes := newPermissionsAPI(t)
@@ -112,8 +114,8 @@ func TestPermissionsGet_ReadModelShape(t *testing.T) {
 	assert.Contains(t, []any{"allow", "ask", "deny"}, resp["skill_trust"], "C-3: skill_trust is one of allow, ask, deny")
 }
 
-// TestPermissionsPatch_ToolPolicies_ReturnsPersistedValues carries
-// TestHandleToolPolicies_PUT_ReturnsPersistedValues: the write is accepted, echoed back, and now
+// TestPermissionsPatch_ToolPolicies_ReturnsPersistedValues carries the retired
+// route's returns-persisted-values case: the write is accepted, echoed back, and now
 // also leaves every key the request did not name untouched (C-2: "A key the request does not name
 // is never written"), which is the property the retired sparse-map test pinned.
 func TestPermissionsPatch_ToolPolicies_ReturnsPersistedValues(t *testing.T) {
@@ -141,7 +143,7 @@ func TestPermissionsPatch_ToolPolicies_ReturnsPersistedValues(t *testing.T) {
 	assert.Equal(t, "deny", permStoredToolPolicy(t, api.configPath(), "bash"), "the write reached config.json")
 }
 
-// TestPermissionsPatch_ToolPolicies_ReadBack carries TestHandleToolPolicies_PUT_ReadBack: a write
+// TestPermissionsPatch_ToolPolicies_ReadBack carries the retired route's read-back case: a write
 // is visible to a later read and is in config.json on disk (the legacy comment: write+read
 // round-trip through the atomic config writer). browser_evaluate ships as allow, so ask is a real
 // change.
@@ -156,8 +158,8 @@ func TestPermissionsPatch_ToolPolicies_ReadBack(t *testing.T) {
 	assert.Equal(t, "ask", permStoredToolPolicy(t, api.configPath(), "browser_evaluate"), "config.json carries the write")
 }
 
-// TestPermissionsPatch_ToolPolicies_InvalidValueRejected carries
-// TestHandleToolPolicies_PUT_InvalidPerToolPolicy. The retired test sent the retired tool name
+// TestPermissionsPatch_ToolPolicies_InvalidValueRejected carries the retired
+// route's invalid-per-tool-value case. The retired test sent the retired tool name
 // "exec", so its 400 could have come from the key or the value; this one sends a valid key with an
 // invalid value so only the value check can produce the 400, and asserts nothing was stored.
 func TestPermissionsPatch_ToolPolicies_InvalidValueRejected(t *testing.T) {
@@ -172,8 +174,8 @@ func TestPermissionsPatch_ToolPolicies_InvalidValueRejected(t *testing.T) {
 	assert.Equal(t, before.Body.String(), after.Body.String(), "a refused request stores nothing (C-2)")
 }
 
-// TestPermissionsPatch_ToolPolicies_UnknownOrWildcardKeyRejected carries
-// TestHandleToolPolicies_PUT_UnknownKeyRejected, the regression for a garbage or wildcard tool
+// TestPermissionsPatch_ToolPolicies_UnknownOrWildcardKeyRejected carries the
+// retired route's unknown-key case, the regression for a garbage or wildcard tool
 // key being accepted and persisted. C-2 validates tool keys "as the PUT validates them today"
 // (ValidateSubmittedToolPolicyMap) and says "one bad key → 400 naming the first bad key, nothing
 // saved". The retired test sent both bad keys at once and required the body to name both; the
@@ -200,7 +202,7 @@ func TestPermissionsPatch_ToolPolicies_UnknownOrWildcardKeyRejected(t *testing.T
 	}
 }
 
-// TestPermissionsPatch_BadJSONRejected carries TestHandleToolPolicies_PUT_BadJSON. The spec fixes
+// TestPermissionsPatch_BadJSONRejected carries the retired route's bad-JSON case. The spec fixes
 // no wording for malformed JSON (reported as a silence), so only the status is pinned, plus that
 // nothing was stored.
 func TestPermissionsPatch_BadJSONRejected(t *testing.T) {
@@ -215,8 +217,8 @@ func TestPermissionsPatch_BadJSONRejected(t *testing.T) {
 	assert.Equal(t, before.Body.String(), after.Body.String(), "a refused request stores nothing")
 }
 
-// TestPermissions_UnsupportedMethodsAnswer405AndStoreNothing carries
-// TestHandleToolPolicies_MethodNotAllowed and TestHandleSkillTrust_MethodNotAllowed onto the
+// TestPermissions_UnsupportedMethodsAnswer405AndStoreNothing carries the retired routes'
+// method-not-allowed cases onto the
 // replacement route. C-2 makes PATCH "the only writer of these maps", so a PUT, POST or DELETE
 // carrying a policy change must store nothing (spec-derived). The spec does not name the status
 // for an unsupported method: 405 is carried from both retired tests and is Inferred, reported as a

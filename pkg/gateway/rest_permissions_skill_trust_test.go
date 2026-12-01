@@ -6,24 +6,26 @@ package gateway
 
 // Skills & Tools redesign (#1963, epic #1519), fix round 4, Part B row 6.
 //
-// This file used to drive the retired `GET/PUT /security/skill-trust` handler (`HandleSkillTrust`).
+// This file used to drive the retired `GET/PUT /security/skill-trust` route
+// (the route, its handler, its schemas and their tests were deleted by Q-B,
+// commit 94a60dc29; the old case names below are git history, not code).
 // C-3 and C-22 row 6 retire that route and its three schemas: "Trust is read and written as
 // `PermissionSettings.skill_trust` (`allow`/`ask`/`deny`; any other value → 400 "Use allow, ask or
 // deny.")". Every retired case is re-driven through `PATCH/GET /security/permissions` on the real
 // route table (newPermissionsAPI, patchPermissions, getPermissions) with its original oracle kept;
 // the legacy wire words block_unverified / warn_unverified / allow_all become deny / ask / allow
-// (C-3 migration table, Dataset D3 rows 1-3). Nothing here references the retired handler or its
-// generated types, so the file still compiles once the backend deletes them.
+// (C-3 migration table, Dataset D3 rows 1-3). Nothing here references the retired surface or its
+// generated types, so the file compiles with them gone.
 //
 // Retired with the old surface, each citing C-22 row 6 and C-3:
-//   - TestHandleSkillTrust_HotReload: asserted `requires_restart=false`, a member of the retired
+//   - the retired hot-reload case: asserted `requires_restart=false`, a member of the retired
 //     SkillTrustUpdateResponse. PermissionSettings has no such member; whether a change reached the
 //     running agents is the 200 / 503 contract of C-2, asserted in
 //     rest_tool_policies_activation_test.go.
-//   - TestHandleSkillTrust_AllowAllWarning: asserted a `warning` string in the retired response. The
+//   - the retired allow-all-warning case: asserted a `warning` string in the retired response. The
 //     Allow warning is page copy now ("Allow turns off the check for unverified skills.", C-3;
 //     Dataset D3 row 8; S-32), covered by src/components/skills/SkillsToolsPage.trust.test.tsx.
-//   - TestHandleSkillTrust_MethodNotAllowed: the route is gone; the replacement route's method
+//   - the retired method-not-allowed case: the route is gone; the replacement route's method
 //     behaviour is TestPermissions_UnsupportedMethodsAnswer405AndStoreNothing.
 //
 // The file name is kept because sibling test files cite it.
@@ -59,8 +61,8 @@ func skillTrustRead(t *testing.T, api *restAPI, routes routeTable) any {
 	return resp["skill_trust"]
 }
 
-// TestPermissionsPatch_SkillTrust_AllThreeValuesAccepted carries
-// TestHandleSkillTrust_AllThreeValuesAccepted: each canonical value is accepted and reported back.
+// TestPermissionsPatch_SkillTrust_AllThreeValuesAccepted carries the retired
+// route's all-three-values case: each canonical value is accepted and reported back.
 // The 200 body is the complete stored PermissionSettings (C-2), so the retired response's
 // saved / requires_restart / applied_level members become `skill_trust` equal to the sent value,
 // checked on the PATCH response and again on a later read.
@@ -108,7 +110,8 @@ func TestPermissionsPatch_SkillTrust_OtherValuesRefused(t *testing.T) {
 	}
 }
 
-// TestPermissionsPatch_SkillTrust_PersistsToDisk carries TestHandleSkillTrust_PersistsToDisk: a
+// TestPermissionsPatch_SkillTrust_PersistsToDisk carries the retired route's
+// persists-to-disk case: a
 // successful write reaches config.json as sandbox.skill_trust, stored as the new word (C-3:
 // "`sandbox.skill_trust` stores `allow`/`ask`/`deny`").
 func TestPermissionsPatch_SkillTrust_PersistsToDisk(t *testing.T) {
@@ -121,8 +124,9 @@ func TestPermissionsPatch_SkillTrust_PersistsToDisk(t *testing.T) {
 	assert.Equal(t, "deny", sandbox["skill_trust"])
 }
 
-// TestPermissionsPatch_SkillTrust_EmitsAuditEntry carries TestHandleSkillTrust_EmitsAuditEntry,
-// which called audit.EmitSecuritySettingChange itself and so proved only the emitter. This one
+// TestPermissionsPatch_SkillTrust_EmitsAuditEntry carries the retired route's
+// emits-audit-entry case, which called audit.EmitSecuritySettingChange itself and so proved only
+// the emitter. This one
 // drives the real PATCH and reads the audit file (C-2 audit rule: "one EmitSecuritySettingChange
 // per changed key with actor, old and new value ... resources ... `sandbox.skill_trust`. A key sent
 // with its stored value writes no entry."). The old value is seeded explicitly rather than assumed
@@ -151,7 +155,8 @@ func TestPermissionsPatch_SkillTrust_EmitsAuditEntry(t *testing.T) {
 		"a key sent with its stored value writes no entry (C-2)")
 }
 
-// TestPermissionsGet_SkillTrust_DefaultIsAsk carries TestHandleSkillTrust_GET_DefaultLevel, whose
+// TestPermissionsGet_SkillTrust_DefaultIsAsk carries the retired route's
+// default-level GET case, whose
 // oracle was only "level is not empty". The spec fixes the value: stored empty means ask
 // (C-3: "an empty value is treated as `ask`"; Dataset D3 row 4), served as `allow`/`ask`/`deny`.
 func TestPermissionsGet_SkillTrust_DefaultIsAsk(t *testing.T) {
