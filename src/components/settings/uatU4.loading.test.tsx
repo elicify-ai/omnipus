@@ -3,7 +3,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { SettingsSectionId } from './settingsSections'
+import { SETTINGS_SECTIONS, type SettingsSectionId } from './settingsSections'
+import { programsR63 } from '../../../tests/helpers/settings-programs-r63'
 import { heldG1, jsonG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 import { motionSweepU4, touchSweepU4 } from '../../../tests/helpers/settings-u4-sweep'
 import { isStaticU4 } from '../../../tests/helpers/settings-u4-motion'
@@ -17,11 +18,17 @@ const SECTIONS: { section: SettingsSectionId; label: string; path: string }[] = 
   { section: 'protection', label: 'Protection', path: '/security/sandbox-config' },
   { section: 'sandbox', label: 'Sandbox & network', path: '/security/sandbox-config' },
   { section: 'keys', label: 'Keys & secrets', path: '/credentials' },
+  { section: 'programs', label: 'Programs', path: '/programs' },
   { section: 'gateway', label: 'Gateway', path: '/config' },
   { section: 'data', label: 'Data & retention', path: '/settings/retention' },
   { section: 'about', label: 'About', path: '/about' },
 ]
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+it('FR-075: the motion sweep covers exactly every Settings section, including future additions', () => {
+  expect(SECTIONS.map(({ section }) => section), 'a thirteenth section must not silently escape the motion sweep')
+    .toEqual(SETTINGS_SECTIONS.map(({ id }) => id))
+})
 
 async function assertMotion(state: string, requireMoving = false) {
   const rows = await motionSweepU4(state)
@@ -34,6 +41,7 @@ async function assertMotion(state: string, requireMoving = false) {
 
 it.each(SECTIONS)('T4-5/6 — discover every control and animation while $label loads, then after it settles', async ({ section, label, path }) => {
   const t = transportG1()
+  t.defaults['/programs'] = programsR63
   // FR-065: hold every read that owns this section-wide loading frame.
   // Limits has two independent reads; letting Performance answer immediately
   // would leave only a closed group's pending read, not a visible loading frame.
@@ -42,9 +50,23 @@ it.each(SECTIONS)('T4-5/6 — discover every control and animation while $label 
   for (const read of pendingReads) t.on('GET', read.path, () => read.held.promise)
   const { client } = sectionG1(section)
   try {
-    const loading = await screen.findByText(`Loading ${label}…`)
-    expect(loading).toHaveAttribute('role', 'status')
-    expect(loading, 'FR-065: inspect a visible, still-pending loading frame').toBeVisible()
+    if (section === 'programs') {
+      // FR-065's only Programs exception is the wording: retain S1's visible
+      // Skeleton rows, and still inspect every pulse under FR-075 below.
+      const loading = await screen.findByTestId('programs-loading')
+      expect(loading).toBeVisible()
+      // The kit reveals a held indicator after its reserve delay. Wait for
+      // that real visible state, as the browser does; do not sample at mount.
+      await waitFor(() => {
+        const skeletons = loading.querySelectorAll('.skeleton-shimmer')
+        expect(skeletons.length, 'FR-065: a real Programs loading animation, not an empty sweep').toBeGreaterThan(0)
+        for (const skeleton of skeletons) expect(skeleton).toBeVisible()
+      })
+    } else {
+      const loading = await screen.findByText(`Loading ${label}…`)
+      expect(loading).toHaveAttribute('role', 'status')
+      expect(loading, 'FR-065: inspect a visible, still-pending loading frame').toBeVisible()
+    }
     await waitFor(() => expect(t.calls.some((call) => call.path === path)).toBe(true))
     // Loading may genuinely have no controls. Still list and assert any that do
     // render; no loaded sweep is excused on the basis of the loading inventory.

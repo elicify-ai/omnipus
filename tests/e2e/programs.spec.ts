@@ -6,8 +6,10 @@
  */
 import type { Locator, Page, Route, TestInfo } from '@playwright/test';
 import type { ProgramConnection } from '../../src/lib/api/generated/openapi-types';
-import { Agent, ProgramList, ProgramSettingsUpdate } from '../../src/lib/api/generated/schemas';
+import { z } from 'zod';
+import { Agent, ErrorResponse, ProgramList, ProgramSettingsUpdate, SecretNameEntry } from '../../src/lib/api/generated/schemas';
 import { test, expect } from './fixtures/programs-s1';
+import { programsR63 } from '../helpers/settings-programs-r63';
 
 async function openProgramsSection(page: Page, origin: string): Promise<void> {
   // Settings FR-001/C-6: S1's section now lives after Keys & secrets in the
@@ -269,6 +271,7 @@ test.describe('Settings Programs — address, search and immediate saving', () =
     const pending = await f.gateway.apiFetch('GET', '/api/v1/config/pending-restart');
     expect(pending.status).toBe(200);
     await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
+    await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
     const toggle = page.getByRole('switch', { name: WEB_CHAT, exact: true });
     await expect(toggle).toBeChecked();
     await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
@@ -324,7 +327,12 @@ test.describe('Settings Programs — address, search and immediate saving', () =
       expect((await f.gateway.apiFetch('GET', '/api/v1/config/pending-restart')).body).toEqual(pending.body);
       await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
       await expect(page.getByRole('switch', { name: WEB_CHAT, exact: true })).not.toBeChecked();
-      await page.reload(); // native page departure after save must ask nothing too
+      // M-1: this fresh document needs user activation before a native leave
+      // question could appear. The independent beforeunload control below
+      // proves this exact activated-reload instrument can see that failure.
+      await page.getByRole('heading', { name: 'Programs', exact: true, level: 2 }).click();
+      expect(await page.evaluate(() => navigator.userActivation.hasBeenActive)).toBe(true);
+      await page.reload(); // activated native departure after save asks nothing too
       await expect(page.getByRole('switch', { name: WEB_CHAT, exact: true })).not.toBeChecked();
       expect(dialogs).toEqual([]);
       await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
@@ -419,6 +427,7 @@ test.describe('Settings Programs — retained S1 section states', () => {
   test('C-6: a failed immediate switch returns on with Not confirmed and Retry, then saves without a Save bar', async ({ page, programsS1: f }, info) => {
     const loaded = await webChatInitiallyOn(f.gateway);
     await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
+    await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
     const toggle = page.getByRole('switch', { name: WEB_CHAT, exact: true });
     await expect(toggle).toBeChecked();
     const writes: unknown[] = [];
@@ -447,6 +456,299 @@ test.describe('Settings Programs — retained S1 section states', () => {
     await page.getByRole('link', { name: 'Providers', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Providers', exact: true, level: 2 })).toBeVisible();
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  });
+});
+
+// Part 63, FR-075: the literal commissioned labels are the oracle. Never
+// generate cases from entries with a row: missing rows are the reported bug.
+test('FR-075: all three Programs search results scroll their own setting into view and mark it current in both motion modes', async ({ page, programsS1: f }, info) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const catalog = await readPrograms(f.gateway);
+  // HTTP-edge fixture only: enough real rendered rows to put the last settings
+  // below the fold. S1 permits 32 entries; these are synthetic custom inputs.
+  await page.route(PROGRAMS_READ, (route) => route.fulfill({ json: {
+    ...catalog, entries: [...catalog.entries, ...Array.from({ length: 30 }, (_, i) => ({
+      ...catalog.entries[0], id: `scroll-${i}`, kind: 'custom', display_name: `Scroll program ${i}`,
+      program_words: [`scroll${i}`], token_variables: [`SCROLL_${i}_TOKEN`], network_sites: ['api.scroll.example'],
+    }))],
+  } }));
+  // Observe real scrollIntoView receivers; do not replace the browser's scroll.
+  await page.addInitScript(() => {
+    const receivers: Element[] = [];
+    Reflect.set(window, 'r63ScrollReceivers', receivers);
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...args) { receivers.push(this); return original.apply(this, args); };
+  });
+  await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
+  await expect(page.getByRole('searchbox', { name: 'Search settings', exact: true })).toBeVisible();
+  for (const reduce of [false, true]) {
+    await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
+    for (const label of ['Connected programs', 'Custom programs', 'Programs in web chat']) {
+      await test.step(`${label}; reduce=${reduce}`, async () => {
+        // Real section navigation on one live document, not six fresh app boots.
+        await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Gateway', exact: true }).click();
+        await expect(page.getByRole('heading', { name: 'Gateway', level: 2, exact: true })).toBeVisible();
+        await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill(label);
+        const result = page.getByTestId('settings-search-results').getByRole('link')
+          .filter({ has: page.getByText(label, { exact: true }) });
+        await expect(result).toHaveCount(1);
+        await result.click();
+        await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
+        const witness = label === 'Connected programs'
+          ? page.getByRole('heading', { name: label, exact: true })
+          : label === 'Custom programs'
+            ? page.getByRole('button', { name: 'Add a custom program', exact: true })
+            : page.getByRole('switch', { name: WEB_CHAT, exact: true });
+        await expect(witness).toBeVisible();
+        await expect.soft(page.locator('[data-settings-row-target]'), `FR-075 ${label}: one current row, not section-only navigation`)
+          .toHaveCount(1, { timeout: 3000 });
+        const facts = await witness.evaluate((own) => {
+          const row = own.closest('[data-settings-row]');
+          const marked = [...document.querySelectorAll('[data-settings-row-target]')];
+          // Locate the setting by its own name, independently of any marker.
+          // A mark on the whole section must not credit an off-screen switch.
+          const rect = own.getBoundingClientRect();
+          const receivers = Reflect.get(window, 'r63ScrollReceivers') as Element[];
+          const animations = row?.getAnimations() ?? [];
+          return {
+            ownRowIsMarked: row !== null && marked.length === 1 && marked[0] === row,
+            current: row?.getAttribute('aria-current') === 'true',
+            scrolled: row !== null && receivers.some((el) => el === row || row.contains(el)),
+            inViewport: rect !== undefined && rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth,
+            focusOutsideRow: row !== null && !row.contains(document.activeElement),
+            animations: animations.length,
+            flashOnce: animations.length === 1 && animations[0].effect?.getTiming().iterations === 1
+              && Number(animations[0].effect?.getTiming().duration) > 0
+              && ['running', 'finished'].includes(animations[0].playState),
+          };
+        });
+        // Smooth scrolling is asynchronous. Wait for the named control itself
+        // to enter the viewport without rounding/scrolling it in the test.
+        await expect.soft(witness, `FR-075 ${label}: the setting itself, not just its section, enters the viewport`)
+          .toBeInViewport({ timeout: 3000 });
+        facts.inViewport = await witness.evaluate((own) => {
+          const rect = own.getBoundingClientRect();
+          return rect.bottom > 0 && rect.top < innerHeight && rect.right > 0 && rect.left < innerWidth;
+        });
+        await info.attach(`search-${label}-reduce-${reduce}`, { body: JSON.stringify(facts), contentType: 'application/json' });
+        // Per-step structured facts + retained browser trace are the evidence.
+        // Avoid six full-page image/ARIA captures of a 32-row catalog: they
+        // consume the existing test deadline without adding an assertion.
+        expect.soft(facts, `RED FR-075: ${label}'s own setting must scroll/mark, not just open Programs`).toEqual({
+          ownRowIsMarked: true, current: true, scrolled: true, inViewport: true, focusOutsideRow: true,
+          animations: reduce ? 0 : 1, flashOnce: !reduce,
+        });
+      });
+    }
+  }
+});
+
+// FR-048/S-128 and S1's error catalog supply the exact reason template.
+// R is the only name added to the real /credentials list by our exclusive
+// GitHub connection. Never infer its spelling or copy it from the error text.
+for (const operation of ['delete', 'add'] as const) {
+  test(`S1 FR-048: Keys & secrets ${operation} shows GitHub's ownership refusal and no success notice`, async ({ page, programsS1: f }, info) => {
+    const keysBefore = await f.gateway.apiFetch('GET', '/api/v1/credentials');
+    expect(keysBefore.status).toBe(200);
+    const beforeNames = z.array(z.string()).parse(keysBefore.body); // contract: GET /credentials is string[]
+    expect((await f.gateway.apiFetch('PUT', '/api/v1/programs/github/credential', { value: 'tok_valid_12345' })).status).toBe(200);
+    await expect.poll(async () => (await githubConnection(f.gateway)).state).toBe('connected');
+    const keysAfter = await f.gateway.apiFetch('GET', '/api/v1/credentials');
+    expect(keysAfter.status).toBe(200);
+    const added = z.array(z.string()).parse(keysAfter.body).filter((key) => !beforeNames.includes(key));
+    expect(added, 'S-128 Given: exclusive GitHub connection adds exactly one program reference R').toHaveLength(1);
+    const reference = added[0];
+    const secrets = await f.gateway.apiFetch('GET', '/api/v1/secrets');
+    expect(secrets.status).toBe(200);
+    expect(z.array(SecretNameEntry).parse(secrets.body).filter((entry) => entry.reference === reference)
+      .map((entry) => entry.kind), 'R is a program secret, not an ordinary key').toEqual(['program']);
+    const reason = `${reference} belongs to the program GitHub. Change it in Settings → Programs.`;
+    const before = await githubConnection(f.gateway);
+    await page.goto(`${f.gateway.baseURL}/#/settings?tab=keys`);
+    await expect(page.getByRole('heading', { name: 'Keys & secrets', exact: true, level: 2 })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Remove credential ${reference}`, exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      const notices: string[] = [];
+      Reflect.set(window, 'r63CredentialSuccess', notices);
+      new MutationObserver(() => {
+        for (const node of document.querySelectorAll('[role="status"]')) {
+          if (/Credential .* (saved|removed)/.test(node.textContent ?? '')) notices.push(node.textContent ?? '');
+        }
+      }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    const refused = page.waitForResponse((response) => {
+      const request = response.request();
+      return operation === 'delete'
+        ? request.method() === 'DELETE' && new URL(response.url()).pathname === `/api/v1/credentials/${encodeURIComponent(reference)}`
+        : request.method() === 'POST' && new URL(response.url()).pathname === '/api/v1/credentials';
+    });
+    if (operation === 'delete') {
+      await page.getByRole('button', { name: `Remove credential ${reference}`, exact: true }).click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Delete key', exact: true }).click();
+    } else {
+      await page.getByRole('button', { name: 'Add key', exact: true }).click();
+      await page.getByRole('textbox', { name: 'Key name', exact: true }).fill(reference);
+      await page.getByLabel('Value', { exact: true }).fill('tok_evil_999999'); // S-128 input, never a real secret
+      await page.getByTestId('add-cred-save').click();
+      const password = page.getByTestId('reauth-password-input');
+      await expect(password).toBeVisible();
+      await password.fill(f.gateway.adminPassword);
+      await password.press('Enter');
+    }
+    const response = await refused;
+    expect(response.status(), 'S-128: generic credential mutation must be refused').toBe(409);
+    expect(ErrorResponse.parse(await response.json()).error, 'S1 exact error catalog; do not derive expected reason from output').toBe(reason);
+    const errorNotice = page.locator('[role="alert"]').filter({ has: page.locator('button[aria-label="Dismiss"]') });
+    await expect(errorNotice, 'the credential error toast, not the unrelated restart warning, must render').toBeVisible();
+    expect(await page.evaluate(() => Reflect.get(window, 'r63CredentialSuccess')), 'S-128 refusal is never success').toEqual([]);
+    await expect(page.getByRole('status').filter({ hasText: /Credential .* (saved|removed)/ })).toHaveCount(0);
+    expect(await githubConnection(f.gateway), 'S-128: generic mutation leaves the connected account and generation unchanged').toEqual(before);
+    expect((await f.gateway.apiFetch('GET', '/api/v1/secrets')).body, 'S-128: program secret metadata is unchanged').toEqual(secrets.body);
+    await programsEvidence(page, info, `owned-key-${operation}-refusal`);
+    await expect(page.locator('[role="alert"]').filter({ hasText: reason }),
+      'RED S1 FR-048: the person must see the program name and Settings → Programs, not a generic refresh/retry').toBeVisible();
+  });
+}
+
+test('M-1 instrument: an activated real Chromium reload exposes beforeunload to the dialog listener', async ({ page }) => {
+  // Controlled page, not a production fault/mutation. Same reload + listener
+  // used by C-6, with a known leave question to prove a nonvacuous instrument.
+  await page.route('https://r63.invalid/beforeunload', (route) => route.fulfill({ contentType: 'text/html', body:
+    '<!doctype html><a href="#activated">Activate reload control</a><script>addEventListener("beforeunload",(event)=>{event.preventDefault();event.returnValue="";});</script>' }));
+  const dialogs: string[] = [];
+  page.on('dialog', async (dialog) => { dialogs.push(dialog.type()); await dialog.accept(); });
+  await page.goto('https://r63.invalid/beforeunload');
+  await page.getByRole('link', { name: 'Activate reload control', exact: true }).click();
+  expect(await page.evaluate(() => navigator.userActivation.hasBeenActive)).toBe(true);
+  await page.reload();
+  expect(dialogs, 'known beforeunload must be detected by the instrument used in the no-question test').toEqual(['beforeunload']);
+});
+
+test('M-4 C-6: pending Programs save can move directly to Providers with no leave question, and keeps the saved value', async ({ page, programsS1: f }) => {
+  const loaded = await webChatInitiallyOn(f.gateway);
+  await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
+  await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
+  const toggle = page.getByRole('switch', { name: WEB_CHAT, exact: true });
+  await expect(toggle).toBeChecked();
+  const dialogs: string[] = [];
+  page.on('dialog', async (dialog) => { dialogs.push(dialog.type()); await dialog.dismiss(); });
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Reflect.set(window, 'r63PendingUi', seen);
+    new MutationObserver(() => {
+      if (document.querySelector('[data-testid="settings-save-bar"]')) seen.push('Save bar');
+      if (document.querySelector('[role="alertdialog"]')) seen.push('leave question');
+    }).observe(document.body, { childList: true, subtree: true });
+  });
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let handled: Promise<void> | undefined;
+  const hold = (route: Route) => {
+    handled = (async () => { const response = await route.fetch(); await held; await route.fulfill({ response }); })();
+    return handled;
+  };
+  await page.route(PROGRAMS_WRITE, hold);
+  try {
+    const sent = page.waitForRequest((request) => request.method() === 'PUT' && new URL(request.url()).pathname === '/api/v1/programs/settings');
+    let answered = false;
+    const reply = page.waitForResponse((response) => response.request().method() === 'PUT' && new URL(response.url()).pathname === '/api/v1/programs/settings')
+      .then((response) => { answered = true; return response; });
+    await toggle.click();
+    expect(ProgramSettingsUpdate.parse((await sent).postDataJSON())).toEqual({ web_chat_allowed: false, revision: loaded.revision });
+    await expect(toggle.locator('xpath=ancestor::*[@aria-busy][1]')).toHaveAttribute('aria-busy', 'true');
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Providers', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Providers', level: 2, exact: true })).toBeVisible();
+    expect(answered, 'premise: section navigation must finish BEFORE the Programs reply').toBe(false);
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    expect(dialogs).toEqual([]);
+    expect(await page.evaluate(() => Reflect.get(window, 'r63PendingUi'))).toEqual([]);
+    release();
+    expect((await reply).status()).toBe(200);
+    expect((await readPrograms(f.gateway)).web_chat_allowed).toBe(false);
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Programs', exact: true }).click();
+    await expect(toggle).not.toBeChecked();
+    await expect(page.getByTestId('settings-save-bar')).toHaveCount(0);
+  } finally { release(); if (handled) await handled; await page.unroute(PROGRAMS_WRITE, hold); }
+});
+
+test.describe('Programs phone touch and reduced motion — FR-070/075', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+  test('390px narrow list has every real 44x44 action without overflow, and Skeletons stop under reduced motion', async ({ page, programsS1: f }, info) => {
+    for (const reduce of [false, true]) {
+      await page.emulateMedia({ reducedMotion: reduce ? 'reduce' : 'no-preference' });
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => { release = resolve; });
+      let reads = 0;
+      let handled: Promise<void> | undefined;
+      const hold = (route: Route) => {
+        reads++;
+        handled = (async () => { await held; await route.fulfill({ json: programsR63 }); })();
+        return handled;
+      };
+      await page.route(PROGRAMS_READ, hold);
+      try {
+        // A same-hash goto can stay on the existing document/query cache.
+        // Each motion mode must have its OWN unanswered read and Skeletons.
+        await page.goto('about:blank');
+        await page.goto(`${f.gateway.baseURL}/#/settings?tab=programs`);
+        expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'real touch input, not viewport-only').toBe(true);
+        await expect(page.getByRole('heading', { name: 'Programs', exact: true, level: 2 })).toBeVisible();
+        const skeletons = page.getByTestId('programs-loading').locator('.skeleton-shimmer');
+        await expect(skeletons.first()).toBeVisible();
+        expect(reads, 'loading premise: exactly one real unanswered read owns this visible Skeleton frame').toBe(1);
+        const moving = await skeletons.evaluateAll((elements) => elements.map((element) => ({
+          name: getComputedStyle(element).animationName,
+          animations: element.getAnimations().map((animation) => ({ duration: Number(animation.effect?.getTiming().duration), iterations: animation.effect?.getTiming().iterations })),
+        })));
+        expect(moving.length, 'actual visible Programs Skeleton rows must be measured').toBeGreaterThan(0);
+        for (const motion of moving) {
+          if (reduce) expect(motion, 'FR-075: every real Skeleton stops').toEqual({ name: 'none', animations: [] });
+          else {
+            expect(motion.name, 'instrument: normal-motion Skeleton genuinely moves').not.toBe('none');
+            expect(motion.animations.length).toBeGreaterThan(0);
+            expect(motion.animations.every(({ duration }) => duration > 0)).toBe(true);
+          }
+        }
+        await programsEvidence(page, info, `phone-loading-reduce-${reduce}`);
+        release();
+        const section = page.getByTestId('programs-section');
+        const list = section.getByTestId('programs-list');
+        await expect(list).toBeVisible();
+        await expect(list.getByRole('listitem')).toHaveCount(programsR63.entries.length);
+        await expect(section.getByTestId('programs-table')).not.toBeVisible();
+        for (const name of ['Replace token', 'Check again', 'Disconnect', 'Paste a token', 'Edit', 'Delete', 'Add a custom program']) {
+          await expect(section.getByRole('button', { name, exact: true }).first(), `phone action ${name}`).toBeVisible();
+        }
+        await expect(section.getByRole('switch', { name: WEB_CHAT, exact: true })).toBeVisible();
+        const geometry = await section.evaluate((root) => {
+          const controls = [...root.querySelectorAll<HTMLElement>(
+            'button, a[href], input:not([type="hidden"]), select, textarea, summary, [role="switch"], [role="combobox"], [role="checkbox"], [role="radio"], [role="option"], [role="tab"], [role="slider"], [tabindex]:not([tabindex="-1"])',
+          )].filter((element) => element.checkVisibility() && !element.closest('[inert]'));
+          return {
+            controls: controls.map((element) => {
+              const rect = element.getBoundingClientRect();
+              const before = getComputedStyle(element, '::before');
+              const activeHitLayer = element.hasAttribute('data-ds-action') && !['none', 'normal'].includes(before.content)
+                && before.position === 'absolute' && before.pointerEvents !== 'none';
+              return { name: element.getAttribute('aria-label') ?? element.textContent?.trim() ?? element.tagName,
+                width: activeHitLayer ? Math.max(rect.width, Number.parseFloat(before.width) || 0) : rect.width,
+                height: activeHitLayer ? Math.max(rect.height, Number.parseFloat(before.height) || 0) : rect.height };
+            }),
+            pageWidth: document.documentElement.scrollWidth, viewport: innerWidth,
+            listWidth: root.querySelector('[data-testid="programs-list"]')!.scrollWidth,
+            listClientWidth: root.querySelector('[data-testid="programs-list"]')!.clientWidth,
+            reducedAnimations: root.getAnimations({ subtree: true }).length,
+          };
+        });
+        await info.attach(`phone-geometry-reduce-${reduce}`, { body: JSON.stringify(geometry), contentType: 'application/json' });
+        expect(geometry.controls.length, 'nonempty real narrow list, not the hidden table or an error frame').toBeGreaterThan(0);
+        expect(geometry.controls.filter(({ width, height }) => width < 44 || height < 44), 'FR-070: every visible target >=44x44; no rounding up').toEqual([]);
+        expect(geometry.pageWidth, 'FR-070: no page horizontal overflow at 390px').toBeLessThanOrEqual(geometry.viewport);
+        expect(geometry.listWidth, 'FR-070: no inner-list horizontal overflow').toBeLessThanOrEqual(geometry.listClientWidth);
+        if (reduce) expect(geometry.reducedAnimations, 'FR-075: loaded Programs also has no animation under reduce').toBe(0);
+        await programsEvidence(page, info, `phone-loaded-reduce-${reduce}`);
+      } finally { release(); if (handled) await handled; await page.unroute(PROGRAMS_READ, hold); }
+    }
   });
 });
 

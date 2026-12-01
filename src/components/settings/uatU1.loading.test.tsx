@@ -1,7 +1,9 @@
 // U1-4; independent oracle: settings-redesign-spec.md::US-9 AS1,
 // Loading names the eleven generic sections, and Reduced motion (FR-075).
-// C-6/FR-065 exempts twelfth-section Programs: its S1 Skeleton rows are
-// exercised in the real browser by programs.spec.ts, not this generic loop.
+// C-6/FR-065 exempts twelfth-section Programs only from the named loading
+// sentence: programs.spec.ts checks its S1 Skeleton visibility (FR-065).
+// uatU4.loading sweeps Programs' compiled reduced-motion CSS (FR-075);
+// programs.spec.ts also measures its real phone touch and reduced-motion states.
 // U1-C8: the eleven section rows already passed in the original RED run
 // (1 failed /11 passed); retain them as REGRESSION PINS, not proof that the
 // reported browser visibility defect was fixed. jsdom establishes mounted

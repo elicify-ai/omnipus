@@ -6,7 +6,8 @@ import { parse } from 'postcss'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { SettingsSectionId } from './settingsSections'
+import { SETTINGS_SECTIONS, type SettingsSectionId } from './settingsSections'
+import { programsR63 } from '../../../tests/helpers/settings-programs-r63'
 import { catalogG1, jsonG1, providersG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 import { controlsU4, touchSweepU4 } from '../../../tests/helpers/settings-u4-sweep'
 import { tokenAxisU3 } from '../../../tests/helpers/settings-u3-contracts'
@@ -16,9 +17,15 @@ const SECTIONS: { section: SettingsSectionId; path: string }[] = [
   { section: 'system-agents', path: '/agents' }, { section: 'third-party-agents', path: '/settings/third-party-agents' },
   { section: 'limits', path: '/settings/context' }, { section: 'protection', path: '/security/sandbox-config' },
   { section: 'sandbox', path: '/security/sandbox-config' }, { section: 'keys', path: '/credentials' },
+  { section: 'programs', path: '/programs' },
   { section: 'gateway', path: '/config' }, { section: 'data', path: '/settings/retention' }, { section: 'about', path: '/about' },
 ]
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+it('FR-070: the phone touch sweep covers exactly every Settings section, including future additions', () => {
+  expect(SECTIONS.map(({ section }) => section), 'a thirteenth section must not silently escape the touch sweep')
+    .toEqual(SETTINGS_SECTIONS.map(({ id }) => id))
+})
 
 async function assertSweep(state: string, nonempty = true) {
   const rows = await touchSweepU4(state)
@@ -29,6 +36,7 @@ async function assertSweep(state: string, nonempty = true) {
 
 it.each(SECTIONS)('T4-5 — every visible control in loaded $section (including expanded groups)', async ({ section, path }) => {
   const t = transportG1()
+  t.defaults['/programs'] = programsR63
   if (section === 'sandbox') {
     t.on('GET', '/security/sandbox-config', () => jsonG1({
       ...t.defaults['/security/sandbox-config'] as object, workspace_path_guard: true,
@@ -51,6 +59,13 @@ it.each(SECTIONS)('T4-5 — every visible control in loaded $section (including 
   }
   await waitFor(() => expect(client.isFetching()).toBe(0))
   if (section === 'providers') expect(screen.getByRole('combobox', { name: 'Active transcriber' })).toBeVisible()
+  if (section === 'programs') {
+    // All action classes must really render; read-error/retry-only is not coverage.
+    expect(screen.getByRole('switch', { name: 'Agents may use connected programs for work that comes from the web chat' })).toBeVisible()
+    for (const name of ['Replace token', 'Check again', 'Disconnect', 'Paste a token', 'Edit', 'Delete', 'Add a custom program']) {
+      expect(screen.getAllByRole('button', { name }).length, `Programs action ${name} is mounted`).toBeGreaterThan(0)
+    }
+  }
   const inventory = await assertSweep(`loaded:${section}`)
   if (section === 'sandbox') {
     const ids = ['sandbox-workspace-limit-on', 'sandbox-workspace-limit-off']
