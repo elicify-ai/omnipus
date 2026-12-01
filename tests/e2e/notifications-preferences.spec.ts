@@ -21,7 +21,7 @@
 
 import { expect, test } from '@playwright/test'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
-import type { AppState, ErrorResponse, VersionResponse, Workspace } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, VersionResponse, Workspace } from '../../src/lib/api/generated/openapi-types'
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } })
 test.describe.configure({ retries: 0 })
@@ -91,6 +91,20 @@ test('preferences: the tab, the rows and locks, auto-save, the workspace tri-sta
     const origin = gateway.baseURL
     await page.context().addCookies([{ name: 'csrf', value: 'prefs-journey-fixture', url: origin }])
 
+    await page.routeWebSocket('**/api/v1/chat/ws', (socket) => {
+      // Idle transport edge: never forward to a server or invent chat frames
+      // (the suite's process-edge convention, providers-toast.spec.ts).
+      // Without this route the SPA's real WebSocket reaches the fresh
+      // un-onboarded gateway, the handshake closes with 1008, and
+      // src/lib/ws.ts force-logs the app out to /login before any assertion
+      // could run — found by the 2026-12-01 red2/centre diagnostic run.
+      socket.onMessage((message) => {
+        if (typeof message !== 'string' || (JSON.parse(message) as { type?: string }).type !== 'ping') {
+          unexpectedEdges.push(`unexpected WebSocket send: ${String(message)}`)
+        }
+      })
+    })
+
     await page.route('**/*', async (route) => {
       const request = route.request()
       const url = new URL(request.url())
@@ -142,6 +156,13 @@ test('preferences: the tab, the rows and locks, auto-save, the workspace tri-sta
             break
           case '/api/v1/version':
             body = { version: '0.1.1', build_sha: 'dev' } satisfies VersionResponse
+            break
+          case '/api/v1/about':
+            body = {
+              version: '0.1.1', go_version: 'fixture', os: 'linux', arch: 'amd64',
+              uptime: '0s', uptime_seconds: 0, pid: 1, preview_enabled: true,
+              warmup_timeout_seconds: 60, frame_ancestors_fallback: false, device_pairing_enabled: false,
+            } satisfies AboutResponse
             break
           case '/api/v1/gateway/god-mode':
             body = { enabled: false, persisted: false, supported: true, available: true }

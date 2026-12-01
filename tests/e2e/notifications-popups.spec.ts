@@ -21,7 +21,7 @@
 
 import { expect, test } from '@playwright/test'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
-import type { AppState, ErrorResponse, NotificationList, VersionResponse } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, NotificationList, VersionResponse } from '../../src/lib/api/generated/openapi-types'
 import type { NotificationCreatedFrame } from '../../src/lib/api/generated/asyncapi-types'
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } })
@@ -131,6 +131,13 @@ test('pop-ups: show on created, Dismiss, no pop without popup:true, sticky error
             break
           case '/api/v1/version':
             body = { version: '0.1.1', build_sha: 'dev' } satisfies VersionResponse
+            break
+          case '/api/v1/about':
+            body = {
+              version: '0.1.1', go_version: 'fixture', os: 'linux', arch: 'amd64',
+              uptime: '0s', uptime_seconds: 0, pid: 1, preview_enabled: true,
+              warmup_timeout_seconds: 60, frame_ancestors_fallback: false, device_pairing_enabled: false,
+            } satisfies AboutResponse
             break
           case '/api/v1/gateway/god-mode':
             body = { enabled: false, persisted: false, supported: true, available: true }
