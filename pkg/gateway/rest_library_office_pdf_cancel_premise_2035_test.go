@@ -63,20 +63,75 @@ import (
 // synchronization boundary the old test lacked: it cancelled immediately
 // after launching the goroutine, so the cancel could win the race and the
 // test exercised a request that was never queued.
+//
+// Round 4 (delta D3): the two frames must live in ONE goroutine block of
+// the dump (blocks are separated by blank lines), not merely somewhere in
+// the all-goroutine dump. Round 3's two bare strings.Contains calls over the
+// whole dump also passed a dump where the frames live in TWO goroutines —
+// e.g. the handler merely near admission while some UNRELATED goroutine
+// sits in (*Service).Admit — which is no proof that THIS request is queued.
+// The detector control test below pins the split-frame rejection.
 const (
 	handlerEntryFrame    = "gateway.(*restAPI).HandleLibrary"
 	queuedAdmissionFrame = "pkg/preview.(*Service).Admit"
 )
 
+// goroutineQueuedAtAdmission reports whether ONE goroutine block carries
+// both the route entry and the admission frame — i.e. that request is
+// parked in preview.(*Service).Admit below its HandleLibrary frame.
+func goroutineQueuedAtAdmission(block string) bool {
+	return strings.Contains(block, handlerEntryFrame) && strings.Contains(block, queuedAdmissionFrame)
+}
+
+// dumpHasQueuedRequest splits a runtime.Stack dump into per-goroutine
+// blocks (blank-line separated) and qualifies only a block carrying BOTH
+// frames. A dump where the frames live in two different goroutines never
+// qualifies (delta D3).
+func dumpHasQueuedRequest(dump string) bool {
+	for _, block := range strings.Split(dump, "\n\n") {
+		if goroutineQueuedAtAdmission(block) {
+			return true
+		}
+	}
+	return false
+}
+
 // requestQueuedAtAdmission reports whether some goroutine is parked in
-// preview.(*Service).Admit while the route entry this test launched is on
-// the same stack dump — i.e. the live request has reached the held-slot
-// wait and is queued there (not merely launched, not already answered).
+// preview.(*Service).Admit BELOW the route entry this test launched, on the
+// SAME stack — i.e. the live request has reached the held-slot wait and is
+// queued there (not merely launched, not already answered, and not a
+// different goroutine's admission wait).
 func requestQueuedAtAdmission() bool {
 	buf := make([]byte, 2<<20) // 2 MiB: every goroutine stack of this test process
 	n := runtime.Stack(buf, true)
-	dump := string(buf[:n])
-	return strings.Contains(dump, queuedAdmissionFrame) && strings.Contains(dump, handlerEntryFrame)
+	return dumpHasQueuedRequest(string(buf[:n]))
+}
+
+// TestLibraryOfficePDF_QueuedDetector_RequiresBothFramesInOneGoroutineBlock
+// is the detector control for the round-4 premise (delta D3, fed synthetic
+// blocks so it never depends on live scheduling): one goroutine carrying
+// both frames qualifies; the frames split across two goroutines do NOT —
+// the shape round 3's whole-dump oracle wrongly accepted; the admission
+// frame alone does not either.
+func TestLibraryOfficePDF_QueuedDetector_RequiresBothFramesInOneGoroutineBlock(t *testing.T) {
+	combined := "goroutine 7 [select]:\n" +
+		"main.proc()\n\t/x.go:1 +0x1\n" +
+		"github.com/elicify-ai/omnipus/" + queuedAdmissionFrame + "(...)\n\t/y.go:2 +0x2\n" +
+		"github.com/elicify-ai/omnipus/" + handlerEntryFrame + "(...)\n\t/z.go:3 +0x3\n"
+	require.True(t, dumpHasQueuedRequest(combined),
+		"instrument: one goroutine parked in preview.(*Service).Admit below its HandleLibrary frame must qualify (delta D3)")
+
+	split := "goroutine 7 [chan receive]:\n" +
+		"github.com/elicify-ai/omnipus/" + handlerEntryFrame + "(...)\n\t/z.go:3 +0x3\n\n" +
+		"goroutine 9 [select]:\n" +
+		"github.com/elicify-ai/omnipus/" + queuedAdmissionFrame + "(...)\n\t/y.go:2 +0x2\n"
+	require.False(t, dumpHasQueuedRequest(split),
+		"instrument: the two frames living in TWO goroutine blocks must NOT qualify — a handler merely near admission beside an unrelated Admit waiter is not THIS request parked at the held slot (delta D3)")
+
+	admitOnly := "goroutine 9 [select]:\n" +
+		"github.com/elicify-ai/omnipus/" + queuedAdmissionFrame + "(...)\n\t/y.go:2 +0x2\n"
+	require.False(t, dumpHasQueuedRequest(admitOnly),
+		"instrument: the admission frame alone must NOT qualify — the route entry must be on the same stack (delta D3)")
 }
 
 func TestLibraryOfficePDF_CancelWhileSlotHeld_HandlerReturnsBeforeRelease(t *testing.T) {
@@ -106,11 +161,13 @@ func TestLibraryOfficePDF_CancelWhileSlotHeld_HandlerReturnsBeforeRelease(t *tes
 
 	// Round 3 (review F3): prove the request is QUEUED — parked in
 	// preview.(*Service).Admit waiting for the held office slot — BEFORE
-	// cancelling, so the cancel below cannot win a launch race. Then confirm
-	// the handler has not already returned: nothing else can free the slot,
-	// so a returned handler here means the request never queued.
+	// cancelling, so the cancel below cannot win a launch race. Round 4
+	// (delta D3): "queued" means BOTH frames on ONE goroutine stack (see
+	// requestQueuedAtAdmission). Then confirm the handler has not already
+	// returned: nothing else can free the slot, so a returned handler here
+	// means the request never queued.
 	require.Eventually(t, requestQueuedAtAdmission, 10*time.Second, 5*time.Millisecond,
-		"the request must be provably parked in preview.(*Service).Admit waiting for the held office slot before the cancel (spec §4 item 7 / FR-005 cancels an ALREADY-QUEUED request; without this observation the test exercises a request cancelled before it ever waited)")
+		"the request must be provably parked in preview.(*Service).Admit below its HandleLibrary frame (one goroutine stack) waiting for the held office slot before the cancel (spec §4 item 7 / FR-005 cancels an ALREADY-QUEUED request; without this observation the test exercises a request cancelled before it ever waited, and split-frame snapshots prove nothing — delta D3)")
 	select {
 	case <-done:
 		t.Fatal("the handler returned before the cancel — the request was never queued at the held slot; the queued-cancel premise is broken (F3)")

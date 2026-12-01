@@ -647,15 +647,6 @@ interface PlacedSignature {
   pageNumber: number
 }
 
-/** The Library PDF card shows the server sentence without the status number
- *  (spec §4 item 1a). api-error.ts keeps `${status}: ${message}` for every
- *  other screen; only this card strips a leading status. */
-function libraryPdfCardMessage(error: string | null): string {
-  if (!error) return ''
-  const stripped = /^(\d{3}): ([\s\S]+)$/.exec(error)
-  return stripped ? stripped[2] : error
-}
-
 export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFragment, source = 'download' }: LibraryPdfPreviewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   // 'queued' is EMB-032's visible waiting state — set only when the pool
@@ -1703,7 +1694,10 @@ export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFr
             <p className="font-medium">
               {source === 'office-pdf' ? 'This document could not be displayed.' : 'This PDF could not be displayed.'}
             </p>
-            <p className="mt-[var(--space-2)] text-[var(--color-error)]">{libraryPdfCardMessage(error)}</p>
+            {/* Already the display sentence: failLoad keeps ApiError.userMessage
+                and every other error's own text. Do not strip a leading "NNN: "
+                here — a parser diagnostic is not the server status envelope. */}
+            <p className="mt-[var(--space-2)] text-[var(--color-error)]">{error}</p>
             <Button
               variant="outline"
               onClick={handleRetry}

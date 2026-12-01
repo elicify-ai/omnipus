@@ -48,6 +48,10 @@ func TestOfficePreview_DoctorMissingOptionalComponentsIsSilent(t *testing.T) {
 		"the renderer's installer advice must carry the renderer's own opt-out flag (spec §4 item 3 shape, F2):\n%s", renderer[0])
 	require.NotContains(t, renderer[0], "--without-office",
 		"the renderer's notice must not carry the Office flag — wrong-component advice leaves the renderer opt-out in place (F2)")
+	// Round 4 (CHECK F1, mirrored): the renderer notice stays FR-002-clean —
+	// appended setup advice must fail here too (the Office notice above is
+	// exact-equality-guarded; the renderer's shape assertions are not).
+	requireNoticePromisesNoSetup(t, renderer[0])
 }
 
 func TestOfficePreview_DoctorDamagedComponentsStillWarn(t *testing.T) {

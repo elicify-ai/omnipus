@@ -221,6 +221,15 @@ describe('LibraryPdfPreview #2035 — the office card carries the server sentenc
 // status, so "12: invalid object reference" survives; a genuine ApiError
 // still loses its number on the same card. The card swallowing or mangling
 // a non-API error's diagnostic text is the silent failure this guards.
+//
+// Round 4 (delta D2): the card's strip is currently TYPE-BLIND — it strips
+// any leading `\d{3}: ` shape, so an ordinary Error whose DIAGNOSTIC text
+// merely looks status-shaped ("404: invalid xref table" from a PDF parser)
+// also loses its prefix. The spec's strip is scoped to api-error.ts's
+// envelope only, so these two cases demand the type-aware behaviour (strip
+// only for ApiError — the production fix is owed separately; these cases
+// are EXPECTED-RED against today's card, and the genuine-ApiError case
+// below pins that the fix must not drop the envelope strip either).
 describe('LibraryPdfPreview #2035 — an ordinary Error reaches the card verbatim; only a genuine ApiError loses its status number', () => {
   it('a plain Error whose message starts "12: " keeps that prefix on the card', async () => {
     const { api } = await renderCard('office-pdf')
@@ -230,6 +239,31 @@ describe('LibraryPdfPreview #2035 — an ordinary Error reaches the card verbati
       card,
       'an ordinary Error carries no server status envelope, so the card must show its message verbatim — the "12: " prefix is the diagnostic, not a status to strip (spec §4 item 1a: the strip is for api-error.ts\'s "${status}: ${message}")',
     ).toHaveTextContent('12: invalid object reference')
+  })
+
+  // Round 4 (delta D2): a THREE-digit ordinary diagnostic. Expected-RED
+  // until the card strips only a genuine ApiError's envelope.
+  it('a plain Error whose message starts "404: " (a parser diagnostic, not a status envelope) keeps that prefix on the card (expected-RED until the strip is type-aware)', async () => {
+    const { api } = await renderCard('office-pdf')
+    vi.mocked(api.fetchLibraryOfficePdf).mockRejectedValueOnce(new Error('404: invalid xref table'))
+    const card = await screen.findByTestId('library-pdf-error')
+    expect(
+      card,
+      'an ordinary Error is not api-error.ts\'s "${status}: ${message}" envelope even when its diagnostic LOOKS status-shaped — "404" here is the PDF parser\'s own code, and the card must show the message verbatim (spec §4 item 1a; delta D2)',
+    ).toHaveTextContent('404: invalid xref table')
+  })
+
+  // Round 4 (delta D2): the same on the plain-PDF download edge — the
+  // type-aware strip is the card's, not an office-only branch (T-09).
+  // Expected-RED until the production fix lands.
+  it('a plain Error whose message starts "999: " keeps that prefix on the plain-PDF card too (expected-RED until the strip is type-aware)', async () => {
+    const { api } = await renderCard(undefined, PDF_ENTRY)
+    vi.mocked(api.downloadLibraryFileVersioned).mockRejectedValueOnce(new Error('999: bad object'))
+    const card = await screen.findByTestId('library-pdf-error')
+    expect(
+      card,
+      'the strip must not swallow a non-API diagnostic on the download edge either — "999: bad object" is a parser diagnostic, not a server status envelope (spec §4 item 1a; delta D2)',
+    ).toHaveTextContent('999: bad object')
   })
 
   it('a genuine ApiError 403 still loses its "403: " prefix on the same card', async () => {
