@@ -224,25 +224,35 @@ func TestREST_GetAgentTools_ManifestTierValues(t *testing.T) {
 		assert.Equal(t, "full", tier, "write_file must have manifest_tier=full")
 	}
 
-	// workspace.shell is a management tool — lazy/compressed.
+	// workspace.shell is not one of the 36 full-list tools: its fresh-install
+	// starting level is hidden (C-6, Dataset D7 row 3), and a hidden level
+	// derives the compressed tier (Skills & Tools spec, AgentToolEntry line:
+	// "full → full; name_and_description, name_only, hidden → compressed;
+	// ToolSearch → infra").
 	if tier, found := tierByName["workspace.shell"]; found {
 		assert.Equal(t, "compressed", tier, "workspace.shell must have manifest_tier=compressed")
 	}
 
-	// ToolSearch is an infra tool when registered (compressed mode on).
+	// ToolSearch is the one infra tool: always registered, never in the
+	// manifest block (ADR-090; the same spec line pins ToolSearch → infra).
 	if tier, found := tierByName["ToolSearch"]; found {
 		assert.Equal(t, "infra", tier, "ToolSearch must have manifest_tier=infra")
 	}
 
-	// search_tools_bm25 is an infra tool when registered.
+	// search_tools_bm25 is not ToolSearch and holds no full-list level: its
+	// starting level is hidden (C-6/D7), so it derives compressed, not infra.
 	if tier, found := tierByName["search_tools_bm25"]; found {
-		assert.Equal(t, "infra", tier, "search_tools_bm25 must have manifest_tier=infra")
+		assert.Equal(t, "compressed", tier, "search_tools_bm25 must have manifest_tier=compressed")
 	}
 
-	// delegate (ADR-036 merge of spawn/run_subagent/check_spawn_status) is a
-	// delegation tool — lazy/compressed.
+	// delegate (ADR-036 merge of spawn/run_subagent/check_spawn_status) is one
+	// of the 36 full-list tools (pkg/coreagent/seed.go fullManifestToolNames):
+	// its fresh-install starting level is full (C-6, Dataset D7), and a full
+	// level derives the full tier. The old expectation (compressed) was the
+	// pre-C-6 fixed tier list, which the spec replaced with stored, editable
+	// levels (ADR-071 correction).
 	if tier, found := tierByName["delegate"]; found {
-		assert.Equal(t, "compressed", tier, "delegate must have manifest_tier=compressed")
+		assert.Equal(t, "full", tier, "delegate must have manifest_tier=full")
 	}
 
 	// Every entry must have a valid tier value.
