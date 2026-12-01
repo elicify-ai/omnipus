@@ -596,7 +596,7 @@ Rules:
 | `causes_omitted` | no, **new** | int ≥ 0 — only for `provider_connections_failing`: how many further failing providers are not listed in `causes` (R2-MAJ-004); never silently truncated |
 | `agent_id` | no | display only |
 
-`schedule_id` and `session_id` move into `target` (greenfield, removed from the top level).
+`schedule_id` is removed; `session_id` moves into `target`.
 
 `NotificationList` = `{ items: Notification[], unread_count: int, revision: int64 }` — `revision` is the store revision at the moment the snapshot was read (§8.4). `unread_count` = items with `read: false` (a resolved item is read).
 
@@ -623,7 +623,7 @@ The single flat `NotificationFrame` is replaced by **four strict frame types**, 
 | `deleteNotification` | DELETE `/notifications/{id}` | — | 204; 404 unknown id; 500 `notification_store_unwritable` when the removal could not be written (nothing removed, nothing pushed; §8.6). **No 409**: a waiting Needs-you entry may be deleted (D80) |
 | `clearNotifications` | DELETE `/notifications` | — | 204; removes every entry of the caller, waiting ones included (D80), as one store change sent as one `notification_cleared` frame (§7.2); 500 `notification_store_unwritable` when the file could not be written (nothing removed, nothing pushed) |
 | `getNotificationPreferences` | GET `/notification-preferences` | — | 200 `NotificationPreferences` |
-| `updateNotificationPreferences` | PATCH `/notification-preferences` | `NotificationPreferencesUpdate` | 200 `NotificationPreferences`; 400 codes of §5.3; 409 `preferences_changed` (body `NotificationPreferences`, current) or `preferences_unreadable` |
+| `updateNotificationPreferences` | PATCH `/notification-preferences` | `NotificationPreferencesUpdate` | 200 `NotificationPreferences`; 400 codes of §5.3; 409 `NotificationPreferencesConflict` `{ error, code, current? }` with `code` `preferences_changed` or `preferences_unreadable`; `current` (the current `NotificationPreferences`) is present for `preferences_changed` and absent for `preferences_unreadable` |
 | `reportConnectionOutage` | POST `/client-events/connection-outage` | `ConnectionOutageReport` | 204 (also for a repeated `report_id`); 400 `invalid_outage_report`; 429 with `Retry-After` |
 
 New schema files (`contracts/components/schemas/`):
@@ -635,6 +635,7 @@ New schema files (`contracts/components/schemas/`):
 | `FailureReason` | enum `dns_failure` · `connection_refused` · `network_unreachable` · `tls_failure` · `timed_out` · `connection_dropped` · `http_status` · `invalid_response` · `unknown` (§14.1) |
 | `NotificationPreferences` | `{ revision: int64, load_state: ok · defaults · unreadable, catalogue: [ { kind, category, workspace_overridable: bool, default_notify, default_popup, notify_locked, popup_locked } ] (read-only, every Part-1 kind), global: map kind → { notify: bool, popup: bool } (every kind present), workspaces: map workspace_id → map kind → { notify: inherit · on · off, popup: inherit · on · off } (only overridable kinds; only workspaces with at least one non-inherit field) }`. `load_state: defaults` = no file yet (fresh install); `unreadable` = a file exists but could not be read, defaults are in effect (§9.1) |
 | `NotificationPreferencesUpdate` | `{ base_revision: int64 (required), replace_unreadable?: bool (default false), global?: map kind → { notify?: bool, popup?: bool }, workspaces?: map workspace_id → map kind → { notify?: inherit · on · off, popup?: inherit · on · off } }` — field-level partial update; `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. The Part-2 switch `external` is **not** added now; it is reserved by name (§29) |
+| `NotificationPreferencesConflict` | `{ error: string, code: preferences_changed · preferences_unreadable, current?: NotificationPreferences }`, `additionalProperties: false` — the one 409 body of `updateNotificationPreferences`; `current` is present for `preferences_changed` and absent for `preferences_unreadable` |
 | `ConnectionOutageReport` | `{ report_id: string (UUID, required), kind: offline · server_unreachable, started_at: date-time (first unexpected close observed), last_confirmed_at: date-time (last moment the connection was confirmed alive, ≤ started_at), ended_at: date-time, reconnect_attempts: int ≥ 0, page_reloaded: bool }`, `additionalProperties: false` |
 | `SystemLine` | §7.5 |
 
@@ -805,15 +806,15 @@ The volatile in-memory items of earlier drafts are dropped (founder N2 = A). A s
 
 One module, `src/store/notifications.ts`. For every id the browser keeps the revision it holds for that item. The rule:
 
-> A tab applies an upsert or a removal only when its `revision` is newer than what it holds for that item. A refetch replaces the list.
+> A tab applies an upsert or a removal only when its `revision` is newer than what it holds for that item. A refetch replaces the list, except that a tab ignores a list whose `revision` is lower than the newest revision it has already applied — one number per tab, nothing tracked per entry.
 
 Applied to each input:
 1. **Upsert** (`notification_created`, `notification_changed`): applies by the rule.
 2. **Removal** (`notification_deleted`, each id of a `notification_cleared` frame): removes the local item if the removal's revision is newer than the item's (so a late old delete never removes a re-created item); an absent id is a no-op.
-3. **Snapshot** (`GET /notifications`): replaces the list.
+3. **Snapshot** (`GET /notifications`): ignored when its `revision` is lower than the newest revision the tab has applied (a late, older list); otherwise it replaces the list.
 4. **Refetch** on every successful WebSocket (re-)authentication and on window focus; the unread badge is recomputed from the list after every frame and every snapshot.
 
-Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete loses the entry on reconnect (US-2 AC-4); an older push never rolls back a newer one; a repeated clear changes nothing; a late old delete never removes a re-created entry.
+Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete loses the entry on reconnect (US-2 AC-4); an older push never rolls back a newer one; a late, older list is ignored, so a deleted entry does not come back; a repeated clear changes nothing; a late old delete never removes a re-created entry.
 
 ### 8.5 Retention (R-NC-4, R-SEC-2; D23, D80)
 
@@ -1470,7 +1471,7 @@ security-lead reviews `pkg/notifications` (storage, deletion, file names, locks)
 | Per-user files | T/I — two usernames share a file | SHA-256 names + stored-username check (§15.2) | T-08 |
 | Provider text | I — partial key echo reaches screen, store or log | M1–M6 before persistence and wire (§15.1); the whole response is masked before a line is selected, so a split value is masked whole (D81, §13.3); short fragments without a known prefix are the documented limit (D82) | T-12, T-13, T-30, T-51 |
 | Provider text | T — HTML/Markdown injection via provider message | plain text rendering, control characters stripped (§13.3) | T-12, T-18 |
-| Lifecycle | T — a late upsert or a late delete shows the wrong state | one ordering rule on `revision`; a refetch replaces the list (§8.4.3) | T-20, T-40 |
+| Lifecycle | T — a late list, a late upsert or a late delete shows the wrong state | one ordering rule on `revision`; a refetch replaces the list unless its revision is lower than the newest revision the tab has applied (§8.4.3) | T-20, T-40 |
 | Disk observation | D — the observer re-enters the store lock or feeds on its own writes | non-blocking queue drained outside every lock; notification and preference store writes excluded (§14.3) | T-24, T-46 |
 | Error display | T/I — unassembled or internal text shown as the main line | only the server's assembly sets `message_assembled` (§11.4) | T-45 |
 | Lifecycle | D — more than 50 waiting items | protected items never evicted; age rule bounds the file (§8.5) | T-05 |
@@ -1690,13 +1691,14 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 - **Given** tab B offline while tab A deletes entry E
 - **When** tab B reconnects and re-authenticates
 - **Then** tab B no longer shows E and its badge is recomputed (DS-RECON row 1)
+- **And** a list read before the delete that arrives after it is ignored, so E does not come back (DS-RECON row 7)
 
-#### S-101: An older push never rolls back a newer one
+#### S-101: A late, older list never rolls back a newer push
 **Traces to**: US-2 AC-4 · **Category**: Edge Case
-- **Given** entry F shown at revision 11
-- **When** a `notification_changed` for F with revision 10 arrives
-- **Then** F keeps its revision-11 content (DS-RECON row 2)
-- **And** a genuinely newer update is applied (DS-RECON row 5)
+- **Given** a list request answered with revision 10 and, before it arrives, a pushed update of entry F with revision 11
+- **When** the list arrives
+- **Then** the tab ignores it and F keeps its revision-11 content (DS-RECON row 7)
+- **And** an older push for F (revision 10) is ignored, while a genuinely newer update is applied (DS-RECON rows 2, 5)
 
 #### S-102: A repeated clear frame changes nothing
 **Traces to**: US-2 AC-2 · **Category**: Edge Case
@@ -2522,7 +2524,7 @@ Tests are written **before** code by the one qa-lead RED author; CHECK by a diff
 | T-18 | `src/components/chat/SystemLine.test.tsx` (5 types with accessible prefix, in-progress, reduced motion, action, details by level and kept across level changes, no empty quotes, plain-text provider message, retry clause filled from typed facts while the server text stays unchanged) | Unit | S-50, S-54, S-56, S-62, S-63, S-131 | renderer |
 | T-19 | `src/lib/systemLineAdapters.test.ts` (one row per §11.2 carrier) | Unit | S-50…S-55, S-107, S-117 | mapping |
 | T-20 | `src/store/notifications.test.ts` (frame types, badge counts, mark read / delete / clear) | Unit | S-11, S-22 | store |
-| T-40 | `src/store/notifications.reconcile.test.ts` (DS-RECON rows 1–6: the one revision rule — late upserts and late deletes ignored, newer ones applied, a refetch replaces the list, refetch on re-auth) | Unit | S-100, S-101, S-102 | MAJ-003, founder N2 = A |
+| T-40 | `src/store/notifications.reconcile.test.ts` (DS-RECON rows 1–7: the one revision rule — late upserts and late deletes ignored, newer ones applied, a refetch replaces the list, a late older list ignored, refetch on re-auth) | Unit | S-100, S-101, S-102 | MAJ-003, founder N2 = A |
 | T-41 | `src/lib/outageReport.test.ts` (DS-OUT-CLIENT: record, reload, pending queue kept in session storage and re-sent after a reload before the 204, queue ≤ 5 with the sixth dropping the oldest, backoff, 204/400/429, 24 h drop) | Unit | S-112, S-113, S-114, S-115 | MAJ-011 client |
 | T-43 | `src/lib/notificationTargets.test.ts` (DS-TARGET: every screen and action with its required ids; missing target text; knowledge drift through the real `KnowledgeLifecycle` holders: one mount, several mounts, mount removed, no mount) | Unit | S-05, S-59, S-128 | MAJ-013 |
 | T-21 | `src/components/ui/popupHost.test.tsx` (DS-PU: durations, hover and focus pause with remaining time, cap, "+N more" opens the centre, queued full duration, resolve removes, once-only announcement) | Unit | S-40, S-41, S-42, S-47, S-48 | pop-up rules |
@@ -2707,7 +2709,7 @@ All 33 cells of §12.2 (11 rows × 3 levels), one test case each; expected value
 
 #### DS-RECON — browser reconciliation (T-40)
 
-Notation: rev = `revision`; a snapshot is R. Rewritten 2026-12-01 for the one-counter rule of §8.4.3 (founder N2 = A).
+Notation: rev = `revision`; a snapshot is R; N is the newest revision the tab has applied. Rewritten 2026-12-01 for the one-counter rule of §8.4.3 (founder N2 = A).
 
 | # | Local state | Arrives | Expected | Traces to |
 |---|---|---|---|---|
@@ -2717,6 +2719,7 @@ Notation: rev = `revision`; a snapshot is R. Rewritten 2026-12-01 for the one-co
 | 4 | E rev 8 (re-created) | late `notification_deleted` E rev 7 | E stays at rev 8 | S-102 |
 | 5 | E rev 5 | `notification_changed` E rev 9 | applied (known-positive control) | S-101 |
 | 6 | — | WebSocket re-auth | one refetch | S-100 |
+| 7 | E removed by `notification_deleted` rev 7 (N = 7) | delayed snapshot R = 6 containing E rev 5 | ignored entirely; E stays removed | S-100, S-101 |
 
 #### DS-FRAME — contract fixtures (T-48)
 
@@ -2825,7 +2828,7 @@ One row per `screen` and per action `kind` of §7.6: required ids present → na
 | FR-007 | Every lifecycle change (created, updated, read, resolved, deleted, cleared) MUST reach every connection of the recipient within 2 s through the four strict frame types of §7.2; every §6 resolve trigger MUST resolve the entry. | R-NC-3 |
 | FR-008 | Entries whose age is ≥ 30 days MUST be deleted from storage at start-up, every 6 h and on writes — waiting Needs-you entries included — and quarantined corrupt files older than 30 days MUST be deleted. | R-NC-4, R-SEC-2, D80 |
 | FR-009 | The count cap MUST never evict an unresolved Needs-you entry; delete and Clear all MUST work for every entry, waiting ones included, and MUST NOT approve, deny or cancel the underlying request. | R-NC-4, D80 |
-| FR-010 | The browser MUST apply a pushed upsert or removal only when its `revision` is newer than what it holds for that item, MUST replace the list on every refetch (§8.4.3), and MUST refetch on every WebSocket re-authentication. | R-NC-3, #645 |
+| FR-010 | The browser MUST apply a pushed upsert or removal only when its `revision` is newer than what it holds for that item, MUST replace the list on every refetch except one whose `revision` is lower than the newest revision the tab has applied, which it MUST ignore (§8.4.3), and MUST refetch on every WebSocket re-authentication. | R-NC-3, #645 |
 | FR-011 | Provider failures MUST raise `provider_unreachable` for network-class failures and `provider_error` only for the provider- or account-level API conditions of D71, as distinct kinds; model-specific conditions MUST stay chat-only; the incident kind MUST be decided separately from the chat error code, so an authentication rejection keeps `provider_auth_failed` and its remedy in the chat. | R-EV-2, D71 |
 | FR-012 | A chat MUST get a provider/connection line only if one of its turns was hit by the event. | R-EV-3 |
 | FR-013 | A system-wide condition MUST produce one coalesced entry and at most one pop-up per episode, following the §14.3 state machine (10-min re-open without pop-up; restart keeps open entries open). | R-EV-4 |
@@ -2898,7 +2901,7 @@ One row per `screen` and per action `kind` of §7.6: required ids present → na
 | SC-009 | After a 30-day sweep, `notifications/` holds no entry and no quarantine file whose age is ≥ 30 days. |
 | SC-010 | Every hands-on UAT row in §24 is PASS by the tester and upheld by the independent validator on the exact candidate commit. |
 | SC-011 | The wording manifest lists 392/392 ids with a disposition; every surviving id has final text and a self-check receipt (T-47). |
-| SC-012 | DS-RECON 6/6 and DS-OUT-CLIENT 10/10 rows pass; an offline-deleted entry is gone within 2 s of reconnect in T-31. |
+| SC-012 | DS-RECON 7/7 and DS-OUT-CLIENT 10/10 rows pass; an offline-deleted entry is gone within 2 s of reconnect in T-31. |
 | SC-013 | docs-verifier marks every claim on every §25 page (DOC-01…DOC-16) TRUE, with 0 missing pages and 0 missing TODOs. |
 
 ---
@@ -3085,7 +3088,7 @@ No user-visible effect, so no page: the router refactor, file locking, the recip
 
 ### Browser (SPA) ↔ gateway
 - **Data in/out**: REST (notifications, preferences, outage report), WS frames (`notification_created`, `notification_changed`, `notification_deleted`, `notification_cleared`, `system_line`, `provider_retry`, `provider_fallback`, `error`).
-- **On failure**: SPA keeps live state; pushes apply by revision and a refetch replaces the list (§8.4); outage reports are retried with the same report id until accepted, rejected (400) or 24 h old (§14.4).
+- **On failure**: SPA keeps live state; pushes apply by revision and a refetch replaces the list unless its revision is lower than the newest revision the tab has applied (§8.4); outage reports are retried with the same report id until accepted, rejected (400) or 24 h old (§14.4).
 - **Development**: real gateway in integration/E2E tests.
 
 ### Operating system (memory, disk, network signals)
@@ -3372,7 +3375,7 @@ The Mac team's error-case comment on #1857 (posted 2026-11-15) is **incorporated
 |---|---|---|
 | MAJ-001 Lifecycle frames incompatible | Fixed: three strict frame types, no union; `popup` only on `created`; idempotent clear (round 2: four types, every invariant in the schema — §34) | §7.2, DS-FRAME, S-103, T-48 |
 | MAJ-002 System-line history contract | Fixed: content vs transport split; all four history stages named | §7.5, S-55, S-106, T-28 |
-| MAJ-003 Merge-on-refresh | Fixed: store revision, tombstones, snapshot rules, refetch on re-auth. **Superseded 2026-12-01** (founder N2 = A): one revision rule, a refetch replaces the list (§8.4.3) | §8.4, DS-RECON, S-100…S-102, T-40 |
+| MAJ-003 Merge-on-refresh | Fixed: store revision, tombstones, snapshot rules, refetch on re-auth. **Superseded 2026-12-01** (founder N2 = A): one revision rule, a refetch replaces the list unless its revision is lower than the newest revision the tab has applied (§8.4.3) | §8.4, DS-RECON, S-100…S-102, T-40 |
 | MAJ-004 Calendar producer | Fixed: source map with the Calendar trigger path and run-close classification | §8.1, S-01, S-09, S-18, T-37, T-24 |
 | MAJ-005 Owner not a safe recipient | Fixed by rules R1–R3 (attribution never used); recipients for workspace objects put to the founder | §8.1, S-15, S-16, T-39; **OQ-2 → D83** |
 | MAJ-006 Masking contract | Fixed: M1–M6, order of operations, failure drops text, DS-SEC rewritten; residual put to the founder | §15.1, §13.3, DS-SEC, S-90…S-94; **OQ-1 → D82** |
@@ -3414,7 +3417,7 @@ Round 2 was the fixed, final grill (`/Users/danielpiatkowski/AI-Agent-Workspace/
 | Finding | Disposition | Where |
 |---|---|---|
 | R2-MAJ-001 Masking after a lossy extraction step | Held for the founder at round 2 (security item); **answered NS1 = A → D81 (2026-11-05)**: the whole response is masked first, then the message is selected; a key split across two lines is tested through the real path (DS-SEC row 15, T-51) | §13.3, §15.1, §28, §30.2, S-92, DS-EXTRACT row 17, DS-SEC row 8, SC-006, DOC-12 |
-| R2-MAJ-002 Snapshot and tombstone resurrection | Corrected: one ordering rule for upserts, removals and snapshots; snapshot floors retire tombstones safely; tombstone checked on snapshot items; stale removals ignored; stale snapshots ignored; three interleavings plus a known-positive update added. **Superseded 2026-12-01** (founder N2 = A): floors and tombstones dropped; one revision rule, a refetch replaces the list (§8.4.3, DS-RECON rewritten) | §8.4.3, DS-RECON rows 8–12, S-100…S-102, T-40, FR-010 |
+| R2-MAJ-002 Snapshot and tombstone resurrection | Corrected: one ordering rule for upserts, removals and snapshots; snapshot floors retire tombstones safely; tombstone checked on snapshot items; stale removals ignored; stale snapshots ignored; three interleavings plus a known-positive update added. **Superseded 2026-12-01** (founder N2 = A): tombstones and the two floors dropped; one revision rule, a refetch replaces the list unless its revision is lower than the newest revision the tab has applied — one number per tab (§8.4.3, DS-RECON rewritten) | §8.4.3, DS-RECON rows 8–12, S-100…S-102, T-40, FR-010 |
 | R2-MAJ-003 Revision-zero lifecycle | Corrected: volatile table with its own counter `live_seq`; volatile items listed, updated, resolved, marked read, deleted and cleared without a 404; failed update of a saved item keeps its base; folded into the file at the next successful write; failed delete/clear stays a visible failure. **Superseded 2026-12-01** (founder N2 = A): the volatile mode is dropped; a failed write logs one ERROR and makes no entry, REST changes answer 500 (§8.2, §7.3); S-14 and S-125 removed | §7.1, §7.3, §8.4.1–8.4.2, §8.6, S-07, S-14, S-125, DS-RECON rows 13–16, T-02, T-20, T-40, FR-005 |
 | R2-MAJ-004 Bounded payloads vs legal states | Corrected: removals of more than 1,000 ids are one store change sent as independent batches; `causes` ≤ 10 plus `causes_omitted`, ordered. **Batch part superseded 2026-12-01** (Chief Architect landing-1 check): one `notification_cleared` frame per operation with all its ids; S-126 and DS-FRAME rows 8, 13 removed | §7.1, §7.2, §8.5, §13.2, §13.6, §14.3, S-126, S-127, DS-FRAME rows 8, 13, 15, 16, DS-INC row 16, T-04, T-06, T-46, T-48 |
 | R2-MAJ-005 Disk observer re-enters the store lock | Corrected: non-blocking bounded queue drained outside every lock; data-folder writes only; notification and preference store writes excluded both ways; no polling | §14.3, S-109, DS-INC rows 13, 18–20, T-24, T-46, FR-065 |
@@ -3437,7 +3440,7 @@ Round 2 was the fixed, final grill (`/Users/danielpiatkowski/AI-Agent-Workspace/
 
 | Topic | Answer | Where |
 |---|---|---|
-| Ordering | **Superseded 2026-12-01** (founder N2 = A): one counter, `revision`. A tab applies an upsert or removal only when its revision is newer than what it holds for that item; a refetch replaces the list; removals older than a re-created item do nothing | §8.4.3 |
+| Ordering | **Superseded 2026-12-01** (founder N2 = A): one counter, `revision`. A tab applies an upsert or removal only when its revision is newer than what it holds for that item; a refetch replaces the list unless its revision is lower than the newest revision the tab has applied; removals older than a re-created item do nothing | §8.4.3 |
 | Wire content | Retry: `ProviderRetryFrame.text` holds the server's cause sentence; the browser appends one fixed manifest clause and fills only its numbers from `retry_at` / `sent_at` / `attempt` / `max_attempts` — the countdown is owned by the existing indicator. Fallback: `ProviderFallbackFrame.text` live = persisted note bytes = `ProviderFallbackNote.message` on replay. Replay facts live in `ProviderFallbackNote.yaml`, the inline copies in `contracts/asyncapi.yaml`, and `Message.yaml` | §7.4, §11.4 |
 | Observation | Dispatch is proven by a call-started flag each caller sets immediately before the provider call; disk events go through a non-blocking queue drained outside every lock and ignore the notification and preference stores' own writes | §14.2, §14.3 |
 | Outcome identity | A turn's execution owns its retry line and recovery record; a fallback cause is saved per (turn, model pair); a task run is classified by the immutable dispatch origin captured in `runTask`, and its outcome comes from the applied `completeTaskWithResult` | §11.3, §11.4, §8.1 |
