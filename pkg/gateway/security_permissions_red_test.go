@@ -369,3 +369,62 @@ func TestPermissionsPatch_SkillAndVisibilityMembers(t *testing.T) {
 		require.Contains(t, w.Body.String(), `"weather":"ask"`, "new-skill default ask (ST-Q3 B, D6#17)")
 	})
 }
+
+// TestPermissionsReadModel_LaterInstalledBuiltinShowsNewReleaseAllow — round
+// 22, item 1: the read model must apply the SAME C-2 default the writer-side
+// heal applies, so a shipped built-in whose folder is installed while
+// Omnipus runs shows its new-release Allow on GET before any write lands.
+//
+// Deciding spec lines (a6fff3715):
+//   - line 438 (R5-02): the known-builtins record grows only by "the
+//     built-ins installed in this run and healed by it — never every built-in
+//     this process ships, so a shipped built-in whose folder is installed
+//     later still counts as new and gets the new-release Allow of C-2";
+//   - line 3526 (ST-Q3 B): "Self-heal default Ask (built-ins keep their
+//     shipped Allow)" — the Ask default is explicitly not a built-in's;
+//   - line 2721 (test row 75d): "Y is then installed and the next heal gives
+//     Y the new-release Allow and records it" — Allow is the value the
+//     system converges on, so a GET that showed Ask would contradict the very
+//     next write's stored value;
+//   - lines 135-139 (C-2 read model): PermissionSettings carries the complete
+//     stored maps, completed for installed skills at their C-2 default
+//     (D6 row 17, line 2844). Every "ask on GET" oracle — D6 row 17, S-17
+//     (line 1363, a catalog skill), S-98 (line 2165, a written skill) — is a
+//     non-builtin; none covers a shipped built-in, whose default is Allow.
+//
+// The install is the folder shape the whole D6 family already uses (real
+// files under <home>/skills, no config write); "no write in between" is
+// asserted, not assumed: the stored document must not gain the key, so the
+// GET's answer is provably the read model's completion — this is the exact
+// window the round-21 finding named.
+func TestPermissionsReadModel_LaterInstalledBuiltinShowsNewReleaseAllow(t *testing.T) {
+	api, routes := newPermissionsAPI(t) // boot + boot-shaped settle; deep-research is not installed yet
+
+	// Install a shipped built-in while Omnipus runs: pkg/skills/embedded/
+	// ships deep-research (the embedded catalog), and R5-02's sentence is
+	// about exactly this folder arriving later.
+	dir := filepath.Join(api.homePath, "skills", "deep-research")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
+		[]byte("---\nname: deep-research\ndescription: research helper\n---\nBody."), 0o644))
+
+	w := getPermissions(t, api, routes)
+	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
+	var view map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &view))
+	skillPolicies, ok := view["skill_policies"].(map[string]any)
+	require.True(t, ok, "C-2 skill_policies must be an object: %s", w.Body.String())
+	require.Equal(t, "allow", skillPolicies["deep-research"],
+		"R5-02/ST-Q10 A: a shipped built-in installed later counts as new and shows its new-release Allow on GET, before any write")
+	skillVisibility, ok := view["skill_visibility"].(map[string]any)
+	require.True(t, ok, "C-2 skill_visibility must be an object")
+	require.Equal(t, "name_and_description", skillVisibility["deep-research"],
+		"D7 row 5: a skill with no stored level shows name_and_description")
+
+	// No write happened in between: the stored document must not contain the
+	// key, so the assertions above are the read model's completion alone.
+	raw, err := os.ReadFile(api.configPath())
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "deep-research",
+		"the GET must not write: the later-installed built-in's entry comes from the read model, not from a heal write")
+}
