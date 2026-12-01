@@ -12,7 +12,47 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 )
+
+// panicProvider2 makes the turn panic inside processMessage.
+type panicProvider2 struct{}
+
+func (panicProvider2) Chat(context.Context, []providers.Message, []providers.ToolDefinition, string, map[string]any) (*providers.LLMResponse, error) {
+	panic("1931 test: provider panic")
+}
+func (panicProvider2) GetDefaultModel() string { return "panic-1931" }
+
+// F-SF1 (panic path): a panic in the detached turn withdraws the capture and
+// tells the chat once, and raises no plain-answer refusal either.
+func TestRedirect1931_MainConnectorRedirectTurnPanicIsWithdrawn(t *testing.T) {
+	f, deps := bound1931Fixture(t)
+	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
+	require.NoError(t, err)
+	msg, err := f.al.ordinaryRedirectMessage(m.ID, instruction1931, "telegram:42", connInst, chat1931)
+	require.NoError(t, err)
+	inst, ok := f.al.GetRegistry().GetAgent(testDefaultAgentID)
+	require.True(t, ok)
+	inst.Provider = panicProvider2{}
+	f.al.continueOrdinaryAfterStop(context.Background(), msg, time.Second)
+	var out bus.OutboundMessage
+	require.Eventually(t, func() bool {
+		var got bool
+		out, got = addrDrainOutbound(f.bus)
+		return got
+	}, 10*time.Second, 20*time.Millisecond, "the chat must be told the instruction was not applied")
+	assert1931Notice(t, out, m.ID)
+	require.Contains(t, out.Content, "the instruction could not be started")
+	time.Sleep(300 * time.Millisecond)
+	require.Empty(t, deps.errorFrames(), "a panicked turn is not a plain answer that was held back")
+	wake, woke := addrDrainInbound(t, f.bus)
+	require.False(t, woke, "no owner-wake for a withdrawn request: %+v", wake)
+	extra, sent := addrDrainOutbound(f.bus)
+	require.False(t, sent, "only one notice reaches the chat: %+v", extra)
+	for _, c := range captures1931(t, f, m.ID) {
+		require.True(t, c.Discarded)
+	}
+}
 
 // F-SF1: a turn that starts and then fails inside its detached goroutine must
 // withdraw the capture and tell the chat; its error text is suppressed for a
