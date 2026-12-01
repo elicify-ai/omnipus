@@ -6,7 +6,7 @@
  * Targeted file only (spec, Test Implementation Order row 29).
  *
  * Rows covered here (spec "Hands-on UAT rows"):
- *   - G-01 (US-1 AS1, AS2): 11 sections in 3 groups, no Sign-in; the open
+ *   - G-01 (US-1 AS1, AS2): 12 sections in 3 groups, no Sign-in; the open
  *     section survives a reload.
  *   - G-02 (US-1 AS3–AS7, spot-check incl. devices): D-3 links land per D-3.
  *   - G-03 (US-1 AS8–AS10): "web search" → Providers; Tool permissions /
@@ -36,7 +36,8 @@
  *   - FR-068 / FR-069 / FR-065 / FR-075 / FR-063(new-address legs) / FR-109:
  *     the browser-mapped rows CHECK F11 found missing (skip link, stacked
  *     Discard-key confirm — with the Cancel leg and an exact opener
- *     (R2-05), the loading state in ALL eleven sections (R2-05), reduced
+ *     (R2-05), the loading state in eleven generic sections (R2-05; Programs
+ *     keeps S1 Skeleton rows under C-6/FR-065, covered by programs.spec.ts), reduced
  *     motion incl. the list row highlight (R2-05), restarted reconciliation
  *     on BOTH new-address legs (R2-05), and the agent-overlay follow-link
  *     driven on a seeded external worker's Runtime tab (R2-05)). The full
@@ -67,12 +68,12 @@ async function openSettings(page: Page, search = '') {
 }
 
 test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
-  test('11 sections in three groups, no Sign-in; the open section survives a reload', async ({ page }) => {
+  test('12 sections in three groups, no Sign-in; the open section survives a reload', async ({ page }) => {
     await openSettings(page)
     await expect(page.getByText('AI & agents')).toBeVisible()
     await expect(page.getByText('Security')).toBeVisible()
     await expect(page.getByRole('navigation', { name: 'Settings sections' }).getByText('System', { exact: true })).toBeVisible()
-    for (const section of [
+    const sections = [
       'Providers',
       'Memory & recaps',
       'System agents',
@@ -81,10 +82,17 @@ test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
       'Protection',
       'Sandbox & network',
       'Keys & secrets',
+      'Programs',
       'Gateway',
       'Data & retention',
       'About',
-    ]) {
+    ]
+    const nav = page.getByRole('navigation', { name: 'Settings sections' })
+    await expect(nav.getByRole('link')).toHaveCount(12)
+    await expect(nav.getByRole('link')).toHaveText(sections)
+    await expect(nav.getByRole('group', { name: 'Security', exact: true }).getByRole('link'))
+      .toHaveText(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+    for (const section of sections) {
       await expect(page.getByRole('link', { name: section }),
         `BLOCKED RED (G-01/FR-001): section ${section} must be in the grouped list`).toBeVisible()
     }
@@ -608,7 +616,7 @@ test.describe('US-9 — focus and stacked dialogs (FR-068, FR-069)', () => {
 })
 
 test.describe('US-9 — loading and motion (FR-065, FR-075)', () => {
-  test('FR-065: every section shows Loading with a spinner and skeleton cards while its reads answer (R2-05: all eleven sections)', async ({ page }) => {
+  test('FR-065: eleven generic sections show Loading with a spinner and skeleton cards; Programs keeps S1 Skeleton rows (C-6)', async ({ page }) => {
     // Declared read seam: hold each section's own GETs before a cold SPA
     // entry. Hash-only navigation preserves the shell's fresh agents cache;
     // an already-answered read is not FR-065's pending-read premise.

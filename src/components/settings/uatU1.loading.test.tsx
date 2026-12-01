@@ -1,5 +1,7 @@
 // U1-4; independent oracle: settings-redesign-spec.md::US-9 AS1,
-// Loading names the section (all eleven examples), and Reduced motion (FR-075).
+// Loading names the eleven generic sections, and Reduced motion (FR-075).
+// C-6/FR-065 exempts twelfth-section Programs: its S1 Skeleton rows are
+// exercised in the real browser by programs.spec.ts, not this generic loop.
 // U1-C8: the eleven section rows already passed in the original RED run
 // (1 failed /11 passed); retain them as REGRESSION PINS, not proof that the
 // reported browser visibility defect was fixed. jsdom establishes mounted
@@ -38,7 +40,7 @@ function expectMotionStops(container: HTMLElement) {
   expect(unstopped.map((n) => n.outerHTML), 'U1-4/FR-075: no loading skeleton pulses or spinner rotates under reduced motion').toEqual([])
 }
 
-describe('U1-4 — all eleven real sections retain loading cards and reduced-motion contracts', () => {
+describe('U1-4 — eleven generic sections retain loading cards and reduced-motion contracts (Programs is the C-6 exception)', () => {
   it.each(rows)('$label pending read shows its named status, spinner and visible placeholder cards', async ({ section, label, path }) => {
     const t = transportG1()
     const held = heldG1()

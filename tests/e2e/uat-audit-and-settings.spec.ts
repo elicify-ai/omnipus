@@ -201,7 +201,13 @@ test.describe('operator controls', () => {
     await page.goto('/#/settings');
     const sections = page.getByRole('navigation', { name: 'Settings sections' });
     const links = sections.getByRole('link');
-    await expect(links).toHaveCount(11, { timeout: 20_000 });
+    // Settings FR-001/C-6: Programs is twelfth overall, last in Security.
+    await expect(links).toHaveCount(12, { timeout: 20_000 });
+    await expect(links).toHaveText([
+      'Providers', 'Memory & recaps', 'System agents', 'Third-party agents', 'Limits',
+      'Protection', 'Sandbox & network', 'Keys & secrets', 'Programs',
+      'Gateway', 'Data & retention', 'About',
+    ]);
 
     const names = await links.allInnerTexts();
     // UAT-37 step 1: there must be no such setting, and no help text claiming one.

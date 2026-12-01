@@ -6,9 +6,9 @@
  * FR-055, FR-058, FR-060, FR-061, S-Q3/S-Q12, FR-108 rider).
  *
  * Oracles (spec, never code):
- *   - FR-001: 11 sections in three groups — AI & agents (Providers, Memory &
+ *   - FR-001: 12 sections in three groups — AI & agents (Providers, Memory &
  *     recaps, System agents, Third-party agents, Limits); Security
- *     (Protection, Sandbox & network, Keys & secrets); System (Gateway, Data
+ *     (Protection, Sandbox & network, Keys & secrets, Programs); System (Gateway, Data
  *     & retention, About).
  *   - D-9 rows 1-2 / FR-058 / S-Q12 A: Limits holds the three groups
  *     "Context and tool results", "Model overrides" (collapsed),
@@ -46,7 +46,7 @@ import userEvent from '@testing-library/user-event'
 import { appG1, jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 import { useUiStore } from '@/store/ui'
 import { makeAgent } from '@/test/factories'
-import type { Workspace } from '@/lib/api/generated/openapi-types'
+import type { ProgramList, Workspace } from '@/lib/api/generated/openapi-types'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -161,6 +161,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
       requires_restart: false,
     })),
     fetchCredentials: vi.fn(async () => []),
+    // C-6: the twelfth section is live in the FR-073 sweep too. Only its
+    // HTTP read is stubbed; the Programs section and switch stay real.
+    fetchPrograms: vi.fn(async () => ({
+      entries: [], web_chat_allowed: false, revision: '0'.repeat(64),
+    } satisfies ProgramList)),
   }
 })
 
@@ -202,13 +207,13 @@ beforeEach(() => {
   })
 })
 
-describe('FR-001 / D-9 — the map: 11 sections in three groups', () => {
-  it('the section list holds the three groups with their 11 sections and no Chat/Devices/Models tabs', async () => {
+describe('FR-001 / D-9 — the map: 12 sections in three groups', () => {
+  it('the section list holds the three groups with their 12 sections and no Chat/Devices/Models tabs', async () => {
     await openSettings('')
     expect(await screen.findByText('AI & agents')).toBeInTheDocument()
     expect(screen.getByText('Security')).toBeInTheDocument()
     expect(screen.getByText('System')).toBeInTheDocument()
-    for (const section of [
+    const sections = [
       'Providers',
       'Memory & recaps',
       'System agents',
@@ -217,10 +222,18 @@ describe('FR-001 / D-9 — the map: 11 sections in three groups', () => {
       'Protection',
       'Sandbox & network',
       'Keys & secrets',
+      'Programs',
       'Gateway',
       'Data & retention',
       'About',
-    ]) {
+    ]
+    const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }))
+    const links = nav.getAllByRole('link')
+    expect(links).toHaveLength(12)
+    expect(links.map((link) => link.textContent)).toEqual(sections)
+    expect(within(nav.getByRole('group', { name: /^Security$/ })).getAllByRole('link')
+      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+    for (const section of sections) {
       expect(screen.getByRole('link', { name: section }),
         `BLOCKED RED (FR-001/D-9): section ${section} must be in the grouped list`).toBeInTheDocument()
     }
@@ -439,7 +452,7 @@ it('PTA-03 FR-109 — following the real worker Runtime link removes the shared 
 describe('FR-073 — on-screen text sweep (no tags, no issue numbers, no support line)', () => {
   const TABS = [
     'providers', 'memory', 'system-agents', 'third-party-agents', 'limits',
-    'protection', 'sandbox', 'keys', 'gateway', 'data', 'about',
+    'protection', 'sandbox', 'keys', 'programs', 'gateway', 'data', 'about',
   ] as const
   // R2-06: the sweep must be PROVEN to have swept real section content — a
   // pass over an empty or unloaded section proves nothing (it is how
@@ -462,6 +475,7 @@ describe('FR-073 — on-screen text sweep (no tags, no issue numbers, no support
     protection: { heading: 'Protection', control: () => screen.findByRole('button', { name: /Turn (on|off) God Mode/i }) },
     sandbox: { heading: 'Sandbox & network', control: () => screen.findByRole('textbox', { name: /new allowed path/i }) },
     keys: { heading: 'Keys & secrets', control: () => screen.findByRole('button', { name: /Add key/ }) },
+    programs: { heading: 'Programs', control: () => screen.findByRole('switch', { name: /^Agents may use connected programs for work that comes from the web chat$/ }) },
     gateway: { heading: 'Gateway', control: () => screen.findByLabelText(/Log level/) },
     data: { heading: 'Data & retention', control: () => screen.findByText(/Clear all chat history/) },
     about: { heading: 'About', control: () => screen.findByText('abc1234') },
