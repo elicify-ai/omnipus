@@ -14,10 +14,11 @@ import (
 )
 
 // checkDocumentPreview reports the document preview components and limits
-// (office preview spec AD-4, AD-7, §3.1 D1.4): a damaged or agent-writable
-// LibreOffice or PDF renderer, and a Linux memory limit the kernel does not
-// enforce. A component that is not installed is silent. Read-only: it resolves and fingerprints the
-// components and never runs them.
+// (office preview spec AD-4, AD-7, §3.1 D1.4): a missing, damaged or
+// agent-writable LibreOffice or PDF renderer, and a Linux memory limit the
+// kernel does not enforce. A component that is not installed gets the
+// not-installed notice (epic #2035, spec §4 item 3). Read-only: it resolves
+// and fingerprints the components and never runs them.
 func checkDocumentPreview(cfg *config.Config) []warning {
 	home := internal.GetOmnipusHome()
 	var warnings []warning
@@ -68,10 +69,9 @@ func componentProblem(r *component.Resolver, roots []component.WriteRoot, kind c
 	if problem != nil {
 		switch problem.Status {
 		case component.StatusMissing:
-			// Not installed is a supported install choice, not a doctor
-			// finding (AD-4, architect ruling 2026-11-01): previews report
-			// it when they are used.
-			return ""
+			// Epic #2035, spec section 4 item 3: a missing component used to be
+			// silent (AD-4, 2026-11-01). Doctor now says how to get it.
+			return notInstalledNotice(kind)
 		case component.StatusOutsideOwn:
 			return fmt.Sprintf("%s is registered outside Omnipus's own folder (%s; on Linux only folders inside %s are used): %s. Remove the registration with `omnipus %s unregister`, or %s from a folder inside %s.",
 				name, problem.Root, problem.Own, effect, kind, insideOwn, problem.Own)
@@ -82,4 +82,18 @@ func componentProblem(r *component.Resolver, roots []component.WriteRoot, kind c
 		return fmt.Sprintf("%s is in a folder an agent can write (%s): %s until that access is removed.", name, overlap.Grant, effect)
 	}
 	return ""
+}
+
+// notInstalledNotice is the spec section 4 item 3 sentence (epic #2035).
+// Office is the spec sentence verbatim. The renderer uses the same shape,
+// with its own installer flag and register command.
+func notInstalledNotice(kind component.Kind) string {
+	switch kind {
+	case component.KindOffice:
+		return `Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`
+	case component.KindPDFRenderer:
+		return `PDF preview is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with "omnipus pdf-renderer register <folder>". Without it there are no page images; the document or its text is still available.`
+	default:
+		return ""
+	}
 }

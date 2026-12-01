@@ -314,11 +314,14 @@ async function acquirePdfBytes(run: PdfLoadRun, params: PdfLoadParams): Promise<
     return read.bytes
   } catch (err) {
     if (downloadTimedOut) {
-      throw new Error(
-        `This PDF did not finish downloading within ${Math.round(downloadTimeoutMs(params.source) / 1000)} seconds. ` +
-          `That is the network connection, not the PDF parser — check the connection and try again.`,
-        { cause: err },
-      )
+      const seconds = Math.round(downloadTimeoutMs(params.source) / 1000)
+      // Spec §4 item 1c: an Office file's wait can be the conversion, so the
+      // sentence does not blame the network. A plain PDF keeps today's text.
+      const message =
+        params.source === 'office-pdf'
+          ? `This document did not finish loading within ${seconds} seconds. Try again; if it keeps failing, check your connection.`
+          : `This PDF did not finish downloading within ${seconds} seconds. That is the network connection, not the PDF parser — check the connection and try again.`
+      throw new Error(message, { cause: err })
     }
     throw err
   } finally {

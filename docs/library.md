@@ -119,7 +119,7 @@ A `.docx`, `.xlsx` or `.pptx` file opens as pages. Omnipus converts it to a PDF 
 
 Converted PDFs share a 64 MiB cache in memory. Opening an unchanged file again can reuse its conversion while it is still in the cache and the Office preview component is available, which is quick. Older conversions are removed to make room for new ones, and a converted PDF larger than 64 MiB is not kept. A changed file is always converted again. When the file cannot be shown, the preview shows one card with the reason and **Try again**:
 
-- **Office preview is not set up.** Install or repair the component as described in [What previews need](documents.md#what-previews-need), or register an installed LibreOffice with `omnipus office register <folder>`. On Linux in confined mode, stop and start Omnipus after changing the setup. Most installs include the component already.
+- **Office preview is not set up.** Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>". On Linux in confined mode, stop and start Omnipus after changing the setup. Most installs include the component already.
 - **Not a supported file.** Only `.docx`, `.xlsx` and `.pptx` open this way; a file with one of those extensions whose content is not really such a document, including a password-protected one, shows this card. Older `.doc`, `.xls` and `.ppt` files do not open this way; they show the download card instead.
 - **Too large.** Files over 50 MiB are not converted.
 - **Timed out.** A conversion, including any wait while another conversion runs, may take at most 120 seconds.

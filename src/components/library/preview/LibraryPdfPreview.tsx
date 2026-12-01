@@ -647,6 +647,15 @@ interface PlacedSignature {
   pageNumber: number
 }
 
+/** The Library PDF card shows the server sentence without the status number
+ *  (spec §4 item 1a). api-error.ts keeps `${status}: ${message}` for every
+ *  other screen; only this card strips a leading status. */
+function libraryPdfCardMessage(error: string | null): string {
+  if (!error) return ''
+  const stripped = /^(\d+): ([\s\S]*)$/.exec(error)
+  return stripped ? stripped[2] : error
+}
+
 export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFragment, source = 'download' }: LibraryPdfPreviewProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   // 'queued' is EMB-032's visible waiting state — set only when the pool
@@ -1691,8 +1700,10 @@ export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFr
             role="alert"
             className="max-w-lg rounded-md border border-[var(--color-error)] bg-[var(--color-surface-1)] p-[var(--space-3)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]"
           >
-            <p className="font-medium">This PDF could not be displayed.</p>
-            <p className="mt-[var(--space-2)] text-[var(--color-error)]">{error}</p>
+            <p className="font-medium">
+              {source === 'office-pdf' ? 'This document could not be displayed.' : 'This PDF could not be displayed.'}
+            </p>
+            <p className="mt-[var(--space-2)] text-[var(--color-error)]">{libraryPdfCardMessage(error)}</p>
             <Button
               variant="outline"
               onClick={handleRetry}

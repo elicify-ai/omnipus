@@ -14,9 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Explicit oracle change, not adaptation to observed code: architect ruling
-// 2026-11-01 Part 3 supersedes the former missing-component warning expectation.
-// Optional absence is a supported install choice; damage/unsafe access is not.
+// Explicit oracle change, not adaptation to observed code.
+// 2026-11-01 Part 3 made a missing component silent. Spec
+// office-preview-agent-setup-spec.md section 4 item 3 (epic #2035) reverses
+// that: doctor carries a not-installed notice for LibreOffice and for the
+// PDF renderer. Damage and unsafe access stay warnings of their own.
 func TestOfficePreview_DoctorMissingOptionalComponentsIsSilent(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
@@ -28,13 +30,15 @@ func TestOfficePreview_DoctorMissingOptionalComponentsIsSilent(t *testing.T) {
 		require.Equal(t, component.StatusMissing, problem.Status)
 	}
 	warnings := checkConfig(&config.Config{})
-	require.Empty(t, officeDoctorWarnings(warnings, "WARN-PREVIEW-001"), "no renderer is an install choice, not damage")
-	require.Empty(t, officeDoctorWarnings(warnings, "WARN-PREVIEW-002"), "no Office is an install choice, not damage")
-	for _, w := range warnings {
-		if strings.HasPrefix(w.code, "WARN-PREVIEW-") {
-			require.NotContains(t, strings.ToLower(w.message), "not installed")
-		}
-	}
+	office := officeDoctorWarnings(warnings, "WARN-PREVIEW-002")
+	require.Equal(t, []string{
+		`Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`,
+	}, office, "a missing LibreOffice is the spec item 3 notice, not silence")
+	renderer := officeDoctorWarnings(warnings, "WARN-PREVIEW-001")
+	require.Len(t, renderer, 1, "a missing PDF renderer is one not-installed notice")
+	require.Contains(t, renderer[0], "not installed")
+	require.Contains(t, renderer[0], "Re-run the Omnipus installer")
+	require.Contains(t, renderer[0], "omnipus pdf-renderer register <folder>")
 }
 
 func TestOfficePreview_DoctorDamagedComponentsStillWarn(t *testing.T) {

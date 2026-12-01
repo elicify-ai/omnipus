@@ -67,7 +67,7 @@ import (
 // The chief's fixed content-check sentences (S-23, verbatim from the spec).
 const (
 	officePdfContentSentence = "This file can't be previewed: it is not a readable .docx, .xlsx or .pptx. It may be password-protected or damaged."
-	officePdfRegisterFix     = "omnipus office register"
+	officePdfRegisterFix     = "omnipus office register <folder>"
 	officePdfGenericFailed   = "LibreOffice could not convert this file into a PDF."
 	// officePdfTimeoutSentence is the route's ONE fixed 504 sentence (§3.2:
 	// "Fixed sentence stating the time limit"; the wording is the server's,
@@ -748,14 +748,33 @@ func TestLibraryOfficePDF_RouteOwnsItsBudget504(t *testing.T) {
 	require.NoError(t, err, "instrument: the slot is free; the test takes it to model a busy office slot")
 
 	start := time.Now()
+	// FR-005 (epic #2035 item 7): the request is cancellable. The guard path
+	// cancels while the slot is still held, waits for the handler with a
+	// bounded guard, and only then releases the holder. The normal path
+	// releases after the answer, as before.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req := httptest.NewRequest(http.MethodGet,
+		"/api/v1/library/"+f.wsID+"/office-pdf?path="+url.QueryEscape("second.docx"), nil).WithContext(ctx)
 	done := make(chan *httptest.ResponseRecorder, 1)
-	go func() { done <- f.get(t, "second.docx") }()
+	go func() {
+		rec := httptest.NewRecorder()
+		f.api.HandleLibrary(rec, req)
+		done <- rec
+	}()
 
 	var w *httptest.ResponseRecorder
 	select {
 	case w = <-done:
 	case <-time.After(preview.CallTimeout + 30*time.Second):
-		held.Release() // lets the stuck request end so the goroutine does not leak
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			held.Release()
+			t.Fatalf("the handler did not return within 10s of cancel while the slot was held (FR-005)")
+		}
+		held.Release()
 		t.Fatalf("no answer within %s: the route has lost its own %s deadline (FR-009)",
 			preview.CallTimeout+30*time.Second, preview.CallTimeout)
 	}

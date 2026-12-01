@@ -21,7 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from './library'
 import { ApiError } from '../api-error'
 
-const SENTENCE = 'Office preview is not set up. Register the Office preview component with "omnipus office register".'
+const SENTENCE = 'Office preview is not set up. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>".'
 
 function okPdfResponse(): Response {
   return new Response(new Uint8Array([1, 2, 3, 4]), {

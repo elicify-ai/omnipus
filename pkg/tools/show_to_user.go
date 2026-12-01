@@ -106,7 +106,9 @@ func (t *ShowToUserTool) Scope() ToolScope       { return ScopeGeneral }
 func (t *ShowToUserTool) Category() ToolCategory { return CategoryCommunication }
 
 func (t *ShowToUserTool) Description() string {
-	return "Open the Library beside the user's chat at a file in this chat's workspace, so the user sees it. " +
+	return "show_to_user shows a file to the person. " +
+		"read_file reads a file's content; preview_document checks how a .docx, .xlsx, .pptx or .pdf looks, page by page. " +
+		"Open the Library beside the user's chat at a file in this chat's workspace, so the user sees it. " +
 		"ref is a workspace-relative path, an absolute path, or the omnipus://file/ link from a link: line. " +
 		"Works only in the user's own web chat. Call it when the context line says User watching: yes; " +
 		"when it says User watching: no, tell the user where the file is and do not expect the Library to open."

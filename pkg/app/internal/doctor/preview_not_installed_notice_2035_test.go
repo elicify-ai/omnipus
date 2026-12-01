@@ -66,7 +66,11 @@ func TestDoctor_OfficeMissing_NoticeIsSpecItem3Sentence(t *testing.T) {
 // TestDoctor_RendererMissing_NoticeIsSpecItem3Shape is T-03's renderer
 // half: with the PDF renderer not installed, the doctor carries the same
 // shape — not installed, re-run the installer, and the foldered register
-// command.
+// command. An empty home is missing Office too, so the renderer notice is
+// selected by its own warning code (WARN-PREVIEW-001 — the doctor's PDF
+// renderer code) rather than by the "not installed" phrase, and the Office
+// notice is asserted on its own: it must still exist and must not carry
+// the renderer's command.
 func TestDoctor_RendererMissing_NoticeIsSpecItem3Shape(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
@@ -78,9 +82,18 @@ func TestDoctor_RendererMissing_NoticeIsSpecItem3Shape(t *testing.T) {
 
 	warnings := checkConfig(&config.Config{})
 	var matched []string
+	officeNoticeSeen := false
 	for _, w := range warnings {
+		if w.code == "WARN-PREVIEW-002" && w.message == specItem3OfficeSentence {
+			officeNoticeSeen = true
+			require.Contains(t, w.message, "omnipus office register <folder>",
+				"the Office not-installed notice keeps naming the Office register command with its folder (FR-003, spec §4 item 3)")
+			require.NotContains(t, w.message, specItem3RendererCommand,
+				"the Office notice must not carry the PDF renderer's command — the two notices stay distinct (spec §4 item 3)")
+			continue
+		}
 		message := strings.ToLower(w.message)
-		if strings.Contains(message, "not installed") {
+		if w.code == "WARN-PREVIEW-001" && strings.Contains(message, "not installed") {
 			matched = append(matched, w.message)
 			require.Contains(t, w.message, specItem3RendererCommand,
 				"the renderer's not-installed notice must carry the foldered command (FR-003, spec §4 item 3)")
@@ -88,8 +101,10 @@ func TestDoctor_RendererMissing_NoticeIsSpecItem3Shape(t *testing.T) {
 				"the renderer's not-installed notice must point at the installer first (spec §4 item 3)")
 		}
 	}
+	require.True(t, officeNoticeSeen,
+		"an empty home is missing Office too, so the doctor must still carry the spec §4 item 3 Office sentence verbatim — removing the Office notice from the doctor must fail here, not only in the Office test")
 	require.Len(t, matched, 1,
-		"omnipus doctor must carry exactly one not-installed notice for the PDF renderer (spec §4 item 3); the doctor is silent on a missing component today")
+		"omnipus doctor must carry exactly one not-installed notice for the PDF renderer, under its WARN-PREVIEW-001 code (spec §4 item 3); the doctor is silent on a missing component today")
 }
 
 // TestDoctor_DamagedOffice_KeepsFolderInRegisterCommand is the FR-003 guard
