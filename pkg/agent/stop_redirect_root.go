@@ -222,8 +222,19 @@ func (al *AgentLoop) reportUndeliveredOrdinaryRedirect(msg bus.InboundMessage, c
 // producers): typed in a channel conversation it is that connection's;
 // otherwise it was typed in the web chat.
 func redirectProvenance(replyChannel, instanceID string) bus.Provenance {
-	if strings.TrimSpace(replyChannel) != "" && strings.TrimSpace(instanceID) != "" {
-		return bus.NewProvenance(bus.ConnectorOrigin(instanceID))
+	channel := strings.TrimSpace(replyChannel)
+	instance := strings.TrimSpace(instanceID)
+	if channel != "" && channel != "web" && channel != "webchat" {
+		// #2024: a redirect typed in a connector chat never gains the web
+		// origin (which would grant the program token), even when the route
+		// names no instance; the stated channel is then the connection's name.
+		if instance == "" {
+			instance = channel
+		}
+		return bus.NewProvenance(bus.ConnectorOrigin(instance))
+	}
+	if channel != "" && instance != "" {
+		return bus.NewProvenance(bus.ConnectorOrigin(instance))
 	}
 	return bus.NewProvenance(bus.OriginWeb)
 }
