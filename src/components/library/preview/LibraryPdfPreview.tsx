@@ -652,7 +652,7 @@ interface PlacedSignature {
  *  other screen; only this card strips a leading status. */
 function libraryPdfCardMessage(error: string | null): string {
   if (!error) return ''
-  const stripped = /^(\d+): ([\s\S]*)$/.exec(error)
+  const stripped = /^(\d{3}): ([\s\S]+)$/.exec(error)
   return stripped ? stripped[2] : error
 }
 
