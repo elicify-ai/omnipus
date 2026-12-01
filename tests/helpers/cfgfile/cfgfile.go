@@ -16,7 +16,8 @@
 // UpdateLocked is the other half: the save a hand-built systools.Deps needs
 // (Deps.UpdateConfigLocked), which is exactly what the gateway wires
 // (pkg/gateway/gateway.go::wireSystemTools): config.UpdateConfigFile on the
-// config path.
+// config path. UpdateFile is the plain writer for a save made inside an open
+// config transaction, where no live-config read is legal.
 //
 // This package never decides an expected value; a test states its own.
 package cfgfile
@@ -28,6 +29,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
@@ -57,38 +60,114 @@ func Save(path string, cfg *config.Config) error {
 type UpdateFunc = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error)
 
 // UpdateLocked returns the system agent's save for a test that builds a
-// systools.Deps by hand: config.UpdateConfigFile on path, as the gateway wires
-// it (pkg/gateway/gateway.go::wireSystemTools).
+// systools.Deps by hand for a booted gateway, in the shape the gateway wires
+// it (pkg/gateway/gateway.go::wireSystemTools) plus the fixtures' setup sync.
+//
+// Construct it while no config transaction is open (fixture build time, where
+// every current direct wiring constructs it): it captures the live config
+// pointer by calling live exactly once, here, and never calls it again. The
+// save itself runs inside MutateConfig's callback in the production wiring,
+// where the agent loop holds its write lock for the whole call —
+// pkg/agent/loop_config.go::MutateConfig forbids fn calling GetConfig because
+// the re-entry deadlocks, and pkg/sysagent/tools/deps.go::Deps.
+// UpdateConfigLocked acquires no other mutex for the same reason. GetConfig
+// hands out the live pointer itself, so the captured pointer sees the
+// fixture's later in-memory setup edits without taking the lock again.
 //
 // A named operation edits the document stored in the file, never the live
 // config, so the file must hold what the test means the config to be. The
 // save the tests used before (SaveConfigLocked) wrote the live config, and
 // tests set their starting state by changing that live config in memory; this
-// keeps that working: before each update the live config is written to path
-// when the stored file is absent or its decoded view differs from the live
-// config. After a published update the live config equals the stored view, so
-// nothing is rewritten and what the update wrote (a conversion, the self-heal)
-// is left alone. A file that cannot be read or decoded is not touched here:
-// the update reports it, as in production.
+// keeps that working: until this helper's first successful save, the captured
+// live config is written to path when the stored file is absent or its
+// decoded view differs from it. After that first save the file is the
+// one-writer truth (Skills & Tools C-19): the loop publishes the stored view
+// itself (systools.Deps.WithConfigOperation), the captured pointer is a
+// pre-mutation object from then on, and a later sync could only write that
+// stale view over the persisted state — so none runs. A file that cannot be
+// read or decoded is not touched here: the update reports it, as in
+// production.
+//
+// A save made inside an open config transaction constructs UpdateFile
+// instead: per-save construction inside MutateConfig's callback would re-enter
+// the lock at the capture itself (fix1_r7_stop_transaction_test.go,
+// wu7_connect_journey_fixture_test.go).
 //
 // live is the Deps.GetCfg of the fixture. A nil live (or a nil config) never
 // writes the file.
 func UpdateLocked(path string, live func() *config.Config) UpdateFunc {
+	captured := live() // the only live call: construction happens outside any transaction
+	var synced atomic.Bool
 	return func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
-		if err := storeLive(path, live); err != nil {
-			return config.ConfigWrite{}, err
+		if !synced.Load() {
+			if err := storeLive(path, captured); err != nil {
+				return config.ConfigWrite{}, err
+			}
 		}
+		write, err := config.UpdateConfigFile(path, change, opts...)
+		if err == nil || write.Committed {
+			synced.Store(true)
+		}
+		return write, err
+	}
+}
+
+// UpdateFile returns the save for a call made inside an open config
+// transaction (a fixture that wraps UpdateConfigLocked and builds the save
+// per call): one config.UpdateConfigFile on path and nothing else, the exact
+// production wiring. The transaction's clone already carries the in-memory
+// state and WithConfigOperation publishes the stored view afterwards, so any
+// read of the live config here would re-enter the agent-loop write lock
+// MutateConfig holds for the whole call (pkg/agent/loop_config.go::
+// MutateConfig).
+func UpdateFile(path string) UpdateFunc {
+	return func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 		return config.UpdateConfigFile(path, change, opts...)
 	}
 }
 
-// storeLive writes the live config to path when the stored file is absent or
-// does not decode to the same config.
-func storeLive(path string, live func() *config.Config) error {
-	if live == nil {
-		return nil
+// UpdateLockedFresh returns the save plus the two calls that bracket a config
+// transaction, for a fixture whose live config pointer is swapped by other
+// writers between transactions (REST settings writes, reloads): the fixture
+// wraps Deps.MutateConfig to call begin immediately before entering the real
+// transaction and end immediately after it returns.
+//
+// The save is UpdateLocked's sync — the captured live view is written to path
+// when the stored file is absent or decodes to a different config, then one
+// config.UpdateConfigFile runs — but the capture is re-read at every begin and
+// end. Both run OUTSIDE the agent-loop write lock (begin before MutateConfig
+// takes it, end after it released it), so the re-read is the legal moment
+// pkg/agent/loop_config.go::MutateConfig demands: reading the live config
+// inside the callback deadlocks. A save inside a transaction uses the pointer
+// captured at that transaction's begin, which already carries every persisted
+// change, so a REST write that happened after the fixture built can never make
+// the sync write a stale view over the persisted state.
+func UpdateLockedFresh(path string, live func() *config.Config) (save UpdateFunc, beginMutation func(), endMutation func()) {
+	var mu sync.Mutex
+	captured := live()
+	refresh := func() {
+		mu.Lock()
+		captured = live()
+		mu.Unlock()
 	}
-	cfg := live()
+	beginMutation = refresh
+	endMutation = refresh
+	save = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+		mu.Lock()
+		cfg := captured
+		mu.Unlock()
+		if err := storeLive(path, cfg); err != nil {
+			return config.ConfigWrite{}, err
+		}
+		return config.UpdateConfigFile(path, change, opts...)
+	}
+	return save, beginMutation, endMutation
+}
+
+// storeLive writes cfg to path when the stored file is absent or does not
+// decode to the same config. cfg is the pointer captured at UpdateLocked's
+// construction; a nil cfg never writes.
+func storeLive(path string, cfg *config.Config) error {
 	if cfg == nil {
 		return nil
 	}

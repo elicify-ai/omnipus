@@ -215,6 +215,11 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 	require.NoError(t, store.Set("q3-preexisting-control", "WU4B-Q3-EXISTING-CONTROL"))
 	f := &q3NativeFixture{home: home, al: al, bus: msgBus, provider: provider, store: store, approver: &q3ApprovalEdge{}, configPath: filepath.Join(home, "config.json"), logPath: filepath.Join(home, "native-turn.jsonl")}
 	var mutationMu sync.Mutex
+	// Built before WireSysagentDeps, per cfgfile.UpdateLocked's contract: the
+	// save captures the live config pointer at construction, outside the
+	// mutation wrapper (this fixture's MutateConfig is its own mutex, not the
+	// loop's, but the construction-time capture keeps to the one contract).
+	save := cfgfile.UpdateLocked(f.configPath, al.GetConfig)
 	al.WireSysagentDeps(&systools.Deps{
 		Home: home, ConfigPath: f.configPath, GetCfg: al.GetConfig, CredStore: store,
 		MutateConfig: func(fn func(*config.Config) error) error {
@@ -224,7 +229,7 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 		},
 		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 			f.saves++
-			return cfgfile.UpdateLocked(f.configPath, al.GetConfig)(change, opts...)
+			return save(change, opts...)
 		},
 		ReloadFunc:   func() error { f.reloads++; return nil },
 		ReconcileMCP: func(context.Context) error { f.reconciles++; return nil },
