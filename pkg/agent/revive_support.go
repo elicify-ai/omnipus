@@ -15,6 +15,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime/debug"
 	"time"
 
@@ -133,6 +134,15 @@ func (al *AgentLoop) clearRevivalFailure(sessionID string) {
 // typed (the /stop-redirect continuation) must tell the user, since the log
 // line alone reaches nobody.
 func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey string) bool {
+	return al.runRevivedOrdinaryTurnNotifying(msg, sessionKey, nil)
+}
+
+// runRevivedOrdinaryTurnNotifying is runRevivedOrdinaryTurn plus onFailed, which
+// runs on the turn's goroutine when processMessage returns an error or the turn
+// panics. A caller whose instruction is owed an answer a plain reply cannot
+// carry (a Main answering a connector request, #1931 FR-028) uses it to tell
+// the person; without it that failure reaches nobody.
+func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, sessionKey string, onFailed func(error)) bool {
 	// Tracked in activeRequests so shutdown drains it (#265), like the
 	// unroutable path.
 	if !al.beginActiveRequest() {
@@ -203,6 +213,9 @@ func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey s
 					}()
 					published = true
 				}
+				if onFailed != nil {
+					onFailed(fmt.Errorf("the turn panicked: %v", r))
+				}
 				panic(r)
 			}
 		}()
@@ -237,6 +250,9 @@ func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey s
 					"chat_id":     msg.ChatID,
 					"error":       err.Error(),
 				})
+			if onFailed != nil {
+				onFailed(err)
+			}
 			if response == "" {
 				// ADR-051 §RD5: never surface raw err text in the reply —
 				// TranslateTurnError keeps known-refusal copy and replaces
