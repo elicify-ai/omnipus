@@ -196,16 +196,6 @@ func wordingWalkFiles(t *testing.T, fn func(rel, abs string) error) {
 	}
 }
 
-// wordingLineAt returns the 1-based line number of the first occurrence of
-// needle in content, for failure messages.
-func wordingLineAt(content, needle string) int {
-	idx := strings.Index(content, needle)
-	if idx < 0 {
-		return 0
-	}
-	return 1 + strings.Count(content[:idx], "\n")
-}
-
 // --- T-01 --------------------------------------------------------------------
 
 // TestWording2035_NewSentencesPresentOldOnesGone is spec §5 T-01: each §4
@@ -288,7 +278,6 @@ func TestWording2035_NewSentencesPresentOldOnesGone(t *testing.T) {
 		{"item 2 old (missing-Office result baseline)", wordingO2},
 		{"item 3 old (no-folder register advice)", wordingO3},
 	} {
-		old := old
 		wordingWalkFiles(t, func(rel, content string) error {
 			if idx := strings.Index(content, old.text); idx >= 0 {
 				line := 1 + strings.Count(content[:idx], "\n")

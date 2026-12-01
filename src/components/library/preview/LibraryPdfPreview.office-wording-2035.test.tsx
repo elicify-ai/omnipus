@@ -125,8 +125,6 @@ const MANIFEST = {
   iccs: ['sRGB.icc'],
 }
 
-let workerConstructions = 0
-
 /** Renders the component with the given source prop. Bytes never arrive
  *  here, so the load stops before PDF.js is ever imported. */
 async function renderCard(source?: 'download' | 'office-pdf', entry: LibraryEntry = OFFICE_ENTRY) {
@@ -138,7 +136,6 @@ async function renderCard(source?: 'download' | 'office-pdf', entry: LibraryEntr
 
 beforeEach(async () => {
   useUiStore.setState({ toasts: [] })
-  workerConstructions = 0
   const mod = await import('./LibraryPdfPreview')
   mod.__resetPdfAssetProbeForTests()
 
@@ -174,9 +171,6 @@ beforeEach(async () => {
   vi.stubGlobal(
     'Worker',
     class FakeWorker {
-      constructor() {
-        workerConstructions += 1
-      }
       terminate() {}
     },
   )
