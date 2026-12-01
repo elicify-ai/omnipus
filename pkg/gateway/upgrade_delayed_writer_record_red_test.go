@@ -54,7 +54,7 @@ import (
 //  1. UpdateRaw reads the record before the entity lock: (c2b) red (the stale read
 //     puts plan: ask back over the Update's plan: deny); (c2a) stays green, UpdateRaw
 //     being the first writer there;
-//  2. Update (updateConverted) reads before the entity lock: (c2a) red (writer 1's
+//  2. Update (updateRecord) reads before the entity lock: (c2a) red (writer 1's
 //     notes: deny is lost); (c2b) stays green, the Update being the first writer there;
 //  3. no entity lock at all: both rows red.
 //
@@ -72,7 +72,7 @@ const (
 
 	// Frames that identify a writer while it waits for the record's lock.
 	dwFrameRaw    = "pkg/agentstore.(*Store).UpdateRaw("
-	dwFrameUpdate = "pkg/agentstore.(*Store).updateConverted("
+	dwFrameUpdate = "pkg/agentstore.(*Store).updateRecord("
 )
 
 // The two agent records of the rows, in the current shape, literal. Mia is granted
