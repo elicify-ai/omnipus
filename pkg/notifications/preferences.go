@@ -160,7 +160,7 @@ func presentPrefs(doc prefsDoc, state string) Preferences {
 	}
 	for ws, kinds := range doc.Workspaces {
 		for kind, o := range kinds {
-			info, ok := LookupKind(kind)
+			info, ok := lookupConfigurable(kind)
 			if !ok || !info.WorkspaceOverridable() || (o.Notify == "" && o.Popup == "") {
 				continue
 			}
@@ -204,6 +204,11 @@ func (s *Store) effectiveSwitches(username string, info KindInfo, workspaceID st
 	if info.Locked {
 		return true, true
 	}
+	if _, configurable := lookupConfigurable(info.Kind); !configurable {
+		// No switch exists for this kind (the Stop notice): its fixed
+		// behaviour applies whatever the preferences file holds.
+		return info.DefaultNotify, info.DefaultPopup && info.DefaultNotify
+	}
 	s.mu.Lock()
 	doc, _ := s.readPrefs(username)
 	s.mu.Unlock()
@@ -233,7 +238,7 @@ func applyOverride(v bool, o string) bool {
 // written; any failure rejects the whole update.
 func validateUpdate(upd PreferencesUpdate, workspaceExists func(string) bool) error {
 	for _, kind := range sortedKeys(upd.Global) {
-		info, ok := LookupKind(kind)
+		info, ok := lookupConfigurable(kind)
 		if !ok {
 			return &PreferencesError{Code: CodeUnknownKind, Message: fmt.Sprintf("unknown notification kind %q", kind)}
 		}
@@ -245,7 +250,7 @@ func validateUpdate(upd PreferencesUpdate, workspaceExists func(string) bool) er
 	for _, ws := range sortedKeys(upd.Workspaces) {
 		kinds := upd.Workspaces[ws]
 		for _, kind := range sortedKeys(kinds) {
-			info, ok := LookupKind(kind)
+			info, ok := lookupConfigurable(kind)
 			if !ok {
 				return &PreferencesError{Code: CodeUnknownKind, Message: fmt.Sprintf("unknown notification kind %q", kind)}
 			}

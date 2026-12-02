@@ -2,19 +2,40 @@ package gateway
 
 import (
 	"log/slog"
+
+	"github.com/elicify-ai/omnipus/pkg/notifications"
 )
 
-// publishStopNotice records a Stop operation's outcome. A Stop outcome is the
-// result of the user's own action, so it never enters the notification centre
-// (notifications spec D68, D31). Its in-chat Warning line belongs to the
-// system-line work of §11.2, which is not part of landing 1; until then the
-// outcome is kept in the gateway log, and the calling Stop path still returns
-// its own result to the person who pressed Stop.
+// publishStopNotice reports a Stop operation, never the end of a chat turn.
+// It is the existing Stop outcome notice, kept as it works today until
+// landing 2 replaces it with the §11.2 chat line (Chief Architect ruling
+// 2026-12-02 on D68; spec §1.6 Out). It goes through the notification router
+// as a stop_notice entry for the person who pressed Stop only, opening the
+// chat it concerns; the session hub must not turn it into a chat error or
+// attach a session sequence number.
 func (h *WSHandler) publishStopNotice(wc *wsConn, sessionID, class, title, body, severity string) {
-	user := ""
-	if wc != nil {
-		user = wc.userID
+	if wc == nil || wc.userID == "" {
+		// No authenticated recipient: do not replace it with a broadcast or
+		// widen the audience of this Stop. Its original outcome still returns
+		// through the calling Stop path; keep the operational trace.
+		slog.Warn("ws: Stop notice has no recipient", "session_id", sessionID, "class", class, "message", body)
+		return
 	}
-	slog.Warn("ws: Stop outcome (not a centre notification, D68)",
-		"session_id", sessionID, "user", user, "class", class, "severity", severity, "title", title, "message", body)
+	if h.notifStore == nil {
+		slog.Error("ws: Stop notification store unavailable; no centre entry",
+			"session_id", sessionID, "recipient", wc.userID, "class", class, "message", body)
+		return
+	}
+	ev := notifications.Event{
+		Kind:     notifications.TypeStopNotice,
+		Title:    title,
+		Body:     body,
+		Severity: severity,
+		Target:   notifications.Target{Screen: notifications.ScreenChat, SessionID: sessionID},
+		Audience: notifications.Audience{Scope: notifications.AudienceUser, Owner: wc.userID},
+	}
+	if sessionID != "" {
+		ev.CoalesceKey = "stop_notice:" + class + ":" + sessionID
+	}
+	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(ev))
 }

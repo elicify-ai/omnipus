@@ -154,7 +154,7 @@ Saving the entry can fail independently of pausing the goal. When it does, no en
 
 ### A notification when a goal ends
 
-When a goal in a chat ends, the notification centre can show **Goal reached in {chat}** (the goal was met) or **Goal given up in {chat}** (it ran out of rounds or ended for another reason), with the goal text. Both kinds are off by default. A goal you stopped yourself never notifies. Recipients follow the same owner rule as the pause entry above.
+When a goal in a chat ends, the notification centre can show **Goal reached in {chat}** (the goal was met) or **Goal given up in {chat}** (it ran out of rounds or ended for another reason), with the goal text. The goal text is trimmed of surrounding spaces; if it is longer than 160 characters (Unicode code points), it is cut to its first 159 and ends with **…**. Both kinds are off by default. A goal you stopped yourself never notifies. Recipients follow the same owner rule as the pause entry above.
 
 ### One check-in for stalled background work
 
