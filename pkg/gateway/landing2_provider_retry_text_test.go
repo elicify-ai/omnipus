@@ -60,12 +60,17 @@ func TestProviderRetryFrame_CarriesTheCauseSentenceText(t *testing.T) {
 	}
 	require.True(t, found, "fixture: the provider_retry frame reaches the chat's connection")
 
-	// §7.4: text is the finished cause sentence — the §7.4 example, with the
-	// provider display name and the §13.2 {reason} word filled.
+	// §13.2 N2 rows: with a cause observed the sentence is "I can't reach
+	// {provider}: {reason}." (§1065); with NO cause known yet it is "I can't
+	// get a reply from {provider} yet." (§1066). This payload carries no
+	// observed cause — Reason "network" is the legacy retry-cause CODE, not an
+	// observed reason — so the server can only assemble the §1066 form.
 	text, ok := retryFrame["text"].(string)
 	require.True(t, ok, "§7.4 R2-MAJ-006: the retry frame carries the server-assembled `text` — today the field does not exist")
-	assert.Equal(t, "I can't reach OpenRouter: connection refused.", text,
-		"§7.4: the cause sentence names the provider and the observed cause")
+	assert.Equal(t, "I can't get a reply from OpenRouter yet.", text,
+		"§13.2 §1066: no observed cause in the retry payload — the sentence is the no-cause form")
+	assert.NotContains(t, text, "connection refused",
+		"§13.2 §1065: the with-cause sentence is reserved for payloads that carry an observed cause — its own subtest when the retry payload does")
 	assert.NotContains(t, text, "Retrying in",
 		"R2-MAJ-006: no server text contains the retry clause — the browser fills it from the typed facts")
 	assert.NotContains(t, text, "attempt", "R2-MAJ-006: the attempt counter lives in the typed facts, not the sentence")

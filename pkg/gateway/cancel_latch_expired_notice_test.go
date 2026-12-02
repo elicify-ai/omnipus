@@ -1,30 +1,15 @@
-// cancel_latch_expired_notice_test.go — closes the last gap in the cancel-
-// acknowledgement chain: handleCancel already tells the user "acknowledged"
-// (cancel_stage "graceful") the instant CancelOutcome.Armed is true
-// (cancel_armed_ack_test.go). But a pre-registration cancel latch
-// (pkg/agent/cancel_prearm.go) armed in response to that click can age out
-// (cancelPreArmTTL) with no turn ever registering to consume it — the user
-// was told "acknowledged" and then never told it didn't happen. This file
-// proves the fix: buildCancelHooks' OnLatchExpired wiring sends an honest
-// stop_notice ("did not take effect"), never a terminal chat error or a second
-// cancel_stage frame. The latter's closed {graceful, hard, detached} enum has
-// no member for this case. The historical test identifier is retained below.
+// cancel_latch_expired_notice_test.go — shared helpers for the cancel-latch
+// notice tests, which live in websocket_cancel_test.go (brief 11 W8: the
+// honest latch-expiry carrier is the §11.2 system line since D68 — see
+// TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame there, and its
+// over-signaling guard TestHandleCancel_FiredImmediately_NoLatchExpiredFalse
+// Alarm). This file holds the shared fixture user, the frame projection, the
+// whole-window frame reader (with the sticky-read-error rationale) and the
+// false-alarm phrase constant the over-signaling guard asserts against.
 //
-// Two tests, matching the two failure modes CancelHooks.OnLatchExpired must
-// avoid:
-//
-//   - TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame proves the
-//     fix: a latch armed for a session that never registers a turn, once it
-//     ages past cancelPreArmTTL, produces an honest stop_notice — not silence,
-//     not a second "graceful" claiming progress that never happened.
-//
-//   - TestHandleCancel_FiredImmediately_NoLatchExpiredFalseAlarm is the
-//     over-signaling guard: an ordinary, immediately-successful cancel
-//     (Fired:true from the start — a live turn was found, no latch ever
-//     armed) must NEVER produce this false-alarm notice, across the whole real
-//     graceful→hard→detached escalation. Without this test, a wiring bug
-//     that called OnLatchExpired (or an equivalent frame) on every cancel
-//     would ship a false alarm on every successful Stop click.
+// History: through landing 1 the honest expiry rode a stop_notice centre
+// entry ("did not take effect", CA ruling on D68 §1.6 Out); landing 2 moved
+// it to the chat system line and the centre-entry pins were reconciled.
 package gateway
 
 import (

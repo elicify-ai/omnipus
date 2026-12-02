@@ -278,10 +278,10 @@ func TestHandleCancel_SecondClickOnAlreadyClaimedTurn_SendsNoAckFrame(t *testing
 //     A's now-expired latch and asynchronously invokes A's ORIGINAL
 //     OnLatchExpired hook (captured from THIS SAME connection when A was
 //     canceled in step 1).
-//  4. Assert the honest Stop notice arrives for session A: one
-//     notification_created carrying a stop_notice entry whose body says the
-//     cancel did not take effect (CA ruling on D68: the notice stays until
-//     landing 2; spec §1.6 Out) — never a second "graceful" cancel_stage
+//  4. Assert the honest Stop outcome arrives for session A: one system_line
+//     frame in chat A carrying the frozen §13.2 latch sentence (D68, §11.2 —
+//     brief 11 W8; the landing-1 stop_notice centre entry is removed) — never
+//     a second "graceful" cancel_stage
 //     (which would claim progress that never happened) and never a terminal
 //     chat error.
 func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
@@ -343,14 +343,15 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, dataB))
 
-	// Step 4 (CA ruling on D68; spec §1.6 Out): across the sweep window the
-	// expired latch produces the honest Stop notice for its person — exactly
-	// one notification_created carrying a stop_notice entry whose body says
-	// the cancel did not take effect — and no OTHER frame: no second
-	// "graceful" cancel_stage claiming progress, no terminal chat error. The
-	// expiry path's own WARN is the instrument check: it proves the hook
-	// really fired, so a silent window cannot pass as success.
-	var honest *generated.NotificationCreatedFrame
+	// Step 4 (D68; spec §11.2 — brief 11 W8): across the sweep window the
+	// expired latch produces the honest Stop outcome for its person — exactly
+	// one system_line frame in chat A carrying the frozen §13.2 latch
+	// sentence — and no OTHER frame: no centre carrier at all (the
+	// landing-1 stop_notice entry is removed), no second "graceful"
+	// cancel_stage claiming progress, no terminal chat error. The expiry
+	// path's own log is the instrument check: it proves the hook really
+	// fired, so a silent window cannot pass as success.
+	var honestTexts []string
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		conn.SetReadDeadline(deadline) // errcheck rationale (out of errcheck scope; kept as documentation): test websocket conn deadline; a failure here only affects test timing, not correctness
@@ -363,18 +364,23 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 			continue
 		}
 		switch f.Type {
+		case "system_line":
+			var line struct {
+				SessionId string `json:"session_id"`
+				Line      *struct {
+					Text string `json:"text"`
+				} `json:"line"`
+			}
+			require.NoError(t, json.Unmarshal(raw, &line), "the latch line decodes")
+			require.NotNil(t, line.Line, "the latch line carries its content")
+			require.Equal(t, sessionA, line.SessionId,
+				"the line opens the chat it concerns — session A, not B")
+			honestTexts = append(honestTexts, line.Line.Text)
 		case "notification_created":
 			var notice generated.NotificationCreatedFrame
-			require.NoError(t, json.Unmarshal(raw, &notice), "the notice rides the notification_created carrier")
-			require.NotNil(t, notice.Notification)
-			require.Equal(t, "stop_notice", notice.Notification.Type,
-				"§1.6 Out: the latch expiry is a stop_notice entry, got %s", notice.Notification.Type)
-			if honest == nil {
-				honest = &notice
-			} else {
-				assert.Equal(t, honest.Notification.Id, notice.Notification.Id,
-					"the same expiry must not open two entries")
-			}
+			require.NoError(t, json.Unmarshal(raw, &notice), "the frame decodes")
+			require.NotEqual(t, "stop_notice", notice.Notification.Type,
+				"D68: the latch expiry never rides the centre carrier again")
 		case "cancel_stage":
 			// B's own Armed-ack is a legitimate "graceful" for B and lands in
 			// this window; only A may never be told "graceful" — nothing
@@ -388,14 +394,10 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 				"a stop outcome is never a terminal chat error, got %q", f.Body)
 		}
 	}
-	require.NotNil(t, honest, "the expired latch must still reach its person through the centre")
-	require.NotNil(t, honest.Notification.Target.SessionId)
-	assert.Equal(t, sessionA, *honest.Notification.Target.SessionId,
-		"the notice opens the chat it concerns — session A, not B")
-	require.NotNil(t, honest.Notification.Body)
-	assert.Contains(t, *honest.Notification.Body, cancelLatchExpiredMessageSubstring,
-		"the notice says the cancel did not take effect, got %q", *honest.Notification.Body)
-	assert.False(t, honest.Popup, "the Stop notice has no pop-up")
+	require.NotEmpty(t, honestTexts, "the expired latch must still reach its person in chat A (§11.2)")
+	require.Len(t, honestTexts, 1, "the same expiry produces exactly one line (no coalescing, but also no dupe)")
+	assert.Equal(t, stopLineLatch, honestTexts[0],
+		"§13.2: the latch line is the frozen sentence — the honest did-not-take-effect wording of the new carrier")
 	assert.Contains(t, latchExpiryLog.String(), "an armed cancel latch expired",
 		"instrument check: the OnLatchExpired path must have run for this window")
 }

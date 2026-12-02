@@ -6,10 +6,10 @@
 //
 // RED on the landing-1 tree: every PATCH naming one of the 8 answers
 // unknown_notification_kind and GET lists only the 11 landing-1 kinds. The
-// landing-1 rows that pin that rejection
-// (notifications_rest_test.go::prefs_get_lists_exactly_the_11_kinds and
-// ::prefs_patch_unknown_kind_is_400 over the8NotYetProducedKinds) are the
-// landing-1 pack's and change at GREEN — deliberately untouched here.
+// landing-1 rows that pinned that rejection were reconciled to landing 2 at
+// GREEN (brief 11 W8): notifications_rest_test.go now pins the produced
+// catalogue (prefs_get_lists_exactly_the_produced_kinds) and the removed/
+// unknown rejection (prefs_patch_removed_or_unknown_kind_is_400).
 package gateway
 
 import (
@@ -32,7 +32,7 @@ func TestNotificationPreferencesREST_Landing2Kinds(t *testing.T) {
 		var prefs generated.NotificationPreferences
 		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &prefs))
 
-		all := append(append([]string(nil), landing1ProducedKinds...), the8NotYetProducedKinds...)
+		all := landing2ProducedKinds
 		kinds := make([]string, 0, len(prefs.Catalogue))
 		for _, row := range prefs.Catalogue {
 			kinds = append(kinds, string(row.Kind))
@@ -41,7 +41,7 @@ func TestNotificationPreferencesREST_Landing2Kinds(t *testing.T) {
 			"SC-001: GET lists all 19 kinds — today the 8 landing-2 kinds are missing")
 
 		// §6: every landing-2 kind ships notify ON and pop-up ON.
-		for _, kind := range the8NotYetProducedKinds {
+		for _, kind := range landing2NewKinds {
 			row, ok := prefs.Global[kind]
 			require.True(t, ok, "%s must appear in the caller's record", kind)
 			assert.True(t, row.Notify, "§6: %s notify On", kind)
@@ -51,7 +51,7 @@ func TestNotificationPreferencesREST_Landing2Kinds(t *testing.T) {
 
 	t.Run("patch_names_each_landing2_kind", func(t *testing.T) {
 		api, _, _ := newNotificationsRESTAPI(t)
-		for i, kind := range the8NotYetProducedKinds {
+		for i, kind := range landing2NewKinds {
 			resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
 				"base_revision": int64(i),
 				"global":        map[string]any{kind: map[string]any{"notify": false}},

@@ -89,9 +89,10 @@ func TestFallbackNote_SavedPerTurnNotPerSession(t *testing.T) {
 
 	var first, second session.TranscriptEntry
 	for _, n := range notes {
-		if n.TurnID == "turn-1" {
+		switch n.TurnID {
+		case "turn-1":
 			first = n
-		} else if n.TurnID == "turn-2" {
+		case "turn-2":
 			second = n
 		}
 	}

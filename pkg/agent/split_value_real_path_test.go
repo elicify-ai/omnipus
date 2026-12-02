@@ -62,9 +62,10 @@ func assertNoValueFragment(t *testing.T, surface, text string) {
 }
 
 func TestSplitRegisteredValueMaskedThroughRealPath(t *testing.T) {
-	// M1: the value is registered — the whole-response mask catches it
-	// only if it reaches the masker whole (D81 order).
-	restore := logger.SetSensitiveValueReplacer(strings.NewReplacer(splitValue, "[redacted]"))
+	// M1: the value is registered — through the M1/M2 masker set (brief 11
+	// W6), so the whole-response mask catches it only if it reaches the
+	// masker whole (D81 order).
+	restore := logger.SetSensitiveMaskValues([]string{splitValue})
 	t.Cleanup(restore)
 
 	installConversationCatalog(t, nil, false, false)

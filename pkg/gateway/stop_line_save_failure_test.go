@@ -16,18 +16,21 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
-	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 func TestStopLine_SaveFailure_StillSendsTheLiveLine(t *testing.T) {
@@ -42,13 +45,23 @@ func TestStopLine_SaveFailure_StillSendsTheLiveLine(t *testing.T) {
 		}
 	})
 
-	// Make every further store WRITE fail while reads stay healthy: a
-	// read-only store root rejects the line's append (the chat and its
-	// existing records are already on disk).
+	// Make every further store WRITE to the chat's transcript fail while
+	// reads stay healthy: seed one entry so <BaseDir>/<owner>/transcript.jsonl
+	// exists, then chmod 0o400 THAT FILE — every append now fails with EACCES.
+	// (A read-only store ROOT does nothing: appends into an existing session
+	// folder never touch the root, so the save would sail through and the
+	// premise would be untested — the developer's W2 finding, verified.)
+	require.NoError(t, f.al.GetSessionStore().AppendTranscriptStrict(owner, session.TranscriptEntry{
+		ID: "seed-before-save-failure", Type: session.EntryTypeMessage, Role: "user",
+		Content:   "fixture seed so the transcript file exists",
+		Timestamp: time.Now().UTC(),
+	}), "fixture: the seed entry persists")
 	storeRoot := f.al.GetSessionStore().BaseDir()
 	require.NotEmpty(t, storeRoot, "fixture: the loop's store root resolves")
-	require.NoError(t, os.Chmod(storeRoot, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(storeRoot, 0o700) })
+	transcript := filepath.Join(storeRoot, owner, "transcript.jsonl")
+	require.FileExists(t, transcript, "fixture: the seed created the chat's transcript file")
+	require.NoError(t, os.Chmod(transcript, 0o400), "fixture: the transcript file goes read-only")
+	t.Cleanup(func() { _ = os.Chmod(transcript, 0o644) })
 
 	logs := captureStopLineLog(t)
 	f.h.buildCancelHooks(f.wc).OnLatchExpired(agent.CancelScope{SessionID: owner},
@@ -74,9 +87,10 @@ func TestStopLine_SaveFailure_StillSendsTheLiveLine(t *testing.T) {
 	lineID, _ := frame.Line["line_id"].(string)
 	require.NotEmpty(t, lineID, "the line carries its line_id")
 
-	// Nothing is persisted: after a reload the line is missing (accepted).
+	// Nothing is persisted: after a reload the line is missing (accepted) —
+	// the transcript only carries the seed.
 	entries, err := f.al.GetSessionStore().ReadTranscript(owner)
-	require.NoError(t, err, "reads stay healthy on the read-only root")
+	require.NoError(t, err, "reads stay healthy on the write-failing file")
 	for _, e := range entries {
 		assert.False(t, e.Type == "system" && e.SystemSubtype == "system_line",
 			"GAP-3(b): a failed save persists nothing — no retry, no fallback store")
@@ -84,6 +98,8 @@ func TestStopLine_SaveFailure_StillSendsTheLiveLine(t *testing.T) {
 
 	// One ERROR names the session, the line_id and the outcome class.
 	captured := logs()
+	assert.Contains(t, captured, "ERROR",
+		"the failed save logs at ERROR level, log:\n%s", captured)
 	assert.True(t, strings.Contains(captured, owner),
 		"the ERROR names the session, log:\n%s", captured)
 	assert.True(t, strings.Contains(captured, lineID),
@@ -92,26 +108,15 @@ func TestStopLine_SaveFailure_StillSendsTheLiveLine(t *testing.T) {
 		"the ERROR names the outcome class (latch), log:\n%s", captured)
 }
 
-// captureStopLineLog captures ERROR-level log output the way
-// pkg/notifications/router_test.go::captureNotificationsLog does.
+// captureStopLineLog captures slog output by swapping the default handler,
+// as stop_notice_empty_session_test.go does: publishStopLine reports a
+// failed save through slog, not the pkg/logger file logger (brief 11 W2 —
+// the first capture rode the wrong logging path and saw nothing).
 func captureStopLineLog(t *testing.T) func() string {
 	t.Helper()
-	logFile := filepath.Join(t.TempDir(), "stop-line.log")
-	prevLevel := logger.GetLevel()
-	t.Cleanup(logger.DisableConsole())
-	logger.SetLevel(logger.ERROR)
-	if err := logger.EnableFileLogging(logFile); err != nil {
-		t.Fatalf("EnableFileLogging: %v", err)
-	}
-	t.Cleanup(func() {
-		logger.DisableFileLogging()
-		logger.SetLevel(prevLevel)
-	})
-	return func() string {
-		data, err := os.ReadFile(logFile)
-		if err != nil {
-			t.Fatalf("read captured log file: %v", err)
-		}
-		return string(data)
-	}
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return func() string { return buf.String() }
 }

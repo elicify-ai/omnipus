@@ -68,5 +68,6 @@ func TestNetworkSplit_Landing2CodeTable(t *testing.T) {
 		// honest about what a provider response looks like.
 		pe := &common.ProviderError{Status: 503, Body: "service unavailable"}
 		require.Equal(t, 503, pe.Status, "the common wire shape carries the status the classifier reads")
+		require.Equal(t, "service unavailable", pe.Body, "the common wire shape carries the body the extractor reads")
 	})
 }

@@ -15,6 +15,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,10 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
+
+// validHistoryPosition is a §7.5-conforming history position: the
+// pre-existing ^hp1_[A-Za-z0-9_-]{43}$ contract (47 chars total).
+var validHistoryPosition = "hp1_" + strings.Repeat("A", 43)
 
 // systemLineEntry is the §7.5 persisted entry shape: type system, stamped
 // system_subtype "system_line" (the discriminator replay reads — never
@@ -56,13 +61,13 @@ func TestSystemLineHistoryContract(t *testing.T) {
 	// history_origin — never the generic message frame, never an
 	// "unclassified historical frame" (S-106).
 	sr := &streamReplayState{sessionID: meta.ID, historyOrigin: &generated.HistoryEntryOrigin{
-		Position: "c2wtMQ==", EntryId: &entry.ID,
+		Position: validHistoryPosition, EntryId: &entry.ID,
 	}}
 	var frames []json.RawMessage
 	require.NoError(t, sr.replayEntry(context.Background(), 0, entries[0], nil, func(f any) error {
-		raw, err := json.Marshal(f)
-		if err != nil {
-			return err
+		raw, mErr := json.Marshal(f)
+		if mErr != nil {
+			return mErr
 		}
 		frames = append(frames, raw)
 		return nil
@@ -86,7 +91,7 @@ func TestSystemLineHistoryContract(t *testing.T) {
 			"text": "Stop did not take effect.", "min_level": "normal",
 			"created_at": "2026-12-02T10:00:00Z",
 		},
-		"history_origin": map[string]any{"position": "c2wtMQ=="},
+		"history_origin": map[string]any{"position": validHistoryPosition},
 	})
 	require.NoError(t, err)
 	require.NoError(t, validateHistorySourceFrame(rawFrame),
