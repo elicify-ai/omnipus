@@ -178,7 +178,7 @@ The trust floor is a resolution-time rule, not a stored layer (C-0). It survives
 |---|---|---|---|
 | `AgentToolsCfg` | changed | `contracts/components/schemas/AgentToolsCfg.yaml` | adds `skills: { policies: object<skill id, ToolPolicy> }`, sparse overrides only |
 | `AgentToolsUpdateRequest` | changed | `contracts/components/schemas/AgentToolsUpdateRequest.yaml` | adds optional `skills: { policies }`. The existing envelope stays (round-2 fix, R2-MAJ-007): `revision` and `override_names` remain required and keep their meaning for tools; a stale `revision` gets the existing 409. A skills-only request is `{revision, override_names: [], skills: {policies: …}}` with no `builtin`; `override_names` naming a tool the request does not supply → 400 "override_names names tools that are not in this request.". `skills` omitted = skill overrides unchanged; `skills.policies: {}` = clear every skill override; otherwise `skills.policies` is the agent's complete set of skill overrides (a key not listed is removed); `null` for `skills`, `policies` or a value → 400 naming it. Keys follow C-23 for an agent. The Omnipus per-agent Ask rule (`rest_omnipus_guards.go:57`) applies (422, existing text); locked system agent 403 and external worker 400 unchanged |
-| `AgentToolsResponse` | changed | `contracts/components/schemas/AgentToolsResponse.yaml` | adds required `skills: AgentSkillEntry[]` |
+| `AgentToolsResponse` | changed | `contracts/components/schemas/AgentToolsResponse.yaml` | adds required `skill_entries: AgentSkillEntry[]` (read-only; named `skill_entries`, not `skills`, by the Chief Architect ruling of 2026-12-02, so it never shares a name with the `AgentSkillsCfg` object in `config.skills` and in the request) |
 | `AgentSkillEntry` | new | `contracts/components/schemas/AgentSkillEntry.yaml` | `key` (C-23: skill id or `project:<W>/<slug>`), `name` (slug), `display_name`, `granted` (bool; project skills: false, their authority is the mount), `project_workspace` (string or null), `configured_policy` (`ToolPolicy` or null = no override), `global_policy` (`ToolPolicy`), `effective_policy` (`ToolPolicy`, after trust floor and God Mode), `unverified` (bool) |
 
 The per-agent value is stored as given (like tools today) and floored at run time; the screen locks looser badges; `set_agent_permissions` reports the clamp (C-0). Every other writer of the agent's tool settings keeps `skills.policies` when it does not name it (C-21). Project skills are keyed `project:<workspace>/<slug>` (C-19); every writer validates keys with C-23.
@@ -566,7 +566,7 @@ One function beside `pkg/skills/shelf.go::ResolveSkillName` decides every skill 
 
 - A deleted workspace or a removed project folder: its `project:` keys leave `sandbox.skill_policies`, `sandbox.skill_visibility` and every agent's `skills.policies` at the next reconcile (C-19); a later request naming such a key gets the unknown-key 400.
 - Unrelated writes keep skill overrides on every path (C-21).
-- Reads (`get_agent` `skill_permissions`, `AgentToolsResponse.skills`) list the granted installed skills and the project skills of the agent's mounts, each with its key.
+- Reads (`get_agent` `skill_permissions`, `AgentToolsResponse.skill_entries`) list the granted installed skills and the project skills of the agent's mounts, each with its key.
 
 ### C-24 Skill approval actions: the wire contract (round-2 fix, R2-MAJ-002; timed choices per R2-Q1, 2026-11-22)
 
@@ -738,7 +738,7 @@ Refusals on `POST /tool-approvals/{approval_id}`: `action: allow` (a screen from
 | `GET /skills`, "Cannot load" row (rider #1570, FR-063, S-80) | a wire change: today one skill whose files cannot be read makes the whole call answer 500 (`pkg/gateway/rest_skills_test.go::TestListSkillsRevisionReadFailureReturnsVisibleErrorWithoutPlaceholder` pins it and changes with this rider). Now that skill is returned in the list with `status: "error"` and `load_error` (plain-words reason, `contracts/components/schemas/Skill.yaml`), its `revision` a placeholder that matches no stored state so a write naming it is refused as stale; every other skill is unaffected. The Skills tab shows the row as "Cannot load" with that reason |
 | `GET /agents`, `GET /agents/{id}` | C-14 `full_skills_tokens` (read-only; compared with the existing `context_window_effective`) |
 | `POST /skills/install` | C-5 `category`, C-13 `review_id`; trust Deny refuses an unverified install (C-3); trust Ask needs a review (C-12) |
-| `GET/PUT /agents/{id}/tools` | C-4 `skills` |
+| `GET/PUT /agents/{id}/tools` | C-4: request `skills`, response `skill_entries` |
 | `POST /mcp-servers` | writes the service's Ask key (C-7) |
 | WS `tool_approval_required`, `session_state.pending_approvals` | C-9 `skill` (key, revision, open checks); C-26 `offered_actions`, `allow_durations` |
 | WS `message` with `workflow_start` | C-8 `W5` |
@@ -3153,7 +3153,7 @@ Fixed token estimator in the Go test; every expected number is literal, never co
 - **FR-018**: A skill whose effective value is Deny for an agent MUST NOT appear in that agent's skill menu or `Skill` search results.
 - **FR-019**: The first start on this release MUST run the C-19 upgrade: every installed and project skill's global value = the old global `Skill` value; each agent's own old `Skill` value of `ask` or `deny` translated to each skill granted to that agent and each project skill on its mounts (an old `allow` removed, not copied); the old `Skill` entries removed and `Skill` fixed at `allow`; every old value read only from the file that holds it, in the same write that replaces it (FR-084) (founder rule 2026-11-28).
 - **FR-020**: A skill key with no stored global value MUST get Ask (ST-Q3 B), or Allow for a built-in skill shipped by Omnipus, and one with no stored level `name_and_description`, additively, never overwriting a stored value.
-- **FR-021**: The server MUST store sparse per-agent skill overrides and accept them through `AgentToolsUpdateRequest.skills` (C-4), reporting `AgentToolsResponse.skills`.
+- **FR-021**: The server MUST store sparse per-agent skill overrides and accept them through `AgentToolsUpdateRequest.skills` (C-4), reporting `AgentToolsResponse.skill_entries`.
 
 ### Agent Tools tab (US-3)
 - **FR-022**: No agent's Tools tab and no other screen MUST show Cautious / Balanced / Full access; the presets module MUST be removed.
