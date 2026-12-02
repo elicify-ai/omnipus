@@ -10,11 +10,11 @@
  * touch with more than a few agents.
  *
  * THE ROW: at a 375x700 viewport, the export Review with 5 seeded agents
- * overflows the fold; after a real mouse wheel, the Download button is inside
- * the viewport. RED on the current head: the page does not scroll, so the
- * button never enters the viewport and the poll fails naming it. The
- * instrument check before the wheel proves the setup actually overflows, so a
- * pass cannot come from a page that never overflowed.
+ * overflows the fold; after repeated real mouse-wheel steps, the Download
+ * button is inside the viewport. RED on the current head: the page does not
+ * scroll, so the button never enters the viewport and the poll fails naming
+ * it. The instrument check before the wheel steps proves the setup actually
+ * overflows, so a pass cannot come from a page that never overflowed.
  *
  * Style: export-import-b1.spec.ts (shared gateway, pre-authenticated
  * storageState; API seeding with run-unique names; ownership and cleanup by
@@ -138,8 +138,21 @@ test('B2 visual F1: the export review scrolls — the mouse wheel brings the Dow
         'the Download button starts below the 375x700 fold (the finding’s setup must hold before the wheel means anything)',
       ).toBeGreaterThan(VIEWPORT.height);
 
-      // The contract: a mouse wheel brings the Download button into the viewport.
-      await page.mouse.wheel(0, 1200);
+      // The contract: a mouse wheel brings the Download button into the
+      // viewport. Real wheel events in 400 px steps, at most 12, not one
+      // fixed wheel: the button can start more than one wheel step below the
+      // fold (the review is ~1942 px tall at 375 px width, so the Download
+      // can start below y = 1900), and a single fixed wheel distance would
+      // then miss it — a correct page would fail (false red). The loop stops
+      // at the first step where the button fits inside the viewport; on a
+      // page that does not scroll at all the button never moves, the loop
+      // runs out of steps, and the poll below fails with the same message.
+      for (let wheelStep = 0; wheelStep < 12; wheelStep++) {
+        const box = await download.boundingBox();
+        if (box && box.y + box.height <= VIEWPORT.height) break;
+        await page.mouse.wheel(0, 400);
+        await page.waitForTimeout(150);
+      }
       await expect
         .poll(
           async () => {
