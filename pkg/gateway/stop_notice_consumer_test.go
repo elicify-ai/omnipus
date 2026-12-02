@@ -165,6 +165,47 @@ func TestStopOutcomes_ReachTheirPersonThroughTheCentre(t *testing.T) {
 	}
 }
 
+// TestStopNotice_ReadThenSecondStopMakesNewUnreadEntry pins CA ruling
+// 2026-12-02 12:33Z: stop_notice carries NO coalesce key. Every failed Stop
+// makes its own new unread entry — also after the user read an earlier one
+// (§8.3 coalescing is keyed on the producer-supplied key; the Stop producer
+// supplies none, so every store write appends a fresh row).
+func TestStopNotice_ReadThenSecondStopMakesNewUnreadEntry(t *testing.T) {
+	f := newStopHelperApprovalFixture(t)
+	f.h.notifStore = notifications.NewStore(t.TempDir())
+	owner := f.newChat(t)
+	forward := &eventForwardState{h: f.h, wc: f.wc}
+	f.al.SetEventSyncTap(func(event agent.Event) {
+		f.h.hubSyncTap(event)
+		if event.Kind == agent.EventKindNotification {
+			forward.onNotification(event)
+		}
+	})
+	hooks := f.h.buildCancelHooks(f.wc)
+	latch := agent.CancelScope{SessionID: owner}
+
+	hooks.OnLatchExpired(latch, agent.CancelCanceller{UserID: f.wc.userID, Channel: "web"})
+	stored, err := f.h.notifStore.ListForUser("stop-helper-owner")
+	require.NoError(t, err)
+	require.Len(t, stored, 1, "fixture: the first latch expiry stores its entry")
+	require.False(t, stored[0].Read, "fixture: the first entry arrives unread")
+	first := stored[0]
+
+	// The person reads the first notice in the centre.
+	require.NoError(t, f.h.notifStore.MarkRead("stop-helper-owner", first.ID))
+
+	hooks.OnLatchExpired(latch, agent.CancelCanceller{UserID: f.wc.userID, Channel: "web"})
+	after, err := f.h.notifStore.ListForUser("stop-helper-owner")
+	require.NoError(t, err)
+	require.Len(t, after, 2,
+		"CA ruling 12:33Z: stop_notice has NO coalesce key — the second failed Stop appends its own entry instead of refreshing the read one in place")
+	// ListForUser is newest-first: [0] is the second Stop, [1] the first.
+	assert.NotEqual(t, first.ID, after[0].ID, "the second Stop is a NEW entry, never an in-place refresh of the read one")
+	assert.False(t, after[0].Read, "the second failed Stop arrives unread")
+	assert.True(t, after[1].Read, "the earlier entry keeps its read state")
+	assert.Equal(t, first.ID, after[1].ID)
+}
+
 // TestStopNotice_SaveFailure_StaysSilent pins CA ruling 2026-12-02 12:33Z
 // item 3 for this kind: a save failure keeps the §8.2 step-6 contract — one
 // ERROR, no entry, no push. The centre must never tell a person about a
