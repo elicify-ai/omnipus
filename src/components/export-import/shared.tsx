@@ -124,8 +124,7 @@ export function useAddressView<V>(search: ExportImportSearch, seed: (search: Exp
 }
 
 // A one-shot notice for the landing, set by a wizard just before it leaves
-// for the landing (the upload was cancelled but its temporary files stay; a
-// Result address without this tab's finished record).
+// for the landing (the upload was cancelled but its temporary files stay).
 let landingNotice: string | undefined
 
 export function setLandingNotice(text: string | undefined): void {

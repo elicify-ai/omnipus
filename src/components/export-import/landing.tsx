@@ -14,11 +14,14 @@ import { EXPORT_IMPORT_PATH, peekLandingNotice, setLandingNotice } from './share
 
 const PAGE_TITLE = 'Export & Import'
 
-export function ExportImportLanding() {
+export function ExportImportLanding({ notice: viewNotice }: { notice?: string } = {}) {
   const navigate = useNavigate()
   // A notice handed over by the wizard that just left (shown once).
-  const [notice] = useState(peekLandingNotice)
+  const [handoffNotice] = useState(peekLandingNotice)
   useEffect(() => setLandingNotice(undefined), [])
+  // A notice that belongs to the view showing this landing (a Result address
+  // without this tab's finished record) wins; it lives only as long as that view.
+  const notice = viewNotice ?? handoffNotice
   return (
     <>
       <PageHeader title={PAGE_TITLE} leading={<SidebarShowButton />} />

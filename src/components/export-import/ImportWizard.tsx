@@ -65,7 +65,7 @@ type ImportView =
   | { kind: 'finished'; summary: ImportRecordResult; workspaceId?: string }
   | { kind: 'uncertain'; workspaceId?: string }
   | { kind: 'unknown'; workspaceId?: string }
-  | { kind: 'landing' }
+  | { kind: 'landing'; notice?: string }
 
 type CancelAnswer = 'cancelled' | 'cleanup_failed' | 'session' | 'uncertain'
 
@@ -104,10 +104,11 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
       if (record?.phase === 'done' && record.result) {
         return { kind: 'finished', summary: record.result, workspaceId: record.workspace_id }
       }
-      // No finished record in this tab: the landing, with its one-time
-      // notice saying why no result is shown (claims nothing, sends nothing).
-      setLandingNotice(RESULT_ADDRESS_NOTICE)
-      return { kind: 'landing' }
+      // No finished record in this tab: the landing, with a notice saying why
+      // no result is shown (claims nothing, sends nothing). The notice rides
+      // this view only, never the shared handoff slot, so it cannot reach a
+      // later normal landing.
+      return { kind: 'landing', notice: RESULT_ADDRESS_NOTICE }
     }
     if ((s.step === 'preview' || s.step === 'confirm') && s.staging_id) {
       // The tab record outranks the held preview: once Import was sent for
@@ -234,7 +235,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
     })
   }
 
-  if (view.kind === 'landing') return <ExportImportLanding />
+  if (view.kind === 'landing') return <ExportImportLanding notice={view.notice} />
 
   const stepIndex =
     view.kind === 'file'
