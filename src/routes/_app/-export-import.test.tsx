@@ -153,6 +153,65 @@ describe('/export-import — preselect (Dataset D3 rows 5–7, US-3.3)', () => {
   })
 })
 
+// Visual-QA round 1 finding F1 (epic #1094 slice B2 gate), measured and
+// wheel-tested in the browser: the Choose list with 51 agents (2277 px) and
+// the Review with 5 agents (1453 px, Download at y=1397) cannot be scrolled
+// in a 900 px window — mouse wheel does nothing, the action buttons are
+// unreachable. The finding names the likely cause: the route wraps the page
+// in a plain div with no scroll area. The contract those measurements
+// define, as a jsdom-visible structure (jsdom has no layout engine): the
+// page's own content must sit inside a vertical scroll container. Written
+// against roles the page already renders — no data-testid is invented; if
+// the fix instead scrolls an outer shell element outside this route's tree,
+// the lead must expose a hook for it (reported, not silently assumed).
+// The Playwright row (tests/e2e/export-import-b2-visual.spec.ts) covers the
+// real-layout behaviour this structural proxy stands in for.
+const VERTICAL_SCROLL_STYLE =
+  /\boverflow-y-\[?(?:auto|scroll)\]?|\boverflow-\[?(?:auto|scroll)\]?/
+
+function carriesVerticalScroll(element: Element): boolean {
+  const classes = typeof element.className === 'string' ? element.className : ''
+  if (VERTICAL_SCROLL_STYLE.test(classes)) return true
+  const inline = (element as HTMLElement).style
+  return ['auto', 'scroll', 'overlay'].includes(inline.overflowY) || ['auto', 'scroll'].includes(inline.overflow)
+}
+
+/** The route's own tree (between the content and RTL's mount container) that can scroll vertically, or null. */
+function verticalScrollContainer(content: HTMLElement, container: HTMLElement): Element | null {
+  let node: Element | null = content
+  while (node && node !== container) {
+    if (carriesVerticalScroll(node)) return node
+    node = node.parentElement
+  }
+  return null
+}
+
+describe('/export-import — the page scrolls (visual-QA finding F1)', () => {
+  it('[RED] the landing content sits inside a vertical scroll container', () => {
+    const view = renderPage()
+    const content = screen.getByRole('heading', { name: 'Export & Import' })
+    const scroller = verticalScrollContainer(content, view.container)
+    expect(
+      scroller,
+      'no element between the landing content and the route root carries a vertical scroll style (overflow-y-auto or equivalent) — with content taller than the window the page cannot be scrolled (visual-QA finding F1)',
+    ).not.toBeNull()
+  })
+
+  it('[RED] the export wizard content sits inside a vertical scroll container', async () => {
+    mockSearch = { wizard: 'export' }
+    const view = renderPage()
+    // The Choose step is the finding's first broken state (51 agents, the
+    // Review button unreachable); the wrapper is shared by every step, so
+    // the checkbox is only the marker that the wizard is on screen.
+    const content = await screen.findByRole('checkbox', { name: /Writer/ })
+    const scroller = verticalScrollContainer(content, view.container)
+    expect(
+      scroller,
+      'no element between the Choose step and the route root carries a vertical scroll style (overflow-y-auto or equivalent) — with more agents than fit the window the list and the Review button cannot be scrolled to (visual-QA finding F1)',
+    ).not.toBeNull()
+  })
+})
+
 describe('/export-import — edition gating (US-1.4, fail closed)', () => {
   it('platform edition: the unavailable notice and no wizard', () => {
     rememberIdentityMode('platform')
