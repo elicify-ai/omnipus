@@ -32,6 +32,26 @@ const CHAT_SESSION = 'sess-42'
 const NEEDS_YOU_TITLE = 'Approval needed for checkout flow'
 const TASK_TITLE = 'Nightly task failed'
 
+// The shell only exists in a world with a workspace: with an empty list the
+// `/#/` route renders DefaultWorkspaceRedirect's "No workspaces yet." branch
+// (src/components/workspaces/DefaultWorkspaceRedirect.tsx) — no sidebar, so
+// no account menu and no §8.6 entry to drive (found by the 2026-12-02 red3
+// journey run). One workspace row, same required-shape convention as
+// channel-routing.spec.ts::WS_REQUIRED.
+const WORKSPACE = {
+  id: 'ws-1',
+  name: 'Centre Journey',
+  status: 'active',
+  core_team: ['mia'],
+  task_count: 0,
+  pinned: false,
+  pin_order: 0,
+  created_at: '2026-12-01T00:00:00Z',
+  updated_at: '2026-12-01T00:00:00Z',
+  // ConfigurationRevision is a 64-hex string (schemas.ts Workspace.revision).
+  revision: 'a'.repeat(64),
+}
+
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } })
 test.describe.configure({ retries: 0 })
 
@@ -132,9 +152,14 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
             break
           case '/api/v1/agents':
           case '/api/v1/tasks':
-          case '/api/v1/workspaces':
           case '/api/v1/skills':
             body = []
+            break
+          case '/api/v1/workspaces':
+            body = [WORKSPACE]
+            break
+          case `/api/v1/workspaces/${WORKSPACE.id}`:
+            body = WORKSPACE
             break
           case '/api/v1/sessions':
             body = { sessions: [] }
@@ -174,6 +199,13 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
     await page.goto(`${origin}/#/`)
 
     // ── §8.6 entry: account menu → Notifications ────────────────────────────
+    // The way a person opens it (CHECK C1-13): the sidebar starts closed
+    // (overlay), so open it with its hamburger, then open the account menu
+    // with its trigger — the Notifications item lives inside that menu, and a
+    // bare menuitem painted on the page without any menu must not satisfy
+    // this journey.
+    await page.getByRole('button', { name: 'Show sidebar' }).click()
+    await page.getByRole('button', { name: 'Open user menu' }).click()
     await expect(
       page.getByRole('menuitem', { name: 'Notifications' }),
       'BLOCKED: §8.6 centre entry not implemented — no account menu offers "Notifications"',
@@ -199,6 +231,8 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
     await page.waitForURL(new RegExp(`/sessions/${CHAT_SESSION}`))
 
     // ── Re-open; delete one row (§8.6 row split) ────────────────────────────
+    // Same person path: the dropdown menu closed when its item was chosen.
+    await page.getByRole('button', { name: 'Open user menu' }).click()
     await page.getByRole('menuitem', { name: 'Notifications' }).click()
     await expect(sheet).toBeVisible()
     const deleteRow = sheet.getByRole('button', { name: `Delete notification: ${TASK_TITLE}` })
@@ -218,9 +252,13 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
     expect(deletes.some((d) => d.path === '/api/v1/notifications'), 'the clear-all fired').toBe(true)
     expect(unexpectedEdges, 'no unexpected network edge').toEqual([])
 
-    // ── Escape closes; focus returns (§8.6) ─────────────────────────────────
+    // ── Escape closes; focus returns to the menu button (§8.6, CHECK C1-11) ──
     await page.keyboard.press('Escape')
     await expect(sheet).toBeHidden()
+    await expect(
+      page.getByRole('button', { name: 'Open user menu' }),
+      '§8.6: Escape returns focus to the menu button',
+    ).toBeFocused()
   } finally {
     if (gateway) await stopGateway(gateway)
   }

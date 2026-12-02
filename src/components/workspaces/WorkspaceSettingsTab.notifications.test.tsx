@@ -127,7 +127,7 @@ describe('§9.3 — Notifications for this workspace', () => {
     expect(lockedOff.length, '§9.3: the 6 Needs-you fields (3 kinds × 2) are locked').toBe(6)
   })
 
-  it('setting a field On sends the workspace override in the PATCH; back to Use global removes it (§7.3, §9.1)', async () => {
+  it('setting a field On sends the workspace override in the PATCH; that field\'s Use global removes exactly that override (§7.3, §9.1, §9.2)', async () => {
     renderTab()
     const section = screen.queryByText('Notifications for this workspace')
     expect(section, 'BLOCKED: §9.3 not implemented — the workspace notifications section').not.toBeNull()
@@ -141,38 +141,70 @@ describe('§9.3 — Notifications for this workspace', () => {
       expect(screen.queryAllByRole('button', { name: 'Off' }).length, 'BLOCKED: §9.3 tri-state rows missing').toBe(16)
     })
 
-    // The first unlocked Off belongs to a Tasks & plans field (§6 order:
-    // needs-you rows render locked; the first selectable Off is overridable).
-    const firstFreeOff = screen.getAllByRole('button', { name: 'Off' }).find((el) => !el.hasAttribute('disabled'))
-    expect(firstFreeOff, 'setup: an unlocked Off option exists').toBeDefined()
-    fireEvent.click(firstFreeOff!)
+    // §9.2: the PATCH carries the STORED revision as base_revision — the
+    // fixture's revision is what the server holds, and a stale base_revision
+    // must 409. The fixture's own number is the oracle, not a guess.
+    const storedRevision = makePreferences().revision
+
+    // Field A: the first unlocked Off (§6 order: needs-you rows render locked;
+    // the first selectable Off is overridable).
+    const offOptions = screen.getAllByRole('button', { name: 'Off' })
+    const offA = offOptions.find((el) => !el.hasAttribute('disabled'))
+    expect(offA, 'setup: an unlocked Off option exists').toBeDefined()
+    const indexA = offOptions.indexOf(offA!)
+    fireEvent.click(offA!)
 
     await waitFor(() => {
       expect(apiMocks.updateNotificationPreferences).toHaveBeenCalled()
     })
-    const sent = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
-    expect(sent?.base_revision, '§7.3: the PATCH carries base_revision').toBe(1)
-    const overrides = sent?.workspaces?.[WORKSPACE_ID] ?? {}
-    const overriddenKinds = Object.keys(overrides)
-    expect(
-      overriddenKinds.length,
-      '§9.1: exactly one field override is set for this workspace',
-    ).toBe(1)
+    const first = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
+    expect(first?.base_revision, '§9.2: the PATCH carries the stored revision as base_revision').toBe(storedRevision)
+    const overridesA = first?.workspaces?.[WORKSPACE_ID] ?? {}
+    const kindA = Object.keys(overridesA)[0]
+    const fieldA = Object.keys(overridesA[kindA] ?? {})[0]
+    expect(Object.keys(overridesA).length, '§9.1: exactly one field override is set for this workspace').toBe(1)
 
-    // Back to "Use global": the override is removed (§9.2 — a field set to
-    // inherit removes that override).
+    // Field B: a SECOND, different unlocked Off — so the revert below can
+    // prove it is per-field (§9.2: "a field set to inherit removes THAT
+    // override"), and an implementation that clears the whole workspace map
+    // on any Use-global click dies.
+    const offB = offOptions.find((el, i) => i !== indexA && !el.hasAttribute('disabled'))
+    expect(offB, 'setup: a second unlocked Off option exists').toBeDefined()
+    const indexB = offOptions.indexOf(offB!)
+    fireEvent.click(offB!)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
+    })
+    const second = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
+    const overridesB = second?.workspaces?.[WORKSPACE_ID] ?? {}
+    const bFieldCount = Object.values(overridesB).flatMap((f) => Object.keys(f as object)).length
+    expect(
+      bFieldCount,
+      '§9.1: two field overrides are now set for this workspace (whatever kind groups them)',
+    ).toBe(2)
+
+    // Back to "Use global" on field A — THE field that was just set. Within
+    // one tri-state control the three options render together, so the equal
+    // index in the Use-global array is field A's own control.
     apiMocks.updateNotificationPreferences.mockClear()
-    const useGlobal = screen.getAllByRole('button', { name: 'Use global' }).find((el) => !el.hasAttribute('disabled'))
-    expect(useGlobal, 'setup: an unlocked Use global option exists').toBeDefined()
-    fireEvent.click(useGlobal!)
+    const useGlobalA = screen.getAllByRole('button', { name: 'Use global' })[indexA]
+    expect(useGlobalA, 'setup: field A\'s Use global option exists').toBeDefined()
+    fireEvent.click(useGlobalA!)
     await waitFor(() => {
       expect(apiMocks.updateNotificationPreferences).toHaveBeenCalled()
     })
     const removed = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
     const after = removed?.workspaces?.[WORKSPACE_ID] ?? {}
     expect(
-      Object.keys(after).length,
-      '§9.2: Use global removes the override (the workspace drops toward empty)',
-    ).toBe(0)
+      after[kindA]?.[fieldA as 'notify' | 'popup'],
+      '§9.2: field A\'s override is removed (inherit)',
+    ).toBeUndefined()
+    // Field B's override MUST survive — the revert is per field, not a map
+    // wipe (this is the assertion that kills the whole-map-clearing mutant).
+    expect(
+      Object.values(after).some((f) => Object.keys(f as object).length > 0),
+      '§9.2: field B\'s override is untouched by field A\'s Use global',
+    ).toBe(true)
+    expect(indexB, 'setup sanity: fields A and B are different controls').not.toBe(indexA)
   })
 })

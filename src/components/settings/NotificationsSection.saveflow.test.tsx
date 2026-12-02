@@ -134,8 +134,19 @@ describe('§9.3 save flows', () => {
     ).not.toBeNull()
   })
 
-  it('409 preferences_changed: FormError "These settings changed in another tab." with Reload settings; the edit stays visible (§7.3, §9.3)', async () => {
-    const current = makePreferences({ revision: 9 })
+  it('409 preferences_changed: FormError "These settings changed in another tab." with Reload settings; the edit stays, and Reload applies the server\'s current (§7.3, §9.2, §9.3)', async () => {
+    // §9.2: the 409 body carries "the current preferences". The server's
+    // current flips the first unlocked-on kind (§6 defaults: task_failed) off
+    // — so "Reload settings" has an observable outcome that differs from BOTH
+    // the kept edit and the stale defaults. An implementation that only shows
+    // the sentence and the button while ignoring `current` fails here
+    // (CHECK C1-12: the Reload half of G2 was unasserted).
+    const base = makePreferences({ revision: 9 })
+    const taskFailedOn = base.global['task_failed'] ?? { notify: true, popup: true }
+    const current: NotificationPreferences = {
+      ...base,
+      global: { ...base.global, task_failed: { ...taskFailedOn, notify: false } },
+    }
     apiMocks.updateNotificationPreferences.mockRejectedValueOnce(
       Object.assign(new Error('conflict'), { status: 409, code: 'preferences_changed', body: { error: 'conflict', code: 'preferences_changed', current } }),
     )
@@ -158,14 +169,21 @@ describe('§9.3 save flows', () => {
       '§9.3: the unsaved edit is kept visible until reload',
     ).toBe(!wasChecked)
 
-    // Reload settings refetches and the switches reflect the current truth.
+    // Reload settings: the screen reflects the server's current preferences.
+    apiMocks.getNotificationPreferences.mockResolvedValue(current)
     fireEvent.click(screen.getByRole('button', { name: 'Reload settings' }))
-    await waitFor(() => {
-      expect(apiMocks.getNotificationPreferences.mock.calls.length).toBeGreaterThanOrEqual(2)
-    })
+    await waitFor(
+      () => {
+        expect(
+          isChecked(target),
+          '§9.2: Reload applies the 409 body\'s current — the switch shows the server\'s truth',
+        ).toBe(false)
+      },
+      { timeout: 2000 },
+    )
   })
 
-  it('400: the FormError shows the reason and the switch returns to its saved value (§9.3, §9.2)', async () => {
+  it('400: the FormError shows the reason, the pinned "Not saved — Retry" state, and the switch returns to its saved value (§9.3, §9.2)', async () => {
     apiMocks.updateNotificationPreferences.mockRejectedValueOnce(
       Object.assign(new Error('locked'), { status: 400, code: 'notification_switch_locked' }),
     )
@@ -179,6 +197,13 @@ describe('§9.3 save flows', () => {
     expect(
       alert,
       'BLOCKED: §9.3 save rejection not implemented — a FormError announces the reason',
+    ).not.toBeNull()
+    // §9.3: save state runs through the AutoSaveIndicator — a rejected save
+    // is the pinned "Not saved — Retry" state, not just any alert (CHECK
+    // lower note: "any role=alert" accepted a wrong indicator).
+    expect(
+      await screen.findByText('Not saved — Retry', {}, { timeout: 2000 }).catch(() => null),
+      '§9.3: the rejected save shows the pinned indicator state',
     ).not.toBeNull()
     await waitFor(
       () => {

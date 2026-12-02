@@ -186,13 +186,20 @@ describe('§10.1 cap — ≤ 3 visible, "+N more", freed slot with full duration
         useChatStore.getState().handleFrame(popup(`p-cap-${i}`, { type: 'task_finished', severity: 'success', title: `Cap ${i}` }))
       })
     }
-    expect(
-      popupsShowing('Cap 1').length + popupsShowing('Cap 2').length + popupsShowing('Cap 3').length + popupsShowing('Cap 4').length + popupsShowing('Cap 5').length,
+    // Positive control: the host shows pop-ups at all before the cap is judged.
+    expectShown(
+      'Cap 1',
       'BLOCKED: §10.1 pop-up host not implemented — pop-ups must show before the cap can bind',
-    ).toBe(5)
-    const visibleCount =
-      popupsShowing('Cap 1').length + popupsShowing('Cap 2').length + popupsShowing('Cap 3').length
-    expect(visibleCount, '§10.1: at most 3 visible').toBeLessThanOrEqual(3)
+    )
+    // §10.1 Cap: "≤ 3 visible … further ones collapse into one line". Across
+    // ALL five arrivals exactly three pop-ups may be on screen — a host that
+    // shows a fourth (or all five) fails, and so does one that never fills
+    // the three slots.
+    const visibleTotal = ['Cap 1', 'Cap 2', 'Cap 3', 'Cap 4', 'Cap 5'].reduce(
+      (n, title) => n + popupsShowing(title).length,
+      0,
+    )
+    expect(visibleTotal, '§10.1 cap: exactly three pop-ups are visible (≤ 3, no duplicates counted)').toBe(3)
     const more = screen.queryByText('+2 more — open notifications')
     expect(
       more,

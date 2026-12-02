@@ -104,19 +104,25 @@ describe('§8.6 filter — segmented control with counts and arrow keys', () => 
     expect(all).toHaveAttribute('aria-pressed')
   })
 
-  it('arrow keys move the pressed option (§8.6)', () => {
+  it('arrow keys move the pressed option in the filter order — ArrowRight from All presses Needs you (§8.6)', () => {
     render(<NotificationPanel />)
 
     const all = filterOption(/^All$/)
     expect(all).toHaveAttribute('aria-pressed', 'true')
     fireEvent.keyDown(all, { key: 'ArrowRight' })
 
-    const tasks = screen.queryByRole('button', { name: /Tasks & plans/ })
+    // §8.6: "All · Needs you · Tasks & plans · System-wide" — the options move
+    // in that order, so the right neighbour of All is Needs you.
+    const needsYou = screen.queryByRole('button', { name: /Needs you/ })
     expect(
-      tasks,
+      needsYou,
       'BLOCKED: §8.6 filter arrow-key movement not implemented — arrow keys move between options',
     ).not.toBeNull()
-    expect(tasks!).toHaveAttribute('aria-pressed', 'true')
+    expect(needsYou!, '§8.6 filter order: ArrowRight from All lands on Needs you').toHaveAttribute(
+      'aria-pressed',
+      'true',
+    )
+    expect(all, '§8.6: single-select — All is no longer pressed').toHaveAttribute('aria-pressed', 'false')
   })
 
   it('Empty (filter): "Nothing under {category}" with Show all (§8.6 state table)', () => {
@@ -207,9 +213,10 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
     await vi.waitFor(() => {
       expect(screen.getByText('First'), '§8.6: the item is restored (no optimistic loss)').toBeInTheDocument()
     })
+    // §8.6 Mutation failed pins the exact sentence: "Could not delete — Retry".
     expect(
-      await screen.findByText('Could not delete', {}, { timeout: 2000 }).catch(() => null),
-      'BLOCKED: §8.6 Mutation failed not implemented — the row shows "Could not delete — Retry"',
+      await screen.findByText('Could not delete — Retry', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §8.6 Mutation failed not implemented — the row shows the exact sentence "Could not delete — Retry"',
     ).not.toBeNull()
 
     // Retry repeats the SAME call and it succeeds this time.
@@ -241,8 +248,8 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
       expect(screen.getByText('Approval'), '§8.6: every item is restored').toBeInTheDocument()
     })
     expect(
-      await screen.findByText('Could not clear', {}, { timeout: 2000 }).catch(() => null),
-      'BLOCKED: §8.6 Mutation failed not implemented — the header shows "Could not clear — Retry"',
+      await screen.findByText('Could not clear — Retry', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §8.6 Mutation failed not implemented — the header shows the exact sentence "Could not clear — Retry"',
     ).not.toBeNull()
     await vi.waitFor(() => {
       expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored').toBe(3)

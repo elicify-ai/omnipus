@@ -87,7 +87,7 @@ describe('§9.3 — the tab, the rows and the locks', () => {
     notificationsTab()
   })
 
-  it('lists exactly the 11 landing-1 kinds with Notify me and Also pop up switches (§1.6, §9.3)', async () => {
+  it('lists exactly the 11 landing-1 kinds — by identity, not only by count (§1.6, §9.3, §6)', async () => {
     renderScreen()
     fireEvent.click(notificationsTab())
 
@@ -97,6 +97,43 @@ describe('§9.3 — the tab, the rows and the locks', () => {
       expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
     })
     expect(screen.getAllByRole('switch', { name: 'Also pop up' })).toHaveLength(11)
+
+    // §1.6 line 154: exactly these 11 produced kinds are visible. The row
+    // identity on screen is the §6 catalogue description — §9.3 renders "per
+    // kind one row with a one-line description", and the §6 table's
+    // description column is that copy. (The "(existing)" tag on
+    // knowledge_drift is spec status, not UI copy, so it is not asserted.)
+    const landing1Rows = [
+      'Agent needs your approval', // approval_requested
+      'Agent asked a question and is waiting', // question_asked
+      'Goal paused — waiting for you or blocked', // goal_paused
+      'Task or plan started', // task_started
+      'Task or plan finished (not scheduled)', // task_finished
+      'Task or plan failed', // task_failed
+      'Scheduled task finished', // schedule_finished
+      'Scheduled task failed', // schedule_failed
+      'Goal reached', // goal_reached
+      'Goal given up', // goal_given_up
+      'Knowledge base search index rebuilt after drift', // knowledge_drift
+    ]
+    for (const row of landing1Rows) {
+      expect(
+        screen.queryByText(row),
+        `§1.6: the ${row} row (a landing-1 kind) must be listed`,
+      ).not.toBeNull()
+    }
+
+    // The negative half with the 11 positives above as its control: two
+    // landing-2 kinds (§1.6's Out list) must not appear — a count-only oracle
+    // cannot see a catalogue swap, this pair can.
+    expect(
+      screen.queryByText('Provider returned an error (API failure)'), // provider_error
+      '§1.6: provider_error is a landing-2 kind — not listed until landing 2',
+    ).toBeNull()
+    expect(
+      screen.queryByText('System resources low (memory, disk)'), // resources_low
+      '§1.6: resources_low is a landing-2 kind — not listed until landing 2',
+    ).toBeNull()
 
     // §9.3: three category groups.
     expect(screen.getByText('Needs you'), 'the Needs you group').toBeInTheDocument()

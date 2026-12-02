@@ -1,4 +1,4 @@
-// notifications.reconcile.test.ts — T-40: DS-RECON rows 1–7 (spec §8.4.3,
+// notifications.reconcile.test.tsx — T-40: DS-RECON rows 1–7 (spec §8.4.3,
 // table at the DS-RECON section) plus the two reconciliation cases the RED
 // brief mandates on top of the table:
 //   (a) a late, OLDER list arriving after a newer push is ignored, so the
@@ -22,22 +22,32 @@
 //   - deleted/cleared frames: useChatStore.getState().handleFrame(frame), the
 //     production WS → SPA routing path for every server frame;
 //   - snapshots: useNotificationsStore.hydrate(list);
-//   - re-auth (row 6): a REAL WsConnection wired like WsLifecycle does, with
-//     only the global WebSocket (the network boundary) doubled, per the
-//     precedent in src/store/connection.quiet-disconnect.test.ts.
+//   - re-auth (row 6): the REAL shell end to end — real AppShell (owner of the
+//     ['notifications'] query) inside the real OmnipusRuntimeProvider (whose
+//     WsLifecycle owns the connection and its onConnected), the real @/lib/api
+//     layer on top of a stubbed global fetch. WHAT IS COUNTED is the browser's
+//     own GET /api/v1/notifications — the request at the network edge — not a
+//     module function the refetch wiring may or may not call (CHECK C1-3:
+//     the app's queryFn is fetchNotifications; a test watching listNotifications
+//     rejects a correct implementation and accepts one wired to the mock).
+//     Only the two network boundaries are doubled: global WebSocket (per the
+//     precedent in src/store/connection.quiet-disconnect.test.ts) and fetch.
 //
 // Every test title names its DS-RECON row; tests marked CONTROL are green
 // today and pin behaviour that must SURVIVE the WP-4 implementation (they
 // kill a mutation that breaks the happy path while "implementing" the rule).
 
+import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
+import { render, waitFor } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
 
+import { AppShell } from '@/components/layout/AppShell'
+import { queryClient } from '@/lib/queryClient'
 import { useNotificationsStore } from '@/store/notifications'
 import { useChatStore } from '@/store/chat'
-import { WsConnection } from '@/lib/ws'
 import { useConnectionStore } from '@/store/connection'
-import type { NotificationList } from '@/lib/api/generated/openapi-types'
 import {
   makeClearedFrame,
   makeChangedFrame,
@@ -47,17 +57,57 @@ import {
   makeNotificationList,
 } from '@/test/notifications-harness'
 
-// Process edge: the refetch target of rule 4. No production module is stubbed.
-const listNotifications = vi.fn(async (): Promise<NotificationList> => makeNotificationList([]))
-vi.mock('@/lib/api', () => ({
-  listNotifications: () => listNotifications(),
+vi.mock('@/components/layout/Sidebar', () => ({ Sidebar: () => null }))
+vi.mock('@/components/chat/MediaLightbox', () => ({ MediaLightbox: () => null }))
+vi.mock('@/hooks/useVersionCheck', () => ({ useVersionCheck: vi.fn() }))
+vi.mock('@tanstack/react-router', () => ({
+  Outlet: () => null,
+  useRouter: () => ({ navigate: vi.fn() }),
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/' }),
+  Link: ({ children }: { children?: React.ReactNode }) => React.createElement('a', null, children),
+}))
+
+// Process edge: the network boundary. Every @/lib/api read the shell makes is
+// answered here; the count under test is the GET /api/v1/notifications one.
+const notificationGets = vi.hoisted(() => ({ count: 0 }))
+vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+  let body: unknown
+  switch (url.pathname) {
+    case '/api/v1/state':
+      body = { onboarding_complete: true, dev_mode_bypass: false, identity: { mode: 'local', edition: 'core', signed_in: false, blocked_reason: 'signed_out' } }
+      break
+    case '/api/v1/notifications':
+      notificationGets.count++
+      body = { items: [], unread_count: 0, revision: 0 }
+      break
+    case '/api/v1/sessions':
+      body = { sessions: [] }
+      break
+    case '/api/v1/version':
+      body = { version: '0.1.1', build_sha: 'dev' }
+      break
+    case '/api/v1/tasks':
+    case '/api/v1/agents':
+    case '/api/v1/workspaces':
+    case '/api/v1/skills':
+      body = []
+      break
+    default:
+      body = {}
+  }
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
 }))
 
 function resetStores() {
   useNotificationsStore.setState({ byId: {}, order: [], unreadCount: 0 })
 }
 
-beforeEach(resetStores)
+beforeEach(() => {
+  resetStores()
+  notificationGets.count = 0
+})
 
 // ── §8.4.3 rules 3–4: snapshots (replace, floor, refetch) ────────────────────
 
@@ -144,11 +194,9 @@ describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + th
     expect(s.byId['y-1']).toBeDefined()
   })
 
-  it('row 6: a successful WebSocket re-authentication triggers exactly one refetch', () => {
-    // Real WsConnection + real store; only the network boundary is doubled
-    // (precedent: src/store/connection.quiet-disconnect.test.ts). Auth is the
-    // session cookie on the handshake (src/lib/ws.ts::socket.onopen), so
-    // every onopen of a new socket generation IS a (re-)authentication.
+  it('row 6: a successful WebSocket re-authentication triggers exactly one refetch — counted on the wire', async () => {
+    // Auth is the session cookie on the handshake (src/lib/ws.ts::socket.onopen),
+    // so every onopen of a new socket generation IS a (re-)authentication.
     // The factory records each socket instance as it is created, so the test
     // drives the CURRENT socket generation without digging into vi.mock
     // internals.
@@ -176,31 +224,68 @@ describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + th
       return instance
     }) as unknown as typeof WebSocket
     vi.stubGlobal('WebSocket', MockWebSocket)
-    vi.useFakeTimers()
-    const connection = new WsConnection({
-      onFrames: () => {},
-      onConnected: () => useConnectionStore.getState().setConnected(true),
-      onDisconnected: () => useConnectionStore.getState().recordDisconnect(null),
-      onError: () => {},
-    })
-    useConnectionStore.getState().setConnection(connection)
     try {
-      act(() => connection.connect())
-      act(() => last?.onopen?.()) // authentication #1 (the factory set `last`)
+      // The real WsLifecycle inside the real provider tree creates and owns
+      // the connection on mount; the test never builds its own.
+      render(
+        <QueryClientProvider client={queryClient}>
+          <AppShell />
+        </QueryClientProvider>,
+      )
 
-      // An abnormal drop, then the reconnect completes = re-authentication.
-      act(() => last?.onclose?.({ code: 1006, reason: 'abnormal' }))
-      act(() => vi.advanceTimersByTime(65_000))
-      act(() => last?.onopen?.()) // re-authentication (the reconnect socket)
+      // The mount load: exactly one GET /api/v1/notifications before any
+      // authentication happened.
+      await waitFor(() => {
+        expect(notificationGets.count, 'setup: the shell loaded the list once').toBe(1)
+      })
 
+      // Authentication #1 (first open).
+      act(() => {
+        last?.onopen?.()
+      })
+      // §8.4.3 rule 4: "Refetch on every successful WebSocket
+      // (re-)authentication" — exactly one refetch, so exactly two wire GETs.
+      await waitFor(() => {
+        expect(
+          notificationGets.count,
+          'BLOCKED: §8.4.3 rule 4 not implemented — the first successful authentication must refetch the list exactly once',
+        ).toBe(2)
+      })
+
+      // An abnormal drop; the fast-phase backoff retries after 1 s
+      // (src/lib/ws.ts::_scheduleReconnect: 2^0 × 1000 ms), then the reconnect
+      // handshake completes = the re-authentication.
+      act(() => {
+        last?.onclose?.({ code: 1006, reason: 'abnormal' })
+      })
+      await waitFor(
+        () => {
+          expect(last, 'setup: the reconnect socket was created').not.toBeNull()
+        },
+        { timeout: 3000 },
+      )
+      const reconnected = last!
+      act(() => {
+        reconnected.onopen?.()
+      })
+      // DS-RECON row 6: the re-authentication refetches exactly once more —
+      // three wire GETs in total, never more.
+      await waitFor(() => {
+        expect(
+          notificationGets.count,
+          'BLOCKED: §8.4.3 rule 4 not implemented — the re-authentication must refetch the list exactly once (DS-RECON row 6)',
+        ).toBe(3)
+      })
+      // No refetch storm: a settle period after the exact-count assertion.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      })
       expect(
-        listNotifications,
-        'BLOCKED: §8.4.3 rule 4 refetch-on-re-auth not implemented — DS-RECON row 6 expects exactly one refetch',
-      ).toHaveBeenCalledTimes(1)
+        notificationGets.count,
+        '§8.4.3 rule 4: one refetch per (re-)authentication — no storm',
+      ).toBe(3)
     } finally {
-      connection.disconnect()
-      vi.unstubAllGlobals()
-      vi.useRealTimers()
+      useConnectionStore.getState().setConnection(null)
     }
   })
 })

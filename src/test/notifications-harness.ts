@@ -502,7 +502,7 @@ export class FakeNotificationsRestApi {
  * It applies every upsert and every removal unconditionally — it implements
  * NONE of §8.4.3's ordering rule (revision gating, the refetch floor): that
  * rule is feature code, written in RED and tested against the real store
- * (src/store/notifications.reconcile.test.ts, T-40). This sink exists only so
+ * (src/store/notifications.reconcile.test.tsx, T-40). This sink exists only so
  * the harness smoke test can prove that a fed frame is received. */
 export class NotificationStoreSink {
   readonly items = new Map<string, Notification>()

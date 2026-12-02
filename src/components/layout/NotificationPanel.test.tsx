@@ -53,17 +53,20 @@ describe('NotificationPanel (#264)', () => {
 
   it('renders an empty state when there are no notifications', () => {
     render(<NotificationPanel />)
-    expect(screen.getByText('No notifications yet')).toBeInTheDocument()
+    // §8.6 state table, Empty (all): the pinned copy is "No notifications"
+    // (CHECK C1-9: the superseded "No notifications yet" contradicted the
+    // centre-states oracle; the spec sentence is the one both now pin).
+    expect(screen.getByText('No notifications')).toBeInTheDocument()
   })
 
   // CHECK finding 3 (round 4): the sentence alone proves nothing about the
-  // kit Empty — a plain <p>No notifications yet</p> kept this whole file
+  // kit Empty — a plain <p>No notifications</p> kept this whole file
   // green in the CHECK probe. The call site must render the real Empty
   // structure: the dashed-border root, the aria-hidden icon media, and the
   // sentence in the description slot of that same Empty.
   it('renders the empty state as the kit Empty structure, not just the sentence (CHECK F3)', () => {
     render(<NotificationPanel />)
-    const sentence = screen.getByText('No notifications yet')
+    const sentence = screen.getByText('No notifications')
     // The sentence is the EmptyDescription slot of a real kit Empty root.
     const description = sentence.closest('[data-slot="empty-description"]')
     expect(description).not.toBeNull()
@@ -119,25 +122,50 @@ describe('NotificationPanel (#264)', () => {
     })
   })
 
-  it('clicking an agent-target entry navigates to that agent (§7.6)', () => {
+  it('clicking an agent-target entry opens that agent (§7.6)', () => {
     // §7.6: a gateway schedule job that failed before any session existed
     // carries target { screen: 'agent', agent_id } and "opening it shows that
-    // agent" (S-19). RED gate: the panel still routes only the legacy
-    // sessionId path — target-aware navigation is WP-4 (§8.6 row action).
+    // agent". WU-11 retired the /agents routes (not-found, no redirect), so
+    // the app's address for "that agent" is the shell's single AgentProfile
+    // slide-over, driven by useUiStore.editAgentId
+    // (src/store/ui.ts::openEditAgentSlideOver; the single mount is pinned by
+    // -wu11-agent-profile-reachable.test.tsx). The oracle is that exact
+    // field — a navigate() carrying the id anywhere (e.g. a chat path
+    // /sessions/agent-1) leaves editAgentId null and fails (CHECK C1-7:
+    // substring containment accepted that wrong destination).
     useNotificationsStore.getState().apply(frame({ id: 's', title: 'Sched' }))
 
     render(<NotificationPanel />)
     fireEvent.click(screen.getByText('Sched'))
 
     expect(
-      mockNavigate,
-      'BLOCKED: §7.6 target navigation not implemented — an agent target must open that agent',
-    ).toHaveBeenCalled()
-    const arg = mockNavigate.mock.calls[0]?.[0] as unknown
+      useUiStore.getState().editAgentId,
+      'BLOCKED: §7.6 target navigation not implemented — an agent target must open that agent (editAgentId)',
+    ).toBe('agent-1')
+  })
+
+  // §1.6 O-8 (CHECK C1-10): "The catalogued src/components/ui/sheet.tsx is not
+  // changed. The centre usage passes its width through the existing widthClass
+  // prop: full width below 480 px, 360 px above." The sheet's default
+  // right-side width (w-[90vw] sm:max-w-2xl) is replaced wholesale by
+  // widthClass (sheet.tsx::SheetContent), so the resolved classes must carry
+  // the centre's own 480-px-scoped 360 width — not the pre-O-8 sm:w-[360px]
+  // literal (a 640 px breakpoint, applied via className) and not the sheet
+  // default cap.
+  it('the centre sheet takes its width through widthClass: full below 480 px, 360 px above (§1.6 O-8)', () => {
+    render(<NotificationPanel />)
+
+    const sheet = screen.getByRole('dialog')
+    const cls = sheet.className
     expect(
-      JSON.stringify(arg),
-      '§7.6: the destination must address the target\'s agent (agent-1)',
-    ).toContain('agent-1')
+      cls,
+      'BLOCKED: §1.6 O-8 not implemented — the sheet width must be a 480 px-scoped 360 class via widthClass',
+    ).toMatch(/min-\[480px\]:(?:w|max-w)-\[360px\]/)
+    expect(cls, '§1.6 O-8: the pre-O-8 640 px-scoped class is gone').not.toContain('sm:w-[360px]')
+    expect(
+      cls,
+      "§1.6 O-8: the width is the centre's widthClass, not the sheet's default 2xl cap",
+    ).not.toContain('max-w-2xl')
   })
 
   it('does not render the mark-all-read action when nothing is unread', () => {

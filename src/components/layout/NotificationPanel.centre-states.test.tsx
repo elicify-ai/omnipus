@@ -141,7 +141,7 @@ describe('§8.6 state table — Load failed, with and without cached items', () 
     await screen.findByText('Cached entry')
 
     // The refetch fails. The trigger wiring (focus / re-auth) is pinned in
-    // src/store/notifications.reconcile.test.ts (row 6) and the focus test
+    // src/store/notifications.reconcile.test.tsx (row 6) and the focus test
     // below; this row pins what the user sees when a refetch fails.
     apiMocks.fetchNotifications.mockRejectedValueOnce(new Error('gateway down'))
     await act(async () => {
@@ -171,16 +171,20 @@ describe('§8.4.3 rule 4 and §8.6 announcements', () => {
     act(() => {
       window.dispatchEvent(new Event('focus'))
     })
+    // §8.4.3 rule 4: ONE refetch per focus event — the initial load plus
+    // exactly one. An exact count kills a refetch storm (every focus firing
+    // several requests) that a >= check would wave through (CHECK lower
+    // note).
     await waitFor(
       () => {
-        expect(apiMocks.fetchNotifications.mock.calls.length, 'the focus refetch fired').toBeGreaterThanOrEqual(2)
+        expect(apiMocks.fetchNotifications.mock.calls.length, 'the focus refetch fired, exactly once').toBe(2)
       },
       { timeout: 2000 },
     ).catch(() => {
       expect(
         apiMocks.fetchNotifications.mock.calls.length,
-        'BLOCKED: §8.4.3 rule 4 refetch-on-focus not implemented — the list must refetch on window focus',
-      ).toBeGreaterThanOrEqual(2)
+        'BLOCKED: §8.4.3 rule 4 refetch-on-focus not implemented — the list must refetch on window focus, exactly once',
+      ).toBe(2)
     })
   })
 
