@@ -155,7 +155,9 @@ func b2RecordPrecedesPublish(t *testing.T, names []string) {
 	var w2First string
 	var w2Mode os.FileMode
 	packageT5.PublishRename = func(from, _ string) error {
-		w2First = strings.TrimSuffix(filepath.Base(from), ".pending")
+		if w2First == "" { // the FIRST publication's agent; later ones must not overwrite it
+			w2First = strings.TrimSuffix(filepath.Base(from), ".pending")
+		}
 		doc, raw, present, err := b2ReadRawJSONIfPresent(journalPath)
 		obs.note(err)
 		if !present {

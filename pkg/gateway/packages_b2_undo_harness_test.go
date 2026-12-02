@@ -97,8 +97,10 @@ func b2RunUndo(t *testing.T, o b2UndoOpts) *b2UndoRun {
 }
 
 // ids are the new agent IDs in manifest order, read from the journal the run
-// captured at its first publication (B2A-15: the journal lists every agent of
-// the import; after the end the journal is gone, so the capture is the record).
+// captured — at its first publication, or in the pending phase (which never
+// reaches one) at the journal's first durable write (B2A-15: the journal lists
+// every agent of the import; after the end the journal is gone, so the capture
+// is the record).
 func (r *b2UndoRun) ids(t *testing.T) []string {
 	t.Helper()
 	require.NotEmpty(t, r.journalDocs,

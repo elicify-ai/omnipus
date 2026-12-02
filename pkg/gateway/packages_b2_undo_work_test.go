@@ -22,7 +22,14 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		var dir, upload string
 		r, audit := b2UsedRun(t, 2, nil, func(t *testing.T, r *b2UndoRun, id string) {
 			dir = b2UseChat(t, r.api, id, false)
-			upload = filepath.Join(r.api.homePath, "uploads", filepath.Base(dir), "b2.txt")
+			// Uploads live at the session home the shared store was opened with:
+			// its cascade delete removes Dir(store.BaseDir())/uploads/<session id>
+			// (pkg/session/unified.go::uploadsRoot), which in this fixture is the
+			// parent of the sessions directory, not api.homePath. The fixture
+			// plants and asserts at the same root the live store deletes.
+			store := r.api.agentLoop.GetSessionStore()
+			require.NotNil(t, store, "fixture: the live shared session store")
+			upload = filepath.Join(filepath.Dir(filepath.Clean(store.BaseDir())), "uploads", filepath.Base(dir), "b2.txt")
 			b2ForeignFile(t, upload, "an upload")
 		})
 		_, row := b2RequireRemovedWithWork(t, r, audit)
@@ -122,7 +129,10 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		})
 		_, row := b2RequireRemovedWithWork(t, r, audit)
 		require.Equal(t, want, b2DelegationRows(t, r.api.homePath, v), "every other element is byte-identical")
-		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"delegation_lines_removed": 1}))
+		// The landed cascade counts the agent's own self-row in the import
+		// workspace as well (disputes D9 resolved by the cascade's own counting):
+		// the one foreign line in V plus the self-row in W.
+		b2RequireWorkCounts(t, row, b2WorkExpect(map[string]int{"delegation_lines_removed": 2}))
 	})
 	t.Run("carry_forward_summary", func(t *testing.T) {
 		// The landed cascade deletes the agent's carry-forward summary in every
@@ -153,7 +163,7 @@ func TestPackagesB2UsedAgentRemovedWithWork(t *testing.T) {
 		})
 		id, row := b2RequireRemovedWithWork(t, r, audit)
 		require.Equal(t, "a person's notes", string(fileBytes(t, notes)), "notes.txt is byte-identical")
-		require.DirExists(t, filepath.Join(r.api.homePath, id), "the folder is kept")
+		require.DirExists(t, filepath.Join(r.api.homePath, "agents", id), "the folder is kept")
 		b2RequireWorkCounts(t, row, b2WorkExpect(nil)) // no chat, task or team use was planted
 	})
 	t.Run("unused_published_agent_also_goes_through_the_cascade", func(t *testing.T) {

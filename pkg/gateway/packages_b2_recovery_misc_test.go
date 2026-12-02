@@ -9,9 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// B2A-17: the orphan-pending sweep keeps every pending agent named in any
-// unfinished journal's list, and a pre-B2 journal (one new_agent_id) is still
-// recovered as today — finished forward when its agent is published (S1a).
+// A pre-B2 journal (one new_agent_id) is still recovered as today — finished
+// forward when its agent is published (S1a, kept by B2A-16's DB2-1/C6), its
+// settled staging folder removed. An unfinished journal's own pending agent is
+// settled before the roster (B2A-16): never published, it is undone, so it is
+// gone after boot (ruling on item c). The sweep-side keep for a journal whose
+// undo failed (rollback_incomplete keeps its pendings, B2A-17) is covered by
+// TestPackagesB2RecoveryDuringUndo.
 func TestPackagesB2LegacyJournalAndOwnedPending(t *testing.T) {
 	f := b2RecoverySeed(t, 1, 1, 0) // one pending agent named by an unfinished B2 journal
 	legacyID := "55555555-5555-4555-8555-555555555555"
@@ -22,6 +26,5 @@ func TestPackagesB2LegacyJournalAndOwnedPending(t *testing.T) {
 		"the pre-B2 published journal still finishes forward")
 	require.NoDirExists(t, filepath.Join(f.api.homePath, "backups", ".staging", "legacy-b2-control"),
 		"the settled legacy staging folder is removed as today")
-	require.FileExists(t, filepath.Join(agentstore.RecordsDir(f.api.homePath), f.itemID(0)+".pending"),
-		"B2A-17: a pending agent named in an unfinished journal's list is not an orphan")
+	b2RequireGone(t, f, 0)
 }

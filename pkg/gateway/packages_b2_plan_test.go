@@ -59,11 +59,13 @@ func b2SeedNamedAgent(t *testing.T, api *restAPI, id, name string) string {
 }
 
 // b2SeedExternalAgent seeds an external worker whose executor carries canary
-// runtime values (removed at export, reported as needs_secrets rows).
+// runtime values (removed at export, reported as needs_secrets rows). It
+// carries a description: the landed export refuses a worker whose description
+// is blank (omnpkg/export.go: "a worker needs a description").
 func b2SeedExternalAgent(t *testing.T, api *restAPI, id, name string) {
 	t.Helper()
 	seedListedAgent(t, api, config.AgentConfig{
-		ID: id, Name: name, Type: config.AgentTypeWorker,
+		ID: id, Name: name, Type: config.AgentTypeWorker, Description: "exports through an external CLI",
 		Subagents: &config.SubagentsConfig{Executor: &config.ExecutorConfig{
 			Kind: config.ExecutorKindExternalCLI, CLI: "codex",
 			CLIPath:      "/opt/x/CANARY_CLI_PATH/claude",
@@ -94,8 +96,15 @@ func b2DispositionFile(t *testing.T, disp string) string {
 // b2Incompressible is n bytes a compressor cannot shrink: a deterministic
 // xorshift stream (fixed seed, so a failure replays).
 func b2Incompressible(n int) []byte {
+	return b2IncompressibleSeeded(n, 0x9e3779b97f4a7c15)
+}
+
+// b2IncompressibleSeeded is b2Incompressible from another seed, so two calls
+// never return the same bytes: 100 files of one identical 700 KiB stream
+// compress to almost nothing and the bundle never reaches the 64 MiB cap.
+func b2IncompressibleSeeded(n int, seed uint64) []byte {
 	out := make([]byte, n)
-	var s uint64 = 0x9e3779b97f4a7c15
+	s := seed
 	for i := range out {
 		s ^= s << 13
 		s ^= s >> 7
@@ -330,8 +339,11 @@ func TestPackagesB2SynchronousExportAndCap(t *testing.T) {
 			id := fmtB2AgentID(i)
 			seedListedAgent(t, api, config.AgentConfig{ID: id, Name: fmt.Sprintf("Bulk agent %02d", i), Type: "custom"})
 			home := filepath.Join(api.homePath, "agents", id)
-			require.NoError(t, os.WriteFile(filepath.Join(home, "SOUL.md"), b2Incompressible(700<<10), 0o600))
-			require.NoError(t, os.WriteFile(filepath.Join(home, "AGENT.md"), b2Incompressible(700<<10), 0o600))
+			// A distinct stream per file (100 different incompressible files):
+			// one repeated stream would compress away and the bundle would sit
+			// far below the cap.
+			require.NoError(t, os.WriteFile(filepath.Join(home, "SOUL.md"), b2IncompressibleSeeded(700<<10, uint64(i)*2+1), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(home, "AGENT.md"), b2IncompressibleSeeded(700<<10, uint64(i)*2+2), 0o600))
 			ids = append(ids, id)
 		}
 		got := callPackageExport(t, api, b2PlanBody(ids...))

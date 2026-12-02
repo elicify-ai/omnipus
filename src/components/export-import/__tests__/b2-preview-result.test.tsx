@@ -21,12 +21,11 @@
 // and agent lookups, and fetch for the apply request, which goes through the
 // real transport so the request itself is observed.
 //
-// B2-only fields (plan_digest on the preview; import_id and agent_kind on the
-// result, "Contract changes") are carried by intersection types, so this file
-// compiles against the base contract and against the regenerated one; the
-// fixture builders parse every fixture with the generated schema, which fails
-// loudly once the regenerated schema requires those fields and a fixture lacks
-// them.
+// The preview and result fixtures carry only the B2 contract's fields: no
+// plan_digest on the preview and no import_id or agent_kind on the result
+// (B2A-02/B2A-12; both moved out of B2 with B8), and the manifest's scope is
+// "agents" (B2A-06). The fixture builders parse every fixture with the
+// generated schema, which fails loudly on a fixture the contract refuses.
 //
 // Test classes in this file (CHECK report "RED must fail for the stated reason"):
 //   [RED]        fails on the base for the stated reason (the text is absent).
@@ -129,9 +128,6 @@ const LOSS_WARNING =
 
 const STAGING_ID = 'S1'
 const WORKSPACE_ID = 'ws-general'
-// A plan_digest of the shape the spec fixes: 64 lowercase hex ("Contract changes").
-const PLAN_DIGEST = '0123456789abcdef'.repeat(4)
-const IMPORT_ID = '3f2a9c1e-5b7d-4e8f-9a0b-1c2d3e4f5a6b'
 
 const WORKSPACES = [
   { id: WORKSPACE_ID, name: 'General', is_default: true, pinned: false },
@@ -139,9 +135,9 @@ const WORKSPACES = [
 ]
 
 type WillAddRow = PackageImportPreview['will_add'][number]
-type B2Preview = PackageImportPreview & { plan_digest: string }
-type B2Created = PackageImportResult['created'][number] & { agent_kind: 'main' | 'worker' | 'external_worker' }
-type B2Result = Omit<PackageImportResult, 'created'> & { import_id: string; created: B2Created[] }
+type B2Preview = PackageImportPreview
+type B2Created = PackageImportResult['created'][number]
+type B2Result = PackageImportResult
 
 interface Member {
   sourceId: string
@@ -174,7 +170,7 @@ function previewOf(members: Member[]): B2Preview {
     manifest: {
       format: 'omnpkg',
       format_version: 2,
-      scope: 'custom',
+      scope: 'agents',
       elements: members.map((m) => ({
         type: 'agent',
         schema: 1,
@@ -201,7 +197,6 @@ function previewOf(members: Member[]): B2Preview {
     skipped_elements: [],
     warnings: [],
     needs_secrets: [],
-    plan_digest: PLAN_DIGEST,
   }
   PackageImportPreviewSchema.parse(preview)
   return preview
@@ -210,7 +205,6 @@ function previewOf(members: Member[]): B2Preview {
 function resultOf(members: Member[]): B2Result {
   const result: B2Result = {
     mode: 'new',
-    import_id: IMPORT_ID,
     created: members.map(
       (m, i): B2Created => ({
         type: 'agent',
@@ -218,7 +212,6 @@ function resultOf(members: Member[]): B2Result {
         new_id: `a-new-${i + 1}`,
         name: m.final,
         workspace_id: WORKSPACE_ID,
-        agent_kind: 'main',
       }),
     ),
     warnings: [],
@@ -602,20 +595,19 @@ describe('B2A-21 (page half): the Result step has the three forms', () => {
     expect(screen.getByRole('button', { name: 'Import another' })).toBeInTheDocument()
   })
 
-  it('[RED] undone: the lead text names the undo and every removed agent is named', async () => {
-    // The scenario: a create-rule refusal of the bundle's third agent is a
-    // step failure (B2A-13), so the import undoes (B2A-18) and answers 500
-    // import_rolled_back (B2A-19). Agents 1 and 2 were added as pendings and
-    // discarded — removed, with no cascade work — and agent 3 was never
-    // created, so the answer names exactly the two removed agents.
-    const rows = [
-      removedRow('a-new-1', 'X (imported)', [0, 0, 0, 0, 0]),
-      removedRow('a-new-2', 'Y', [0, 0, 0, 0, 0]),
-    ]
-    await openUndone(BUNDLES[3], undoneBody(rows))
+  it('[RED] undone: the lead text names the undo and no agent is listed (nothing was published)', async () => {
+    // The scenario: a step failure in the pending phase — a later agent's
+    // create is refused (B2A-13), so the import undoes (B2A-18) and answers
+    // 500 import_rolled_back (B2A-19). Every agent was a pending that the
+    // undo discarded; none was ever published, so removed_with_work names no
+    // agent (B2A-21: it lists the published agents the cascade removed — a
+    // discarded pending is not one). The page shows the plain undone lead,
+    // no agent names, and the undone form's actions.
+    await openUndone(BUNDLES[3], undoneBody([]))
     expect(screen.getByText(UNDONE_LEAD)).toBeInTheDocument()
-    expect(screen.getAllByText('X (imported)').length, 'every removed agent is named').toBeGreaterThan(0)
-    expect(screen.getAllByText('Y').length, 'every removed agent is named').toBeGreaterThan(0)
+    expect(screen.queryByText('X (imported)'), 'no removed agent is listed').toBeNull()
+    expect(screen.queryByText('Y'), 'no removed agent is listed').toBeNull()
+    expect(screen.queryByText('Y (imported)'), 'no removed agent is listed').toBeNull()
     expect(screen.getByRole('button', { name: 'Start over' }), 'the undone form offers Start over').toBeInTheDocument()
     // The form is the Result step's (B2A-21): the stepper's current step is
     // Result (B1 rule: aria-current="step" marks the current step).
@@ -631,7 +623,7 @@ describe('B2A-21 (page half): the Result step has the three forms', () => {
     expect(screen.getByText(WORK_REMOVED_LEAD), 'the undone-with-work lead is shown').toBeInTheDocument()
     const writerBlock = blockOf('Writer', ['12', '13', '14', '15', '16'], ['21', '22', '23', '24', '25'])
     const editorBlock = blockOf('Editor', ['21', '22', '23', '24', '25'], ['12', '13', '14', '15', '16'])
-    expect(writerBlock).not.toBe(editorBlock, 'each agent carries its own counts, not one merged list')
+    expect(writerBlock, 'each agent carries its own counts, not one merged list').not.toBe(editorBlock)
     expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
     expect(document.querySelector('[aria-current="step"]')?.textContent, 'the work-removed form is the Result step\'s form (B2A-21)').toBe('Result')
   })

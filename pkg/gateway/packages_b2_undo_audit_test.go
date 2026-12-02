@@ -74,8 +74,8 @@ func b2CheckWorkAudit(entries []b2AuditEntry, stagingID, id string, row map[stri
 	if got := entry.fields["staging_id"]; got != stagingID {
 		return fmt.Errorf("the audit entry's staging_id is %q, want %q", got, stagingID)
 	}
-	if got := entry.fields["outcome"]; got != "undone" {
-		return fmt.Errorf("the audit entry's outcome is %q, want \"undone\" (the import ended undone)", got)
+	if got := entry.fields["outcome"]; got != "rolled_back" {
+		return fmt.Errorf("the audit entry's outcome is %q, want \"rolled_back\" (the landed S1a outcome word, the import ended rolled back)", got)
 	}
 	rows, err := b2DecodeAuditWork(entry.fields["removed_with_work"])
 	if err != nil {
@@ -169,7 +169,7 @@ func TestPackagesB2WorkAuditInstrument(t *testing.T) {
 		require.NoError(t, err)
 		return []b2AuditEntry{
 			{kind: "upload", fields: map[string]string{"staging_id": "s"}},
-			{kind: "import", fields: map[string]string{"staging_id": "s", "outcome": "undone", "removed_with_work": string(raw)}},
+			{kind: "import", fields: map[string]string{"staging_id": "s", "outcome": "rolled_back", "removed_with_work": string(raw)}},
 		}
 	}
 	// setAudit edits the single audit row in place.
@@ -197,7 +197,7 @@ func TestPackagesB2WorkAuditInstrument(t *testing.T) {
 			e[1].fields["staging_id"] = "another"
 			return e
 		}, "staging_id"},
-		{"outcome is not undone", func(e []b2AuditEntry, _ map[string]any) []b2AuditEntry {
+		{"outcome is not rolled_back", func(e []b2AuditEntry, _ map[string]any) []b2AuditEntry {
 			e[1].fields["outcome"] = "added"
 			return e
 		}, "outcome"},

@@ -87,8 +87,10 @@ func TestFieldMapping_Export(t *testing.T) {
 		var m omnpkg.Manifest
 		require.NoError(t, json.Unmarshal(dec.Payload[omnpkg.ManifestEntry], &m))
 		require.Equal(t, "omnpkg", m.Format)
-		require.Equal(t, 1, m.FormatVersion, "FR-002: format_version 1")
-		require.Equal(t, "custom", m.Scope, "FR-002: scope custom")
+		// B2A-06 supersedes the landed format 1 header: the writer writes
+		// format 2 with scope agents for every bundle, one agent included.
+		require.Equal(t, 2, m.FormatVersion, "B2A-06: format_version 2")
+		require.Equal(t, "agents", m.Scope, "B2A-06: scope agents")
 		require.False(t, m.IncludesSessions, "FR-002: includes_sessions false")
 		require.Equal(t, 1, m.Counts["agent"], "FR-002: counts matching the elements")
 		require.Len(t, m.Elements, 1)

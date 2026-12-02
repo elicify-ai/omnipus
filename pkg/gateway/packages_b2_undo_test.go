@@ -76,6 +76,9 @@ func b2PendingPhaseRun(t *testing.T, count int, plant func(t *testing.T, api *re
 	b2OnFirstJournal(t, api, r.staging, func(doc map[string]any) {
 		ids := b2JournalIDs(t, doc)
 		require.Len(t, ids, count, "the journal lists every agent before the first create (B2A-15)")
+		// The pending phase never reaches a publication, so the run's journal
+		// capture is this first durable journal: r.ids reads it from here.
+		r.journalDocs = append(r.journalDocs, doc)
 		b2PlantPending(t, api, ids[1])
 		plant(t, api, ids)
 	})

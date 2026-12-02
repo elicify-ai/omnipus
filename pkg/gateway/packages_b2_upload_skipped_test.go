@@ -51,7 +51,10 @@ func TestPackagesB2GoldenV2Apply(t *testing.T) {
 			kind = "worker"
 		}
 		if sub, ok := record["subagents"].(map[string]any); ok {
-			if _, external := sub["executor"]; external {
+			// The external kind is executor.kind == "external-cli" (the create
+			// path seeds a plain worker with kind "native"); any executor object
+			// alone is not the external kind.
+			if exec, isObj := sub["executor"].(map[string]any); isObj && exec["kind"] == "external-cli" {
 				kind = "external_worker"
 			}
 		}

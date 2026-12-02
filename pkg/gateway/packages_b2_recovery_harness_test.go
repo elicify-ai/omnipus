@@ -48,6 +48,10 @@ func b2RecoverySeed(t *testing.T, count, pendings, published int) *b2RecoveryFix
 	api := packageAPI(t)
 	usePackageSeams(t)
 	ws := createWorkspaceViaAPI(t, api, "B2 recovery", "")
+	// One earlier team member, as every install the import runs on has (the boot
+	// fixture's b2BootSeedState seeds the same member): the crash tests' "W's
+	// team is as before the import" compares against it.
+	addTeamMember(t, api.homePath, ws, b2BootExistingMember)
 	f := &b2RecoveryFixture{api: api, home: api.homePath, ws: ws, staging: b2FixtureStagingID}
 	store := agentstore.New(api.homePath)
 	edges := []workspace.DelegationEdge{{FromAgent: "foreign-x", ToAgent: "foreign-y"}}
@@ -224,9 +228,14 @@ type b2AuditEntry struct {
 
 // b2RecordAudit replaces only the audit sink (the existing AuditWrite seam) so
 // every entry the code writes is seen with its fields. It never fails a write.
+// The replaced seam is restored when the test ends: a left-behind AuditWrite
+// would keep later tests' package audit entries out of the real logger and fail
+// them (ProductionSeamsAreNil, the FR-040 refusal-audit and wire tests).
 func b2RecordAudit(t *testing.T) *[]b2AuditEntry {
 	t.Helper()
 	entries := []b2AuditEntry{}
+	prev := packageT5.AuditWrite
+	t.Cleanup(func() { packageT5.AuditWrite = prev })
 	packageT5.AuditWrite = func(kind string, fields map[string]string) error {
 		entries = append(entries, b2AuditEntry{kind: kind, fields: fields})
 		return nil

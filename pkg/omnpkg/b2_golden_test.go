@@ -58,7 +58,10 @@ func TestB2GoldenV2Imports(t *testing.T) {
 			kind = "worker"
 		}
 		if sub, ok := record["subagents"].(map[string]any); ok {
-			if _, external := sub["executor"]; external {
+			// The external kind is executor.kind == "external-cli"; a bare
+			// executor object is not the external kind (a plain worker carries
+			// kind "native").
+			if exec, isObj := sub["executor"].(map[string]any); isObj && exec["kind"] == "external-cli" {
 				kind = "external_worker"
 			}
 		}

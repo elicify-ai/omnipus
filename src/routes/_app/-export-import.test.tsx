@@ -114,7 +114,8 @@ describe('/export-import — the page (US-1, landing)', () => {
   it('an export wizard address opens the export Choose step', () => {
     mockSearch = { wizard: 'export' }
     renderPage()
-    expect(screen.getByText('A bundle holds one agent in this version.')).toBeInTheDocument()
+    // B2A-01: the Choose step's note is the 50-agent cap.
+    expect(screen.getByText('A bundle can hold up to 50 agents.')).toBeInTheDocument()
   })
 
   it('a forged ?wizard=import&step=result with no tab record claims nothing (D3-9a)', () => {
@@ -130,7 +131,8 @@ describe('/export-import — preselect (Dataset D3 rows 5–7, US-3.3)', () => {
   it('D3-5 preselect=agent:a-writer opens the choose step with Writer ticked', async () => {
     mockSearch = { wizard: 'export', preselect: 'agent:a-writer' }
     renderPage()
-    const chosen = await screen.findByRole('radio', { name: /Writer/ })
+    // B2A-01: the Choose step is a checkbox list.
+    const chosen = await screen.findByRole('checkbox', { name: /Writer/ })
     expect(chosen).toBeChecked()
   })
 
@@ -138,16 +140,16 @@ describe('/export-import — preselect (Dataset D3 rows 5–7, US-3.3)', () => {
     mockSearch = { wizard: 'export', preselect: 'agent:' }
     renderPage()
     await screen.findByText(/cannot be exported yet|is not an agent that can be exported/)
-    const radios = screen.queryAllByRole('radio')
-    expect(radios.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+    const boxes = screen.queryAllByRole('checkbox')
+    expect(boxes.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
   })
 
   it('D3-7 a non-agent preselect type ticks nothing and explains why', async () => {
     mockSearch = { wizard: 'export', preselect: 'skill:x' }
     renderPage()
     await screen.findByText(/cannot be exported yet|is not an agent that can be exported/)
-    const radios = screen.queryAllByRole('radio')
-    expect(radios.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+    const boxes = screen.queryAllByRole('checkbox')
+    expect(boxes.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
   })
 })
 
