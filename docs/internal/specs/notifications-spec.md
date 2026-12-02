@@ -838,7 +838,7 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 | Empty (filter) | items exist, none in this category | `empty-state` "Nothing under {category}" with **Show all** |
 | Load failed, nothing cached | fetch failed | `query-error-state` "Notifications could not be loaded." with **Retry**; never an empty list |
 | Load failed, cached items | refetch failed | cached list stays; a `FormError` line "Could not refresh — showing the last loaded list." with **Retry** |
-| Mutation failed | delete or Clear all rejected (500 `notification_store_unwritable`) or a network error | the item is restored (no optimistic loss) and the row or header shows "Could not delete — Retry" (or "Could not clear — Retry"); **Retry** repeats the same call. A mark read or mark all read rejected with 500 leaves the items unread |
+| Mutation failed | delete or Clear all rejected (500 `notification_store_unwritable`) or a network error | the item is restored (no optimistic loss) and the row or header shows "Could not delete." (or "Could not clear.") followed by **Retry**; **Retry** repeats the same call. A mark read or mark all read rejected with 500 leaves the items unread |
 | Target gone | navigation found 404 | the destination says "This … no longer exists." (§7.6); the entry stays |
 
 ---
@@ -865,7 +865,7 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 
 ### 9.3 UI
 
-- **Settings → Notifications** (new tab beside Chat in `SettingsScreen`): three category groups; per kind one row with a one-line description and two `switch` controls **Notify me** / **Also pop up**; Needs-you rows show the lock and "Always on — an agent is waiting for you". Save state via `AutoSaveIndicator` ("Saved" / "Saving…" / "Not saved — Retry").
+- **Profile → Notifications**, below Chat display (**clarified 2026-12-02**, Chief Architect 17:02Z: not a Settings tab, because #1519 FR-001 keeps Settings at 12 sections; rows, switches and save states unchanged; in §8.6 and §9.3 a failure text followed by a separate **Retry** button drops "— Retry"): three category groups; per kind one row with a one-line description and two `switch` controls **Notify me** / **Also pop up**; Needs-you rows show the lock and "Always on — an agent is waiting for you". Save state via `AutoSaveIndicator` ("Saved" / "Saving…" / "Not saved." with **Retry**).
 - **Workspace → Settings tab** (`src/components/workspaces/WorkspaceSettingsTab.tsx`): "Notifications for this workspace" — Tasks & plans and Needs-you kinds; per field a three-option `segmented-control` **Use global · On · Off** (Needs-you shown locked); System-wide kinds are not listed (R-PREF-2).
 - Own-action rule: no pop-up for any save result (R-PU-5).
 
@@ -876,7 +876,7 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 | `unreadable` | `error-state` banner "Your saved notification settings could not be read. Defaults are in effect." with **Retry**; the first save opens a `confirm-dialog` "Replace the saved settings?" and then sends `replace_unreadable: true` |
 | Load failed | `query-error-state` with **Retry**; no switches shown (never default-looking switches that are not the real state) |
 | Save conflict (409 `preferences_changed`) | `FormError` "These settings changed in another tab." with **Reload settings**; the unsaved edit is kept visible until reload |
-| Save failed (network, 5xx) | `AutoSaveIndicator` "Not saved — Retry" |
+| Save failed (network, 5xx) | `AutoSaveIndicator` "Not saved." with **Retry** |
 | Save rejected (400) | `FormError` with the reason (e.g. "This switch is always on."); the switch returns to its saved value |
 
 ### 9.4 What preferences do not govern
@@ -1506,7 +1506,7 @@ The seven audit rows marked "needs founder decision" are w2-041, w2-055, w3-010,
 
 **Journeys** (each one a UAT row in §24 and an E2E path in T-36):
 1. Move a calendar event, scroll it out of view, then press **Undo** in the result area → the event is back at its old time; no pop-up appeared.
-2. A save fails on any audited page → the page shows "Not saved — Retry"; **Retry** succeeds → "Saved"; no pop-up at any step.
+2. A save fails on any audited page → the page shows "Not saved." with **Retry**; **Retry** succeeds → "Saved"; no pop-up at any step.
 3. Open a panel already open in another tab → the banner appears; **Switch** focuses the other tab (or the manual sentence shows).
 4. Copy a preview link → the helper text is visible before and after copying.
 
@@ -1535,7 +1535,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 | Notification centre + filters + delete + clear | user | sidebar → account menu → **Notifications** (existing entry) |
 | Pop-ups | user | automatic, bottom-right, every screen (`AppShell` host) |
 | Page-level indicators (§10.2) and result areas (§16) | user | on the page where the condition or action happened |
-| Preferences (global) | user | **Settings → Notifications** (new tab in `SettingsScreen`) |
+| Preferences (global) | user | **Profile → Notifications**, below Chat display (§9.3) |
 | Preferences (workspace) | user | workspace → **Settings** tab → "Notifications for this workspace" |
 | Detail level | user | **Settings → Chat → Detail level** |
 | System lines | user | any chat, live and after reload / history paging |
@@ -1808,7 +1808,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 #### S-30: Defaults listed
 **Traces to**: US-4 AC-1 · **Category**: Happy Path
 - **Given** no preferences file
-- **When** the user opens Settings → Notifications
+- **When** the user opens Profile → Notifications
 - **Then** every §6 kind (Part 1) is listed with its default switches
 
 #### S-31: Notify off suppresses entry and pop-up but not the chat line
@@ -1922,7 +1922,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 **Traces to**: US-5 AC-6 · **Category**: Happy Path
 - **Given** the user changes a setting on Settings → Performance
 - **When** the save succeeds, and later a save fails
-- **Then** no pop-up appears, no centre entry exists, and the page shows "Saved" and then "Not saved — Retry"
+- **Then** no pop-up appears, no centre entry exists, and the page shows "Saved" and then "Not saved." with **Retry**
 
 #### S-45: No event opens a modal
 **Traces to**: US-5 AC-7 · **Category**: Happy Path
@@ -2458,7 +2458,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 **Traces to**: US-11 AC-2 · **Category**: Error Path
 - **Given** Settings → Performance and the server unreachable
 - **When** the user changes a value
-- **Then** the page shows "Not saved — Retry"; after the server is back, **Retry** shows "Saved"; no pop-up at any step
+- **Then** the page shows "Not saved." with **Retry**; after the server is back, **Retry** shows "Saved"; no pop-up at any step
 
 ### Feature: accessibility and narrow screens
 
@@ -2835,7 +2835,7 @@ One row per `screen` and per action `kind` of §7.6: required ids present → na
 | FR-014 | Preferences MUST be stored per user with global values and per-workspace, per-field overrides; resolution is workspace field → global → default; System-wide kinds MUST be global only (400 otherwise). | R-PREF-1, R-PREF-2 |
 | FR-015 | Both switches of the three Needs-you kinds MUST be locked on; attempts to turn either off MUST return 400 `notification_switch_locked`. | R-PREF-3, R-PU-2, D67, D69 |
 | FR-016 | A missing preferences file MUST mean the §6 defaults (`load_state: defaults`); an unreadable one MUST apply defaults, log ERROR, report `load_state: unreadable` and MUST NOT be overwritten without `replace_unreadable: true`. | R-PREF-4 |
-| FR-017 | Settings MUST have a Notifications tab and the workspace Settings tab MUST have a per-field override section (Use global · On · Off), both saving with on-page results and the states of §9.3. | R-PREF-1, R-PREF-2 |
+| FR-017 | Profile MUST have a Notifications section below Chat display (§9.3) and the workspace Settings tab MUST have a per-field override section (Use global · On · Off), both saving with on-page results and the states of §9.3. | R-PREF-1, R-PREF-2 |
 | FR-018 | Pop-ups MUST last 5,000 ms (info/success), 10,000 ms (warning), until dismissed or handled (error, needs_you); hover or keyboard focus MUST pause the countdown and leaving MUST resume the remaining time. | R-PU-1 |
 | FR-019 | Needs-you pop-ups MUST always show, except in a tab where that chat is open and the tab is visible. | R-PU-2, D70 |
 | FR-020 | At most 3 pop-ups MUST be visible; more MUST collapse into "+N more — open notifications", which opens the centre where every hidden pop-up is listed. | R-PU-3 |
@@ -3017,20 +3017,20 @@ Setup for every row: the exact candidate commit built and installed per the stan
 | U5 | Add a custom OpenAI-compatible provider with base URL `http://127.0.0.1:9/v1`; send a message with it | Animated amber line "I can't reach …: connection refused. Retrying in … s (attempt 2 of …)…"; one `provider_unreachable` entry + pop-up; after retries an Error line naming the host `127.0.0.1` and "Fix: check your network or proxy." with **Switch model** | screenshots; gateway log lines with `failure_class=network`, one per attempt |
 | U6 | Edit that same custom provider's base URL to OpenRouter's API address with a valid key; send again in the same chat | "reachable again" entry for that provider (pop-up 5 s); the unreachable entry shows Handled; at Normal the old retry line is gone; at Verbose one resolved record line | screenshots at Normal and Verbose |
 | U7 | Copy the OpenRouter provider with an invalid key `sk-or-v1-0000000000000000invalid`; send | Error line `OpenRouter rejected the API key: "…"` with the key masked; **Open settings** (chat code `provider_auth_failed`); one `provider_error` centre entry for OpenRouter (the account-level incident kind, §14.1); Debug shows ids and details with the key masked | screenshots at Normal/Verbose/Debug; log line `failure_class=api` with masked text |
-| U8 | Settings → Notifications: turn **Task or plan failed** Notify off; make a task fail | No entry, no pop-up; the task chat still shows the failure | screenshots |
+| U8 | Profile → Notifications: turn **Task or plan failed** Notify off; make a task fail | No entry, no pop-up; the task chat still shows the failure | screenshots |
 | U9 | Workspace Settings → set **Task or plan started** Notify to On; start a task there and in another workspace; then set it back to **Use global** | Entry only for the overridden workspace; System-wide kinds not offered; after Use global, no entry | screenshots |
 | U10 | Try to switch off either switch of **Agent needs your approval** and of **Goal paused** | Switches locked with explanation | screenshots |
 | U11 | Trigger 5 info events quickly (e.g. 5 short Calendar tasks finishing) | 3 visible + "+2 more — open notifications"; it opens the centre listing all 5; hover pauses; non-hovered vanish after 5 s | screen recording or timed screenshots |
 | U12 | Stop the gateway for 20 s, then start it | App-wide indicator + chat line during the outage, reading "Can't reach the server right now. This page reconnects on its own when it's back." — no claim that agents keep working (D84); an ordinary (root) reply that was in progress shows **Interrupted** after the restart, so the user sees what happened (a native helper's turn resumes on its own — existing behaviour, `pkg/agent/boot_helper_resume.go::resumeRestartHelper`, not part of this row); both gone after; reload: not in history; gateway log has one "client connection outage" with `observed_duration_ms` about 20,000 | screenshots + log excerpt |
 | U13 | Turn macOS Wi-Fi off for 15 s, then on | Offline line + indicator; outage logged with `client_outage_kind=offline` | screenshots + log |
 | U14 | Visual sweep of every main screen (chat, workspace tabs, settings, library, mail), at full width and at 320 px | No badge in the top-right corner; unread count only in the sidebar account menu | screenshots |
-| U15 | Save settings on 4 server-backed screens (Performance, Profile, Providers, workspace Settings), once succeeding, once failing (stop the server mid-save), then Retry. Chat → Detail level is saved per device in this browser with no server call, so it is not part of this row | No pop-up; on-page "Saved" / "Not saved — Retry" / "Saved" | screenshots |
+| U15 | Save settings on 4 server-backed screens (Performance, Profile, Providers, workspace Settings), once succeeding, once failing (stop the server mid-save), then Retry. Chat → Detail level is saved per device in this browser with no server call, so it is not part of this row | No pop-up; on-page "Saved" / "Not saved." with **Retry** / "Saved" | screenshots |
 | U16 | Delete one centre entry, then Clear all, in two tabs | Entries gone in both tabs and after reload | screenshots |
 | U17 | Detail level Normal/Verbose/Debug on one chat with tool calls, a delegation, a backup-model reply and a failed reply | Rows per §12.2 (validator checks cell by cell for the rows present), including the fallback note hidden at Normal after the reply | 3 screenshots |
 | U18 | Read the chat lines of U5/U7 and the centre entries | Chat lines say "I …"; centre/pop-ups neutral; no "we/our/us"; no "Omnipus" as actor; no "internet" claim | screenshots |
 | U19 | Calendar: drag an event to another week, then navigate away from that week | Undo still available in the page's result area for 10 s; pressing it moves the event back; no pop-up | screenshots |
 | U20 | Keyboard only: open the centre, filter Needs you, open an entry, delete another, Clear all, Escape | Every step reachable; focus returns to the account-menu button | screen recording |
-| U21 | 320 px wide window: a chat with a long quoted provider error and an action, the centre, a pop-up, Settings → Notifications | No horizontal scrolling; actions visible and usable | screenshots |
+| U21 | 320 px wide window: a chat with a long quoted provider error and an action, the centre, a pop-up, Profile → Notifications | No horizontal scrolling; actions visible and usable | screenshots |
 | U22 | With an approval waiting, delete its centre entry, then approve in the chat | Entry deleted; card still pending until approved; approval proceeds; no entry reappears | screenshots |
 | U23 | Stop the gateway, close the laptop lid for 2 min, start the gateway, open the lid | One outage line with `observed_duration_ms` and a larger `max_possible_duration_ms` | log excerpt |
 | U24 | Two custom providers pointing at closed local ports, each used by one chat | One "Connections to AI providers are failing" entry listing both causes; no internet claim | centre screenshot |
@@ -3055,9 +3055,9 @@ The implementing leads draft every page below in the same cut (FR-091); `docs-ve
 
 | Id | Page | New / changed | TODOs |
 |---|---|---|---|
-| DOC-01 | `docs/notifications.md` | **new** | (1) The centre: where it is, the three categories and counts, "Handled", delete, Clear all, 30-day retention, what deleting does **not** do (a waiting approval keeps waiting). (2) Every kind with its default Notify / pop-up switches, the three always-on Needs-you kinds and why. (3) When pop-ups appear (durations, three at a time, "+N more", one action) and when they **never** do: results of your own actions, browser-only conditions (shown as banners or page notices instead), Needs-you in the chat you are looking at. (4) Who receives what with several accounts: every account for tasks, plans, Calendar schedules, sessions no signed-in person started, and system-wide events, until per-person access exists; a session a signed-in person started notifies only that person (D83). (5) Provider incidents: one entry per provider, re-opening within 10 minutes, "Connections to AI providers are failing", and that Omnipus never claims the internet is down. (6) Resources: memory and disk entries; the Performance line on hosts where memory can't be measured. (7) Keyboard use of the centre and pop-ups **Round-2 additions (R2-MAJ-014):** (a) when notifications cannot be saved (for example a full disk), no new entry appears and the server log has the error; a waiting approval or question still shows its card in its chat (§8.2); (b) "Could not refresh — showing the last loaded list.": the list may be stale until Retry succeeds; (c) a failed delete or Clear all: the entry comes back with "Could not delete — Retry", and Retry repeats the action; a mark read that could not be saved leaves the entry unread; (d) who receives task, plan and owner-less-session notifications — every configured account until per-person access exists (D83) |
+| DOC-01 | `docs/notifications.md` | **new** | (1) The centre: where it is, the three categories and counts, "Handled", delete, Clear all, 30-day retention, what deleting does **not** do (a waiting approval keeps waiting). (2) Every kind with its default Notify / pop-up switches, the three always-on Needs-you kinds and why. (3) When pop-ups appear (durations, three at a time, "+N more", one action) and when they **never** do: results of your own actions, browser-only conditions (shown as banners or page notices instead), Needs-you in the chat you are looking at. (4) Who receives what with several accounts: every account for tasks, plans, Calendar schedules, sessions no signed-in person started, and system-wide events, until per-person access exists; a session a signed-in person started notifies only that person (D83). (5) Provider incidents: one entry per provider, re-opening within 10 minutes, "Connections to AI providers are failing", and that Omnipus never claims the internet is down. (6) Resources: memory and disk entries; the Performance line on hosts where memory can't be measured. (7) Keyboard use of the centre and pop-ups **Round-2 additions (R2-MAJ-014):** (a) when notifications cannot be saved (for example a full disk), no new entry appears and the server log has the error; a waiting approval or question still shows its card in its chat (§8.2); (b) "Could not refresh — showing the last loaded list.": the list may be stale until Retry succeeds; (c) a failed delete or Clear all: the entry comes back with "Could not delete." and a **Retry** button, and Retry repeats the action; a mark read that could not be saved leaves the entry unread; (d) who receives task, plan and owner-less-session notifications — every configured account until per-person access exists (D83) |
 | DOC-02 | `docs/using-omnipus-ui.md` | changed | Link to DOC-01. System lines in a chat: the five types, in-progress lines, actions, technical details. Detail levels Normal / Verbose / Debug in plain words, replacing every "Verbose chat" mention. Correct the approval paragraph ("Where an approval came from") that says pending requests appear "one at a time over the app" — approvals are inline only. Provider failures: the provider's own message is shown (masked); remove the "provider response details are live-only" caveat where `provider_says` now persists. The Stop outcome is a chat line. Browser-only notices (new version, out-of-sync chat, live-browser input) as page notices **Round-2 additions:** (a) in the existing "Panels beside chat" section: the banner "{panel} is open in another tab." — where it appears (the panel area of the tab you opened it in), that it stays until **Switch** succeeds or you close the panel in that tab, and the manual-switch sentence when the other tab cannot be focused (§16); keep the approval-origin correction above; (b) browser↔server loss: the exact line and banner text of §11.3 (D84), that they do not say whether your agents are still working, and how to tell afterwards (refreshed history shows finished work; a restart shows **Interrupted**, linking the existing "If the gateway restarts during a reply" section) |
-| DOC-03 | `docs/settings.md` | changed | New **Notifications** tab (switches, locks, defaults table, "settings could not be read" state, "changed in another tab"); Chat → **Detail level** replacing Verbose chat (line ~119); Performance: the unmeasurable-memory line **Round-2 addition:** for an unreadable notification settings file, state that **Retry** reads the file again, and that the first save asks "Replace the saved settings?" and replaces the file only after you confirm (§9.3); never claim the unreadable file was recovered |
+| DOC-03 | `docs/settings.md` | changed | New **Notifications** section under Profile, below Chat display (switches, locks, defaults table, "settings could not be read" state, "changed in another tab"); Chat → **Detail level** replacing Verbose chat (line ~119); Performance: the unmeasurable-memory line **Round-2 addition:** for an unreadable notification settings file, state that **Retry** reads the file again, and that the first save asks "Replace the saved settings?" and replaces the file only after you confirm (§9.3); never claim the unreadable file was recovered |
 | DOC-04 | `docs/workspaces.md` | changed | Workspace Settings → "Notifications for this workspace": Use global / On / Off per switch; System-wide kinds are global only **Round-2 additions:** (a) the same Retry-versus-confirmed-replacement wording as DOC-03 for the workspace overrides, without claiming recovery; (b) in the existing "Adding agents" text (today "Added … · Undo"): the result area at the top of the team page, "Added {agent} to {team}." with **Undo** for 10 s, also when the added row is no longer in view (§16) |
 | DOC-05 | `docs/calendar.md` | changed | Which Calendar events notify by default; Run now counts as a task result; the Undo result area after moving an event **Round-2 addition:** the result area at the top of the Calendar page keeps **Undo** for 10 s after a move, also when the moved event is out of view or you went to another week |
 | DOC-06 | `docs/tasks.md` | changed | Which task and plan events notify; your own Board changes never notify; the assignee warning on the task card **Round-2 addition:** the assignee warning also shows in the task detail, and stays until the assignment changes |
