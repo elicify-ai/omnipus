@@ -453,6 +453,14 @@ func (h *WSHandler) hubProviderRetry(evt agent.Event) {
 		Attempt:           p.Attempt,
 		MaxAttempts:       p.MaxAttempts,
 		ErrorCode:         providerRetryErrorCode(p.Reason),
+		// §7.4 R2-MAJ-006: the cause sentence without the retry clause.
+		Text:         agent.RetryCauseText(p.Provider, p.FailureClass, p.FailureReason, p.ProviderSays),
+		Reason:       optNonEmpty(p.FailureReason),
+		ProviderSays: optNonEmpty(p.ProviderSays),
+	}
+	if p.HTTPStatus > 0 {
+		status := p.HTTPStatus
+		frame.HttpStatus = &status
 	}
 	// Gate finding F3 / spec section 2 (MAJ-108): the retry frame registers
 	// as a projection item under a stable per-turn key - a newer retry for
@@ -734,4 +742,13 @@ func (h *WSHandler) hubTurnEnd(evt agent.Event) {
 	// #1537 FR-012: a helper turn that left a named notice in its top chat
 	// clears it there with exactly one sequenced provider_status `ended`.
 	h.hubHelperNoticeEnded(turnID)
+}
+
+// optNonEmpty returns nil for "", else a pointer to s (an omitted optional
+// wire field).
+func optNonEmpty(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

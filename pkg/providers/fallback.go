@@ -592,6 +592,7 @@ func (fc *FallbackChain) Execute(
 						Reason:      plan.reason,
 						SentAt:      sentAt,
 						RetryAt:     sentAt.Add(plan.wait),
+						Err:         err,
 					})
 				}
 				if werr := fc.sleepCtx(ctx, plan.wait); werr != nil {

@@ -423,6 +423,14 @@ type LLMRetryPayload struct {
 	// ContextWindowNotice is the already-persisted context diagnostic. The hub
 	// publishes this generated frame once; no ordinary chat message is produced.
 	ContextWindowNotice *generated.ContextWindowNoticeFrame
+	// The observed cause of the failure being retried (notifications spec
+	// §7.4, §14.1): its class and reason, the HTTP status when the provider
+	// answered, and the provider's masked words. All empty when no cause
+	// was observed.
+	FailureClass  string
+	FailureReason string
+	HTTPStatus    int
+	ProviderSays  string
 }
 
 // ContextCompressReason identifies why emergency compression ran.
