@@ -12,8 +12,10 @@
 // Only the turn that waited resolves its line (R2-MAJ-010): another chat's
 // recovery never records this chat's line.
 //
-// The producer symbol is unnamed in the spec (GAP-4 of the landing-2 test
-// plan) — this row pins the observable outcome on the transcript, not a
+// The producer symbol is resolved (team-lead, brief 9): the recovery note is
+// noted by pkg/agent/provider_status.go::noteProviderRecovered, and the turn
+// loop turns that note into this record line — this row drives the real loop
+// through that path and pins the observable outcome on the transcript, not a
 // function. The harness is the conversation-test one: only the provider edge
 // is scripted; the loop, stores and catalog are real. The {seconds} slot is
 // the turn's measured wait — asserted as a positive whole second (the retry

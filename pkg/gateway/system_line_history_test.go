@@ -82,7 +82,7 @@ func TestSystemLineHistoryContract(t *testing.T) {
 	// "system_line" name — today it answers "unclassified historical frame").
 	rawFrame, err := json.Marshal(map[string]any{
 		"type": "system_line", "session_id": meta.ID, "line": map[string]any{
-			"line_id": "sl-1", "line_type": "warning", "in_progress": false,
+			"line_id": "sl-1", "line_type": "warning",
 			"text": "Stop did not take effect.", "min_level": "normal",
 			"created_at": "2026-12-02T10:00:00Z",
 		},

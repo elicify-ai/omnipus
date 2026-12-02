@@ -118,13 +118,17 @@ func requireLanding2GeneratedSymbols(t *testing.T) {
 }
 
 func landing2SystemLineMap() map[string]any {
+	// CA spec check 2026-12-02 17:20Z §1: the wire SystemLine is trimmed to
+	// the fields its two producers use — line_id, line_type, text, min_level,
+	// created_at, plus optional details. The other §7.5 fields (in_progress,
+	// replaces_line_id, action, provider_says) are added when a producer
+	// needs them; a frame carrying one today must FAIL validation.
 	return map[string]any{
-		"line_id":     "sl-1",
-		"line_type":   "warning",
-		"in_progress": false,
-		"text":        "Stop did not take effect.",
-		"min_level":   "normal",
-		"created_at":  "2026-12-02T10:00:00Z",
+		"line_id":    "sl-1",
+		"line_type":  "warning",
+		"text":       "Stop did not take effect.",
+		"min_level":  "normal",
+		"created_at": "2026-12-02T10:00:00Z",
 	}
 }
 
@@ -157,26 +161,30 @@ func TestLanding2SystemLineContractFixtures(t *testing.T) {
 	delete(noText, "text")
 	mustFailAsyncAPI(t, "SystemLine", noText, "text is required")
 
-	// §7.6: retry_reply requires session_id AND turn_id.
-	withAction := landing2SystemLineMap()
-	withAction["action"] = map[string]any{"kind": "retry_reply", "label": "Retry reply", "session_id": "s-1", "turn_id": "t-1"}
-	mustPassAsyncAPI(t, "SystemLine", withAction)
-	for _, dropped := range []string{"session_id", "turn_id"} {
-		bad := landing2SystemLineMap()
-		action := map[string]any{"kind": "retry_reply", "label": "Retry reply", "session_id": "s-1", "turn_id": "t-1"}
-		delete(action, dropped)
-		bad["action"] = action
-		mustFailAsyncAPI(t, "SystemLine", bad, "retry_reply without "+dropped+" must be invalid (§7.6)")
+	// CA trim: details is the one optional extra, legal when a producer
+	// fills it.
+	withDetails := landing2SystemLineMap()
+	withDetails["details"] = "connection refused to 127.0.0.1"
+	mustPassAsyncAPI(t, "SystemLine", withDetails)
+
+	// CA spec check §1: the wire carries NO in_progress, replaces_line_id,
+	// action or provider_says — neither of the two landing-2 lines uses them
+	// (§11.2: in progress "no", action "—"). A frame with any of them fails.
+	for field, value := range map[string]any{
+		"in_progress":      false,
+		"replaces_line_id": "sl-0",
+		"action":           map[string]any{"kind": "retry_reply", "label": "Retry reply", "session_id": "s-1", "turn_id": "t-1"},
+		"provider_says":    "upstream connect error",
+	} {
+		withField := landing2SystemLineMap()
+		withField[field] = value
+		mustFailAsyncAPI(t, "SystemLine", withField, "the trimmed wire SystemLine has no "+field+" field (CA 2026-12-02 17:20Z §1)")
 	}
 
-	// §7.6: review requires session_id; open_task requires workspace_id and
-	// task_id.
-	bad := landing2SystemLineMap()
-	bad["action"] = map[string]any{"kind": "review", "label": "Review"}
-	mustFailAsyncAPI(t, "SystemLine", bad, "review without session_id must be invalid (§7.6)")
-	bad = landing2SystemLineMap()
-	bad["action"] = map[string]any{"kind": "open_task", "label": "Open task", "task_id": "task-1"}
-	mustFailAsyncAPI(t, "SystemLine", bad, "open_task without workspace_id must be invalid (§7.6)")
+	// §7.6 line-action fixtures were removed with the CA trim: the wire
+	// SystemLine has no action field in landing 2 — the required-ids-per-kind
+	// rules apply when a producer that needs actions lands (the negative
+	// fixtures above already refuse any action field).
 
 	// DS-FRAME row 11: SystemLineFrame transport. A live copy carries seq; a
 	// historical copy carries history_origin and no seq; a historical copy

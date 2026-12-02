@@ -37,6 +37,16 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
+// stopLineSentences — the five frozen §13.2 Stop-line sentences (spec
+// a97d2d388, 2026-12-02 CA check): one text per outcome class, byte-exact.
+const (
+	stopLinePartial  = "I couldn't stop all of this reply's work: some of it could not be reached and may still be running. Press Stop again."
+	stopLineSettled  = "I couldn't finish stopping this reply because its state could not be saved. Press Stop again; if this repeats, check the server's storage."
+	stopLineLatch    = "I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again."
+	stopLineFailed   = "I couldn't complete the Stop request. Press Stop again; if it repeats, please report it to the Omnipus.ai team."
+	stopLineApproved = "Stop couldn't withdraw tool requests you had already approved: 1 of them may already have run. Check their results in this chat."
+)
+
 // assertStopSystemLine decodes one drained frame and asserts the §11.2 line
 // shape. Returns the frame's type.
 func assertStopSystemLine(t *testing.T, raw any, owner, label string) string {
@@ -54,24 +64,27 @@ func assertStopSystemLine(t *testing.T, raw any, owner, label string) string {
 	require.Equal(t, owner, frame.SessionId, "%s: the line targets the chat where Stop was pressed", label)
 	require.NotNil(t, frame.Line, "%s: the frame carries the SystemLine content", label)
 	assert.Equal(t, "warning", frame.Line["line_type"], "%s: §11.2 — the Stop outcome line is a warning", label)
-	assert.Equal(t, false, frame.Line["in_progress"], "%s: the line is not in progress", label)
 	assert.Equal(t, "normal", frame.Line["min_level"], "%s: §11.2 — min_level normal", label)
-	assert.Nil(t, frame.Line["action"], "%s: §11.2 — the Stop outcome line has no action", label)
+	// CA spec check 2026-12-02 17:20Z §1: the wire SystemLine is trimmed —
+	// none of these fields exists, so their absence is structural.
+	assert.NotContains(t, frame.Line, "in_progress", "%s: the trimmed wire line has no in_progress", label)
+	assert.NotContains(t, frame.Line, "action", "%s: §11.2 — the Stop outcome line has no action", label)
 	assert.NotContains(t, frame.Line, "replaces_line_id", "%s: a first line carries no replaces_line_id", label)
 	return frame.Type
 }
 
 func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 	cases := []struct {
-		name     string
-		want     int  // system_line frames
-		terminal bool // control case: a real turn error keeps its error frame
-		trigger  func(*testing.T, *stopHelperApprovalFixture, string)
+		name      string
+		want      int      // system_line frames
+		wantTexts []string // the §13.2 frozen sentence each frame must carry, in emission order
+		terminal  bool     // control case: a real turn error keeps its error frame
+		trigger   func(*testing.T, *stopHelperApprovalFixture, string)
 	}{
-		{"approved", 1, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		{"approved", 1, []string{stopLineApproved}, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{AlreadyApproved: 1})
 		}},
-		{"partial_and_failure", 2, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		{"partial_and_failure", 2, []string{stopLinePartial, stopLineFailed}, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.sendCancelPartialNotice(f.wc, owner, steer.CancelReport{
 				Reached:     []string{owner},
 				Unreachable: []steer.UnreachableSession{{ID: "unreachable-helper", Reason: "saved data is unreadable"}},
@@ -85,27 +98,27 @@ func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 			t.Cleanup(func() { require.NoError(t, os.Remove(journal)); require.NoError(t, os.Rename(backup, journal)) })
 			f.h.handleCancel(f.wc, owner)
 		}},
-		{"settlement_failure", 1, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		{"settlement_failure", 1, []string{stopLineSettled}, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.buildCancelHooks(f.wc).OnStopSettled(owner, errors.New("injected storage failure"))
 		}},
-		{"latch_expired", 1, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		{"latch_expired", 1, []string{stopLineLatch}, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.buildCancelHooks(f.wc).OnLatchExpired(agent.CancelScope{SessionID: owner}, agent.CancelCanceller{UserID: f.wc.userID, Channel: "web"})
 		}},
 		// Carried over from landing 1 (CA 14:13Z): a latch expiry with no
 		// session has no chat to line — nothing pushed.
-		{"latch_no_session", 0, false, func(t *testing.T, f *stopHelperApprovalFixture, _ string) {
+		{"latch_no_session", 0, nil, false, func(t *testing.T, f *stopHelperApprovalFixture, _ string) {
 			f.h.buildCancelHooks(f.wc).OnLatchExpired(agent.CancelScope{Channel: "webchat", ChatID: "old-chat"}, agent.CancelCanceller{UserID: f.wc.userID, Channel: "web"})
 		}},
-		{"approved_zero", 0, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		{"approved_zero", 0, nil, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{})
 		}},
-		{"no_recipient", 0, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		{"no_recipient", 0, nil, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.wc.userID = ""
 			f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{AlreadyApproved: 1})
 		}},
 		// Control: a real turn error keeps its terminal error frame — proves
 		// the frame drain sees frames at all.
-		{"real_turn_error_control", 1, true, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		{"real_turn_error_control", 1, nil, true, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			sendConnGenFrame(f.wc, "error", generated.ErrorFrame{Type: "error", SessionId: &owner, Message: "A real turn failed."})
 		}},
 	}
@@ -138,23 +151,31 @@ func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 
 			// S-117/D68: exactly the system lines, no centre carrier.
 			var lineCount, centreCount int
+			var texts []string
 			for i, raw := range frames {
 				rawBytes, ok := raw.([]byte)
 				require.True(t, ok, "%s frame %d: raw JSON bytes", tc.name, i)
 				var generic struct {
-					Type string `json:"type"`
+					Type string         `json:"type"`
+					Line map[string]any `json:"line"`
 				}
 				require.NoError(t, json.Unmarshal(rawBytes, &generic))
 				switch generic.Type {
 				case "system_line":
 					lineCount++
 					assertStopSystemLine(t, raw, owner, tc.name)
+					text, _ := generic.Line["text"].(string)
+					texts = append(texts, text)
 				case "notification_created":
 					centreCount++
 				}
 			}
 			require.Equal(t, tc.want, lineCount,
 				"%s: §11.2 — the Stop outcome is exactly %d system line(s) in the chat", tc.name, tc.want)
+			// §13.2 (spec a97d2d388): each Stop line carries its frozen
+			// sentence verbatim, in emission order.
+			require.Equal(t, tc.wantTexts, texts,
+				"%s: §13.2 — the Stop line(s) must carry the frozen sentence(s) verbatim", tc.name)
 			require.Zero(t, centreCount,
 				"%s: S-117/D68 — no notification_created frame may exist for a Stop outcome", tc.name)
 
@@ -204,6 +225,8 @@ func TestStopLine_SecondStopAppendsSecondLine(t *testing.T) {
 			Line map[string]any `json:"line"`
 		}
 		require.NoError(t, json.Unmarshal(rawBytes, &frame))
+		assert.Equal(t, stopLineLatch, frame.Line["text"],
+			"§13.2: each latch-expiry line carries the frozen latch sentence verbatim")
 		assert.NotContains(t, frame.Line, "replaces_line_id",
 			"12:33Z analogue: a second Stop appends its own line, never an in-place refresh")
 	}
