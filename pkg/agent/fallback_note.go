@@ -115,6 +115,8 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		return
 	}
 	code := fallbackUnavailableCode(attemptErr)
+	text := fallbackNoteText(answeredModel, unavailableModel, code, attemptErr)
+	cause := observedRetryCause(attemptErr)
 	ts.al.emitEvent(
 		EventKindProviderFallback,
 		ts.eventMeta("runTurn", "turn.llm.fallback"),
@@ -126,6 +128,9 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 			AnsweredModel:    answeredModel,
 			UnavailableModel: unavailableModel,
 			UnavailableCode:  code,
+			Text:             text,
+			ProviderSays:     cause.says,
+			FailureClass:     cause.class,
 		},
 	)
 
@@ -142,7 +147,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 
 	// Session-level check (restart-safe once-per-pair): the transcript is
 	// the authority.
-	noted, err := sessionTranscriptHasFallbackNote(ts.transcriptStore, ts.transcriptSessionID, unavailableModel, answeredModel)
+	noted, err := sessionTranscriptHasFallbackNote(ts.transcriptStore, ts.transcriptSessionID, ts.turnID, unavailableModel, answeredModel)
 	if err != nil {
 		// Read failure: suppress the note (fail toward silence, never toward
 		// duplicate notes — a chat must not fill with notes, C-17).
@@ -157,13 +162,15 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		ID:               uuid.New().String(),
 		Type:             session.EntryTypeProviderFallback,
 		Role:             "system",
-		Content:          fallbackNoteText(answeredModel, unavailableModel, code, attemptErr),
+		Content:          text,
 		Timestamp:        time.Now().UTC(),
 		AgentID:          ts.resolveActiveAgentID(),
 		TurnID:           ts.turnID,
 		Model:            answeredModel,
 		UnavailableModel: unavailableModel,
 		UnavailableCode:  code,
+		ProviderSays:     cause.says,
+		FailureClass:     cause.class,
 	}
 	ts.mu.Lock()
 	// Re-check under the lock: two candidates may queue in the same turn.
@@ -203,14 +210,17 @@ func (ts *turnState) writePendingFallbackNotes() {
 }
 
 // sessionTranscriptHasFallbackNote reports whether the session transcript
-// already holds a provider_fallback note for the pair.
-func sessionTranscriptHasFallbackNote(store *session.UnifiedStore, sessionID, unavailableModel, answeredModel string) (bool, error) {
+// already holds this turn's provider_fallback note for the pair. The note is
+// saved once per (turn, unavailable model, answering model) (R2-MAJ-011), so
+// a later reply with the same pair and another cause saves its own.
+func sessionTranscriptHasFallbackNote(store *session.UnifiedStore, sessionID, turnID, unavailableModel, answeredModel string) (bool, error) {
 	entries, err := store.ReadTranscript(sessionID)
 	if err != nil {
 		return false, err
 	}
 	for _, e := range entries {
 		if e.Type == session.EntryTypeProviderFallback &&
+			e.TurnID == turnID &&
 			e.UnavailableModel == unavailableModel &&
 			e.Model == answeredModel {
 			return true, nil

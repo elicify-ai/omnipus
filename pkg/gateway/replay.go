@@ -1728,6 +1728,8 @@ func buildReplayFallbackNote(sessionID string, entry session.TranscriptEntry) ge
 		AnsweredModel:    strPtr(entry.Model),
 		UnavailableModel: strPtr(entry.UnavailableModel),
 		UnavailableCode:  strPtr(entry.UnavailableCode),
+		ProviderSays:     strPtr(entry.ProviderSays),
+		FailureClass:     strPtr(entry.FailureClass),
 	}
 	return note
 }

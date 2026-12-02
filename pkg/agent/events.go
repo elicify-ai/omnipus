@@ -1084,6 +1084,12 @@ type ProviderFallbackPayload struct {
 	AnsweredModel    string
 	UnavailableModel string
 	UnavailableCode  string
+	// Text is the finished note sentence, byte-identical to the note saved
+	// for this turn; ProviderSays and FailureClass say why the first model
+	// failed (notifications spec §7.4).
+	Text         string
+	ProviderSays string
+	FailureClass string
 }
 
 // SubagentStatePayload is EventKindSubagentState's payload: one lifecycle

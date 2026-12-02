@@ -531,6 +531,9 @@ func (h *WSHandler) hubProviderFallback(evt agent.Event) {
 		AnsweredModel:    p.AnsweredModel,
 		UnavailableModel: p.UnavailableModel,
 		UnavailableCode:  p.UnavailableCode,
+		Text:             p.Text,
+		ProviderSays:     optNonEmpty(p.ProviderSays),
+		FailureClass:     optNonEmpty(p.FailureClass),
 	}
 	data, err := json.Marshal(frame)
 	if err != nil {
