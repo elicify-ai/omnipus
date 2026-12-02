@@ -5,10 +5,11 @@
 // outgoing chat route's usePanelDeepLink rewrote the GLOBAL search with its
 // "keep only panel/agent" updater while the transition was still pending.
 //
-// Oracle (usePanelDeepLink.ts header + the settings route's own contract):
+// Oracle (Settings redesign FR-003, Dataset D-3 row 10, regression table):
 // the hook owns the Chat route's search only (`panel`, `agent`); it must not
-// clear keys that belong to the route being navigated to. A Settings link
-// `?tab=chat` therefore ends with `tab=chat` in the address.
+// erase the destination requested by a legacy Settings `?tab=chat` link.
+// That link now resolves to Profile → Chat display, with no Settings query.
+// The outgoing writers must preserve that canonical destination too.
 //
 // Writers covered, one test each: (1) the cleanup effect on an in-app leave,
 // (2) the popstate re-projection on a native same-document hash navigation,
@@ -26,6 +27,7 @@ import { createRouter, createHashHistory, RouterProvider } from '@tanstack/react
 
 vi.mock('@/components/chat/ChatScreen', () => ({ ChatScreen: () => null }))
 vi.mock('@/components/screens/SettingsScreen', () => ({ SettingsScreen: () => null }))
+vi.mock('@/components/screens/ProfileScreen', () => ({ ProfileScreen: () => null }))
 vi.mock('@/components/workspaces/WorkspaceSettingsTab', () => ({ WorkspaceSettingsTab: () => null }))
 
 vi.mock('framer-motion', () => ({
@@ -94,25 +96,26 @@ function makeRouter() {
   return createRouter({ routeTree, history: createHashHistory() })
 }
 
-async function mountOnChat(hash = '#/workspaces/ws-1/chat') {
+async function mountOnChat(hash = '#/workspaces/ws-1/chat', expectedPath = '/workspaces/ws-1/chat') {
   window.location.hash = hash
   const client = makeClient()
   const router = makeRouter()
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>)
   await waitFor(() => expect(router.state.status).toBe('idle'), { timeout: 5000 })
-  await waitFor(() => expect(router.state.location.pathname).toBe(hash.slice(1).split('?')[0]), { timeout: 5000 })
+  await waitFor(() => expect(router.state.location.pathname).toBe(expectedPath), { timeout: 5000 })
   return { router, client }
 }
 
-/** Wait for the router to report Settings, then watch the search for a polled
- * window: a writer that fires late (after the route committed) still fails. */
+/** The legacy Settings request must retain its FR-003 destination. Keep the
+ * original polled window so a writer after the redirect commits still fails. */
 async function expectSettingsKeepsTab(router: TestRouter) {
-  await waitFor(() => expect(router.state.location.pathname).toBe('/settings'), { timeout: 5000 })
+  await waitFor(() => expect(router.state.location.pathname).toBe('/profile'), { timeout: 5000 })
   await waitFor(() => expect(router.state.status).toBe('idle'), { timeout: 5000 })
   const until = Date.now() + 600
   while (Date.now() < until) {
-    expect(router.state.location.search).toEqual({ tab: 'chat' })
-    expect(window.location.hash).toBe('#/settings?tab=chat')
+    expect(router.state.location.search).toEqual({})
+    expect(router.state.location.hash).toBe('chat-display')
+    expect(window.location.hash).toBe('#/profile#chat-display')
     await act(async () => { await new Promise((r) => setTimeout(r, 25)) })
   }
 }
@@ -137,7 +140,7 @@ describe('leaving the workspace chat keeps the destination route query', () => {
   })
 
   it('browser Back from chat to /settings?tab=chat (popstate writer)', async () => {
-    const { router, client } = await mountOnChat('#/settings?tab=chat')
+    const { router, client } = await mountOnChat('#/settings?tab=chat', '/profile')
     act(() => { void router.navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId: 'ws-1' } }) })
     await waitFor(() => expect(router.state.location.pathname).toBe('/workspaces/ws-1/chat'), { timeout: 5000 })
     act(() => { window.history.back() })
