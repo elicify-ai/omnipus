@@ -224,7 +224,7 @@ These retry, waiting and recovered notices are live only: they are not saved in 
 
 After a gateway upgrade, reload every browser tab that stayed open across it; the "New version available — refresh to update" message asks for this. Until it is reloaded, such a tab does not yet show the new helper retry lines, because it still runs the previous copy of the web app. It also refuses server messages that contain parts it does not recognise, so if the connection reconnects before the reload, the tab can miss approvals, questions and secret requests that are still waiting, or keep showing one that is no longer waiting. A reload shows the current state.
 
-If the last attempt also fails, the turn ends with the cause in plain words — for example "We couldn't reach the model provider" — and your message stays in the chat, so you can retry or switch models.
+If the last attempt also fails, the turn ends with one line that names the provider, its address, what went wrong and one fix — for example "I couldn't reach OpenRouter (openrouter.ai): connection refused. Fix: check your network or proxy." when the provider could not be reached, or "OpenRouter (openrouter.ai) answered with an error: "…". Fix: retry in a moment; if it repeats, switch model." when the provider answered with an error, quoting the provider's own words when it sent any. The line never shows a status code; open Verbose chat for the technical details. Your message stays in the chat, so you can retry or switch models.
 
 What is not retried:
 

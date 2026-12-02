@@ -974,7 +974,7 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 		if class, _, ok := providers.ClassifyFailure(providerErrorCause(pe)); ok {
 			llm.FailureClass = string(class)
 		}
-		if sentence := providerMessageFor(code, pe.Provider, pe.Model); sentence != "" {
+		if sentence := providerSentence(code, sentenceFactsOf(pe)); sentence != "" {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}
@@ -1232,7 +1232,7 @@ func TranslateTurnError(err error) LLMError {
 		llm.Code = CodeNetwork
 		llm.Message = defaultUserMessage(CodeNetwork)
 		llm.Retryable = isRetryable(CodeNetwork)
-		if sentence := providerMessageFor(CodeNetwork, llm.Provider, llm.Model); sentence != "" {
+		if sentence := providerSentence(CodeNetwork, turnSentenceFacts(pe, llm)); sentence != "" {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}
@@ -1262,7 +1262,7 @@ func TranslateTurnError(err error) LLMError {
 		llm.Code = code
 		llm.Message = defaultUserMessage(llm.Code)
 		llm.Retryable = false
-		if sentence := providerMessageFor(llm.Code, llm.Provider, llm.Model); sentence != "" {
+		if sentence := providerSentence(llm.Code, turnSentenceFacts(pe, llm)); sentence != "" {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}

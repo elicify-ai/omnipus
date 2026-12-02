@@ -2,7 +2,6 @@ package agent
 
 import (
 	"errors"
-	"fmt"
 	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -50,30 +49,6 @@ var networkReasonWords = map[string]string{
 // mainLineQuoteMaxRunes caps a provider quote on the main line (§13.3:
 // 300 code points + "…").
 const mainLineQuoteMaxRunes = 300
-
-// RetryCauseText is the server `text` of a provider_retry frame: the §13.2
-// N2 retrying sentence without the retry clause (the client appends
-// "Retrying in … (attempt n of max)…" from the typed facts, R2-MAJ-006).
-//
-//	network, cause observed: I can't reach {provider}: {reason}.
-//	API:                     {provider} answered with an error: "{provider_says}".
-//	                         ({provider} answered with an error. when no words)
-//	no cause known yet:      I can't get a reply from {provider} yet.
-func RetryCauseText(providerID, failureClass, failureReason, providerSays string) string {
-	name := scrubDetailText(providers.DisplayName(providerID))
-	switch failureClass {
-	case string(providers.FailureClassNetwork):
-		if words, ok := networkReasonWords[failureReason]; ok {
-			return fmt.Sprintf("I can't reach %s: %s.", name, words)
-		}
-	case string(providers.FailureClassAPI):
-		if says := mainLineQuote(providerSays); says != "" {
-			return name + " answered with an error: \"" + says + "\"."
-		}
-		return name + " answered with an error."
-	}
-	return fmt.Sprintf("I can't get a reply from %s yet.", name)
-}
 
 // mainLineQuote shortens a provider quote to the main-line cap.
 func mainLineQuote(says string) string {

@@ -712,28 +712,35 @@ console.log(`Generated ${wsSchemasOutPath} (${wsSchemasOutput.split("\n").length
 // catalogue are exhaustive and consistent by construction rather than by review.
 
 /**
- * The CLOSED slot vocabulary for provider_message templates (provider-messages
- * spec §6). Mirrored in scripts/gen-asyncapi-go/usermessages.go — keep the two
- * sets identical. Codegen aborts on any other slot, so a template can never
- * silently render a raw "{oops}".
+ * The ONE closed slot vocabulary for every catalogue sentence — message,
+ * provider_message, provider_message_quoted, variants and the neutral twins
+ * (notifications spec §13.2 bullet 2): the omnipus-voice skill's "Naming
+ * things" list, plus {host} and {fix} (VS-3), plus {cli} (#1857). Mirrored in
+ * scripts/gen-asyncapi-go/usermessages.go (slotVocabulary) — keep the two
+ * sets identical. Codegen aborts on any other slot.
  */
-const PROVIDER_MESSAGE_SLOTS = new Set([
-  "{provider}",
-  "{model}",
-  "{attempt}",
-  "{max}",
-  "{countdown}",
-  "{answered_model}",
-  "{unavailable_model}",
+const SLOT_VOCABULARY = new Set([
+  "{provider}", "{model}", "{provider_says}", "{reason}", "{status}", "{n}",
+  "{seconds}", "{minutes}", "{tool}", "{agent}", "{path}", "{model_requested}",
+  "{model_used}", "{limit_name}", "{value}", "{task}", "{attempt}", "{max}",
+  "{countdown}", "{answered_model}", "{unavailable_model}", "{host}", "{fix}",
+  "{cli}",
 ])
+const PROVIDER_MESSAGE_SLOTS = SLOT_VOCABULARY
+const MESSAGE_SLOTS = SLOT_VOCABULARY
 
 /**
- * The CLOSED slot vocabulary for `message` and `variants` sentences (#1857,
- * notifications spec §13.8): facts the server fills at the emit site.
- * Mirrored in scripts/gen-asyncapi-go/usermessages.go (messageSlots) — keep
- * the two sets identical.
+ * The closed list of values the `{fix}` slot may take (notifications spec
+ * §13.2). An x-user-message-fixes value outside it aborts codegen. Mirrored in
+ * scripts/gen-asyncapi-go/usermessages.go (closedFixSentences).
  */
-const MESSAGE_SLOTS = new Set(["{cli}", "{model}", "{n}", "{minutes}"])
+const CLOSED_FIX_SENTENCES = new Set([
+  "check your network or the provider's address in Settings → Providers.",
+  "check your proxy or certificate settings.",
+  "check your network or proxy.",
+  "retry in a moment; if it repeats, switch model.",
+  "retry; if it happens again, switch model.",
+])
 
 /** Throw unless `text` has balanced braces and only MESSAGE_SLOTS slots. */
 function validateMessageSlots(where, text) {
@@ -880,6 +887,18 @@ function extractUserMessageCatalogue(allSchemas, schemaName) {
       }
     }
     validateMessageSlots(`${schemaName}.x-user-messages.${code}: message`, entry.message);
+    let providerMessageQuoted = "";
+    if (entry.provider_message_quoted !== undefined && entry.provider_message_quoted !== null) {
+      const q = entry.provider_message_quoted;
+      if (typeof q !== "string" || q.trim() === "") {
+        throw new Error(`${schemaName}.x-user-messages.${code}: provider_message_quoted must be a non-empty string when present`);
+      }
+      validateMessageSlots(`${schemaName}.x-user-messages.${code}: provider_message_quoted`, q);
+      if (!q.includes("{provider_says}")) {
+        throw new Error(`${schemaName}.x-user-messages.${code}: provider_message_quoted must carry the {provider_says} slot`);
+      }
+      providerMessageQuoted = q;
+    }
     const variants = {};
     if (entry.variants !== undefined && entry.variants !== null) {
       if (typeof entry.variants !== "object" || Array.isArray(entry.variants) || Object.keys(entry.variants).length === 0) {
@@ -895,7 +914,7 @@ function extractUserMessageCatalogue(allSchemas, schemaName) {
       }
     }
     validateNeutralForms(`${schemaName}.x-user-messages.${code}`, entry, variants);
-    entries.push({ code, message: entry.message, attribution: entry.attribution, providerMessage, variants });
+    entries.push({ code, message: entry.message, attribution: entry.attribution, providerMessage, providerMessageQuoted, variants });
     seen.add(code);
   }
 
@@ -904,7 +923,24 @@ function extractUserMessageCatalogue(allSchemas, schemaName) {
     throw new Error(`${schemaName}.x-user-messages: entries for codes not in the enum: ${orphans.join(", ")}`);
   }
 
-  return { attributions, entries };
+  const fixes = {};
+  const rawFixes = schema["x-user-message-fixes"];
+  if (rawFixes !== undefined && rawFixes !== null) {
+    if (typeof rawFixes !== "object" || Array.isArray(rawFixes) || Object.keys(rawFixes).length === 0) {
+      throw new Error(`${schemaName}.x-user-message-fixes: must be a non-empty mapping of fix key → Fix sentence`);
+    }
+    for (const key of Object.keys(rawFixes).sort()) {
+      if (key.trim() === "") throw new Error(`${schemaName}.x-user-message-fixes: fix keys must be non-empty`);
+      if (!CLOSED_FIX_SENTENCES.has(rawFixes[key])) {
+        throw new Error(
+          `${schemaName}.x-user-message-fixes: fix "${key}" value ${JSON.stringify(rawFixes[key])} is not in the closed {fix} list (notifications spec §13.2)`,
+        );
+      }
+      fixes[key] = rawFixes[key];
+    }
+  }
+
+  return { attributions, entries, fixes };
 }
 
 const catalogue = extractUserMessageCatalogue(schemas, "LLMError");
@@ -967,10 +1003,29 @@ const messageLines = [
   "}",
   "",
   "/**",
+  " * The quoted form for codes that carry one: the sentence used when the",
+  " * provider's own message (provider_says) was received (notifications spec",
+  " * §13.2). Always carries {provider_says}. The Go half is",
+  " * LLMErrorProviderMessagesQuoted in llm_error_messages.gen.go.",
+  " */",
+  "export const llmErrorProviderMessagesQuoted: Partial<Record<LLMErrorCode, string>> = {",
+  ...catalogue.entries.filter((e) => e.providerMessageQuoted !== "").map((e) => `  ${e.code}: ${JSON.stringify(e.providerMessageQuoted)},`),
+  "}",
+  "",
+  "/**",
+  " * Fix key → the Fix sentence that fills the closed {fix} slot (notifications",
+  " * spec §13.2). Codegen rejects any value outside the spec's closed list. The",
+  " * Go half is LLMErrorFixes in llm_error_messages.gen.go.",
+  " */",
+  "export const llmErrorFixes: Record<string, string> = {",
+  ...Object.keys(catalogue.fixes).sort().map((k) => `  ${k}: ${JSON.stringify(catalogue.fixes[k])},`),
+  "}",
+  "",
+  "/**",
   " * Catalogue variants (#1857, notifications spec §13.8): variant key → sentence",
   " * for the codes whose instance classes need different sentences. A code absent",
-  " * from this map has only its catalogue message. Sentences may carry the closed",
-  " * message slots ({cli} {model} {n} {minutes}). The Go half is",
+  " * from this map has only its catalogue message. Sentences may carry slots",
+  " * from the one closed vocabulary (§13.2). The Go half is",
   " * LLMErrorMessageVariants in llm_error_messages.gen.go.",
   " */",
   "export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string, string>>> = {",

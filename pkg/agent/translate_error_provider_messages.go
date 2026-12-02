@@ -86,21 +86,14 @@ func isModelRetiredBody(body string, status int) bool {
 	return false
 }
 
-// providerMessageFor assembles the §6 sentence for code with the provider's
-// display name and failing model substituted into their slots. Every slot
-// must have a fact; otherwise keep the catalogue copy, never a literal slot.
+// providerMessageFor assembles the code's provider-naming catalogue sentence
+// from identity alone (no provider message, no failure cause): the provider
+// form, or the N2 final form with the provider's host where the code has one
+// (§13.2). Every slot must have a fact; otherwise "" (keep the catalogue copy).
 func providerMessageFor(code LLMErrorCode, providerID, modelID string) string {
-	if providerID == "" {
-		return ""
-	}
-	tmpl, ok := generated.LLMErrorProviderMessages[string(code)]
-	if !ok || (strings.Contains(tmpl, "{model}") && modelID == "") {
-		return ""
-	}
-	return strings.NewReplacer(
-		"{provider}", scrubDetailText(providers.DisplayName(providerID)),
-		"{model}", scrubDetailText(modelID),
-	).Replace(tmpl)
+	return providerSentence(code, providerSentenceFacts{
+		provider: providerID, model: modelID, host: providerHost(providerID),
+	})
 }
 
 // WireLLMError is the ONE assembly point from an ErrorPayload to the
