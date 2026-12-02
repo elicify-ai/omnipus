@@ -13,14 +13,15 @@ package config
 // "`tools.manifest.compressed`, `tools.manifest.preview_all_lazy`, every
 // `deferred` and the old trust word removed".
 //
-// The existing pins cover only the REFUSAL surface (C-22: a PUT or set_config
-// body naming a retired key is refused — retired_tool_loading_put_config_
-// red_test.go, retired_tool_loading_by_name_test.go, the pkg/sysagent/tools
-// SetConfig reds) and the in-memory load drop (dropRetiredToolLoadingKeys,
-// which explicitly leaves config.json itself unchanged). No test pinned the
-// file bytes: this one does, through the one writer the spec names as the
-// conversion's site. RED today: nothing removes the keys from the written
-// file, so the written config.json still holds them.
+// The existing pins covered only the REFUSAL surface (C-22: a PUT or
+// set_config body naming a retired key is refused —
+// retired_tool_loading_put_config_red_test.go, retired_tool_loading_by_name_
+// test.go, the pkg/sysagent/tools SetConfig reds). No test pinned the file
+// bytes: this one does, through the one writer the spec names as the
+// conversion's site. RED in round 26 (nothing removed the keys from the
+// written file, so the written config.json still held them); green since the
+// writer strips the stored document at the start of every write — the writer
+// removes the keys in the same write, spec lines 206 and 209.
 
 import (
 	"encoding/json"
@@ -37,8 +38,10 @@ import (
 // present in a config.json document, as sorted dotted paths. Keys are matched
 // case-insensitively, the way encoding/json binds them: a "Tools" case
 // variant section is kept by detectUnknownConfigFields and re-served by
-// Config.MarshalJSON (the comment on dropRetiredToolLoadingKeys), so its
-// retired leaves count exactly like the lower-case ones.
+// Config.MarshalJSON, so its retired leaves count exactly like the
+// lower-case ones; the writer strips the retired leaves from every such
+// section in the same write (spec lines 206 and 209), and removes a
+// case-variant section the strip leaves empty.
 func retiredToolLoadingLeafPaths(t *testing.T, raw []byte) []string {
 	t.Helper()
 	var doc map[string]any
