@@ -1,7 +1,7 @@
 // Landing — the Export & Import page's two entry cards (spec "UI Screens and
-// States": heading "Export & Import", **Start export** ("Save one of your
-// agents as a bundle file."), **Start import** ("Add an agent from a bundle
-// file.")); outside the self-hosted edition the page shows the unavailable
+// States": heading "Export & Import", **Start export** ("Save one or more of
+// your agents as a bundle file."), **Start import** ("Add one or more agents
+// from a bundle file.")); outside the self-hosted edition the page shows the unavailable
 // notice instead and offers no wizard.
 import { useEffect, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
@@ -41,7 +41,7 @@ export function ExportImportLanding() {
         <Card>
           <CardHeader>
             <CardTitle>Import</CardTitle>
-            <CardDescription>Add an agent from a bundle file.</CardDescription>
+            <CardDescription>Add one or more agents from a bundle file.</CardDescription>
           </CardHeader>
           <CardContent>
             <Button onClick={() => void navigate({ to: EXPORT_IMPORT_PATH, search: { wizard: 'import', step: 'file' } })}>

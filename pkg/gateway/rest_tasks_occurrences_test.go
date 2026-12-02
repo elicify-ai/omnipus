@@ -193,6 +193,10 @@ func advanceTaskToDone(t *testing.T, api *restAPI, id string) {
 		// pkg/gateway (CI 2 Dec 2026: two subtests stopped at about 10.8 s on the B2
 		// branch). The cause of the slowdown is under investigation. The run must still
 		// reach done or failed, so a real hang still fails here.
+		// Root cause: narrowed, not proven (report
+		// /workspace/logs/b2-build/report-rootcause-race.md; tracked as item 42 on
+		// the Project Manager's founder follow-up list, no issue filed yet).
+		// Founder Q79.
 		require.Eventually(t, func() bool {
 			s := getTaskStatus(t, api, id)
 			return s == gen.TaskStatusDone || s == gen.TaskStatusFailed

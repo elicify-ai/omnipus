@@ -12,6 +12,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Check } from '@phosphor-icons/react'
+import { cn } from '@/lib/utils'
 import { fetchAgents, type Agent } from '@/lib/api'
 import { createPackageExportPlan, packageErrorAgentId, packageErrorMessage } from '@/lib/api/packages'
 import { Badge } from '@/components/ui/badge'
@@ -170,10 +171,11 @@ export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed 
                 const label = duplicateNames.has(agent.name) ? `${agent.name} (${agent.id.slice(0, 8)})` : agent.name
                 const ticked = chosenSet.has(agent.id)
                 const unavailable = !ticked && atCap
+                const disabled = unavailable || plan.isPending
                 return (
                   <label
                     key={agent.id}
-                    className="flex cursor-pointer items-start gap-[var(--space-2-5)] rounded-[var(--radius-small)] px-[var(--space-2)] py-[var(--space-1)] has-[:disabled]:cursor-not-allowed"
+                    className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[var(--space-2-5)] gap-y-[var(--space-1)] rounded-[var(--radius-small)] px-[var(--space-2)] py-[var(--space-1)] has-[:disabled]:cursor-not-allowed"
                   >
                     {/*
                       A native checkbox, not the catalogued Radix Checkbox: this
@@ -185,18 +187,23 @@ export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed 
                       catalogued Checkbox's look (src/components/ui/checkbox.tsx:
                       border and surface when unticked, accent fill with a dark
                       tick when ticked, the same forced-colors pairs) instead of
-                      the browser's white native box.
+                      the browser's white native box. The disabled dim rides
+                      this wrapper, the catalogued Checkbox root's analogue, so
+                      box and tick fade together. The row is a two-column grid:
+                      the box shares the first grid row with the name line and
+                      is centred on it (whatever the badge's height), the
+                      description sits under the name in the second column.
                     */}
-                    <span className="relative mt-[var(--space-0-5)] flex h-4 w-4 shrink-0">
+                    <span className={cn('relative flex h-4 w-4 shrink-0', disabled ? 'opacity-50' : '')}>
                       <input
                         type="checkbox"
                         tabIndex={0}
                         checked={ticked}
-                        disabled={unavailable || plan.isPending}
+                        disabled={disabled}
                         aria-label={label}
                         aria-describedby={unavailable ? 'export-cap-note' : undefined}
                         onChange={(event) => toggle(agent.id, event.target.checked)}
-                        className="peer m-0 h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-sm border border-[var(--color-border)] bg-[var(--color-surface-1)] checked:border-[var(--color-accent)] checked:bg-[var(--color-accent)] checked:forced-colors:border-[HighlightText] checked:forced-colors:bg-[Highlight] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="peer m-0 h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-sm border border-[var(--color-border)] bg-[var(--color-surface-1)] checked:border-[var(--color-accent)] checked:bg-[var(--color-accent)] checked:forced-colors:border-[HighlightText] checked:forced-colors:bg-[Highlight] disabled:cursor-not-allowed"
                       />
                       <Check
                         size={10}
@@ -205,17 +212,15 @@ export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed 
                         className="pointer-events-none absolute inset-0 m-auto hidden text-[var(--color-primary)] peer-checked:block peer-checked:forced-colors:text-[HighlightText]"
                       />
                     </span>
-                    <span className="flex min-w-0 flex-col items-start gap-[var(--space-1)]">
-                      <span className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
-                        <span>{label}</span>
-                        {kind && <Badge variant="outline">{kind}</Badge>}
-                      </span>
-                      {agent.description && (
-                        <span className="whitespace-normal text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-                          {agent.description}
-                        </span>
-                      )}
+                    <span className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+                      <span>{label}</span>
+                      {kind && <Badge variant="outline">{kind}</Badge>}
                     </span>
+                    {agent.description && (
+                      <span className="col-start-2 justify-self-start whitespace-normal text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+                        {agent.description}
+                      </span>
+                    )}
                   </label>
                 )
               })}

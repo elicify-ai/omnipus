@@ -97,7 +97,7 @@ The wizard keeps a small note in this browser tab (never the bundle, a password 
 - Reload on Preview or Confirm while the upload is cancellable (not used yet, or the import was refused before anything changed): the wizard sends one cancel attempt for the upload, and its answer decides the screen. If the cancel ran, the page asks you to choose the file again ("The page was reloaded. Choose the file again."). Any other answer, or no answer, shows "Omnipus could not confirm what happened to this upload…": check the Team before importing again.
 - Reload, Back or Forward while the answer to an import is still awaited or unknown: no cancel is sent and Import is not sent again; the page says the import may have finished. Check the Team of the workspace you chose.
 - Reload on the Result when this tab stored the completed import: the summary is shown again under "Import finished".
-- A Result address without this tab's note (for example opened in another tab): the export and import page is shown.
+- A Result address without this tab's note (for example opened in another tab): the export and import page is shown, once with the note "This link shows an import result only in the tab where the import ran."
 - Reload on Review: the review is read again from Omnipus. A review older than 30 minutes, or one lost when Omnipus restarted, returns you to Choose with "The review expired. Check your choice and review again."
 
 ## How long an upload is kept

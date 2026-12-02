@@ -53,6 +53,7 @@ import { ImportConfirmStep } from './ImportConfirmStep'
 import { ImportResultStep, ImportUndoneResult } from './ImportResultStep'
 
 export const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
+export const RESULT_ADDRESS_NOTICE = 'This link shows an import result only in the tab where the import ran.'
 
 type ImportView =
   | { kind: 'file'; notices: string[] }
@@ -103,6 +104,9 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
       if (record?.phase === 'done' && record.result) {
         return { kind: 'finished', summary: record.result, workspaceId: record.workspace_id }
       }
+      // No finished record in this tab: the landing, with its one-time
+      // notice saying why no result is shown (claims nothing, sends nothing).
+      setLandingNotice(RESULT_ADDRESS_NOTICE)
       return { kind: 'landing' }
     }
     if ((s.step === 'preview' || s.step === 'confirm') && s.staging_id) {

@@ -95,7 +95,7 @@ function ExportImportContent() {
   // (ProfileScreen, SkillsScreen) the page fills it and owns the one
   // vertical scroll area, so tall steps stay reachable.
   return (
-    <div className="absolute inset-0 overflow-y-auto">
+    <div className="absolute inset-0 overflow-y-auto pb-[env(safe-area-inset-bottom,var(--space-0))]">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--space-4)] px-[var(--space-3)] py-[var(--space-4)]">
         {body}
       </div>
