@@ -3,12 +3,15 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -278,13 +281,17 @@ func TestHandleCancel_SecondClickOnAlreadyClaimedTurn_SendsNoAckFrame(t *testing
 //     cancel did not take effect — never a second "graceful" (which would
 //     claim progress that never happened).
 //
-// This is also this fix's MUTATION TARGET: reverting the OnLatchExpired
-// field in buildCancelHooks (websocket.go) makes step 4 time out (the base
-// agent-level Warn log in notifyLatchExpired still fires, unconditionally,
-// but no stop_notice is sent because notifyLatchExpired nil-checks the
-// hook before calling it) — a clean, real RED, not a panic.
-func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
+// D68 reconciliation (spec §31.1; landing-1 scope §1.6): the centre notice this
+// test used to assert is REMOVED — stop outcomes no longer produce centre
+// entries, and the honest wording moves to landing 2's chat system line
+// (§7.5). The test now pins the landing-1 contract: no notification-centre
+// frame, no terminal error, while the expiry path's own WARN log proves the
+// hook still fired.
+func TestHandleCancel_LatchExpiredUnfired_SendsNoCentreNotice(t *testing.T) {
 	// Not t.Parallel(): waits out a real multi-second timer (cancelPreArmTTL).
+	prevLog := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(latchExpiryLog, nil)))
+	t.Cleanup(func() { slog.SetDefault(prevLog) })
 	handler, _, al := newTestWSHandler(t)
 	configureStopNoticeTestUser(t, handler)
 	t.Cleanup(handler.Wait)
@@ -339,11 +346,17 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, dataB))
 
-	// Step 4: find A's honest notification among whatever else arrives (B's
-	// graceful ack may interleave). The scope and exact body remain asserted.
+	// Step 4 (D68, §31.1 / landing-1 §1.6): across the sweep window the expired
+	// latch must produce NO notification-centre frame — neither the retired
+	// flat `notification` kind nor the WP-0 notification_* family — and no
+	// terminal chat `error` frame either (a stop outcome is never a terminal
+	// error). The honest "did not take effect" wording moves to landing 2's
+	// chat system line (§7.5, out of this slice) — its absence here is the
+	// landing-1 contract, not a lost guarantee. The expiry path's own WARN is
+	// the instrument check: it proves the hook really fired, so the frame
+	// absence below cannot pass on a trigger that never ran.
 	deadline := time.Now().Add(3 * time.Second)
-	var found *genericWSTestFrame
-	for time.Now().Before(deadline) && found == nil {
+	for time.Now().Before(deadline) {
 		conn.SetReadDeadline(deadline) // errcheck rationale (out of errcheck scope; kept as documentation): test websocket conn deadline; a failure here only affects test timing, not correctness
 		_, raw, readErr := conn.ReadMessage()
 		if readErr != nil {
@@ -353,19 +366,33 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 		if json.Unmarshal(raw, &f) != nil {
 			continue
 		}
-		if f.Type == "notification" && f.SessionID == sessionA {
-			found = &f
-		}
+		assert.Falsef(t, bannedCentreFrameTypes[f.Type] || f.Type == "error",
+			"D68: an expired-unfired cancel latch must send no notification-centre "+
+				"frame and no terminal error; got type %q body %q", f.Type, f.Body)
 	}
+	assert.Contains(t, latchExpiryLog.String(), "an armed cancel latch expired",
+		"instrument check: the OnLatchExpired path must have run for this window")
+}
 
-	require.NotNil(t, found,
-		"an expired-unfired pre-registration cancel latch must produce an honest "+
-			"stop_notice for the session it stood in for — silence here means the "+
-			"user was told 'acknowledged' and never told it didn't happen")
-	assert.Equal(t, "stop_notice", found.NotificationType)
-	assert.Contains(t, found.Body, cancelLatchExpiredMessageSubstring,
-		"the message must honestly state the cancel did NOT take effect")
-	assert.Equal(t, "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.", found.Body)
+// latchExpiryLog captures the default slog output for the expiry window so the
+// test can prove the trigger fired even though it now asserts frame absence.
+var latchExpiryLog = &syncBuffer{}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // TestHandleCancel_FiredImmediately_NoLatchExpiredFalseAlarm is the
@@ -476,13 +503,19 @@ func TestHandleCancel_FiredImmediately_NoLatchExpiredFalseAlarm(t *testing.T) {
 		if f.Type == "cancel_stage" && f.Stage == "graceful" {
 			sawGraceful = true
 		}
-		if f.Type == "error" || f.Type == "notification" {
-			for _, text := range []string{f.Message, f.Body} {
-				assert.NotContains(t, text, cancelLatchExpiredMessageSubstring,
-					"a real, immediately-fired cancel (no latch ever armed) must "+
-						"never emit the OnLatchExpired 'did not take effect' message — "+
-						"doing so would be a false alarm on every successful Stop click")
-			}
+		// D68 + §6 own-actions rule (FR-022): a successful Stop is the user's
+		// own action — it produces NO notification-centre frame at all, of the
+		// retired flat kind or the WP-0 notification_* family. The scan covers
+		// the whole family so the guard cannot pass vacuously after the WP-0
+		// mechanical frame move.
+		assert.Falsef(t, bannedCentreFrameTypes[f.Type],
+			"a real, immediately-fired cancel must never produce a notification-"+
+				"centre frame; got type %q", f.Type)
+		if f.Type == "error" {
+			assert.NotContains(t, f.Message, cancelLatchExpiredMessageSubstring,
+				"a real, immediately-fired cancel (no latch ever armed) must "+
+					"never emit the OnLatchExpired 'did not take effect' message — "+
+					"doing so would be a false alarm on every successful Stop click")
 		}
 	}
 	assert.True(t, sawGraceful,
