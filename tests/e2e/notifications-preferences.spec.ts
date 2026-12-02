@@ -144,6 +144,16 @@ test('preferences: the tab, the rows and locks, auto-save, the workspace tri-sta
           case '/api/v1/workspaces':
             body = [WORKSPACE]
             break
+          case `/api/v1/workspaces/${WORKSPACE_ID}`:
+            // The workspace settings route reads the workspace detail on
+            // mount (Workspace) — the same row the list already returned.
+            body = WORKSPACE
+            break
+          case '/api/v1/providers/default-model':
+            // The shell reads the default-model pair on mount (DefaultModel
+            // schema, providers.ts::fetchDefaultModel) — a known edge.
+            body = { provider: 'fixture-provider', model: 'fixture-model' }
+            break
           case `/api/v1/workspaces/${WORKSPACE_ID}/instructions`:
             body = { content: '', revision: 'a'.repeat(64) }
             break
@@ -173,6 +183,47 @@ test('preferences: the tab, the rows and locks, auto-save, the workspace tri-sta
             break
           case '/api/v1/gateway/god-mode':
             body = { enabled: false, persisted: false, supported: true, available: true }
+            break
+          case '/api/v1/providers/catalog':
+            // Shell-mounted catalog read (fetchProvidersCatalog,
+            // ProvidersCatalog schema) — observed on the same AppShell mount
+            // in the red5 centre journey. Minimal schema-valid document.
+            body = {
+              schema_version: '2.0.0',
+              version: 'v2026.12.2',
+              updated_at: '2026-12-01T00:00:00Z',
+              source: 'journey-fixture',
+              default_resize_limits: { long_edge_px: 2048, max_bytes: 10_485_760 },
+              providers: [
+                {
+                  id: 'fixture-provider',
+                  name: 'Fixture Provider',
+                  company: 'Fixture',
+                  api: 'https://fixture.invalid/v1',
+                  tier: 'standard',
+                  auth_methods: ['api_key'],
+                  aliases: [],
+                  locality: 'cloud',
+                  models: [],
+                },
+              ],
+              served_from: 'embedded',
+              stale: false,
+            }
+            break
+          case '/api/v1/security/sandbox-status':
+            // App-layout sandbox status read (SandboxStatus schema,
+            // src/lib/api/security.ts) — same shell mount evidence.
+            body = { backend: 'none', available: false, kernel_level: false, policy_applied: false, seccomp_enabled: false, bind_ports_count: 0 }
+            break
+          case '/api/v1/commands':
+            // Slash-palette prefetch (fetchCommands, tolerant per-item parse).
+            body = []
+            break
+          case '/api/v1/providers':
+            // W13(c): the shell reads the providers list on mount — a known
+            // edge, not an unexpected one.
+            body = []
             break
           default:
             unexpectedEdges.push(`${method} ${path}`)
