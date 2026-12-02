@@ -169,6 +169,12 @@ describe('/export-import — preselect (Dataset D3 rows 5–7, US-3.3)', () => {
 const VERTICAL_SCROLL_STYLE =
   /\boverflow-y-\[?(?:auto|scroll)\]?|\boverflow-\[?(?:auto|scroll)\]?/
 
+// The safe-area bottom pad the other full-screen scroll containers carry
+// (ProfileScreen.tsx::ProfileScreen, SkillsScreen.tsx): the exact literal
+// the convention uses, asserted as one class token so a different inset
+// fallback cannot pass for it.
+const SAFE_AREA_BOTTOM_PAD = 'pb-[env(safe-area-inset-bottom,var(--space-0))]'
+
 function carriesVerticalScroll(element: Element): boolean {
   const classes = typeof element.className === 'string' ? element.className : ''
   if (VERTICAL_SCROLL_STYLE.test(classes)) return true
@@ -209,6 +215,25 @@ describe('/export-import — the page scrolls (visual-QA finding F1)', () => {
       scroller,
       'no element between the Choose step and the route root carries a vertical scroll style (overflow-y-auto or equivalent) — with more agents than fit the window the list and the Review button cannot be scrolled to (visual-QA finding F1)',
     ).not.toBeNull()
+  })
+
+  // Gate round 3 (frontend review F-R2-1): the same scroll container also
+  // carries the safe-area bottom pad the other full screens put on their
+  // scroll area (ProfileScreen.tsx::ProfileScreen, SkillsScreen.tsx line
+  // ~174): without it the page's bottom content can sit under a device home
+  // indicator on notched screens. The class value is the shared convention's
+  // exact literal. jsdom proves the CLASS only, never the device rendering —
+  // the real inset behaviour stays the visual/Playwright surface.
+  it('[RED] the page scroll container also carries the safe-area bottom pad class', () => {
+    const view = renderPage()
+    const content = screen.getByRole('heading', { name: 'Export & Import' })
+    const scroller = verticalScrollContainer(content, view.container)
+    expect(scroller, 'the F1 scroll container is present to receive the pad class').not.toBeNull()
+    const classes = typeof scroller!.className === 'string' ? scroller!.className.split(/\s+/) : []
+    expect(
+      classes,
+      'the scroll container carries the safe-area bottom pad exactly as ProfileScreen and SkillsScreen do (frontend review F-R2-1)',
+    ).toContain(SAFE_AREA_BOTTOM_PAD)
   })
 })
 

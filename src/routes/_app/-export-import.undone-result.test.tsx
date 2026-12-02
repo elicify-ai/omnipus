@@ -37,6 +37,13 @@
 //   [guard] passes on the base and must stay true after the fix: a fresh
 //           mount of the Result address with no record shows the landing.
 //
+// Gate round 3 (PM ruling F-1 = A, 2026-12-02 15:17Z; spec line 371
+// clarification of the same day): the landing that answers a Result address
+// without this tab's finished record ALSO carries the one-time landing
+// notice — exact Chief-Architect wording, no claim about any import — for a
+// missing record and for a record whose phase is not done; a done record
+// keeps the finished view with no notice; the notice is one-shot.
+//
 // Deferred to CHECK (qa-lead RED stops at "red for the right reason"):
 // seeing the rows green on the fix, mutating the route/record logic to
 // confirm the rows die, and the full-suite execution-integrity checks.
@@ -102,12 +109,21 @@ vi.mock('@/lib/api/packages', async (importOriginal) => ({
 }))
 
 import { Route, validateExportImportSearch, type ExportImportSearch } from './export-import'
+import { setLandingNotice } from '@/components/export-import/shared'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
 import { useUiStore } from '@/store/ui'
 
 const STAGING_ID = 'S1'
 const WORKSPACE_ID = 'ws-general'
 const RECORD_KEY = 'omnipus.exportImport.import'
+
+// The notice the landing shows once for a Result address without this tab's
+// finished record — the spec's exact wording, character for character
+// (export-import-b1-spec.md line 371, Clarification 2026-12-02, B2 gate
+// round 3, Chief Architect and PM). It ends with a full stop and makes no
+// claim about any import. Never derived from the implementation: on the
+// base this text exists nowhere in production code.
+const RESULT_ADDRESS_NOTICE = 'This link shows an import result only in the tab where the import ran.'
 
 const WORKSPACES = [{ id: WORKSPACE_ID, name: 'General', is_default: true, pinned: false }]
 
@@ -246,6 +262,7 @@ beforeEach(() => {
   mockCancel.mockReset()
   rememberIdentityMode('local')
   useUiStore.setState({ addToast: vi.fn() as unknown as () => void })
+  setLandingNotice(undefined) // module-level one-shot notice must not leak between rows
   sessionStorage.clear()
   document.cookie = 'csrf=b2-undone-result-test; path=/'
 })
@@ -354,5 +371,131 @@ describe('F3 companion: a fresh mount of the Result address without a record cla
     })
     const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
     expect(packageCalls, 'a recordless Result address sends no package request').toEqual([])
+  })
+})
+
+describe('F-1 (gate round 3): the landing that answers a Result address without this tab\'s finished record carries the one-time notice', () => {
+  it('[RED] a recordless Result address shows the landing WITH the one-time notice (exact spec wording), still claiming nothing and sending no package request', async () => {
+    // Spec line 371, Clarification 2026-12-02: the landing then shows the
+    // one-time notice with the exact wording; it makes no claim about any
+    // import and sends no request. The claim rule itself is unchanged and
+    // stays asserted here (the [guard] sibling keeps passing on its own).
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      throw new Error(`unexpected fetch in test: ${String(url)}`)
+    })
+    publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: STAGING_ID }))
+    renderPage()
+
+    expect(screen.getByRole('heading', { name: 'Export & Import' }), 'the landing is shown').toBeInTheDocument()
+    expect(screen.queryByText('Import finished'), 'no completion claim').toBeNull()
+    expect(screen.getByText(RESULT_ADDRESS_NOTICE), 'the one-time landing notice shows with the exact spec wording').toBeInTheDocument()
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
+    expect(packageCalls, 'the recordless Result address sends no package request even with its notice').toEqual([])
+  })
+
+  it('[RED] a Result address with this tab\'s record still previewed (not done) shows the same landing WITH the same notice', async () => {
+    // The PM ruling (F-1 = A): "a record whose phase is not done" lands the
+    // same way as a missing record. 'previewed' is the not-done phase that
+    // cannot collide with scenario 10 (whose subject is an Import already
+    // sent): this upload was never sent. An apply_sent record at a result
+    // address is deliberately NOT asserted here — scenario 10 and the
+    // ruling can be read two ways for it (flagged to team-lead, not
+    // guessed by a test).
+    sessionStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({ staging_id: STAGING_ID, phase: 'previewed', written_at: new Date().toISOString() }),
+    )
+    // A live previewed record makes the wizard schedule one silent
+    // leave-cancel after unmount (US-7). The double answers it so the row
+    // ends quietly; its answer is read by nothing asserted in this row.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const u = String(url)
+      const method = String((init as RequestInit | undefined)?.method ?? 'GET').toUpperCase()
+      if (u.includes(`/packages/import/${STAGING_ID}`) && method === 'DELETE') {
+        return new Response(null, { status: 204 })
+      }
+      throw new Error(`unexpected fetch in test: ${u}`)
+    })
+    publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: STAGING_ID }))
+    const view = renderPage()
+
+    expect(screen.getByRole('heading', { name: 'Export & Import' }), 'the landing is shown for the not-done record').toBeInTheDocument()
+    expect(screen.getByText(RESULT_ADDRESS_NOTICE), 'the same notice shows for the not-done record').toBeInTheDocument()
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
+    expect(packageCalls, 'the not-done record sends no package request while the landing shows').toEqual([])
+
+    // Leave while the double is still installed: the leave-cleanup's one
+    // silent cancel is answered here and nothing dangles into the next row.
+    await act(async () => {
+      view.unmount()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+  })
+
+  it('[guard] a Result address with this tab\'s done record shows the finished view and NO notice (finished view unchanged)', async () => {
+    // The ruling leaves the finished view untouched: phase done with a
+    // result shows the same result summary again (spec line 371, first
+    // half of scenario 9) and no landing notice.
+    sessionStorage.setItem(
+      RECORD_KEY,
+      JSON.stringify({
+        staging_id: STAGING_ID,
+        phase: 'done',
+        workspace_id: WORKSPACE_ID,
+        workspace_name: 'General',
+        result: { name: 'Writer', new_id: 'a-new-1', workspace_name: 'General', activation: 'instant', count: 1 },
+        written_at: new Date().toISOString(),
+      }),
+    )
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      throw new Error(`unexpected fetch in test: ${String(url)}`)
+    })
+    publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: STAGING_ID }))
+    renderPage()
+
+    expect(screen.getByText('Import finished'), 'the finished view is on screen').toBeInTheDocument()
+    expect(screen.getByText('Writer was added to General.'), 'the finished summary is unchanged').toBeInTheDocument()
+    expect(screen.queryByText(RESULT_ADDRESS_NOTICE), 'a done record shows no landing notice').toBeNull()
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
+    expect(packageCalls, 'the finished view sends no package request').toEqual([])
+  })
+
+  it('[RED] the notice is one-shot: after the landing has shown it once, a normal landing navigation shows no notice', async () => {
+    // The ruling's "one-time notice"; the landing consumes it once (shown,
+    // then cleared). Proven through a remount, which this harness allows:
+    // first open the recordless Result address, then re-mount the page on a
+    // plain landing address — the way a normal navigation arrives there.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      throw new Error(`unexpected fetch in test: ${String(url)}`)
+    })
+    publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: STAGING_ID }))
+    const first = renderPage()
+    expect(screen.getByText(RESULT_ADDRESS_NOTICE), 'the notice shows on the first landing').toBeInTheDocument()
+    await act(async () => {
+      first.unmount()
+    })
+
+    publishSearch(validateExportImportSearch({}))
+    renderPage()
+    expect(screen.getByRole('heading', { name: 'Export & Import' }), 'the landing is still the landing').toBeInTheDocument()
+    expect(screen.queryByText(RESULT_ADDRESS_NOTICE), 'the notice does not come back on the next landing').toBeNull()
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
+    expect(packageCalls, 'no package request across either landing').toEqual([])
   })
 })

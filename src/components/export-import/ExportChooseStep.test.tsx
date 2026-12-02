@@ -326,3 +326,69 @@ describe('Export Choose — unusable preselect (D3-5…7, US-3.3)', () => {
     })
   }
 })
+
+// Gate round 3 (frontend review F-R2-2, nit): a disabled AND ticked row must
+// dim its box and its tick TOGETHER. The catalogued Checkbox
+// (src/components/ui/checkbox.tsx) carries disabled:opacity-50 on the ROOT,
+// so its Check overlay fades with the box; the Choose row's native input
+// carries the dim on the input only, with the Check overlay a sibling — so
+// the one disabled+ticked state (the review pending over ticked rows)
+// shows a full-strength tick on a half-faded box. The dim must ride the
+// nearest shared ancestor of box and tick (the wrapper span, the native
+// row's analogue of the catalogued root). jsdom proves the CLASS only,
+// never the rendering.
+describe('Export Choose — a disabled ticked row dims box and tick together (F-R2-2)', () => {
+  /** The row's tick overlay svg — rendered beside the box inside the same wrapper. */
+  function tickOverlayOf(box: HTMLElement): Element {
+    const wrapper = box.parentElement
+    expect(wrapper, 'the box sits inside its row wrapper').not.toBeNull()
+    const svg = wrapper!.querySelector('svg')
+    expect(svg, 'the tick overlay svg is inside the same wrapper as the box').not.toBeNull()
+    return svg!
+  }
+
+  /** The nearest ancestor of `tick` that also contains `box` — the one element a shared dim can ride. */
+  function sharedDimCarrier(box: Element, tick: Element): Element | null {
+    let node: Element | null = tick.parentElement
+    while (node) {
+      if (node.contains(box)) return node
+      node = node.parentElement
+    }
+    return null
+  }
+
+  it('under a pending review the ticked (disabled) row\'s shared wrapper carries the dim, and an enabled row\'s does not', async () => {
+    // The review never answers, so the step stays with the plan pending —
+    // the one state where a ticked box is also disabled
+    // (disabled={unavailable || plan.isPending}, unavailable is never true
+    // for a ticked box).
+    mockPlanCreate.mockImplementation(() => new Promise(() => {}))
+    renderPage()
+    const writer = await screen.findByRole('checkbox', { name: /Writer/ })
+
+    // While the row is enabled, no dim rides its shared wrapper.
+    expect(
+      (writer.parentElement as Element).className,
+      'no dim on an enabled row\'s shared wrapper',
+    ).not.toMatch(/\bopacity-50\b/)
+
+    fireEvent.click(writer)
+    expect(writer).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Review' }))
+    expect(await screen.findByText('Preparing the review…'), 'the review is pending (the disabled+ticked state)').toBeInTheDocument()
+    // The pending re-render may replace the DOM node: re-read the row fresh.
+    const pendingWriter = screen.getByRole('checkbox', { name: /Writer/ }) as HTMLInputElement
+    expect(pendingWriter, 'the ticked box is disabled while the review is pending').toBeDisabled()
+    expect(pendingWriter, 'the box is still ticked while disabled').toBeChecked()
+
+    // The dim rides the shared ancestor of box and tick, so both fade
+    // together the way the catalogued Checkbox's root dims them.
+    const tick = tickOverlayOf(pendingWriter)
+    const carrier = sharedDimCarrier(pendingWriter, tick)
+    expect(carrier, 'box and tick share an ancestor that can carry their dim').not.toBeNull()
+    expect(
+      carrier!.className,
+      'the shared wrapper carries the opacity-50 dim so box and tick fade together (F-R2-2)',
+    ).toMatch(/\bopacity-50\b/)
+  })
+})
