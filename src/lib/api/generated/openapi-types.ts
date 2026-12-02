@@ -13708,8 +13708,8 @@ export interface components {
             config: components["schemas"]["AgentToolsCfg"];
             /** @description Per-tool effective policy entries. */
             tools: components["schemas"]["AgentToolEntry"][];
-            /** @description Skills & Tools spec C-4, C-23. One entry per skill this agent can use: its granted installed skills and the project skills of the workspaces it is mounted on, each with its key, own override, global and effective permission. Empty when there are none. */
-            skills: components["schemas"]["AgentSkillEntry"][];
+            /** @description Skills & Tools spec C-4, C-23 (renamed from skills by the Chief Architect ruling of 2026-12-02, so the read-only rows never share a name with the AgentSkillsCfg object in config.skills and in the PUT body). One entry per skill this agent can use: its granted installed skills and the project skills of the workspaces it is mounted on, each with its key, own override, global and effective permission. Empty when there are none. */
+            skill_entries: components["schemas"]["AgentSkillEntry"][];
             /**
              * @description Agent classification. Built-in roster (Mia / Jim / Ava / Admin) returns "core" with locked=true; legacy operator-supplied "system" entries remain for backward compatibility. User-created chat colleagues are "Main", native workers are "Subagent", and external-CLI workers are "subagent_3p" (distinguished from Subagent by executor.kind=external-cli). Informs the UI whether policy editing is allowed.
              * @example Main

@@ -8,7 +8,7 @@ required:
   - override_names
   - config
   - tools
-  - skills
+  - skill_entries
 additionalProperties: false
 properties:
   revision:
@@ -37,10 +37,13 @@ properties:
     description: Per-tool effective policy entries.
     items:
       $ref: AgentToolEntry.yaml
-  skills:
+  skill_entries:
     type: array
     description: >
-      Skills & Tools spec C-4, C-23. One entry per skill this agent can use:
+      Skills & Tools spec C-4, C-23 (renamed from skills by the Chief
+      Architect ruling of 2026-12-02, so the read-only rows never share a
+      name with the AgentSkillsCfg object in config.skills and in the PUT
+      body). One entry per skill this agent can use:
       its granted installed skills and the project skills of the workspaces
       it is mounted on, each with its key, own override, global and
       effective permission. Empty when there are none.

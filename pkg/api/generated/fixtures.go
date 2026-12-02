@@ -1805,7 +1805,7 @@ func FixtureAgentToolsResponse_Populated() AgentToolsResponse {
 		// harness validates with JSON Schema, which ignores OpenAPI 3.0
 		// `nullable`, so a null project_workspace or configured_policy
 		// cannot pass it.
-		Skills: []AgentSkillEntry{
+		SkillEntries: []AgentSkillEntry{
 			{
 				Key:              "project:w2/todo",
 				Name:             "todo",
@@ -1863,7 +1863,7 @@ func FixtureAgentToolsResponse_Edge() AgentToolsResponse {
 			},
 		},
 		// C-4: a project skill the agent tightens to Deny.
-		Skills: []AgentSkillEntry{
+		SkillEntries: []AgentSkillEntry{
 			{
 				Key:              "project:w1/notes",
 				Name:             "notes",

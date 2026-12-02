@@ -426,8 +426,8 @@ func (a *restAPI) HandleAgentToolsRegistry(w http.ResponseWriter, r *http.Reques
 			}{Servers: &mcpServers},
 			Skills: storedSkills,
 		},
-		Skills: skillEntries,
-		Tools:  toolEntries,
+		SkillEntries: skillEntries,
+		Tools:        toolEntries,
 	}
 	persistence := gen.AgentToolsResponsePersistenceStatusComplete
 	activation := gen.AgentToolsResponseActivationStatusActive

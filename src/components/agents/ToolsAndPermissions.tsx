@@ -587,16 +587,16 @@ export function ToolsAndPermissions({
       {agentId && agentToolsData && (
         <AgentSkillsGroup
           agentId={agentId}
-          skills={agentToolsData.skills ?? []}
+          skills={agentToolsData.skill_entries ?? []}
           overrides={skillOverrides ?? Object.fromEntries(
-            (agentToolsData.skills ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
+            (agentToolsData.skill_entries ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
           )}
           godMode={godOn}
           disabled={!toolsEditable || isExternal || !isDraftReady}
           onChange={(key, policy) => {
             if (!toolsEditable || isExternal || !isDraftReady) return
             const stored = Object.fromEntries(
-              (agentToolsData.skills ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
+              (agentToolsData.skill_entries ?? []).flatMap((skill) => (skill.configured_policy ? [[skill.key, skill.configured_policy]] : [])),
             ) as Record<string, ToolPolicy>
             setSkillOverrides({ ...(skillOverrides ?? stored), [key]: policy })
           }}
