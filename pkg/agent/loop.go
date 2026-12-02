@@ -242,9 +242,10 @@ type AgentLoop struct {
 	// reply (clear_held.go). Set once by the gateway's WS handler.
 	clearHeldHook  atomic.Pointer[ClearHeldFunc]
 	goalPausedHook atomic.Pointer[GoalPausedFunc]
-	// providerIncidentObserver receives every observed provider attempt
-	// outcome for the §14.3 incident tracker (SetProviderIncidentObserver).
-	providerIncidentObserver atomic.Pointer[ProviderIncidentObserver]
+	// incidents is the process's §14.3 incident tracker (IncidentTracker);
+	// incidentSink receives its actions (SetIncidentActionSink).
+	incidents    incidentTrackerHolder
+	incidentSink atomic.Pointer[IncidentActionSink]
 	// goalOutcomeHook and goalResumedHook feed the notification centre
 	// (goal_outcome_notify.go). Set once by the gateway at boot.
 	goalOutcomeHook atomic.Pointer[GoalOutcomeFunc]

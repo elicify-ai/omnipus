@@ -13,64 +13,85 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
 
-// ProviderAttemptOutcome is one observed provider attempt as the incident
-// tracker needs it. Kind is "" for a failure that raises no incident (a
-// model-specific API condition, an unknown failure); a success has
-// Succeeded true and no kind.
-type ProviderAttemptOutcome struct {
-	ProviderID string
-	SessionID  string
-	Succeeded  bool
-	Kind       string
-	Reason     string
-	// Says is the provider's own words for the failure (capped), "" if none.
-	Says string
+// incidentTrackerHolder creates the loop's tracker on first use, so every
+// construction path of an AgentLoop has one without a constructor change.
+type incidentTrackerHolder struct {
+	once    sync.Once
+	tracker *notifications.IncidentTracker
 }
 
-// ProviderIncidentObserver receives every observed attempt outcome.
-type ProviderIncidentObserver func(ProviderAttemptOutcome)
+// IncidentTracker returns the loop's §14.3 incident tracker: one per agent
+// loop, which is one per gateway process. The agent feeds it every observed
+// provider attempt; the gateway seeds it at start-up and feeds it the
+// resource transitions (D73, D74).
+func (al *AgentLoop) IncidentTracker() *notifications.IncidentTracker {
+	if al == nil {
+		return nil
+	}
+	al.incidents.once.Do(func() { al.incidents.tracker = notifications.NewIncidentTracker(nil) })
+	return al.incidents.tracker
+}
 
-// SetProviderIncidentObserver installs the gateway's tracker feed; nil
-// removes it. Safe to call at any time.
-func (al *AgentLoop) SetProviderIncidentObserver(fn ProviderIncidentObserver) {
+// IncidentActionSink applies the tracker's actions (the gateway's centre
+// router). It must not block: it is called on the turn's path.
+type IncidentActionSink func([]notifications.IncidentAction)
+
+// SetIncidentActionSink installs the sink for the actions the agent-fed
+// observations produce; nil removes it. Without a sink the tracker still
+// runs and logs its WARN lines; its entries are simply not delivered.
+func (al *AgentLoop) SetIncidentActionSink(fn IncidentActionSink) {
 	if al == nil {
 		return
 	}
 	if fn == nil {
-		al.providerIncidentObserver.Store(nil)
+		al.incidentSink.Store(nil)
 		return
 	}
-	al.providerIncidentObserver.Store(&fn)
+	al.incidentSink.Store(&fn)
 }
 
-// reportIncidentOutcome reports one dispatched attempt (callStarted) to the
-// tracker feed. A cancelled attempt is not observed (§14.1 "Not observed").
+// reportIncidentOutcome feeds one dispatched attempt (callStarted) to the
+// tracker and hands the resulting actions to the sink. A cancelled attempt
+// is not observed (§14.1 "Not observed"); a failure of no incident kind
+// changes nothing.
 func (rt *agentLoopRunTurn) reportIncidentOutcome(providerID string, err error) {
-	if rt == nil || rt.al == nil || providerID == "" {
+	if rt == nil || rt.al == nil {
 		return
 	}
-	hook := rt.al.providerIncidentObserver.Load()
-	if hook == nil {
+	if providerID == "" && rt.ts != nil && rt.ts.agent != nil {
+		// An unpinned primary answers for the agent's configured provider,
+		// as callWithEffort names it.
+		providerID = rt.ts.agent.PrimaryEffortProvider
+	}
+	if providerID == "" {
+		// No provider identity to key an incident on (§14.3 keys by
+		// provider); the §14.2 WARN line still records the attempt.
 		return
 	}
-	out := ProviderAttemptOutcome{ProviderID: providerID}
-	if ts := rt.ts; ts != nil {
-		out.SessionID = ts.transcriptSessionID
-	}
+	tracker := rt.al.IncidentTracker()
+	var actions []notifications.IncidentAction
 	if err == nil {
-		out.Succeeded = true
-		(*hook)(out)
+		actions = tracker.ProviderSucceeded(providerID)
+	} else {
+		kind, reason, observed := incidentKindFor(err)
+		if !observed || kind == "" {
+			return
+		}
+		failure := notifications.ProviderFailure{Kind: kind, ProviderID: providerID, Reason: reason}
+		if ts := rt.ts; ts != nil {
+			failure.ChatID = ts.transcriptSessionID
+		}
+		if says := observedRetryCause(err).says; says != "" {
+			failure.Says = capUTF8(says, attemptProviderSaysMaxBytes)
+		}
+		actions = tracker.ProviderFailed(failure)
+	}
+	if len(actions) == 0 {
 		return
 	}
-	kind, reason, observed := incidentKindFor(err)
-	if !observed {
-		return
+	if sink := rt.al.incidentSink.Load(); sink != nil {
+		(*sink)(actions)
 	}
-	out.Kind, out.Reason = kind, reason
-	if says := observedRetryCause(err).says; says != "" {
-		out.Says = capUTF8(says, attemptProviderSaysMaxBytes)
-	}
-	(*hook)(out)
 }
 
 // incidentKindFor maps a failed dispatched attempt to its incident kind

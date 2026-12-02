@@ -1,10 +1,11 @@
-// incident_notify.go — the gateway half of the §14.3 incident tracker: one
-// tracker per gateway process, fed by the agent's per-attempt outcomes
-// (§14.2), the measured memory state (D74) and the disk observer on
-// fileutil.WriteFileAtomic (D73), applying the tracker's actions through the
-// centre router with the §13.6 neutral titles. One goroutine owns the feed,
-// so no producer blocks on the router's file I/O and the order of a source's
-// events is kept. It never writes a chat line.
+// incident_notify.go — the gateway half of the §14.3 incident tracker. The
+// tracker is the agent loop's (one per gateway process), fed by the agent's
+// per-attempt observations (§14.2); this file seeds it at start-up, feeds it
+// the measured memory state (D74) and the disk observer on
+// fileutil.WriteFileAtomic (D73), and applies its actions through the centre
+// router with the §13.6 neutral titles. One goroutine applies everything, so
+// no producer blocks on the router's file I/O and the order of each source's
+// actions is kept. It never writes a chat line.
 package gateway
 
 import (
@@ -23,11 +24,12 @@ import (
 )
 
 // incidentFeedQueueSize bounds the agent-side feeds; a full feed drops the
-// event and counts it (a dropped success delays a resolution until the next
-// observed attempt; it cannot invert one).
+// batch and counts it (the tracker's state is already updated, so a drop
+// loses one delivery, never the state; the next action of the same entry
+// carries the current content).
 const incidentFeedQueueSize = 1024
 
-// incidentNotifier owns one tracker and applies its actions.
+// incidentNotifier applies one tracker's actions.
 type incidentNotifier struct {
 	tracker  *notifications.IncidentTracker
 	store    *notifications.Store
@@ -36,24 +38,24 @@ type incidentNotifier struct {
 	dataDir  string
 	notifDir string
 
-	attempts chan agent.ProviderAttemptOutcome
-	memory   chan agent.MemoryState
-	dropped  atomic.Uint64
+	actions chan []notifications.IncidentAction
+	memory  chan agent.MemoryState
+	dropped atomic.Uint64
 }
 
-// newIncidentNotifier builds the notifier and seeds its tracker from the
-// store's unresolved incident entries (§14.3 "gateway restart"). dataDir is
-// the data folder whose writes count for the disk incident; its
+// newIncidentNotifier builds the notifier over tracker and seeds the tracker
+// from the store's unresolved incident entries (§14.3 "gateway restart").
+// dataDir is the data folder whose writes count for the disk incident; its
 // notifications/ subfolder is excluded in both directions.
 func newIncidentNotifier(store *notifications.Store, emitter notificationEmitter,
-	getCfg func() *config.Config, dataDir string, now func() time.Time,
+	getCfg func() *config.Config, dataDir string, tracker *notifications.IncidentTracker,
 ) *incidentNotifier {
 	n := &incidentNotifier{
-		tracker: notifications.NewIncidentTracker(now),
+		tracker: tracker,
 		store:   store, emitter: emitter, getCfg: getCfg,
 		dataDir:  filepath.Clean(dataDir),
 		notifDir: filepath.Join(filepath.Clean(dataDir), "notifications"),
-		attempts: make(chan agent.ProviderAttemptOutcome, incidentFeedQueueSize),
+		actions:  make(chan []notifications.IncidentAction, incidentFeedQueueSize),
 		memory:   make(chan agent.MemoryState, incidentFeedQueueSize),
 	}
 	if store != nil {
@@ -76,13 +78,13 @@ func startIncidentTracker(store *notifications.Store, al *agent.AgentLoop,
 	if store == nil || al == nil {
 		return nil
 	}
-	n := newIncidentNotifier(store, al, getCfg, dataDir, nil)
+	n := newIncidentNotifier(store, al, getCfg, dataDir, al.IncidentTracker())
 	disk, stopDisk := fileutil.StartDiskObserver()
-	al.SetProviderIncidentObserver(n.enqueueAttempt)
+	al.SetIncidentActionSink(n.enqueueActions)
 	agent.SetMemoryStateObserver(n.enqueueMemory)
 	go func() {
 		defer func() {
-			al.SetProviderIncidentObserver(nil)
+			al.SetIncidentActionSink(nil)
 			agent.SetMemoryStateObserver(nil)
 			stopDisk()
 		}()
@@ -91,12 +93,12 @@ func startIncidentTracker(store *notifications.Store, al *agent.AgentLoop,
 	return n
 }
 
-// enqueueAttempt is the agent's attempt feed: it never blocks a turn.
-func (n *incidentNotifier) enqueueAttempt(o agent.ProviderAttemptOutcome) {
+// enqueueActions is the agent's action feed: it never blocks a turn.
+func (n *incidentNotifier) enqueueActions(actions []notifications.IncidentAction) {
 	select {
-	case n.attempts <- o:
+	case n.actions <- actions:
 	default:
-		n.countDrop("provider attempt")
+		n.countDrop("provider incident")
 	}
 }
 
@@ -121,28 +123,14 @@ func (n *incidentNotifier) run(disk <-chan fileutil.WriteOutcome, done <-chan st
 		select {
 		case <-done:
 			return
-		case o := <-n.attempts:
-			n.handleAttempt(o)
+		case actions := <-n.actions:
+			n.apply(actions)
 		case s := <-n.memory:
 			n.handleMemory(s)
 		case w := <-disk:
 			n.handleWrite(w)
 		}
 	}
-}
-
-// handleAttempt feeds one observed attempt to the tracker.
-func (n *incidentNotifier) handleAttempt(o agent.ProviderAttemptOutcome) {
-	if o.Succeeded {
-		n.apply(n.tracker.ProviderSucceeded(o.ProviderID))
-		return
-	}
-	if o.Kind == "" {
-		return
-	}
-	n.apply(n.tracker.ProviderFailed(notifications.ProviderFailure{
-		Kind: o.Kind, ProviderID: o.ProviderID, Reason: o.Reason, ChatID: o.SessionID, Says: o.Says,
-	}))
 }
 
 // handleMemory feeds a memory-state change (D74): memory opens on

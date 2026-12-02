@@ -277,7 +277,7 @@ func (t *IncidentTracker) failLocked(kind, key, providerID, reason, chatID strin
 		inc.chats[chatID] = struct{}{}
 	}
 	t.incidents[key] = inc
-	logger.WarnCF("notifications", incidentLogPrefix(kind)+" incident started", map[string]any{
+	logger.WarnCF("notifications", incidentLogLine(kind, true), map[string]any{
 		"kind": kind, "provider": providerID, "reason": reason, "episode": string(op),
 	})
 	return []IncidentAction{t.actionLocked(op, inc)}
@@ -288,7 +288,7 @@ func (t *IncidentTracker) resolveLocked(inc *incident) time.Duration {
 	now := t.now()
 	d := now.Sub(inc.opened)
 	inc.open, inc.resolvedAt = false, now
-	logger.WarnCF("notifications", incidentLogPrefix(inc.kind)+" incident ended", map[string]any{
+	logger.WarnCF("notifications", incidentLogLine(inc.kind, false), map[string]any{
 		"kind": inc.kind, "provider": inc.provider, "duration_ms": d.Milliseconds(),
 		"attempts": inc.attempts, "affected_chat_count": len(inc.chats),
 	})
@@ -369,12 +369,21 @@ func (t *IncidentTracker) sortedKeysLocked() []string {
 	return keys
 }
 
-// incidentLogPrefix names the incident family in its WARN lines.
-func incidentLogPrefix(kind string) string {
-	if kind == TypeResourcesLow || kind == TypeConcurrencyReduced {
-		return "resource"
+// incidentLogLine is the WARN message of an incident's start or end: the
+// §14.3 "provider incident started" / "provider incident ended" lines for
+// the provider kinds, and the same lines named "resource" for the resource
+// kinds.
+func incidentLogLine(kind string, started bool) string {
+	resource := kind == TypeResourcesLow || kind == TypeConcurrencyReduced
+	switch {
+	case resource && started:
+		return "resource incident started"
+	case resource:
+		return "resource incident ended"
+	case started:
+		return "provider incident started"
 	}
-	return "provider"
+	return "provider incident ended"
 }
 
 func causesEqual(a, b []IncidentCause) bool {
