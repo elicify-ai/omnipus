@@ -44,6 +44,14 @@
 // missing record and for a record whose phase is not done; a done record
 // keeps the finished view with no notice; the notice is one-shot.
 //
+// Gate round 3, CHECK finding C5-2: the one-shot rule also holds across
+// address changes in ONE mounted page. The SPA is hash-routed with no
+// remount deps (src/main.tsx::router uses createHashHistory and sets no
+// defaultRemountDeps; this Route declares no remountDeps), so a second
+// recordless Result address re-renders the page in place and a following
+// plain Export & Import address is a normal landing navigation — it must
+// not inherit the notice the Result addresses armed.
+//
 // Deferred to CHECK (qa-lead RED stops at "red for the right reason"):
 // seeing the rows green on the fix, mutating the route/record logic to
 // confirm the rows die, and the full-suite execution-integrity checks.
@@ -114,6 +122,9 @@ import { rememberIdentityMode } from '@/lib/api/identityMode'
 import { useUiStore } from '@/store/ui'
 
 const STAGING_ID = 'S1'
+// A second, distinct recordless Result address for the same-mount sequence
+// rows (CHECK finding C5-2): S1 -> S2 -> the plain address, never unmounting.
+const SECOND_STAGING_ID = 'S2'
 const WORKSPACE_ID = 'ws-general'
 const RECORD_KEY = 'omnipus.exportImport.import'
 
@@ -497,5 +508,62 @@ describe('F-1 (gate round 3): the landing that answers a Result address without 
     })
     const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
     expect(packageCalls, 'no package request across either landing').toEqual([])
+  })
+
+  it('[guard] a second recordless Result address in the same mounted page still shows exactly one notice', async () => {
+    // One mount, two recordless Result addresses: the SPA is hash-routed with
+    // no remount deps (src/main.tsx::router, createHashHistory; this Route
+    // declares no remountDeps), so opening the second address re-renders the
+    // page in place — the way a real address change arrives. While the
+    // address is still a recordless Result address, the landing keeps
+    // explaining itself with exactly one notice (spec line 371, scenario 9).
+    // Whether the notice then LEAKS onto a normal landing is the next row.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      throw new Error(`unexpected fetch in test: ${String(url)}`)
+    })
+    publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: STAGING_ID }))
+    renderPage()
+    expect(screen.getAllByText(RESULT_ADDRESS_NOTICE), 'the first recordless Result address shows exactly one notice').toHaveLength(1)
+    await act(async () => {
+      publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: SECOND_STAGING_ID }))
+    })
+    expect(screen.getAllByText(RESULT_ADDRESS_NOTICE), 'the second recordless Result address still shows exactly one notice').toHaveLength(1)
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
+    expect(packageCalls, 'neither recordless Result address sends a package request').toEqual([])
+  })
+
+  it('[RED] after two recordless Result addresses in the same mounted page, a normal landing navigation shows no notice', async () => {
+    // The one-shot rule across address changes in one mounted page (CHECK
+    // finding C5-2): S1, then S2 — both recordless Result addresses, the page
+    // never unmounts — then the plain Export & Import address. That plain
+    // landing is a normal landing navigation: it must show NO notice, because
+    // the notice belongs to a Result address without this tab's finished
+    // record, not to the page (spec line 371). The remount sibling above
+    // proves the unmount path; this row proves the same-mount address path.
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      throw new Error(`unexpected fetch in test: ${String(url)}`)
+    })
+    publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: STAGING_ID }))
+    renderPage()
+    expect(screen.getAllByText(RESULT_ADDRESS_NOTICE), 'the first recordless Result address shows exactly one notice').toHaveLength(1)
+    await act(async () => {
+      publishSearch(validateExportImportSearch({ wizard: 'import', step: 'result', staging_id: SECOND_STAGING_ID }))
+    })
+    expect(screen.getAllByText(RESULT_ADDRESS_NOTICE), 'the second recordless Result address still shows exactly one notice').toHaveLength(1)
+    await act(async () => {
+      publishSearch(validateExportImportSearch({}))
+    })
+    expect(screen.getByRole('heading', { name: 'Export & Import' }), 'the plain Export & Import landing is shown').toBeInTheDocument()
+    expect(screen.queryByText(RESULT_ADDRESS_NOTICE), 'a normal landing visit must not inherit the Result-address notice').toBeNull()
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/packages/'))
+    expect(packageCalls, 'no package request across all three addresses').toEqual([])
   })
 })
