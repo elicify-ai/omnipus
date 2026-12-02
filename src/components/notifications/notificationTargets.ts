@@ -33,6 +33,9 @@ export const KIND_LABEL: Record<NotificationKind, string> = {
   resources_low: 'System resources low (memory, disk)',
   concurrency_reduced: 'Concurrency limit reduced because resources are low',
   knowledge_drift: 'Knowledge base search index rebuilt after drift',
+  // Kept until landing 2 (D68, spec §1.6 Out). It has no preference row, so
+  // this label is never shown in Settings; the centre shows the entry's own title.
+  stop_notice: 'Stop did not fully take effect',
 }
 
 /** §8.6 filter order and names. */
