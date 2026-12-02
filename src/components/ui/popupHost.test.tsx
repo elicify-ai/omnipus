@@ -21,7 +21,7 @@
 
 import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { ToastContainer } from '@/components/ui/toast-container'
 import { useNotificationsStore } from '@/store/notifications'
@@ -29,6 +29,7 @@ import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
+import { ApiError } from '@/lib/api-error'
 import type { WsConnection } from '@/lib/ws'
 import {
   makeChangedFrame,
@@ -42,6 +43,22 @@ const mockNavigate = vi.fn()
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
   return { ...actual, useNavigate: () => mockNavigate }
+})
+
+// §7.6 line 708: the §10.1 action's chat target is loaded through the normal
+// authenticated call BEFORE the move. This stand-in sits at the REST process
+// edge so the action's outcome is deterministic; everything else in the
+// module stays real (before red8 the real fetchSessionDetail ran against
+// jsdom's URL-less fetch, making the action's navigation timing accidental).
+const apiMocks = vi.hoisted(() => ({
+  fetchSessionDetail: vi.fn<(id: string) => Promise<unknown>>(),
+}))
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchSessionDetail: (id: string) => apiMocks.fetchSessionDetail(id),
+  }
 })
 
 const socket = { send: vi.fn<WsConnection['send']>() }
@@ -66,6 +83,7 @@ function expectShown(title: string, message: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  apiMocks.fetchSessionDetail.mockResolvedValue({})
   useNotificationsStore.setState({ byId: {}, order: [], unreadCount: 0 })
   useUiStore.setState({ notificationPanelOpen: false })
   act(() => {
@@ -318,7 +336,7 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
     expectShown('Control one', 'D68: the control pop-up is unaffected')
   })
 
-  it('one main action from target plus Dismiss; the action navigates and never approves in place (§10.1, D39)', () => {    render(<ToastContainer />)
+  it('one main action from target plus Dismiss; the action navigates and never approves in place (§10.1, D39)', async () => {    render(<ToastContainer />)
     act(() => {
       useChatStore.getState().handleFrame(
         popup('p-act', { type: 'approval_requested', severity: 'needs_you', title: 'Action notice', target: { screen: 'chat', session_id: 'sess-42' } }),
@@ -342,7 +360,10 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
     ).toBe(true)
 
     // D39: the action navigates; it never approves or denies in place.
+    // §7.6 line 708: the chat target is checked (authenticated load) before
+    // the move, so the navigation lands after the check resolves — awaited.
     fireEvent.click(actions[0]!)
+    await waitFor(() => expect(mockNavigate.mock.calls.length).toBeGreaterThan(0))
     expect(
       JSON.stringify(mockNavigate.mock.calls[0]?.[0] ?? ''),
       '§7.6/§10.1: the action navigates to the target (sess-42)',
@@ -354,6 +375,38 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
 
     fireEvent.click(dismiss[0]!)
     expect(popupsShowing('Action notice').length, '§10.1: Dismiss removes the pop-up').toBe(0)
+  })
+
+  it('a pop-up action whose chat is gone (404) says the §7.6 text, never navigates and never approves in place (§7.6 line 694, D39)', async () => {
+    apiMocks.fetchSessionDetail.mockRejectedValueOnce(new ApiError(404))
+    render(<ToastContainer />)
+    act(() => {
+      useChatStore.getState().handleFrame(
+        popup('p-gone', { type: 'approval_requested', severity: 'needs_you', title: 'Gone target', target: { screen: 'chat', session_id: 'sess-404' } }),
+      )
+    })
+    const toast = popupsShowing('Gone target')[0]
+    expect(toast, 'BLOCKED: §10.1 pop-up host not implemented').toBeDefined()
+    const dismiss = [...toast!.querySelectorAll('button')].filter((b) => b.getAttribute('aria-label') === 'Dismiss')
+    const actions = [...toast!.querySelectorAll('button')].filter(
+      (b) => !dismiss.includes(b) && (b.getAttribute('aria-label') ?? '') !== 'Dismiss',
+    )
+    expect(actions, 'setup: one main action from target').toHaveLength(1)
+
+    fireEvent.click(actions[0]!)
+    expect(
+      await screen.findByText('This chat no longer exists.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §7.6 target-gone not implemented — the pop-up path says "This chat no longer exists." on a 404',
+    ).not.toBeNull()
+    expect(mockNavigate, '§7.6 line 694: stays on the current screen — nothing navigates').not.toHaveBeenCalled()
+    expect(
+      socket.send,
+      'D39: the refused action still never approves or denies in place',
+    ).not.toHaveBeenCalled()
+    expect(
+      useNotificationsStore.getState().byId['p-gone'],
+      '§8.6 Target gone: the entry stays (not deleted)',
+    ).toBeDefined()
   })
 
   it('D70 + O-6: no pop-up when that chat is open AND the tab is visible; hidden tab pops; other session pops', () => {

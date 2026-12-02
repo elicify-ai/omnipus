@@ -125,8 +125,9 @@ describe('§9.3 save flows', () => {
     apiMocks.updateNotificationPreferences.mockRejectedValueOnce(new Error('network down'))
     renderScreen()
     const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches)
 
-    fireEvent.click(firstUnlockedOn(switches))
+    fireEvent.click(target)
     // §9.3 line 879 (clarified 2026-12-02): the indicator reads "Not saved."
     // and the Retry is a SEPARATE control after it — never the joined
     // "Not saved — Retry" sentence.
@@ -138,6 +139,22 @@ describe('§9.3 save flows', () => {
       screen.queryByRole('button', { name: 'Retry' }),
       '§9.3 line 879: the Retry is its own button next to the text',
     ).not.toBeNull()
+    // Visual check rerun I1 (TEAM-LEAD DESIGN PIN, not a spec line — the spec
+    // says only that "Not saved." with Retry shows): the failure renders
+    // INSIDE the changed row, exactly once — at 375 px the section top can be
+    // screens away from the row the user changed. The pin is the
+    // preferences-save-failure container and its containment in the changed
+    // row's li, not the exact slot within it.
+    const boxes = screen.getAllByTestId('preferences-save-failure')
+    expect(boxes.length, 'I1: the save failure appears exactly once on the screen').toBe(1)
+    const row = target.closest('li')
+    expect(row, 'setup: the changed control sits in a row li').not.toBeNull()
+    expect(
+      within(row!).getByTestId('preferences-save-failure'),
+      'I1: the failure is inside the changed row',
+    ).not.toBeNull()
+    expect(within(boxes[0]!).getByText('Not saved.'), 'I1: "Not saved." sits in the failure box').toBeInTheDocument()
+    expect(within(boxes[0]!).getByRole('button', { name: 'Retry' }), 'I1: Retry sits in the failure box').toBeInTheDocument()
   })
 
   it('409 preferences_changed: FormError "These settings changed in another tab." with Reload settings; the edit stays, and Reload applies the server\'s current (§7.3, §9.2, §9.3)', async () => {
@@ -170,6 +187,18 @@ describe('§9.3 save flows', () => {
       screen.queryByRole('button', { name: 'Reload settings' }),
       '§9.3: the conflict offers Reload settings',
     ).not.toBeNull()
+    // I1 (TEAM-LEAD DESIGN PIN, not a spec line): the conflict renders INSIDE
+    // the changed row, exactly once.
+    const conflictBoxes = screen.getAllByTestId('preferences-save-failure')
+    expect(conflictBoxes.length, 'I1: the conflict appears exactly once on the screen').toBe(1)
+    expect(
+      within(target.closest('li')!).getByTestId('preferences-save-failure'),
+      'I1: the conflict is inside the changed row',
+    ).not.toBeNull()
+    expect(
+      within(conflictBoxes[0]!).getByRole('button', { name: 'Reload settings' }),
+      'I1: Reload settings sits in the failure box',
+    ).toBeInTheDocument()
     expect(
       isChecked(target),
       '§9.3: the unsaved edit is kept visible until reload',
@@ -209,6 +238,24 @@ describe('§9.3 save flows', () => {
     // switch returns to its saved value" (line 880), with NO indicator state.
     // The FormError copy itself carries the reason text.
     expect(alert!.textContent, '§9.3 line 880: the FormError shows the reason').not.toBe('')
+    // The reason for this §9.2 code is the pinned example sentence itself
+    // (§9.3 line 880: "e.g. \"This switch is always on.\"").
+    expect(
+      await screen.findByText('This switch is always on.', {}, { timeout: 2000 }).catch(() => null),
+      '§9.3 line 880: the rejection reason is exactly "This switch is always on."',
+    ).not.toBeNull()
+    // I1 (TEAM-LEAD DESIGN PIN, not a spec line): the rejection renders
+    // INSIDE the changed row, exactly once.
+    const rejectBoxes = screen.getAllByTestId('preferences-save-failure')
+    expect(rejectBoxes.length, 'I1: the rejection appears exactly once on the screen').toBe(1)
+    expect(
+      within(target.closest('li')!).getByTestId('preferences-save-failure'),
+      'I1: the rejection is inside the changed row',
+    ).not.toBeNull()
+    expect(
+      within(rejectBoxes[0]!).getByText('This switch is always on.'),
+      'I1: the reason sits in the failure box',
+    ).toBeInTheDocument()
 
     await waitFor(
       () => {

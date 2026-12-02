@@ -89,6 +89,19 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
   let gateway: GatewayHandle | undefined
   const unexpectedEdges: string[] = []
   const patchBodies: unknown[] = []
+  // red8 item 5: the red7 boot-starvation diagnosis metric — time to the
+  // first /api/ call the SPA makes, measured here (traces are
+  // retain-on-failure, so a green run keeps none). Instrumentation only: no
+  // assertion depends on the value, and the numbers land in the Node-side
+  // reporter output the round log keeps.
+  const journeyStart = Date.now()
+  let gotoAt = -1
+  let firstApiAt = -1
+  page.on('request', (request) => {
+    if (firstApiAt === -1 && new URL(request.url()).pathname.startsWith('/api/')) {
+      firstApiAt = Date.now()
+    }
+  })
   try {
     gateway = await startGateway({
       port: await getFreePort(),
@@ -231,6 +244,23 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
             // edge, not an unexpected one.
             body = []
             break
+          case '/api/v1/integrations/providers':
+            // The §9.3 Settings-absence landmark step (red7 CHECK residual a)
+            // mounts the Settings SCREEN, whose IntegrationsSection reads the
+            // non-LLM integration providers (fetchIntegrationProviders,
+            // IntegrationProvidersResponse schema, src/lib/api/providers.ts).
+            // Found by the red8 journey run: the developer's r5 journey never
+            // visited Settings, so this edge never fired there. Minimal
+            // schema-valid document: no integrations configured.
+            body = { search: [], voice: [] }
+            break
+          case '/api/v1/config/pending-restart':
+            // Same Settings mount: GatewaySection polls pending restarts every
+            // 10 s (usePendingRestart, PENDING_RESTART_POLL_INTERVAL,
+            // src/hooks/restart.ts) — the journey's later stages cross the
+            // interval. A fresh fixture gateway has nothing pending.
+            body = []
+            break
           default:
             unexpectedEdges.push(`${method} ${path}`)
         }
@@ -249,6 +279,7 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
     // wait for a positive landmark first, then assert the absence (a bare
     // toHaveCount(0) right after goto passes on a blank page too).
     await page.goto(`${origin}/#/settings`)
+    gotoAt = Date.now()
     await expect(
       page.getByTestId('settings-nav-providers'),
       'the Settings shell painted (positive landmark before the absence is read)',
@@ -325,6 +356,12 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
 
     expect(patchBodies.length, 'the journey sent exactly the auto-save PATCHes').toBe(1)
     expect(unexpectedEdges, 'no unexpected network edge').toEqual([])
+    // red8 item 5: the timing numbers, logged for the round record.
+    console.log(
+      `[journey-timing] first_api_after_journey_start_ms=${firstApiAt === -1 ? 'n/a' : firstApiAt - journeyStart}` +
+        ` first_api_after_goto_ms=${firstApiAt === -1 || gotoAt === -1 ? 'n/a' : firstApiAt - gotoAt}` +
+        ` journey_total_ms=${Date.now() - journeyStart}`,
+    )
   } finally {
     if (gateway) await stopGateway(gateway)
   }

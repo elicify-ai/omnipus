@@ -15,7 +15,8 @@
 // with harness fixtures shaped by the generated contract types.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act } from 'react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Workspace } from '@/lib/api'
 import type { NotificationPreferences, NotificationPreferencesUpdate } from '@/lib/api/generated/openapi-types'
@@ -252,5 +253,157 @@ describe('§9.3 — Notifications for this workspace', () => {
       '§9.2: field B\'s override is untouched by field A\'s Use global',
     ).toBe(true)
     expect(indexB, 'setup sanity: fields A and B are different controls').not.toBe(indexA)
+  })
+})
+
+// Visual check rerun helpers: an unlocked, currently-inherit Off control, and
+// the row li that carries its kind.
+async function firstUnlockedOff(): Promise<HTMLElement> {
+  await waitFor(
+    () => {
+      expect(screen.queryAllByRole('button', { name: 'Off' }).length).toBe(20)
+    },
+    { timeout: 2000 },
+  ).catch(() => {
+    expect(screen.queryAllByRole('button', { name: 'Off' }).length, 'BLOCKED: §9.3 tri-state not implemented').toBe(20)
+  })
+  const off = screen.getAllByRole('button', { name: 'Off' }).find((el) => !el.hasAttribute('disabled'))
+  expect(off, 'setup: an unlocked Off option exists').toBeDefined()
+  return off!
+}
+
+describe('§9.3 failure placement on the workspace tab (visual check rerun I1)', () => {
+  // The spec's state table says only THAT each failure state shows; the
+  // placement inside the changed row is the TEAM-LEAD DESIGN PIN (I1) — at
+  // 375 px the section top can be screens away from the row the user
+  // changed. The pin is the preferences-save-failure container, its
+  // containment in the changed row's li, and one instance per screen.
+  it.each([
+    {
+      name: 'a failed save (5xx) shows "Not saved." with Retry inside the changed row, exactly once (§9.3 line 879, I1)',
+      reject: () => new Error('network down'),
+      text: 'Not saved.',
+    },
+    {
+      name: 'a rejected save (400) shows the reason inside the changed row, exactly once (§9.3 line 880, I1)',
+      reject: () => Object.assign(new Error('locked'), { status: 400, code: 'notification_switch_locked' }),
+      text: 'This switch is always on.',
+    },
+    {
+      name: 'a save conflict (409) shows the conflict line with Reload settings inside the changed row, exactly once (§9.3 line 878, I1)',
+      reject: () => Object.assign(new Error('conflict'), { status: 409, code: 'preferences_changed' }),
+      text: 'These settings changed in another tab.',
+    },
+  ] as Array<{ name: string; reject: () => Error; text: string }>)('$name', async ({ reject, text }) => {
+    apiMocks.updateNotificationPreferences.mockRejectedValueOnce(reject())
+    renderTab()
+    const off = await firstUnlockedOff()
+
+    fireEvent.click(off)
+    expect(
+      await screen.findByText(text, {}, { timeout: 2000 }).catch(() => null),
+      `BLOCKED: §9.3 save-failure state not implemented on the workspace tab — the pinned copy "${text}"`,
+    ).not.toBeNull()
+
+    const boxes = screen.getAllByTestId('preferences-save-failure')
+    expect(boxes.length, 'I1: the failure appears exactly once on the screen').toBe(1)
+    const row = off.closest('li')
+    expect(row, 'setup: the changed field sits in a row li').not.toBeNull()
+    expect(
+      within(row!).getByTestId('preferences-save-failure'),
+      'I1: the failure is inside the changed row',
+    ).not.toBeNull()
+    expect(within(boxes[0]!).getByText(text), 'I1: the pinned copy sits in the failure box').toBeInTheDocument()
+  })
+
+  it('the 5xx failure box carries the Retry button; the 409 box carries Reload settings (§9.3 lines 878–879)', async () => {
+    apiMocks.updateNotificationPreferences.mockRejectedValueOnce(new Error('network down'))
+    renderTab()
+    const off = await firstUnlockedOff()
+    fireEvent.click(off)
+    const box = await screen.findByTestId('preferences-save-failure', {}, { timeout: 2000 }).catch(() => null)
+    expect(box, 'BLOCKED: §9.3 save-failure not implemented on the tab').not.toBeNull()
+    expect(within(box!).getByRole('button', { name: 'Retry' }), '§9.3 line 879: Retry in the box').toBeInTheDocument()
+
+    apiMocks.updateNotificationPreferences.mockRejectedValueOnce(
+      Object.assign(new Error('conflict'), { status: 409, code: 'preferences_changed' }),
+    )
+    // A second edit, on a DIFFERENT field, after the failed one: the
+    // serialiser sends it, and the conflict replaces the failure content —
+    // now placed in the second changed row.
+    const allOff = screen.getAllByRole('button', { name: 'Off' })
+    const secondOff = allOff.find((el) => !el.hasAttribute('disabled') && el !== off)
+    expect(secondOff, 'setup: a second unlocked Off option exists').toBeDefined()
+    fireEvent.click(secondOff!)
+    await screen.findByText('These settings changed in another tab.', {}, { timeout: 2000 })
+    const boxes = screen.getAllByTestId('preferences-save-failure')
+    expect(boxes.length, 'still exactly one failure box').toBe(1)
+    expect(within(boxes[0]!).getByRole('button', { name: 'Reload settings' }), '§9.3 line 878: Reload settings in the box').toBeInTheDocument()
+    expect(within(boxes[0]!).queryByText('Not saved.'), 'the new failure state replaces the old content').toBeNull()
+  })
+})
+
+describe('§9.3 unreadable state on the workspace tab (visual check rerun M2, state table)', () => {
+  it('the unreadable banner sentence with Retry shows here too, and the rows stay usable (§9.3 state table)', async () => {
+    apiMocks.getNotificationPreferences.mockResolvedValue(makePreferences({ load_state: 'unreadable' }))
+    renderTab()
+
+    const sentence = await screen
+      .findByText('Your saved notification settings could not be read. Defaults are in effect.', {}, { timeout: 2000 })
+      .catch(() => null)
+    expect(
+      sentence,
+      'BLOCKED: §9.3 unreadable state not implemented on the workspace tab — the pinned banner copy',
+    ).not.toBeNull()
+    const bannerRetry = screen.queryByRole('button', { name: 'Retry' })
+    expect(bannerRetry, '§9.3: the banner offers Retry').not.toBeNull()
+    expect(
+      sentence!.compareDocumentPosition(bannerRetry!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      '§9.3: Retry follows the sentence',
+    ).toBeTruthy()
+    // Unreadable is NOT load-failed: the tri-state rows stay (§9.3: defaults
+    // are in effect and the first save asks before replacing).
+    expect(
+      screen.getAllByRole('button', { name: 'Off' }).length,
+      'the unreadable state keeps the rows — it is not the Load-failed state',
+    ).toBe(20)
+  })
+
+  it('the first save opens "Replace the saved settings?" and only confirming sends replace_unreadable: true (§9.3 state table, §9.1)', async () => {
+    apiMocks.getNotificationPreferences.mockResolvedValue(makePreferences({ load_state: 'unreadable' }))
+    renderTab()
+    const off = await firstUnlockedOff()
+
+    fireEvent.click(off)
+    const dialog = await screen.findByRole('alertdialog', {}, { timeout: 2000 }).catch(() => null)
+    expect(
+      dialog,
+      'BLOCKED: §9.1 replace-unreadable confirm not implemented on the workspace tab — the first save must ask before replacing',
+    ).not.toBeNull()
+    expect(
+      within(dialog!).getByText('Replace the saved settings?'),
+      '§9.3: the confirm-dialog carries the pinned copy',
+    ).not.toBeNull()
+    expect(
+      apiMocks.updateNotificationPreferences,
+      'the PATCH is held until the user confirms',
+    ).not.toHaveBeenCalled()
+
+    const confirm = dialog!.querySelector('[data-confirm-dialog-action]') as HTMLButtonElement | null
+    expect(confirm, 'the catalogue confirm-dialog exposes its confirm action').not.toBeNull()
+    await act(async () => {
+      fireEvent.click(confirm!)
+    })
+    await waitFor(() => {
+      const sent = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
+      expect(
+        sent?.replace_unreadable,
+        'BLOCKED: §9.2 replace_unreadable not sent — the confirmed save must carry replace_unreadable: true',
+      ).toBe(true)
+      expect(
+        sent?.workspaces?.[WORKSPACE_ID],
+        'the confirmed PATCH carries this workspace\'s field edit',
+      ).toBeDefined()
+    })
   })
 })
