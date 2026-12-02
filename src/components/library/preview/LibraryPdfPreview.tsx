@@ -1691,7 +1691,12 @@ export function LibraryPdfPreview({ workspaceId, entry, variant = 'pane', pageFr
             role="alert"
             className="max-w-lg rounded-md border border-[var(--color-error)] bg-[var(--color-surface-1)] p-[var(--space-3)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]"
           >
-            <p className="font-medium">This PDF could not be displayed.</p>
+            <p className="font-medium">
+              {source === 'office-pdf' ? 'This document could not be displayed.' : 'This PDF could not be displayed.'}
+            </p>
+            {/* Already the display sentence: failLoad keeps ApiError.userMessage
+                and every other error's own text. Do not strip a leading "NNN: "
+                here — a parser diagnostic is not the server status envelope. */}
             <p className="mt-[var(--space-2)] text-[var(--color-error)]">{error}</p>
             <Button
               variant="outline"

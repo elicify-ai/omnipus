@@ -668,9 +668,14 @@ describe('LibraryPdfPreview — where the bytes come from', () => {
     await renderPreview()
     // MUTATION THIS DIES ON: drop the `if (!res.ok)` check in fetchPdfBytes.
     // PDF.js would then be handed the error page's bytes and fail with an
-    // opaque parser message, or with nothing at all.
+    // opaque parser message, or with nothing at all — no alert ever renders.
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('403')
+    // Spec §4 item 1a: this card shows the server's sentence WITHOUT the
+    // status number. A 403 read maps to the permission sentence (api-error
+    // line for status 403), and the number itself must not appear on the
+    // card — including the heading and button, which never carry it.
+    expect(alert.textContent).toContain("You don't have permission to perform this action.")
+    expect(alert.textContent).not.toContain('403')
   })
 })
 
@@ -1605,7 +1610,7 @@ describe('LibraryPdfPreview — the office error card (spec T-16, S-5/S-10)', ()
     // The server's purpose-written sentence (spec §5.3: the card shows the
     // envelope's error field; the exact wording is the server's, the test
     // asserts it lands verbatim rather than as generic text).
-    const sentence = 'Office preview is not set up. Register the Office preview component with "omnipus office register".'
+    const sentence = 'Office preview is not set up. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>".'
     const { api } = await renderOfficePreview('office-pdf')
     const mockedOffice = vi.mocked(api.fetchLibraryOfficePdf)
     mockedOffice.mockRejectedValueOnce(new ApiError(503, sentence, { code: 'office_preview_not_set_up' }))

@@ -38,7 +38,7 @@ const (
 // The fixed person-facing sentences (spec §3.2). They never carry a path,
 // a component reason or LibreOffice output; those go to Detail.
 const (
-	OfficeNotSetUpMessage = `Office preview is not set up. Re-run the Omnipus installer with the Office preview component, or register LibreOffice with "omnipus office register".`
+	OfficeNotSetUpMessage = `Office preview is not set up. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>".`
 	convertMsgTimedOut    = "The conversion to PDF took longer than the 120-second limit."
 	convertMsgScratch     = "Omnipus could not prepare the conversion. Try again."
 	convertMsgMemory      = "The conversion used too much memory."

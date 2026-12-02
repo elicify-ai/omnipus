@@ -59,7 +59,9 @@ func (al *AgentLoop) rebuildChannelSessionIndex() {
 		return sessions[i].CreatedAt.After(sessions[j].CreatedAt)
 	})
 	for _, s := range sessions {
-		if s.Channel == "" || s.Channel == "webchat" || s.PeerID == "" {
+		// #1931 FR-005: only a session with an outside reply address is a
+		// connector conversation; the ordering and the key are unchanged.
+		if _, _, _, ok := s.OutsideReplyAddress(); !ok {
 			continue
 		}
 		instanceID := s.InstanceID

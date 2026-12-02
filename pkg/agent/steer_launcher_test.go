@@ -532,8 +532,11 @@ func TestLaunch_SteeredPersistsRequiredMetadataAndActiveGoal(t *testing.T) {
 	if rec.SteeredBy == nil {
 		t.Fatal("SteeredBy is nil")
 	}
-	if rec.SteeredBy.ReportingTarget.ChatID != "chat-42" {
-		t.Errorf("ReportingTarget.ChatID = %q, want chat-42", rec.SteeredBy.ReportingTarget.ChatID)
+	// ADR-20261128 D2 and session-kind-vs-channel-spec.md FR-004 / DS-1 row 14:
+	// a webchat parent has no outside address, even with a recorded peer id.
+	wantTarget := session.ReportingTarget{SessionID: steererMeta.ID, Channel: "webchat", ChatID: steererMeta.ID}
+	if rec.SteeredBy.ReportingTarget != wantTarget {
+		t.Errorf("ReportingTarget = %+v, want %+v", rec.SteeredBy.ReportingTarget, wantTarget)
 	}
 	if rec.SteeredBy.Authorization.Mode != session.AuthorizationModeTask {
 		t.Errorf("Authorization.Mode = %q, want task", rec.SteeredBy.Authorization.Mode)
