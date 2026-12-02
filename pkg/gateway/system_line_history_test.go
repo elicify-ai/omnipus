@@ -98,7 +98,10 @@ func TestSystemLineHistoryContract(t *testing.T) {
 		"§7.5 item 3: the prepared page accepts a system_line historical frame")
 
 	// Integration 4: REST history projects the entry to Message.system_line.
-	message, _, err := historyWireMessage(meta.ID, session.ChatHistoryEntry{Position: "p1", Entry: entries[0]})
+	// The position must be a real §7.5 history position (brief 12 W12: "p1"
+	// fails the Message schema's ^hp1_… pattern, so the projection showed the
+	// placeholder message and the field assert could never see system_line).
+	message, _, err := historyWireMessage(meta.ID, session.ChatHistoryEntry{Position: session.HistoryPosition(validHistoryPosition), Entry: entries[0]})
 	require.NoError(t, err)
 	rawMessage, err := json.Marshal(message)
 	require.NoError(t, err)

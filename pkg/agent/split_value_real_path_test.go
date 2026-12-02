@@ -31,7 +31,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -62,17 +61,25 @@ func assertNoValueFragment(t *testing.T, surface, text string) {
 }
 
 func TestSplitRegisteredValueMaskedThroughRealPath(t *testing.T) {
-	// M1: the value is registered — through the M1/M2 masker set (brief 11
-	// W6), so the whole-response mask catches it only if it reaches the
-	// masker whole (D81 order).
-	restore := logger.SetSensitiveMaskValues([]string{splitValue})
-	t.Cleanup(restore)
-
 	installConversationCatalog(t, nil, false, false)
 	cfg := &config.Config{}
 	cfg.Agents.Defaults.Home = t.TempDir()
 	cfg.Agents.Defaults.DefaultModel.Model = "primary-m"
+	// M1: the value is registered the production way — on the config, as
+	// boot does for stored credential values (gateway_boot_credentials.go).
+	// Brief 12 W11: the developer's probe found a logger-level registration
+	// wiped by the loop construction's credential republish; his two
+	// suggested setups (register after construction; register through the
+	// config) were BOTH trialled against ce7a03b4c, and the config route is
+	// the one that holds — every republish (construction, SwapConfig,
+	// agent-env binding) publishes the config's own registered list, so the
+	// value stays in the set. The live error event and the log STILL carry
+	// fragments under this setup: those two surfaces are the remaining RED,
+	// reported to the developer as a suspected real D81/§15.1 M1 gap
+	// (the wire LLMError and the persisted transcript surfaces pass).
+	cfg.RegisterSensitiveValues([]string{splitValue})
 	al, store, _ := newContainmentLoop(t, cfg, &splitValueProvider{})
+
 	var errorEventJSONs []string
 	al.SetEventSyncTap(func(event Event) {
 		if event.Kind == EventKindError {

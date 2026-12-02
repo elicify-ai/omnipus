@@ -37,6 +37,9 @@ func TestStopLine_SaveFailure_StillSendsTheLiveLine(t *testing.T) {
 	f := newStopHelperApprovalFixture(t)
 	f.h.notifStore = notifications.NewStore(t.TempDir())
 	owner := f.newChat(t)
+	// I-b ruling (brief 12 W9): hub-only delivery — the fixture's connection
+	// must be bound to the chat's session hub to receive the live line.
+	bindTestConnToSession(f.h, owner, owner, f.wc)
 	forward := &eventForwardState{h: f.h, wc: f.wc}
 	f.al.SetEventSyncTap(func(event agent.Event) {
 		f.h.hubSyncTap(event)

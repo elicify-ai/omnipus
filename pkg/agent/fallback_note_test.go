@@ -313,19 +313,27 @@ func TestFallbackNote_OncePerPairSurvivesRestart_TranscriptDerived(t *testing.T)
 	ts2.writePendingFallbackNotes()
 
 	notes := fbNoteEntries(t, store2, sid)
-	require.Len(t, notes, 1,
-		"a restart must not lose the once-per-pair fact: the transcript is the authority (FB-4/MIN-103); got %d notes", len(notes))
+	// §11.4 item 5 (R2-MAJ-011, brief 12): the note cap is once per (turn,
+	// unavailable, answering) — a restart must not lose the turn-1 note
+	// (the transcript is the authority), and turn 2, post-restart and same
+	// pair, still saves its OWN note.
+	require.Len(t, notes, 2,
+		"a restart must not lose the turn-1 note, and the post-restart turn saves its own per-turn note (§11.4 item 5); got %d notes", len(notes))
 	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
 		notes[0].Content)
+	require.Equal(t, "turn-fb-d-1", notes[0].TurnID, "the first note is turn 1's")
+	require.Equal(t, "turn-fb-d-2", notes[1].TurnID, "the post-restart note is turn 2's own")
 }
 
-// ── D17 / row 33(e): a NEW turn, same chat, same pair → no re-note ────────
+// ── §11.4 item 5 (R2-MAJ-011): the note cap is once per TURN, not per chat ─
 //
-// The exact case the deleted contradictory clause got wrong: C-17/C-18 and
-// FB-4 rule "at most once per pair until the pair changes" — regardless of
-// turns. Two SEPARATE turns (fresh turnState each — a new turn is a fresh
-// turnState in production), one store, no restart: exactly one note total.
-func TestFallbackNote_NewTurnSamePair_NoSecondNote_D17(t *testing.T) {
+// Supersedes D17/row 33(e)'s once-per-chat pin (brief 12): the spec binds
+// the cap to (turn, unavailable model, answering model) — "a later reply
+// with the same pair and a different cause saves its own note and quotes its
+// own cause". Two SEPARATE turns (fresh turnState each — a new turn is a
+// fresh turnState in production), one store, no restart: exactly one note
+// per turn id, both persisted.
+func TestFallbackNote_PerTurnCap_SamePairNewTurnGetsItsOwnNote(t *testing.T) {
 	store, sid := fbNoteStore(t)
 
 	// Turn 1.
@@ -335,6 +343,7 @@ func TestFallbackNote_NewTurnSamePair_NoSecondNote_D17(t *testing.T) {
 		{Provider: "prov", Model: fbNoteFinal},
 	})
 	ts1.queueProviderFallbackNote(fbResult1.Model, fbResult1.Attempts)
+	ts1.queueProviderFallbackNote(fbResult1.Model, fbResult1.Attempts) // same turn again: the in-turn cap holds
 	ts1.writePendingFallbackNotes()
 
 	// Turn 2 — a new turn in the same chat, same (unavailable, answered)
@@ -348,10 +357,14 @@ func TestFallbackNote_NewTurnSamePair_NoSecondNote_D17(t *testing.T) {
 	ts2.writePendingFallbackNotes()
 
 	notes := fbNoteEntries(t, store, sid)
-	require.Len(t, notes, 1,
-		"a NEW turn in the same chat for the SAME pair must not re-note (D17/C-17/C-18/FB-4); got %d notes", len(notes))
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
-		notes[0].Content, "the single note names the original pair")
+	require.Len(t, notes, 2,
+		"§11.4 item 5 (R2-MAJ-011): one note per turn — the same pair in a later turn saves its own note; got %d notes", len(notes))
+	require.Equal(t, "turn-fb-e-1", notes[0].TurnID, "the first note is turn 1's")
+	require.Equal(t, "turn-fb-e-2", notes[1].TurnID, "the second note is turn 2's own")
+	for _, note := range notes {
+		require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+			note.Content, "each turn's note quotes its own pair")
+	}
 }
 
 // ── Gate finding F6 ─────────────────────────────────────────────────────────
