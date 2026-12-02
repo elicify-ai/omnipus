@@ -860,6 +860,7 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// Header notification center (#264).
 	rae.cm.RegisterHTTPHandler("/api/v1/notifications", rae.a.withAuth(rae.a.HandleNotifications))
 	rae.cm.RegisterHTTPHandler("/api/v1/notifications/", rae.a.withAuth(rae.a.HandleNotifications))
+	rae.cm.RegisterHTTPHandler("/api/v1/notification-preferences", rae.a.withAuth(rae.a.HandleNotificationPreferences))
 
 	// Memory settings endpoint (FR-019 / US-6, ADR-027): readable/writable by any
 	// authenticated user (A2/G-02 — not admin-only because recap and retention

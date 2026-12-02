@@ -616,12 +616,16 @@ func (al *AgentLoop) goalIsWaitingOnUser(goalID string) bool {
 func (al *AgentLoop) goalSetWaitingOnUser(goalID string, v bool) bool {
 	s := goalTriggers()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	prior := s.waitingOnUser[goalID]
 	if v {
 		s.waitingOnUser[goalID] = true
 	} else {
 		delete(s.waitingOnUser, goalID)
+	}
+	s.mu.Unlock()
+	if prior && !v {
+		// The pause was lifted: its goal_paused centre entry is handled (§6).
+		al.notifyGoalResumed(goalID)
 	}
 	return prior
 }
@@ -678,12 +682,16 @@ func (al *AgentLoop) goalIsBlocked(goalID string) bool {
 func (al *AgentLoop) goalSetBlocked(goalID string, v bool) bool {
 	s := goalTriggers()
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	prior := s.blocked[goalID]
 	if v {
 		s.blocked[goalID] = true
 	} else {
 		delete(s.blocked, goalID)
+	}
+	s.mu.Unlock()
+	if prior && !v {
+		// The pause was lifted: its goal_paused centre entry is handled (§6).
+		al.notifyGoalResumed(goalID)
 	}
 	return prior
 }

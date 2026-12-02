@@ -330,7 +330,7 @@ When a tool needs your decision, an approval card appears in the chat the reques
 | **Deny** | Refuses the call. |
 | **Cancel** | Closes the request without running it. |
 
-The card never takes focus. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes appear in **Notifications**. In the sidebar, select your username at the bottom, then choose **Notifications**. These notices are not failed replies and do not end or replace a reply that is still running.
+The card never takes focus. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes are the result of your own action, so they do not appear in **Notifications**. They are written to the gateway log as a warning. They are not failed replies and do not end or replace a reply that is still running.
 
 An unanswered request expires without running the action. Expiry is a timeout, not a denial by you. When the server confirms that a request has resolved, its card closes. If an expiry notice remains visible, select **Dismiss**. After a page reload or reconnect, a request that is still pending returns as a complete card you can approve, deny or always allow.
 
@@ -767,6 +767,24 @@ The check only asks whether an agent could have planted the program. It does not
 On Windows the path must be a full drive or network (UNC) path to an `.exe`, `.cmd` or `.bat` file, without short `8.3` names (such as `PROGRA~1`) or alternate data streams. **Windows junctions are not followed yet:** a program reached through a junction (a Windows folder link) that points into an agent-writable folder is not recognised as being there. Use the check on Windows only for programs installed outside agent folders and reached without junctions.
 
 When the check passes, Omnipus runs exactly the file it checked, by the same path, with no further lookup — on Linux, macOS and Windows alike. An empty or whitespace-only path is reported as **missing-binary** and nothing starts; any other path is checked exactly as given, surrounding spaces included. Passing the check does not sandbox the program: external command-line workers run outside the Omnipus sandbox (see [sandbox limitations](operations/sandbox-limitations.md#external-command-line-workers-run-outside-the-omnipus-sandbox)).
+
+## Notifications
+
+Notification titles and bodies are masked before they are saved and before they are sent to your browser. Masking replaces each recognised secret with `[redacted]`. It recognises:
+
+- every secret value saved in Omnipus, also when it appears split across lines or by spaces;
+- authentication carriers: an `Authorization:` header, a `Bearer` or `Basic` token, and secret-named fields such as `"api_key": "…"` or `token=…`;
+- key-shaped tokens such as `sk-…` keys and JSON Web Tokens;
+- partial key echoes that start with a known key prefix (`sk-`, `sk-ant-`, `sk-proj-`, `sk-or-`, `xai-`, `gsk_`, `AIza`, `ghp_`, `github_pat_`, `hf_`);
+- long opaque values: 24 or more letters, digits, `-` or `_` that mix letters and digits.
+
+If masking fails, the text is left out rather than shown unmasked: the title falls back to the kind's plain label and the body is dropped.
+
+**Limit.** Masking recognises known key shapes only. A short fragment with no known prefix — for example the last few characters of a key, such as `…a1b2c3` — cannot be told apart from ordinary text, so it is not masked and is shown as it was received.
+
+**Deletion.** Notifications are deleted for real, not hidden: an entry is removed from disk when you delete it, when you clear all, and when it is 30 days old. Each account keeps at most 50 entries; when there are more, the oldest handled or informational entries are removed first, and an approval, question or paused goal that is still waiting for you is never removed this way. Deleting an entry does not answer the request behind it: a waiting approval keeps waiting in its chat.
+
+Each account's notifications are stored in a file named from a one-way hash of the username, inside the `notifications` folder of your Omnipus data folder.
 
 ## Limits and things to watch
 

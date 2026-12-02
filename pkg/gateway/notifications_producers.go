@@ -1,0 +1,212 @@
+package gateway
+
+// Needs-you producers of the notification centre (notifications spec §6,
+// §8.1, §13.6): tool approvals and ask-user cards. Both follow R1 on the root
+// chat and resolve on their own terminal transition, whatever the recipients'
+// switches are now (FR-066).
+
+import (
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/elicify-ai/omnipus/pkg/agent"
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/askuser"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/notifications"
+	"github.com/elicify-ai/omnipus/pkg/plan"
+)
+
+// approvalSummaryMaxRunes bounds the short summary in an approval entry body.
+const approvalSummaryMaxRunes = 120
+
+// notificationEmitter returns the handler's live-push target, or nil.
+func (h *WSHandler) notificationEmitter() notificationEmitter {
+	if h == nil || h.agentLoop == nil {
+		return nil
+	}
+	return h.agentLoop
+}
+
+// notificationAudience applies R1 to sessionID through the handler's session
+// stores.
+func (h *WSHandler) notificationAudience(sessionID string) notifications.Audience {
+	var accounts []string
+	if h.agentLoop != nil {
+		accounts = configuredAccounts(h.agentLoop.GetConfig)
+	}
+	return sessionAudience(h.resolveSessionStore, sessionID, accounts)
+}
+
+func (h *WSHandler) chatLabel(sessionID string) string {
+	if h.agentLoop == nil {
+		return "an untitled chat"
+	}
+	return h.agentLoop.NotificationChatLabel(sessionID)
+}
+
+// notifyApprovalRequested raises approval_requested for a pending approval.
+// The entry opens the root chat, where the card is shown.
+func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalContext) {
+	if h == nil || entry == nil {
+		return
+	}
+	if h.notifStore == nil {
+		slog.Error("ws: approval notification store unavailable; no centre entry", "approval_id", entry.ApprovalID)
+		return
+	}
+	agentName := "An agent"
+	if name := h.approvalActingAgentName(entry.AgentID); name != nil {
+		agentName = *name
+	}
+	chat := h.chatLabel(ctx.RootSessionID)
+	body := fmt.Sprintf("%s in %s", entry.ToolName, chat)
+	if summary := approvalSummary(entry.Args); summary != "" {
+		body = fmt.Sprintf("%s: %s in %s", entry.ToolName, summary, chat)
+	}
+	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(notifications.Event{
+		Kind:        notifications.TypeApprovalRequested,
+		Title:       fmt.Sprintf("%s is waiting for your approval", agentName),
+		Body:        body,
+		Target:      notifications.Target{Screen: notifications.ScreenChat, SessionID: ctx.RootSessionID},
+		CoalesceKey: "approval:" + entry.ApprovalID,
+		WorkspaceID: ctx.WorkspaceID,
+		AgentID:     entry.AgentID,
+		Audience:    h.notificationAudience(entry.SessionID),
+	}))
+}
+
+// approvalSummary is the short summary of an approval: the command of a
+// command-carrying tool, bounded. Other tools carry no summary; the tool name
+// alone describes them. Secrets in it are masked by the router (§15.1).
+func approvalSummary(args map[string]any) string {
+	cmd, _ := args["command"].(string)
+	cmd = strings.Join(strings.Fields(cmd), " ")
+	return truncateRunes(cmd, approvalSummaryMaxRunes)
+}
+
+// resolveApprovalNotification marks the approval's entry handled everywhere
+// (§6: resolved on tool_approval_resolved).
+func (h *WSHandler) resolveApprovalNotification(approvalID string) {
+	if h == nil || h.notifStore == nil || approvalID == "" {
+		return
+	}
+	deliverNotifications(h.notificationEmitter(),
+		h.notifStore.Resolve(notifications.TypeApprovalRequested, "approval:"+approvalID))
+}
+
+// notifyQuestionCard raises question_asked for a pending card and resolves it
+// on any terminal status (answered, cancelled, auto-defaulted).
+func (h *WSHandler) notifyQuestionCard(set *askuser.PendingSet) {
+	if h == nil || set == nil {
+		return
+	}
+	if h.notifStore == nil {
+		slog.Error("ws: question notification store unavailable; no centre entry", "card_id", set.CardID)
+		return
+	}
+	key := "ask:" + set.CardID
+	if set.Status != askuser.StatusPending {
+		deliverNotifications(h.notificationEmitter(), h.notifStore.Resolve(notifications.TypeQuestionAsked, key))
+		return
+	}
+	ctx := h.approvalSessionContext(set.TranscriptSessionID)
+	agentName := "An agent"
+	if name := h.approvalActingAgentName(set.AgentID); name != nil {
+		agentName = *name
+	}
+	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(notifications.Event{
+		Kind:        notifications.TypeQuestionAsked,
+		Title:       fmt.Sprintf("%s asked you a question", agentName),
+		Body:        "in " + h.chatLabel(ctx.RootSessionID),
+		Target:      notifications.Target{Screen: notifications.ScreenChat, SessionID: ctx.RootSessionID},
+		CoalesceKey: key,
+		WorkspaceID: ctx.WorkspaceID,
+		AgentID:     set.AgentID,
+		Audience:    h.notificationAudience(set.TranscriptSessionID),
+	}))
+}
+
+// taskNotifier turns a task execution's start or outcome into its centre entry
+// (§6, §8.1): R2 (every configured account), target the task with the run id
+// when a run record exists. A later done run resolves the task's open
+// task_failed entry, and the next successful Calendar run resolves its
+// schedule_failed entry.
+func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCfg func() *config.Config) agent.TaskNotificationFunc {
+	return func(ev agent.TaskNotificationEvent) {
+		if store == nil {
+			slog.Error("task: notification store unavailable; no centre entry", "task_id", ev.TaskID, "kind", string(ev.Kind))
+			return
+		}
+		kind := string(ev.Kind)
+		var title, key string
+		switch ev.Kind {
+		case generated.NotificationKindTaskStarted:
+			title = fmt.Sprintf("Task %q started", ev.TaskTitle)
+		case generated.NotificationKindTaskFinished:
+			title, key = fmt.Sprintf("Task %q finished", ev.TaskTitle), "task:"+ev.TaskID
+			deliverNotifications(emitter, store.Resolve(notifications.TypeTaskFailed, key))
+		case generated.NotificationKindTaskFailed:
+			title, key = fmt.Sprintf("Task %q failed", ev.TaskTitle), "task:"+ev.TaskID
+		case generated.NotificationKindScheduleFinished:
+			title, key = fmt.Sprintf("Scheduled task %q finished", ev.TaskTitle), "schedule:"+ev.TaskID
+			deliverNotifications(emitter, store.Resolve(notifications.TypeScheduleFailed, key))
+		case generated.NotificationKindScheduleFailed:
+			title, key = fmt.Sprintf("Scheduled task %q failed", ev.TaskTitle), "schedule:"+ev.TaskID
+		default:
+			slog.Error("task: notification kind has no task producer; no centre entry", "task_id", ev.TaskID, "kind", kind)
+			return
+		}
+		deliverNotifications(emitter, store.Notify(notifications.Event{
+			Kind:  kind,
+			Title: title,
+			Body:  ev.Cause,
+			Target: notifications.Target{
+				Screen: notifications.ScreenTask, WorkspaceID: ev.WorkspaceID, TaskID: ev.TaskID, RunID: ev.RunID,
+			},
+			CoalesceKey: key,
+			WorkspaceID: ev.WorkspaceID,
+			AgentID:     ev.AgentID,
+			Audience:    notifications.Audience{Scope: notifications.AudienceEveryone, Accounts: configuredAccounts(getCfg)},
+		}))
+	}
+}
+
+// planStateNotifier turns an engine plan transition into its centre entry
+// (§8.1): the first running → task_started, done → task_finished, failed →
+// task_failed; a user Stop (failed_reason stopped_by_user) is the user's own
+// action and produces nothing. REST never moves a plan to running, done or
+// failed other than that Stop, so every other such transition is the
+// engine's. Plan entries are never resolved (§6).
+func planStateNotifier(store *notifications.Store, emitter notificationEmitter, getCfg func() *config.Config) func(*plan.Plan, plan.State, string) {
+	return func(p *plan.Plan, _ plan.State, prevStartedAt string) {
+		if store == nil || p == nil {
+			return
+		}
+		var kind, title string
+		switch {
+		case p.State == plan.StateRunning && prevStartedAt == "":
+			kind, title = notifications.TypeTaskStarted, fmt.Sprintf("Task %q started", p.Title)
+		case p.State == plan.StateDone:
+			kind, title = notifications.TypeTaskFinished, fmt.Sprintf("Task %q finished", p.Title)
+		case p.State == plan.StateFailed && p.FailedReason != plan.FailedReasonStoppedByUser:
+			kind, title = notifications.TypeTaskFailed, fmt.Sprintf("Task %q failed", p.Title)
+		default:
+			return
+		}
+		key := ""
+		if kind != notifications.TypeTaskStarted {
+			key = "plan:" + p.ID
+		}
+		deliverNotifications(emitter, store.Notify(notifications.Event{
+			Kind:        kind,
+			Title:       title,
+			Target:      notifications.Target{Screen: notifications.ScreenPlan, WorkspaceID: p.WorkspaceID, PlanID: p.ID},
+			CoalesceKey: key,
+			WorkspaceID: p.WorkspaceID,
+			AgentID:     p.OwnerAgentID,
+			Audience:    notifications.Audience{Scope: notifications.AudienceEveryone, Accounts: configuredAccounts(getCfg)},
+		}))
+	}
+}
