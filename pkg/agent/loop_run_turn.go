@@ -1732,6 +1732,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 			rt.ts.queueProviderFallbackNote(fbResult.Model, fbResult.Attempts)
 		}
 		rt.noteProviderRecovered(fbResult.Retries) // #1280: "reconnected after N retries"
+		rt.noteRetryOutcome(fbResult.Retries, fbResult.Provider)
 		// Phase 1B FR-013: record the model that actually produced
 		// the response (may differ from the agent's primary model
 		// when a fallback candidate was used).

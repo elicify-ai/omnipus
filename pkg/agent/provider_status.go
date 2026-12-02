@@ -25,9 +25,11 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
@@ -207,6 +209,64 @@ func (rt *agentLoopRunTurn) noteProviderRecovered(retries int) {
 	if retries > 0 {
 		rt.emitProviderStatus(ProviderStatusPayload{State: ProviderStatusRecovered, Retries: retries})
 	}
+}
+
+// noteRetryOutcome runs beside noteProviderRecovered when a round answered:
+// it appends this turn's own retry-outcome record line (notifications spec
+// §11.2, §11.3) when the answering call needed retries — only the turn that
+// waited records it, with its own retry count and waiting time — and clears
+// the round's first-retry time either way.
+func (rt *agentLoopRunTurn) noteRetryOutcome(retries int, providerID string) {
+	if rt == nil {
+		return
+	}
+	firstRetryNs := rt.firstRetryAtNs.Swap(0)
+	if retries > 0 {
+		rt.recordRetryOutcomeLine(retries, providerID, firstRetryNs)
+	}
+}
+
+// recordRetryOutcomeLine saves and publishes the resolved, verbose record
+// line "Connection to {provider} restored after {n} retries ({seconds} s)."
+// in the turn's own chat. {seconds} is the time since the round's first
+// announced retry, in whole seconds and at least 1. A line that cannot be
+// saved is still sent live with one ERROR naming the chat, the line and its
+// line type (T-57).
+func (rt *agentLoopRunTurn) recordRetryOutcomeLine(retries int, providerID string, firstRetryNs int64) {
+	if rt == nil || rt.al == nil || rt.ts == nil {
+		return
+	}
+	sessionID := rt.ts.transcriptSessionID
+	if sessionID == "" {
+		return
+	}
+	if providerID == "" && rt.ts.agent != nil {
+		// An unpinned primary answers for the agent's configured provider
+		// (the same naming callWithEffort uses).
+		providerID = rt.ts.agent.PrimaryEffortProvider
+	}
+	if providerID == "" {
+		logger.WarnCF("agent", "retry outcome record line names no provider: the answering call carried none", map[string]any{
+			"session_id": sessionID, "retries": retries,
+		})
+	}
+	now := time.Now()
+	seconds := 1
+	if firstRetryNs > 0 {
+		if waited := int(now.Sub(time.Unix(0, firstRetryNs)).Round(time.Second) / time.Second); waited > seconds {
+			seconds = waited
+		}
+	}
+	text := fmt.Sprintf("Connection to %s restored after %d retries (%d s).", providers.DisplayName(providerID), retries, seconds)
+	line := NewSystemLine(SystemLineResolved, SystemLineLevelVerbose, text, now)
+	if err := rt.al.SaveSystemLine(sessionID, line); err != nil {
+		logger.ErrorCF("agent", "retry outcome record line not saved; sent live only", map[string]any{
+			"session_id": sessionID, "line_id": line.LineId, "line_type": line.LineType, "error": err.Error(),
+		})
+	}
+	rt.al.emitEvent(EventKindSystemLine, rt.ts.eventMeta("runTurn", "turn.llm.retry_record"), SystemLinePayload{
+		SessionID: sessionID, Line: line,
+	})
 }
 
 // noteProviderAnswered clears a helper's named retry row when its model

@@ -47,6 +47,10 @@ type agentLoopRunTurn struct {
 	// model answers (noteProviderAnswered). Atomic: the silence watch emits
 	// from its own goroutine.
 	namedRetryPending atomic.Bool
+	// firstRetryAtNs is the wall clock (Unix ns) of the round's first
+	// announced in-place retry; 0 when none. noteProviderRecovered reads and
+	// clears it to report this turn's own waiting time (§11.3 record line).
+	firstRetryAtNs atomic.Int64
 	// A streaming-capable provider already tried this channel. Do not retry
 	// a declined factory merely to finalize the plain fallback response.
 	streamerLookupDeclined bool

@@ -29,6 +29,7 @@ func (rt *agentLoopRunTurn) providerRetryObserver() providers.RetryObserver {
 		if w := rt.providerSilence; w != nil {
 			w.retryScheduled(info.RetryAt)
 		}
+		rt.firstRetryAtNs.CompareAndSwap(0, info.SentAt.UnixNano())
 		// #1537: a helper turn's retry also carries its own chat; the hub
 		// publishes the helper copy and the named top-chat copy.
 		top, child := providerNoticeSessions(rt.ts)
