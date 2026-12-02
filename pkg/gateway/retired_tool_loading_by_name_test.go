@@ -14,10 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// C-22 row 3 by name (team-lead ruling 2026-11-28, N83): PUT /config refuses a
-// body that names a retired tool-loading key with a value other than the
-// stored one. A body that only drops a stored retired value, or repeats it, is
-// accepted.
+// C-22 row 3 by name. Chief Architect ruling 2026-12-02 (decisions/
+// 2026-12-02-ca-1963-retired-keys-and-skills-field.md §1), superseding the
+// earlier by-value-only ruling N83 for the three retired tool-loading keys:
+// once the fields left pkg/config there is no stored value to compare, so a
+// body that NAMES a retired key is refused by name whatever its value —
+// including the key's own old stored value (spec line 505). A body that only
+// drops a stored retired value without naming it is accepted.
 func TestUpdateConfig_RetiredToolLoadingKeys_ByNameOnly(t *testing.T) {
 	seed := func(t *testing.T, api *restAPI, tools map[string]any) {
 		t.Helper()
@@ -45,13 +48,18 @@ func TestUpdateConfig_RetiredToolLoadingKeys_ByNameOnly(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code, rtlShort(w.Body.String()))
 	})
 
-	t.Run("a round trip that names the stored values unchanged is accepted", func(t *testing.T) {
+	t.Run("a round trip that names the stored values unchanged is refused by name", func(t *testing.T) {
+		// Re-aimed per the 2026-12-02 ruling: the old stored value is not an
+		// exemption — naming the key is the refusal trigger (spec line 505),
+		// even when everything else in the body is wanted.
 		api := newTestRestAPIWithHome(t)
 		seed(t, api, storedTools)
-		w := rtlPut(api, `{"tools":{"manifest":{"compressed":false,"preview_all_lazy":true},`+
+		before := readConfigOnDisk(t, api)
+		msg := rtlRefusalMessage(t, rtlPut(api, `{"tools":{"manifest":{"compressed":false,"preview_all_lazy":true},`+
 			`"mcp":{"servers":{"github":{"enabled":false,"command":"gh-mcp","deferred":true}}},`+
-			`"read_file":{"max_read_file_size":4096}}}`)
-		require.Equal(t, http.StatusOK, w.Code, rtlShort(w.Body.String()))
+			`"read_file":{"max_read_file_size":4096}}}`), "round trip naming the stored values")
+		require.Equal(t, rtlRefusalText, msg)
+		require.Equal(t, before, readConfigOnDisk(t, api), "a refused round trip stores nothing")
 	})
 
 	for _, tc := range []struct{ name, body string }{

@@ -89,7 +89,12 @@ func putAgentSkills(t *testing.T, api *restAPI, agentID, skillsJSON string) *htt
 }
 
 // readAgentToolsSkills GETs the agent's tools and returns the decoded
-// AgentToolsResponse's skills entries as raw JSON.
+// AgentToolsResponse's skill entries as raw JSON, under the CA-renamed wire
+// key `skill_entries` (decisions/2026-12-02-ca-1963-retired-keys-and-skills-field.md
+// §2: the read-only top-level `skills` ARRAY of the GET response is renamed;
+// the PUT `skills` object and config `skills` keep their names). The read is
+// by wire shape, so it stays red until the developer's contract change lands
+// and regenerates the types.
 func readAgentToolsSkills(t *testing.T, api *restAPI, agentID string) []any {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, "/api/v1/agents/"+agentID+"/tools", nil)
@@ -98,11 +103,11 @@ func readAgentToolsSkills(t *testing.T, api *restAPI, agentID string) []any {
 	api.HandleAgentToolsRegistry(w, r, agentID)
 	require.Equal(t, http.StatusOK, w.Code, "GET tools failed: %s", w.Body.String())
 	var resp struct {
-		Skills []any `json:"skills"`
+		SkillEntries []any `json:"skill_entries"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "body: %s", w.Body.String())
-	require.NotNil(t, resp.Skills, "C-4: AgentToolsResponse.skills is required (never null)")
-	return resp.Skills
+	require.NotNil(t, resp.SkillEntries, "C-4: AgentToolsResponse.skill_entries is required (never null)")
+	return resp.SkillEntries
 }
 
 // TestAgentToolsPut_SkillsPolicies (order 14).

@@ -389,17 +389,36 @@ func urvAssertBoot(s *urvSession, want []urvStored, label string) {
 // agentTools is GET /agents/{id}/tools through the real handler.
 func (s *urvSession) agentTools(agentID string) gen.AgentToolsResponse {
 	s.t.Helper()
+	var out gen.AgentToolsResponse
+	require.NoError(s.t, json.Unmarshal(s.agentToolsBody(agentID), &out), "instrument: decode GET /agents/%s/tools", agentID)
+	return out
+}
+
+// agentToolsBody is the raw GET /agents/{id}/tools body through the real handler.
+func (s *urvSession) agentToolsBody(agentID string) []byte {
+	s.t.Helper()
 	w := httptest.NewRecorder()
 	req := withAdminRole(httptest.NewRequest(http.MethodGet, "/api/v1/agents/"+agentID+"/tools", nil))
 	s.st.api.HandleAgentToolsRegistry(w, req, agentID)
 	require.Equal(s.t, http.StatusOK, w.Code, "instrument: GET /agents/%s/tools: %s", agentID, w.Body.String())
-	var out gen.AgentToolsResponse
-	require.NoError(s.t, json.Unmarshal(w.Body.Bytes(), &out), "instrument: decode GET /agents/%s/tools", agentID)
-	return out
+	return w.Body.Bytes()
 }
 
-func urvSkillEntry(r gen.AgentToolsResponse, key string) (gen.AgentSkillEntry, bool) {
-	for _, e := range r.Skills {
+// urvSkillEntry reads one skill entry of a GET /agents/{id}/tools body under
+// the CA-renamed wire key `skill_entries` (decisions/
+// 2026-12-02-ca-1963-retired-keys-and-skills-field.md §2: the read-only
+// top-level `skills` ARRAY of this response is renamed; the PUT `skills`
+// object and config `skills` keep their names). The typed generated field
+// cannot be pre-renamed without breaking the build, so this reads the wire
+// shape; these reads stay red until the developer's contract change lands
+// and regenerates pkg/api/generated.
+func urvSkillEntry(t *testing.T, body []byte, key string) (gen.AgentSkillEntry, bool) {
+	t.Helper()
+	var wire struct {
+		SkillEntries []gen.AgentSkillEntry `json:"skill_entries"`
+	}
+	require.NoError(t, json.Unmarshal(body, &wire), "instrument: decode GET tools body")
+	for _, e := range wire.SkillEntries {
 		if e.Key == key {
 			return e, true
 		}
@@ -603,7 +622,7 @@ func urvAssertOffered(s *urvSession, agentID, tool string, want bool, label stri
 func urvAssertSkillDeny(s *urvSession, agentID, skill, label string) {
 	t := s.t
 	t.Helper()
-	entry, ok := urvSkillEntry(s.agentTools(agentID), skill)
+	entry, ok := urvSkillEntry(s.t, s.agentToolsBody(agentID), skill)
 	if assert.True(t, ok, "S-135 %s: GET /agents/%s/tools lists %s", label, agentID, skill) {
 		assert.Equal(t, gen.ToolPolicyDeny, entry.EffectivePolicy, "S-135 %s: GET /agents/%s/tools reads %s as deny (effective)", label, agentID, skill)
 	}
@@ -671,7 +690,7 @@ func urvRowControl(t *testing.T) {
 func urvControlReads(s *urvSession) {
 	t := s.t
 	t.Helper()
-	entry, ok := urvSkillEntry(s.agentTools(urvAgent), urvCustom)
+	entry, ok := urvSkillEntry(s.t, s.agentToolsBody(urvAgent), urvCustom)
 	require.True(t, ok, "instrument: GET /agents/mia/tools lists the granted skill %s", urvCustom)
 	require.True(t, entry.Granted && entry.Unverified, "instrument: %s is granted and unverified (C-5): %+v", urvCustom, entry)
 	require.Equal(t, gen.ToolPolicyAllow, entry.EffectivePolicy, "instrument: the baseline makes %s allow for Mia", urvCustom)
@@ -764,7 +783,7 @@ func urvRowGlobalSkill(t *testing.T) {
 	urvCheckLoads(s, s.loadConfig, want, label+" config")
 	assert.Equal(t, gen.ToolPolicyDeny, s.screen().SkillPolicies[urvBuiltin], "S-135 %s: GET /security/permissions reads %s as deny", label, urvBuiltin)
 	for _, id := range []string{urvAgent, urvOther} {
-		entry, ok := urvSkillEntry(s.agentTools(id), urvBuiltin)
+		entry, ok := urvSkillEntry(s.t, s.agentToolsBody(id), urvBuiltin)
 		if assert.True(t, ok, "S-135 %s: GET /agents/%s/tools lists %s", label, id, urvBuiltin) {
 			assert.Equal(t, gen.ToolPolicyDeny, entry.GlobalPolicy, "S-135 %s: the global value of %s reads deny for %s", label, urvBuiltin, id)
 		}
@@ -804,7 +823,7 @@ func urvRowAgentSkill(t *testing.T) {
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
 	urvCheckLoads(s, s.loadRecord, want, label+" record")
-	entry, ok := urvSkillEntry(s.agentTools(urvAgent), urvBuiltin)
+	entry, ok := urvSkillEntry(s.t, s.agentToolsBody(urvAgent), urvBuiltin)
 	if assert.True(t, ok, "S-135 %s: GET /agents/mia/tools lists %s", label, urvBuiltin) {
 		assert.Equal(t, "deny", urvConfigured(entry), "S-135 %s: Mia's own value reads deny (configured)", label)
 	}
@@ -812,7 +831,7 @@ func urvRowAgentSkill(t *testing.T) {
 	rows, _ := s.getAgent(urvAgent)
 	assert.Equal(t, "deny", rows[urvBuiltin].overrideText(), "S-135 %s: get_agent reports Mia's override as deny, not the stored text", label)
 	urvAssertRefused(t, s.loadSkill(urvAgent, urvBuiltin), urvBuiltin, s.planText, urvPermissionTail, label+", Mia")
-	jimEntry, ok := urvSkillEntry(s.agentTools(urvOther), urvBuiltin)
+	jimEntry, ok := urvSkillEntry(s.t, s.agentToolsBody(urvOther), urvBuiltin)
 	if assert.True(t, ok, "S-135 %s: GET /agents/jim/tools lists %s", label, urvBuiltin) {
 		assert.Equal(t, gen.ToolPolicyAllow, jimEntry.EffectivePolicy, "S-135 %s: Jim is unaffected (effective)", label)
 		assert.Equal(t, "<none>", urvConfigured(jimEntry), "S-135 %s: Jim has no value of his own", label)
