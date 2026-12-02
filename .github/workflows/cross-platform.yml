@@ -56,10 +56,14 @@ jobs:
             arch: arm64
 
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 65
 
     env:
       CGO_ENABLED: "0"
+      # Tests that need real LibreOffice or the real PDF renderer hand over
+      # to the job named here instead of failing BLOCKED. Only normal Go jobs
+      # set this; the dedicated job must not, and refuses to run if it is set.
+      OMNIPUS_OFFICE_REAL_TESTS_JOB: "Office preview real programs"
 
     steps:
       - uses: actions/checkout@v7
@@ -71,6 +75,17 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
+
+      - name: Setup Python for the Office inspector tests
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install the Office inspector test packages
+        run: bash scripts/office-preview-real/python-test-deps.sh
+
+      - name: State which Office preview tests belong to the dedicated job
+        run: bash scripts/office-preview-real/notice.sh
 
       - name: Build SPA
         shell: bash
@@ -116,8 +131,15 @@ jobs:
         # grew; nothing was stuck. -timeout is raised to 30m while the slow
         # tests are identified and cut (founder 2026-10-29: find out why they
         # are slow). A real hang still trips it; the job limit stays 45.
+        #
+        # 2026-11-25 (S1, #1991): the s1seams tag turns on the S1 runtime
+        # tests, which start real gateways and git repositories; pkg/gateway
+        # then needed more than 30m on the 4-core runners (amd64 and arm64 both
+        # hit the deadline with nothing stuck: one test was running at the
+        # alarm). -timeout is 50m and the job limit 65 until the slow S1
+        # tests are measured and cut.
         shell: bash
-        run: go test -tags goolm,stdjson -short -timeout 30m ./...
+        run: go test -tags goolm,stdjson,s1seams -short -timeout 50m ./...
 
       - name: Smoke boot + /health
         # Run the compiled binary once with --allow-empty on the local runner

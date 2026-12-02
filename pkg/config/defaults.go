@@ -188,6 +188,10 @@ func DefaultConfig() *Config {
 		// the file, so an operator's persisted values (including an explicit
 		// []) survive every boot — see workspace_seed_defaults.go.
 		WorkspaceSeedDefaults: defaultWorkspaceSeedDefaults(),
+		// Connected programs (spec FR-009, founder Q1 = A): the web-chat
+		// setting is on by default; each agent's program list and each
+		// connection's setting still default off.
+		Programs: ProgramsConfig{WebChatAllowed: true},
 		BuildInfo: BuildInfo{
 			Version:   Version,
 			GitCommit: GitCommit,
@@ -224,6 +228,9 @@ func defaultToolPoliciesGeneral() map[string]string {
 		"append_file":    "allow",
 		"library_list":   "allow",
 		"library_read":   "allow",
+		// preview_document (office-preview spec AD-13): read-only document
+		// preview; one commit with allStaticToolNames and the per-agent seeds.
+		"preview_document": "allow",
 		// The operator approves each grant; see ADR-063 FR-7.2.
 		"request_mount": "ask",
 		// environment_setup (ADR-090 ES-FR-01): ceiling "ask" — the

@@ -96,6 +96,8 @@ tags:
   description: Usage statistics and aggregations.
 - name: system
   description: System-level probes (e.g. host-CLI availability) — read-only diagnostics used by the SPA roster UI.
+- name: Programs
+  description: "Connected command-line programs: presets, custom entries, tokens, account checks and per-channel settings (spec cli-credentials S1). Person-session only."
 - name: Secrets
   description: "Secure secret card requests and stored secret names (Omnipus system agent, landing 1). Values travel only in the authenticated submit."
 - name: Rooms
@@ -246,6 +248,8 @@ components:
       $ref: ./components/schemas/SessionDetail.yaml
     SessionHistoryResponse:
       $ref: ./components/schemas/SessionHistoryResponse.yaml
+    PreviewRetryResponse:
+      $ref: ./components/schemas/PreviewRetryResponse.yaml
     # Shared page/context/origin/readiness schemas live in component files and
     # are generated as named Go/WS types by their inline AsyncAPI mirrors.
     # Cross-file x-go-type refs reuse those types without duplicate declarations.
@@ -1826,6 +1830,24 @@ components:
       $ref: ./components/schemas/ChannelRejectedSenders.yaml
     ChannelRouting:
       $ref: ./components/schemas/ChannelRouting.yaml
+    ChannelProgramsSetting:
+      $ref: ./components/schemas/ChannelProgramsSetting.yaml
+    ProgramConnection:
+      $ref: ./components/schemas/ProgramConnection.yaml
+    ProgramCredentialRequest:
+      $ref: ./components/schemas/ProgramCredentialRequest.yaml
+    ProgramCustomRequest:
+      $ref: ./components/schemas/ProgramCustomRequest.yaml
+    ProgramEntry:
+      $ref: ./components/schemas/ProgramEntry.yaml
+    ProgramGit:
+      $ref: ./components/schemas/ProgramGit.yaml
+    ProgramIdentityCheck:
+      $ref: ./components/schemas/ProgramIdentityCheck.yaml
+    ProgramList:
+      $ref: ./components/schemas/ProgramList.yaml
+    ProgramSettingsUpdate:
+      $ref: ./components/schemas/ProgramSettingsUpdate.yaml
     ChannelRoutingUpdateRequest:
       $ref: ./components/schemas/ChannelRoutingUpdateRequest.yaml
     ChannelCreateRequest:
@@ -2602,6 +2624,8 @@ paths:
       responses:
         '204':
           description: Session revoked successfully. No response body.
+        '400':
+          $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '500':
@@ -3641,6 +3665,89 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/500InternalServerError'
+  /sessions/{session_id}/previews/{tool_call_id}/retry:
+    post:
+      operationId: retrySessionPreview
+      summary: Retry the page thumbnails of a document preview
+      description: >
+        Re-renders the page thumbnails of one earlier preview_document call
+        (office-preview spec §5.2, §5.3; FQ2 r2 A) when its thumbnail outcome
+        was unavailable or partial. Same limits and admission as the tool;
+        authorization is the requesting person's access to the session and to
+        the preview's source as a file of the session workspace's Library (work
+        folder and mounts, under the Library's own protected-file rules); a
+        source outside that Library cannot be retried. The source must be
+        unchanged: its current
+        SHA-256 (first 12 hex) must equal the recorded MediaPreview.source_version.
+        Returns 202 once the retry is admitted and started; the result arrives
+        asynchronously as a new MediaFrame (presentation "page_thumbnails") with
+        the same tool_call_id, never in this response. No request body.
+      tags:
+      - sessions
+      security:
+      - BearerAuth: []
+      parameters:
+      - name: session_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: Session that contains the preview_document call.
+      - name: tool_call_id
+        in: path
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 255
+        description: Id of the preview_document tool call (MediaFrame.tool_call_id).
+      responses:
+        '202':
+          description: Retry admitted and started; the result arrives as a MediaFrame.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreviewRetryResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The preview's source is not a file of the session workspace's Library,
+            or the Library refuses it. ErrorResponse.code is exactly
+            `preview_source_not_in_library`; the source path is never echoed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: >
+            Unknown session, no access to the session (indistinguishable, as on
+            every session route), or no preview_document call with this id in the
+            session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >
+            The source file changed since the preview: ErrorResponse.code is exactly
+            "preview_source_changed" (current digest differs from source_version).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+        '503':
+          description: >
+            The PDF renderer is not installed, damaged or disabled: ErrorResponse.code
+            is exactly "preview_renderer_unavailable".
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /agents:
     get:
       operationId: listAgents
@@ -4209,7 +4316,9 @@ paths:
         calling the same buildArgs() logic used at real dispatch time
         (pkg/agent/runner/driver_{claude,codex,opencode}.go), not a
         hand-maintained description like GET /agents/executor-defaults.
-        Any cli_args token the safety filter (argsafety.go) would strip is
+        Any cli_args token the run filter (argsafety.go: the safety filter
+        plus any model option) would strip, and a model option in the saved
+        standard parameters when the worker's own model is passed, is
         excluded from the previewed argv and reported in dropped_args instead
         of being silently dropped, so the operator sees it before saving.
         Needs no existing agent id — mirrors POST /system/cli-validate's
@@ -5669,6 +5778,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ChannelEnabledResponse'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '404':
@@ -5897,6 +6008,315 @@ paths:
                 $ref: '#/components/schemas/ChannelOutboundRejection'
         '503':
           $ref: '#/components/responses/503BypassActive'
+  /channels/{id}/programs:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Channel instance id.
+    get:
+      operationId: getChannelPrograms
+      summary: Read the channel's connected-programs setting
+      description: >
+        Spec cli-credentials FR-009 (S1). Signed-in person's browser session
+        only. Absent setting reads `allowed: false`.
+      tags:
+      - Programs
+      responses:
+        '200':
+          description: The setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelProgramsSetting'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+    put:
+      operationId: setChannelPrograms
+      summary: Set the channel's connected-programs setting
+      description: >
+        Spec cli-credentials FR-009 (S1). The only writer of
+        `programs_allowed`; set_config and the generic config writer refuse it.
+        Signed-in person's browser session only; a stale revision answers 409.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelProgramsSetting'
+      responses:
+        '200':
+          description: The stored setting.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelProgramsSetting'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+  /programs:
+    get:
+      operationId: listPrograms
+      summary: List connected-program entries
+      description: >
+        Spec cli-credentials FR-002 (S1). Presets and custom entries with their
+        value-free connection state. Signed-in person's browser session only.
+      tags:
+      - Programs
+      responses:
+        '200':
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramList'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '503':
+          $ref: '#/components/responses/503ServiceUnavailable'
+    post:
+      operationId: createProgram
+      summary: Create a custom program entry
+      description: >
+        Spec cli-credentials FR-019 (S1), dataset D-2. At most 32 custom
+        entries. Signed-in person's browser session only.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramCustomRequest'
+      responses:
+        '201':
+          description: The created entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+  /programs/settings:
+    put:
+      operationId: updateProgramSettings
+      summary: Set the web-chat connected-programs setting
+      description: >
+        Spec cli-credentials FR-009 (S1). Independent work follows this
+        setting (founder Q1 = A). Signed-in person's browser session only.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramSettingsUpdate'
+      responses:
+        '200':
+          description: The catalog after the change.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramList'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+  /programs/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Program entry id.
+    put:
+      operationId: updateProgram
+      summary: Edit a custom program entry
+      description: >
+        Spec cli-credentials FR-019, FR-042 (S1). Requires `revision`; a stale
+        revision or a git-host conflict for an agent the entry is on for
+        answers 409. Presets answer 422.
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramCustomRequest'
+      responses:
+        '200':
+          description: The edited entry.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '422':
+          $ref: '#/components/responses/422UnprocessableEntity'
+    delete:
+      operationId: deleteProgram
+      summary: Delete a custom program entry
+      description: >
+        Spec cli-credentials FR-019 (S1). Refused 409 while the entry is on for
+        an agent (the message names the agent); presets answer 422.
+      tags:
+      - Programs
+      responses:
+        '204':
+          description: Deleted.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '422':
+          $ref: '#/components/responses/422UnprocessableEntity'
+  /programs/{id}/credential:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Program entry id.
+    put:
+      operationId: saveProgramCredential
+      summary: Save a program token and start its account check
+      description: >
+        Spec cli-credentials FR-003, FR-004, FR-006, FR-043 (S1). Answers the
+        entry in `checking` with the new generation. A body over 65,536 bytes
+        answers 413; a failed save keeps the previous token (500).
+      tags:
+      - Programs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgramCredentialRequest'
+      responses:
+        '200':
+          description: Saved; the account check is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '413':
+          description: Body larger than 65,536 bytes.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+        '503':
+          $ref: '#/components/responses/503ServiceUnavailable'
+    delete:
+      operationId: disconnectProgram
+      summary: Disconnect a program (remove the local token)
+      description: >
+        Spec cli-credentials FR-023 (S1). Increments the generation; agent
+        switches stay on.
+      tags:
+      - Programs
+      responses:
+        '200':
+          description: Disconnected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503ServiceUnavailable'
+  /programs/{id}/check:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+      description: Program entry id.
+    post:
+      operationId: recheckProgram
+      summary: Run the account check again
+      description: >
+        Spec cli-credentials FR-023, FR-047 (S1). Supersedes a running check;
+        the generation is unchanged.
+      tags:
+      - Programs
+      responses:
+        '202':
+          description: The check is running.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgramEntry'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
   /channels/{id}/test:
     post:
       operationId: testChannel
@@ -6201,6 +6621,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MailboxRemovalResult'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '404':
@@ -6326,6 +6748,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/RotateTokenResponse'
+        '400':
+          $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '405':
@@ -6676,6 +7100,15 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '409':
+          description: >
+            The key is owned by a connected program: "<reference> belongs to
+            the program <name>. Change it in Settings -> Programs." No store
+            change (spec cli-credentials FR-048).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: Key field is required (empty key).
           content:
@@ -6726,6 +7159,15 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           description: Credential key not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: >
+            The key is owned by a connected program: "<reference> belongs to
+            the program <name>. Change it in Settings -> Programs." No store
+            change (spec cli-credentials FR-048).
           content:
             application/json:
               schema:
@@ -9130,6 +9572,8 @@ paths:
       responses:
         '204':
           description: MCP server deleted.
+        '400':
+          $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '404':
@@ -10838,6 +11282,115 @@ paths:
           $ref: '#/components/responses/404NotFound'
         '500':
           $ref: '#/components/responses/500InternalServerError'
+
+  /library/{workspace_id}/office-pdf:
+    get:
+      operationId: getLibraryOfficePdf
+      summary: The PDF version of an Office file in a workspace's work tree
+      description: >
+        Converts the .docx, .xlsx or .pptx at path to PDF with the Office
+        preview component (LibreOffice, run as a separate limited process,
+        exactly as the preview_document tool runs it) and returns the PDF
+        bytes, for the Library's PDF viewer. Read-only: the converted bytes
+        are derived data, so the response carries no ETag and conditional
+        and Range requests are not honoured (the whole body is always
+        returned). Same authentication, workspace and path rules as GET
+        .../download: 400 for a missing or invalid path, 403 if path
+        resolves outside the workspace's work tree, 404 if the workspace or
+        file does not exist or path names a directory. The conversion is
+        cached in memory, keyed by the source file's content. The
+        conversion, including any wait for the single conversion slot, is
+        limited to 120 s; past that the answer is 504
+        office_preview_timed_out. The PDF renderer component is not
+        needed. Only the five Office errors carry an office_preview_*
+        code (see ErrorResponse); the 400, 403 and 404 answers keep the
+        codes the download route uses. Every message is a fixed sentence
+        that never contains a path.
+      tags:
+      - Library
+      security:
+      - BearerAuth: []
+      parameters:
+      - name: workspace_id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: Workspace ID.
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+        description: Workspace-relative path of the .docx, .xlsx or .pptx file.
+        example: "reports/quarterly.docx"
+      responses:
+        '200':
+          description: The converted PDF.
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+              description: >
+                Always attachment, with the source file's name (RFC 6266);
+                the authenticated Library path never serves inline.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '413':
+          description: >
+            office_preview_too_large: the file is larger than the 50 MiB preview
+            input limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '415':
+          description: >
+            office_preview_unsupported_type: the extension is not .docx, .xlsx or
+            .pptx (case-insensitive), or the content is not what the extension
+            claims (not an OOXML package of that type, or password-protected).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: >
+            office_preview_failed: the conversion failed; the message is one of a
+            fixed set of sentences, never LibreOffice output.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+        '503':
+          description: >
+            office_preview_not_set_up: the Office preview component is not
+            available (not installed, damaged or refused); the message names
+            "omnipus office register".
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '504':
+          description: >
+            office_preview_timed_out: the conversion, including any wait for the
+            single Office conversion slot, exceeded the 120 s limit.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /library/preview-token:
     post:
@@ -14335,6 +14888,16 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: >
+            The stored request's recipient kind is `program` and the caller is
+            not a signed-in person's browser session ("this action requires a
+            signed-in person"). Decided before the body is read (spec
+            cli-credentials FR-028).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/404NotFound'
         '409':

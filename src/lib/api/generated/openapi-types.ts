@@ -436,6 +436,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/previews/{tool_call_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry the page thumbnails of a document preview
+         * @description Re-renders the page thumbnails of one earlier preview_document call (office-preview spec §5.2, §5.3; FQ2 r2 A) when its thumbnail outcome was unavailable or partial. Same limits and admission as the tool; authorization is the requesting person's access to the session and to the preview's source as a file of the session workspace's Library (work folder and mounts, under the Library's own protected-file rules); a source outside that Library cannot be retried. The source must be unchanged: its current SHA-256 (first 12 hex) must equal the recorded MediaPreview.source_version. Returns 202 once the retry is admitted and started; the result arrives asynchronously as a new MediaFrame (presentation "page_thumbnails") with the same tool_call_id, never in this response. No request body.
+         */
+        post: operations["retrySessionPreview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/agents": {
         parameters: {
             query?: never;
@@ -603,7 +623,7 @@ export interface paths {
         put?: never;
         /**
          * Preview the real command Omnipus would run for these executor settings
-         * @description Stateless, agent-agnostic: computes the REAL argv each driver would build for the given cli/model/cli_args/max_tool_iterations by calling the same buildArgs() logic used at real dispatch time (pkg/agent/runner/driver_{claude,codex,opencode}.go), not a hand-maintained description like GET /agents/executor-defaults. Any cli_args token the safety filter (argsafety.go) would strip is excluded from the previewed argv and reported in dropped_args instead of being silently dropped, so the operator sees it before saving. Needs no existing agent id — mirrors POST /system/cli-validate's stateless, body-driven shape; the web app uses it for the command preview on an existing external worker's Runtime tab. No subprocess is spawned. The program is the path a person saved in Settings -> Third-party agents: with none saved, or one that fails the program checks, the route refuses with 400 and the text a run would be refused with, never falling back to a program on $PATH. The argv ends with the person's saved standard parameters, as a real run's does.
+         * @description Stateless, agent-agnostic: computes the REAL argv each driver would build for the given cli/model/cli_args/max_tool_iterations by calling the same buildArgs() logic used at real dispatch time (pkg/agent/runner/driver_{claude,codex,opencode}.go), not a hand-maintained description like GET /agents/executor-defaults. Any cli_args token the run filter (argsafety.go: the safety filter plus any model option) would strip, and a model option in the saved standard parameters when the worker's own model is passed, is excluded from the previewed argv and reported in dropped_args instead of being silently dropped, so the operator sees it before saving. Needs no existing agent id — mirrors POST /system/cli-validate's stateless, body-driven shape; the web app uses it for the command preview on an existing external worker's Runtime tab. No subprocess is spawned. The program is the path a person saved in Settings -> Third-party agents: with none saved, or one that fails the program checks, the route refuses with 400 and the text a run would be refused with, never falling back to a program on $PATH. The argv ends with the person's saved standard parameters, as a real run's does.
          */
         post: operations["postAgentsExecutorPreview"];
         delete?: never;
@@ -1267,6 +1287,154 @@ export interface paths {
          */
         put: operations["setChannelOutbound"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/channels/{id}/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the channel's connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). Signed-in person's browser session only. Absent setting reads `allowed: false`.
+         */
+        get: operations["getChannelPrograms"];
+        /**
+         * Set the channel's connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). The only writer of `programs_allowed`; set_config and the generic config writer refuse it. Signed-in person's browser session only; a stale revision answers 409.
+         */
+        put: operations["setChannelPrograms"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected-program entries
+         * @description Spec cli-credentials FR-002 (S1). Presets and custom entries with their value-free connection state. Signed-in person's browser session only.
+         */
+        get: operations["listPrograms"];
+        put?: never;
+        /**
+         * Create a custom program entry
+         * @description Spec cli-credentials FR-019 (S1), dataset D-2. At most 32 custom entries. Signed-in person's browser session only.
+         */
+        post: operations["createProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the web-chat connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). Independent work follows this setting (founder Q1 = A). Signed-in person's browser session only.
+         */
+        put: operations["updateProgramSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit a custom program entry
+         * @description Spec cli-credentials FR-019, FR-042 (S1). Requires `revision`; a stale revision or a git-host conflict for an agent the entry is on for answers 409. Presets answer 422.
+         */
+        put: operations["updateProgram"];
+        post?: never;
+        /**
+         * Delete a custom program entry
+         * @description Spec cli-credentials FR-019 (S1). Refused 409 while the entry is on for an agent (the message names the agent); presets answer 422.
+         */
+        delete: operations["deleteProgram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a program token and start its account check
+         * @description Spec cli-credentials FR-003, FR-004, FR-006, FR-043 (S1). Answers the entry in `checking` with the new generation. A body over 65,536 bytes answers 413; a failed save keeps the previous token (500).
+         */
+        put: operations["saveProgramCredential"];
+        post?: never;
+        /**
+         * Disconnect a program (remove the local token)
+         * @description Spec cli-credentials FR-023 (S1). Increments the generation; agent switches stay on.
+         */
+        delete: operations["disconnectProgram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the account check again
+         * @description Spec cli-credentials FR-023, FR-047 (S1). Supersedes a running check; the generation is unchanged.
+         */
+        post: operations["recheckProgram"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3112,6 +3280,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/library/{workspace_id}/office-pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The PDF version of an Office file in a workspace's work tree
+         * @description Converts the .docx, .xlsx or .pptx at path to PDF with the Office preview component (LibreOffice, run as a separate limited process, exactly as the preview_document tool runs it) and returns the PDF bytes, for the Library's PDF viewer. Read-only: the converted bytes are derived data, so the response carries no ETag and conditional and Range requests are not honoured (the whole body is always returned). Same authentication, workspace and path rules as GET .../download: 400 for a missing or invalid path, 403 if path resolves outside the workspace's work tree, 404 if the workspace or file does not exist or path names a directory. The conversion is cached in memory, keyed by the source file's content. The conversion, including any wait for the single conversion slot, is limited to 120 s; past that the answer is 504 office_preview_timed_out. The PDF renderer component is not needed. Only the five Office errors carry an office_preview_* code (see ErrorResponse); the 400, 403 and 404 answers keep the codes the download route uses. Every message is a fixed sentence that never contains a path.
+         */
+        get: operations["getLibraryOfficePdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/library/preview-token": {
         parameters: {
             query?: never;
@@ -4318,7 +4506,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break), and "saved_not_refreshed" on a 500 whose write reached disk but whose running settings could not be refreshed. The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break), and "saved_not_refreshed" on a 500 whose write reached disk but whose running settings could not be refreshed. The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
              * @example csrf_missing
              */
             code?: string;
@@ -4824,7 +5012,7 @@ export interface components {
              */
             task_id?: string;
             /**
-             * @description Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+             * @description Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
              * @example webchat
              */
             channel: string;
@@ -5004,6 +5192,17 @@ export interface components {
             /** @description Present iff has_later, equal to the last selected history_position. */
             next_after?: string;
             page_info: components["schemas"]["SessionHistoryPageInfo"];
+        };
+        /**
+         * PreviewRetryResponse
+         * @description 202 body of POST /sessions/{session_id}/previews/{tool_call_id}/retry (office-preview spec §5.2). The retry was admitted and started; its result arrives asynchronously as a new MediaFrame (presentation "page_thumbnails") carrying the same tool_call_id, never in this response.
+         */
+        PreviewRetryResponse: {
+            /**
+             * @description Always "started" for an admitted retry.
+             * @enum {string}
+             */
+            status: "started";
         };
         /**
          * SessionPage
@@ -8873,6 +9072,8 @@ export interface components {
         AgentColor: "#6E8BA8" | "#7A8C9E" | "#4F8A80" | "#5E6973" | "#7B7290" | "#B76E79" | "#A97142" | "#9C8A5B" | "#CDBA96" | "#8E9196";
         /** @description An agent configuration object as returned by GET /agents and GET /agents/{id}. Maps to the generated Agent wire type (pkg/api/generated/openapi_types.gen.go and src/lib/api/generated/openapi-types.ts). The generated type is the single source of truth. Core (locked) agents suppress soul in list responses and forbid identity mutations via PUT. */
         Agent: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs. */
+            programs?: string[];
             revision: components["schemas"]["ConfigurationRevision"];
             persistence_status?: components["schemas"]["ConfigurationPersistenceStatus"];
             activation_status?: components["schemas"]["ConfigurationActivationStatus"];
@@ -9365,6 +9566,8 @@ export interface components {
         };
         /** @description Partial agent update. Revision and at least one changed field are required. Ordinary built-in identity and soul are fixed; tool policies, connector assignments and skills are editable. Hidden Judge/Supervisor instructions are editable while their identity and capabilities remain fixed. Runtime applicability is validated before any mutation. Protected same-value echoes are still rejected. For figure, role, and color, only omission means unchanged. Explicit null and invalid supplied values are rejected with HTTP 400, and no sibling field, timestamp, or revision is changed. */
         AgentUpdateRequest: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). The full list replaces the stored one. Accepted only from a signed-in person's browser session; any other caller is refused 403 before any change. */
+            programs?: string[];
             revision: components["schemas"]["ConfigurationRevision"];
             /** @description Omission preserves assignments; an explicit empty list removes all assignments. Null is rejected. */
             mcp_servers?: components["schemas"]["AgentMCPBinding"][];
@@ -9513,7 +9716,7 @@ export interface components {
              */
             readonly effective_cli_path?: string;
             /**
-             * @description Read-only. The standard parameters saved in Settings -> Third-party agents for this agent's CLI, exactly as typed. Absent when none are saved. Appended after this agent's cli_args at spawn, unfiltered.
+             * @description Read-only. The standard parameters saved in Settings -> Third-party agents for this agent's CLI, exactly as typed. Absent when none are saved. Appended after this agent's cli_args at spawn. A model option in them (--model, and -m for codex and opencode) is dropped when Omnipus passes this agent's own model; nothing else is filtered.
              * @example --max-turns 40
              */
             readonly effective_preset_args?: string;
@@ -9530,7 +9733,7 @@ export interface components {
                 [key: string]: string;
             };
             /**
-             * @description Free-form additional CLI arguments as stored, appended to the spawn invocation after the driver's built-in flags. The spawn layer uses execve (no shell interpolation); flags the safety filter would drop are removed at run time.
+             * @description Free-form additional CLI arguments as stored, appended to the spawn invocation after the driver's built-in flags. The spawn layer uses execve (no shell interpolation); flags the run filter would drop (the safety filter's, and any model option, because the model field sets the model) are removed at run time.
              * @example --max-turns 5
              */
             cli_args?: string;
@@ -9551,7 +9754,7 @@ export interface components {
                 [key: string]: string;
             };
             /**
-             * @description Additional CLI arguments, one string, stored as typed. Shell metacharacters warn, never refuse. Flags the safety filter would drop are reported in the tool result's cli_args.dropped_at_run and removed at run time.
+             * @description Additional CLI arguments, one string, stored as typed. Shell metacharacters warn, never refuse. Flags the run filter would drop (the safety filter's, and any model option, because the model field sets the model) are reported in the tool result's cli_args.dropped_at_run and removed at run time.
              * @example --max-turns 5
              */
             cli_args?: string;
@@ -9588,6 +9791,8 @@ export interface components {
          * @description Result of the get_agent tool: the agent's stored definition plus its effective model chain. Stored fields stay as stored; model_chain is the resolved view (primary first, then each fallback). Only id and revision are always present: the get_agent `fields` tool parameter filters the result, and the size bound may cut long fields. absent_fields and truncated_fields are result metadata, never selectable through `fields`. A new-agent preview (get_agent with new_agent_type) returns AgentPreview instead. Effort (effort-levels spec FR-071): reasoning_effort is the primary's stored effort, each fallback_models entry carries its own, and each model_chain entry lists effort_options.
          */
         AgentDetail: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs. */
+            programs?: string[];
             /** @example 550e8400-e29b-41d4-a716-446655440000 */
             id: string;
             /** @example Researcher */
@@ -9766,7 +9971,7 @@ export interface components {
             cli_args?: {
                 /** @description The stored cli_args after tokenisation, in order. */
                 argv: string[];
-                /** @description Tokens the safety filter will drop at run time, with its reason. */
+                /** @description Tokens of the stored cli_args the run filter will drop at run time, with its reason. The run filter is the safety filter plus any model option, which is dropped because the worker's model field sets the model. */
                 dropped_at_run: {
                     flag: string;
                     reason: string;
@@ -9804,12 +10009,12 @@ export interface components {
             cli: components["schemas"]["ExternalCli"];
             /** @description Model slug/shape to preview with. Omit or leave empty to preview the "no model configured" case (the --model/-m flag is simply absent from the resulting command for claude-code and codex; for opencode the flag is also absent when the value is not "provider/model"-shaped — see the response's model_dropped_reason for that case). */
             model?: string;
-            /** @description Free-form additional CLI arguments to preview, same shape and same tokenizer as ExecutorConfig.cli_args. Any token the safety filter would strip at real dispatch time is NOT included in the previewed command — it is reported instead in the response's dropped_args, so the operator sees before saving that an argument they typed will be silently ignored and why. */
+            /** @description Free-form additional CLI arguments to preview, same shape and same tokenizer as ExecutorConfig.cli_args. Any token the run filter would strip at real dispatch time (the safety filter's, and any model option, because the model field sets the model) is NOT included in the previewed command — it is reported instead in the response's dropped_args, so the operator sees before saving that an argument they typed will be silently ignored and why. */
             cli_args?: string;
             /** @description Optional: the agent's own tool-iteration limit being previewed (mirrors AgentConfig.max_tool_iterations); omit when the agent has none. The server previews the same effective value the runtime uses (issue #904): min(global limit, this value), or the global limit when omitted. */
             max_tool_iterations?: number;
         };
-        /** @description The REAL, computed command Omnipus would run for the previewed executor settings — argv sourced from the same buildArgs() each driver uses at real dispatch time, not a hand-maintained description. Purely informational; nothing here is persisted. cli_args tokens the safety filter would strip at real dispatch time are surfaced in dropped_args rather than silently omitted, so the operator can see and fix a mistyped or disallowed argument before saving instead of discovering later (via a server log line they never see) that it was ignored. */
+        /** @description The REAL, computed command Omnipus would run for the previewed executor settings — argv sourced from the same buildArgs() each driver uses at real dispatch time, not a hand-maintained description. Purely informational; nothing here is persisted. Every token a real run would drop is surfaced in dropped_args rather than silently omitted: cli_args tokens the run filter strips (the safety filter, plus any model option, because the worker's model field sets the model), and a model option in the saved standard parameters when Omnipus passes the worker's own model. The operator can see and fix a mistyped or disallowed argument before saving instead of discovering later (via a server log line they never see) that it was ignored. */
         ExecutorCommandPreviewResponse: {
             /**
              * @description The program that would be spawned: the path a person saved in Settings -> Third-party agents for this CLI, exactly as saved. With no saved path, or a saved path that fails the program checks, the route refuses with 400 and the text a run would be refused with.
@@ -9817,7 +10022,7 @@ export interface components {
              */
             binary: string;
             /**
-             * @description The exact, ordered argument list that would be passed to the binary, already reflecting the previewed model/cli_args/ max_tool_iterations and with any denylisted cli_args tokens already removed (see dropped_args for what was removed and why), followed by the person's saved standard parameters, which are not filtered. Does not include a token for the task prompt itself for claude-code or codex (delivered via stdin, not argv — see prompt_delivery); for opencode the literal placeholder "<prompt>" appears in the position the real task prompt would occupy.
+             * @description The exact, ordered argument list that would be passed to the binary, already reflecting the previewed model/cli_args/ max_tool_iterations and with the cli_args tokens the run filter drops already removed (see dropped_args for what was removed and why), followed by the person's saved standard parameters. From those only a model option is removed, and only when Omnipus passes the worker's own model; nothing else in them is filtered. Does not include a token for the task prompt itself for claude-code or codex (delivered via stdin, not argv — see prompt_delivery); for opencode the literal placeholder "<prompt>" appears in the position the real task prompt would occupy.
              * @example [
              *       "-p",
              *       "--output-format",
@@ -9843,11 +10048,11 @@ export interface components {
             /** @description Present only when a non-empty model was previewed but --model/-m was omitted from argv because it does not fit the target CLI's required shape (opencode requires "provider/model"). Absent when the model was applied as given or no model was previewed. */
             model_dropped_reason?: string;
             /**
-             * @description Every token from the previewed cli_args that the safety filter (argsafety.go) removed before it reached argv, with why. Empty when cli_args was empty or every token was kept.
+             * @description Every token removed before it reached argv, with why. First the previewed cli_args tokens the run filter (argsafety.go) removed: the safety filter's tokens and any model option, which is always dropped because the worker's model field sets the model. Then any model option from the saved standard parameters, dropped because Omnipus passes the worker's own model. Empty when nothing was dropped.
              * @example []
              */
             dropped_args: {
-                /** @description The exact cli_args token (or flag=value pair) that was dropped. */
+                /** @description The exact token (or flag=value pair) that was dropped, from cli_args or the standard parameters. */
                 flag: string;
                 /** @description Why this token is not permitted for this CLI. */
                 reason: string;
@@ -13267,11 +13472,11 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable reason. 400: invalid_targets, too_many_targets. 409: stale_revision, connect_first, saved_live_mismatch. 422: platform_cannot_start, platform_cannot_message_people. 502: lookup_unavailable.
+             * @description Machine-readable reason. 400: invalid_targets, too_many_targets, program_access_refused (config.json holds a write entry that would give agents write access to a document preview program folder; office preview spec §3.4 D9b row 34). 409: stale_revision, connect_first, saved_live_mismatch. 422: platform_cannot_start, platform_cannot_message_people. 502: lookup_unavailable.
              * @example invalid_targets
              * @enum {string}
              */
-            code: "invalid_targets" | "too_many_targets" | "platform_cannot_start" | "platform_cannot_message_people" | "stale_revision" | "connect_first" | "lookup_unavailable" | "saved_live_mismatch";
+            code: "invalid_targets" | "too_many_targets" | "platform_cannot_start" | "platform_cannot_message_people" | "stale_revision" | "connect_first" | "lookup_unavailable" | "saved_live_mismatch" | "program_access_refused";
             /** @description Per-target errors: the first 10 invalid entries in request order. */
             target_errors?: {
                 /**
@@ -13377,6 +13582,117 @@ export interface components {
              * @example true
              */
             bound: boolean;
+        };
+        /**
+         * ChannelProgramsSetting
+         * @description Whether agents may use connected programs for work that came from this channel connection (spec FR-009; default off). Written only by PUT /channels/{id}/programs; rebinding the channel turns it off.
+         */
+        ChannelProgramsSetting: {
+            allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
+        };
+        /**
+         * ProgramConnection
+         * @description The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+         */
+        ProgramConnection: {
+            /** @enum {string} */
+            state: "not_connected" | "checking" | "connected" | "saved_not_checked" | "check_failed";
+            /**
+             * Format: int64
+             * @description Increments on every publication and on disconnect.
+             */
+            generation: number;
+            /** @description Present only when `state` is `connected` and the check produced a label. */
+            account_label?: string;
+            /** Format: date-time */
+            checked_at?: string;
+            /** @description Value-free reason text for the current state. */
+            message?: string;
+        };
+        /**
+         * ProgramCredentialRequest
+         * @description Save a program token (PUT /programs/{id}/credential, spec FR-003, FR-043). The value is 8 to 16,384 bytes after trimming surrounding whitespace; inner line breaks and NUL are refused. A stale `expected_generation` answers 409.
+         */
+        ProgramCredentialRequest: {
+            value: string;
+            /** Format: int64 */
+            expected_generation?: number;
+        };
+        /**
+         * ProgramCustomRequest
+         * @description Create (POST /programs) or edit (PUT /programs/{id}) of a custom entry (spec FR-019, dataset D-2). A create requires display_name, program_words and token_variables; an edit requires `revision` and changes only the fields it carries.
+         */
+        ProgramCustomRequest: {
+            display_name?: string;
+            program_words?: string[];
+            token_variables?: string[];
+            network_sites?: string[];
+            git?: components["schemas"]["ProgramGit"];
+            identity_check?: components["schemas"]["ProgramIdentityCheck"];
+            /** Format: int64 */
+            revision?: number;
+        };
+        /**
+         * ProgramEntry
+         * @description One connected-program entry, preset or custom (spec cli-credentials S1, FR-001, FR-002). Value-free. Presets are read-only.
+         */
+        ProgramEntry: {
+            id: string;
+            /** @enum {string} */
+            kind: "preset" | "custom";
+            display_name: string;
+            program_words: string[];
+            token_variables: string[];
+            network_sites: string[];
+            git?: components["schemas"]["ProgramGit"];
+            identity_check?: components["schemas"]["ProgramIdentityCheck"];
+            connection: components["schemas"]["ProgramConnection"];
+            /** @description Ids of the agents this entry is switched on for. */
+            enabled_agent_ids: string[];
+            /**
+             * Format: int64
+             * @description Entry revision for optimistic concurrency of custom-entry edits.
+             */
+            revision: number;
+        };
+        /**
+         * ProgramGit
+         * @description Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+         */
+        ProgramGit: {
+            host: string;
+            username?: string;
+        };
+        /**
+         * ProgramIdentityCheck
+         * @description The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+         */
+        ProgramIdentityCheck: {
+            /** @description One of the entry's program words. */
+            program_word: string;
+            args?: string[];
+            /** @description Defaults to 20; an omitted value or 0 is saved as 20. */
+            timeout_seconds?: number;
+            /** @description Fixed at 4096; any other value is refused. */
+            max_output_bytes?: number;
+        };
+        /**
+         * ProgramList
+         * @description The program catalog as listed by GET /programs (spec FR-002). Independent work follows `web_chat_allowed` (founder Q1 = A).
+         */
+        ProgramList: {
+            entries: components["schemas"]["ProgramEntry"][];
+            web_chat_allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
+        };
+        /**
+         * ProgramSettingsUpdate
+         * @description The web-chat program setting (spec FR-009; also governs independent work).
+         */
+        ProgramSettingsUpdate: {
+            web_chat_allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
         };
         /**
          * ChannelRoutingUpdateRequest
@@ -15918,7 +16234,7 @@ export interface components {
              */
             path: string;
             /**
-             * @description Standard parameters for this CLI, one line of free text, stored exactly as typed ("" = none). No NUL, no line breaks (refused 400 with code cli_preset_invalid). Any token is allowed: no allow list and no flag filter. At spawn the parameters are appended after the agent's own cli_args (which are filtered) and before the prompt hand-off, so a person's value beats an agent flag of the same name.
+             * @description Standard parameters for this CLI, one line of free text, stored exactly as typed ("" = none). No NUL, no line breaks (refused 400 with code cli_preset_invalid). Any token may be saved: no allow list. At spawn the parameters are appended after the agent's own cli_args (which are filtered) and before the prompt hand-off, so a person's value beats an agent flag of the same name. One exception: a model option (--model, and -m for codex and opencode) is dropped at spawn when Omnipus passes the agent's own model, and the command preview and the run audit list it as dropped; when Omnipus passes no model it stays. Nothing else is filtered.
              * @example --max-turns 40
              */
             preset_args: string;
@@ -19013,7 +19329,7 @@ export interface components {
         };
         /**
          * DelegateRespondResponse
-         * @description Response to `delegate` `action: respond` (ADR-053 §5.1): acknowledgement only. A native answer routes into the child's turn; an external-CLI answer reaches the same CLI conversation by interrupt and resume, or is refused. No session is created or replaced by a respond.
+         * @description Response to `delegate` `action: respond` (ADR-053 §5.1): acknowledgement only. A native answer routes into the child's turn. An external-CLI answer goes to the same CLI conversation: once the CLI has reported its conversation the run is interrupted and resumed with the answer, while the CLI is still starting the answer is queued and delivered to that conversation when the current run ends, and with no run in flight it is refused. The acknowledgement does not say which of the two happened. No session is created or replaced by a respond.
          */
         DelegateRespondResponse: {
             /**
@@ -19285,6 +19601,11 @@ export interface components {
             reference_names?: string[];
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int64
+             * @description Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
+             */
+            program_generation?: number;
         };
         /**
          * SecretNameEntry
@@ -19297,7 +19618,7 @@ export interface components {
              * @description Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
             /** Format: int64 */
             version: number;
             recipient: components["schemas"]["SecretRecipientDisplay"];
@@ -19969,9 +20290,11 @@ export interface components {
              * @description Recipient kind.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
             /** @description Display lines, in order. Never null, never empty. */
             lines: string[];
+            /** @description Id of the program the card stores a token for. Present when `kind` is `program`, absent otherwise (spec cli-credentials FR-051). */
+            program_id?: string;
         };
         /**
          * RoomEntryAuthor
@@ -20009,8 +20332,10 @@ export interface components {
             filename: string;
             /** @description MIME type of the file (e.g., "image/png"). */
             content_type: string;
-            /** @description Optional human-readable caption for display below the media. */
+            /** @description Optional human-readable caption for display below the media. Display text only — clients never parse it (for page thumbnails it reads like "report.docx · page 3 of 12"; the page number travels in page_number). */
             caption?: string;
+            /** @description 1-based page number of the source document this part shows. Present on parts of a MediaFrame whose presentation is "page_thumbnails"; absent otherwise. */
+            page_number?: number;
             /** @description Library address of the sent file (chat-links spec, R5 and FR-021). Present for a file in a workspace Library or one of its mounted folders, for every media type; the web chat shows "Open in Library" on non-image file cards only. Omitted for a file outside every Library and when the session's workspace is unknown. */
             library_ref?: components["schemas"]["LibraryRef"];
         };
@@ -20331,6 +20656,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             500: components["responses"]["500InternalServerError"];
         };
@@ -21001,6 +21327,69 @@ export interface operations {
                 };
             };
             500: components["responses"]["500InternalServerError"];
+        };
+    };
+    retrySessionPreview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Session that contains the preview_document call. */
+                session_id: string;
+                /** @description Id of the preview_document tool call (MediaFrame.tool_call_id). */
+                tool_call_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Retry admitted and started; the result arrives as a MediaFrame. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewRetryResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description The preview's source is not a file of the session workspace's Library, or the Library refuses it. ErrorResponse.code is exactly `preview_source_not_in_library`; the source path is never echoed. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unknown session, no access to the session (indistinguishable, as on every session route), or no preview_document call with this id in the session. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The source file changed since the preview: ErrorResponse.code is exactly "preview_source_changed" (current digest differs from source_version). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
+            /** @description The PDF renderer is not installed, damaged or disabled: ErrorResponse.code is exactly "preview_renderer_unavailable". */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     listAgents: {
@@ -22948,6 +23337,7 @@ export interface operations {
                     "application/json": components["schemas"]["ChannelEnabledResponse"];
                 };
             };
+            400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             /** @description Channel ID not found. */
             404: {
@@ -23151,6 +23541,299 @@ export interface operations {
                 };
             };
             503: components["responses"]["503BypassActive"];
+        };
+    };
+    getChannelPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelProgramsSetting"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+        };
+    };
+    setChannelPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelProgramsSetting"];
+            };
+        };
+        responses: {
+            /** @description The stored setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelProgramsSetting"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    listPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    createProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCustomRequest"];
+            };
+        };
+        responses: {
+            /** @description The created entry. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    updateProgramSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The catalog after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramList"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    updateProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCustomRequest"];
+            };
+        };
+        responses: {
+            /** @description The edited entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            422: components["responses"]["422UnprocessableEntity"];
+        };
+    };
+    deleteProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            422: components["responses"]["422UnprocessableEntity"];
+        };
+    };
+    saveProgramCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved; the account check is running. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            /** @description Body larger than 65,536 bytes. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    disconnectProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    recheckProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check is running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
         };
     };
     testChannel: {
@@ -23416,6 +24099,7 @@ export interface operations {
                     "application/json": components["schemas"]["MailboxRemovalResult"];
                 };
             };
+            400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             /** @description Agent not found, or no mailbox configured for the agent in this workspace. */
             404: {
@@ -23524,6 +24208,7 @@ export interface operations {
                     "application/json": components["schemas"]["RotateTokenResponse"];
                 };
             };
+            400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             /** @description Method not allowed. */
             405: {
@@ -23886,6 +24571,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["401Unauthorized"];
+            /** @description The key is owned by a connected program: "<reference> belongs to the program <name>. Change it in Settings -> Programs." No store change (spec cli-credentials FR-048). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Key field is required (empty key). */
             422: {
                 headers: {
@@ -23941,6 +24635,15 @@ export interface operations {
             401: components["responses"]["401Unauthorized"];
             /** @description Credential key not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The key is owned by a connected program: "<reference> belongs to the program <name>. Change it in Settings -> Programs." No store change (spec cli-credentials FR-048). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -26016,6 +26719,7 @@ export interface operations {
                 };
                 content?: never;
             };
+            400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
         };
@@ -27310,6 +28014,87 @@ export interface operations {
             403: components["responses"]["403Forbidden"];
             404: components["responses"]["404NotFound"];
             500: components["responses"]["500InternalServerError"];
+        };
+    };
+    getLibraryOfficePdf: {
+        parameters: {
+            query: {
+                /**
+                 * @description Workspace-relative path of the .docx, .xlsx or .pptx file.
+                 * @example reports/quarterly.docx
+                 */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Workspace ID. */
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The converted PDF. */
+            200: {
+                headers: {
+                    /** @description Always attachment, with the source file's name (RFC 6266); the authenticated Library path never serves inline. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            /** @description office_preview_too_large: the file is larger than the 50 MiB preview input limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description office_preview_unsupported_type: the extension is not .docx, .xlsx or .pptx (case-insensitive), or the content is not what the extension claims (not an OOXML package of that type, or password-protected). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description office_preview_failed: the conversion failed; the message is one of a fixed set of sentences, never LibreOffice output. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
+            /** @description office_preview_not_set_up: the Office preview component is not available (not installed, damaged or refused); the message names "omnipus office register". */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description office_preview_timed_out: the conversion, including any wait for the single Office conversion slot, exceeded the 120 s limit. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     mintLibraryPreviewToken: {
@@ -29662,6 +30447,15 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description The stored request's recipient kind is `program` and the caller is not a signed-in person's browser session ("this action requires a signed-in person"). Decided before the body is read (spec cli-credentials FR-028). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             404: components["responses"]["404NotFound"];
             /** @description The request is not pending (including a duplicate submit); body is its current state. */
             409: {
@@ -30043,6 +30837,7 @@ export type AgentActivityRun = components["schemas"]["AgentActivityRun"];
 export type SessionStats = components["schemas"]["SessionStats"];
 export type SessionDetail = components["schemas"]["SessionDetail"];
 export type SessionHistoryResponse = components["schemas"]["SessionHistoryResponse"];
+export type PreviewRetryResponse = components["schemas"]["PreviewRetryResponse"];
 export type SessionPage = components["schemas"]["SessionPage"];
 export type SessionCreateRequest = components["schemas"]["SessionCreateRequest"];
 export type SessionRenameRequest = components["schemas"]["SessionRenameRequest"];
@@ -30291,6 +31086,15 @@ export type ChannelConfigureError = components["schemas"]["ChannelConfigureError
 export type ChannelConfigureResponse = components["schemas"]["ChannelConfigureResponse"];
 export type ChannelRejectedSenders = components["schemas"]["ChannelRejectedSenders"];
 export type ChannelRouting = components["schemas"]["ChannelRouting"];
+export type ChannelProgramsSetting = components["schemas"]["ChannelProgramsSetting"];
+export type ProgramConnection = components["schemas"]["ProgramConnection"];
+export type ProgramCredentialRequest = components["schemas"]["ProgramCredentialRequest"];
+export type ProgramCustomRequest = components["schemas"]["ProgramCustomRequest"];
+export type ProgramEntry = components["schemas"]["ProgramEntry"];
+export type ProgramGit = components["schemas"]["ProgramGit"];
+export type ProgramIdentityCheck = components["schemas"]["ProgramIdentityCheck"];
+export type ProgramList = components["schemas"]["ProgramList"];
+export type ProgramSettingsUpdate = components["schemas"]["ProgramSettingsUpdate"];
 export type ChannelRoutingUpdateRequest = components["schemas"]["ChannelRoutingUpdateRequest"];
 export type ChannelCreateRequest = components["schemas"]["ChannelCreateRequest"];
 export type ChannelCreateResponse = components["schemas"]["ChannelCreateResponse"];

@@ -140,12 +140,10 @@ func (a *restAPI) HandleLibrary(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.handleLibraryDownload(w, r, workspaceID)
-	case "inline-disposition":
-		if r.Method != http.MethodGet {
-			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
-			return
-		}
-		a.handleLibraryInlineDisposition(w, r, workspaceID)
+	case "inline-disposition", "office-pdf":
+		// Both are read-only GET routes; they share one dispatcher so this
+		// function does not grow a branch per route (gocyclo budget).
+		a.handleLibraryReadRoute(w, r, workspaceID, segs[1])
 	case "files":
 		// Only the exact files/search sub-path reaches here (guarded above);
 		// a bare /library/{workspace_id}/files (len(segs)==2) falls through to
@@ -806,6 +804,7 @@ func (a *restAPI) handleLibraryDownload(w http.ResponseWriter, r *http.Request, 
 // perfectly plausible, entirely fictional classification — and the SPA would
 // mount a renderer for it before discovering the 404.
 func (a *restAPI) handleLibraryInlineDisposition(w http.ResponseWriter, r *http.Request, workspaceID string) {
+	// (GET only: enforced by handleLibraryReadRoute.)
 	if !workspace.Exists(a.homePath, workspaceID) {
 		jsonErr(w, http.StatusNotFound, "workspace not found")
 		return
