@@ -59,11 +59,14 @@ const SEVERITY_ICON: Record<NotifEntry['severity'], { Icon: typeof Info; color: 
 
 /** The account menu button the centre is opened from (§8.6 Escape rule). */
 const ACCOUNT_MENU_TRIGGER = '[data-testid="sidebar-profile-trigger"]'
+/** The shell's main landmark (AppShell), focusable with tabIndex -1. */
+const MAIN_CONTENT_ID = 'main-content'
 
 interface CentreFilterProps {
   value: Filter
   onChange: (filter: Filter) => void
-  counts: Record<Filter, number>
+  /** Null while the list failed to load with nothing cached: no count is known. */
+  counts: Record<Filter, number> | null
   groupRef: React.RefObject<HTMLDivElement | null>
 }
 
@@ -94,13 +97,15 @@ function CentreFilter({ value, onChange, counts, groupRef }: CentreFilterProps) 
           value={filter}
           data-filter={filter}
           aria-label={filterLabel(filter)}
-          aria-describedby={`notification-filter-count-${filter}`}
+          aria-describedby={counts ? `notification-filter-count-${filter}` : undefined}
           className="gap-[var(--space-1)]"
         >
           <span aria-hidden="true">{filterLabel(filter)}</span>
-          <span id={`notification-filter-count-${filter}`} className="text-[var(--color-muted)]">
-            {counts[filter]}
-          </span>
+          {counts && (
+            <span id={`notification-filter-count-${filter}`} className="text-[var(--color-muted)]">
+              {counts[filter]}
+            </span>
+          )}
         </SegmentedControlItem>
       ))}
     </SegmentedControl>
@@ -140,16 +145,19 @@ function CentreRow({ item, failure, onOpen, onDelete, onFocusRow, registerRow }:
           <span className="min-w-0 flex-1">
             <span className="flex items-baseline justify-between gap-[var(--space-2)]">
               <span
-                className={`truncate text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)] ${
-                  item.read ? '' : 'font-medium'
+                className={`truncate text-[length:var(--type-body-compact-size)] ${
+                  item.read ? 'text-[var(--color-muted)]' : 'font-semibold text-[var(--color-secondary)]'
                 }`}
               >
-                {/* Unread is otherwise colour, weight and icon only. */}
+                {/* Unread is otherwise colour, weight, dot and icon only. */}
                 {!item.read && <span className="sr-only">Unread: </span>}
                 {item.title}
               </span>
-              <span className="shrink-0 text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+              <span className="flex shrink-0 items-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
                 {relativeTime(item.createdAtMs)}
+                {!item.read && (
+                  <span aria-hidden="true" className="h-[var(--space-2)] w-[var(--space-2)] rounded-full bg-[var(--color-accent)]" />
+                )}
               </span>
             </span>
             {item.body && (
@@ -380,11 +388,15 @@ export function NotificationPanel() {
         widthClass="w-full min-[480px]:max-w-[360px]"
         className="flex flex-col bg-[var(--color-surface-0)] border-[var(--color-border)] overflow-y-auto p-0"
         onCloseAutoFocus={(event) => {
-          const trigger = document.querySelector<HTMLElement>(ACCOUNT_MENU_TRIGGER)
-          if (trigger) {
-            event.preventDefault()
-            trigger.focus()
-          }
+          // §8.6 line 827: focus returns to the account menu button. If the
+          // sidebar holding it was closed meanwhile, focus moves to the main
+          // content instead of being dropped on the page root. Outside the
+          // shell (neither exists) the sheet's own focus return applies.
+          const target =
+            document.querySelector<HTMLElement>(ACCOUNT_MENU_TRIGGER) ?? document.getElementById(MAIN_CONTENT_ID)
+          if (!target) return
+          event.preventDefault()
+          target.focus()
         }}
       >
         <SheetHeader>
@@ -394,7 +406,7 @@ export function NotificationPanel() {
           onFocus={focus.onFocusElsewhere}
           className="flex flex-col gap-[var(--space-2)] border-b border-[var(--color-border)] px-[var(--space-3)] pb-[var(--space-2)]"
         >
-          <CentreFilter value={filter} onChange={setFilter} counts={counts} groupRef={filterRef} />
+          <CentreFilter value={filter} onChange={setFilter} counts={failedEmpty ? null : counts} groupRef={filterRef} />
           <div className="flex flex-wrap items-center gap-[var(--space-3)]">
             {counts.all > 0 && (
               <Button type="button" variant="link" size="sm" className="px-0" onClick={() => void mutations.markAllRead()}>
