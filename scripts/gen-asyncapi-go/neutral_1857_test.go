@@ -141,7 +141,11 @@ func TestGeneratorNeutralForms1857(t *testing.T) {
 	})
 
 	t.Run("neutral_with_out_of_vocabulary_slot_fails", func(t *testing.T) {
-		for _, bad := range []string{"{provider} could not be started.", "{oops} stopped.", "{cli} could not start {host}."} {
+		// Brief 12 W15: {provider}, {host} and {fix} joined the closed
+		// vocabulary (§13.2, VS-3) and {cli} was always legal — the old
+		// negative examples are legal sentences now. The negatives use slots
+		// that are still outside it.
+		for _, bad := range []string{"{language_model} could not be started.", "{oops} stopped.", "{cli} could not start {host_name}."} {
 			doc := neutralFixtureDoc(map[string]map[string]any{
 				"alpha": neutralEntry("I could not start {cli}.", map[string]any{"neutral": bad}),
 			})
@@ -156,7 +160,7 @@ func TestGeneratorNeutralForms1857(t *testing.T) {
 			"alpha": neutralEntry("I could not start {cli}.", map[string]any{
 				"neutral":          "{cli} could not be started.",
 				"variants":         map[string]any{"v1": "I stopped {cli}."},
-				"neutral_variants": map[string]any{"v1": "{provider} was stopped."},
+				"neutral_variants": map[string]any{"v1": "{language_model} was stopped."},
 			}),
 		})
 		if _, err := extractUserMessageCatalogue(doc, "LLMError"); err == nil {

@@ -389,7 +389,10 @@ func TestLanding2LLMErrorContractFixtures(t *testing.T) {
 
 	// facts.host is bounded by the hostname length limit (≤ 253).
 	badHost := llm()
-	facts := badHost["facts"].(map[string]any)
+	facts, ok := badHost["facts"].(map[string]any)
+	if !ok {
+		t.Fatalf("fixture: the llm fixture carries its facts object")
+	}
 	facts["host"] = strings.Repeat("h", 254)
 	mustFailAsyncAPI(t, "LLMError", badHost, "facts.host over 253 characters is invalid")
 

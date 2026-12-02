@@ -82,18 +82,39 @@ func exhaustedFromChain(t *testing.T, failStatus int, failBody string) error {
 // ── Row 7 (A-5): terminal line in the catalogue, live line client-only ─────
 
 func TestCatalogue_TerminalLineOnly_A5(t *testing.T) {
-	// Exact §6 terminal sentence.
-	if got, want := generated.LLMErrorProviderMessages["rate_limited"], "{provider} is busy right now. You can retry the turn."; got != want {
-		t.Fatalf("terminal rate_limited provider_message = %q, want %q (§6, A-5)", got, want)
+	// The terminal rate_limited sentence is the WORDING §1 baseline (spec
+	// a97d2d388 §13.2: x-user-messages takes the WORDING §1 final sentences;
+	// §13.5 names the founder review data as that baseline; the old
+	// provider-messages spec's §6 wording is superseded — brief 12 W16).
+	// Both provider-known forms carry it, the quoted one verbatim.
+	if got, want := generated.LLMErrorProviderMessages["rate_limited"], "{provider} is limiting requests. Retry in a moment, or switch model."; got != want {
+		t.Fatalf("terminal rate_limited provider_message = %q, want %q (§13.2 / WORDING §1, A-5)", got, want)
 	}
-	// The live retry line is CLIENT-assembled (C-1/C-15): no server entry may
-	// carry it.
-	for code, tmpl := range generated.LLMErrorProviderMessages {
-		if strings.Contains(tmpl, "Retrying automatically") {
-			t.Fatalf("catalogue entry %q carries the live retry line %q — that line is client-assembled from provider_retry facts (A-5/C-1)", code, tmpl)
+	if got, want := generated.LLMErrorProviderMessagesQuoted["rate_limited"], `{provider} is limiting requests: "{provider_says}". Retry in a moment, or switch model.`; got != want {
+		t.Fatalf("terminal rate_limited provider_message_quoted = %q, want %q (WORDING §1 final sentence verbatim)", got, want)
+	}
+	// The live retry line is CLIENT-assembled (C-1/C-15; §13.2 R2-MAJ-006:
+	// the retry clause is browser-filled and "no server text contains a
+	// countdown"): no server entry, in any form, may carry it.
+	for _, catalogue := range []map[string]string{
+		generated.LLMErrorProviderMessages,
+		generated.LLMErrorProviderMessagesQuoted,
+		generated.LLMErrorUserMessages,
+	} {
+		for code, tmpl := range catalogue {
+			if strings.Contains(tmpl, "Retrying automatically") {
+				t.Fatalf("catalogue entry %q carries the live retry line %q — that line is client-assembled from provider_retry facts (A-5/C-1)", code, tmpl)
+			}
+			if strings.Contains(tmpl, "{countdown}") {
+				t.Fatalf("catalogue entry %q carries {countdown} — a client-side slot that must never exist server-side (A-5/§13.2 R2-MAJ-006)", code)
+			}
 		}
-		if strings.Contains(tmpl, "{countdown}") {
-			t.Fatalf("catalogue entry %q carries {countdown} — a client-side slot that must never exist server-side (A-5)", code)
+	}
+	for code, variants := range generated.LLMErrorMessageVariants {
+		for variant, tmpl := range variants {
+			if strings.Contains(tmpl, "Retrying automatically") || strings.Contains(tmpl, "{countdown}") {
+				t.Fatalf("variant %s/%q carries the live retry line or {countdown}: %q — the retry clause is browser-appended (§13.2 R2-MAJ-006)", code, variant, tmpl)
+			}
 		}
 	}
 }

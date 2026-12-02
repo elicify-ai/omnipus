@@ -472,7 +472,19 @@ func TestNeutralVoiceSurfaces1857(t *testing.T) {
 
 func TestNeutralCopyRules1857(t *testing.T) {
 	contract := am1857Contract(t)
-	vocabulary := map[string]bool{"cli": true, "model": true, "n": true, "minutes": true}
+	// §13.2's closed slot vocabulary (spec a97d2d388, bullet 2): the voice
+	// skill's list, plus {host} and {fix} (VS-3), plus {cli} (#1857).
+	// Brief 12 W16: the N2/outside forms legally use {provider}, {reason},
+	// {host}, {fix} and {provider_says}, so the narrow pre-landing-2 list was
+	// wrong.
+	vocabulary := map[string]bool{
+		"provider": true, "model": true, "provider_says": true, "reason": true, "status": true,
+		"n": true, "seconds": true, "minutes": true, "tool": true, "agent": true, "path": true,
+		"model_requested": true, "model_used": true, "limit_name": true, "value": true,
+		"task": true, "attempt": true, "max": true, "countdown": true,
+		"answered_model": true, "unavailable_model": true,
+		"host": true, "fix": true, "cli": true,
+	}
 	banned := []string{"switch models", "switch model.", "different model", "another model", "pick a model"}
 	checked := 0
 
@@ -497,9 +509,17 @@ func TestNeutralCopyRules1857(t *testing.T) {
 			}
 			checked++
 			assert.False(t, am1857HasFirstPerson(neutral), "D-B: the neutral twin of %s/%q carries a first-person token: %q", code, variant, neutral)
-			// Same facts as the chat form: identical slot sets, closed vocabulary.
-			assert.ElementsMatch(t, am1857SlotNames(chat), am1857SlotNames(neutral),
-				"D-B: %s/%q neutral twin must name the same facts as the chat form", code, variant)
+			// §13.2 (brief 12 W16): the outside-chat twin may name FEWER facts
+			// than the chat form — the N2 outside forms do exactly that
+			// (network final: chat names {provider} {host} {reason} {fix},
+			// outside names {provider} {reason}). The twin's slots stay a
+			// SUBSET of the chat form's; a fact-free chat form's twin is
+			// legitimately fact-free too.
+			chatSlots := am1857SlotNames(chat)
+			for _, name := range am1857SlotNames(neutral) {
+				assert.Contains(t, chatSlots, name,
+					"D-B: %s/%q neutral twin uses slot {%s}, which the chat form does not name", code, variant, name)
+			}
 			for _, name := range am1857SlotNames(neutral) {
 				assert.True(t, vocabulary[name], "D-B: %s/%q neutral twin uses slot {%s} outside the closed vocabulary", code, variant, name)
 			}

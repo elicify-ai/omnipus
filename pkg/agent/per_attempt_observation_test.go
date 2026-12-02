@@ -26,8 +26,12 @@ package agent
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -82,23 +86,77 @@ func TestPerAttemptWarnLine(t *testing.T) {
 		"§14.2: successful attempts write nothing (control while nothing succeeds here)")
 }
 
-// TestIncidentStartEndLogged — §14.3 WARN lines around the tracker's
-// open/resolve transitions. The tracker does not exist: BLOCKED probe.
-func TestIncidentStartEndLogged(t *testing.T) {
-	entries, err := os.ReadDir("../notifications")
-	require.NoError(t, err, "SETUP: read the pkg/notifications sources")
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile("../notifications/" + e.Name())
-		require.NoError(t, err, "SETUP: read %s", e.Name())
-		if strings.Contains(string(src), "IncidentTracker") || strings.Contains(string(src), "provider incident started") ||
-			strings.Contains(string(src), "connections_failing") {
-			return // landed: the WARN capture belongs to the tracker's own suite
+// incidentTrackerLanded reports whether the §14.3 incident tracker's entry
+// symbol exists in a NON-test source. The gate string is the §14.3-mandated
+// WARN text "provider incident started" — only the tracker emits it, so a
+// catalogue row or an unrelated mention cannot open the gate (the brief-12
+// finding: the old probes keyed on strings the catalogue legitimately
+// contains, so a stub would have turned them green).
+func incidentTrackerLanded(t *testing.T) bool {
+	t.Helper()
+	for _, dir := range []string{"../notifications", ".", "../gateway"} {
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err, "SETUP: read %s", dir)
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+				continue
+			}
+			src, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			require.NoError(t, err, "SETUP: read %s/%s", dir, e.Name())
+			if strings.Contains(string(src), "provider incident started") {
+				return true
+			}
 		}
 	}
-	t.Fatalf("BLOCKED: the §14.3 incident tracker is not implemented — required by notifications-spec §14.3 (MAJ-010; DS-INC; R2-MAJ-004/005/010). It owes the WARN 'provider incident started' (kind, provider, reason) on open and 'provider incident ended' (duration, attempts, affected chat count) on resolve — R-LOG-4")
+	return false
+}
+
+// TestIncidentStartEndLogged — §14.3's R-LOG-4 log rows: the tracker logs
+// WARN "provider incident started" (kind, provider, reason) when a provider's
+// first failure opens its incident, and WARN "provider incident ended"
+// (duration, attempts, affected chat count) when any successful attempt at
+// that provider resolves it. Replaces the brief-9 source-scan probe
+// (brief 12): the rows are asserted behaviourally, through a real failing
+// turn and a real succeeding turn on the same provider.
+func TestIncidentStartEndLogged(t *testing.T) {
+	if !incidentTrackerLanded(t) {
+		t.Fatal("BLOCKED: the §14.3 incident tracker is not implemented — required by notifications-spec §14.3 (MAJ-010; DS-INC; R2-MAJ-004/005/010). " +
+			"The tracker owes: one in-memory state machine per (kind, provider), the WARN 'provider incident started' (kind, provider, reason) on open and " +
+			"'provider incident ended' (duration, attempts, affected chat count) on resolve (R-LOG-4), fed by the §14.2 per-attempt observations. " +
+			"This test drives a real failing turn and a real succeeding turn and asserts the two WARN lines in the log; the gate opens when the tracker lands.")
+	}
+
+	al, store := trackerLogLoop(t)
+	logs := captureAgentLog(t)
+
+	// Turn 1: the endpoint answers 502 until toggled — the turn fails
+	// finally, its dispatched attempts are observed, the incident opens.
+	sid1 := trackerLogChat(t, al, store)
+	_, err := al.ProcessScheduled(context.Background(), testDefaultAgentID, sid1, "hello", "webchat", sid1)
+	require.Error(t, err, "fixture: turn 1 fails against the 502 edge")
+
+	start := logs()
+	require.Contains(t, start, "provider incident started",
+		"§14.3 row 1: the first failure opens the incident and logs WARN 'provider incident started' — log:\n%s", start)
+	for _, field := range []string{"provider_error", "http_status"} {
+		assert.Contains(t, start, field,
+			"§14.3 row 1: the started line names the kind (%s) decided per §14.1/D71", field)
+	}
+	assert.Contains(t, strings.ToLower(start), "openrouter",
+		"§14.3 row 1: the started line names the provider — log:\n%s", start)
+
+	// Turn 2, another chat, same provider: the edge now answers — the first
+	// successful attempt resolves the incident.
+	trackerEdgeAnswer.Store(true)
+	sid2 := trackerLogChat(t, al, store)
+	_, err = al.ProcessScheduled(context.Background(), testDefaultAgentID, sid2, "hello", "webchat", sid2)
+	require.NoError(t, err, "fixture: turn 2 succeeds once the edge answers")
+
+	end := logs()
+	require.Contains(t, end, "provider incident ended",
+		"§14.3 row 3: any successful attempt at P resolves the incident and logs WARN 'provider incident ended' — log:\n%s", end)
+	assert.Contains(t, strings.ToLower(end), "openrouter",
+		"§14.3 row 3: the ended line names the provider — log:\n%s", end)
 }
 
 // TestProviderIncidentOneEntryAffectedChats — T-26's producer half: the
@@ -149,4 +207,59 @@ func driveAttemptTurn(t *testing.T, al *AgentLoop, store *session.UnifiedStore) 
 		SessionID: sid, SessionKey: "agent:" + testDefaultAgentID + ":session:" + sid,
 	})
 	return sid, turnErr
+}
+
+// ── the §14.3 tracker harness (pkg/agent side) ──────────────────────────────
+//
+// The provider edge is scripted at the network boundary (brief 11 W4 shape):
+// a real HTTP endpoint that answers 502 until trackerEdgeAnswer is set, then
+// a real completion. The provider row gives the loop the real client and the
+// §14.3 {provider} fact; the context-window override satisfies ADR-066.
+
+// trackerEdgeAnswer flips the scripted edge from 502 to a completion.
+var trackerEdgeAnswer atomic.Bool
+
+type trackerLogEndpoint struct{}
+
+func (trackerLogEndpoint) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	if !trackerEdgeAnswer.Load() {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "0")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":{"message":"overloaded"}}`))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"answered"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
+}
+
+// trackerLogLoop builds the real loop with the openrouter provider row
+// pointing at the scripted edge (system_line_retry_record_test.go's shape).
+func trackerLogLoop(t *testing.T) (*AgentLoop, *session.UnifiedStore) {
+	t.Helper()
+	installConversationCatalog(t, nil, false, false)
+	trackerEdgeAnswer.Store(false)
+	srv := httptest.NewServer(trackerLogEndpoint{})
+	t.Cleanup(srv.Close)
+	cfg := &config.Config{}
+	cfg.Agents.Defaults.Home = t.TempDir()
+	cfg.Agents.Defaults.DefaultModel.Model = "primary-m"
+	window := 128000
+	cfg.Agents.List = []config.AgentConfig{{
+		ID: testDefaultAgentID, Home: cfg.Agents.Defaults.Home,
+		Model:                 &config.AgentModelConfig{Primary: "primary-m", Provider: "openrouter"},
+		ContextWindowOverride: &window,
+	}}
+	cfg.Providers = append(cfg.Providers,
+		&config.ModelConfig{Provider: "openrouter", Model: "primary-m", APIBase: srv.URL + "/v1"})
+	al, store, _ := newContainmentLoop(t, cfg, retryRecordFallbackStub{})
+	return al, store
+}
+
+// trackerLogChat creates one chat session for the loop's agent.
+func trackerLogChat(t *testing.T, al *AgentLoop, store *session.UnifiedStore) string {
+	t.Helper()
+	meta, err := store.NewSession(session.SessionTypeChat, "webchat", testDefaultAgentID)
+	require.NoError(t, err)
+	return meta.ID
 }

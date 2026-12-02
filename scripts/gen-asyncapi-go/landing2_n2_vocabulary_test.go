@@ -20,17 +20,25 @@ import (
 func TestLanding2N2Vocabulary(t *testing.T) {
 	t.Run("n2_templates_with_host_fix_reason_slots_must_generate", func(t *testing.T) {
 		// §13.2 N2 rows, verbatim templates: network final and API final use
-		// {host} and {fix}; the retry clause slots stay browser-filled.
+		// {host} and {fix}; the retry clause slots stay browser-filled. Each
+		// first-person chat form carries its §13.2 outside-chat twin as the
+		// `neutral` form — the "Outside chat (centre / pop-up title)" column
+		// IS the neutral twin (brief 12 W14: without it, #1857's
+		// first_person_chat_form_without_neutral_fails and this row cannot
+		// both hold).
 		doc := neutralFixtureDoc(map[string]map[string]any{
 			"network_row": neutralEntry(
-				"I couldn't reach {provider} ({host}): {reason}. Fix: {fix}", nil),
+				"I couldn't reach {provider} ({host}): {reason}. Fix: {fix}",
+				map[string]any{"neutral": "{provider} can't be reached: {reason}"}),
 			"api_row": neutralEntry(
-				"{provider} ({host}) answered with an error: \"{provider_says}\". Fix: {fix}", nil),
+				"{provider} ({host}) answered with an error: \"{provider_says}\". Fix: {fix}",
+				map[string]any{"neutral": "{provider} returned an error"}),
 			"stalled_row": neutralEntry(
-				"{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: {fix}", nil),
+				"{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: {fix}",
+				map[string]any{"neutral": "{provider} can't be reached: it did not answer in time"}),
 		})
 		if _, err := extractUserMessageCatalogue(doc, "LLMError"); err != nil {
-			t.Fatalf("§13.2: the N2 templates with {host}/{fix}/{reason}/{provider_says} must generate once the landing-2 vocabulary lands — today they abort: %v", err)
+			t.Fatalf("§13.2: the N2 templates with {host}/{fix}/{reason}/{provider_says} and their outside-chat twins must generate once the landing-2 vocabulary lands — today they abort: %v", err)
 		}
 	})
 
