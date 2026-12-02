@@ -16202,8 +16202,8 @@ type AgentToolsResponse struct {
 	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
 	Revision string `json:"revision"`
 
-	// Skills Skills & Tools spec C-4, C-23. One entry per skill this agent can use: its granted installed skills and the project skills of the workspaces it is mounted on, each with its key, own override, global and effective permission. Empty when there are none.
-	Skills []AgentSkillEntry `json:"skills"`
+	// SkillEntries Skills & Tools spec C-4, C-23 (renamed from skills by the Chief Architect ruling of 2026-12-02, so the read-only rows never share a name with the AgentSkillsCfg object in config.skills and in the PUT body). One entry per skill this agent can use: its granted installed skills and the project skills of the workspaces it is mounted on, each with its key, own override, global and effective permission. Empty when there are none.
+	SkillEntries []AgentSkillEntry `json:"skill_entries"`
 
 	// Tools Per-tool effective policy entries.
 	Tools []struct {

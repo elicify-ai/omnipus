@@ -110,7 +110,7 @@ func (rau *restAPIUpdateAgentTools) applySkillPolicies(tc *config.AgentToolsCfg)
 	tc.Skills = &config.AgentSkillsCfg{Policies: rau.skillPolicies}
 }
 
-// agentSkillEntries is AgentToolsResponse.skills for one agent. Values are
+// agentSkillEntries is AgentToolsResponse.skill_entries for one agent. Values are
 // read from config.json, as the turn reads them, so the response shows
 // what runs.
 func (a *restAPI) agentSkillEntries(ac *config.AgentConfig) ([]gen.AgentSkillEntry, error) {
@@ -188,9 +188,10 @@ func bufferRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	return raw, true
 }
 
-// dropSkillRowsEcho removes a top-level skills ARRAY: that is the GET
-// response's read-only rows (AgentSkillEntry[]), echoed back by a client
-// that writes the GET body as is (D-86). Only the skills OBJECT
+// dropSkillRowsEcho removes a top-level skills ARRAY: the read-only rows
+// (AgentSkillEntry[]) as the GET response named them before the Chief
+// Architect ruling of 2026-12-02 renamed them skill_entries, echoed back by
+// a client that writes the GET body as is (D-86). Only the skills OBJECT
 // ({policies}) is a write. Any other body is returned unchanged.
 func dropSkillRowsEcho(raw []byte) []byte {
 	var doc map[string]json.RawMessage

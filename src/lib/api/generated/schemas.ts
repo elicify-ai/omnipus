@@ -2558,7 +2558,7 @@ type AgentToolsResponse = {
   override_names: Array<string>;
   config: AgentToolsCfg;
   tools: Array<AgentToolEntry>;
-  skills: Array<AgentSkillEntry>;
+  skill_entries: Array<AgentSkillEntry>;
   agent_type?:
     | ("core" | "system" | "Main" | "Subagent" | "subagent_3p")
     | undefined;
@@ -5319,7 +5319,7 @@ export const AgentToolsResponse: z.ZodType<AgentToolsResponse> = z.object({
   override_names: z.array(z.string()),
   config: AgentToolsCfg,
   tools: z.array(AgentToolEntry),
-  skills: z.array(AgentSkillEntry),
+  skill_entries: z.array(AgentSkillEntry),
   agent_type: z
     .enum(["core", "system", "Main", "Subagent", "subagent_3p"])
     .optional(),
