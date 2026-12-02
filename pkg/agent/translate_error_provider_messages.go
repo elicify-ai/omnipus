@@ -10,7 +10,8 @@
 package agent
 
 import (
-	"regexp"
+	"errors"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -159,7 +160,18 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		flag := true
 		out.MessageAssembled = &flag
 	}
-	if providerID != "" || modelID != "" || requestID != "" {
+	if says, ok := providerSaysOf(p.ProviderError); ok {
+		out.ProviderSays = &says
+	}
+	if class, _, ok := providers.ClassifyFailure(providerErrorCause(p.ProviderError)); ok {
+		fc := string(class)
+		out.FailureClass = &fc
+	}
+	host, status := providerHost(providerID), 0
+	if pe := p.ProviderError; pe != nil {
+		status = pe.Status
+	}
+	if providerID != "" || modelID != "" || requestID != "" || host != "" || status > 0 {
 		out.Facts = &struct {
 			Host       *string `json:"host,omitempty"`
 			HttpStatus *int    `json:"http_status,omitempty"`
@@ -167,9 +179,13 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 			Provider   *string `json:"provider,omitempty"`
 			RequestId  *string `json:"request_id,omitempty"`
 		}{
+			Host:      stringPtr(host),
 			Model:     stringPtr(modelID),
 			Provider:  stringPtr(providerID),
 			RequestId: stringPtr(requestID),
+		}
+		if status > 0 {
+			out.Facts.HttpStatus = &status
 		}
 	}
 	return out
@@ -184,20 +200,18 @@ func stringPtr(s string) *string {
 	return &s
 }
 
-// keyShapedToken matches API-key-shaped fragments in diagnostic text
-// (C-19, TestKeyFragment_NeverInMessage_C19): "sk-" followed by a key body.
-// Broader than any one vendor's format on purpose — a provider body may
-// echo the key in a partial or masked form ("sk-proj-****abcd"), and the
-// requirement is that NO "sk-" fragment survives into the user-visible
-// detail, whatever the masking.
-var keyShapedToken = regexp.MustCompile(`sk-[A-Za-z0-9][A-Za-z0-9_-]{4,}`)
-
-// scrubDetailText scrubs every registered credential out of diagnostic text
-// and, on top, redacts key-shaped fragments the credential replacer cannot
-// know (the provider may echo an unregistered key). The detail crosses the
-// WebSocket on every error frame, so neither path may leak it.
+// scrubDetailText is the one masking function of notifications spec §15.1:
+// every registered credential (the log replacer, logger.ScrubSensitiveValues),
+// then rules M1–M6 (logger.MaskSecretText). It runs before persistence and
+// before the wire on provider_says, technical details, the fallback note and
+// the retry frame text. When masking itself fails the text is dropped (""),
+// never shown unmasked (§15.1, failure path).
 func scrubDetailText(s string) string {
-	return keyShapedToken.ReplaceAllString(logger.ScrubSensitiveValues(s), "[redacted]")
+	masked, ok := logger.MaskSecretText(logger.ScrubSensitiveValues(s))
+	if !ok {
+		return ""
+	}
+	return masked
 }
 
 // wireDetailMaxBytes keeps a controller-authored detail inside the
@@ -216,4 +230,52 @@ func boundWireDetail(detail string) string {
 		cut--
 	}
 	return detail[:cut] + " … [truncated]"
+}
+
+// providerSaysOf extracts provider_says (§13.3) from a failed call: the
+// response body, else the provider's stream error message.
+func providerSaysOf(pe *ProviderError) (string, bool) {
+	if pe == nil {
+		return "", false
+	}
+	if says, ok := extractProviderSays(pe.Body); ok {
+		return says, true
+	}
+	var spe *common.StreamProviderError
+	if errors.As(pe.Err, &spe) && spe.Cause == nil {
+		return extractProviderSays(spe.Message)
+	}
+	return "", false
+}
+
+// providerErrorCause is the error the §14.1 class reads: the wrapped call
+// error, or a status-only ProviderError rebuilt from the recorded status.
+func providerErrorCause(pe *ProviderError) error {
+	if pe == nil {
+		return nil
+	}
+	if pe.Err != nil {
+		return pe.Err
+	}
+	if pe.Status > 0 {
+		return &common.ProviderError{Status: pe.Status, Body: pe.Body}
+	}
+	return nil
+}
+
+// providerHost is the host of the provider's API base (facts.host), or ""
+// when the provider has no known base.
+func providerHost(providerID string) string {
+	if providerID == "" {
+		return ""
+	}
+	base := providers.APIBaseFor(providerID)
+	if base == "" {
+		return ""
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
