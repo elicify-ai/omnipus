@@ -579,7 +579,7 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
             <CalloutTitle>Tool permissions and skill trust are set in Skills &amp; Tools</CalloutTitle>
             <CalloutDescription>
               Allow, Ask or Deny for each tool and skill, and whether unverified skills may load, are set on{' '}
-              <a href="/skills" className="text-[var(--color-accent)] underline underline-offset-2">Skills &amp; Tools</a>.
+              <a href="/skills" data-inline-touch="" className="relative text-[var(--color-accent)] underline underline-offset-2">Skills &amp; Tools</a>.
               An agent can still be stricter on its own profile.
             </CalloutDescription>
           </Callout>
