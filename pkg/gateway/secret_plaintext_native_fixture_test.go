@@ -239,6 +239,12 @@ func newQ3NativeFixture(t *testing.T, name, policy string) *q3NativeFixture {
 		},
 	})
 	al.RegisterTool(&q3PublicEcho{})
+	// Skills & Tools C-6, D7 row 9: the registered echo stub is outside the
+	// static catalog and the mutated tool under test (configure_provider /
+	// configure_channel / add_mcp_server) starts Hidden on a fresh install,
+	// while this fixture's subject is the plaintext refusal ordering, not
+	// discovery — the fixture offers both at Full.
+	offerToolLevels(al.GetConfig(), name, q3ControlTool)
 	require.Equal(t, policy, al.ResolveApprovalToolPolicy("omnipus", name), "instrument: real call uses the requested policy")
 	al.SetToolApprover(f.approver)
 	main, err := al.GetSessionStore().GetOrCreateMainSession(testHarnessWorkspaceMembershipID, "omnipus")
