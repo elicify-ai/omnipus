@@ -3,6 +3,7 @@ package gateway
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"os"
@@ -28,7 +29,7 @@ func b2DelegationRows(t *testing.T, home, ws string) []string {
 	path, err := workspace.DelegationStorePath(home, ws)
 	require.NoError(t, err)
 	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return []string{}
 	}
 	require.NoError(t, err)

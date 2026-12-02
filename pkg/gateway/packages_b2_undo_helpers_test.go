@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -62,7 +63,7 @@ func b2WriteImage(t *testing.T, home string) map[string]string {
 	image := map[string]string{}
 	for _, root := range []string{"entities/agents", "agents", "workspaces"} {
 		base := filepath.Join(home, root)
-		if _, err := os.Stat(base); os.IsNotExist(err) {
+		if _, err := os.Stat(base); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		require.NoError(t, filepath.WalkDir(base, func(path string, e fs.DirEntry, walkErr error) error {

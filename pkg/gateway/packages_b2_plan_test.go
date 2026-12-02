@@ -32,16 +32,19 @@ package gateway
 // record unbounded).
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/stretchr/testify/require"
 )
 
@@ -93,13 +96,11 @@ func b2DispositionFile(t *testing.T, disp string) string {
 	return rest[:j]
 }
 
-// b2Incompressible is n bytes a compressor cannot shrink: a deterministic
-// xorshift stream (fixed seed, so a failure replays).
-func b2Incompressible(n int) []byte {
-	return b2IncompressibleSeeded(n, 0x9e3779b97f4a7c15)
-}
-
-// b2IncompressibleSeeded is b2Incompressible from another seed, so two calls
+// b2IncompressibleSeeded is n bytes a compressor cannot shrink: a
+// deterministic xorshift stream (fixed seed, so a failure replays); two calls
+// with different seeds never return the same bytes, so 100 files of one
+// identical 700 KiB stream compress to almost nothing and the bundle never
+// reaches the 64 MiB cap.
 // never return the same bytes: 100 files of one identical 700 KiB stream
 // compress to almost nothing and the bundle never reaches the 64 MiB cap.
 func b2IncompressibleSeeded(n int, seed uint64) []byte {
@@ -368,6 +369,15 @@ func parseContentLength(t *testing.T, raw string) int {
 // dataset is the spec's D6: per agent one connector secret, one environment
 // value, one stored credential and one header value, plus the B1 canaries —
 // planted where the code could read them before the run.
+//
+// Security review nit F2 (gate round 1): the scan runs over the DECODED
+// package — the manifest and every payload entry, decoded with the same
+// zstd+tar helper the FR-013 exportOmitsStructuredSecrets and s1b_external
+// rows use (decodePackageBytes). The compressed body cannot be searched for a
+// plaintext canary, so a scan of the encoded bytes alone could never see a
+// leak. The positive control is therefore a real encoded package that carries
+// a canary INSIDE a later agent's payload entry: the decoded-entry scan must
+// trip on it, or the clean result above is a blind spot, not a reading.
 func TestPackagesB2ExportCarriesNoSecrets(t *testing.T) {
 	api := packageAPI(t)
 	dataset := b2PlantD6(t, api.homePath, 3)
@@ -382,10 +392,69 @@ func TestPackagesB2ExportCarriesNoSecrets(t *testing.T) {
 
 	got := callPackageExport(t, api, b2PlanBody(ids...))
 	require.Equal(t, http.StatusOK, got.Code, "B2A-22: the bundle streams; body=%.300s", got.Body)
-	require.Empty(t, b2D6Hits(string(got.Body), dataset), "B2A-22: the bundle carries no canary")
 
-	// The scanner could have seen a leak: the same bytes plus one planted
-	// canary trip it (an empty result is a reading, not a blind spot).
-	require.Equal(t, []string{b1D6Canaries[0]}, b2D6Hits(string(got.Body)+b1D6Canaries[0], dataset),
-		"the scanner trips on a planted canary")
+	// The scan: the decoded manifest and every payload entry.
+	manifest, files := decodePackageBytes(t, got.Body)
+	manifestRaw, err := json.Marshal(manifest)
+	require.NoError(t, err, "fixture: the decoded manifest re-encodes")
+	require.Empty(t, b2D6Hits(string(manifestRaw), dataset), "B2A-22: the decoded manifest carries no canary")
+	require.GreaterOrEqual(t, len(files), 3,
+		"the scan saw the payload — every agent's record at least; the external worker's prompt is never packaged: %v", entryNamesOf(files))
+	for _, name := range entryNamesOf(files) {
+		require.Empty(t, b2D6Hits(string(files[name]), dataset), "B2A-22: payload entry %s carries no canary", name)
+	}
+
+	// The scanner could have seen a leak: the same real encoding, with one
+	// canary planted inside a LATER agent's payload entry, trips it (an empty
+	// result is a reading, not a blind spot). The later agent is the external
+	// worker (the bundle's last element); the packaged entry that carries its
+	// runtime surface is its record, and the canary is agent C's own env value
+	// of the D6 dataset — the agent whose secret it models.
+	canary := b2D6AgentCanaries(3)["B2_D6_C_ENV_VALUE"]
+	require.NotEmpty(t, canary, "fixture: the later agent's env canary exists")
+	require.Contains(t, dataset, canary, "fixture: the planted canary is one the scan looks for")
+	later := agentRecordPath(ids[2])
+	_, ok := files[later]
+	require.True(t, ok, "fixture: the later agent's prompt entry is in the bundle (%d entries): %v", len(files), entryNamesOf(files))
+	entries := make([]tarPart, 0, len(files)+1)
+	entries = append(entries, tarPart{name: omnpkg.ManifestEntry, body: manifestRaw})
+	for _, name := range entryNamesOf(files) {
+		b := files[name]
+		if name == later {
+			b = append(append([]byte{}, b...), []byte("\n"+canary+"\n")...)
+		}
+		entries = append(entries, tarPart{name: name, body: b})
+	}
+	encoded := zstdTar(t, entries)
+	require.NotContains(t, string(encoded), canary,
+		"the encoded body hides the planted canary — the very blind spot the decoded scan exists for")
+
+	// The planted package is a real encoded package: it decodes with the same
+	// helper, and the same decoded-entry scan trips on the leak in the later
+	// agent's entry — and finds nothing anywhere else.
+	pManifest, pFiles := decodePackageBytes(t, encoded)
+	pManifestRaw, err := json.Marshal(pManifest)
+	require.NoError(t, err, "control: the planted package's manifest decodes")
+	require.Empty(t, b2D6Hits(string(pManifestRaw), dataset), "control: the planted manifest stays clean")
+	require.Contains(t, entryNamesOf(pFiles), later, "control: the later agent's entry is in the decoded package")
+	for _, name := range entryNamesOf(pFiles) {
+		hits := b2D6Hits(string(pFiles[name]), dataset)
+		if name == later {
+			require.Equal(t, []string{canary}, hits,
+				"the scanner trips on a real encoded package that carries a canary inside a later agent's entry")
+		} else {
+			require.Empty(t, hits, "control: the scanner reports no canary in %s", name)
+		}
+	}
+}
+
+// entryNamesOf lists a decoded package's payload entry names in stable order,
+// so scan and control failures name what was (not) looked at.
+func entryNamesOf(files map[string][]byte) []string {
+	out := make([]string, 0, len(files))
+	for name := range files {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }

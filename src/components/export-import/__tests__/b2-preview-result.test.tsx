@@ -656,6 +656,80 @@ describe('B2A-21 (page half): the Result step has the three forms', () => {
   })
 })
 
+// Gate round 1, finding D3 (fe report finding 2): the "undone with work
+// removed" lead says the agents "had already been used or changed" whenever
+// ANY of the five counts is above zero — including the two counts a fresh
+// import can carry without anyone touching the agents (its own team place,
+// chats kept because shared). Team-lead decision for this round (binding for
+// the test, not argued here): the work-removed lead shows ONLY when at least
+// one of the three use counts — chats deleted, task assignments removed,
+// delegation lines removed — is greater than 0 across the removed agents; a
+// result whose only non-zero counts are "its place in N workspace teams"
+// and/or "chats kept because shared" uses the plain undone lead. The counts
+// line under the name is not constrained either way (the decision leaves it
+// in place). Oracle for the two lead texts: the kept r7 rows (line 986 plain,
+// line 988 work-removed), quoted in UNDONE_LEAD / WORK_REMOVED_LEAD above.
+// The rows use the generated PackageImportRemovedAgent field names via
+// removedRow (the answer's details are parsed with the generated
+// PackageImportUndoneDetails schema by the page, so a fixture the contract
+// refuses would show as an undone result with no rows — never as a pass).
+describe('D3: the work-removed lead shows only when work was actually removed', () => {
+  // The same in-wizard transition the B2A-21 rows use, with a 500 whose
+  // details carry the rows under test.
+  async function openUndoneWith(rows: RemovedRow[]) {
+    mockUpload.mockResolvedValue(previewOf(BUNDLES[2]))
+    mockFetchAgent.mockResolvedValue(agentFixture())
+    installNetwork(resultOf(BUNDLES[2]), false, { status: 500, body: undoneBodyFor(rows) })
+    renderPage()
+    await chooseBundle()
+    await screen.findByText('Will be added')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    await screen.findByText('Added as new. Existing agents are never changed.')
+    await screen.findByRole('combobox')
+    const importButton = screen.getByRole('button', { name: 'Import' })
+    await waitFor(() => expect(importButton).toBeEnabled())
+    await act(async () => {
+      fireEvent.click(importButton)
+    })
+  }
+
+  // undoneBody is scoped to the B2A-21 describe; this file-local twin keeps
+  // this describe self-contained (same shape, its own server sentence).
+  function undoneBodyFor(rows: RemovedRow[]): Record<string, unknown> {
+    return {
+      code: 'import_rolled_back',
+      error: 'import undone after a step failure (server text, never shown verbatim)',
+      details: { staging_id: STAGING_ID, removed_with_work: rows },
+    }
+  }
+
+  it('[RED] row A — the only count is the import\'s own team place: the plain undone lead, not "used or changed"', async () => {
+    await openUndoneWith([removedRow('a-new-1', 'Writer', [0, 0, 0, 1, 0])])
+    expect(await screen.findByText(UNDONE_LEAD), 'the plain undone lead is shown').toBeInTheDocument()
+    expect(screen.queryByText(WORK_REMOVED_LEAD), 'the work-removed lead is absent').toBeNull()
+    expect(screen.queryByText(/had already been used or changed/), 'no copy of the work claim in other words').toBeNull()
+  })
+
+  it('[RED] row B — the only count is chats kept because shared: the plain undone lead', async () => {
+    await openUndoneWith([removedRow('a-new-1', 'Writer', [0, 2, 0, 0, 0])])
+    expect(await screen.findByText(UNDONE_LEAD), 'the plain undone lead is shown').toBeInTheDocument()
+    expect(screen.queryByText(WORK_REMOVED_LEAD), 'the work-removed lead is absent').toBeNull()
+    expect(screen.queryByText(/had already been used or changed/), 'no copy of the work claim in other words').toBeNull()
+  })
+
+  it('[guard] row C — a chat was deleted: the work-removed lead (the positive control for rows A and B)', async () => {
+    await openUndoneWith([removedRow('a-new-1', 'Writer', [1, 0, 0, 0, 0])])
+    expect(await screen.findByText(WORK_REMOVED_LEAD), 'the work-removed lead is shown').toBeInTheDocument()
+    expect(screen.queryByText(UNDONE_LEAD), 'the plain lead is absent').toBeNull()
+  })
+
+  it('[guard] row D — every count zero: the plain undone lead (already true; the switch must stay)', async () => {
+    await openUndoneWith([removedRow('a-new-1', 'Writer', [0, 0, 0, 0, 0])])
+    expect(await screen.findByText(UNDONE_LEAD), 'the plain undone lead is shown').toBeInTheDocument()
+    expect(screen.queryByText(WORK_REMOVED_LEAD), 'the work-removed lead is absent').toBeNull()
+  })
+})
+
 describe('instrument controls', () => {
   it('[instrument] axe reports image-alt for an image without alternative text', async () => {
     const { container } = render(<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" />)

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -22,7 +23,7 @@ import (
 // and External worker with their kinds.
 func TestPackagesB2GoldenV2Apply(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "omnpkg", "testdata", "golden", "v2-three-agents.omnpkg"))
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		t.Fatal("BLOCKED: B2-writer v2-three-agents golden not implemented — required by B2-S-031 / D8 row 2 (produced by the B2 writer, committed unchanged; this test reads it and never regenerates it)")
 	}
 	require.NoError(t, err)

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -136,7 +137,7 @@ func b2RequireNoEdges(t *testing.T, home, ws, id string) {
 	path, err := workspace.DelegationStorePath(home, ws)
 	require.NoError(t, err)
 	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	require.NoError(t, err)
@@ -196,7 +197,7 @@ func b2OwnRows(t *testing.T, home, ws, id string) []string {
 	path, err := workspace.DelegationStorePath(home, ws)
 	require.NoError(t, err)
 	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return []string{}
 	}
 	require.NoError(t, err)
@@ -273,7 +274,7 @@ func b2Erase(t *testing.T, f *b2RecoveryFixture, i int, keep string) {
 	id := f.itemID(i)
 	remove := func(path string) {
 		if err := os.Remove(path); err != nil {
-			require.True(t, os.IsNotExist(err), "remove %s: %v", path, err)
+			require.True(t, errors.Is(err, os.ErrNotExist), "remove %s: %v", path, err)
 		}
 	}
 	records := agentstore.RecordsDir(f.api.homePath)
@@ -317,7 +318,7 @@ func b2Edges(t *testing.T, home, ws string) []string {
 	path, err := workspace.DelegationStorePath(home, ws)
 	require.NoError(t, err)
 	raw, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return []string{}
 	}
 	require.NoError(t, err)

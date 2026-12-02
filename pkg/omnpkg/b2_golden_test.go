@@ -3,6 +3,7 @@ package omnpkg_test
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -39,7 +40,7 @@ func TestB2GoldenV2Imports(t *testing.T) {
 	// B2-S-031: a hand-built archive is NOT a B2-writer golden. Keep the
 	// dependency loud until the actual writer can produce the immutable file.
 	raw, err := os.ReadFile(filepath.Join("testdata", "golden", "v2-three-agents.omnpkg"))
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		t.Fatal("BLOCKED: B2-writer v2-three-agents golden not implemented — required by B2-S-031 / D8 row 2")
 	}
 	require.NoError(t, err)

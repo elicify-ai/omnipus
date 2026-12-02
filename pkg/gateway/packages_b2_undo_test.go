@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -166,7 +167,7 @@ func TestPackagesB2WorkspaceDeletedDuringPublish(t *testing.T) {
 		path, err := workspace.DelegationStorePath(home, r.ws)
 		require.NoError(t, err)
 		if rmErr := os.Remove(path); rmErr != nil {
-			require.True(t, os.IsNotExist(rmErr), "fixture: remove the delegation record: %v", rmErr)
+			require.True(t, errors.Is(rmErr, os.ErrNotExist), "fixture: remove the delegation record: %v", rmErr)
 		}
 	}})
 	er := requirePackageStatus(t, r.got, http.StatusInternalServerError, "import_rolled_back")

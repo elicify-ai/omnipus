@@ -130,7 +130,7 @@ func b2StoreImage(t *testing.T, home string) map[string]string {
 	image := map[string]string{}
 	for _, root := range []string{"entities/agents", "agents", "workspaces", "entities/workspaces", "entities/delegation", "backups/.staging"} {
 		path := filepath.Join(home, root)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		err := filepath.WalkDir(path, func(path string, e fs.DirEntry, walkErr error) error {
