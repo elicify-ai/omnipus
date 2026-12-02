@@ -188,8 +188,8 @@ func TestPutPerformance_GoalMaxRounds_PersistsThenGet(t *testing.T) {
 // pins that a PUT touching only goal_max_rounds does not clobber
 // max_parallel_agents. (Its first PUT used to set tools_on_demand as well and its
 // last assertion pinned that switch; both left with the switch — C-22 row 2. The
-// "a Limits PUT never touches tools.manifest.compressed" invariant lives in
-// TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesStoredManifestKeyInPlace.)
+// retired-keys invariant lives in
+// TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_TouchesOnlyItsKeyAndDropsRetiredKeys.)
 func TestPutPerformance_PartialUpdate_GoalMaxRoundsOnly_LeavesOtherFieldsUnchanged(t *testing.T) {
 	api := newTestRestAPIWithHome(t)
 
@@ -219,23 +219,39 @@ func TestPutPerformance_PartialUpdate_GoalMaxRoundsOnly_LeavesOtherFieldsUnchang
 		"max_parallel_agents must be unchanged after a goal_max_rounds-only PUT")
 }
 
-// TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesStoredManifestKeyInPlace
-// replaces ..._LeavesToolsOnDemandUnchanged. The switch left the Performance
-// contract (C-22 row 2), but the stored `tools.manifest.compressed` key does not
-// leave the file: "stored values stay in place, ignored" (spec C-6 / D7, the
-// tool-loading conversion). So the invariant the old test protected survives in a
-// new form — saving a Limits value must never write that key, in either direction.
+// TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_TouchesOnlyItsKeyAndDropsRetiredKeys
+// replaces ..._LeavesStoredManifestKeyInPlace (bae047208). The old test pinned
+// that `tools.manifest.compressed` stays in config.json after a Limits PUT,
+// citing "stored values stay in place, ignored" (spec C-6 / D7 wording that no
+// longer exists — a grep for "stay in place" finds nothing). Spec lines 206
+// and 209 now say the opposite: the retired tool-loading keys are old-shape
+// values the C-19 conversion "removes ... in the same write that stores the
+// levels" (line 206), and "The old keys are removed from `config.json` in the
+// same write" (line 209; Dataset D7 row 17, C-19 step B at line 471). The
+// conversion's named sites are every config load and the start of every other
+// config.json write (line 471), so this test follows the seed through both:
+// the load that opens the test (refreshConfigAndRewireServices) converts the
+// file first, and the Limits PUT must not re-serve the keys afterwards.
 //
-// The seed is the NON-default value: the shipped default is compressed=true
-// (pkg/config/defaults.go), so a handler that rewrote the key to its default, or
-// dropped it from config.json, is visible here. The key is read from the file, not
-// from the in-memory struct, because the spec does not say when the Go field goes.
-// This test passes on the pre-change code (the old handler also left the key alone
-// when the PUT omitted tools_on_demand); it guards the removal.
-func TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesStoredManifestKeyInPlace(t *testing.T) {
+// The test's real promise is unchanged and kept: a partial update touches only
+// max_parallel_agents — the new value lands in the file and every other stored
+// setting survives it — while the retired keys are gone after the write.
+func TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_TouchesOnlyItsKeyAndDropsRetiredKeys(t *testing.T) {
 	api := newTestRestAPIWithHome(t)
-	cfgJSON := []byte(`{"version":1,"agents":{"defaults":{}},"providers":[],"tools":{"manifest":{"compressed":false}}}`)
+	cfgJSON := []byte(`{"version":1,` +
+		`"agents":{"defaults":{"max_tool_iterations":150}},` +
+		`"providers":[],` +
+		`"tools":{"manifest":{"compressed":false,"preview_all_lazy":true},` +
+		`"mcp":{"servers":{"fs":{"deferred":true}}}}}`)
 	require.NoError(t, os.WriteFile(api.configPath(), cfgJSON, 0o600))
+	// Instrument proof: the detector sees the seeded keys in the bytes on
+	// disk, so the absence assertions below could not pass vacuously.
+	retiredInFile(t, api, true, "the seeded file before any load")
+
+	// The load is the conversion's first named site (spec line 471: "in every
+	// config load before the file is decoded"): opening the test on the
+	// old-shape seed converts the file before any PUT runs, so the retired
+	// keys are already gone by the time the PUT executes.
 	require.NoError(t, api.refreshConfigAndRewireServices(api.configPath()))
 
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/performance",
@@ -251,12 +267,74 @@ func TestPutPerformance_PartialUpdate_MaxParallelAgentsOnly_LeavesStoredManifest
 	require.NotNil(t, resp.MaxParallelAgents, "max_parallel_agents must be in PUT response")
 	assert.EqualValues(t, 8, *resp.MaxParallelAgents, "max_parallel_agents must be 8 after the PUT")
 
+	// The partial update landed in the file, and ONLY its key changed: the
+	// unrelated stored setting survives untouched, and the retired keys are
+	// still gone — the write stores the Limits value and carries no retired
+	// key with it (spec lines 206 and 209; the removed wording this test
+	// once cited pinned the opposite).
 	data, err := os.ReadFile(api.configPath())
 	require.NoError(t, err)
 	var saved map[string]any
-	require.NoError(t, json.Unmarshal(data, &saved))
-	tools, _ := saved["tools"].(map[string]any)
-	manifest, _ := tools["manifest"].(map[string]any)
-	assert.Equal(t, false, manifest["compressed"],
-		"tools.manifest.compressed must stay in config.json, untouched, after a Limits PUT (C-6: stored values stay in place); saved tools section: %v", saved["tools"])
+	require.NoError(t, json.Unmarshal(data, &saved), "written config.json must decode: %s", data)
+	performance, _ := saved["performance"].(map[string]any)
+	require.NotNil(t, performance, "the Limits PUT must store the performance section: %s", data)
+	assert.EqualValues(t, 8, performance["max_parallel_agents"],
+		"the PUT must land max_parallel_agents in config.json; saved: %s", data)
+	defaults, _ := saved["agents"].(map[string]any)["defaults"].(map[string]any)
+	require.NotNil(t, defaults, "the PUT must keep the agents section: %s", data)
+	assert.EqualValues(t, 150, defaults["max_tool_iterations"],
+		"a max_parallel_agents-only PUT must leave an unrelated stored setting in place; saved: %s", data)
+	retiredInFile(t, api, false, "the retired keys after the Limits PUT")
+}
+
+// retiredInFile asserts whether the seeded retired tool-loading leaves
+// (tools.manifest.compressed, tools.manifest.preview_all_lazy, any server's
+// deferred) are present in the stored config.json, under any case variant of
+// the TOP-LEVEL tools section (the leaf spellings are matched as seeded; the
+// fully case-insensitive walk lives in pkg/config's round-26 RED test).
+// want=true (the seed, pre-conversion) fails when the keys are already gone;
+// want=false fails naming the survivors.
+func retiredInFile(t *testing.T, api *restAPI, want bool, when string) {
+	t.Helper()
+	data, err := os.ReadFile(api.configPath())
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(data, &doc), "config.json must decode as one JSON object: %s", data)
+	var survivors []string
+	for topKey, v := range doc {
+		if !strings.EqualFold(topKey, "tools") {
+			continue
+		}
+		section, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		if manifest, ok := section["manifest"].(map[string]any); ok {
+			for _, k := range []string{"compressed", "preview_all_lazy"} {
+				if _, present := manifest[k]; present {
+					survivors = append(survivors, topKey+".manifest."+k)
+				}
+			}
+		}
+		if mcp, ok := section["mcp"].(map[string]any); ok {
+			if servers, ok := mcp["servers"].(map[string]any); ok {
+				for id, sv := range servers {
+					server, ok := sv.(map[string]any)
+					if !ok {
+						continue
+					}
+					if _, present := server["deferred"]; present {
+						survivors = append(survivors, topKey+".mcp.servers."+id+".deferred")
+					}
+				}
+			}
+		}
+	}
+	if want {
+		require.NotEmpty(t, survivors,
+			"fixture expectation, %s: the seed must hold retired keys so the conversion's absence would be visible; found none in: %s", when, data)
+		return
+	}
+	require.Empty(t, survivors,
+		"%s: the retired tool-loading keys must be gone from config.json (spec lines 206 and 209: removed in the same write that stores the levels; Dataset D7 row 17; C-19 step B at line 471); still present: %v", when, survivors)
 }
