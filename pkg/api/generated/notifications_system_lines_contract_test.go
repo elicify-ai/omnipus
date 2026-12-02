@@ -19,19 +19,19 @@ import (
 	"testing"
 )
 
-// landing2GeneratedTypes lists every generated symbol landing 2 needs and the
-// contract file that must declare it (§7.4 table, §7.5).
-var landing2GeneratedTypes = []struct{ symbol, schema string }{
-	{"type SystemLine struct", "contracts/components/schemas/SystemLine.yaml (new — §7.5 content table)"},
-	{"type SystemLineAction struct", "contracts/components/schemas/SystemLine.yaml (action, §7.6 required ids)"},
-	{"type SystemLineFrame struct", "contracts/components/schemas/SystemLineFrame.yaml (new) + the asyncapi frame oneOf"},
-	{"WsFrameTypeSystemLine", "contracts/asyncapi.yaml WsFrameType enum gains system_line (§7.4 last row)"},
-	{"ProviderSays", "LLMError.yaml provider_says (≤ 2,000 bytes, persisted + replayed); also ProviderRetryFrame, ProviderFallbackFrame, ProviderFallbackNote, Message"},
-	{"FailureClass", "LLMError.yaml failure_class enum network|api; also ProviderRetryFrame, ProviderFallbackFrame, ProviderFallbackNote, Message"},
-	{"MessageAssembled", "LLMError.yaml message_assembled (replaces provider_message — greenfield, no alias §7.4); also LLMErrorReplay.yaml and ReplayErrorPayload/ReplayErrorFrame"},
-	{"ProviderRetryFrame", "ProviderRetryFrame.yaml new required text 1…4,096 (DS-FRAME 17, R2-MAJ-006)"},
-	{"ProviderFallbackFrame", "ProviderFallbackFrame.yaml new required text (DS-FRAME 18) + its hand-synced inline copy in contracts/asyncapi.yaml"},
-	{"ProviderFallbackNote", "ProviderFallbackNote.yaml new optional provider_says/failure_class + its hand-synced inline copy in contracts/asyncapi.yaml"},
+// landing2GeneratedTypes lists every generated SYMBOL landing 2 needs and
+// the contract file that must declare it (§7.4 table, §7.5). kind "struct"
+// probes `type <name> struct`; kind "const" probes the enum member
+// declaration. ProviderSays/FailureClass/MessageAssembled are FIELDS, not
+// types (§7.4 LLMError row) — their RED lives in the field probes below.
+// SystemLineAction is deliberately absent: the CA trim (2026-12-02 17:20Z
+// §1) keeps the wire SystemLine at five fields + optional details, and the
+// negative fixtures below refuse any action field.
+var landing2GeneratedTypes = []struct{ name, kind, schema string }{
+	{"SystemLine", "struct", "contracts/components/schemas/SystemLine.yaml (new — §7.5 content table, CA-trimmed)"},
+	{"SystemLineFrame", "struct", "contracts/components/schemas/SystemLineFrame.yaml (new) + the asyncapi frame oneOf"},
+	{"WsFrameTypeSystemLine", "const", "contracts/asyncapi.yaml WsFrameType enum gains system_line (§7.4 last row)"},
+	{"Message", "struct", "Message.yaml (exists) — gains system_line (§7.5 item 1) and provider_says/failure_class (§7.4 Message row)"},
 }
 
 // generatedTypeBlock returns the generated source block declaring typeName —
@@ -45,7 +45,7 @@ func generatedTypeBlock(t *testing.T, typeName string) string {
 	}
 	needle := "type " + typeName + " struct"
 	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
 			continue
 		}
 		src, err := os.ReadFile(filepath.Join(".", e.Name()))
@@ -66,6 +66,38 @@ func generatedTypeBlock(t *testing.T, typeName string) string {
 	return ""
 }
 
+// generatedConstBlock returns the generated source declaring the const
+// declaration line needle — "" when no generated file declares it.
+func generatedConstBlock(t *testing.T, needle string) string {
+	t.Helper()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("SETUP: read generated package dir: %v", err)
+	}
+	for _, e := range entries {
+		// Skip test files: this file's own needle literals must never
+		// satisfy the probe (the same rule generatedTypeBlock follows).
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(filepath.Join(".", e.Name()))
+		if err != nil {
+			t.Fatalf("SETUP: read %s: %v", e.Name(), err)
+		}
+		if strings.Contains(string(src), needle) {
+			return "found"
+		}
+	}
+	return ""
+}
+
+// jsonTag reports whether the struct block carries the json tag `tag`
+// (optional fields end in `,omitempty`, so the needle is the open-quote
+// prefix, never a closing quote).
+func jsonTag(block, tag string) bool {
+	return strings.Contains(block, `json:"`+tag)
+}
+
 // requireLanding2GeneratedSymbols is the BLOCKED gate: every landing-2 wire
 // symbol must exist before the fixtures can validate. It fails loudly naming
 // what is missing and which schema yaml must declare it, never silently.
@@ -73,36 +105,82 @@ func requireLanding2GeneratedSymbols(t *testing.T) {
 	t.Helper()
 	var missing []string
 	for _, want := range landing2GeneratedTypes {
-		if want.symbol == "ProviderRetryFrame" || want.symbol == "ProviderFallbackFrame" || want.symbol == "ProviderFallbackNote" {
-			// These three exist today; landing 2 adds fields to them. The
-			// field probes below carry the RED for those.
-			continue
-		}
-		if generatedTypeBlock(t, strings.TrimPrefix(strings.TrimPrefix(want.symbol, "type "), "WsFrameType")) == "" &&
-			generatedTypeBlock(t, strings.TrimPrefix(want.symbol, "type ")) == "" {
-			missing = append(missing, "  - "+want.symbol+"  ←  "+want.schema)
-			continue
+		switch want.kind {
+		case "struct":
+			if want.name != "Message" && generatedTypeBlock(t, want.name) == "" {
+				missing = append(missing, "  - type "+want.name+" struct  ←  "+want.schema)
+			}
+		case "const":
+			// Alignment-tolerant: gofmt pads enum members, so probe for the
+			// identifier and separately for the enum's value line
+			// (`WsFrameTypeSystemLine ... = "system_line"`, §7.4 last row).
+			if generatedConstBlock(t, want.name) == "" || generatedConstBlock(t, `WsFrameType = "system_line"`) == "" {
+				missing = append(missing, "  - "+want.name+" (WsFrameType member)  ←  "+want.schema)
+			}
 		}
 	}
-	// Field-level probes on the structs that already exist.
-	if retry := generatedTypeBlock(t, "ProviderRetryFrame"); !strings.Contains(retry, `"text"`) {
+	// Field-level probes (§7.4): optional fields carry `,omitempty`, so the
+	// needles are tag prefixes; `host` pins the comma to dodge `host_path`.
+	if retry := generatedTypeBlock(t, "ProviderRetryFrame"); !jsonTag(retry, "text") {
 		missing = append(missing, "  - ProviderRetryFrame.text (required, 1…4,096 — R2-MAJ-006)  ←  ProviderRetryFrame.yaml")
+	} else {
+		for _, probe := range []struct{ tag, why string }{
+			{"reason", "ProviderRetryFrame.yaml reason (FailureReason) — §7.4 retry row"},
+			{"http_status", "ProviderRetryFrame.yaml http_status (int, technical details only)"},
+			{"provider_says", "ProviderRetryFrame.yaml provider_says (masked, API class only)"},
+		} {
+			if !jsonTag(retry, probe.tag) {
+				missing = append(missing, "  - ProviderRetryFrame."+probe.tag+"  ←  "+probe.why)
+			}
+		}
 	}
-	if fb := generatedTypeBlock(t, "ProviderFallbackFrame"); !strings.Contains(fb, `"text"`) {
+	if fb := generatedTypeBlock(t, "ProviderFallbackFrame"); !jsonTag(fb, "text") {
 		missing = append(missing, "  - ProviderFallbackFrame.text (required — DS-FRAME 18)  ←  ProviderFallbackFrame.yaml")
+	} else {
+		for _, probe := range []struct{ tag, why string }{
+			{"provider_says", "ProviderFallbackFrame.yaml provider_says (masked) — §7.4 fallback row"},
+			{"failure_class", "ProviderFallbackFrame.yaml failure_class (network|api) — §7.4 fallback row"},
+		} {
+			if !jsonTag(fb, probe.tag) {
+				missing = append(missing, "  - ProviderFallbackFrame."+probe.tag+"  ←  "+probe.why)
+			}
+		}
 	}
-	if note := generatedTypeBlock(t, "ProviderFallbackNote"); !strings.Contains(note, `"text"`) {
-		missing = append(missing, "  - ProviderFallbackNote.text  ←  ProviderFallbackNote.yaml")
+	// §7.4 ProviderFallbackNote row: `message` stays (instrument check that
+	// the block is the real one); landing 2 adds provider_says/failure_class.
+	// There is NO text field on the note — the text lives on the frame.
+	if note := generatedTypeBlock(t, "ProviderFallbackNote"); !jsonTag(note, "message") {
+		missing = append(missing, "  - ProviderFallbackNote.message (stays, §7.4)  ←  ProviderFallbackNote.yaml")
+	} else {
+		for _, probe := range []struct{ tag, why string }{
+			{"provider_says", "ProviderFallbackNote.yaml provider_says (new optional) — §7.4 note row"},
+			{"failure_class", "ProviderFallbackNote.yaml failure_class (new optional) — §7.4 note row"},
+		} {
+			if !jsonTag(note, probe.tag) {
+				missing = append(missing, "  - ProviderFallbackNote."+probe.tag+"  ←  "+probe.why)
+			}
+		}
+	}
+	if msg := generatedTypeBlock(t, "Message"); msg != "" {
+		for _, probe := range []struct{ tag, why string }{
+			{"system_line", "Message.yaml system_line (§7.5 item 1)"},
+			{"provider_says", "Message.yaml provider_says (§7.4 Message row)"},
+			{"failure_class", "Message.yaml failure_class (§7.4 Message row)"},
+		} {
+			if !jsonTag(msg, probe.tag) {
+				missing = append(missing, "  - Message."+probe.tag+"  ←  "+probe.why)
+			}
+		}
 	}
 	if llm := generatedTypeBlock(t, "LLMError"); llm != "" {
 		for _, probe := range []struct{ tag, why string }{
-			{`"provider_says"`, "LLMError.yaml provider_says"},
-			{`"failure_class"`, "LLMError.yaml failure_class enum network|api"},
-			{`"message_assembled"`, "LLMError.yaml message_assembled (replaces provider_message)"},
-			{`"host"`, "LLMError.yaml facts.host (≤ 253)"},
-			{`"http_status"`, "LLMError.yaml facts.http_status (live-only)"},
+			{"provider_says", "LLMError.yaml provider_says (≤ 2,000 bytes, persisted + replayed)"},
+			{"failure_class", "LLMError.yaml failure_class enum network|api"},
+			{"message_assembled", "LLMError.yaml message_assembled (replaces provider_message)"},
+			{"host,", "LLMError.yaml facts.host (≤ 253)"},
+			{"http_status", "LLMError.yaml facts.http_status (live-only)"},
 		} {
-			if !strings.Contains(llm, probe.tag) {
+			if !jsonTag(llm, probe.tag) {
 				missing = append(missing, "  - LLMError field with json tag "+probe.tag+"  ←  "+probe.why)
 			}
 		}
@@ -161,8 +239,12 @@ func TestLanding2SystemLineContractFixtures(t *testing.T) {
 	delete(noText, "text")
 	mustFailAsyncAPI(t, "SystemLine", noText, "text is required")
 
-	// CA trim: details is the one optional extra, legal when a producer
-	// fills it.
+	// CA trim (spec a97d2d388 §7.5, 2026-12-02 17:20Z, verbatim): "the wire
+	// SystemLine carries only line_id, line_type, text, min_level and
+	// created_at, plus details only if a producer fills it" — details is a
+	// wire field NOW (the §7.5 field table keeps it: optional masked
+	// technical text, Verbose/Debug only). If this assert fails against a
+	// generated schema, that schema omits a field the spec grants.
 	withDetails := landing2SystemLineMap()
 	withDetails["details"] = "connection refused to 127.0.0.1"
 	mustPassAsyncAPI(t, "SystemLine", withDetails)
@@ -188,11 +270,13 @@ func TestLanding2SystemLineContractFixtures(t *testing.T) {
 
 	// DS-FRAME row 11: SystemLineFrame transport. A live copy carries seq; a
 	// historical copy carries history_origin and no seq; a historical copy
-	// without history_origin is invalid.
+	// without history_origin is invalid. history_origin.position is the
+	// EXISTING HistoryEntryOrigin contract's 47-char fingerprint
+	// (^hp1_[A-Za-z0-9_-]{43}$) — never an invented shape.
 	frame := map[string]any{"type": "system_line", "session_id": "s-1", "seq": 7, "line": landing2SystemLineMap()}
 	mustPassAsyncAPI(t, "SystemLineFrame", frame)
 	historical := map[string]any{"type": "system_line", "session_id": "s-1", "line": landing2SystemLineMap(),
-		"history_origin": map[string]any{"position": "cA=="}}
+		"history_origin": map[string]any{"position": "hp1_" + strings.Repeat("A", 43)}}
 	mustPassAsyncAPI(t, "SystemLineFrame", historical)
 	noOrigin := map[string]any{"type": "system_line", "session_id": "s-1", "line": landing2SystemLineMap()}
 	mustFailAsyncAPI(t, "SystemLineFrame", noOrigin, "DS-FRAME 11: a historical copy without history_origin is invalid")
@@ -227,8 +311,11 @@ func TestLanding2ProviderFrameContractFixtures(t *testing.T) {
 	mustFailAsyncAPI(t, "ProviderRetryFrame", longText, "text over 4,096 bytes is invalid")
 
 	withFacts := retry()
+	// §7.4 ProviderRetryFrame row: reason (FailureReason), http_status and
+	// provider_says — NO failure_class on the retry frame (that field lives
+	// on LLMError, the fallback frame and the note).
 	withFacts["provider_says"] = "upstream connect error"
-	withFacts["failure_class"] = "network"
+	withFacts["reason"] = "connection_refused"
 	withFacts["http_status"] = 502
 	mustPassAsyncAPI(t, "ProviderRetryFrame", withFacts)
 
@@ -252,8 +339,11 @@ func TestLanding2ProviderFrameContractFixtures(t *testing.T) {
 	fbWithFacts["failure_class"] = "api"
 	mustPassAsyncAPI(t, "ProviderFallbackFrame", fbWithFacts)
 
+	// §7.4 ProviderFallbackNote row: `message` stays; the note is keyed by
+	// entry_id + timestamp (the persisted transcript entry), never message_id.
 	note := map[string]any{
-		"type": "replay_provider_fallback", "session_id": "s-1", "message_id": "e-1",
+		"type": "replay_provider_fallback", "session_id": "s-1", "entry_id": "e-1",
+		"timestamp":     "2026-12-02T10:00:00Z",
 		"message":       "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
 		"provider_says": "rate limit exceeded", "failure_class": "api",
 	}
