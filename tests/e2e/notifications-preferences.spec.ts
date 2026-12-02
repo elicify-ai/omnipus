@@ -44,11 +44,15 @@ function preferencesPayload() {
     { kind: 'knowledge_drift', category: 'system_wide', notify: true, popup: false, locked: false, workspace_overridable: false },
   ]
   const globalPrefs: Record<string, { notify: boolean; popup: boolean }> = {}
+  // W13(d), decided by the generated types: the catalogue row's wire keys are
+  // `default_notify` / `default_popup` (NotificationCatalogueRow) — the
+  // earlier `notify` / `popup` row keys failed the SPA's schema check and the
+  // screen showed "Notification settings could not be loaded."
   const catalogue = kinds.map((k) => ({
     kind: k.kind,
     category: k.category,
-    notify: k.notify,
-    popup: k.popup,
+    default_notify: k.notify,
+    default_popup: k.popup,
     notify_locked: k.locked,
     popup_locked: k.locked,
     workspace_overridable: k.workspace_overridable,
@@ -64,7 +68,10 @@ function preferencesPayload() {
 }
 
 const WORKSPACE: Workspace = {
-  revision: '0'.repeat(64),
+  // Item 7 (red5): a real revision, not the WP-0 all-zero placeholder — the
+  // backend is real now, and a fixture that mimics a placeholder is never the
+  // oracle.
+  revision: 'c'.repeat(64),
   id: WORKSPACE_ID,
   name: 'Journey Workspace',
   description: 'A fixture workspace',

@@ -91,10 +91,18 @@ describe('§8.6 state table — Loading and Empty (all)', () => {
     await waitFor(() => {
       expect(apiMocks.fetchNotifications).toHaveBeenCalled()
     })
-    expect(
-      document.querySelector('.skeleton-shimmer'),
-      'BLOCKED: §8.6 Loading state not implemented — skeleton rows while the first fetch is in flight',
-    ).not.toBeNull()
+    // W6 (fe report): the catalogued Skeleton adds .skeleton-shimmer only
+    // after its 400 ms delay, so the shimmer is awaited, not read
+    // synchronously.
+    await waitFor(
+      () => {
+        expect(
+          document.querySelector('.skeleton-shimmer'),
+          'BLOCKED: §8.6 Loading state not implemented — skeleton rows while the first fetch is in flight',
+        ).not.toBeNull()
+      },
+      { timeout: 2000 },
+    )
     expect(screen.queryByText('No notifications'), '§8.6: a loading centre never shows the empty state').toBeNull()
   })
 

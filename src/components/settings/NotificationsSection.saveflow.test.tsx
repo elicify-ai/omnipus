@@ -183,7 +183,7 @@ describe('§9.3 save flows', () => {
     )
   })
 
-  it('400: the FormError shows the reason, the pinned "Not saved — Retry" state, and the switch returns to its saved value (§9.3, §9.2)', async () => {
+  it('400: the FormError shows the reason and the switch returns to its saved value (§9.3, §9.2)', async () => {
     apiMocks.updateNotificationPreferences.mockRejectedValueOnce(
       Object.assign(new Error('locked'), { status: 400, code: 'notification_switch_locked' }),
     )
@@ -198,13 +198,12 @@ describe('§9.3 save flows', () => {
       alert,
       'BLOCKED: §9.3 save rejection not implemented — a FormError announces the reason',
     ).not.toBeNull()
-    // §9.3: save state runs through the AutoSaveIndicator — a rejected save
-    // is the pinned "Not saved — Retry" state, not just any alert (CHECK
-    // lower note: "any role=alert" accepted a wrong indicator).
-    expect(
-      await screen.findByText('Not saved — Retry', {}, { timeout: 2000 }).catch(() => null),
-      '§9.3: the rejected save shows the pinned indicator state',
-    ).not.toBeNull()
+    // W7 (fe report): §9.3 keeps "Not saved — Retry" for network/5xx failures
+    // (line 879); a 400 is a different row — "FormError with the reason; the
+    // switch returns to its saved value" (line 880), with NO indicator state.
+    // The FormError copy itself carries the reason text.
+    expect(alert!.textContent, '§9.3 line 880: the FormError shows the reason').not.toBe('')
+
     await waitFor(
       () => {
         expect(
@@ -214,6 +213,10 @@ describe('§9.3 save flows', () => {
       },
       { timeout: 2000 },
     )
+    expect(
+      screen.queryByText('Not saved — Retry'),
+      '§9.3: a 400 never shows the network-failure indicator state (W7)',
+    ).toBeNull()
   })
 
   it('serialised auto-saves: one request in flight; the next edit queues until it lands (§9.2)', async () => {

@@ -112,17 +112,19 @@ describe('§9.3 — Notifications for this workspace', () => {
       ).toBeGreaterThan(0)
     })
 
-    // §6 × §9.1: 5 Tasks & plans + 3 Needs-you kinds are overridable, per
-    // field → 16 tri-state fields. A 17th would mean a System-wide kind is
-    // listed — exactly what R-PREF-2 forbids.
+    // §6 × §9.1 (W8, fe report): 7 Tasks & plans + 3 Needs-you kinds are
+    // overridable, per field → 20 tri-state fields. (The earlier "8 kinds /
+    // 16 fields" miscounted — goal_reached and goal_given_up are Tasks &
+    // plans kinds.) A 21st would mean a System-wide kind is listed — exactly
+    // what R-PREF-2 forbids; stop_notice has no row at all (D68).
     expect(
       screen.queryAllByRole('button', { name: 'Use global' }).length,
-      '§9.3/R-PREF-2: 8 kinds × 2 fields — and no System-wide kind among them',
-    ).toBe(16)
+      '§9.3/R-PREF-2: 10 kinds × 2 fields — and no System-wide kind among them',
+    ).toBe(20)
 
     // Needs-you fields are shown locked: their Off options cannot be chosen.
     const offOptions = screen.getAllByRole('button', { name: 'Off' })
-    expect(offOptions.length, 'each of the 16 fields offers Off').toBe(16)
+    expect(offOptions.length, 'each of the 20 fields offers Off').toBe(20)
     const lockedOff = offOptions.filter((el) => el.hasAttribute('disabled'))
     expect(lockedOff.length, '§9.3: the 6 Needs-you fields (3 kinds × 2) are locked').toBe(6)
   })
@@ -134,11 +136,11 @@ describe('§9.3 — Notifications for this workspace', () => {
 
     await waitFor(
       () => {
-        expect(screen.queryAllByRole('button', { name: 'Off' }).length).toBe(16)
+        expect(screen.queryAllByRole('button', { name: 'Off' }).length).toBe(20)
       },
       { timeout: 2000 },
     ).catch(() => {
-      expect(screen.queryAllByRole('button', { name: 'Off' }).length, 'BLOCKED: §9.3 tri-state rows missing').toBe(16)
+      expect(screen.queryAllByRole('button', { name: 'Off' }).length, 'BLOCKED: §9.3 tri-state rows missing').toBe(20)
     })
 
     // §9.2: the PATCH carries the STORED revision as base_revision — the
@@ -195,10 +197,16 @@ describe('§9.3 — Notifications for this workspace', () => {
     })
     const removed = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
     const after = removed?.workspaces?.[WORKSPACE_ID] ?? {}
+    // W8 (fe report), decided by the generated types: the update schema's
+    // field enum is `inherit | on | off` (schemas.ts
+    // NotificationPreferencesUpdate.workspaces), so "Use global" may say
+    // `inherit` EXPLICITLY — §7.3's "an absent field means inherit" describes
+    // the GET shape, not a ban on the explicit value. The oracle accepts
+    // exactly the two inherit expressions and rejects a stale `on`/`off`.
     expect(
-      after[kindA]?.[fieldA as 'notify' | 'popup'],
-      '§9.2: field A\'s override is removed (inherit)',
-    ).toBeUndefined()
+      after[kindA]?.[fieldA as 'notify' | 'popup'] ?? 'inherit',
+      '§9.2: field A is back to inherit — the override is gone (explicit `inherit` or the field absent)',
+    ).toBe('inherit')
     // Field B's override MUST survive — the revert is per field, not a map
     // wipe (this is the assertion that kills the whole-map-clearing mutant).
     expect(

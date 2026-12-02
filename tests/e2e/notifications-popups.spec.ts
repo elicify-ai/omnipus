@@ -142,6 +142,12 @@ test('pop-ups: show on created, Dismiss, no pop without popup:true, sticky error
           case '/api/v1/gateway/god-mode':
             body = { enabled: false, persisted: false, supported: true, available: true }
             break
+          case '/api/v1/providers':
+            // W13(c): the shell reads the providers list on mount (the same
+            // request the base shell already made); it is a known edge, not
+            // an unexpected one.
+            body = []
+            break
           default:
             unexpectedEdges.push(`${method} ${path}`)
         }

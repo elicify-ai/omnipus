@@ -107,6 +107,16 @@ const KIND_CATALOGUE: Record<NotificationKind, {
   goal_reached: { category: 'tasks_plans', severity: 'success', notify: false, popup: false, locked: false, screen: 'chat', landing1: true },
   goal_given_up: { category: 'tasks_plans', severity: 'warning', notify: false, popup: false, locked: false, screen: 'chat', landing1: true },
   knowledge_drift: { category: 'system_wide', severity: 'warning', notify: true, popup: false, locked: false, screen: 'knowledge_base', landing1: true },
+  // D68 (CA 12:05Z/12:35Z, restored at b59fd6956): stop_notice keeps working
+  // in landing 1 — category system_wide, target chat via target.session_id,
+  // never a pop-up (D31), notify on WITHOUT a switch, no preference row (GET
+  // prefs leaves it out; PATCH naming it 400 unknown_notification_kind), no
+  // coalesce key (every failed Stop is a new unread entry). Severity is
+  // per-outcome today (warning for partial/latch/approved, error for a
+  // settled/cancel failure — pkg/gateway/websocket_cancel.go); fixtures
+  // default to warning and override per scenario. landing1 is true but it is
+  // NOT one of the 11 produced kinds — excluded from LANDING1_KINDS below.
+  stop_notice: { category: 'system_wide', severity: 'warning', notify: true, popup: false, locked: false, screen: 'chat', landing1: true },
   provider_unreachable: { category: 'system_wide', severity: 'error', notify: true, popup: true, locked: false, screen: 'providers_settings', landing1: false },
   provider_error: { category: 'system_wide', severity: 'error', notify: true, popup: true, locked: false, screen: 'providers_settings', landing1: false },
   provider_quota_exhausted: { category: 'system_wide', severity: 'error', notify: true, popup: true, locked: false, screen: 'providers_settings', landing1: false },
@@ -117,8 +127,10 @@ const KIND_CATALOGUE: Record<NotificationKind, {
   concurrency_reduced: { category: 'system_wide', severity: 'warning', notify: true, popup: true, locked: false, screen: 'performance_settings', landing1: false },
 }
 
-/** The 11 kinds landing 1 produces (§1.6), in §6 table order. */
-export const LANDING1_KINDS: NotificationKind[] = (Object.keys(KIND_CATALOGUE) as NotificationKind[]).filter((k) => KIND_CATALOGUE[k].landing1)
+/** The 11 kinds landing 1 produces (§1.6), in §6 table order. `stop_notice`
+ * is excluded on purpose: D68 keeps it working in landing 1, but it is not
+ * one of the 11 produced kinds and has no preference row. */
+export const LANDING1_KINDS: NotificationKind[] = (Object.keys(KIND_CATALOGUE) as NotificationKind[]).filter((k) => KIND_CATALOGUE[k].landing1 && k !== 'stop_notice')
 
 /** The 8 kinds landing 2 adds (§1.6); landing-1 screens must never show them. */
 export const LANDING2_KINDS: NotificationKind[] = (Object.keys(KIND_CATALOGUE) as NotificationKind[]).filter((k) => !KIND_CATALOGUE[k].landing1)

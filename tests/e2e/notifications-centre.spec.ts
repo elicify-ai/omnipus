@@ -86,6 +86,31 @@ const SEEDED_LIST: NotificationList = {
   revision: 3,
 }
 
+// §7.6: the chat target opens this session, whose page reads GET
+// /sessions/{id}. The metadata-only SessionDetail is the spec's blessed
+// minimal shape ("history_state.status = unavailable … routing and authorized
+// live attach remain usable", openapi SessionDetail description) — the
+// journey's §7.6 oracle is the navigation itself.
+const SESSION_DETAIL = {
+  session: {
+    id: CHAT_SESSION,
+    type: 'chat',
+    agent_id: 'mia',
+    title: NEEDS_YOU_TITLE,
+    status: 'active',
+    channel: 'web',
+    updated_at: '2026-12-02T00:00:00Z',
+    sessions: [],
+  },
+  history_state: { status: 'unavailable', reason: 'index_missing' },
+}
+
+// §8.6: opening a centre entry marks it read — POST /notifications/{id}/read
+// (src/lib/api/system.ts::markNotificationRead) and
+// POST /notifications/read-all (markAllNotificationsRead) are the wire paths
+// the fixture must answer (W13a/b, fe report: the fallback 500 made the
+// post-navigation re-open impossible).
+
 test('the notification centre: entry, filter, navigation, delete, clear all', async ({ page }) => {
   let gateway: GatewayHandle | undefined
   const unexpectedEdges: string[] = []
@@ -131,6 +156,21 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
       let status = 200
       if (method === 'GET' && path === '/api/v1/notifications') {
         body = SEEDED_LIST
+      } else if (method === 'POST' && path === '/api/v1/notifications/read-all') {
+        for (const entry of SEEDED_LIST.items) entry.read = true
+        SEEDED_LIST.unread_count = 0
+        status = 204
+        body = ''
+      } else if (method === 'POST' && /^\/api\/v1\/notifications\/[^/]+\/read$/.test(path)) {
+        // §8.6: opening a centre entry marks it read (§7.3 POST /{id}/read).
+        const id = path.split('/')[4]
+        const entry = SEEDED_LIST.items.find((n) => n.id === id)
+        if (entry && !entry.read) {
+          entry.read = true
+          SEEDED_LIST.unread_count -= 1
+        }
+        status = 204
+        body = ''
       } else if (method === 'DELETE' && path === `/api/v1/notifications/n-task`) {
         deletes.push({ method, path })
         SEEDED_LIST.items = SEEDED_LIST.items.filter((n) => n.id !== 'n-task')
@@ -160,6 +200,9 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
             break
           case `/api/v1/workspaces/${WORKSPACE.id}`:
             body = WORKSPACE
+            break
+          case `/api/v1/sessions/${CHAT_SESSION}`:
+            body = SESSION_DETAIL
             break
           case '/api/v1/sessions':
             body = { sessions: [] }
@@ -198,19 +241,23 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
 
     await page.goto(`${origin}/#/`)
 
-    // ── §8.6 entry: account menu → Notifications ────────────────────────────
-    // The way a person opens it (CHECK C1-13): the sidebar starts closed
-    // (overlay), so open it with its hamburger, then open the account menu
-    // with its trigger — the Notifications item lives inside that menu, and a
-    // bare menuitem painted on the page without any menu must not satisfy
-    // this journey.
-    await page.getByRole('button', { name: 'Show sidebar' }).click()
-    await page.getByRole('button', { name: 'Open user menu' }).click()
-    await expect(
-      page.getByRole('menuitem', { name: 'Notifications' }),
-      'BLOCKED: §8.6 centre entry not implemented — no account menu offers "Notifications"',
-    ).toBeVisible({ timeout: 5_000 })
-    await page.getByRole('menuitem', { name: 'Notifications' }).click()
+    // §8.6 entry: account menu → Notifications — the way a person opens it
+    // (CHECK C1-13). The sidebar starts closed (overlay) at this viewport, so
+    // the hamburger comes first; on chat pages it may already be open (run-1
+    // evidence), so it is clicked only when visible.
+    const openCentre = async (why: string) => {
+      const showSidebar = page.getByRole('button', { name: 'Show sidebar' })
+      if (await showSidebar.isVisible().catch(() => false)) {
+        await showSidebar.click()
+      }
+      await page.getByRole('button', { name: 'Open user menu' }).click()
+      await expect(
+        page.getByRole('menuitem', { name: 'Notifications' }),
+        `BLOCKED: §8.6 centre entry not implemented — no account menu offers "Notifications" (${why})`,
+      ).toBeVisible({ timeout: 5_000 })
+      await page.getByRole('menuitem', { name: 'Notifications' }).click()
+    }
+    await openCentre('entry')
 
     // ── The sheet with the seeded rows ─────────────────────────────────────
     const sheet = page.getByRole('dialog', { name: 'Notifications' })
@@ -231,9 +278,10 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
     await page.waitForURL(new RegExp(`/sessions/${CHAT_SESSION}`))
 
     // ── Re-open; delete one row (§8.6 row split) ────────────────────────────
-    // Same person path: the dropdown menu closed when its item was chosen.
-    await page.getByRole('button', { name: 'Open user menu' }).click()
-    await page.getByRole('menuitem', { name: 'Notifications' }).click()
+    // Same person path: the dropdown menu closed when its item was chosen,
+    // and on the session page the sidebar may have collapsed (run-1 evidence:
+    // the bare menu click timed out there).
+    await openCentre('re-open after §7.6 navigation')
     await expect(sheet).toBeVisible()
     const deleteRow = sheet.getByRole('button', { name: `Delete notification: ${TASK_TITLE}` })
     await expect(deleteRow, 'BLOCKED: §8.6 row split not implemented').toBeVisible({ timeout: 5_000 })

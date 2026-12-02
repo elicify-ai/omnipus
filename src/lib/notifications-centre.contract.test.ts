@@ -143,8 +143,17 @@ describe('Notification (DS-FRAME rows 9, 10, 15, 16)', () => {
   it('rejects target screen none', () => {
     expect(Notification.safeParse({ ...item, target: { screen: 'none' } }).success).toBe(false)
   })
-  it('rejects the removed stop_notice kind', () => {
-    expect(Notification.safeParse({ ...item, type: 'stop_notice' }).success).toBe(false)
+  it('accepts a landing-1 stop_notice (D68: kept until landing 2) — system_wide, chat target', () => {
+    // D68 12:05Z/12:35Z: stop_notice is back in the enum with "landing 1
+    // only"; category system_wide, target chat via target.session_id, never
+    // a pop-up. It is NOT one of the 11 produced kinds and has no preference
+    // row — pinned in the UI tests, not here.
+    const stop = { ...item, type: 'stop_notice', category: 'system_wide', target: { screen: 'chat', session_id: 'sess-9' } }
+    expect(Notification.safeParse(stop).success).toBe(true)
+    expect(WsFrame.safeParse({ type: 'notification_created', notification: stop, popup: false }).success).toBe(true)
+  })
+  it('rejects the Part-2-reserved notification_delivery_failed kind', () => {
+    expect(Notification.safeParse({ ...item, type: 'notification_delivery_failed' }).success).toBe(false)
   })
 })
 

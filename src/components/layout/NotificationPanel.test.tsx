@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act } from 'react'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 
 import { NotificationPanel } from './NotificationPanel'
@@ -144,6 +145,27 @@ describe('NotificationPanel (#264)', () => {
     ).toBe('agent-1')
   })
 
+  it('a stop_notice entry renders for its person and activating it opens its chat (D68)', () => {
+    // D68 12:05Z: stop_notice keeps working in landing 1 — the centre shows
+    // the entry, and its chat target (target.session_id) opens that chat. It
+    // never pops up (pinned in popupHost.test.tsx and
+    // stop-notice-frames.test.tsx) and has no preference row (pinned in
+    // NotificationsSection.rows.test.tsx).
+    useNotificationsStore.getState().apply(
+      frame({ id: 'stop-1', type: 'stop_notice', title: 'Stop could not finish', category: 'system_wide', target: { screen: 'chat', session_id: 'sess-stop' } }),
+    )
+
+    render(<NotificationPanel />)
+    expect(screen.getByText('Stop could not finish'), 'D68: the centre shows the stop_notice row').toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('Stop could not finish'))
+    expect(mockNavigate, 'D68 12:05Z: activating it opens its chat via target.session_id').toHaveBeenCalledWith({
+      to: '/sessions/$sessionId',
+      params: { sessionId: 'sess-stop' },
+    })
+    expect(useNotificationsStore.getState().byId['stop-1']?.read, 'opening the entry marks it read').toBe(true)
+  })
+
   // §1.6 O-8 (CHECK C1-10): "The catalogued src/components/ui/sheet.tsx is not
   // changed. The centre usage passes its width through the existing widthClass
   // prop: full width below 480 px, 360 px above." The sheet's default
@@ -197,7 +219,15 @@ describe('NotificationPanel (#264)', () => {
 
       useNotificationsStore.getState().apply(frame({ id: 'a', title: 'Go', session_id: 'sess-3' }))
       render(<NotificationPanel />)
-      fireEvent.click(screen.getByText('Go'))
+      // W1 (fe report): §8.6 line 841 pins the END state — "a mark read …
+      // rejected with 500 leaves the items unread". An optimistic mark that
+      // restores on failure is a compliant path (the delete/clear sentence in
+      // the same row spells out "the item is restored"), so the assertion
+      // waits for the rejection to settle instead of reading the optimistic
+      // intermediate synchronously.
+      await act(async () => {
+        fireEvent.click(screen.getByText('Go'))
+      })
 
       expect(
         useNotificationsStore.getState().byId['a']?.read,
@@ -213,7 +243,10 @@ describe('NotificationPanel (#264)', () => {
       store.apply(frame({ id: 'a' }))
       store.apply(frame({ id: 'b' }))
       render(<NotificationPanel />)
-      fireEvent.click(screen.getByText('Mark all read'))
+      // Same end-state instrument as the mark-read half above (W1).
+      await act(async () => {
+        fireEvent.click(screen.getByText('Mark all read'))
+      })
 
       const s = useNotificationsStore.getState()
       expect(
