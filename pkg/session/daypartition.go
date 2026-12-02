@@ -401,7 +401,17 @@ type TranscriptEntry struct {
 	// round-tripped by the replay path (pkg/gateway/replay.go::
 	// buildReplayErrorFrame) so the SPA renders the persisted entry
 	// exactly like the live frame.
-	ProviderMessage bool `json:"provider_message,omitempty"`
+	ProviderMessage bool `json:"message_assembled,omitempty"`
+	// ProviderSays is the provider's own masked words for this failure
+	// (notifications spec §7.4, §13.3); "" when the response carried none.
+	ProviderSays string `json:"provider_says,omitempty"`
+	// FailureClass is the §14.1 class of the failure (network, api,
+	// unknown); "" when the failure was not a dispatched provider attempt.
+	FailureClass string `json:"failure_class,omitempty"`
+	// ErrorFacts holds the persisted facts of an error entry (§11.4 item 5):
+	// only the host the final sentence names. HTTP status and request id stay
+	// live-only (S-55).
+	ErrorFacts *ErrorFacts `json:"facts,omitempty"`
 	// CacheReadTokens and CacheWriteTokens carry the provider cache split for
 	// this assistant turn. Both are 0 for non-assistant entries and for legacy
 	// entries written before Wave 1 token tracking. Used to accumulate
@@ -662,6 +672,11 @@ type TranscriptEntry struct {
 // SystemSubtypeGoalOutcome is the TranscriptEntry.SystemSubtype value of a goal
 // outcome entry — the discriminator replay reads, never Content.
 const SystemSubtypeGoalOutcome = "goal_outcome"
+
+// ErrorFacts is the persisted facts object of an error entry.
+type ErrorFacts struct {
+	Host string `json:"host,omitempty"`
+}
 
 // SystemSubtypeSystemLine is the SystemSubtype of a server-authored chat
 // line (notifications spec §7.5); its content rides TranscriptEntry.SystemLine.

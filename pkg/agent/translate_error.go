@@ -391,6 +391,11 @@ type LLMError struct {
 	Model           string
 	RequestID       string
 	ProviderMessage bool
+	// ProviderSays is the provider's own masked words (§13.3) and
+	// FailureClass the §14.1 class of the failed attempt; both "" when the
+	// error did not come from a dispatched provider call.
+	ProviderSays string
+	FailureClass string
 
 	// NeutralMessage is Message in the neutral voice (#1857 design note
 	// D-B B1), Go-only and never on the wire: set by a known-cause producer
@@ -961,6 +966,10 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 		llm.Provider = pe.Provider
 		llm.Model = pe.Model
 		llm.RequestID = pe.RequestID
+		llm.ProviderSays, _ = providerSaysOf(pe)
+		if class, _, ok := providers.ClassifyFailure(providerErrorCause(pe)); ok {
+			llm.FailureClass = string(class)
+		}
 		if sentence := providerMessageFor(code, pe.Provider, pe.Model); sentence != "" {
 			llm.Message = sentence
 			llm.ProviderMessage = true

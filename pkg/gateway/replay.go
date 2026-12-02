@@ -1688,6 +1688,22 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// the live frame did.
 			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
 		}
+		// §11.4 item 5: the persisted provider words, class and host replay
+		// with the entry (http_status and request_id stay live-only).
+		if entry.ProviderSays != "" {
+			says := entry.ProviderSays
+			replay.ProviderSays = &says
+		}
+		if entry.FailureClass != "" {
+			class := entry.FailureClass
+			replay.FailureClass = &class
+		}
+		if entry.ErrorFacts != nil && entry.ErrorFacts.Host != "" {
+			host := entry.ErrorFacts.Host
+			replay.Facts = &struct {
+				Host *string `json:"host,omitempty"`
+			}{Host: &host}
+		}
 		frame.Payload = &generated.ReplayErrorPayload{
 			LlmError: replay,
 		}
