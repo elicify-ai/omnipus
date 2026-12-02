@@ -28,7 +28,6 @@ import {
 import { mainSessionIdOfMember } from '@/lib/nav/sessionCoreSeam'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { Stepper } from '@/components/ui/stepper'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 import {
   clearImportRecord,
@@ -46,6 +45,7 @@ import {
   StepHeading,
   useAddressView,
   useOpenTeam,
+  WizardStepper,
 } from './shared'
 import { ImportFileStep } from './ImportFileStep'
 import { ImportPreviewStep } from './ImportPreviewStep'
@@ -251,7 +251,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
 
   return (
     <>
-      <Stepper steps={IMPORT_STEPS} current={stepIndex} label="Import steps" />
+      <WizardStepper steps={IMPORT_STEPS} current={stepIndex} label="Import steps" />
       {view.kind === 'file' && (
         <ImportFileStep
           notices={view.notices}

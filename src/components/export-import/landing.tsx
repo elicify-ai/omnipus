@@ -9,6 +9,7 @@ import { PageHeader } from '@/components/ui/page-header'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
+import { SidebarShowButton } from '@/components/layout/SidebarShowButton'
 import { EXPORT_IMPORT_PATH, peekLandingNotice, setLandingNotice } from './shared'
 
 const PAGE_TITLE = 'Export & Import'
@@ -20,7 +21,7 @@ export function ExportImportLanding() {
   useEffect(() => setLandingNotice(undefined), [])
   return (
     <>
-      <PageHeader title={PAGE_TITLE} />
+      <PageHeader title={PAGE_TITLE} leading={<SidebarShowButton />} />
       {notice && (
         <Callout variant="info">
           <CalloutDescription>{notice}</CalloutDescription>
@@ -57,7 +58,7 @@ export function ExportImportLanding() {
 export function ExportImportUnavailable() {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--space-4)] px-[var(--space-3)] py-[var(--space-4)]">
-      <PageHeader title={PAGE_TITLE} />
+      <PageHeader title={PAGE_TITLE} leading={<SidebarShowButton />} />
       <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">
         Export &amp; Import is not available in this edition.
       </p>

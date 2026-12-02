@@ -3,9 +3,8 @@
 //
 // The step lives in the address (`wizard=export&step=…&plan_id=…`); see
 // useAddressView for how the local view and the address stay together.
-import { Stepper } from '@/components/ui/stepper'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
-import { EXPORT_STEPS, useAddressView } from './shared'
+import { EXPORT_STEPS, useAddressView, WizardStepper } from './shared'
 import { ExportChooseStep, EXPORT_EXPIRED_NOTICE } from './ExportChooseStep'
 import { ExportReviewStep } from './ExportReviewStep'
 import { ExportDownloadStep } from './ExportDownloadStep'
@@ -55,7 +54,7 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
 
   return (
     <>
-      <Stepper steps={EXPORT_STEPS} current={current} label="Export steps" />
+      <WizardStepper steps={EXPORT_STEPS} current={current} label="Export steps" />
       {view.step === 'choose' && (
         <ExportChooseStep
           preselect={preselect}
