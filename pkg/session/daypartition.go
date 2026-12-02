@@ -611,6 +611,12 @@ type TranscriptEntry struct {
 	GoalOutcome *generated.GoalOutcome `json:"goal_outcome,omitempty"`
 	// HelperEvent is an immutable event row, not a goal ending or model input.
 	HelperEvent *generated.HelperEvent `json:"helper_event,omitempty"`
+	// SystemLine is the server-authored chat line carried by a
+	// `type: system, system_subtype: system_line` entry (notifications spec
+	// §7.5 history item 1): the Stop outcome line and the network/API retry
+	// outcome record line. Its line_id is this entry's ID. nil, and omitted
+	// from JSON, on every other entry.
+	SystemLine *generated.SystemLine `json:"system_line,omitempty"`
 
 	// TerminalOutcome marks an assistant entry that is a turn's distinct
 	// terminal outcome sentence — the text written AFTER the turn's earlier
@@ -656,6 +662,10 @@ type TranscriptEntry struct {
 // SystemSubtypeGoalOutcome is the TranscriptEntry.SystemSubtype value of a goal
 // outcome entry — the discriminator replay reads, never Content.
 const SystemSubtypeGoalOutcome = "goal_outcome"
+
+// SystemSubtypeSystemLine is the SystemSubtype of a server-authored chat
+// line (notifications spec §7.5); its content rides TranscriptEntry.SystemLine.
+const SystemSubtypeSystemLine = "system_line"
 
 // SystemSubtypeExpiryNotice is the SystemSubtype of the FR-007 agent expiry
 // notice a retention sweep writes when it moves a session's window past expired

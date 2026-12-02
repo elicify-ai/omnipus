@@ -179,6 +179,12 @@ const (
 	// never emit it: their echo stays websocket_chat.go's publishUserMessage,
 	// so no turn is echoed twice. Payload: UserMessagePersistedPayload.
 	EventKindUserMessagePersisted
+	// EventKindSystemLine (notifications spec §7.5) carries one
+	// server-authored chat line the agent loop produced (the retry-outcome
+	// record line, §11.3). The session-hub sync tap turns it into a
+	// system_line frame for the viewers bound to that session. Payload:
+	// SystemLinePayload.
+	EventKindSystemLine
 
 	eventKindCount
 )
@@ -227,6 +233,7 @@ var eventKindNames = [...]string{
 	"helper_event",
 	"provider_status",
 	"user_message_persisted",
+	"system_line",
 }
 
 // String returns the stable string form of an EventKind.

@@ -8055,7 +8055,7 @@ components:
           description: Minted by the router before any branch (FR-005).
         type:
           type: string
-          description: NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
+          description: NotificationKind — the closed catalogue of §6 (the 19 Part-1 kinds; stop_notice removed, D68).
           enum:
             - approval_requested
             - question_asked
@@ -8076,7 +8076,6 @@ components:
             - resources_low
             - concurrency_reduced
             - knowledge_drift
-            - stop_notice
         category:
           type: string
           enum:

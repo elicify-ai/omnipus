@@ -34,9 +34,15 @@ const (
 	TypeGoalReached       = string(gen.NotificationKindGoalReached)
 	TypeGoalGivenUp       = string(gen.NotificationKindGoalGivenUp)
 	TypeKnowledgeDrift    = string(gen.NotificationKindKnowledgeDrift)
-	// TypeStopNotice is the existing Stop outcome notice. It stays until
-	// landing 2 removes it with its §11.2 chat line (D68, spec §1.6 Out).
-	TypeStopNotice = string(gen.NotificationKindStopNotice)
+	// The incident, memory and disk kinds (§6, §14.3; landing 2).
+	TypeProviderUnreachable        = string(gen.NotificationKindProviderUnreachable)
+	TypeProviderError              = string(gen.NotificationKindProviderError)
+	TypeProviderQuotaExhausted     = string(gen.NotificationKindProviderQuotaExhausted)
+	TypeProviderRateLimited        = string(gen.NotificationKindProviderRateLimited)
+	TypeProviderConnectionsFailing = string(gen.NotificationKindProviderConnectionsFailing)
+	TypeConnectionRestored         = string(gen.NotificationKindConnectionRestored)
+	TypeResourcesLow               = string(gen.NotificationKindResourcesLow)
+	TypeConcurrencyReduced         = string(gen.NotificationKindConcurrencyReduced)
 )
 
 // Target screens (§7.6).
@@ -46,6 +52,10 @@ const (
 	ScreenPlan          = "plan"
 	ScreenAgent         = "agent"
 	ScreenKnowledgeBase = "knowledge_base"
+	// ScreenProvidersSettings and ScreenPerformanceSettings are the targets of
+	// the incident, memory and disk kinds (§6, §7.6).
+	ScreenProvidersSettings   = "providers_settings"
+	ScreenPerformanceSettings = "performance_settings"
 )
 
 // KindInfo is one catalogue row (§6): the kind's category, default severity,
@@ -60,9 +70,6 @@ type KindInfo struct {
 	DefaultPopup  bool
 	// Locked: both switches are on and cannot be turned off (D67, D69).
 	Locked bool
-	// CallerSeverity: the producer supplies the severity per event (the Stop
-	// notice reports a warning or an error, as it does today).
-	CallerSeverity bool
 }
 
 // WorkspaceOverridable reports whether a workspace may override this kind's
@@ -72,59 +79,42 @@ func (k KindInfo) WorkspaceOverridable() bool {
 	return k.Category != CategorySystemWide
 }
 
-// landingOneCatalogue is §6 restricted to the 11 kinds landing 1 produces
-// (§1.6). The other 8 contract kinds (provider, connection, resources,
-// concurrency) have no producer yet: they are not listed, cannot be configured
-// (400 unknown_notification_kind) and the router rejects them.
-var landingOneCatalogue = []KindInfo{
-	{TypeApprovalRequested, CategoryNeedsYou, SeverityNeedsYou, "Agent needs your approval", true, true, true, false},
-	{TypeQuestionAsked, CategoryNeedsYou, SeverityNeedsYou, "Agent asked a question and is waiting", true, true, true, false},
-	{TypeGoalPaused, CategoryNeedsYou, SeverityNeedsYou, "Goal paused — waiting for you or blocked", true, true, true, false},
-	{TypeTaskStarted, CategoryTasksPlans, SeverityInfo, "Task or plan started", false, false, false, false},
-	{TypeTaskFinished, CategoryTasksPlans, SeveritySuccess, "Task or plan finished", false, false, false, false},
-	{TypeTaskFailed, CategoryTasksPlans, SeverityError, "Task or plan failed", true, true, false, false},
-	{TypeScheduleFinished, CategoryTasksPlans, SeveritySuccess, "Scheduled task finished", true, true, false, false},
-	{TypeScheduleFailed, CategoryTasksPlans, SeverityError, "Scheduled task failed", true, true, false, false},
-	{TypeGoalReached, CategoryTasksPlans, SeveritySuccess, "Goal reached", false, false, false, false},
-	{TypeGoalGivenUp, CategoryTasksPlans, SeverityWarning, "Goal given up", false, false, false, false},
-	{TypeKnowledgeDrift, CategorySystemWide, SeverityWarning, "Knowledge base search index rebuilt after drift", true, false, false, false},
+// catalogue is §6: the 19 kinds of Part 1, in §6 order. The Stop outcome
+// notice is no centre kind (D68): its outcomes are chat lines (§11.2).
+var catalogue = []KindInfo{
+	{TypeApprovalRequested, CategoryNeedsYou, SeverityNeedsYou, "Agent needs your approval", true, true, true},
+	{TypeQuestionAsked, CategoryNeedsYou, SeverityNeedsYou, "Agent asked a question and is waiting", true, true, true},
+	{TypeGoalPaused, CategoryNeedsYou, SeverityNeedsYou, "Goal paused — waiting for you or blocked", true, true, true},
+	{TypeTaskStarted, CategoryTasksPlans, SeverityInfo, "Task or plan started", false, false, false},
+	{TypeTaskFinished, CategoryTasksPlans, SeveritySuccess, "Task or plan finished", false, false, false},
+	{TypeTaskFailed, CategoryTasksPlans, SeverityError, "Task or plan failed", true, true, false},
+	{TypeScheduleFinished, CategoryTasksPlans, SeveritySuccess, "Scheduled task finished", true, true, false},
+	{TypeScheduleFailed, CategoryTasksPlans, SeverityError, "Scheduled task failed", true, true, false},
+	{TypeGoalReached, CategoryTasksPlans, SeveritySuccess, "Goal reached", false, false, false},
+	{TypeGoalGivenUp, CategoryTasksPlans, SeverityWarning, "Goal given up", false, false, false},
+	{TypeProviderUnreachable, CategorySystemWide, SeverityError, "Provider unreachable (network failure)", true, true, false},
+	{TypeProviderError, CategorySystemWide, SeverityError, "Provider returned an error (API failure)", true, true, false},
+	{TypeProviderQuotaExhausted, CategorySystemWide, SeverityError, "Provider balance or quota exhausted", true, true, false},
+	{TypeProviderRateLimited, CategorySystemWide, SeverityWarning, "Provider rate limit hit", true, true, false},
+	{TypeProviderConnectionsFailing, CategorySystemWide, SeverityError, "Connections to AI providers are failing", true, true, false},
+	{TypeConnectionRestored, CategorySystemWide, SeveritySuccess, "Provider connection restored", true, true, false},
+	{TypeResourcesLow, CategorySystemWide, SeverityWarning, "System resources low (memory, disk)", true, true, false},
+	{TypeConcurrencyReduced, CategorySystemWide, SeverityWarning, "Concurrency limit reduced because resources are low", true, true, false},
+	{TypeKnowledgeDrift, CategorySystemWide, SeverityWarning, "Knowledge base search index rebuilt after drift", true, false, false},
 }
 
-// stopNoticeKind keeps the Stop outcome notice working as today during
-// landing 1 (Chief Architect ruling 2026-12-02 on D68; spec §1.6). It is not a
-// catalogue row: it has no preference switch, is not listed by GET
-// /notification-preferences and cannot be named in a PATCH (400
-// unknown_notification_kind). Its switches are fixed at today's behaviour: it
-// is stored and pushed, with no pop-up. System-wide is its category because it
-// is neither waiting on the user nor a task or plan result, and System-wide
-// kinds take no workspace override.
-var stopNoticeKind = KindInfo{
-	Kind: TypeStopNotice, Category: CategorySystemWide, Severity: SeverityWarning,
-	Label: "Stop outcome", DefaultNotify: true, DefaultPopup: false, CallerSeverity: true,
-}
-
-// Catalogue returns the produced kinds in §6 order. The slice is a copy.
+// Catalogue returns the 19 kinds in §6 order. The slice is a copy.
 func Catalogue() []KindInfo {
-	return append([]KindInfo(nil), landingOneCatalogue...)
+	return append([]KindInfo(nil), catalogue...)
 }
 
-// LookupKind returns the row for a kind the router accepts: the 11 catalogue
-// kinds and the Stop notice. ok is false for a string outside the contract
-// enum and for a contract kind landing 1 does not produce.
+// LookupKind returns the catalogue row of a kind. ok is false for a string
+// outside the contract enum.
 func LookupKind(kind string) (KindInfo, bool) {
-	if kind == TypeStopNotice && gen.NotificationKind(kind).Valid() {
-		return stopNoticeKind, true
-	}
-	return lookupConfigurable(kind)
-}
-
-// lookupConfigurable returns the catalogue row of a kind a person can
-// configure in preferences: the 11 landing-1 kinds, never stop_notice.
-func lookupConfigurable(kind string) (KindInfo, bool) {
 	if !gen.NotificationKind(kind).Valid() {
 		return KindInfo{}, false
 	}
-	for _, k := range landingOneCatalogue {
+	for _, k := range catalogue {
 		if k.Kind == kind {
 			return k, true
 		}

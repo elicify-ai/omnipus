@@ -47,10 +47,6 @@ type Event struct {
 	WorkspaceID string
 	AgentID     string
 	Audience    Audience
-	// Severity is read only for a kind whose producer supplies it
-	// (KindInfo.CallerSeverity); every other kind uses its catalogue
-	// severity.
-	Severity string
 }
 
 // Delivery frame types (§7.2).
@@ -125,7 +121,7 @@ func (s *Store) Notify(ev Event) []Delivery {
 		target := ev.Target
 		res, err := s.upsert(Notification{
 			Recipient: recipient, ID: id, Type: info.Kind, Category: info.Category,
-			Title: title, Body: body, Severity: eventSeverity(info, ev),
+			Title: title, Body: body, Severity: info.Severity,
 			WorkspaceID: ev.WorkspaceID, Target: &target, CoalesceKey: ev.CoalesceKey,
 			SessionID: target.SessionID, AgentID: ev.AgentID,
 		}, now)
@@ -178,21 +174,6 @@ func resolveRecipients(ev Event, id string) []string {
 		return nil
 	}
 	return accounts
-}
-
-// eventSeverity is the catalogue severity, or the producer's own for a kind
-// that takes one; an invalid producer value falls back to the catalogue
-// severity with an ERROR so the entry still matches the wire enum.
-func eventSeverity(info KindInfo, ev Event) string {
-	if !info.CallerSeverity || ev.Severity == "" {
-		return info.Severity
-	}
-	if !validSeverity(ev.Severity) {
-		logger.ErrorCF("notifications", "producer severity is not a contract value; catalogue severity used",
-			map[string]any{"kind": ev.Kind, "severity": ev.Severity})
-		return info.Severity
-	}
-	return ev.Severity
 }
 
 func uniqueNonEmpty(in []string) []string {
@@ -256,8 +237,11 @@ func validateTarget(t Target) error {
 		if t.WorkspaceID == "" || t.RootPath == "" || t.CollectionID == "" {
 			return errIncompleteTarget
 		}
+	case ScreenProvidersSettings, ScreenPerformanceSettings:
+		// provider_id is optional on providers_settings; performance
+		// settings needs nothing (§7.6).
 	default:
-		return errors.New("target screen is not one landing 1 produces")
+		return errors.New("target screen is not one the centre produces")
 	}
 	return nil
 }

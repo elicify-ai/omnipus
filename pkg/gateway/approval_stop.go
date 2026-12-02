@@ -1,12 +1,10 @@
 package gateway
 
 import (
-	"fmt"
 	"log/slog"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
-	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
@@ -79,8 +77,7 @@ func (h *WSHandler) publishStopApprovedOutcome(wc *wsConn, root string, result s
 	if result.AlreadyApproved == 0 {
 		return
 	}
-	h.publishStopNotice(wc, root, "approved", "Some requests were already approved",
-		fmt.Sprintf("Stop did not withdraw %d already-approved tool request(s). Those actions may already have run.", result.AlreadyApproved), notifications.SeverityWarning)
+	h.publishStopLine(wc, root, stopClassApproved, result.AlreadyApproved)
 }
 
 // retainStopApprovalFailure preserves the original error for the caller and

@@ -90,6 +90,9 @@ func stampHistoryOrigin(frame any, origin *generated.HistoryEntryOrigin) (any, e
 	case generated.GoalOutcomeFrame:
 		f.HistoryOrigin = origin
 		return f, nil
+	case generated.SystemLineFrame:
+		f.HistoryOrigin = origin
+		return f, nil
 	case generated.SubagentStartFrame:
 		f.HistoryOrigin = origin
 		return f, nil

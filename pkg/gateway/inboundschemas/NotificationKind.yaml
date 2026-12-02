@@ -1,13 +1,11 @@
 title: NotificationKind
 description: >
   The closed catalogue of notification kinds (notifications spec §6, R-EV-1;
-  19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary
-  for the notification centre, the per-kind preferences and, later, external
-  delivery and a mobile client. A producer call with a kind not in this list
-  fails without storing or pushing. `stop_notice` is the existing Stop
-  outcome notice: it keeps working as today until landing 2 removes it
-  together with its §11.2 chat line (D68, spec §1.6 Out); it has no
-  preference switch and cannot be named in a preferences update.
+  the 19 Part-1 kinds). The one vocabulary for the notification centre, the
+  per-kind preferences and, later, external delivery and a mobile client. A
+  producer call with a kind not in this list fails without storing or
+  pushing. The former `stop_notice` is removed (D68): its outcomes are a
+  warning chat line in the chat where Stop was pressed (§11.2).
   `notification_delivery_failed` is reserved for Part 2 and is deliberately
   NOT a member.
 
@@ -35,4 +33,3 @@ enum:
   - resources_low
   - concurrency_reduced
   - knowledge_drift
-  - stop_notice

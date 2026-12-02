@@ -3020,8 +3020,7 @@ type NotificationKind =
   | "connection_restored"
   | "resources_low"
   | "concurrency_reduced"
-  | "knowledge_drift"
-  | "stop_notice";
+  | "knowledge_drift";
 type FailureReason =
   | "dns_failure"
   | "connection_refused"
@@ -6848,7 +6847,6 @@ export const NotificationKind = z.enum([
   "resources_low",
   "concurrency_reduced",
   "knowledge_drift",
-  "stop_notice",
 ]);
 export const FailureReason = z.enum([
   "dns_failure",
@@ -20885,7 +20883,7 @@ export const NotificationTarget = NotificationTargetBase.refine((v) => ((v["scre
 export const Notification = z
   .object({
     id: z.string().min(1),
-    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift", "stop_notice"]),
+    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift"]),
     category: z.enum(["needs_you", "tasks_plans", "system_wide"]),
     severity: z.enum(["info", "success", "warning", "error", "needs_you"]),
     title: z.string().min(1),

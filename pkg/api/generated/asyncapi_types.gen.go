@@ -1085,7 +1085,7 @@ type Notification struct {
 	Severity string             `json:"severity"`
 	Target   NotificationTarget `json:"target"`
 	Title    string             `json:"title"`
-	// NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
+	// NotificationKind — the closed catalogue of §6 (the 19 Part-1 kinds; stop_notice removed, D68).
 	Type        string  `json:"type"`
 	UpdatedAtMs *int64  `json:"updated_at_ms,omitempty"`
 	WorkspaceId *string `json:"workspace_id,omitempty"`

@@ -531,6 +531,14 @@ func (sr *streamReplayState) dispatchSpecialEntry(entry session.TranscriptEntry,
 	// entry stamped goal_outcome but carrying no outcome is malformed: it
 	// is logged and falls through to the ordinary rendering below so its
 	// text is not lost.
+	// §7.5 item 2: a saved system line replays as the same system_line frame
+	// the live line sent, discriminated on the stamped SystemSubtype.
+	if entry.Type == session.EntryTypeSystem && entry.SystemSubtype == session.SystemSubtypeSystemLine {
+		if err := emitFrame(systemLineReplayFrame(sr.sessionID, entry)); err != nil {
+			return streamReplayStateReturn, err
+		}
+		return streamReplayStateContinue, nil
+	}
 	if entry.Type == session.EntryTypeSystem && entry.SystemSubtype == "helper_event" && entry.HelperEvent != nil {
 		if err := emitFrame(agent.HelperEventFrameFor(sr.sessionID, entry.ID, *entry.HelperEvent)); err != nil {
 			return streamReplayStateReturn, err

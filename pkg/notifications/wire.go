@@ -42,6 +42,7 @@ func (n Notification) Wire() gen.Notification {
 			AgentId:      optString(t.AgentID),
 			RootPath:     optString(t.RootPath),
 			CollectionId: optString(t.CollectionID),
+			ProviderId:   optString(t.ProviderID),
 		}
 	}
 	return g

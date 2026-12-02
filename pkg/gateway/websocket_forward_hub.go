@@ -70,6 +70,8 @@ func (h *WSHandler) hubSyncTap(evt agent.Event) {
 		h.hubGoalStatusChanged(evt)
 	case agent.EventKindGoalOutcome:
 		h.hubGoalOutcome(evt)
+	case agent.EventKindSystemLine:
+		h.hubSystemLine(evt)
 	case agent.EventKindHelperEvent:
 		h.hubHelperEvent(evt)
 	case agent.EventKindJudgeVerdict:

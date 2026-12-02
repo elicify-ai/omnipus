@@ -7607,7 +7607,6 @@ const (
 	NotificationKindResourcesLow               NotificationKind = "resources_low"
 	NotificationKindScheduleFailed             NotificationKind = "schedule_failed"
 	NotificationKindScheduleFinished           NotificationKind = "schedule_finished"
-	NotificationKindStopNotice                 NotificationKind = "stop_notice"
 	NotificationKindTaskFailed                 NotificationKind = "task_failed"
 	NotificationKindTaskFinished               NotificationKind = "task_finished"
 	NotificationKindTaskStarted                NotificationKind = "task_started"
@@ -7647,8 +7646,6 @@ func (e NotificationKind) Valid() bool {
 	case NotificationKindScheduleFailed:
 		return true
 	case NotificationKindScheduleFinished:
-		return true
-	case NotificationKindStopNotice:
 		return true
 	case NotificationKindTaskFailed:
 		return true
@@ -7700,7 +7697,6 @@ const (
 	NotificationPreferencesCatalogueKindResourcesLow               NotificationPreferencesCatalogueKind = "resources_low"
 	NotificationPreferencesCatalogueKindScheduleFailed             NotificationPreferencesCatalogueKind = "schedule_failed"
 	NotificationPreferencesCatalogueKindScheduleFinished           NotificationPreferencesCatalogueKind = "schedule_finished"
-	NotificationPreferencesCatalogueKindStopNotice                 NotificationPreferencesCatalogueKind = "stop_notice"
 	NotificationPreferencesCatalogueKindTaskFailed                 NotificationPreferencesCatalogueKind = "task_failed"
 	NotificationPreferencesCatalogueKindTaskFinished               NotificationPreferencesCatalogueKind = "task_finished"
 	NotificationPreferencesCatalogueKindTaskStarted                NotificationPreferencesCatalogueKind = "task_started"
@@ -7740,8 +7736,6 @@ func (e NotificationPreferencesCatalogueKind) Valid() bool {
 	case NotificationPreferencesCatalogueKindScheduleFailed:
 		return true
 	case NotificationPreferencesCatalogueKindScheduleFinished:
-		return true
-	case NotificationPreferencesCatalogueKindStopNotice:
 		return true
 	case NotificationPreferencesCatalogueKindTaskFailed:
 		return true
@@ -7874,7 +7868,6 @@ const (
 	NotificationPreferencesConflictCurrentCatalogueKindResourcesLow               NotificationPreferencesConflictCurrentCatalogueKind = "resources_low"
 	NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed             NotificationPreferencesConflictCurrentCatalogueKind = "schedule_failed"
 	NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished           NotificationPreferencesConflictCurrentCatalogueKind = "schedule_finished"
-	NotificationPreferencesConflictCurrentCatalogueKindStopNotice                 NotificationPreferencesConflictCurrentCatalogueKind = "stop_notice"
 	NotificationPreferencesConflictCurrentCatalogueKindTaskFailed                 NotificationPreferencesConflictCurrentCatalogueKind = "task_failed"
 	NotificationPreferencesConflictCurrentCatalogueKindTaskFinished               NotificationPreferencesConflictCurrentCatalogueKind = "task_finished"
 	NotificationPreferencesConflictCurrentCatalogueKindTaskStarted                NotificationPreferencesConflictCurrentCatalogueKind = "task_started"
@@ -7914,8 +7907,6 @@ func (e NotificationPreferencesConflictCurrentCatalogueKind) Valid() bool {
 	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFailed:
 		return true
 	case NotificationPreferencesConflictCurrentCatalogueKindScheduleFinished:
-		return true
-	case NotificationPreferencesConflictCurrentCatalogueKindStopNotice:
 		return true
 	case NotificationPreferencesConflictCurrentCatalogueKindTaskFailed:
 		return true
@@ -23174,7 +23165,7 @@ type ModelTokens struct {
 	Total int `json:"total"`
 }
 
-// NotificationKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+// NotificationKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. The former `stop_notice` is removed (D68): its outcomes are a warning chat line in the chat where Stop was pressed (§11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
 // Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 type NotificationKind string
@@ -23199,7 +23190,7 @@ type NotificationPreferences struct {
 		DefaultNotify bool                                     `json:"default_notify"`
 		DefaultPopup  bool                                     `json:"default_popup"`
 
-		// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+		// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. The former `stop_notice` is removed (D68): its outcomes are a warning chat line in the chat where Stop was pressed (§11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 		//
 		// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 		Kind NotificationPreferencesCatalogueKind `json:"kind"`
@@ -23234,7 +23225,7 @@ type NotificationPreferences struct {
 // NotificationPreferencesCatalogueCategory defines model for NotificationPreferences.Catalogue.Category.
 type NotificationPreferencesCatalogueCategory string
 
-// NotificationPreferencesCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+// NotificationPreferencesCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. The former `stop_notice` is removed (D68): its outcomes are a warning chat line in the chat where Stop was pressed (§11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
 // Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 type NotificationPreferencesCatalogueKind string
@@ -23260,7 +23251,7 @@ type NotificationPreferencesConflict struct {
 			DefaultNotify bool                                                    `json:"default_notify"`
 			DefaultPopup  bool                                                    `json:"default_popup"`
 
-			// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+			// Kind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. The former `stop_notice` is removed (D68): its outcomes are a warning chat line in the chat where Stop was pressed (§11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 			//
 			// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 			Kind NotificationPreferencesConflictCurrentCatalogueKind `json:"kind"`
@@ -23302,7 +23293,7 @@ type NotificationPreferencesConflictCode string
 // NotificationPreferencesConflictCurrentCatalogueCategory defines model for NotificationPreferencesConflict.Current.Catalogue.Category.
 type NotificationPreferencesConflictCurrentCatalogueCategory string
 
-// NotificationPreferencesConflictCurrentCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+// NotificationPreferencesConflictCurrentCatalogueKind The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. The former `stop_notice` is removed (D68): its outcomes are a warning chat line in the chat where Stop was pressed (§11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
 //
 // Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
 type NotificationPreferencesConflictCurrentCatalogueKind string

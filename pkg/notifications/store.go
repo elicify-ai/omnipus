@@ -60,6 +60,7 @@ type Target struct { // not-wire-format: on-disk form; the wire form is gen.Noti
 	AgentID      string `json:"agent_id,omitempty"`
 	RootPath     string `json:"root_path,omitempty"`
 	CollectionID string `json:"collection_id,omitempty"`
+	ProviderID   string `json:"provider_id,omitempty"`
 }
 
 // Notification is the stored entry. Wire() projects it onto the contract type.
