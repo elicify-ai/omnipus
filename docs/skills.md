@@ -109,7 +109,7 @@ To change a built-in skill:
 3. Type a name for your copy. It starts as `<name>-copy`. The dialog checks the name as you type.
 4. Click **Create copy**, then grant the copy to the agents that should use it.
 
-An agent can do the same with `edit_skill` and `action=copy`, and can name the copy's category. A copy is yours. It does not update when Omnipus updates, and no agent has it until you grant it. User-owned skills have a **Make a copy** button too.
+An agent can do the same with `edit_skill` and `action=copy`, and can name the copy's category. A copy made with **Make a copy** keeps the category of the skill it was copied from. A copy is yours. It does not update when Omnipus updates, and no agent has it until you grant it. User-owned skills have a **Make a copy** button too.
 
 ### Built-ins are put back at every start
 
