@@ -18,7 +18,7 @@ import (
 // When masking itself fails, the text is dropped, never kept (§15.1).
 func maskProviderErrorText(err error) {
 	walkErrorTree(err, 0, func(e error) {
-		switch v := e.(type) {
+		switch v := e.(type) { //nolint:errorlint // walkErrorTree visits every layer; each node is checked on its own
 		case *common.ProviderError:
 			if v != nil {
 				v.Body = maskedOrDropped(v.Body)
@@ -42,7 +42,7 @@ func walkErrorTree(err error, depth int, visit func(error)) {
 		return
 	}
 	visit(err)
-	switch u := err.(type) {
+	switch u := err.(type) { //nolint:errorlint // unwrapping layer by layer is the point of the walk
 	case interface{ Unwrap() []error }:
 		for _, inner := range u.Unwrap() {
 			walkErrorTree(inner, depth+1, visit)
