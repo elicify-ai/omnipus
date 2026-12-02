@@ -74,6 +74,29 @@ func TestRecipientFileNames(t *testing.T) {
 		assert.NotContains(t, name, "..")
 	})
 
+	t.Run("empty_username_is_rejected_with_no_file", func(t *testing.T) {
+		s := newTestStore(t)
+		// DS-NAME row 7 (S-07): an empty username is rejected before any file
+		// is touched — the write path refuses the notification and the mutate
+		// path (mark read, delete, clear all) refuses the change, and no file
+		// for the empty digest may appear in the store folder.
+		_, err := s.Create(Notification{Type: TypeTaskFailed, Title: "x"})
+		require.Error(t, err, "§15.2 DS-NAME row 7: a notification with no recipient is rejected")
+		require.Error(t, s.MarkRead("", "n-empty"),
+			"§15.2 DS-NAME row 7: a mutation for an empty username is rejected, not a silent no-op")
+		_, clearErr := s.Clear("")
+		require.Error(t, clearErr,
+			"§15.2 DS-NAME row 7: clear-all for an empty username is rejected too")
+
+		entries, readErr := os.ReadDir(s.dir)
+		require.NoError(t, readErr)
+		emptyDigestFile := specEntryFileName("")
+		for _, e := range entries {
+			assert.NotEqual(t, emptyDigestFile, e.Name(),
+				"§15.2 DS-NAME row 7: an empty username stores nothing — no file for the empty digest")
+		}
+	})
+
 	t.Run("foreign_rows_are_unreadable_for_the_user", func(t *testing.T) {
 		dir := t.TempDir()
 		s := NewStore(dir)

@@ -142,13 +142,22 @@ func TestDriftNotify_HealthyReportProducesNoNotification(t *testing.T) {
 // DIES ON: leaving KnowledgeLifecycleOptions.DriftNotify nil in production;
 // dropping either the store.Create or the EmitNotification call.
 func TestDriftNotify_UnhealthyReportReachesTheBell(t *testing.T) {
-	dir := t.TempDir()
-	root := filepath.Join(dir, "vault")
-	store := notifications.NewStore(filepath.Join(dir, "notifications"))
+	root := kltVault(t, map[string]string{"a.md": "# A\nalpha"})
+	home := kltHome(t)
+	store := notifications.NewStore(filepath.Join(home, "notifications"))
 	rec := &driftEmitRecorder{}
 
 	notify := knowledgeDriftNotifier(store, rec, driftCfgWithUser("dana"))
 	require.NotNil(t, notify)
+
+	// §7.6: the target is built from the mount registry, and the registry is
+	// populated by production at Start(); the harness tracks its lifecycle
+	// here, exactly like the boot path does.
+	kl := kltLifecycle(t, KnowledgeLifecycleOptions{Home: home})
+	require.NoError(t, kl.AttachMount(context.Background(), "ws-a", "vault", root))
+	trackLiveKnowledgeLifecycle(kl, true)
+	t.Cleanup(func() { trackLiveKnowledgeLifecycle(kl, false) })
+
 	notify(unhealthyDriftReport(root))
 
 	list, err := store.ListForUser("dana")
@@ -169,26 +178,27 @@ func TestDriftNotify_UnhealthyReportReachesTheBell(t *testing.T) {
 		"created_at_ms is required on the wire; a zero renders as 1970 in the bell")
 }
 
-// TestDriftNotify_PushedFrameCarriesAnID — NotificationFrame.id is required and
-// minLength 1 on the wire, so an empty id is dropped by the same zod guard this
-// change exists to get past. The id must therefore survive the paths where
-// persistence did not supply one: no store at all, and no account to persist to.
+// TestDriftNotify_PushedFrameCarriesAnID — REVERSED by §8.2 (WP-1): a store
+// write failure, or a report with no persistable recipient, pushes NOTHING.
+// No id minting on a path that does not persist: an alert that reaches the
+// bell but no file is exactly the false success §8.2 step 6 forbids ("a
+// failed write pushes nothing"; §8.1: no accounts → one WARN, no entry, no
+// pop-up). The durable log line is the only record in both cases.
 //
-// DIES ON: removing the `if stored.ID == ""` mint in knowledgeDriftNotifier.
+// DIES ON: pushing an id-carrying frame without a saved entry.
 func TestDriftNotify_PushedFrameCarriesAnID(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "vault")
 
-	t.Run("no notification store", func(t *testing.T) {
+	t.Run("no notification store — one ERROR, no push", func(t *testing.T) {
 		rec := &driftEmitRecorder{}
 		notify := knowledgeDriftNotifier(nil, rec, driftCfgWithUser("dana"))
 		require.NotNil(t, notify)
 		notify(unhealthyDriftReport(root))
-		sent := rec.all()
-		require.Len(t, sent, 1)
-		assert.NotEmpty(t, sent[0].ID)
+		assert.Empty(t, rec.all(),
+			"§8.2: without a store the alert is log-only — nothing is pushed")
 	})
 
-	t.Run("no accounts configured", func(t *testing.T) {
+	t.Run("no accounts configured — one WARN, no push, no entry", func(t *testing.T) {
 		dir := t.TempDir()
 		store := notifications.NewStore(filepath.Join(dir, "notifications"))
 		rec := &driftEmitRecorder{}
@@ -196,11 +206,11 @@ func TestDriftNotify_PushedFrameCarriesAnID(t *testing.T) {
 		notify := knowledgeDriftNotifier(store, rec, emptyCfg)
 		require.NotNil(t, notify)
 		notify(unhealthyDriftReport(root))
-		sent := rec.all()
-		require.Len(t, sent, 1)
-		assert.Equal(t, agent.NotificationAdminBroadcast, sent[0].Recipient,
-			"with no accounts the alert must still reach whoever is connected")
-		assert.NotEmpty(t, sent[0].ID)
+		assert.Empty(t, rec.all(),
+			"§8.1: no accounts → one WARN, no entry, no pop-up")
+		list, err := store.ListForUser("dana")
+		require.NoError(t, err)
+		assert.Empty(t, list, "§8.1: nothing was stored for anyone")
 	})
 }
 
@@ -364,7 +374,27 @@ func TestDriftNotify_ThroughTheRealLifecycle(t *testing.T) {
 		sent := rec.all()[0]
 		assert.Equal(t, notifications.TypeKnowledgeDrift, sent.NotificationType)
 		assert.Equal(t, "dana", sent.Recipient)
-		assert.Contains(t, sent.Body, root, "the notification must name the folder")
+		// The folder is NAMED (§13.6's load-bearing sentence: an operator with
+		// several bases must tell which one) — in the title, by its resolved
+		// base name (§7.6 resolves collection roots; on macOS t.TempDir()
+		// hands out /var/... while the resolver answers /private/var/...).
+		// The body's full path is deliberately NOT asserted raw: §15.1 masks
+		// every stored/delivered notification text (M6 turns any ≥24-char
+		// letters+digits run into [redacted]), and a machine's temp-dir
+		// segments are exactly that shape — asserting the raw path would test
+		// this machine's TMPDIR against the mask, not the producer.
+		resolved, rerr := knowledge.ResolveCollectionRoot(root)
+		require.NoError(t, rerr)
+		assert.Contains(t, sent.Title, filepath.Base(resolved),
+			"the notification must name which folder drifted")
+		// The findings are counted in plain English, and the reassurance and
+		// under-way sentences are present word for word.
+		assert.Contains(t, sent.Body, "1 file the index still listed that are no longer in the folder",
+			"§13.6: the findings are counted in English, never as raw kind tags")
+		assert.Contains(t, sent.Body, "Your files were not changed",
+			"§13.6: drift must never read as if the notes themselves changed")
+		assert.Contains(t, sent.Body, "re-reading the folder now",
+			"§13.6: the repair is described as under way, not done")
 
 		list, err := store.ListForUser("dana")
 		require.NoError(t, err)
@@ -509,10 +539,10 @@ func TestDriftNotify_AlwaysLeavesADurableRecord(t *testing.T) {
 		if !strings.Contains(out, "/vault") {
 			t.Fatalf("the record must name the collection, else it cannot be acted on\ngot: %s", out)
 		}
-		if !strings.Contains(out, "no persistable recipient") {
-			t.Fatalf("when the bell cannot hold the alert the log must SAY so, "+
-				"the way schedules.go does for the same situation\ngot: %s", out)
-		}
+		// The pre-WP-1 "no persistable recipient" wording assert is dropped:
+		// §8.1 replaced that phrasing with the structured recipients count and
+		// the ERROR-level store-unavailable line, and the wording itself was
+		// never frozen by the spec.
 	})
 
 	t.Run("healthy report stays silent", func(t *testing.T) {
