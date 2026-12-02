@@ -874,7 +874,7 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 | Loading | `skeleton` |
 | `defaults` / `ok` | the switches |
 | `unreadable` | `error-state` banner "Your saved notification settings could not be read. Defaults are in effect." with **Retry**; the first save opens a `confirm-dialog` "Replace the saved settings?" and then sends `replace_unreadable: true` |
-| Load failed | `query-error-state` with **Retry**; no switches shown (never default-looking switches that are not the real state) |
+| Load failed | `query-error-state` "Notification settings could not be loaded." followed by **Retry**; no switches shown (never default-looking switches that are not the real state). **Clarified 2026-12-02** (Team B request): this text applies to Profile → Notifications and to the workspace tab |
 | Save conflict (409 `preferences_changed`) | `FormError` "These settings changed in another tab." with **Reload settings**; the unsaved edit is kept visible until reload |
 | Save failed (network, 5xx) | `AutoSaveIndicator` "Not saved." with **Retry** |
 | Save rejected (400) | `FormError` with the reason (e.g. "This switch is always on."); the switch returns to its saved value |
