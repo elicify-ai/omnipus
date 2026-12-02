@@ -197,9 +197,12 @@ describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + th
   it('row 6: a successful WebSocket re-authentication triggers exactly one refetch — counted on the wire', async () => {
     // Auth is the session cookie on the handshake (src/lib/ws.ts::socket.onopen),
     // so every onopen of a new socket generation IS a (re-)authentication.
-    // The factory records each socket instance as it is created, so the test
-    // drives the CURRENT socket generation without digging into vi.mock
-    // internals.
+    // The factory appends every socket instance it is asked to build to a
+    // list, so the test can address socket generations BY IDENTITY: after a
+    // close, the old socket's handlers are dead (src/lib/ws.ts::socket.onopen
+    // returns at once when this.ws !== socket, and _handleClose has nulled
+    // this.ws), so the re-authentication must be driven on the instance
+    // _createSocket makes AFTER the close (CHECK round 2, C2-1).
     type FakeSocket = {
       onopen: (() => void) | null
       onmessage: null
@@ -209,7 +212,7 @@ describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + th
       close: () => void
       readyState: number
     }
-    let last: FakeSocket | null = null
+    const sockets: FakeSocket[] = []
     const MockWebSocket = vi.fn(function () {
       const instance: FakeSocket = {
         onopen: null,
@@ -220,7 +223,7 @@ describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + th
         close: () => {},
         readyState: 1,
       }
-      last = instance
+      sockets.push(instance)
       return instance
     }) as unknown as typeof WebSocket
     vi.stubGlobal('WebSocket', MockWebSocket)
@@ -241,7 +244,7 @@ describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + th
 
       // Authentication #1 (first open).
       act(() => {
-        last?.onopen?.()
+        sockets[0]?.onopen?.()
       })
       // §8.4.3 rule 4: "Refetch on every successful WebSocket
       // (re-)authentication" — exactly one refetch, so exactly two wire GETs.
@@ -252,19 +255,25 @@ describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + th
         ).toBe(2)
       })
 
-      // An abnormal drop; the fast-phase backoff retries after 1 s
-      // (src/lib/ws.ts::_scheduleReconnect: 2^0 × 1000 ms), then the reconnect
+      // An abnormal drop; _handleClose nulls this.ws and the fast-phase
+      // backoff (src/lib/ws.ts::_scheduleReconnect: 2^0 × 1000 ms) creates a
+      // NEW socket about 1 s later. The wait below is what a real reconnect
+      // looks like: the count must move only when that new instance's
       // handshake completes = the re-authentication.
       act(() => {
-        last?.onclose?.({ code: 1006, reason: 'abnormal' })
+        sockets[0]?.onclose?.({ code: 1006, reason: 'abnormal' })
       })
+      // Wait for the instance _createSocket makes AFTER the close — not for
+      // "some socket exists" (the closed one already exists; opening it again
+      // is a no-op because this.ws !== socket, CHECK round 2 C2-1).
       await waitFor(
         () => {
-          expect(last, 'setup: the reconnect socket was created').not.toBeNull()
+          expect(sockets.length, 'setup: the reconnect socket was created after the 1 s backoff').toBe(2)
         },
         { timeout: 3000 },
       )
-      const reconnected = last!
+      const reconnected = sockets[1]!
+      expect(reconnected, 'setup: the reconnect is a NEW socket instance').not.toBe(sockets[0])
       act(() => {
         reconnected.onopen?.()
       })
