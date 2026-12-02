@@ -64,6 +64,16 @@ func d9SeedOverlap(t *testing.T, api *restAPI) (string, []byte) {
 	seeded, err := json.Marshal(disk)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, seeded, 0o600))
+	// Settle the file through the one writer before capturing `before`: a
+	// refused save still enters the writer (spec line 429 — its check runs on
+	// the document read inside the lock), and a file left in a non-writer
+	// shape would make that pass commit its own canonical/C-2 heal write,
+	// which is not the byte this row pins. After the settle the refused
+	// change itself writes nothing, so byte-identity again isolates the
+	// refusal (the overlap entry survives the canonical rewrite).
+	if _, err := config.UpdateConfigFile(path, nil); err != nil {
+		require.NoError(t, err)
+	}
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(before), entry, "instrument: the overlap really sits on disk")

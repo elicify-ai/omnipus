@@ -112,6 +112,15 @@ func TestSkillApprovalActions_Handler(t *testing.T) {
 		run := h.begin(t)
 		entry := h.pending(t, run)
 		h.combined(t, entry)
+		// Settle config.json through the one writer before the byte-identity
+		// read: the released call's own durable writes run through the writer
+		// (C-19), whose canonical/C-2 pass would otherwise rewrite this
+		// compact fixture file during the answer — a shape change, not a
+		// stored-permission change. After the settle, byte-identity again
+		// isolates what the card answer itself stores.
+		if _, err := config.UpdateConfigFile(h.api.configPath(), nil); err != nil {
+			require.NoError(t, err)
+		}
 		configBefore := readNativeConfig(t, h.api.homePath)
 		w := postToolApprovalRaw(t, h.api, entry.ApprovalID, `{"action":"approve_version_allow_for","duration":"3h"}`)
 		response := assertNativeSkillAnswer(t, w, entry, true)

@@ -62,7 +62,11 @@ import (
 // before it reaches config.UpdateConfigFile. A PATCH through the gateway's own
 // object therefore waits on that mutex, with no frame of pkg/config.updateConfigFile
 // on its stack, and never reaches the file lock; a mutation of the writer lock
-// could not turn the row red.
+// could not turn the row red. Through the second object (row (a2)) the configMu
+// of the started gateway is not taken, but the D12 write path holds the
+// agent-loop lock across the parked write (lock order configMu, agent-loop
+// lock, config.json lock, spec line 437), so the PATCH is seen waiting there
+// (dwAgentLoopLockFrame) instead of inside the config writer.
 //
 // The seed of row (e) is a hand-written JSON string in the current shape. It
 // carries no skill map on purpose: the plan skill the fixture installs has no
@@ -87,6 +91,14 @@ import (
 const (
 	// dwConfigFrame is the frame of every goroutine inside the one config writer.
 	dwConfigFrame = "pkg/config.updateConfigFile("
+	// dwAgentLoopLockFrame is the frame of a writer waiting at the agent-loop
+	// lock: the D12 write path takes the agent-loop lock before the config.json
+	// writer lock (spec line 437's order: configMu, agent-loop lock, config.json
+	// lock), and the parked system-tool write holds it for its whole write, so
+	// the PATCH of row (a2) waits inside AgentLoop.GetConfig's RLock — the
+	// published read of rest_config.go::writeConfigJSONLocked — with no
+	// pkg/config.updateConfigFile frame on its stack yet.
+	dwAgentLoopLockFrame = "pkg/agent.(*AgentLoop).GetConfig("
 	// dwPatchFrame is the REST handler of the PATCH under test.
 	dwPatchFrame = "patchPermissionSettings"
 	// dwPatchBody is the gateway PATCH of the row: plan to Deny.
@@ -193,6 +205,15 @@ func dwAssertLanded(t *testing.T, fx *dwCfgFix, writes [][]byte) {
 // writer 1 resumes, land on writer 1's file: the result holds plan: deny, writer
 // 1's change and every unrelated setting. This is the case the read-before-the-lock
 // mutation turns red.
+//
+// Where the wait is seen (developer's D12 stack): writer 1's ordered write takes
+// the agent-loop lock before the config.json writer lock (spec line 437's lock
+// order), so while it sits parked the PATCH blocks inside
+// AgentLoop.GetConfig's RLock — the published read of
+// writeConfigJSONLocked — before it reaches the file's writer lock. The
+// barrier therefore looks for the agent-loop frames, not dwConfigFrame. The
+// row's promise is unchanged: the PATCH answers only after writer 1 released
+// the lock, and the later change survives on writer 1's file.
 func dwConfigPatchAfterNamedWriter(t *testing.T) {
 	const why = "row 72 (a): the PATCH of plan to deny while configure_provider is parked inside the config.json writer lock"
 	fx := dwsStart(t, dwsCurrentHome(t), true)
@@ -207,7 +228,13 @@ func dwConfigPatchAfterNamedWriter(t *testing.T) {
 	dwWaitWriteParked(t, pk, w1.run, "writer 1 (configure_provider for ollama)")
 
 	patch := dwsStartPatch(pk, dwsSecondAPI(fx), dwPatchBody)
-	dwWaitLockWaiter(t, "the PATCH of plan to deny", patch.run, patch.outcome, dwConfigFrame, dwPatchFrame)
+	// Re-aimed to the agent-loop lock frames (D12): writer 1's ordered write
+	// holds the agent-loop lock through its parked config.json write (lock
+	// order configMu, agent-loop lock, config.json lock, spec line 437), so
+	// the PATCH waits at AgentLoop.GetConfig before any updateConfigFile
+	// frame exists. Row (e)'s writer 1 holds no agent-loop lock, so
+	// dwPatchWaits still sees the config-writer frames there.
+	dwWaitLockWaiter(t, "the PATCH of plan to deny", patch.run, patch.outcome, dwAgentLoopLockFrame, dwPatchFrame)
 	dwsHeldBack(t, fx, pk, storedBytes, patch.run, "writer 1", "the PATCH")
 	dwsFinish(t, pk, w1.run, patch.run, "writer 1", "the PATCH")
 	require.Equal(t, http.StatusOK, patch.rec.Code,
