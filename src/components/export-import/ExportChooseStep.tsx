@@ -11,6 +11,7 @@
 // name when the answer names one (B2A-03), and the step stays with its ticks.
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { Check } from '@phosphor-icons/react'
 import { fetchAgents, type Agent } from '@/lib/api'
 import { createPackageExportPlan, packageErrorAgentId, packageErrorMessage } from '@/lib/api/packages'
 import { Badge } from '@/components/ui/badge'
@@ -180,18 +181,30 @@ export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed 
                       checked and disabled state (Space toggles, the disabled
                       state at 50 is announced with the cap note through
                       aria-describedby); the Radix Checkbox is a button that
-                      exposes neither as element properties.
+                      exposes neither as element properties. It wears the
+                      catalogued Checkbox's look (src/components/ui/checkbox.tsx:
+                      border and surface when unticked, accent fill with a dark
+                      tick when ticked, the same forced-colors pairs) instead of
+                      the browser's white native box.
                     */}
-                    <input
-                      type="checkbox"
-                      tabIndex={0}
-                      checked={ticked}
-                      disabled={unavailable || plan.isPending}
-                      aria-label={label}
-                      aria-describedby={unavailable ? 'export-cap-note' : undefined}
-                      onChange={(event) => toggle(agent.id, event.target.checked)}
-                      className="mt-[var(--space-0-5)] h-4 w-4 shrink-0 accent-[var(--color-accent)] disabled:opacity-50"
-                    />
+                    <span className="relative mt-[var(--space-0-5)] flex h-4 w-4 shrink-0">
+                      <input
+                        type="checkbox"
+                        tabIndex={0}
+                        checked={ticked}
+                        disabled={unavailable || plan.isPending}
+                        aria-label={label}
+                        aria-describedby={unavailable ? 'export-cap-note' : undefined}
+                        onChange={(event) => toggle(agent.id, event.target.checked)}
+                        className="peer m-0 h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-sm border border-[var(--color-border)] bg-[var(--color-surface-1)] checked:border-[var(--color-accent)] checked:bg-[var(--color-accent)] checked:forced-colors:border-[HighlightText] checked:forced-colors:bg-[Highlight] disabled:cursor-not-allowed disabled:opacity-50"
+                      />
+                      <Check
+                        size={10}
+                        weight="bold"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 m-auto hidden text-[var(--color-primary)] peer-checked:block peer-checked:forced-colors:text-[HighlightText]"
+                      />
+                    </span>
                     <span className="flex min-w-0 flex-col items-start gap-[var(--space-1)]">
                       <span className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
                         <span>{label}</span>

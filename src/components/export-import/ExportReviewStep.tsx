@@ -187,7 +187,7 @@ export function ExportReviewStep({ planId, chosenIds, onBack, onDownload, onExpi
           {several ? (
             <div className="flex flex-wrap items-baseline gap-x-[var(--space-2)]">
               <h3 className={sectionTitle}>{element.name}</h3>
-              <span className="text-[var(--color-muted)]">{`· ${KIND_LABELS[element.kind]}`}</span>
+              <span className="text-[length:var(--type-label-size)] text-[var(--color-muted)]">{`· ${KIND_LABELS[element.kind]}`}</span>
             </div>
           ) : (
             <p className={bodyText}>

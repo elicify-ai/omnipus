@@ -329,7 +329,7 @@ describe('F3: a rolled-back import shows its undone Result at the step=result ad
     expect(screen.getByText(WORK_REMOVED_LEAD), 'the undone lead is still on screen after the address settles').toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Start over' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Export & Import' }), 'the landing never replaces the undone result').toBeNull()
-    expect(screen.queryByText('Save one of your agents as a bundle file.'), 'no landing card text either').toBeNull()
+    expect(screen.queryByText('Save one or more of your agents as a bundle file.'), 'no landing card text either').toBeNull()
   })
 })
 

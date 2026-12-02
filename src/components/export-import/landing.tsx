@@ -30,7 +30,7 @@ export function ExportImportLanding() {
         <Card>
           <CardHeader>
             <CardTitle>Export</CardTitle>
-            <CardDescription>Save one of your agents as a bundle file.</CardDescription>
+            <CardDescription>Save one or more of your agents as a bundle file.</CardDescription>
           </CardHeader>
           <CardContent>
             <Button onClick={() => void navigate({ to: EXPORT_IMPORT_PATH, search: { wizard: 'export', step: 'choose', scope: 'agents' } })}>

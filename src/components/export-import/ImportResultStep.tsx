@@ -71,13 +71,13 @@ export function ImportResultStep({ result, workspaceName, onOpenTeam, onImportAn
     <section className="flex flex-col gap-[var(--space-3)]">
       <StepHeading>Result</StepHeading>
       {created && (
-        <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
+        <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
           {`${created.name} was added to ${workspaceName}.`}
         </p>
       )}
       {several && (
         <>
-          <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
+          <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
             {`${result.created.length} agents were added to ${workspaceName}.`}
           </p>
           <ul className="flex list-disc flex-col gap-[var(--space-1)] pl-[var(--space-4)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">

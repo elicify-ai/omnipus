@@ -107,7 +107,7 @@ describe('/export-import — the page (US-1, landing)', () => {
   it('the landing shows the heading, Start export and Start import with their texts', () => {
     renderPage()
     expect(screen.getByRole('heading', { name: 'Export & Import' })).toBeInTheDocument()
-    expect(screen.getByText('Save one of your agents as a bundle file.')).toBeInTheDocument()
+    expect(screen.getByText('Save one or more of your agents as a bundle file.')).toBeInTheDocument()
     expect(screen.getByText('Add an agent from a bundle file.')).toBeInTheDocument()
   })
 
@@ -217,7 +217,7 @@ describe('/export-import — edition gating (US-1.4, fail closed)', () => {
     rememberIdentityMode('platform')
     renderPage()
     expect(screen.getByText('Export & Import is not available in this edition.')).toBeInTheDocument()
-    expect(screen.queryByText('Save one of your agents as a bundle file.')).toBeNull()
+    expect(screen.queryByText('Save one or more of your agents as a bundle file.')).toBeNull()
   })
 
   it('edition unknown (null): the same unavailable notice — fail closed', () => {
