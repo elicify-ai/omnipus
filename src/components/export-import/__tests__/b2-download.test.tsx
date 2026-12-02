@@ -131,10 +131,13 @@ const ONE_PLAN = planOf(['a-writer'], ['Writer'], ['main'])
 
 /**
  * The download double. It answers POST …/packages/export like the server does:
- * the bundle bytes with a Content-Disposition naming the saved file. The
- * disposition name and the plan's file_name deliberately differ, so a pass
- * proves the saved name came from the disposition — the only source the brief
- * and B2A-05 give the browser — and not from the plan.
+ * the bundle bytes with a Content-Disposition naming the saved file. Every
+ * caller MUST pass a disposition name that differs from the plan fixture's
+ * file_name (omnipus-3-agents-2026-12-02.omnpkg), so a pass proves the saved
+ * name came from the disposition — the only source the brief and B2A-05 give
+ * the browser — and never from the plan. (The three-agent guard once served
+ * the plan's own name; CHECK's gate-1 finding: a mutant that saved the plan's
+ * file_name for multi-agent downloads passed it.)
  */
 function serveExport(fileName: string, bytes: Uint8Array) {
   const bodies: string[] = []
@@ -236,16 +239,18 @@ describe('D1: Download saves every reviewed agent (B2A-07, B2A-01; docs omnipus-
 
   it('[guard] three reviewed agents: the saved file is named from the server\'s Content-Disposition', async () => {
     // Passes on the base (exportPackage already takes the name from the
-    // disposition) and fails an implementation that saved the plan's
-    // file_name instead. The two names differ on purpose, so only the
-    // disposition name can pass.
+    // disposition). The names differ on purpose: the plan's file_name is
+    // omnipus-3-agents-2026-12-02.omnpkg while the server answers
+    // omnipus-3-agents-SERVER.omnpkg, so only the disposition name can pass —
+    // an implementation that saved the plan's file_name for a multi-agent
+    // export (CHECK gate-1 finding) goes red right here.
     await downloadFromReview(
       [/Coder/, /Helper/, /Writer/],
       THREE_PLAN,
-      'omnipus-3-agents-2026-12-02.omnpkg',
+      'omnipus-3-agents-SERVER.omnpkg',
       new Uint8Array(3200),
     )
-    expect(await screen.findByText('Saved omnipus-3-agents-2026-12-02.omnpkg (3.1 KB).')).toBeInTheDocument()
+    expect(await screen.findByText('Saved omnipus-3-agents-SERVER.omnpkg (3.1 KB).')).toBeInTheDocument()
   })
 
   it('[guard] one agent keeps the B1 rule: the POST carries that agent and the saved name is the server\'s', async () => {
