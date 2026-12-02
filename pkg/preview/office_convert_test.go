@@ -55,7 +55,7 @@ import (
 // not).
 const (
 	officeConvertSentenceGeneric  = "LibreOffice could not convert this file into a PDF."
-	officeConvertSentenceRegister = "omnipus office register"
+	officeConvertSentenceRegister = "omnipus office register <folder>"
 	officeConvertSentenceTimeout  = "120"
 )
 
