@@ -16344,12 +16344,12 @@ export interface components {
         };
         /**
          * NotificationKind
-         * @description The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` was removed (D68); `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+         * @description The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
          *
          *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
          * @enum {string}
          */
-        NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift";
+        NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
         /**
          * FailureReason
          * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.

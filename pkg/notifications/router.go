@@ -20,6 +20,11 @@ const (
 	// fields (Task.Owner, Task.CreatedBy, Plan.Owner, job.CreatedBy) are never
 	// recipients (FR-005a).
 	AudienceEveryone
+	// AudienceUser is the one named user in Owner: the person who pressed
+	// Stop, for the Stop notice kept until landing 2 (D68). No account list
+	// is consulted and nobody else is notified; an empty Owner has no
+	// recipient.
+	AudienceUser
 )
 
 // Audience is the recipient input of one event (§8.2 step 2). Accounts is the
@@ -42,6 +47,10 @@ type Event struct {
 	WorkspaceID string
 	AgentID     string
 	Audience    Audience
+	// Severity is read only for a kind whose producer supplies it
+	// (KindInfo.CallerSeverity); every other kind uses its catalogue
+	// severity.
+	Severity string
 }
 
 // Delivery frame types (§7.2).
@@ -116,7 +125,7 @@ func (s *Store) Notify(ev Event) []Delivery {
 		target := ev.Target
 		res, err := s.upsert(Notification{
 			Recipient: recipient, ID: id, Type: info.Kind, Category: info.Category,
-			Title: title, Body: body, Severity: info.Severity,
+			Title: title, Body: body, Severity: eventSeverity(info, ev),
 			WorkspaceID: ev.WorkspaceID, Target: &target, CoalesceKey: ev.CoalesceKey,
 			SessionID: target.SessionID, AgentID: ev.AgentID,
 		}, now)
@@ -151,6 +160,13 @@ func resolveRecipients(ev Event, id string) []string {
 			return []string{ev.Audience.Owner}
 		}
 	case AudienceEveryone:
+	case AudienceUser:
+		if ev.Audience.Owner == "" {
+			logger.ErrorCF("notifications", "notification names no user; nothing stored or pushed",
+				map[string]any{"kind": ev.Kind, "id": id})
+			return nil
+		}
+		return []string{ev.Audience.Owner}
 	default:
 		logger.ErrorCF("notifications", "notification has no recipient rule; nothing stored or pushed",
 			map[string]any{"kind": ev.Kind, "id": id})
@@ -162,6 +178,21 @@ func resolveRecipients(ev Event, id string) []string {
 		return nil
 	}
 	return accounts
+}
+
+// eventSeverity is the catalogue severity, or the producer's own for a kind
+// that takes one; an invalid producer value falls back to the catalogue
+// severity with an ERROR so the entry still matches the wire enum.
+func eventSeverity(info KindInfo, ev Event) string {
+	if !info.CallerSeverity || ev.Severity == "" {
+		return info.Severity
+	}
+	if !validSeverity(ev.Severity) {
+		logger.ErrorCF("notifications", "producer severity is not a contract value; catalogue severity used",
+			map[string]any{"kind": ev.Kind, "severity": ev.Severity})
+		return info.Severity
+	}
+	return ev.Severity
 }
 
 func uniqueNonEmpty(in []string) []string {
