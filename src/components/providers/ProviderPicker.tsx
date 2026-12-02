@@ -50,6 +50,7 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowClockwise, CircleNotch, Plus, Prohibit, WarningCircle } from '@phosphor-icons/react'
 import { Command, CommandInput, CommandList } from '@/components/ui/command'
 import { Button } from '@/components/ui/button'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import type { CatalogProvider, Provider, ProvidersCatalog } from '@/lib/api/generated/openapi-types'
 import {
   buildPickerModel,
@@ -74,6 +75,13 @@ export const PICKER_VIEWPORT_HEIGHT = 480
 
 /** Default row height, in CSS px. */
 export const PICKER_ROW_HEIGHT = 40
+
+/**
+ * Row slot on a coarse pointer, in CSS px: the 44 px of the
+ * `--target-touch-minimum` token (FR-070, U4-5). The virtual list places rows
+ * absolutely, so the slot grows with the row or the 44 px rows would overlap.
+ */
+export const PICKER_TOUCH_ROW_HEIGHT = 44
 
 /**
  * Rows kept mounted either side of the visible window. SC-005's bound is
@@ -146,6 +154,12 @@ export interface ProviderPickerProps {
   onVirtualScrollToIndex?: (index: number) => void
   /** Focus the search field on mount. Default true. */
   autoFocus?: boolean
+  /**
+   * Settings D-9 id3 (U1-10): Recent starts as a collapsed group with its own
+   * toggle, like All providers. Default false: Recent is listed open
+   * (onboarding, ADR-068 FR-022).
+   */
+  recentStartsCollapsed?: boolean
   'data-testid'?: string
 }
 
@@ -171,9 +185,11 @@ export function ProviderPicker({
   rowHeight = PICKER_ROW_HEIGHT,
   onVirtualScrollToIndex,
   autoFocus = true,
+  recentStartsCollapsed = false,
   'data-testid': testId = 'provider-picker',
 }: ProviderPickerProps) {
   const [query, setQuery] = React.useState('')
+  const [recentOpen, setRecentOpen] = React.useState(!recentStartsCollapsed)
   const [expandedByOperator, setExpandedByOperator] = React.useState(false)
   const [customOpen, setCustomOpen] = React.useState(false)
   const [detailCompany, setDetailCompany] = React.useState<PickerCompanyRow | null>(null)
@@ -199,7 +215,12 @@ export function ProviderPicker({
     [catalog, configured, query, expandedByOperator],
   )
 
-  const sequence = React.useMemo(() => pickerRowSequence(model), [model])
+  // A collapsed Recent group's rows are out of the keyboard order, as the
+  // collapsed All providers list's rows are.
+  const sequence = React.useMemo(
+    () => pickerRowSequence(model).filter((ref) => recentOpen || ref.kind !== 'recent'),
+    [model, recentOpen],
+  )
 
   // #1700: a custom endpoint may not be named after a listed provider. Only a
   // loaded catalog can say which ids those are; while it is loading or failed
@@ -229,10 +250,12 @@ export function ProviderPicker({
     [entries],
   )
 
+  const coarsePointer = useMediaQuery('(pointer: coarse)')
+  const slotHeight = coarsePointer ? Math.max(rowHeight, PICKER_TOUCH_ROW_HEIGHT) : rowHeight
   const virtualizer = useVirtualizer({
     count: entries.length,
     getScrollElement: () => scrollRef.current,
-    estimateSize: () => rowHeight,
+    estimateSize: () => slotHeight,
     overscan: PICKER_OVERSCAN,
   })
   const virtualItems = virtualizer.getVirtualItems()
@@ -388,7 +411,7 @@ export function ProviderPicker({
         role="group"
         aria-label="Popular providers"
         data-testid="picker-popular"
-        className="grid grid-cols-4 gap-[var(--space-2)]"
+        className="grid grid-cols-3 sm:grid-cols-4 gap-[var(--space-2)]"
       >
         {model.popular.map((row) => {
           const key = refKey({ kind: 'popular', key: row.company })
@@ -402,9 +425,11 @@ export function ProviderPicker({
               tabIndex={-1}
               aria-disabled={row.disabled || undefined}
               onClick={() => select({ kind: 'popular', key: row.company })}
-              className="h-auto min-h-[44px] justify-center rounded-md px-[var(--space-2-5)] py-[var(--space-2)] font-[var(--font-weight-regular)] text-[length:var(--type-body-compact-size)] hover:bg-transparent"
+              className="h-auto min-h-[44px] min-w-0 justify-center text-center rounded-md px-[var(--space-2)] py-[var(--space-2)] font-[var(--font-weight-regular)] text-[length:var(--type-body-compact-size)] hover:bg-transparent"
             >
-              {row.company}
+              {/* U3-5/U4-6: a name wraps at word boundaries inside its tile at 390 px;
+                  a word breaks only when it alone is wider than the tile. */}
+              <span className="min-w-0 whitespace-normal break-words">{row.company}</span>
             </Button>
           )
         })}
@@ -424,14 +449,28 @@ export function ProviderPicker({
           // list. The heading stays OUTSIDE that listbox for the mirror-image
           // rule, aria-required-children.
           <div data-testid="picker-recent" className="flex flex-col">
+            {recentStartsCollapsed ? (
+              <Button
+                type="button"
+                variant="ghost"
+                data-testid="picker-recent-toggle"
+                aria-expanded={recentOpen}
+                aria-controls={`${testId}-recent-list`}
+                onClick={() => setRecentOpen((v) => !v)}
+                className="h-auto min-h-[32px] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] w-full justify-between gap-0 rounded px-[var(--space-2)] py-0 font-[var(--font-weight-regular)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)] hover:bg-transparent hover:text-[var(--color-secondary)]"
+              >
+                Recent ({model.recent.length})
+              </Button>
+            ) : null}
             <span
               id={`${testId}-recent-label`}
+              hidden={recentStartsCollapsed}
               className="px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] uppercase"
               style={{ color: 'var(--color-muted)' }}
             >
               Recent
             </span>
-            <div role="listbox" aria-labelledby={`${testId}-recent-label`} className="flex flex-col">
+            <div id={`${testId}-recent-list`} role="listbox" aria-labelledby={`${testId}-recent-label`} hidden={!recentOpen} className="flex flex-col">
               {model.recent.map((recent) => {
                 const key = refKey({ kind: 'recent', key: recent.provider.id })
                 return (
@@ -443,7 +482,7 @@ export function ProviderPicker({
                     ref={(el) => registerRow(key, el)}
                     data-testid={`picker-recent-${recent.provider.id}`}
                     onClick={() => select({ kind: 'recent', key: recent.provider.id })}
-                    className="flex min-h-[32px] cursor-pointer items-center rounded px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-body-compact-size)]"
+                    className="flex min-h-[32px] pointer-coarse:min-h-[var(--target-touch-minimum)] cursor-pointer items-center rounded px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-body-compact-size)]"
                     style={{ color: 'var(--color-secondary)' }}
                   >
                     {recent.label}
@@ -473,7 +512,7 @@ export function ProviderPicker({
           aria-expanded={model.expanded}
           aria-controls={listId}
           onClick={() => setExpandedByOperator((v) => !v)}
-          className="h-auto min-h-[32px] w-full justify-between gap-0 rounded px-[var(--space-2)] py-0 font-[var(--font-weight-regular)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)] hover:bg-transparent hover:text-[var(--color-secondary)]"
+          className="h-auto min-h-[32px] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] w-full justify-between gap-0 rounded px-[var(--space-2)] py-0 font-[var(--font-weight-regular)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)] hover:bg-transparent hover:text-[var(--color-secondary)]"
         >
           All providers ({model.allProvidersCount})
         </Button>
@@ -502,7 +541,7 @@ export function ProviderPicker({
               variant="outline"
               data-testid="picker-catalog-retry"
               onClick={() => onRetry?.()}
-              className="ml-auto h-auto min-h-[24px] gap-[var(--space-1)] rounded px-[var(--space-2)] py-0 font-[var(--font-weight-regular)] hover:bg-transparent"
+              className="ml-auto h-auto min-h-[24px] pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:min-w-[var(--target-touch-minimum)] gap-[var(--space-1)] rounded px-[var(--space-2)] py-0 font-[var(--font-weight-regular)] hover:bg-transparent"
             >
               <ArrowClockwise size={12} aria-hidden="true" />
               Retry
@@ -578,7 +617,7 @@ export function ProviderPicker({
                       transform: `translateY(${item.start}px)`,
                       color: 'var(--color-secondary)',
                     }}
-                    className="flex cursor-pointer items-center gap-[var(--space-2)] px-[var(--space-2)] text-[length:var(--type-body-compact-size)]"
+                    className="flex pointer-coarse:min-h-[var(--target-touch-minimum)] cursor-pointer items-center gap-[var(--space-2)] px-[var(--space-2)] text-[length:var(--type-body-compact-size)]"
                   >
                     {row.disabled && <Prohibit size={14} aria-hidden="true" />}
                     <span>{row.company}</span>
@@ -611,7 +650,7 @@ export function ProviderPicker({
             data-testid="picker-custom-endpoint"
             aria-selected={activeKey === `custom:${CUSTOM_ENDPOINT_ROW_ID}`}
             onClick={() => select({ kind: 'custom', key: CUSTOM_ENDPOINT_ROW_ID })}
-            className="flex min-h-[32px] cursor-pointer items-center gap-[var(--space-2)] rounded px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-body-compact-size)]"
+            className="flex min-h-[32px] pointer-coarse:min-h-[var(--target-touch-minimum)] cursor-pointer items-center gap-[var(--space-2)] rounded px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-body-compact-size)]"
             style={{ color: 'var(--color-secondary)' }}
           >
             <Plus size={14} aria-hidden="true" />

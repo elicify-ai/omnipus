@@ -255,28 +255,47 @@ a copy yourself.
     `config error: <field> entry "<entry>" would give agents write access to the <component> program folder <folder>; agents can never get write access there.`
     An entry Omnipus cannot reduce to a folder is refused too:
     `config error: <field> entry "<entry>": Omnipus cannot tell which folders it covers, so it may include a document preview program folder; write it as ^/<folder>(?:/\|$).`
-    In Settings, a new path refused on save does not become a saved entry. If
-    you have not started a newer change to the sandbox path list or the
-    internal-address list while that save was pending, both lists return to
-    their saved values, and the path that save added returns to the input with
-    the reason under it.
+    In Settings, **Sandbox & network**, a refused Save does not store the new
+    path. When the refusal identifies one new entry from that Save, the entry
+    leaves the list and returns to its own list's add box, with the reason
+    under the box. For **Internal network addresses**, **Advanced (custom
+    list)** opens to show that box. Text in an add box is not sent by the next
+    **Save changes** unless you press **Add** again.
 
-    If you have already typed something new in the input, your text stays and
-    the reason appears in the save error below the lists instead. If you have
-    started a newer change to either list, the earlier failure leaves the newer
-    lists and input alone; its reason still appears in the save error below the
-    lists.
+    Other changes sent with the refused sandbox request stay unsaved. The
+    network proxy has a separate write on the same Save and can still save
+    successfully.
+
+    An entry returned to its add box is no longer part of the list. If the
+    list is back to its saved value, it no longer counts as an unsaved or
+    failed change. If no other draft remains, the Save bar closes; the reason
+    under the input remains. A list that still has other unsaved edits counts
+    as one changed setting.
+
+    An already-saved refused path keeps its row. The reason appears under that
+    row when the refusal identifies the row; otherwise it appears below the
+    sandbox settings.
+
+    For a new entry, if you typed something new in its add box or changed the
+    submitted row while the Save was running, nothing is moved: your text and
+    the lists stay as they are, and the reason appears below the sandbox
+    settings. The same fallback applies when the refusal cannot be matched to
+    one new entry. An earlier refusal does not replace newer text or remove a
+    newer, different row.
 - Access that was already there is not refused: settings in force when Omnipus
   started, entries a reload leaves unchanged, and a mount or a remembered chat
   approval made before the folder became a program folder. Omnipus checks for
-  these before every preview. Any overlap turns the component off for everyone
-  until that access is removed; the preview then says which access is in the
-  way.
-- **An entry like that written straight into `config.json`** (for example by
-  editing the file by hand) blocks every save Omnipus makes to that file, not
-  only a save of that entry. Until you remove the entry from `config.json`,
-  each of these is refused with the same `config error: …` text and nothing is
-  saved:
+  these before every preview. An otherwise usable component whose folder
+  overlaps that access is turned off for everyone until the access is removed;
+  the preview then says which access is in the way. A missing or damaged
+  component keeps its usual message.
+- **If you add one of these entries directly to `config.json`** (for example
+  by editing the file by hand) while Omnipus is running, and it is not already
+  in the settings in force, configuration saves through the flows below are
+  refused with the same `config error: …` text while the entry remains in the
+  configuration being saved. This can block an unrelated change too. Each
+  refused configuration write leaves `config.json` unchanged. The affected
+  actions are:
   - any settings change, adding or removing a channel, connected (MCP) server
     or mailbox, deleting a provider (the provider stays) or a workspace whose
     channels must be unbound (the workspace stays), rotating the gateway token
@@ -292,6 +311,12 @@ a copy yourself.
     by the same text;
   - **a channel's starting messages**, which instead show
     `config error: config.json holds a write entry that would give agents write access to a document preview program folder; nothing was saved. Saving any other setting shows the entry.`
+
+  At the next gateway start, an entry still in the file becomes part of the
+  settings in force. Keeping it unchanged no longer causes this save refusal.
+  An otherwise usable preview component is not used when its folder overlaps
+  that write access; the preview names the access. A missing or damaged
+  component keeps its usual message.
 - A write allowance that names the start of a path rather than a whole folder
   (for example `^/srv/data`, which also matches `/srv/data2`) counts as
   covering the folder it sits in (`/srv`). A pattern Omnipus cannot reduce to

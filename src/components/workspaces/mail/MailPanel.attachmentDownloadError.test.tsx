@@ -75,6 +75,12 @@ vi.mock('@/components/panel-shell/PanelTabPresenceBridge', () => ({ PanelTabPres
 vi.mock('@/components/panel-shell/SidePanelShell', () => ({ SidePanelShell: () => null }))
 vi.mock('@/hooks/useVersionCheck', () => ({ useVersionCheck: () => undefined }))
 vi.mock('@/hooks/useMediaQuery', () => ({ useMediaQuery: () => false }))
+// Match the other AppShell harnesses: this mail test mounts its toast host
+// outside RouterProvider; the route location is an unrelated shell edge.
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@tanstack/react-router')>(),
+  useLocation: () => ({ pathname: '/' }),
+}))
 
 vi.mock('@/lib/api/mail', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api/mail')>()

@@ -25,6 +25,7 @@
 import * as React from 'react'
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest'
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // cmdk (the shared picker and the ModelSelector) needs ResizeObserver and
@@ -149,6 +150,35 @@ const PLATFORM_APP_STATE = {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+// Settings #1519 D-9 ids6/7 move the existing actions into More actions.
+// Keep every action/result oracle below; only the route to the action changes.
+async function providerMenu(id: string) {
+  const row = await screen.findByTestId(`provider-row-${id}`)
+  expect(within(row).queryByRole('button', { name: 'Set as default model…' })).not.toBeInTheDocument()
+  expect(within(row).queryByRole('button', { name: 'Check with my account' })).not.toBeInTheDocument()
+  await userEvent.click(within(row).getByRole('button', { name: /^More actions/i }))
+  return screen.findByRole('menu')
+}
+
+async function providerMenuAction(id: string, name: 'Set as default model…' | 'Check with my account') {
+  const menu = await providerMenu(id)
+  await userEvent.click(within(menu).getByRole('menuitem', { name }))
+}
+
+async function expectNoProviderAction(id: string, name: 'Set as default model…' | 'Check with my account') {
+  const row = await screen.findByTestId(`provider-row-${id}`)
+  expect(within(row).queryByRole('button', { name })).not.toBeInTheDocument()
+  const more = within(row).queryByRole('button', { name: /^More actions/i })
+  if (more) {
+    await userEvent.click(more)
+    const menu = await screen.findByRole('menu')
+    expect(within(menu).queryByRole('menuitem', { name })).not.toBeInTheDocument()
+  } else {
+    // No menu at all is valid when neither secondary action is available.
+    expect(within(row).queryByRole('button', { name: /^More actions/i })).toBeNull()
+  }
+}
 
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -825,7 +855,8 @@ describe('ProvidersSection — save confirmation (ADR-0008 ruling 6)', () => {
     vi.mocked(api.fetchProviders).mockRejectedValue(new Error('boom'))
     renderSection()
     await waitFor(() => {
-      expect(screen.getByText(/failed to load providers/i)).toBeInTheDocument()
+      // F12 / FR-066: the failed provider read is named by the error Callout.
+      expect(screen.getByText(/providers could not be loaded/i)).toBeInTheDocument()
     })
   })
 
@@ -1081,7 +1112,7 @@ describe('ProvidersSection — validation integration (MAJOR-3 / US8)', () => {
     await waitFor(() => screen.getByTestId('provider-config-sheet'))
 
     // Click the Test button (inside the Sheet)
-    fireEvent.click(screen.getByRole('button', { name: /^test$/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
 
     await waitFor(() => {
       expect(screen.getByTestId('test-validation-banner-openrouter')).toBeInTheDocument()
@@ -1105,7 +1136,7 @@ describe('ProvidersSection — validation integration (MAJOR-3 / US8)', () => {
     fireEvent.click(screen.getByTestId('configure-btn-openrouter'))
     await waitFor(() => screen.getByTestId('provider-config-sheet'))
 
-    fireEvent.click(screen.getByRole('button', { name: /^test$/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
 
     await waitFor(() => {
       expect(addToast).toHaveBeenCalledWith(
@@ -1125,7 +1156,7 @@ describe('ProvidersSection — validation integration (MAJOR-3 / US8)', () => {
     fireEvent.click(screen.getByTestId('configure-btn-openrouter'))
     await waitFor(() => screen.getByTestId('provider-config-sheet'))
 
-    fireEvent.click(screen.getByRole('button', { name: /^test$/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
 
     await waitFor(() => {
       expect(addToast).toHaveBeenCalledWith(
@@ -1148,7 +1179,7 @@ describe('ProvidersSection — validation integration (MAJOR-3 / US8)', () => {
     fireEvent.click(screen.getByTestId('configure-btn-openrouter'))
     await waitFor(() => screen.getByTestId('provider-config-sheet'))
 
-    fireEvent.click(screen.getByRole('button', { name: /^test$/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
 
     await waitFor(() => {
       expect(addToast).toHaveBeenCalledWith(
@@ -1222,17 +1253,37 @@ describe('ProvidersSection — FR-033 draft-key preservation (US-8)', () => {
     expect(within(prompt).getByRole('button', { name: 'Keep editing' })).toBeInTheDocument()
   })
 
-  it('Keep editing dismisses the prompt and leaves the key value untouched', async () => {
-    const input = await openSheetWithKey('sk-test-123')
+  // FR-069 (spec :1995, clarified ruling 2026-11-21): stacked dialogs close
+  // one at a time, each returning focus to the control that opened it.
+  // CHECK R5-03: the closure/value watchers cannot see a dropped focus
+  // return, so these two cases witness the exact opener's focus first and
+  // assert the exact return. The keys are real user events (userEvent), not
+  // fireEvent — a real Escape happens on the focused control.
+  it('Keep editing dismisses the prompt, leaves the key value untouched, and returns focus to the key input that opened the prompt (FR-069)', async () => {
+    renderSection()
+    await waitFor(() => screen.getByTestId('configure-btn-openrouter'))
+    await userEvent.click(screen.getByTestId('configure-btn-openrouter'))
+    await waitFor(() => screen.getByTestId('provider-config-sheet'))
+    const input = screen.getByTestId('api-key-input-openrouter') as HTMLInputElement
+    // FR-069 premise: the prompt's opener is whatever control had focus when
+    // the close gesture asked. userEvent.type focuses the field it types
+    // into, and that focus is WITNESSED before Escape.
+    await userEvent.type(input, 'sk-test-123')
+    expect(input, 'FR-069 premise: the key input — the prompt\'s opener — has focus before Escape').toHaveFocus()
 
-    pressEsc()
-    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
+    await userEvent.keyboard('{Escape}')
+    const prompt = screen.getByTestId('discard-key-prompt')
+    expect(within(prompt).getByRole('button', { name: 'Keep editing' })).toBeInTheDocument()
 
+    await userEvent.click(within(prompt).getByRole('button', { name: 'Keep editing' }))
     await waitFor(() => {
       expect(screen.queryByTestId('discard-key-prompt')).not.toBeInTheDocument()
     })
     expect(screen.getByTestId('provider-config-sheet')).toBeInTheDocument()
     expect(input).toHaveValue('sk-test-123')
+    // FR-069: the inner dialog returns focus to the control that opened it —
+    // the exact key input, not merely any focusable in the sheet.
+    expect(input, 'RED (FR-069): Keep editing must return focus to the key input that opened the prompt').toHaveFocus()
   })
 
   it('the prompt does not move focus out of the sheet (WCAG 3.2.1)', async () => {
@@ -1244,14 +1295,34 @@ describe('ProvidersSection — FR-033 draft-key preservation (US-8)', () => {
     expect(sheet.contains(document.activeElement)).toBe(true)
   })
 
-  it('Discard closes the sheet and clears the draft — reopening shows an empty field', async () => {
-    await openSheetWithKey('sk-test-123')
+  it('Discard closes both stacked dialogs at once, clears the draft, and returns focus to the Configure opener (FR-069)', async () => {
+    renderSection()
+    const configure = await waitFor(() => screen.getByTestId('configure-btn-openrouter'))
+    // FR-069 premise: the outermost dialog's opener is focused before the
+    // sheet opens — witnessed here, never re-forced near the assertion.
+    configure.focus()
+    expect(configure, 'FR-069 premise: the Configure opener has focus before the sheet opens').toHaveFocus()
+    await userEvent.click(configure)
+    await waitFor(() => screen.getByTestId('provider-config-sheet'))
+    const input = screen.getByTestId('api-key-input-openrouter') as HTMLInputElement
+    await userEvent.type(input, 'sk-test-123')
+    // The sheet demonstrably moved focus inside, so a later return to
+    // Configure is a real restoration, not a click side effect.
+    expect(input, 'FR-069 premise: focus sits in the sheet on the key input').toHaveFocus()
 
-    pressEsc()
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await userEvent.keyboard('{Escape}')
+    const prompt = screen.getByTestId('discard-key-prompt')
+    expect(within(prompt).getByRole('button', { name: 'Discard' })).toBeInTheDocument()
+    await userEvent.click(within(prompt).getByRole('button', { name: 'Discard' }))
 
     await waitFor(() => {
       expect(screen.queryByTestId('provider-config-sheet')).not.toBeInTheDocument()
+    })
+    // FR-069 (clarified ruling): one action closes BOTH stacked dialogs at
+    // once, so focus goes to the control that opened the outermost — the
+    // exact Configure control, not the other Connect action, not a heading.
+    await waitFor(() => {
+      expect(configure, 'RED (FR-069): Discard must return focus to Configure, the outermost opener').toHaveFocus()
     })
 
     const reopened = await openSheet()
@@ -1532,6 +1603,12 @@ describe('ProvidersSection — ADR-068 sign-in row states', () => {
 // ===========================================================================
 // ADR-068 T068-25 (TDD row 27) — the Default model card, the row action, and
 // the Remove-provider flow.
+//
+// Settings redesign #1519 (FR-010; User Story 2, "Only one gold button while
+// the Save bar shows"): picking a default model is a DRAFT — it is shown on
+// the card, the Providers Save bar counts it, and nothing is stored until
+// Save changes sends PUT /providers/default-model. The card's read oracles
+// (pair display, window/source, the O11 error states) are unchanged.
 // ===========================================================================
 
 const CONNECTED_ANTHROPIC = {
@@ -1676,7 +1753,7 @@ describe('ProvidersSection — Default model card (FR-019)', () => {
     })
   })
 
-  it('Change offers models of connected/signed-in providers only, and PUTs the pick', async () => {
+  it('Change offers models of connected/signed-in providers only; the pick waits for Save changes, which PUTs it (FR-010)', async () => {
     vi.mocked(api.fetchProviders).mockResolvedValue([
       CONNECTED_ANTHROPIC,
       { ...CONNECTED_OPENROUTER, status: 'error' },
@@ -1699,14 +1776,24 @@ describe('ProvidersSection — Default model card (FR-019)', () => {
     expect(screen.getByTestId('default-model-option-claude-sonnet-4-5')).toBeInTheDocument()
     expect(screen.queryByTestId('default-model-option-anthropic/claude-sonnet-4.6')).not.toBeInTheDocument()
 
+    // FR-010: the pick is a draft — the card shows the picked pair, the bar
+    // counts it, and nothing is stored until Save changes.
     fireEvent.click(screen.getByTestId('default-model-option-claude-sonnet-4-5'))
+    await waitFor(() => expect(screen.queryByTestId('default-model-select')).not.toBeInTheDocument())
+    expect(screen.getByTestId('default-model-provider')).toHaveTextContent('Anthropic')
+    expect(screen.getByTestId('default-model-model')).toHaveTextContent('claude-sonnet-4-5')
+    expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
+    expect(api.putDefaultModel).not.toHaveBeenCalled()
 
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitFor(() =>
       expect(api.putDefaultModel).toHaveBeenCalledWith({
         provider: 'anthropic',
         model: 'claude-sonnet-4-5',
       }),
     )
+    // FR-018: the saved signal replaces the old immediate-PUT toast flow.
+    await screen.findByText(/Saved at/)
   })
 
   it('marks the row that backs the default, and only that row', async () => {
@@ -1724,7 +1811,7 @@ describe('ProvidersSection — Default model card (FR-019)', () => {
 })
 
 describe('ProvidersSection — Set as default from the provider row (FR-019)', () => {
-  it('opens the selector pre-filtered to that provider and performs the same PUT', async () => {
+  it('opens the selector pre-filtered to that provider; the pick waits for Save changes, which PUTs it (FR-010)', async () => {
     vi.mocked(api.fetchProviders).mockResolvedValue([
       CONNECTED_ANTHROPIC,
       CONNECTED_OPENROUTER,
@@ -1737,20 +1824,26 @@ describe('ProvidersSection — Set as default from the provider row (FR-019)', (
     renderSection()
 
     await screen.findByTestId('provider-row-anthropic')
-    fireEvent.click(screen.getByTestId('set-default-btn-anthropic'))
+    await providerMenuAction('anthropic', 'Set as default model…')
 
     await waitFor(() => expect(screen.getByTestId('default-model-select')).toBeInTheDocument())
     // Pre-filtered: OpenRouter's models are not on offer even though it is connected.
     expect(screen.getByTestId('default-model-option-claude-sonnet-4-5')).toBeInTheDocument()
     expect(screen.queryByTestId('default-model-option-anthropic/claude-sonnet-4.6')).not.toBeInTheDocument()
 
+    // FR-010: picking drafts — nothing is stored until Save changes.
     fireEvent.click(screen.getByTestId('default-model-option-claude-sonnet-4-5'))
+    expect(api.putDefaultModel).not.toHaveBeenCalled()
+    expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
     await waitFor(() =>
       expect(api.putDefaultModel).toHaveBeenCalledWith({
         provider: 'anthropic',
         model: 'claude-sonnet-4-5',
       }),
     )
+    await screen.findByText(/Saved at/)
   })
 
   it('offers no row action for a provider that cannot serve a turn', async () => {
@@ -1761,6 +1854,7 @@ describe('ProvidersSection — Set as default from the provider row (FR-019)', (
 
     await screen.findByTestId('provider-row-openrouter')
     expect(screen.queryByTestId('set-default-btn-openrouter')).not.toBeInTheDocument()
+    await expectNoProviderAction('openrouter', 'Set as default model…')
   })
 })
 
@@ -1935,7 +2029,7 @@ describe('ProvidersSection — Check with my account (FR-031)', () => {
     renderSection()
 
     await screen.findByTestId('provider-row-openai')
-    fireEvent.click(screen.getByTestId('check-entitlement-btn-openai'))
+    await providerMenuAction('openai', 'Check with my account')
     await waitFor(() => expect(api.checkEntitlement).toHaveBeenCalledWith('openai'))
 
     await expandRow('openai')
@@ -1957,7 +2051,7 @@ describe('ProvidersSection — Check with my account (FR-031)', () => {
     // Exactly one upstream request; a second click is a client-side no-op —
     // the result already in hand is shown, nothing new is requested.
     expect(api.checkEntitlement).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByTestId('check-entitlement-btn-openai'))
+    await providerMenuAction('openai', 'Check with my account')
     expect(api.checkEntitlement).toHaveBeenCalledTimes(1)
   })
 
@@ -1968,7 +2062,7 @@ describe('ProvidersSection — Check with my account (FR-031)', () => {
     renderSection()
 
     await screen.findByTestId('provider-row-openai')
-    fireEvent.click(screen.getByTestId('check-entitlement-btn-openai'))
+    await providerMenuAction('openai', 'Check with my account')
 
     await waitFor(() => {
       expect(screen.getByTestId('entitlement-error-openai')).toHaveTextContent(
@@ -1990,6 +2084,7 @@ describe('ProvidersSection — Check with my account (FR-031)', () => {
     renderSection()
     await screen.findByTestId('provider-row-my-custom')
     expect(screen.queryByTestId('check-entitlement-btn-my-custom')).not.toBeInTheDocument()
+    await expectNoProviderAction('my-custom', 'Check with my account')
   })
 
   it('discards an in-flight result if the row is deleted before it resolves', async () => {
@@ -2005,7 +2100,7 @@ describe('ProvidersSection — Check with my account (FR-031)', () => {
     renderSection()
 
     await screen.findByTestId('provider-row-openai')
-    fireEvent.click(screen.getByTestId('check-entitlement-btn-openai'))
+    await providerMenuAction('openai', 'Check with my account')
     await waitFor(() => expect(api.checkEntitlement).toHaveBeenCalledWith('openai'))
 
     // Provider removed while the check is still in flight — GET /providers
@@ -2066,7 +2161,7 @@ describe('ProvidersSection — Row expand shows limits and window source (FR-032
     expect(screen.getByTestId('model-limit-source-openai-A')).toHaveTextContent('catalog')
   })
 
-  it('a local model with window_unknown renders "No context length" with a pre-filled Settings → Models link (X-08)', async () => {
+  it('a local model with window_unknown renders "No context length" with a pre-filled Settings → Limits link (X-08)', async () => {
     vi.mocked(api.fetchProviders).mockResolvedValue([ENTITLEMENT_PROVIDER] as never)
     vi.mocked(api.fetchProvidersCatalog).mockResolvedValue(
       catalogWithModels('openai', [{ ...MODEL_A, window_unknown: true }]) as never,
