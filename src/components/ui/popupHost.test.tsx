@@ -23,7 +23,7 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 
-import { ToastContainer } from './toast-container'
+import { ToastContainer } from '@/components/ui/toast-container'
 import { useNotificationsStore } from '@/store/notifications'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
@@ -294,8 +294,31 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
     expectShown('Loud one', '§10.1: the control pop-up is unaffected by the quiet frames')
   })
 
-  it('one main action from target plus Dismiss; the action navigates and never approves in place (§10.1, D39)', () => {
+  it('a stop_notice outcome never pops up (D68 12:05Z / D31)', () => {
     render(<ToastContainer />)
+    // Control first: the assertions can see a pop-up showing at all.
+    act(() => {
+      useChatStore.getState().handleFrame(popup('p-control', { type: 'task_failed', severity: 'error', title: 'Control one' }))
+    })
+    expectShown('Control one', 'BLOCKED: §10.1 pop-up host not implemented')
+
+    // The producer sends every Stop outcome with popup false (D68: never a
+    // pop-up); the host renders none for it — and the control stays, so the
+    // empty result is not vacuous.
+    act(() => {
+      useChatStore.getState().handleFrame(
+        makeCreatedFrame(
+          makeNotification({ id: 'p-stop', type: 'stop_notice', category: 'system_wide', severity: 'warning', title: 'Stop could not finish', target: { screen: 'chat', session_id: 'sess-stop' } }),
+          false,
+        ),
+      )
+    })
+    expect(popupsShowing('Stop could not finish').length, 'D68: a Stop outcome never pops up').toBe(0)
+    expect(useNotificationsStore.getState().byId['p-stop'], 'the entry still lands in the centre').toBeDefined()
+    expectShown('Control one', 'D68: the control pop-up is unaffected')
+  })
+
+  it('one main action from target plus Dismiss; the action navigates and never approves in place (§10.1, D39)', () => {    render(<ToastContainer />)
     act(() => {
       useChatStore.getState().handleFrame(
         popup('p-act', { type: 'approval_requested', severity: 'needs_you', title: 'Action notice', target: { screen: 'chat', session_id: 'sess-42' } }),

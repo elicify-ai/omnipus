@@ -86,6 +86,37 @@ const SEEDED_LIST: NotificationList = {
   revision: 3,
 }
 
+// §7.6: the chat target opens this session, whose page reads GET
+// /sessions/{id}. The metadata-only SessionDetail is the spec's blessed
+// minimal shape ("history_state.status = unavailable … routing and authorized
+// live attach remain usable", openapi SessionDetail description) — the
+// journey's §7.6 oracle is the navigation itself.
+const SESSION_DETAIL = {
+  session: {
+    id: CHAT_SESSION,
+    type: 'chat',
+    agent_id: 'mia',
+    title: NEEDS_YOU_TITLE,
+    status: 'active',
+    channel: 'web',
+    updated_at: '2026-12-02T00:00:00Z',
+    created_at: '2026-12-01T00:00:00Z',
+    stats: { tokens_in: 0, tokens_out: 0, tokens_total: 0, cost: 0, tool_calls: 0, message_count: 0 },
+    partitions: [],
+    sessions: [],
+  },
+  // The SPA's session adapter (sessions.ts::normalizeSessionDetail) requires
+  // reason AND message on an unavailable history — a metadata-only detail
+  // without them is a protocol error.
+  history_state: { status: 'unavailable', reason: 'index_missing', message: 'No stored history for this fixture session.' },
+}
+
+// §8.6: opening a centre entry marks it read — POST /notifications/{id}/read
+// (src/lib/api/system.ts::markNotificationRead) and
+// POST /notifications/read-all (markAllNotificationsRead) are the wire paths
+// the fixture must answer (W13a/b, fe report: the fallback 500 made the
+// post-navigation re-open impossible).
+
 test('the notification centre: entry, filter, navigation, delete, clear all', async ({ page }) => {
   let gateway: GatewayHandle | undefined
   const unexpectedEdges: string[] = []
@@ -131,6 +162,21 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
       let status = 200
       if (method === 'GET' && path === '/api/v1/notifications') {
         body = SEEDED_LIST
+      } else if (method === 'POST' && path === '/api/v1/notifications/read-all') {
+        for (const entry of SEEDED_LIST.items) entry.read = true
+        SEEDED_LIST.unread_count = 0
+        status = 204
+        body = ''
+      } else if (method === 'POST' && /^\/api\/v1\/notifications\/[^/]+\/read$/.test(path)) {
+        // §8.6: opening a centre entry marks it read (§7.3 POST /{id}/read).
+        const id = path.split('/')[4]
+        const entry = SEEDED_LIST.items.find((n) => n.id === id)
+        if (entry && !entry.read) {
+          entry.read = true
+          SEEDED_LIST.unread_count -= 1
+        }
+        status = 204
+        body = ''
       } else if (method === 'DELETE' && path === `/api/v1/notifications/n-task`) {
         deletes.push({ method, path })
         SEEDED_LIST.items = SEEDED_LIST.items.filter((n) => n.id !== 'n-task')
@@ -161,6 +207,9 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
           case `/api/v1/workspaces/${WORKSPACE.id}`:
             body = WORKSPACE
             break
+          case `/api/v1/sessions/${CHAT_SESSION}`:
+            body = SESSION_DETAIL
+            break
           case '/api/v1/sessions':
             body = { sessions: [] }
             break
@@ -183,6 +232,54 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
           case '/api/v1/gateway/god-mode':
             body = { enabled: false, persisted: false, supported: true, available: true }
             break
+          case '/api/v1/providers':
+            // The shell reads the providers list on mount — a known edge
+            // (W13c), not an unexpected one.
+            body = []
+            break
+          case `/api/v1/workspaces/${WORKSPACE.id}/rooms`:
+            // The workspace screen reads its rooms list on mount (Room[]).
+            body = []
+            break
+          case '/api/v1/providers/catalog':
+            // The shell's composer/picker reads the registry catalog on mount
+            // (fetchProvidersCatalog, ProvidersCatalog schema — seen 3× in the
+            // red5 run 6). Minimal schema-valid document; nothing here is
+            // notification behaviour.
+            body = {
+              schema_version: '2.0.0',
+              version: 'v2026.12.2',
+              updated_at: '2026-12-01T00:00:00Z',
+              source: 'journey-fixture',
+              default_resize_limits: { long_edge_px: 2048, max_bytes: 10_485_760 },
+              providers: [
+                {
+                  id: 'fixture-provider',
+                  name: 'Fixture Provider',
+                  company: 'Fixture',
+                  api: 'https://fixture.invalid/v1',
+                  tier: 'standard',
+                  auth_methods: ['api_key'],
+                  aliases: [],
+                  locality: 'cloud',
+                  models: [],
+                },
+              ],
+              served_from: 'embedded',
+              stale: false,
+            }
+            break
+          case '/api/v1/security/sandbox-status':
+            // The app layout reads the sandbox status on mount (SandboxStatus
+            // schema, src/lib/api/security.ts) — the five required fields and
+            // nothing notification-related.
+            body = { backend: 'none', available: false, kernel_level: false, policy_applied: false, seccomp_enabled: false, bind_ports_count: 0 }
+            break
+          case '/api/v1/commands':
+            // The slash palette prefetches the surface commands on mount
+            // (fetchCommands, tolerant per-item parse — an empty list is valid).
+            body = []
+            break
           default:
             unexpectedEdges.push(`${method} ${path}`)
         }
@@ -198,19 +295,27 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
 
     await page.goto(`${origin}/#/`)
 
-    // ── §8.6 entry: account menu → Notifications ────────────────────────────
-    // The way a person opens it (CHECK C1-13): the sidebar starts closed
-    // (overlay), so open it with its hamburger, then open the account menu
-    // with its trigger — the Notifications item lives inside that menu, and a
-    // bare menuitem painted on the page without any menu must not satisfy
-    // this journey.
-    await page.getByRole('button', { name: 'Show sidebar' }).click()
-    await page.getByRole('button', { name: 'Open user menu' }).click()
-    await expect(
-      page.getByRole('menuitem', { name: 'Notifications' }),
-      'BLOCKED: §8.6 centre entry not implemented — no account menu offers "Notifications"',
-    ).toBeVisible({ timeout: 5_000 })
-    await page.getByRole('menuitem', { name: 'Notifications' }).click()
+    // §8.6 entry: account menu → Notifications — the way a person opens it
+    // (CHECK C1-13). The sidebar starts closed (overlay) at this viewport, so
+    // the hamburger comes first; on some pages it is already open. Both steps
+    // auto-wait with bounded timeouts: a not-yet-mounted banner is waited
+    // for, never skipped (an isVisible() pre-check raced the SPA mount).
+    const openCentre = async (why: string) => {
+      const menuButton = page.getByRole('button', { name: 'Open user menu' })
+      const showSidebar = page.getByRole('button', { name: 'Show sidebar' })
+      try {
+        await menuButton.click({ timeout: 3_000 })
+      } catch {
+        await showSidebar.click({ timeout: 10_000 })
+        await menuButton.click({ timeout: 10_000 })
+      }
+      await expect(
+        page.getByRole('menuitem', { name: 'Notifications' }),
+        `BLOCKED: §8.6 centre entry not implemented — no account menu offers "Notifications" (${why})`,
+      ).toBeVisible({ timeout: 5_000 })
+      await page.getByRole('menuitem', { name: 'Notifications' }).click()
+    }
+    await openCentre('entry')
 
     // ── The sheet with the seeded rows ─────────────────────────────────────
     const sheet = page.getByRole('dialog', { name: 'Notifications' })
@@ -231,9 +336,14 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
     await page.waitForURL(new RegExp(`/sessions/${CHAT_SESSION}`))
 
     // ── Re-open; delete one row (§8.6 row split) ────────────────────────────
-    // Same person path: the dropdown menu closed when its item was chosen.
-    await page.getByRole('button', { name: 'Open user menu' }).click()
-    await page.getByRole('menuitem', { name: 'Notifications' }).click()
+    // The session page is the fullscreen chat layout: it has no sidebar and
+    // no account menu (found by the red5 centre run — the run-1 timeout at
+    // this step was the same surface, not a missing server route). The person
+    // goes back to the workspace the way they came, then opens the centre
+    // through the menu again.
+    await page.goBack()
+    await page.waitForURL(new RegExp(`/workspaces/${WORKSPACE.id}`))
+    await openCentre('re-open after §7.6 navigation')
     await expect(sheet).toBeVisible()
     const deleteRow = sheet.getByRole('button', { name: `Delete notification: ${TASK_TITLE}` })
     await expect(deleteRow, 'BLOCKED: §8.6 row split not implemented').toBeVisible({ timeout: 5_000 })

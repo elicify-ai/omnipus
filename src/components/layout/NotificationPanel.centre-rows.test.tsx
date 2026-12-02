@@ -51,11 +51,13 @@ function seed() {
   const store = useNotificationsStore.getState()
   // §6: task_failed → Tasks & plans; approval_requested → Needs you;
   // knowledge_drift → System-wide. Two unread task failures, one unread
-  // approval, one read system-wide entry.
+  // approval, one read system-wide entry — plus a stop_notice (D68: kept in
+  // landing 1, category system_wide, unread).
   store.apply(makeCreatedFrame(makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 1 }), false))
   store.apply(makeCreatedFrame(makeNotification({ id: 't-2', type: 'task_failed', title: 'Second', revision: 2 }), false))
   store.apply(makeCreatedFrame(makeNotification({ id: 'n-1', type: 'approval_requested', title: 'Approval', revision: 3 }), false))
   store.apply(makeCreatedFrame(makeNotification({ id: 's-1', type: 'knowledge_drift', title: 'Drift', read: true, revision: 4 }), false))
+  store.apply(makeCreatedFrame(makeNotification({ id: 's-2', type: 'stop_notice', title: 'Stop could not finish', revision: 5 }), false))
 }
 
 function filterOption(name: RegExp): HTMLElement {
@@ -93,11 +95,13 @@ describe('§8.6 filter — segmented control with counts and arrow keys', () => 
 
     // §8.6: "each with its count (unread items in that category)"; §6 maps
     // task_failed → Tasks & plans (2 unread), approval_requested → Needs you
-    // (1 unread), knowledge_drift → System-wide (0 unread).
+    // (1 unread), System-wide counts the unread stop_notice (D68: stop_notice
+    // is category system_wide in landing 1; the read knowledge_drift entry
+    // does not count).
     expect(within(tasks).getByText('2'), 'Tasks & plans counts its 2 unread').toBeInTheDocument()
     expect(within(needsYou).getByText('1'), 'Needs you counts its 1 unread').toBeInTheDocument()
-    expect(within(systemWide).getByText('0'), 'System-wide counts its 0 unread').toBeInTheDocument()
-    expect(within(all).getByText('3'), 'All counts all 3 unread').toBeInTheDocument()
+    expect(within(systemWide).getByText('1'), 'System-wide counts its 1 unread (the D68 stop_notice)').toBeInTheDocument()
+    expect(within(all).getByText('4'), 'All counts all 4 unread').toBeInTheDocument()
 
     // A segmented control: single-select pressed state (catalogue contract,
     // src/components/ui/segmented-control.tsx).
@@ -131,18 +135,40 @@ describe('§8.6 filter — segmented control with counts and arrow keys', () => 
     // Another tab clears the only Needs-you entry (§7.2 one cleared frame).
     // Items still exist (Tasks & plans, System-wide), but none in Needs you.
     act(() => {
-      useChatStore.getState().handleFrame(makeClearedFrame(['n-1'], { revision: 5 }))
+      useChatStore.getState().handleFrame(makeClearedFrame(['n-1'], { revision: 9 }))
     })
 
     expect(
       screen.queryByText('Approval'),
       'BLOCKED: §8.4.3 rule 2 not implemented — the cleared frame must remove the Needs-you entry first',
     ).toBeNull()
+
+    // The "Empty (filter)" state exists only while THAT filter is selected
+    // (W3, fe report): select Needs you, which now has no items.
+    fireEvent.click(filterOption(/Needs you/))
+
     expect(
       screen.queryByText('Nothing under Needs you'),
       'BLOCKED: §8.6 Empty (filter) not implemented — "Nothing under {category}" with Show all',
     ).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Show all' }), '§8.6: Show all returns to All').not.toBeNull()
+  })
+
+  it('a stop_notice entry sits under System-wide (D68: category system_wide in landing 1)', () => {
+    render(<NotificationPanel />)
+
+    // On All, the entry is rendered like any other (the §8.6 filter has no
+    // stop_notice option of its own — the filter lists only the three
+    // categories, §1.6).
+    expect(screen.queryByText('Stop could not finish'), 'D68: the centre shows the stop_notice row').not.toBeNull()
+
+    fireEvent.click(filterOption(/System-wide/))
+    expect(
+      screen.queryByText('Stop could not finish'),
+      'D68 12:05Z: stop_notice is category system_wide, so the row sits under System-wide',
+    ).not.toBeNull()
+    expect(screen.queryByText('First'), 'the narrow shows its own category only').toBeNull()
+    expect(screen.queryByText('Approval'), 'the narrow shows its own category only').toBeNull()
   })
 })
 
@@ -252,7 +278,7 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
       'BLOCKED: §8.6 Mutation failed not implemented — the header shows the exact sentence "Could not clear — Retry"',
     ).not.toBeNull()
     await vi.waitFor(() => {
-      expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored').toBe(3)
+      expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored (4 unread: t-1, t-2, n-1 and the D68 stop_notice)').toBe(4)
     })
   })
 })
@@ -275,8 +301,13 @@ describe('§8.6 focus repair', () => {
       'BLOCKED: §8.4.3 rule 2 not implemented — the cleared frame must remove the focused row first',
     ).toBeNull()
     const active = document.activeElement?.textContent ?? ''
+    // W2 (fe report): the seed's store order is newest-first — [s-2 'Stop…',
+    // s-1 'Drift', n-1 'Approval', t-2 'Second', t-1 'First'] — so the row
+    // AFTER the cleared 'Second' is 'First' (§8.6 line 831: next row, else
+    // previous, else the filter). The old expectation named 'Third', which is
+    // not in the seed at all.
     expect(
-      active.includes('Third'),
+      active.includes('First'),
       '§8.6 focus repair: focus moves to the NEXT row (else previous, else the filter)',
     ).toBe(true)
   })
