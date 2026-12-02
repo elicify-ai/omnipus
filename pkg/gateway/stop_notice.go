@@ -11,7 +11,8 @@ import (
 // landing 2 replaces it with the §11.2 chat line (Chief Architect ruling
 // 2026-12-02 on D68; spec §1.6 Out). It goes through the notification router
 // as a stop_notice entry for the person who pressed Stop only, opening the
-// chat it concerns; the session hub must not turn it into a chat error or
+// chat it concerns. It has no coalesce key: every failed Stop makes its own
+// new unread entry (Chief Architect ruling 2026-12-02 12:33Z); the session hub must not turn it into a chat error or
 // attach a session sequence number.
 func (h *WSHandler) publishStopNotice(wc *wsConn, sessionID, class, title, body, severity string) {
 	if wc == nil || wc.userID == "" {
@@ -33,9 +34,6 @@ func (h *WSHandler) publishStopNotice(wc *wsConn, sessionID, class, title, body,
 		Severity: severity,
 		Target:   notifications.Target{Screen: notifications.ScreenChat, SessionID: sessionID},
 		Audience: notifications.Audience{Scope: notifications.AudienceUser, Owner: wc.userID},
-	}
-	if sessionID != "" {
-		ev.CoalesceKey = "stop_notice:" + class + ":" + sessionID
 	}
 	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(ev))
 }
