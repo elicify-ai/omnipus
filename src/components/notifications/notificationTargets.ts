@@ -8,7 +8,10 @@ import type { useNavigate } from '@tanstack/react-router'
 
 import type { NotificationKind } from '@/lib/api/generated/openapi-types'
 import type { Notification, NotificationTarget } from '@/lib/api/generated/asyncapi-types'
+import { fetchAgent, fetchSessionDetail } from '@/lib/api'
+import { isApiError } from '@/lib/api-error'
 import { useUiStore } from '@/store/ui'
+import { isSidebarOverlayOpen, useSidebarStore } from '@/store/sidebar'
 
 export type NotificationCategory = Notification['category']
 
@@ -56,43 +59,94 @@ export function targetActionLabel(target: NotificationTarget, severity: Notifica
   return 'Open'
 }
 
+/** §7.6 "When the target is gone" texts for the targets checked before moving. */
+export const GONE_TEXT = {
+  chat: 'This chat no longer exists.',
+  agent: 'This agent no longer exists.',
+} as const
+
+/**
+ * Visual check rerun M4: on a narrow screen the sidebar is an overlay; leaving
+ * for a target closes it, as the sidebar's own links do. A docked sidebar on a
+ * wide screen stays.
+ */
+function leaveOverlaySidebar(): void {
+  if (isSidebarOverlayOpen()) useSidebarStore.getState().close()
+}
+
+/**
+ * §7.6 line 691 / 694: a chat or agent target is loaded first, through the
+ * normal authenticated call. A 404 says "This … no longer exists." and stays
+ * on the current screen; any other outcome moves on, and the destination
+ * shows its own load error if the call fails there too.
+ */
+function openAfterCheck(check: () => Promise<unknown>, gone: string, go: () => void): void {
+  check().then(
+    () => go(),
+    (err: unknown) => {
+      if (isApiError(err) && err.status === 404) {
+        useUiStore.getState().addToast({ message: gone, variant: 'error' })
+        return
+      }
+      go()
+    },
+  )
+}
+
 /**
  * Navigate to a notification's §7.6 target. Ids are taken only from the
  * generated target fields, never parsed from text. Returns false when the
  * target lacks an id its screen requires (§7.6 "Required ids"), in which case
- * nothing moves.
+ * nothing moves. A chat or agent target moves only after its check (above),
+ * so the move itself happens later.
  */
 export function openNotificationTarget(target: NotificationTarget, navigate: Navigate): boolean {
   switch (target.screen) {
-    case 'chat':
-      if (!target.session_id) return false
-      void navigate({ to: '/sessions/$sessionId', params: { sessionId: target.session_id } })
+    case 'chat': {
+      const sessionId = target.session_id
+      if (!sessionId) return false
+      openAfterCheck(() => fetchSessionDetail(sessionId), GONE_TEXT.chat, () => {
+        leaveOverlaySidebar()
+        void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
+      })
       return true
+    }
     case 'task':
     case 'plan': {
       const workspaceId = target.workspace_id
       const objectId = target.screen === 'task' ? target.task_id : target.plan_id
       if (!workspaceId || !objectId) return false
+      // §7.6 lines 692-693: the destination checks the task or plan and says
+      // "This task/plan no longer exists." (useNotificationTaskFocus).
       useUiStore.getState().setNotificationTaskFocus(
         target.screen === 'task' ? { workspaceId, taskId: objectId } : { workspaceId, planId: objectId },
       )
+      leaveOverlaySidebar()
       void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId }, search: { panel: 'tasks' } })
       return true
     }
-    case 'agent':
-      if (!target.agent_id) return false
-      useUiStore.getState().openEditAgentSlideOver(target.agent_id)
+    case 'agent': {
+      const agentId = target.agent_id
+      if (!agentId) return false
+      openAfterCheck(() => fetchAgent(agentId), GONE_TEXT.agent, () => {
+        leaveOverlaySidebar()
+        useUiStore.getState().openEditAgentSlideOver(agentId)
+      })
       return true
+    }
     case 'providers_settings':
+      leaveOverlaySidebar()
       void navigate({ to: '/settings', search: { tab: 'providers', provider: target.provider_id } })
       return true
     case 'performance_settings':
+      leaveOverlaySidebar()
       void navigate({ to: '/settings', search: { tab: 'performance' } })
       return true
     case 'knowledge_base': {
       const workspaceId = target.workspace_id
       const path = target.root_path
       if (!workspaceId || !path) return false
+      leaveOverlaySidebar()
       void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId } })
       // Loaded on demand: the Library opener pulls in the panel registry,
       // which the centre and the pop-up host do not otherwise need.

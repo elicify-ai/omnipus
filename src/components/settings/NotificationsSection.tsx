@@ -3,7 +3,7 @@
 // switches, "Notify me" and "Also pop up", grouped by category. Only the kinds
 // the server's catalogue lists are shown (landing 1: the 11 produced kinds).
 
-import { useId } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { LockSimple } from '@phosphor-icons/react'
 
 import { Switch } from '@/components/ui/switch'
@@ -37,57 +37,73 @@ export function LockedNote({ id }: { id?: string }) {
 }
 
 /**
- * The §9.3 save state: "Saving…" / "Saved" in a polite live region that stays
- * mounted (so the first change is announced), "Not saved." as an alert,
- * followed by the Retry button (Chief Architect ruling 2026-12-02 17:02Z: the
- * text names only the state wherever a Retry button is shown).
+ * The §9.3 progress state: "Saving…" / "Saved" in a polite live region at the
+ * top of the section. It stays mounted, so the first change is announced.
  */
-function SaveStateLine({ status }: { status: SaveStatus }) {
+function SaveProgressLine({ status }: { status: SaveStatus }) {
   const text = status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : ''
-  // One inline box, so the empty live region adds no gap before the alert.
   return (
-    <span className="text-[length:var(--type-caption-size)]">
-      <span aria-live="polite" className="text-[var(--color-muted)]">
-        {text}
-      </span>
-      {status === 'error' && (
-        <span role="alert" className="text-[var(--color-error)]">
-          Not saved.
-        </span>
-      )}
+    <span aria-live="polite" className="min-h-[var(--space-3)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+      {text}
     </span>
   )
 }
 
-/** The save state line, the rejection reason and the conflict line (§9.3). */
+/** True when the last save left something the user must see (§9.3). */
+export function hasSaveFailure<E>(saver: PreferencesSaver<E>): boolean {
+  return saver.status === 'error' || saver.rejected !== null || saver.conflict
+}
+
+/**
+ * The §9.3 failure states of the last save: "Not saved." with Retry (Chief
+ * Architect ruling 2026-12-02 17:02Z: the text names only the state), the
+ * rejection reason, and the conflict line with Reload settings. The section
+ * shows it once, next to the row whose control was changed (visual check
+ * rerun I1: at 375 px the section top can be screens away from that row).
+ * Each line is an alert, so it is announced once when it appears.
+ */
+export function PreferencesSaveFailure<E>({ saver }: { saver: PreferencesSaver<E> }) {
+  if (!hasSaveFailure(saver)) return null
+  return (
+    <div data-testid="preferences-save-failure" className="flex flex-col gap-[var(--space-2)]">
+      {saver.status === 'error' && (
+        <div className="flex items-center gap-[var(--space-2)]">
+          <span role="alert" className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">
+            Not saved.
+          </span>
+          <Button type="button" variant="link" size="sm" onClick={saver.retry}>
+            Retry
+          </Button>
+        </div>
+      )}
+      {saver.rejected && (
+        <Callout variant="error">
+          <CalloutDescription>{saver.rejected}</CalloutDescription>
+        </Callout>
+      )}
+      {saver.conflict && (
+        <Callout variant="error">
+          <CalloutDescription>These settings changed in another tab.</CalloutDescription>
+          <CalloutActions>
+            <Button type="button" variant="outline" size="sm" onClick={saver.reload}>
+              Reload settings
+            </Button>
+          </CalloutActions>
+        </Callout>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The section-level save parts: the progress line and the "Replace the saved
+ * settings?" confirmation. The failure lines are placed by the section, next
+ * to the changed row (PreferencesSaveFailure).
+ */
 export function PreferencesSaveStatus<E>({ saver }: { saver: PreferencesSaver<E> }) {
   return (
     <>
-      <div className="flex flex-col gap-[var(--space-2)]">
-        <div className="flex min-h-[var(--space-3)] items-center gap-[var(--space-2)]">
-          <SaveStateLine status={saver.status} />
-          {saver.status === 'error' && (
-            <Button type="button" variant="link" size="sm" onClick={saver.retry}>
-              Retry
-            </Button>
-          )}
-        </div>
-        {saver.rejected && (
-          <Callout variant="error">
-            <CalloutDescription>{saver.rejected}</CalloutDescription>
-          </Callout>
-        )}
-        {saver.conflict && (
-          <Callout variant="error">
-            <CalloutDescription>These settings changed in another tab.</CalloutDescription>
-            <CalloutActions>
-              <Button type="button" variant="outline" size="sm" onClick={saver.reload}>
-                Reload settings
-              </Button>
-            </CalloutActions>
-          </Callout>
-        )}
-      </div>
+      <SaveProgressLine status={saver.status} />
       <ConfirmDialog
         open={saver.confirmReplace}
         onOpenChange={(open) => {
@@ -102,14 +118,46 @@ export function PreferencesSaveStatus<E>({ saver }: { saver: PreferencesSaver<E>
   )
 }
 
+/** §9.3 `unreadable`: the banner above the rows; the switches stay usable. */
+export function UnreadableBanner({ onRetry }: { onRetry: () => void }) {
+  return (
+    // A compact inline notice, not the page-sized error-state block.
+    <Callout variant="warning">
+      <CalloutDescription>Your saved notification settings could not be read. Defaults are in effect.</CalloutDescription>
+      <CalloutActions>
+        <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+          Retry
+        </Button>
+      </CalloutActions>
+    </Callout>
+  )
+}
+
+/**
+ * Where the last save's failure lines go: next to the row changed last, or at
+ * the section top when no shown row was changed. Returns the slot to render
+ * for one row (`forRow`) and for the top (`atTop`).
+ */
+export function useFailurePlacement(failure: ReactNode, shownKinds: readonly string[]) {
+  const [changedKind, setChangedKind] = useState<string | null>(null)
+  const inRow = changedKind !== null && shownKinds.includes(changedKind)
+  return {
+    markChanged: setChangedKind,
+    forRow: (kind: string) => (inRow && kind === changedKind ? failure : null),
+    atTop: inRow ? null : failure,
+  }
+}
+
 interface KindRowProps {
   row: CatalogueRow
   notify: boolean
   popup: boolean
   onChange: (field: 'notify' | 'popup', value: boolean) => void
+  /** The last save's failure lines when this row was changed last. */
+  failure: ReactNode
 }
 
-function KindRow({ row, notify, popup, onChange }: KindRowProps) {
+function KindRow({ row, notify, popup, onChange, failure }: KindRowProps) {
   const labelId = useId()
   const lockId = useId()
   const locked = row.notify_locked
@@ -150,6 +198,7 @@ function KindRow({ row, notify, popup, onChange }: KindRowProps) {
         />
         <span aria-hidden="true">Also pop up</span>
       </label>
+      {failure && <div className="basis-full">{failure}</div>}
     </li>
   )
 }
@@ -167,6 +216,10 @@ function SectionSkeleton() {
 export function NotificationsSection() {
   const saver = useNotificationPreferences(NO_EDITS, toUpdate)
   const prefs = saver.query.data
+  const placement = useFailurePlacement(
+    <PreferencesSaveFailure saver={saver} />,
+    prefs?.catalogue.map((row) => row.kind) ?? [],
+  )
 
   if (saver.query.isPending) return <SectionSkeleton />
   if (saver.query.isError || !prefs) {
@@ -182,24 +235,16 @@ export function NotificationsSection() {
   const value = (kind: NotificationKind, field: 'notify' | 'popup', fallback: boolean): boolean =>
     saver.edits[kind]?.[field] ?? prefs.global[kind]?.[field] ?? fallback
 
-  const change = (kind: NotificationKind, field: 'notify' | 'popup', v: boolean) =>
+  const change = (kind: NotificationKind, field: 'notify' | 'popup', v: boolean) => {
+    placement.markChanged(kind)
     saver.edit((edits) => ({ ...edits, [kind]: { ...edits[kind], [field]: v } }))
+  }
 
   return (
     <div className="flex flex-col gap-[var(--space-3)]">
-      {prefs.load_state === 'unreadable' && (
-        // §9.3 banner: a compact inline notice above the rows, not the
-        // page-sized error-state block (the switches below stay usable).
-        <Callout variant="warning">
-          <CalloutDescription>Your saved notification settings could not be read. Defaults are in effect.</CalloutDescription>
-          <CalloutActions>
-            <Button type="button" variant="outline" size="sm" onClick={() => void saver.query.refetch()}>
-              Retry
-            </Button>
-          </CalloutActions>
-        </Callout>
-      )}
+      {prefs.load_state === 'unreadable' && <UnreadableBanner onRetry={() => void saver.query.refetch()} />}
       <PreferencesSaveStatus saver={saver} />
+      {placement.atTop}
       {CATEGORY_ORDER.map((category) => {
         const rows = prefs.catalogue.filter((row) => row.category === category)
         if (rows.length === 0) return null
@@ -216,6 +261,7 @@ export function NotificationsSection() {
                   notify={value(row.kind, 'notify', row.default_notify)}
                   popup={value(row.kind, 'popup', row.default_popup)}
                   onChange={(field, v) => change(row.kind, field, v)}
+                  failure={placement.forRow(row.kind)}
                 />
               ))}
             </ul>
