@@ -108,7 +108,7 @@ describe('/export-import — the page (US-1, landing)', () => {
     renderPage()
     expect(screen.getByRole('heading', { name: 'Export & Import' })).toBeInTheDocument()
     expect(screen.getByText('Save one or more of your agents as a bundle file.')).toBeInTheDocument()
-    expect(screen.getByText('Add an agent from a bundle file.')).toBeInTheDocument()
+    expect(screen.getByText('Add one or more agents from a bundle file.')).toBeInTheDocument()
   })
 
   it('an export wizard address opens the export Choose step', () => {
@@ -258,5 +258,79 @@ describe('/export-import — edition gating (US-1.4, fail closed)', () => {
     await new Promise((r) => setTimeout(r, 20))
     const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/api/v1/packages/'))
     expect(packageCalls, 'the unavailable page sends no package request').toEqual([])
+  })
+})
+
+// Visual-QA round finding F2 (epic #1094 slice B2 gate, PM ruling corrected by
+// the Chief Architect): the Export & Import pages show no app header menu
+// button, so on a phone the page is a dead end — the sidebar (and with it
+// every other destination) is unreachable from here. The ruling's fix: the
+// page already uses the kit PageHeader (landing.tsx, landing and unavailable
+// states); pass the existing SidebarShowButton as its `leading` slot; the
+// wizard steps have no PageHeader, so they carry the menu button in the same
+// spot. ScreenHeader is being retired and is neither used nor asserted here.
+//
+// Oracles: the ruling above; the button is located the way its own tests
+// locate it (ScreenHeader.test.tsx "renders Show sidebar while the sidebar is
+// hidden" — getByRole('button', { name: 'Show sidebar' }); the component's
+// aria-label is its only accessible name, no testId is invented). The real
+// zustand sidebar store decides visibility: a fresh store is closed and
+// unpinned, so the button must render — nothing in this file mocks the
+// store. The leading slot is proven as the kit contract makes it visible in
+// jsdom: the button sits inside the PageHeader's own container
+// ([data-slot="page-header"], page-header.tsx) before the page title. The
+// title itself is the pre-existing heading — no second title is asserted
+// anywhere; the wizard-step row asserts the button alone, because the ruling
+// gives the wizard steps no PageHeader.
+describe('/export-import — the header menu button (visual-QA finding F2)', () => {
+  it('[RED] the landing carries the sidebar menu button in the page header row', () => {
+    const view = renderPage()
+    const button = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(screen.getAllByRole('button', { name: 'Show sidebar' })).toHaveLength(1)
+    const header = button.closest('[data-slot="page-header"]')
+    expect(
+      header,
+      'the menu button is not inside the PageHeader container — the ruling puts SidebarShowButton in the kit leading slot on the landing (visual-QA finding F2)',
+    ).not.toBeNull()
+    const title = screen.getByRole('heading', { name: 'Export & Import' })
+    expect(
+      header!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the menu button must precede the page title inside the header row (the leading slot renders before the title)',
+    ).toBeTruthy()
+    expect(view.container).toContainElement(button)
+  })
+
+  it('[RED] the unavailable state carries the sidebar menu button in the page header row', () => {
+    rememberIdentityMode('platform')
+    const view = renderPage()
+    const button = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(screen.getAllByRole('button', { name: 'Show sidebar' })).toHaveLength(1)
+    const header = button.closest('[data-slot="page-header"]')
+    expect(
+      header,
+      'the menu button is not inside the PageHeader container on the unavailable state — the ruling puts SidebarShowButton in the kit leading slot there too (visual-QA finding F2)',
+    ).not.toBeNull()
+    const title = screen.getByRole('heading', { name: 'Export & Import' })
+    expect(
+      header!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the menu button must precede the page title inside the header row (the leading slot renders before the title)',
+    ).toBeTruthy()
+    expect(view.container).toContainElement(button)
+  })
+
+  it('[RED] the export Choose step carries the sidebar menu button above its content', () => {
+    mockSearch = { wizard: 'export' }
+    const view = renderPage()
+    const button = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(screen.getAllByRole('button', { name: 'Show sidebar' })).toHaveLength(1)
+    // The wizard steps have no PageHeader (the ruling), so no title and no
+    // page-header container is asserted here — the button's spot is proven
+    // against the step's first content marker instead.
+    const note = screen.getByText('A bundle can hold up to 50 agents.')
+    expect(
+      button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the menu button must sit above the Choose step content (the same spot the PageHeader states carry it)',
+    ).toBeTruthy()
+    expect(view.container).toContainElement(button)
   })
 })
