@@ -127,7 +127,7 @@ test('S-20 Mia Tools shows exactly her two real grants out of ten installed', as
     for (const name of ['Allow', 'Ask', 'Deny']) await expect(row.getByRole('button', { name, exact: true })).toBeVisible()
   }
   const actual = await nativeGet(native, '/api/v1/agents/mia/tools', wire.AgentToolsResponse)
-  expect(actual.skills.filter((s) => s.granted).map((s) => s.key).sort()).toEqual(['deep-research', 'plan'])
+  expect(actual.skill_entries.filter((s) => s.granted).map((s) => s.key).sort()).toEqual(['deep-research', 'plan'])
 })
 
 test('S-57 native inventory groups Research 1, Tools 12, Uncategorised 31 and no Blockchain', async ({ page, native }) => {

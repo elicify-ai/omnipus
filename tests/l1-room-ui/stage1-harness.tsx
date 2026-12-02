@@ -118,7 +118,7 @@ export class Stage1Network extends Network {
     const agentTools: AgentToolsResponse = {
       revision: '0'.repeat(64), override_names: [], config: { builtin: { policies: {} } },
       tools: [], agent_type: 'core',
-      skills: [],
+      skill_entries: [],
     }
     // C-22: the agent's Tools tab reads the one canonical read model, the same
     // `write_file: ask` ceiling this fixture served through the retired global

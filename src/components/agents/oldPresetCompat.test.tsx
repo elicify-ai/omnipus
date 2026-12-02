@@ -114,7 +114,7 @@ describe('oldPresetCompat: a persisted complete policy map round-trips unchanged
       override_names: Object.keys(allAllowCfg.builtin?.policies ?? {}),
       config: allAllowCfg,
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
 
     const onChange = vi.fn()
@@ -158,7 +158,7 @@ describe('oldPresetCompat: a persisted complete policy map round-trips unchanged
       revision: '0'.repeat(64), override_names: Object.keys(mixedCfg.builtin?.policies ?? {}),
       config: mixedCfg,
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
 
     const onChange = vi.fn()
@@ -200,7 +200,7 @@ describe('oldPresetCompat: a persisted complete policy map round-trips unchanged
       revision: '0'.repeat(64), override_names: Object.keys(mostlyDenyCfg.builtin?.policies ?? {}),
       config: mostlyDenyCfg,
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
 
     const onChange = vi.fn()
@@ -241,7 +241,7 @@ describe('oldPresetCompat: a persisted complete policy map round-trips unchanged
       revision: '0'.repeat(64), override_names: Object.keys(customCfg.builtin?.policies ?? {}),
       config: customCfg,
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
 
     const onChange = vi.fn()
@@ -286,7 +286,7 @@ describe('oldPresetCompat: a persisted complete policy map round-trips unchanged
       revision: '0'.repeat(64), override_names: Object.keys(incompleteCfg.builtin?.policies ?? {}),
       config: incompleteCfg,
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
 
     const onChange = vi.fn()

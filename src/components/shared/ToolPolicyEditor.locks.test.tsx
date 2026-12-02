@@ -235,14 +235,14 @@ describe('ToolPolicyEditor — Skills group (order 22: S-22, S-24)', () => {
       override_names: [],
       config: OMNIPUS_TOOLS,
       tools: [],
-      skills: [WRITE_SKILL],
+      skill_entries: [WRITE_SKILL],
     })
     vi.mocked(api.updateAgentTools).mockResolvedValue({
       revision,
       override_names: [],
       config: OMNIPUS_TOOLS,
       tools: [],
-      skills: [WRITE_SKILL],
+      skill_entries: [WRITE_SKILL],
     })
 
     render(
@@ -274,7 +274,7 @@ describe('ToolPolicyEditor — Skills group (order 22: S-22, S-24)', () => {
       override_names: [],
       config: OMNIPUS_TOOLS,
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
 
     render(

@@ -142,7 +142,7 @@ beforeEach(() => {
     override_names: [],
     config: cfg({ send_email: 'ask' }),
     tools: [],
-    skills: [],
+    skill_entries: [],
   })
   vi.mocked(api.fetchMcpServersForAgent).mockResolvedValue([])
   vi.mocked(api.fetchProviders).mockResolvedValue([])
@@ -165,7 +165,7 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
       override_names: [],
       config: cfg({ send_email: 'allow' }),
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     const client = makeQueryClient()
     render(
@@ -192,7 +192,7 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
       override_names: [],
       config: cfg({ send_email: 'allow' }),
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     vi.mocked(api.fetchGodMode).mockResolvedValue({ enabled: false, persisted: true, available: true, supported: true })
     const client = makeQueryClient()
@@ -213,7 +213,7 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
       override_names: [],
       config: cfg({ send_email: 'ask' }),
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     const client = makeQueryClient()
     render(
@@ -233,7 +233,7 @@ describe('Rider #1297 (S-76): the Tools tab shows what the run does under God Mo
       override_names: [],
       config: cfg({ send_email: 'deny' }),
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     const client = makeQueryClient()
     render(
@@ -274,7 +274,7 @@ describe('Rider #1298 (S-77): assigned service tools are listed with their value
       override_names: [],
       config: cfg(policies),
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
 
     const client = makeQueryClient()
@@ -304,7 +304,7 @@ describe('Rider #1411 (S-78): reopening the editor shows the saved value without
       override_names: [],
       config: cfg(serverPolicies),
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     vi.mocked(api.fetchAgentTools).mockImplementation(() => Promise.resolve(serverResponse()))
     const expectedPut = {

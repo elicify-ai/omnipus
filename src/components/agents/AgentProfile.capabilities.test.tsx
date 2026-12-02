@@ -106,7 +106,7 @@ beforeEach(() => {
     override_names: [],
     config: { builtin: { policies: {} }, mcp: { servers: [] } },
     tools: [],
-    skills: [],
+    skill_entries: [],
   })
   vi.mocked(fetchGodMode).mockReset().mockResolvedValue({ enabled: false, persisted: false, available: true, supported: true })
   vi.mocked(fetchSkills).mockReset().mockResolvedValue([])

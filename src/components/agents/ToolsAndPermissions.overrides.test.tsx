@@ -90,7 +90,7 @@ beforeEach(() => {
     override_names: ['read_file'],
     config: { builtin: { policies: { read_file: 'deny', ToolSearch: 'allow' } }, mcp: { servers: [] } },
     tools: [],
-    skills: [],
+    skill_entries: [],
   })
   vi.mocked(api.fetchGodMode).mockResolvedValue({ enabled: false, persisted: false, available: true, supported: true })
   vi.mocked(api.fetchMcpServersForAgent).mockResolvedValue([SERVER])
@@ -99,7 +99,7 @@ beforeEach(() => {
     override_names: cfg.override_names,
     config: cfg.config ?? { builtin: { policies: {} } },
     tools: [],
-    skills: [],
+    skill_entries: [],
   }))
 })
 
@@ -230,7 +230,7 @@ describe('ToolsAndPermissions — MCP bindings: policy-only saves and unassign',
         mcp: { servers: [{ id: 'docs' }] },
       },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     renderWithQuery(
       <ToolsAndPermissions
@@ -259,7 +259,7 @@ describe('ToolsAndPermissions — MCP bindings: policy-only saves and unassign',
       override_names: ['read_file'],
       config: { builtin: { policies: { read_file: 'deny', ToolSearch: 'allow' } } },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     renderWithQuery(
       <ToolsAndPermissions
@@ -291,7 +291,7 @@ describe('ToolsAndPermissions — MCP bindings: policy-only saves and unassign',
         mcp: { servers: [{ id: 'docs' }] },
       },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     renderWithQuery(
       <ToolsAndPermissions
@@ -322,7 +322,7 @@ describe('ToolsAndPermissions — MCP bindings: connector tool subsets', () => {
         mcp: { servers: [{ id: 'docs', tools: ['search', 'fetch'] }] },
       },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     renderWithQuery(
       <ToolsAndPermissions
@@ -353,7 +353,7 @@ describe('ToolsAndPermissions — MCP bindings: connector tool subsets', () => {
         mcp: { servers: [{ id: 'docs' }] },
       },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     renderWithQuery(
       <ToolsAndPermissions
@@ -384,7 +384,7 @@ describe('ToolsAndPermissions — residual GET failures, global-value gating, an
         override_names: ['read_file'],
         config: { builtin: { policies: { read_file: 'deny', ToolSearch: 'allow' } }, mcp: { servers: [] } },
         tools: [],
-        skills: [],
+        skill_entries: [],
       })
     renderWithQuery(
       <ToolsAndPermissions
@@ -470,7 +470,7 @@ describe('ToolsAndPermissions — residual GET failures, global-value gating, an
         mcp: { servers: [{ id: 'docs' }] },
       },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     vi.mocked(api.fetchMcpServersForAgent)
       .mockRejectedValueOnce(new Error('offline'))
@@ -502,7 +502,7 @@ describe('ToolsAndPermissions — residual GET failures, global-value gating, an
       override_names: ['read_file'],
       config: { builtin: { policies: { read_file: 'deny', ToolSearch: 'allow' } }, mcp: { servers: [] } },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     renderWithQuery(
       <ToolsAndPermissions

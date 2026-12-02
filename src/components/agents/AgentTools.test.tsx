@@ -140,7 +140,7 @@ beforeEach(() => {
     override_names: [],
     config: DEFAULT_TOOLS_CFG,
     tools: [],
-    skills: [],
+    skill_entries: [],
   })
   vi.mocked(api.fetchMcpServersForAgent).mockResolvedValue([])
   vi.mocked(api.fetchGodMode).mockResolvedValue({ enabled: false, persisted: false, available: true, supported: true })
@@ -177,7 +177,7 @@ describe('US-1: system.* tools appear in the flat category grid, not a separate 
       FILESYSTEM_TOOL,
       { name: 'system.exec.run', scope: 'core', category: 'system', description: 'Run exec', source: 'builtin' as const, visibility: 'full', visibility_locked: false, permission_fixed: false },
     ])
-    vi.mocked(api.fetchAgentTools).mockResolvedValue({ revision: '0'.repeat(64), override_names: [], config: DEFAULT_TOOLS_CFG, tools: [], skills: [] })
+    vi.mocked(api.fetchAgentTools).mockResolvedValue({ revision: '0'.repeat(64), override_names: [], config: DEFAULT_TOOLS_CFG, tools: [], skill_entries: [] })
 
     render(
       <ToolsAndPermissions

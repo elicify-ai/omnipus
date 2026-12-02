@@ -81,7 +81,7 @@ beforeEach(() => {
     override_names: cfg.override_names,
     config: cfg.config ?? { builtin: { policies: {} } },
     tools: [],
-    skills: [],
+    skill_entries: [],
   }))
 })
 
@@ -122,7 +122,7 @@ describe('ToolsAndPermissions - pre-hydration edit window', () => {
       override_names: [],
       config: { builtin: { policies: { read_file: 'allow' } }, mcp: { servers: [] } },
       tools: [],
-      skills: [],
+      skill_entries: [],
     })
     await waitFor(() => expect(screen.getByLabelText('Assign Docs')).toBeEnabled())
     fireEvent.click(screen.getByLabelText('Assign Docs'))

@@ -159,7 +159,7 @@ const toolsResponse = (config: AgentToolsCfg = DEFAULT_TOOLS_CFG, revision = TOO
   override_names: [],
   config,
   tools: [],
-  skills: [], // C-4: AgentToolsResponse.skills is required
+  skill_entries: [], // C-4: AgentToolsResponse.skill_entries is required (never null)
 })
 
 const NOOP_CHANGE = () => {}
