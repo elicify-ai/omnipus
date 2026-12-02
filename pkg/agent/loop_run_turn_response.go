@@ -738,11 +738,12 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		rr.rq.ri.rf.rt.ts.appendClassifiedError(EventKindError.String(), "provider", llm)
 		logger.ErrorCF("agent", "LLM call failed",
 			map[string]any{
-				"agent_id":  rr.rq.ri.rf.rt.ts.agent.ID,
-				"iteration": rr.rq.ri.rf.rt.iteration,
-				"model":     rr.rq.ri.rf.rt.llmModel,
-				"error":     rr.rq.ri.rf.err.Error(),
-				"code":      string(llm.Code),
+				"agent_id":      rr.rq.ri.rf.rt.ts.agent.ID,
+				"iteration":     rr.rq.ri.rf.rt.iteration,
+				"model":         rr.rq.ri.rf.rt.llmModel,
+				"error":         rr.rq.ri.rf.err.Error(),
+				"code":          string(llm.Code),
+				"failure_class": llm.FailureClass,
 			})
 		// ADR-087 D6.8: exhausted retries make no further provider call —
 		// runTurn's deferred preserveTruncatedAccumulator keeps a D6
