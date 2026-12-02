@@ -974,7 +974,7 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 		llm.RequestID = pe.RequestID
 		llm.ProviderSays, _ = providerSaysOf(pe)
 		if class, _, ok := providers.ClassifyFailure(providerErrorCause(pe)); ok {
-			llm.FailureClass = string(class)
+			llm.FailureClass = wireFailureClass(string(class))
 		}
 		if sentence := providerSentence(code, sentenceFactsOf(pe)); sentence != "" {
 			llm.Message = sentence
@@ -1280,7 +1280,7 @@ func translateStalledTurnError(err error) LLMError {
 	llm.Provider, llm.Model = pe.Provider, pe.Model
 	f := providerSentenceFacts{provider: pe.Provider, model: pe.Model, host: providerHost(pe.Provider), minutes: minutes}
 	if class, reason, ok := providers.ClassifyFailure(err); ok {
-		llm.FailureClass = string(class)
+		llm.FailureClass = wireFailureClass(string(class))
 		f.class, f.reason = string(class), reason
 	}
 	if sentence := providerSentence(CodeProviderStalled, f); sentence != "" {

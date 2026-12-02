@@ -117,6 +117,9 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 	code := fallbackUnavailableCode(attemptErr)
 	text := fallbackNoteText(answeredModel, unavailableModel, code, attemptErr)
 	cause := observedRetryCause(attemptErr)
+	// The frame and the note carry network or api only; unknown is absent
+	// (§7.4).
+	failureClass := wireFailureClass(cause.class)
 	ts.al.emitEvent(
 		EventKindProviderFallback,
 		ts.eventMeta("runTurn", "turn.llm.fallback"),
@@ -130,7 +133,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 			UnavailableCode:  code,
 			Text:             text,
 			ProviderSays:     cause.says,
-			FailureClass:     cause.class,
+			FailureClass:     failureClass,
 		},
 	)
 
@@ -170,7 +173,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		UnavailableModel: unavailableModel,
 		UnavailableCode:  code,
 		ProviderSays:     cause.says,
-		FailureClass:     cause.class,
+		FailureClass:     failureClass,
 	}
 	ts.mu.Lock()
 	// Re-check under the lock: two candidates may queue in the same turn.

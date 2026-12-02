@@ -157,8 +157,9 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		out.ProviderSays = &says
 	}
 	if class, _, ok := providers.ClassifyFailure(providerErrorCause(p.ProviderError)); ok {
-		fc := string(class)
-		out.FailureClass = &fc
+		if fc := wireFailureClass(string(class)); fc != "" {
+			out.FailureClass = &fc
+		}
 	}
 	host, status := providerHost(providerID), 0
 	if pe := p.ProviderError; pe != nil {
@@ -254,6 +255,19 @@ func providerErrorCause(pe *ProviderError) error {
 		return &common.ProviderError{Status: pe.Status, Body: pe.Body}
 	}
 	return nil
+}
+
+// wireFailureClass is the failure_class a user-facing record carries
+// (notifications spec §7.4): network or api, and "" — field absent — for the
+// unknown class, which the LLMError, the replayed error, the transcript and
+// the fallback note never carry. Only the per-attempt WARN (§14.2) logs
+// unknown.
+func wireFailureClass(class string) string {
+	switch providers.FailureClass(class) {
+	case providers.FailureClassNetwork, providers.FailureClassAPI:
+		return class
+	}
+	return ""
 }
 
 // providerHost is the host of the provider's API base (facts.host), or ""
