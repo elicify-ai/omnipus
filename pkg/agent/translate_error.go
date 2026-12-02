@@ -737,7 +737,9 @@ func isSchemaMessage(body string) bool {
 //     CodeMediaUnsupported, regardless of the 4xx status code (the xAI
 //     incident: 400 with "valid JPG, PNG, WebP, or ICO image" body).
 //
-// 408 / 5xx / timeout / transient → CodeNetwork.
+// 408 / 5xx (529 included) → CodeProviderError (notifications spec §7.4:
+// network keeps only network-class failures).
+// timeout / transport wording → CodeNetwork.
 // 429 / quota → CodeRateLimited.
 // 413 → CodeRequestTooLarge (NOT context_too_long — the model never got as
 // far as the conversation; the request payload itself is oversized, and we
@@ -766,9 +768,11 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 		// says (dataset D2: "402 any body").
 		return CodeQuotaBilling
 	case status == 408:
-		return CodeNetwork
+		// §7.4 (network split): the provider answered with a status, so
+		// this is an API failure, never network.
+		return CodeProviderError
 	case status >= 500 && status <= 599:
-		return CodeNetwork
+		return CodeProviderError
 	case status == 413:
 		// Issue #1435: a 413 whose body names an image is an image-size
 		// rejection, not a generic oversized request — the honest cause is
@@ -975,6 +979,9 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 			llm.ProviderMessage = true
 		}
 	}
+	if code == CodeProviderError && providerErrorRetryable(pe) {
+		llm.Retryable = true
+	}
 	return llm
 }
 
@@ -1069,7 +1076,9 @@ func TranslateTurnError(err error) LLMError {
 		code := CodeUnknown
 		switch streamErr.Kind() {
 		case common.StreamErrorTransient:
-			code = CodeNetwork
+			// §7.4/§14.1: a provider error event inside a 200 stream is
+			// the provider answering with an error (api), not network.
+			code = CodeProviderError
 		case common.StreamErrorRateLimit:
 			code = CodeRateLimited
 		case common.StreamErrorBilling:
@@ -1087,9 +1096,11 @@ func TranslateTurnError(err error) LLMError {
 			code = CodeProviderError
 		}
 		return LLMError{
-			Code:      code,
-			Message:   defaultUserMessage(code),
-			Retryable: isRetryable(code),
+			Code:    code,
+			Message: defaultUserMessage(code),
+			// A transient stream error stays retryable after the §7.4
+			// split, as it was under network.
+			Retryable: isRetryable(code) || streamErr.Kind() == common.StreamErrorTransient,
 			Detail:    buildDetail(nil, err.Error()),
 		}
 	}
@@ -1720,4 +1731,12 @@ func providerErrorFromChain(err error) *ProviderError {
 		return ProviderErrorFromFailover(fe)
 	}
 	return nil
+}
+
+// providerErrorRetryable keeps the retryable flag that 408 and 5xx carried
+// as network before the §7.4 split: the condition is transient on the
+// provider's side. A residual provider_error (an unmatched 4xx) stays
+// non-retryable.
+func providerErrorRetryable(pe *ProviderError) bool {
+	return pe != nil && (pe.Status == 408 || pe.Status >= 500)
 }
