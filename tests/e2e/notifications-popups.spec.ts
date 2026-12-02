@@ -198,7 +198,19 @@ test('pop-ups: show on created, Dismiss, no pop without popup:true, sticky error
     })
 
     await page.goto(`${origin}/#/`)
-    await page.waitForTimeout(1_500) // let the SPA connect and settle
+    // Item 5 (red6): wait on the real signal, not a clock. `pushRaw` is set
+    // when the app CONSTRUCTS its chat WebSocket (the route handler runs);
+    // ws.ts installs its message handler synchronously with that
+    // construction, and Playwright's route socket forces itself open on the
+    // first mock send — so from this point every push below is delivered.
+    // Under pod load the app has taken ~25 s to boot; 30 s is the gate.
+    const connectedDeadline = Date.now() + 30_000
+    while (pushRaw === null) {
+      if (Date.now() > connectedDeadline) {
+        throw new Error('BLOCKED: the app never constructed its chat WebSocket within 30 s — boot did not reach the connection')
+      }
+      await page.waitForTimeout(250)
+    }
 
     // ── §10.1: a created frame with popup:true pops up ──────────────────────
     push(createdFrame('j-need', {
