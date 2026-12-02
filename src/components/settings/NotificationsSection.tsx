@@ -4,6 +4,7 @@
 // the server's catalogue lists are shown (landing 1: the 11 produced kinds).
 
 import { useId } from 'react'
+import { LockSimple } from '@phosphor-icons/react'
 
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
@@ -22,6 +23,16 @@ const NO_EDITS: GlobalEdits = {}
 const toUpdate = (edits: GlobalEdits) => ({ global: edits })
 
 export const LOCKED_COPY = 'Always on — an agent is waiting for you'
+
+/** §9.3 line 868: the lock cue and its copy on every Needs-you row. */
+export function LockedNote({ id }: { id?: string }) {
+  return (
+    <span id={id} className="flex items-center gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+      <LockSimple size={12} weight="fill" aria-hidden="true" className="shrink-0" />
+      {LOCKED_COPY}
+    </span>
+  )
+}
 
 /**
  * The §9.3 save state: "Saving…" / "Saved" in a polite live region that stays
@@ -105,19 +116,19 @@ function KindRow({ row, notify, popup, onChange }: KindRowProps) {
         <span id={labelId} className="block text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
           {KIND_LABEL[row.kind]}
         </span>
-        {locked && (
-          <span id={lockId} className="block text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-            {LOCKED_COPY}
-          </span>
-        )}
+        {locked && <LockedNote id={lockId} />}
       </div>
       <label className="flex items-center gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
         <Switch
           aria-label="Notify me"
           aria-describedby={describedBy}
           checked={locked || notify}
-          disabled={locked}
-          onCheckedChange={(v) => onChange('notify', v)}
+          // §15.3 line 1524: a locked switch stays focusable and says so
+          // with aria-disabled; activating it changes nothing.
+          aria-disabled={locked || undefined}
+          onCheckedChange={(v) => {
+            if (!locked) onChange('notify', v)
+          }}
         />
         <span aria-hidden="true">Notify me</span>
       </label>
@@ -126,9 +137,12 @@ function KindRow({ row, notify, popup, onChange }: KindRowProps) {
           aria-label="Also pop up"
           aria-describedby={describedBy}
           checked={row.popup_locked || (notify && popup)}
+          aria-disabled={row.popup_locked || undefined}
           // §9.1: pop-up is effective only when Notify me is on.
-          disabled={row.popup_locked || !notify}
-          onCheckedChange={(v) => onChange('popup', v)}
+          disabled={!row.popup_locked && !notify}
+          onCheckedChange={(v) => {
+            if (!row.popup_locked) onChange('popup', v)
+          }}
         />
         <span aria-hidden="true">Also pop up</span>
       </label>

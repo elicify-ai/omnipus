@@ -12,8 +12,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import type { NotificationPreferences } from '@/lib/api/generated/openapi-types'
-import { KIND_LABEL } from '@/components/notifications/notificationTargets'
-import { LOCKED_COPY, PreferencesSaveStatus } from '@/components/settings/NotificationsSection'
+import { CATEGORY_LABEL, CATEGORY_ORDER, KIND_LABEL } from '@/components/notifications/notificationTargets'
+import { LockedNote, PreferencesSaveStatus } from '@/components/settings/NotificationsSection'
 import { useNotificationPreferences } from '@/components/settings/useNotificationPreferences'
 
 type Override = NotificationPreferences['workspaces'][string][string]
@@ -74,29 +74,45 @@ export function WorkspaceNotificationsSection({ workspaceId }: { workspaceId: st
     body = (
       <>
         <PreferencesSaveStatus saver={saver} />
-        <ul className="divide-y divide-[var(--color-border)]">
-          {prefs.catalogue.filter((row) => row.workspace_overridable).map((row) => (
-            <li key={row.kind} className="flex flex-col gap-[var(--space-1)] py-[var(--space-2)]">
-              <span className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
-                {KIND_LABEL[row.kind]}
-              </span>
-              {row.notify_locked && (
-                <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">{LOCKED_COPY}</span>
-              )}
-              {(['notify', 'popup'] as const).map((field) => (
-                <div key={field} className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
-                  <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">{FIELD_LABEL[field]}</span>
-                  <FieldControl
-                    label={`${KIND_LABEL[row.kind]}: ${FIELD_LABEL[field]}`}
-                    value={value(row.kind, field)}
-                    locked={field === 'notify' ? row.notify_locked : row.popup_locked}
-                    onChange={(v) => change(row.kind, field, v)}
-                  />
-                </div>
-              ))}
-            </li>
-          ))}
-        </ul>
+        {CATEGORY_ORDER.map((category) => {
+          // §9.3 line 869: Tasks & plans and Needs-you kinds, grouped like the
+          // global screen; System-wide kinds are global only.
+          const rows = prefs.catalogue.filter((row) => row.workspace_overridable && row.category === category)
+          if (rows.length === 0) return null
+          return (
+            <section key={category} className="flex flex-col">
+              <h4 className="font-headline text-[length:var(--type-body-compact-size)] font-bold text-[var(--color-secondary)]">
+                {CATEGORY_LABEL[category]}
+              </h4>
+              <ul className="divide-y divide-[var(--color-border)]">
+                {rows.map((row) => (
+                  <li key={row.kind} className="flex flex-col gap-[var(--space-1)] py-[var(--space-2)]">
+                    <span className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+                      {KIND_LABEL[row.kind]}
+                    </span>
+                    {row.notify_locked && <LockedNote />}
+                    {(['notify', 'popup'] as const).map((field) => {
+                      const locked = field === 'notify' ? row.notify_locked : row.popup_locked
+                      return (
+                        <div key={field} className="flex flex-wrap items-center justify-between gap-[var(--space-2)]">
+                          <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">{FIELD_LABEL[field]}</span>
+                          <FieldControl
+                            label={`${KIND_LABEL[row.kind]}: ${FIELD_LABEL[field]}`}
+                            // §9.3 line 869 "Needs-you shown locked": a locked
+                            // field shows its effective value, On.
+                            value={locked ? 'on' : value(row.kind, field)}
+                            locked={locked}
+                            onChange={(v) => change(row.kind, field, v)}
+                          />
+                        </div>
+                      )
+                    })}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )
+        })}
       </>
     )
   }
