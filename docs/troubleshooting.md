@@ -237,6 +237,22 @@ What is not retried:
 
 When the agent has a fallback model, the first model hands over to the fallback at once on a dropped connection or an overload (a rate limit is retried up to 3 times first). The automatic retries above apply to the last model Omnipus can still try.
 
+### Notification-centre entries for provider and resource problems
+
+Besides the line in each chat, Omnipus keeps one entry per problem in the notification centre (your username at the bottom of the sidebar opens it). The entry is shared by every chat that runs into the same problem, and it never changes the chat lines themselves.
+
+| Problem | Entry | It closes when |
+|---|---|---|
+| A provider cannot be reached | "OpenRouter can't be reached: connection refused", with how many chats are waiting | any request to that provider works again, with any model; an entry such as "OpenRouter reachable again — after 3 min" follows |
+| A provider answers with a server error (408, 5xx, 529), or rejects the account's key (401, 403) | "OpenRouter returned an error", quoting the provider's own words when it sent any | the same |
+| The provider account is out of credit (402) | "OpenRouter: account out of credit" | the same |
+| The provider limits requests (429) | "OpenRouter is limiting requests", with how many chats are waiting | the same |
+| Two or more providers cannot be reached at the same time | "Connections to AI providers are failing", listing up to 10 providers with the reason, then "and N more" | fewer than two remain unreachable; "Connections to AI providers restored" follows |
+| Memory runs low, on a computer where Omnipus can measure memory | "Memory is running low"; while memory is what limits how many agents run, also "Fewer agents run at once" ("Limited to 2 because memory is low") | memory recovers |
+| Saving a file in the Omnipus data folder fails because the disk is full | "Disk space is running low" | the next save there works |
+
+Clicking a provider entry opens the provider settings; a memory or disk entry opens the performance settings. A failure that concerns only one model — an unknown model, a conversation that is too long, a content-policy refusal — creates no entry, and neither does a failure Omnipus cannot classify. When the same problem comes back within 10 minutes of closing, the same entry opens again, marked unread, without a new pop-up; after 10 minutes it is a new entry. Omnipus never sends extra test requests to find out whether a provider is back: an entry closes on the next real request that works. Entries still open when the gateway restarts stay open and close the same way, even if you have since switched that notification off. Whether a new entry also pops up follows your notification preferences.
+
 ## The model has gone quiet
 
 A provider can stop sending anything in the middle of a reply. Omnipus waits up to the silence limit before it ends the call — 5 minutes by default, or the `stream_stall_timeout` set for that model; that limit is unchanged. A provider that answers a streaming request with one plain JSON reply, instead of a stream of events, is accepted and shown. That reply is still subject to the silence limit: if the provider sends only the headers, or part of the body, and then nothing, the call ends when the limit elapses, while a reply that keeps arriving is not cut off. So you can tell a slow answer from a stalled one, the chat shows a calm notice once the model has said nothing for **30 seconds** ("the model hasn't responded for … seconds, still waiting"). When the model is streaming, the notice also says when the silence limit would end the call. The notice disappears as soon as anything arrives again, and **Stop** stays available the whole time. For a helper, the notice appears in the helper's own chat and, starting with the helper's name, in the main chat, and it clears in both when the helper's model answers. If a retry is scheduled while the notice is showing, the notice clears and the retry countdown stays, also after a reload.
