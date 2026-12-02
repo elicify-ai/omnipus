@@ -29,7 +29,9 @@ The centre opens on the right side of the page. **Escape** closes it and puts fo
 | An agent (a scheduled check that failed before any chat existed) | That agent's profile |
 | A knowledge base | The workspace's Library at that folder |
 
-If the task or plan was deleted since, the page says "This task no longer exists." or "This plan no longer exists." and you stay where you are.
+Before it opens a chat or an agent, Omnipus checks that it still exists. If it was deleted since, a message says "This chat no longer exists." or "This agent no longer exists." and you stay where you are. If a task or plan was deleted since, the workspace's Tasks panel opens and says "This task no longer exists." or "This plan no longer exists."
+
+On a narrow screen, where the sidebar lies over the page, the sidebar closes when an entry takes you somewhere.
 
 **Delete an entry.** Each entry has its own delete button (the bin icon) next to it. Deleting removes the entry in every open tab.
 
@@ -94,7 +96,7 @@ Keyboard: pop-ups are in the normal Tab order after the page content. **Escape**
 
 The three **Needs you** kinds show a lock and "Always on — an agent is waiting for you": both their switches stay on and cannot be changed. You can still reach them with the keyboard, and a screen reader reads them as unavailable together with that sentence. The defaults for every kind are listed under [Kinds of notification and their defaults](#kinds-of-notification-and-their-defaults).
 
-A change saves on its own; the line above the switches shows "Saving…", then "Saved". If the save could not reach the server it shows "Not saved." with a **Retry** button; **Retry** sends it again. A change the server refuses shows the reason and the switch goes back to its saved position. The reasons you can meet:
+A change saves on its own; the line above the switches shows "Saving…", then "Saved". If a save fails, the message appears right below the row you changed, so you see it where you are working. If the save could not reach the server it shows "Not saved." with a **Retry** button; **Retry** sends it again. A change the server refuses shows the reason below that row and the switch goes back to its saved position. The reasons you can meet:
 
 - "This switch is always on." — a **Needs you** switch cannot be turned off.
 - "This kind of notification is not available yet." — the kind is not produced in this version, so it cannot be set.

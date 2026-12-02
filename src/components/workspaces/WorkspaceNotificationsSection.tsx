@@ -13,7 +13,13 @@ import { QueryErrorState } from '@/components/ui/query-error-state'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import type { NotificationPreferences } from '@/lib/api/generated/openapi-types'
 import { CATEGORY_LABEL, CATEGORY_ORDER, KIND_LABEL } from '@/components/notifications/notificationTargets'
-import { LockedNote, PreferencesSaveStatus } from '@/components/settings/NotificationsSection'
+import {
+  LockedNote,
+  PreferencesSaveFailure,
+  PreferencesSaveStatus,
+  UnreadableBanner,
+  useFailurePlacement,
+} from '@/components/settings/NotificationsSection'
 import { useNotificationPreferences } from '@/components/settings/useNotificationPreferences'
 
 type Override = NotificationPreferences['workspaces'][string][string]
@@ -53,11 +59,17 @@ export function WorkspaceNotificationsSection({ workspaceId }: { workspaceId: st
   )
   const saver = useNotificationPreferences(NO_EDITS, toUpdate)
   const prefs = saver.query.data
+  const placement = useFailurePlacement(
+    <PreferencesSaveFailure saver={saver} />,
+    prefs?.catalogue.filter((row) => row.workspace_overridable).map((row) => row.kind) ?? [],
+  )
 
   const value = (kind: string, field: Field): Tri =>
     saver.edits[kind]?.[field] ?? prefs?.workspaces[workspaceId]?.[kind]?.[field] ?? 'inherit'
-  const change = (kind: string, field: Field, v: Tri) =>
+  const change = (kind: string, field: Field, v: Tri) => {
+    placement.markChanged(kind)
     saver.edit((edits) => ({ ...edits, [kind]: { ...edits[kind], [field]: v } }))
+  }
 
   let body: React.ReactNode
   if (saver.query.isPending) {
@@ -73,7 +85,12 @@ export function WorkspaceNotificationsSection({ workspaceId }: { workspaceId: st
   } else {
     body = (
       <>
+        {/* §9.3 `unreadable` covers both preference screens (visual check
+            rerun M2): the same banner as Profile; the first save asks
+            "Replace the saved settings?" through the shared saver. */}
+        {prefs.load_state === 'unreadable' && <UnreadableBanner onRetry={() => void saver.query.refetch()} />}
         <PreferencesSaveStatus saver={saver} />
+        {placement.atTop}
         {CATEGORY_ORDER.map((category) => {
           // §9.3 line 869: Tasks & plans and Needs-you kinds, grouped like the
           // global screen; System-wide kinds are global only.
@@ -107,6 +124,7 @@ export function WorkspaceNotificationsSection({ workspaceId }: { workspaceId: st
                         </div>
                       )
                     })}
+                    {placement.forRow(row.kind)}
                   </li>
                 ))}
               </ul>
