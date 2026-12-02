@@ -5,6 +5,7 @@
 package systools
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,7 +31,9 @@ import (
 //     callback returns the error, MutateConfig discards the
 //     clone, and after MutateConfig returned the stored view is installed by
 //     a second MutateConfig, carrying the live runtime-only state of that
-//     moment, never the rejected clone's.
+//     moment, never the rejected clone's. When the live config already
+//     equals the stored view, nothing is installed: a refusal changes
+//     nothing, on disk or live.
 //
 // op must be pure: it edits m only, never loads, reloads or saves the config
 // and never calls an agent-loop accessor. A credential-store read or write
@@ -82,13 +85,46 @@ func (d *Deps) WithConfigOperation(op func(m map[string]any) error, opts ...conf
 	})
 	if err != nil && attempted && (saveErr == nil || !write.Committed) && write.Bytes != nil {
 		if installErr := d.MutateConfig(func(live *config.Config) error {
+			// A refusal changes nothing: when the live config already holds
+			// what the file holds, nothing is installed and nothing is
+			// published. Only a newer stored view (another writer's change)
+			// replaces it.
+			if storedViewIsLive(d.ConfigPath, live, write.Bytes) {
+				return errStoredViewAlreadyLive
+			}
 			return d.installStoredView(live, write.Bytes)
-		}); installErr != nil {
+		}); installErr != nil && !errors.Is(installErr, errStoredViewAlreadyLive) {
 			slog.Error("sysagent: the stored settings could not be installed after a refused or failed save",
 				"path", d.ConfigPath, "error", installErr)
 		}
 	}
 	return err
+}
+
+// errStoredViewAlreadyLive makes MutateConfig discard its copy after a
+// refusal when the live config already equals the stored view.
+var errStoredViewAlreadyLive = errors.New("sysagent: the live config already holds the stored settings")
+
+// storedViewIsLive reports whether live, read as the load reads a file,
+// equals the config decoded from stored: both go through the same decode, so
+// the load's defaults and the environment apply to each alike. Any decode
+// error answers false, and the stored view is installed as before.
+func storedViewIsLive(path string, live *config.Config, stored []byte) bool {
+	liveRaw, err := json.Marshal(live)
+	if err != nil {
+		return false
+	}
+	liveView, err := config.DecodeConfigView(path, liveRaw)
+	if err != nil {
+		return false
+	}
+	storedView, err := config.DecodeConfigView(path, stored)
+	if err != nil {
+		return false
+	}
+	a, errA := json.Marshal(liveView)
+	b, errB := json.Marshal(storedView)
+	return errA == nil && errB == nil && bytes.Equal(a, b)
 }
 
 // installStoredView replaces the JSON-serialized fields of cfg with the
