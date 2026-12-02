@@ -188,10 +188,14 @@ func advanceTaskToDone(t *testing.T, api *restAPI, id string) {
 	var inProgress gen.Task
 	require.NoError(t, json.Unmarshal(wIP.Body.Bytes(), &inProgress))
 	if inProgress.SessionId != nil && *inProgress.SessionId != "" {
+		// 60 s, not 10 s: the run needs about 3 s on its own, and the 10 s limit left too
+		// little margin in the full -race run of pkg/gateway (CI 2 Dec 2026: two subtests
+		// stopped at about 10.8 s on the B2 branch). The run must still reach done or
+		// failed, so a real hang still fails here.
 		require.Eventually(t, func() bool {
 			s := getTaskStatus(t, api, id)
 			return s == gen.TaskStatusDone || s == gen.TaskStatusFailed
-		}, 10*time.Second, 20*time.Millisecond,
+		}, 60*time.Second, 20*time.Millisecond,
 			"background run launched by the in_progress transition must reach a terminal state "+
 				"before advanceTaskToDone forces status=done")
 	}
