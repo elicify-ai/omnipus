@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { Outlet } from '@tanstack/react-router'
 import { Sidebar } from './Sidebar'
 import { AgentProfile } from '@/components/agents/AgentProfile'
@@ -32,7 +32,7 @@ import { computeAppMetrics } from './appShellViewport'
 export function AppShell() {
   const connectionError = useConnectionStore((s) => s.connectionError)
   const reconnect = useConnectionStore((s) => s.reconnect)
-  const hydrateNotifications = useNotificationsStore((s) => s.hydrate)
+  const setNotificationsLoad = useNotificationsStore((s) => s.setListLoad)
   const username = useAuthStore((s) => s.username)
 
   const { data: appState, isError: appStateError } = useQuery({
@@ -55,16 +55,56 @@ export function AppShell() {
   // Tailwind `sm:` breakpoint (639px); the spec's threshold replaces it.
   const isPhoneViewport = useMediaQuery(`(max-width: ${PANEL_TAKEOVER_PX - 1}px)`)
 
-  // #264: seed the notification center from REST on mount; the `notification`
-  // WS frame keeps it live thereafter (see chatStore.handleFrame).
-  const { data: notificationList } = useQuery({
+  // #264 / #1604: seed the notification centre from REST on mount; the four
+  // notification frames keep it live (chatStore.handleFrame). The store
+  // applies the §8.4.3 revision rule to every snapshot, so a late, older list
+  // never rolls back what a frame already applied. The query function itself
+  // hands each answer to the store, together with the §8.6 load state the
+  // centre shows (Loading / Load failed), so the centre follows the request
+  // the moment it settles.
+  const notificationsRefetch = useRef<() => void>(() => {})
+  const retryNotifications = useCallback(() => notificationsRefetch.current(), [])
+  const notificationsQuery = useQuery({
     queryKey: ['notifications'],
-    queryFn: fetchNotifications,
+    queryFn: async () => {
+      const store = useNotificationsStore.getState()
+      try {
+        const list = await fetchNotifications()
+        store.hydrate(list)
+        store.setListLoad('ready', retryNotifications)
+        return list
+      } catch (err) {
+        store.setListLoad('failed', retryNotifications)
+        throw err
+      }
+    },
     staleTime: 60_000,
+    // §8.4.3 rule 4 refetches on window focus explicitly (below), exactly
+    // once per focus; the library's own visibility refetch would add a
+    // second request for the same return to the tab.
+    refetchOnWindowFocus: false,
   })
+  const refetchNotifications = notificationsQuery.refetch
   useEffect(() => {
-    if (notificationList) hydrateNotifications(notificationList)
-  }, [notificationList, hydrateNotifications])
+    notificationsRefetch.current = () => {
+      void refetchNotifications()
+    }
+  }, [refetchNotifications])
+  // §8.6 Loading: the first fetch is in flight and nothing is cached.
+  const notificationsPendingAtMount = useRef(notificationsQuery.isPending)
+  useEffect(() => {
+    if (notificationsPendingAtMount.current) setNotificationsLoad('loading', retryNotifications)
+    // The shell owns the list query: once it is gone, nothing loads the list.
+    return () => setNotificationsLoad('ready', null)
+  }, [setNotificationsLoad, retryNotifications])
+  // §8.4.3 rule 4: refetch on window focus, even inside the stale time.
+  useEffect(() => {
+    const onFocus = () => {
+      void refetchNotifications()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refetchNotifications])
 
   // Version-drift detection (#110): shows a toast when build_sha changes
   useVersionCheck()
