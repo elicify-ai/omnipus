@@ -19,6 +19,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,7 +40,7 @@ func TestConfigSet_ChannelProgramsAllowed_OneWriter(t *testing.T) {
 	require.Equal(t, reflect.Bool, allowed.Kind(), "programs_allowed is a boolean setting (FR-009)")
 	allowed.SetBool(false)
 	cfg.Channels["telegram"] = inst
-	require.NoError(t, config.SaveConfig(path, cfg))
+	require.NoError(t, cfgfile.Save(path, cfg))
 	before, err := json.Marshal(cfg)
 	require.NoError(t, err)
 	diskBefore, err := os.ReadFile(path)

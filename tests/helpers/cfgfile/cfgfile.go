@@ -96,7 +96,10 @@ type UpdateFunc = func(change func(m map[string]any) error, opts ...config.Updat
 // live is the Deps.GetCfg of the fixture. A nil live (or a nil config) never
 // writes the file.
 func UpdateLocked(path string, live func() *config.Config) UpdateFunc {
-	captured := live() // the only live call: construction happens outside any transaction
+	var captured *config.Config
+	if live != nil {
+		captured = live() // the only live call: construction happens outside any transaction
+	}
 	var synced atomic.Bool
 	return func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 		if !synced.Load() {
