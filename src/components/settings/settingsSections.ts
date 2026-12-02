@@ -189,11 +189,12 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('sandbox', 'Network proxy for shell commands', 'Routes network calls from shell commands through the address rules.'),
   S('keys', 'Stored keys', 'Keys and secrets for agents and connectors.'),
   S('keys', 'Master key', 'Encrypts every stored key.'),
-  // Programs keeps S1's layout, which has no setting-row hooks, so its entries
-  // open the section rather than one row.
-  { section: 'programs', label: 'Connected programs', description: 'Connect a command-line program such as gh or fly, paste its token or disconnect it.' },
-  { section: 'programs', label: 'Custom programs', description: 'Add a command-line program that is not in the list.' },
-  { section: 'programs', label: 'Programs in web chat', description: 'Whether agents may use connected programs for work that comes from the web chat.' },
+  // Programs keeps S1's layout and behaviour; its three setting rows carry
+  // only row markers: the heading, the custom-program action row and the
+  // web-chat card.
+  S('programs', 'Connected programs', 'Connect a command-line program such as gh or fly, paste its token or disconnect it.'),
+  S('programs', 'Custom programs', 'Add a command-line program that is not in the list.'),
+  S('programs', 'Programs in web chat', 'Whether agents may use connected programs for work that comes from the web chat.'),
   S('gateway', 'Bind address', 'Which network interfaces the gateway listens on.'),
   S('gateway', 'Port', 'The port the gateway listens on.'),
   S('gateway', 'Gateway token', 'Apps and programs use it to sign in.'),

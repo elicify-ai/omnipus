@@ -28,11 +28,11 @@ Each release publishes:
 | `omnipus_x86_64.deb` / `.rpm`, `omnipus_aarch64.deb` / `.rpm` — binary, bundled Chrome (x86_64 only) and both document-preview components | Linux x86_64 and ARM64 |
 | `office_<os>_<arch>.tar.gz` — official LibreOffice 26.8 build with its packaged manifest | `linux_amd64`, `linux_arm64`, `darwin_arm64`, `darwin_amd64` |
 | `pdfium_<os>_<arch>.tar.gz` — the PDF page renderer | the same four |
-| `pdfium_windows_amd64.zip` — the PDF page renderer for Windows, to unpack and register with `omnipus pdf-renderer register` | Windows x86_64 |
+| `pdfium_windows_amd64.zip` — the PDF page renderer for Windows, to unpack and register with `omnipus pdf-renderer register <folder>` | Windows x86_64 |
 | Docker image `ghcr.io/elicify-ai/omnipus` — binary and both document-preview components | linux/amd64, linux/arm64 |
 | `checksums.txt` — a SHA256 entry for every file above | — |
 
-The one-line installer fetches the binary archive and, unless told otherwise with `--without-office` or `--without-pdf-renderer`, both components for the machine it runs on, and checks each against `checksums.txt` before installing. Windows has no LibreOffice download: on Windows you install LibreOffice 26.8 yourself and register it with `omnipus office register`. See [getting-started](../getting-started.md) and [documents](../documents.md).
+The one-line installer fetches the binary archive and, unless told otherwise with `--without-office` or `--without-pdf-renderer`, both components for the machine it runs on, and checks each against `checksums.txt` before installing. Windows has no LibreOffice download: on Windows you install LibreOffice 26.8 yourself and register it with `omnipus office register <folder>`. See [getting-started](../getting-started.md) and [documents](../documents.md).
 
 ## Test-only candidate binaries
 

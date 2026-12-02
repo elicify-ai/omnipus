@@ -525,7 +525,9 @@ const readerPDFParagraph = "PDF (a .pdf name, or a file starting with %PDF- whos
 	"To get a PDF's text again, or page through long text by `offset` and `length` in characters, re-read it. "
 
 func (t *ReadFileTool) Description() string {
-	return "Read text and supported documents, or inspect a PNG or JPEG image in the current model turn. " +
+	return "read_file reads a file's content (a PDF goes to the model as a PDF where the model supports it). " +
+		"preview_document checks how a .docx, .xlsx, .pptx or .pdf looks, page by page; show_to_user shows a file to the person. " +
+		"Read text and supported documents, or inspect a PNG or JPEG image in the current model turn. " +
 		"`path` may be workspace-relative or absolute. " +
 		readerImageInspectionParagraph +
 		"Text supports pagination via `offset` and `length` as bytes. " +

@@ -16,6 +16,7 @@ Source for PW-D1 through PW-D7: founder interview, 2026-10-15, chief plan sectio
 | ID | Decision | What it rules |
 |---|---|---|
 | **PW-D1** | A woken parent's turn streams live in the open web chat. | Today the reconstructed turn keeps the stored channel `main`, and the browser only accepts `webchat`. Fix the turn's stream channel. Do not rewrite the stored channel. Issue #1317 is this gap; do not open a second issue. |
+| | ⚠️ **Correction (2026-11-29, #1931):** PW-D1's premise "the stored channel `main`" no longer holds. A Main session stores no channel (`""`); its kind is its `type`. Old stored labels (`main`, `scheduled`, `verifier`, `system`, `heartbeat`) were cleared once by the #1931 one-time script (`scripts/oneoff-1931-clear-session-kind-labels.py`), the one sanctioned rewrite of stored session metadata. A wake still never rewrites metadata. The PW-D1 rule itself stays: the woken turn streams in the open web chat. Source: `docs/internal/specs/session-kind-vs-channel-spec.md` FR-018. | |
 | **PW-D2** | The Judge verdict reaches the parent as input before it is acknowledged, and it is a visible row in the **parent** chat. | "Goal met" uses the existing goal-outcome line. "Not verified" and an unmet round that does not end the goal use a parent-chat notice row. The helper chat keeps the row it already has. |
 | **PW-D3** | A helper stop, a restart cut-off, and a historical timeout each write a visible row in the parent chat. Restart and historical timeout also wake an idle parent. | The row does not depend on the parent model mentioning it. |
 | **PW-D4** | Only outcomes and questions wake the parent. | Finished / hand-back, failed, historical timeout, gateway-restart cut-off, Judge verdict, question, blocker. Progress, checkpoint, and artifact are stored and shown and do **not** wake. A helper Stop is **not** a wake reason (PW-D13). |
@@ -579,6 +580,8 @@ No new setup. Use the repo's existing gateway and web build. Do not point tests 
 - **Given** a main session stored with channel `main`
 - **When** its wake turn streams on `webchat`
 - **Then** reading the session metadata still returns channel `main`
+
+> ⚠️ **Correction (2026-11-29, #1931):** a Main session now stores no channel (`""`); a stored `main` exists only on data the #1931 one-time script has not yet processed, and that script, run once offline, is the one sanctioned rewrite (it clears the legacy labels). The rule this scenario pins is unchanged: a wake never rewrites the stored channel, whatever value is stored (`""` or an unprocessed legacy label reads back exactly as it was). Source: `docs/internal/specs/session-kind-vs-channel-spec.md` FR-018 and FR-013.
 
 #### Scenario: Parent chat shows Goal met without the model repeating it
 

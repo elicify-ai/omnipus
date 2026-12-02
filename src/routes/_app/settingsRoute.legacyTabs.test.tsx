@@ -110,6 +110,16 @@ describe('D-3 — old and new section links land in the right place', () => {
     await expectSection('Providers')
   })
 
+  it('FR-001/C-6: ?tab=programs opens Programs, not Providers or Third-party agents', async () => {
+    await openSettings('?tab=programs')
+    await expectSection('Programs')
+    expect(screen.getByTestId('programs-section')).toBeInTheDocument()
+    expect(screen.getByRole('navigation', { name: 'Settings sections' })
+      .querySelector('[aria-current="page"]')).toHaveTextContent(/^Programs$/)
+    expect(screen.queryByRole('heading', { name: 'Providers', level: 2 })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Third-party agents', level: 2 })).not.toBeInTheDocument()
+  })
+
   it('D3 rows 3-4: legacy models and performance open Limits', async () => {
     for (const tab of ['models', 'performance']) {
       await openSettings(`?tab=${tab}`)

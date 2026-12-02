@@ -58,6 +58,7 @@ import { isReAuthCancelled } from './useReAuthGate'
 import { useStepUp } from './useStepUp'
 import { AutoApproveAskList } from './AutoApproveAskList'
 import { settingsRow } from './settingsSections'
+import { conflictRefusal } from './errorCause'
 import { useReturnFocus } from './useReturnFocus'
 import { useSettingsShell } from './SettingsShellContext'
 import { SectionLoading } from './SectionLoading'
@@ -405,8 +406,10 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
       setCredKey('')
       setCredValue('')
     },
+    // S1 FR-048: a key owned by a connected program is refused (409) with the
+    // gateway's own reason, shown as is; the same holds for delete below.
     onError: (err: unknown) => {
-      addToast({ message: getErrorMessage(err, 'Save failed'), variant: 'error' })
+      addToast({ message: conflictRefusal(err) ?? getErrorMessage(err, 'Save failed'), variant: 'error' })
     },
   })
 
@@ -417,7 +420,7 @@ export function SecuritySection({ view, godMode }: SecuritySectionProps = {}) {
       addToast({ message: `Credential "${vars.key}" removed`, variant: 'success' })
     },
     onError: (err: unknown) => {
-      addToast({ message: getErrorMessage(err, 'Delete failed'), variant: 'error' })
+      addToast({ message: conflictRefusal(err) ?? getErrorMessage(err, 'Delete failed'), variant: 'error' })
     },
   })
 

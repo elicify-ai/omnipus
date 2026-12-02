@@ -5099,7 +5099,7 @@ export interface components {
              */
             task_id?: string;
             /**
-             * @description Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+             * @description Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
              * @example webchat
              */
             channel: string;

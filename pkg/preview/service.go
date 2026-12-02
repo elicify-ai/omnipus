@@ -619,7 +619,7 @@ func refusedUnderStartupRecord(p *component.ComponentError) bool {
 func officeProblem(p *component.ComponentError) *failure {
 	switch p.Status {
 	case component.StatusMissing:
-		return docFailure(`Office preview is not installed. Re-run the Omnipus installer with the Office preview component, or register LibreOffice with "omnipus office register" (PDF preview works without it).`)
+		return docFailure(`Office preview is not installed. Ask the person to re-run the Omnipus installer, or to run "omnipus office register <folder>". PDF preview works without it.`)
 	case component.StatusAfterStart:
 		return docFailure(officeAfterStartText)
 	case component.StatusUnsafe:

@@ -256,6 +256,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
       ssrf: { allow_internal: [] },
       requires_restart: false,
     })),
+    fetchPrograms: vi.fn(async () => (await import('../../../tests/helpers/settings-programs-r63')).programsR63),
     fetchCredentials: vi.fn(async () => []),
     fetchRetentionSettings: vi.fn(async () => ({
       session_days: 90,
@@ -406,6 +407,9 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'allowed-folders': ['Allowed folders'],
   'internal-network-addresses': ['Internal network addresses'],
   'network-proxy-for-shell-commands': ['Network proxy for shell commands'],
+  'connected-programs': ['Connected programs'], // retained S1 heading, Settings FR-075
+  'custom-programs': ['Add a custom program'], // S1 UI state table's action
+  'programs-in-web-chat': ['Agents may use connected programs for work that comes from the web chat'], // S1 FR-009
   'stored-keys': ['Add key'],
   'master-key': ['Rotate master key'],
   'bind-address': ['Bind address'],
@@ -489,6 +493,8 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'audit-log': 'control', // row 48: the "View log" action
   'sandbox-mode': 'control', // row 42: 3 radios — the named fieldset group
   'filesystem-model': 'control', // row 43: 2 radios — the named fieldset group
+  'custom-programs': 'control', // S1 UI state table: Add a custom program
+  'programs-in-web-chat': 'control', // S1 FR-009: web-chat switch
   'stored-keys': 'control', // row 50: "Add key"
   'master-key': 'control', // row 49: "Rotate master key"
   'bind-address': 'control', // row 52: the Bind address select
@@ -501,6 +507,7 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'clear-all-chat-history': 'control', // row 64 + badge corrections: the button
   // heading rows — the map/ruling names the row by its heading
   'model-providers': 'heading', // ruling B, FR-001: the row's own "Providers" heading
+  'connected-programs': 'heading', // S1: Connected programs
   'security-health': 'heading', // row 34: "Security health"
   'god-mode': 'heading', // row 59; D-9 row 8: "God Mode" (the action button carries "…")
   'prompt-injection-defense': 'heading', // row 41: the row's own h3 name
@@ -1814,6 +1821,44 @@ describe('FR-075 — reaching one setting row from a search result or a deep lin
       'RED (FR-075): the jump must not move focus into the marked row',
     ).toBe(true)
   })
+})
+
+// Part 63: literal commissioned setting names, NOT filtered by e.row. A missing
+// row is precisely the defect: the generic metadata sweep must not erase it.
+describe.each([false, true])('FR-075 Programs search destinations — reduce=%s', (reduce) => {
+  it.each(['Connected programs', 'Custom programs', 'Programs in web chat'])(
+    'search for "%s" opens Programs and scrolls/marks that setting, without taking focus', async (label) => {
+      stubMatchMedia(reduce)
+      await openSettings('?tab=gateway')
+      await jumpViaEntry(label)
+      expect(await screen.findByRole('heading', { name: 'Programs', level: 2 })).toBeVisible()
+      const witness = label === 'Connected programs'
+        ? await screen.findByRole('heading', { name: 'Connected programs' })
+        : label === 'Custom programs'
+          ? await screen.findByRole('button', { name: 'Add a custom program' })
+          : await screen.findByRole('switch', { name: 'Agents may use connected programs for work that comes from the web chat' })
+      const row = witness.closest<HTMLElement>('[data-settings-row]')
+      expect(row, `RED FR-075: ${label}'s own setting needs a reachable row, not just section navigation`).not.toBeNull()
+      expect(row, 'a whole-section marker is not a setting-row mark').not.toBe(screen.getByTestId('programs-section'))
+      await expectExactlyThisRowMarked(row!)
+      const entry = SETTINGS_SEARCH_INDEX.filter((candidate) => candidate.label === label)
+      expect(entry).toHaveLength(1)
+      expect(entry[0].section).toBe('programs')
+      expect(entry[0].row, 'the clicked search result must name the actual witnessed row').toBe(row!.dataset.settingsRow)
+      expect(row!.contains(document.activeElement), 'marking must not take focus into the setting').toBe(false)
+      // Actual CSS is read by this unit suite; the browser case measures motion.
+      const rules = rowTargetRules(globalsCss, '[data-settings-row-target]')
+      expectCascadeModelApplies(globalsCss, rules)
+      const animation = effectiveAnimation(reduce ? rules : rules.filter((rule) => !rule.inReduceMedia), globalsCss)
+      expect(animation.unsupported).toBeNull()
+      if (reduce) expect(animation.name === '' || animation.name === 'none').toBe(true)
+      else {
+        expect(animation.name).not.toBe('none')
+        expect(animation.duration).toBeGreaterThan(0)
+        expect(animation.iteration).toBe('1')
+      }
+    },
+  )
 })
 
 // ── FR-075 reach sweep (CHECK R5-01) ─────────────────────────────────────────

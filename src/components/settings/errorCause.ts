@@ -28,3 +28,17 @@ export function errorCause(err: unknown, fallback: string): string {
   }
   return message
 }
+
+/**
+ * The gateway's own reason for a write it refused as a conflict (409), as one
+ * sentence that keeps its own final mark, for example S1 FR-048's
+ * "GH_TOKEN belongs to the program GitHub. Change it in Settings → Programs."
+ * Undefined for any other failure, which keeps the app-wide message from
+ * getErrorMessage. errorCause above is unchanged: it quotes a read failure's
+ * cause and leaves the gateway's final full stop outside the quote.
+ */
+export function conflictRefusal(err: unknown): string | undefined {
+  if (!isApiError(err) || err.status !== 409) return undefined
+  const server = parseServerErrorField(err.body)
+  return server ? asSentence(server) : undefined
+}
