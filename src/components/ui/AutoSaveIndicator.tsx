@@ -13,9 +13,6 @@ interface AutoSaveIndicatorProps {
    * can point at it with `aria-describedby`.
    */
   id?: string
-  /** Text while a save is in flight; callers with pinned copy pass their own
-   * (notifications §9.3 "Saving…"). */
-  savingLabel?: string
 }
 
 function formatSavedAt(date: Date): string {
@@ -43,7 +40,7 @@ function formatSavedAt(date: Date): string {
  * SaveStatus's (MemorySection) semantics so both indicators announce
  * consistently.
  */
-export function AutoSaveIndicator({ status, error, className = '', lastSavedAt, id, savingLabel = 'Saving...' }: AutoSaveIndicatorProps) {
+export function AutoSaveIndicator({ status, error, className = '', lastSavedAt, id }: AutoSaveIndicatorProps) {
   const isError = status === 'error'
   // ADR-083 EMB-004/EMB-007 (Step 0) — a save refused with a 409 because
   // someone else changed the file is a CONFLICT the person can act on
@@ -62,7 +59,7 @@ export function AutoSaveIndicator({ status, error, className = '', lastSavedAt, 
       {status === 'saving' && (
         <>
           <CircleNotch size={11} className="animate-spin text-[var(--color-muted)]" />
-          <span className="text-[var(--color-muted)]">{savingLabel}</span>
+          <span className="text-[var(--color-muted)]">Saving...</span>
         </>
       )}
       {status === 'saved' && (

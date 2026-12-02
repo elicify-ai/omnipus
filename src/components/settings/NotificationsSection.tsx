@@ -8,14 +8,13 @@ import { useId } from 'react'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { FormError } from '@/components/ui/FormError'
+import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/callout'
 import { ErrorState } from '@/components/ui/error-state'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
 import type { NotificationKind, NotificationPreferences } from '@/lib/api/generated/openapi-types'
 import { CATEGORY_LABEL, CATEGORY_ORDER, KIND_LABEL } from '@/components/notifications/notificationTargets'
-import { useNotificationPreferences, type PreferencesSaver } from './useNotificationPreferences'
+import { useNotificationPreferences, type PreferencesSaver, type SaveStatus } from './useNotificationPreferences'
 
 type CatalogueRow = NotificationPreferences['catalogue'][number]
 type GlobalEdits = Record<string, { notify?: boolean; popup?: boolean }>
@@ -25,30 +24,52 @@ const toUpdate = (edits: GlobalEdits) => ({ global: edits })
 
 export const LOCKED_COPY = 'Always on — an agent is waiting for you'
 
+/**
+ * The §9.3 save state: "Saving…" / "Saved" in a polite live region that stays
+ * mounted (so the first change is announced), "Not saved — Retry" as an alert.
+ */
+function SaveStateLine({ status }: { status: SaveStatus }) {
+  const text = status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : ''
+  return (
+    <>
+      <span aria-live="polite" className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+        {text}
+      </span>
+      {status === 'error' && (
+        <span role="alert" className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">
+          Not saved — Retry
+        </span>
+      )}
+    </>
+  )
+}
+
 /** The save state line, the rejection reason and the conflict line (§9.3). */
 export function PreferencesSaveStatus<E>({ saver }: { saver: PreferencesSaver<E> }) {
   return (
     <div className="flex flex-col gap-[var(--space-2)]">
       <div className="flex min-h-[var(--space-5)] items-center gap-[var(--space-2)]">
-        <AutoSaveIndicator
-          status={saver.status}
-          savingLabel="Saving…"
-          error="Not saved — Retry"
-        />
+        <SaveStateLine status={saver.status} />
         {saver.status === 'error' && (
           <Button type="button" variant="link" size="sm" onClick={saver.retry}>
             Retry
           </Button>
         )}
       </div>
-      {saver.rejected && <FormError error={saver.rejected} />}
+      {saver.rejected && (
+        <Callout variant="error">
+          <CalloutDescription>{saver.rejected}</CalloutDescription>
+        </Callout>
+      )}
       {saver.conflict && (
-        <div className="flex items-center gap-[var(--space-2)]">
-          <FormError error="These settings changed in another tab." />
-          <Button type="button" variant="outline" size="sm" onClick={saver.reload}>
-            Reload settings
-          </Button>
-        </div>
+        <Callout variant="error">
+          <CalloutDescription>These settings changed in another tab.</CalloutDescription>
+          <CalloutActions>
+            <Button type="button" variant="outline" size="sm" onClick={saver.reload}>
+              Reload settings
+            </Button>
+          </CalloutActions>
+        </Callout>
       )}
       <ConfirmDialog
         open={saver.confirmReplace}

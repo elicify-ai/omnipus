@@ -7,7 +7,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sh
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { FormError } from '@/components/ui/FormError'
+import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/callout'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
@@ -175,11 +175,15 @@ function CentreRow({ item, failure, onOpen, onDelete, onFocusRow, registerRow }:
         </IconButton>
       </div>
       {failure && (
-        <div className="flex items-center gap-[var(--space-2)] px-[var(--space-3)] pb-[var(--space-2)]">
-          <FormError error="Could not delete — Retry" />
-          <Button type="button" variant="link" size="sm" onClick={() => onDelete(item.id)}>
-            Retry
-          </Button>
+        <div className="px-[var(--space-3)] pb-[var(--space-2)]">
+          <Callout variant="error">
+            <CalloutDescription>Could not delete — Retry</CalloutDescription>
+            <CalloutActions>
+              <Button type="button" variant="link" size="sm" onClick={() => onDelete(item.id)}>
+                Retry
+              </Button>
+            </CalloutActions>
+          </Callout>
         </div>
       )}
     </li>
@@ -389,35 +393,39 @@ export function NotificationPanel() {
           onFocus={focus.onFocusElsewhere}
           className="flex flex-col gap-[var(--space-2)] border-b border-[var(--color-border)] px-[var(--space-3)] pb-[var(--space-2)]"
         >
-            <CentreFilter value={filter} onChange={setFilter} counts={counts} groupRef={filterRef} />
-            <div className="flex flex-wrap items-center gap-[var(--space-2)]">
-              {counts.all > 0 && (
-                <Button type="button" variant="link" size="sm" onClick={() => void mutations.markAllRead()}>
-                  Mark all read
-                </Button>
-              )}
-              {items.length > 0 && (
-                <Button type="button" variant="link" size="sm" onClick={() => setConfirmClear(true)}>
-                  Clear all
-                </Button>
-              )}
-            </div>
-            {mutations.clearFailed && (
-              <div className="flex items-center gap-[var(--space-2)]">
-                <FormError error="Could not clear — Retry" />
+          <CentreFilter value={filter} onChange={setFilter} counts={counts} groupRef={filterRef} />
+          <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+            {counts.all > 0 && (
+              <Button type="button" variant="link" size="sm" onClick={() => void mutations.markAllRead()}>
+                Mark all read
+              </Button>
+            )}
+            {items.length > 0 && (
+              <Button type="button" variant="link" size="sm" onClick={() => setConfirmClear(true)}>
+                Clear all
+              </Button>
+            )}
+          </div>
+          {mutations.clearFailed && (
+            <Callout variant="error">
+              <CalloutDescription>Could not clear — Retry</CalloutDescription>
+              <CalloutActions>
                 <Button type="button" variant="link" size="sm" onClick={() => void mutations.clearAll()}>
                   Retry
                 </Button>
-              </div>
-            )}
-            {listLoad === 'failed' && items.length > 0 && (
-              <div className="flex items-center gap-[var(--space-2)]">
-                <FormError error="Could not refresh — showing the last loaded list." />
+              </CalloutActions>
+            </Callout>
+          )}
+          {listLoad === 'failed' && items.length > 0 && (
+            <Callout variant="error">
+              <CalloutDescription>Could not refresh — showing the last loaded list.</CalloutDescription>
+              <CalloutActions>
                 <Button type="button" variant="link" size="sm" onClick={() => retryList?.()}>
                   Retry
                 </Button>
-              </div>
-            )}
+              </CalloutActions>
+            </Callout>
+          )}
         </div>
 
         <span role="status" className="sr-only">{announcement}</span>
