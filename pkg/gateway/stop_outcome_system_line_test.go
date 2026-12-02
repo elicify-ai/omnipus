@@ -194,6 +194,27 @@ func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 	}
 }
 
+// drainStopNoticeInputs collects every frame currently queued on the fixture's
+// connection send channel. Moved here from stop_notice_consumer_test.go
+// (brief 11 W8): the landing-1 consumer tests it served pinned the D68-removed
+// stop_notice centre carrier and were deleted with D68's landing; the helper
+// is carrier-agnostic and stays for the system-line tests. (That file's
+// fixture note survives its deletion as history: tests/e2e/fixtures/
+// stop-notice-frames.json holds the retired flat `notification` frame shape
+// and remains Team B's SPA input to regenerate, not this pack's pairing.)
+func drainStopNoticeInputs(t *testing.T, f *stopHelperApprovalFixture) []any {
+	t.Helper()
+	frames := make([]any, 0)
+	for {
+		select {
+		case raw := <-f.wc.sendCh:
+			frames = append(frames, raw)
+		default:
+			return frames
+		}
+	}
+}
+
 // TestStopLine_SecondStopAppendsSecondLine pins the CA 12:33Z analogue for
 // the new carrier: stop_notice carried no coalesce key, and the system line
 // keeps that shape — a second failed Stop appends a SECOND warning line, no
@@ -220,7 +241,8 @@ func TestStopLine_SecondStopAppendsSecondLine(t *testing.T) {
 	assertStopSystemLine(t, frames[0], owner, "second stop")
 	assertStopSystemLine(t, frames[1], owner, "first stop")
 	for _, raw := range frames {
-		rawBytes := raw.([]byte)
+		rawBytes, ok := raw.([]byte)
+		require.True(t, ok, "each drained frame arrives as raw JSON bytes")
 		var frame struct {
 			Line map[string]any `json:"line"`
 		}

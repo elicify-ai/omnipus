@@ -29,13 +29,19 @@ import (
 )
 
 func TestWireLLMError_MessageAssembledReplacesProviderMessage(t *testing.T) {
+	// The error goes through the REAL translation seam (W7 logic): the
+	// assembled-sentence flag is a property of the assembled path, so the
+	// fixture must carry what the assembly produced — not a hand-built
+	// literal that never assembled anything.
+	pe := &ProviderError{
+		Status: 502, Body: `{"error":{"message":"upstream connect error"}}`,
+		Provider: "openrouter", Model: "primary-m", RequestID: "req-1",
+	}
+	llm := TranslateLLMError(pe, "OpenRouter answered with an error.")
 	payload := ErrorPayload{
-		Code:    "provider_error",
-		Message: "OpenRouter answered with an error.",
-		ProviderError: &ProviderError{
-			Status: 502, Body: "upstream connect error",
-			Provider: "openrouter", Model: "primary-m", RequestID: "req-1",
-		},
+		Code:          string(llm.Code),
+		Message:       llm.Message,
+		ProviderError: pe,
 	}
 	wire := WireLLMError(payload)
 	raw, err := json.Marshal(wire)
@@ -71,12 +77,16 @@ func TestPersistedErrorEntry_Landing2Fields(t *testing.T) {
 		transcriptSessionID: meta.ID,
 		transcriptStore:     store,
 	}
-	llm := LLMError{
-		Code:     CodeProviderError,
-		Message:  "OpenRouter answered with an error.",
+	// The error goes through the REAL translation seam (W7, developer's
+	// finding): a hand-built literal would carry no provider words and no
+	// class, so the persisted asserts below could pass on an empty-key
+	// coincidence. A 502 with a provider body is the §7.4 API-class row —
+	// provider_says is the provider's own masked words (§13.3) and the class
+	// is api (§14.1).
+	llm := TranslateLLMError(&ProviderError{
+		Status: 502, Body: `{"error":{"message":"upstream connect error"}}`,
 		Provider: "openrouter", Model: "primary-m", RequestID: "req-1",
-		Detail: "opaque live diagnostics",
-	}
+	}, "OpenRouter answered with an error.")
 	ts.persistErrorTranscript("error", "provider_call", llm, llm.Message, true)
 
 	entries, err := store.ReadTranscript(meta.ID)
@@ -92,8 +102,10 @@ func TestPersistedErrorEntry_Landing2Fields(t *testing.T) {
 		"§11.4 item 5: the renamed flag leaves no alias in the persisted shape")
 	assert.Contains(t, string(raw), `"provider_says"`,
 		"§11.4 item 5: provider_says is persisted and replayed")
-	assert.Contains(t, string(raw), `"failure_class"`,
-		"§11.4 item 5: failure_class is persisted and replayed")
+	assert.Contains(t, string(raw), "upstream connect error",
+		"§13.3: provider_says carries the provider's OWN words from the failing call — not an empty key")
+	assert.Contains(t, string(raw), `"failure_class":"api"`,
+		"§11.4 item 5 + §14.1: failure_class is persisted with the API class of this 502 row")
 	assert.Contains(t, string(raw), `"host"`,
 		"§11.4 item 5: facts.host is persisted (the final sentence names it, D64)")
 

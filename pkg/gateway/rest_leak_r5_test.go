@@ -264,9 +264,35 @@ func r5ConnectStopNotices(t *testing.T, h *WSHandler, wc *wsConn) {
 	h.agentLoop.SetEventSyncTap(func(event agent.Event) { forwardStopTestEvent(h, wc, event) })
 }
 
-// F1: a WebSocket Stop whose lifecycle journal cannot be opened reports fixed
-// notice text - no session id, path or OS error in the prose. The generated
-// notification's session_id is correlation metadata, not failure text.
+// r5SystemLineTexts decodes every system_line frame in a drained frame dump
+// and returns its line texts in order — the D68 Stop-outcome carrier (§11.2).
+func r5SystemLineTexts(t *testing.T, frames string) []string {
+	t.Helper()
+	var texts []string
+	for _, raw := range strings.Split(frames, "\n") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var frame struct {
+			Type string `json:"type"`
+			Line *struct {
+				Text string `json:"text"`
+			} `json:"line"`
+		}
+		if json.Unmarshal([]byte(raw), &frame) != nil || frame.Type != "system_line" || frame.Line == nil {
+			continue
+		}
+		texts = append(texts, frame.Line.Text)
+	}
+	return texts
+}
+
+// F1 (landing 2): a WebSocket Stop whose lifecycle journal cannot be opened
+// still reports its outcome to its chat — as the §11.2 system line(s) with
+// the frozen §13.2 sentences (D68) — and no session id, path or OS error
+// appears anywhere on the wire. The frozen sentence is fixed text by
+// construction; r5AssertClean is the belt over the whole drain.
 func TestR5_F1_WebSocketStopFailureIsFixedText(t *testing.T) {
 	h := r5NewWSHandler(t)
 	lc := session.NewLifecycleStore(t.TempDir())
@@ -283,18 +309,23 @@ func TestR5_F1_WebSocketStopFailureIsFixedText(t *testing.T) {
 	h.handleCancelWithScope(wc, sid, false)
 
 	frames := drainConnFrames(wc)
-	var notice gen.NotificationCreatedFrame
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(frames)), &notice))
-	require.Equal(t, "notification_created", notice.Type, "the Stop failure must still be reported: %s", frames)
-	require.Equal(t, "stop_notice", notice.Notification.Type)
-	require.Equal(t, strPtr(sid), notice.Notification.Target.SessionId)
-	require.NotNil(t, notice.Notification.Body)
-	assert.Equal(t, "cancel failed: the Stop request could not be completed. Details are in the server log.", *notice.Notification.Body)
-	r5AssertClean(t, *notice.Notification.Body, sid, lc.Dir())
+	lines := r5SystemLineTexts(t, frames)
+	require.NotEmpty(t, lines, "the Stop failure must still be reported to its chat (D68 carrier), got: %s", frames)
+	frozen := []string{stopLinePartial, stopLineSettled, stopLineLatch, stopLineFailed, stopLineApproved}
+	for i, text := range lines {
+		assert.Contains(t, frozen, text,
+			"line %d: the Stop-outcome prose is one of the frozen §13.2 sentences — fixed text, got %q", i, text)
+		// The PROSE names no session id, path or OS error — the frame's own
+		// session_id correlation field is the documented contract carrier and
+		// stays (as in the landing-1 shape of this test).
+		r5AssertClean(t, text, sid, lc.Dir())
+	}
+	assert.NotContains(t, frames, `"stop_notice"`, "D68: a Stop outcome rides no centre carrier")
 	r5AssertClean(t, frames, lc.Dir())
 }
 
-// F4: the settled-Stop failure notice names no session id.
+// F4 (landing 2): the settled-Stop failure names no session id — its line is
+// the frozen §13.2 settled sentence (D68 carrier).
 func TestR5_F4_StopSettledFailureNoticeNamesNoSession(t *testing.T) {
 	h := r5NewWSHandler(t)
 	wc := makeTestConn()
@@ -303,18 +334,14 @@ func TestR5_F4_StopSettledFailureNoticeNamesNoSession(t *testing.T) {
 	require.NotNil(t, hooks.OnStopSettled)
 	hooks.OnStopSettled("session_r5settled0001", errors.New("boom"))
 	frames := drainConnFrames(wc)
-	var notice gen.NotificationCreatedFrame
-	require.NoError(t, json.Unmarshal([]byte(strings.TrimSpace(frames)), &notice))
-	require.Equal(t, "notification_created", notice.Type, frames)
-	require.Equal(t, "stop_notice", notice.Notification.Type)
-	// The frame's own session_id correlation field is the documented contract
-	// carrier and stays; the prose must not repeat it.
-	require.Equal(t, strPtr("session_r5settled0001"), notice.Notification.Target.SessionId)
-	require.NotNil(t, notice.Notification.Body)
-	assert.NotContains(t, *notice.Notification.Body, "session_r5settled0001")
-	assert.Contains(t, strings.ToLower(*notice.Notification.Body), "stop")
-	assert.Equal(t, "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.", *notice.Notification.Body)
-	r5AssertClean(t, *notice.Notification.Body, "session_r5settled0001")
+	lines := r5SystemLineTexts(t, frames)
+	require.Len(t, lines, 1, "the settled failure is one system line (§11.2), got: %s", frames)
+	// The frozen sentence carries no session id — fixed text by construction;
+	// the frame's own session_id correlation field stays (documented carrier).
+	assert.Equal(t, stopLineSettled, lines[0], "§13.2: the settled line is the frozen sentence")
+	r5AssertClean(t, lines[0], "session_r5settled0001")
+	assert.NotContains(t, frames, `"stop_notice"`, "D68: a Stop outcome rides no centre carrier")
+	r5AssertClean(t, frames)
 }
 
 // F1: the knowledge-base detection diagnostic travels inside an HTTP 200; its

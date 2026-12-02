@@ -3,8 +3,8 @@
 //
 // The masker is landing-1's scrubDetailText — the spec names it as the
 // function to extend/export. Every DS-SEC row is driven through it with
-// a registered value installed via logger.SetSensitiveValueReplacer
-// (M1's registration seam). Expected outcome per row: rows 1–12 and 15
+// the value registered through logger.SetSensitiveMaskValues (the M1/M2
+// registration seam, brief 11 W6). Expected outcome per row: rows 1–12 and 15
 // masked (the secret gone, "[redacted]" there), row 13 the documented
 // limit (D82: output EQUALS input), row 14 the failure path (the text
 // is dropped downstream — at masker level only the no-panic control is
@@ -19,7 +19,6 @@
 package agent
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,7 +31,10 @@ func TestMaskingContract(t *testing.T) {
 	// characters (also M6-shaped, so M1's registration is what catches
 	// it — pinning that M6 alone would too is the row-11 run assert).
 	registered := "Qw7zR4mKp9Xw2NbVc5TjH3dYq"
-	restore := logger.SetSensitiveValueReplacer(strings.NewReplacer(registered, "[redacted]"))
+	// Registered through the M1/M2 masker set (the route §15.1 gives a
+	// credential value; brief 11 W6 — the log replacer alone never feeds the
+	// masking contract under test).
+	restore := logger.SetSensitiveMaskValues([]string{registered})
 	t.Cleanup(restore)
 
 	// DS-SEC rows 1–12: input, and the secret substring that must not
@@ -62,7 +64,7 @@ func TestMaskingContract(t *testing.T) {
 	// run between the value's characters, because the whole response is
 	// masked before any selection — D81). No 4+-character fragment may
 	// survive, and [redacted] must appear.
-	restore2 := logger.SetSensitiveValueReplacer(strings.NewReplacer("AbC123xyz987Qwe", "[redacted]"))
+	restore2 := logger.SetSensitiveMaskValues([]string{"AbC123xyz987Qwe"})
 	t.Cleanup(restore2)
 	splitValue := "AbC123xyz987Qwe"
 	got := scrubDetailText("upstream rejected key AbC123x\nyz987Qwe for this account")

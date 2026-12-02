@@ -168,10 +168,15 @@ func reviewPartialApprovalDiscovery(t *testing.T) {
 	require.Equal(t, ApprovalStatePending, f.state(bad.ApprovalID), "unreadable branch must not be falsely reported cancelled")
 	var visible bool
 	for _, frame := range reviewDrainErrors(t, f) {
-		visible = visible || strings.Contains(frame.Message, "helper sessions could not be listed")
+		// D68 (brief 11 W8): the visible report of an incomplete discovery is
+		// the frozen §13.2 partial line; the operational summary ("helper
+		// sessions could not be listed") went to the logs and the non-web
+		// channels. The public surface still names no storage path.
+		visible = visible || strings.Contains(frame.Message, stopLinePartial)
 		assert.NotContains(t, frame.Message, journal, "public failure must not leak raw storage paths")
 	}
-	assert.True(t, visible, "Stop must visibly report incomplete helper approval discovery")
+	assert.True(t, visible,
+		"Stop must visibly report incomplete helper approval discovery — the §13.2 partial line (D68 carrier)")
 	report, _, outcome, _, stopErr := f.h.requestScopedStop(f.wc, parent, false)
 	require.Error(t, stopErr, "original discovery error must be returned, not only logged")
 	assert.ErrorIs(t, stopErr, pathError.Err, "retain the real platform-specific storage error")
@@ -230,7 +235,7 @@ func reviewApprovalRace(t *testing.T, approveWins bool) {
 		wantState = "approved"
 		var approvedNotice bool
 		for _, frame := range notices {
-			approvedNotice = approvedNotice || frame.Message == "Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run."
+			approvedNotice = approvedNotice || frame.Message == stopLineApproved
 		}
 		assert.True(t, approvedNotice, "Stop outcome must disclose that Approve already won")
 	}
@@ -364,12 +369,22 @@ func reviewDrainStopFrames(t *testing.T, f *stopHelperApprovalFixture) ([]review
 			switch frame.Type {
 			case "error":
 				notices = append(notices, reviewStopNotice{Message: frame.Message})
+			case "system_line":
+				// D68 (brief 11 W8): the Stop outcome is one system line in
+				// the chat — its frozen §13.2 sentence is the notice text now.
+				var line struct {
+					Line *struct {
+						Text string `json:"text"`
+					} `json:"line"`
+				}
+				require.NoError(t, json.Unmarshal(raw, &line))
+				require.NotNil(t, line.Line, "the system_line frame carries its line")
+				notices = append(notices, reviewStopNotice{Message: line.Line.Text})
 			case "notification_created":
 				var notice generated.NotificationCreatedFrame
 				require.NoError(t, json.Unmarshal(raw, &notice))
-				require.Equal(t, "stop_notice", notice.Notification.Type)
-				require.NotNil(t, notice.Notification.Body)
-				notices = append(notices, reviewStopNotice{Message: *notice.Notification.Body})
+				require.NotEqual(t, "stop_notice", notice.Notification.Type,
+					"D68: a Stop outcome may never ride the centre carrier again")
 			case "tool_approval_resolved":
 				var resolved generated.ToolApprovalResolvedFrame
 				require.NoError(t, json.Unmarshal(raw, &resolved))

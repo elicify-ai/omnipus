@@ -1,29 +1,32 @@
 // failure_class_dataset_test.go — T-10 and T-11 for landing 2 (spec
 // a97d2d388 §14.1, §19 rows T-10/T-11; DS-NET; FR-063; SC-007).
 //
-// T-10 (DS-NET): one pure function in pkg/providers maps a failed,
-// DISPATCHED provider attempt to (failure_class, reason) — network|api|
-// unknown per the §14.1 table — independent of providers.ClassifyError,
-// and nothing in retry, cooldown or failover reads its result (FR-063).
-// The function does not exist yet, so the probe below is the RED gate:
-// it fails BLOCKED naming §14.1 and the DS-NET table it must satisfy.
-// The dsNetTable behind the probe is the spec-derived oracle the landed
-// function is asserted against (CHECK mutates against these rows).
+// T-10 (DS-NET): the pure §14.1 classifier pkg/providers::ClassifyFailure
+// maps a failed, DISPATCHED provider attempt to (failure_class, reason) —
+// network|api|unknown per the DS-NET table — independent of
+// providers.ClassifyError, and nothing in retry, cooldown or failover reads
+// its result (FR-063).
 //
-// T-11 (FR-063, SC-007 "retry/fallback outcomes 100% equal to
-// pre-change"): the baseline half runs today — the real FallbackChain's
-// outcomes for an api-shaped and a network-shaped failure are pinned as
-// the pre-change characterization baseline (labelled as such); the
-// class-flip axis (flip only the failure class, outcomes must stay
-// equal, cancellation and partial output included) needs the T-10
-// function, so it sits behind the probe and is written with it.
+// WIRING (brief 11, developer finding W5): every DS-NET row drives the REAL
+// ClassifyFailure with a real error value (the spec's "Input (attempt
+// outcome)" column turned into the error the adapter would actually
+// produce), and the expected class/reason derive from the DS-NET table
+// verbatim. On a landing-1-only tree this file does not compile — the
+// missing symbol is the red, loudly; from the landing-2 tree that merges
+// this branch it compiles and runs every row.
+//
+// Rows 19–24 of DS-NET are "not observed": those outcomes never produce a
+// dispatched-attempt error, so there is no input the classifier could
+// receive — they are pinned as comments here (19, 21–24) plus the
+// machine-checkable half of row 20 (cancellation classifies to ok=false).
 package providers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
-	"os"
-	"strings"
+	"fmt"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -32,84 +35,103 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
 
-// dsNetTable is DS-NET verbatim (spec a97d2d388): input observation →
-// expected class/reason. Rows 19–24 are "not observed" (no class, no
-// log, no incident); row 25 is the stated adapter-encode limit
-// (unknown/unknown, WARN, no incident).
-var dsNetTable = []struct{ row, input, class, reason string }{
-	{"1", "dial tcp: lookup api.example.invalid: no such host", "network", "dns_failure"},
-	{"2", "dial tcp 127.0.0.1:9: connect: connection refused", "network", "connection_refused"},
-	{"3", "connect: network is unreachable", "network", "network_unreachable"},
-	{"4", "tls: handshake failure", "network", "tls_failure"},
-	{"5", "net/http: timeout awaiting response headers", "network", "timed_out"},
-	{"6", "read: connection reset by peer (before headers)", "network", "connection_dropped"},
-	{"7", "200 then unexpected EOF mid-stream (D72)", "network", "connection_dropped"},
-	{"8", "200 then 300 s silence (provider_stalled) (D72)", "network", "timed_out"},
-	{"9", "HTTP 408", "api", "http_status"},
-	{"10", "HTTP 429 rate limit exceeded", "api", "http_status (code rate_limited)"},
-	{"11", "HTTP 402 Insufficient balance", "api", "http_status (quota_billing)"},
-	{"12", "HTTP 500 empty body", "api", "http_status (provider_says absent)"},
-	{"13", `HTTP 503 {"error":{"message":"overloaded"}}`, "api", `http_status (provider_says "overloaded")`},
-	{"14", "HTTP 529", "api", "http_status"},
-	{"15", `200 + stream error event {"type":"error","error":{"message":"Overloaded"}}`, "api", "http_status"},
-	{"16", "HTTP 400 context_length_exceeded", "api", "http_status (chat-only, no incident — D71)"},
-	{"17", "200 with a body that is not the expected response", "api", "invalid_response"},
-	{"18", "a dispatched request failing with an error matching no row", "unknown", "unknown"},
-	{"25", "adapter fails to encode the request after the call started", "unknown", "unknown (WARN, no incident — §14.2 stated limit)"},
+// dsNetTable is DS-NET verbatim (spec a97d2d388): the attempt outcome as a
+// real error value → expected class/reason. The expected values are the
+// spec's "Expected class / reason" column (parentheticals there are prose
+// about the row, not part of the reason value).
+var dsNetTable = []struct {
+	row  string
+	why  string
+	err  error
+	want FailureClass
+	reas string
+}{
+	{"1", "network, DNS", errors.New("dial tcp: lookup api.example.invalid: no such host"), FailureClassNetwork, "dns_failure"},
+	{"2", "network", errors.New("dial tcp 127.0.0.1:9: connect: connection refused"), FailureClassNetwork, "connection_refused"},
+	{"3", "network, local", errors.New("connect: network is unreachable"), FailureClassNetwork, "network_unreachable"},
+	{"4", "network, TLS", errors.New("tls: handshake failure"), FailureClassNetwork, "tls_failure"},
+	{"5", "timeout before response", errors.New("net/http: timeout awaiting response headers"), FailureClassNetwork, "timed_out"},
+	{"6", "network, reset before headers", errors.New("read: connection reset by peer"), FailureClassNetwork, "connection_dropped"},
+	{"7", "D72: 200 then mid-stream EOF", fmt.Errorf("read stream body after 200: %w", io.ErrUnexpectedEOF), FailureClassNetwork, "connection_dropped"},
+	{"8", "D72: 200 then 300 s silence", fmt.Errorf("stream monitor: %w", common.ErrStreamStalled), FailureClassNetwork, "timed_out"},
+	{"9", "API 4xx timeout", &common.ProviderError{Status: 408}, FailureClassAPI, "http_status"},
+	{"10", "API rate limit", &common.ProviderError{Status: 429, Body: "rate limit exceeded"}, FailureClassAPI, "http_status"},
+	{"11", "API quota/billing", &common.ProviderError{Status: 402, Body: "Insufficient balance"}, FailureClassAPI, "http_status"},
+	{"12", "API, empty body", &common.ProviderError{Status: 500}, FailureClassAPI, "http_status"},
+	{"13", "API with provider words", &common.ProviderError{Status: 503, Body: `{"error":{"message":"overloaded"}}`}, FailureClassAPI, "http_status"},
+	{"14", "API, non-standard status", &common.ProviderError{Status: 529}, FailureClassAPI, "http_status"},
+	{"15", "API in-stream error event", &common.StreamProviderError{Code: "provider_error", Message: "Overloaded"}, FailureClassAPI, "http_status"},
+	{"16", "request-specific API (D71: chat-only, no incident)", &common.ProviderError{Status: 400, Body: "context_length_exceeded"}, FailureClassAPI, "http_status"},
+	{"17", "parse failure on a 200", fmt.Errorf("parse response body: %w", &json.SyntaxError{Offset: 1}), FailureClassAPI, "invalid_response"},
+	{"18", "error matching no row", errors.New("the attempt failed in a way no row of the table names"), FailureClassUnknown, "unknown"},
+	{"25", "§14.2 stated limit: encode failure after the call started, before any byte", errors.New("provider adapter failed to encode the request: unsupported field"), FailureClassUnknown, "unknown"},
 }
 
 func TestFailureClassDataset(t *testing.T) {
-	// Probe: the §14.1 pure function does not exist in pkg/providers
-	// today (landing 1 has only ClassifyError, the retry/failover
-	// classifier the spec explicitly says this function is independent
-	// of). Scan the package sources the way the generated-type probe in
-	// pkg/api/generated does.
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err, "SETUP: read the pkg/providers sources")
-	found := false
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(e.Name())
-		require.NoError(t, err, "SETUP: read %s", e.Name())
-		if strings.Contains(string(src), "FailureClass") || strings.Contains(string(src), "failure_class") ||
-			strings.Contains(string(src), "ClassifyFailure") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("BLOCKED: the §14.1 failure-class function is not implemented — required by notifications-spec §14.1 (D72; DS-NET %d rows). One pure function in pkg/providers maps a failed DISPATCHED attempt to (failure_class, reason), independent of ClassifyError (FR-063); rows 19–24 of the table are never observed at all", len(dsNetTable)+6)
-	}
-
-	// Behind the probe (runs once the function lands): every DS-NET row.
 	for _, r := range dsNetTable {
-		class, reason := classifyFailureClassForTest(r.input)
-		assert.Equal(t, r.class, class, "DS-NET row %s (%s): class", r.row, r.input)
-		assert.Equal(t, r.reason, reason, "DS-NET row %s (%s): reason", r.row, r.input)
+		class, reason, ok := ClassifyFailure(r.err)
+		require.True(t, ok, "DS-NET row %s (%s): a dispatched attempt's failure is observed", r.row, r.why)
+		assert.Equal(t, r.want, class, "DS-NET row %s (%s): class", r.row, r.why)
+		assert.Equal(t, r.reas, reason, "DS-NET row %s (%s): reason", r.row, r.why)
 	}
+
+	// DS-NET row 20's machine-checkable half: context cancellation by Stop
+	// during the attempt is NOT a failure — the classifier never observes it
+	// (ok=false, so no caller can log or incident it).
+	class, reason, ok := ClassifyFailure(context.Canceled)
+	assert.False(t, ok, "DS-NET row 20: cancellation by Stop is not observed")
+	assert.Empty(t, class, "row 20: no class for a cancellation")
+	assert.Empty(t, reason, "row 20: no reason for a cancellation")
+	class, reason, ok = ClassifyFailure(fmt.Errorf("dispatch aborted: %w", context.Canceled))
+	assert.False(t, ok, "row 20: a wrapped cancellation is still not observed")
+	assert.Empty(t, class)
+	assert.Empty(t, reason)
+
+	// And nil (no error) is likewise never an observation.
+	_, _, ok = ClassifyFailure(nil)
+	assert.False(t, ok, "nil is not a failure observation")
+
+	// Rows 19, 21–24 ("not observed") have NO classifier input at all: the
+	// own rate limiter denies before dispatch (19), the candidate is skipped
+	// by cooldown (21), the route build fails before dispatch (22), the
+	// inspection-image attachment fails before Chat starts (23), and the
+	// context-window check refuses before p.Chat (24). Each is a pre-dispatch
+	// outcome — an error never reaches ClassifyFailure, which is exactly why
+	// DS-NET marks them "not observed". They are the T-29 producer-scope
+	// rows, not classification rows.
 }
 
-// classifyFailureClassForTest is the seam the landed §14.1 function must
-// plug: it is declared so this file compiles today and is only reachable
-// behind the probe above (which fails first). It currently panics —
-// unreachable while the probe blocks.
-func classifyFailureClassForTest(input string) (class, reason string) {
-	panic("BLOCKED: the §14.1 failure-class seam is not implemented — TestFailureClassDataset's probe gates this call")
-}
-
-// TestRetryDecisionsUnchangedByClass pins FR-063's baseline (SC-007):
-// the real FallbackChain's outcome shape for an api-shaped failure and a
-// network-shaped failure, recorded NOW as the pre-change
-// characterization baseline. When the T-10 class function lands, this
-// dataset must produce byte-identical outcomes — the flip axis (same
-// chain, only the class differs, cancellation and partial output
-// included) is written with the function behind T-10's probe.
+// TestRetryDecisionsUnchangedByClass pins FR-063 (SC-007): the FallbackChain
+// reads nothing from the §14.1 class. The flip axis drives the SAME chain
+// dataset with failure shapes whose CLASSES differ (api vs network, plus the
+// two partial-output shapes: an in-stream provider error and a stalled
+// stream) — the recorded decisions must be identical across all of them,
+// while ClassifyFailure demonstrably assigns different classes to the same
+// inputs. Cancellation rides along as the never-observed control.
 func TestRetryDecisionsUnchangedByClass(t *testing.T) {
-	// characterization test — pins pre-change behaviour as the FR-063
-	// baseline; it is not itself the verification of FR-063 (the flip
-	// axis behind the probe is).
-	drive := func(t *testing.T, primaryErr error) *FallbackResult {
+	api500 := &common.ProviderError{Status: 500, Body: ""}
+	refused := errors.New("dial tcp 127.0.0.1:9: connect: connection refused")
+	streamErr := &common.StreamProviderError{Code: "provider_error", Message: "Overloaded"}
+	stalled := fmt.Errorf("stream monitor: %w", common.ErrStreamStalled)
+
+	// The classes genuinely differ across these shapes — if the chain
+	// decided differently on any of them, FR-063 would be violated.
+	classes := map[string]FailureClass{}
+	for name, err := range map[string]error{"api_500": api500, "network_refused": refused, "stream_error": streamErr, "stalled": stalled} {
+		class, _, ok := ClassifyFailure(err)
+		require.True(t, ok, "%s: the shape is an observed failure", name)
+		classes[name] = class
+	}
+	assert.Equal(t, FailureClassAPI, classes["api_500"], "fixture: the 500 classifies api")
+	assert.Equal(t, FailureClassNetwork, classes["network_refused"], "fixture: the refusal classifies network")
+	assert.Equal(t, FailureClassAPI, classes["stream_error"], "fixture: the in-stream error classifies api (partial output)")
+	assert.Equal(t, FailureClassNetwork, classes["stalled"], "fixture: the stall classifies network (partial output, D72)")
+	require.NotEqual(t, classes["api_500"], classes["network_refused"],
+		"flip axis premise: the driven shapes really carry different classes")
+
+	// The flip: same chain, same dataset, only the failure class differs —
+	// identical decisions, byte for byte.
+	drive := func(t *testing.T, primaryErr error) string {
 		t.Helper()
 		p := &classDatasetScripted{primaryErr: primaryErr}
 		chain := NewFallbackChain(NewCooldownTracker())
@@ -119,45 +141,24 @@ func TestRetryDecisionsUnchangedByClass(t *testing.T) {
 				return p.Chat(ctx, nil, nil, model, nil)
 			})
 		require.NoError(t, err, "chain answers on the final candidate")
-		return res
+		require.NotEmpty(t, res.Attempts, "chain records the failed attempt")
+		primaryFailed := res.Attempts[0].Error != nil
+		return fmt.Sprintf("model=%s content=%s attempts=%d primaryFailed=%t retries=%d",
+			res.Model, res.Response.Content, len(res.Attempts), primaryFailed, res.Retries)
+	}
+	decision := drive(t, api500)
+	for name, shape := range map[string]error{
+		"network_refused": refused, "stream_error": streamErr, "stalled": stalled,
+	} {
+		assert.Equal(t, decision, drive(t, shape),
+			"FR-063: the %s shape flips only the failure class — the chain's decision must stay identical", name)
 	}
 
-	apiShape := drive(t, &common.ProviderError{Status: 500, Body: ""})
-	networkShape := drive(t, errors.New("dial tcp 127.0.0.1:9: connect: connection refused"))
-
-	// Both shapes fail over at once on this dataset (a bare 500 and a
-	// refused connection each classify as an immediate failover in the
-	// raw chain — today's ClassifyError decisions, pinned exactly as the
-	// FR-063 baseline). Equal decisions across an api-shaped and a
-	// network-shaped failure is the pre-change state the flip axis must
-	// preserve: once only the failure class differs, these stay equal.
-	for name, res := range map[string]*FallbackResult{"api_500": apiShape, "network_refused": networkShape} {
-		assert.Equal(t, "final-x", res.Model, "%s: the chain answers on the final candidate", name)
-		assert.Equal(t, "final-x", res.Response.Content, "%s: the answer is the final candidate's", name)
-		require.Len(t, res.Attempts, 1, "%s: the failed primary is abandoned at once (pre-change decision)", name)
-		assert.Error(t, res.Attempts[0].Error, "%s: the primary's failure is recorded", name)
-		assert.Equal(t, 0, res.Retries, "%s: no in-place retry on the answering candidate", name)
-	}
-
-	// The class-flip axis (FR-063 proper) needs the T-10 function:
-	// probe for it and stop BLOCKED when absent, so the axis cannot be
-	// silently counted as covered.
-	probe := false
-	entries, err := os.ReadDir(".")
-	require.NoError(t, err)
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(e.Name())
-		require.NoError(t, err)
-		if strings.Contains(string(src), "FailureClass") || strings.Contains(string(src), "ClassifyFailure") {
-			probe = true
-		}
-	}
-	if !probe {
-		t.Fatalf("BLOCKED: FR-063's class-flip axis cannot be driven — the §14.1 failure-class function (T-10) does not exist yet. The characterization baseline above is pinned; the flip axis (same dataset, only failure_class flipped, outcomes equal incl. cancellation and partial output) is asserted here once the function lands")
-	}
+	// Cancellation is never a class the chain could read (row 20): the
+	// classifier refuses it, so a cancelled attempt cannot enter any
+	// class-driven decision path.
+	_, _, ok := ClassifyFailure(context.Canceled)
+	assert.False(t, ok, "FR-063/row 20: a cancelled attempt carries no class at all")
 }
 
 // classDatasetScripted answers on "final-x" and fails every other model
