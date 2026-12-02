@@ -1,6 +1,6 @@
 // useNotificationPreferences — the one load-and-save path for the
 // notification preferences screens (notifications spec §9.1–§9.3, §7.3):
-// Settings → Notifications (global switches) and Workspace → Settings
+// Profile → Notifications (global switches) and Workspace → Settings
 // ("Notifications for this workspace").
 //
 // Saves are serialised per screen (§9.2): one PATCH in flight; edits made

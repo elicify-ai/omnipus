@@ -123,7 +123,7 @@ export function WorkspaceNotificationsSection({ workspaceId }: { workspaceId: st
         Notifications for this workspace
       </h3>
       <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-        Use global follows Settings → Notifications.
+        Use global follows Profile → Notifications.
       </p>
       {body}
     </section>
