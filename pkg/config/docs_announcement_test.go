@@ -213,25 +213,32 @@ func TestDocs_WindowsAcceptedGVisorSupported(t *testing.T) {
 // applyMemoryCap lets memory only LOWER an operator's cap, so a larger
 // configured value does not lift the floor. The pre-correction text ("Set
 // performance.max_parallel_agents explicitly if the host can safely support
-// more") described a way out the code does not give on such a host. The
-// assertions below pin the corrected paragraph's three load-bearing
-// clauses: the floor's value, the explicit-smaller-applies clause and the
-// cannot-bypass clause.
+// more") described a way out the code does not give on such a host.
+//
+// Round 25 (item 15), second re-aim: the Settings round then rewrote the
+// same paragraph on purpose (8c7def817) — same three facts, new words. This
+// test pins the three load-bearing BEHAVIOURAL facts, not either page's
+// exact sentence: the floor's value (two) stated in the floor sentence
+// itself, an explicit smaller cap still applying, and a larger configured
+// value not lifting the floor. The page is located by the grow-vs-run
+// refusal clause, the one sentence that names the distinction this test
+// exists for.
 func TestDocs_UnmeasurableFloorRefusesToGrowNotToRun(t *testing.T) {
 	root := repoRoot(t)
-	configPage := readHandbookPageContaining(t, root, "does not bypass this memory gate")
+	configPage := readHandbookPageContaining(t, root, "refuses to grow, never to run")
 	configDoc := configPage.body
 
 	// Normalise markdown emphasis, code spans and whitespace so the assertion
 	// is on the SENTENCE, not on how it happens to be marked up.
 	normalised := strings.Join(strings.Fields(strings.NewReplacer("*", "", "`", "").Replace(configDoc)), " ")
 
-	// The floor's value, stated as the count the operator experiences. A
-	// weaker check (does "two" appear anywhere) passes against a page that
-	// mentions two in an unrelated paragraph — the same mutation that went
-	// green on the first attempt of the pre-correction version of this test.
-	if !strings.Contains(normalised, "allows at most two concurrent turns") {
-		t.Errorf("%s does not state the memory floor's value as \"allows at most **two** concurrent turns\".\n\n"+
+	// The floor's value, stated as the count the operator experiences, in
+	// the floor sentence itself. A weaker check (does "two" appear anywhere)
+	// passes against a page that mentions two in an unrelated paragraph —
+	// the same mutation that went green on the first attempt of the
+	// pre-correction version of this test.
+	if !strings.Contains(normalised, "floor of two turns") {
+		t.Errorf("%s does not state the memory floor's value as a floor of two turns.\n\n"+
 			"An operator seeing their third concurrent turn gated needs to recognise the behaviour as the documented floor rather than as a bug; "+
 			"the value has to be stated in the floor sentence, not inferred.", configPage.name)
 	}
@@ -239,18 +246,17 @@ func TestDocs_UnmeasurableFloorRefusesToGrowNotToRun(t *testing.T) {
 	// The operator's explicit cap still applies when it is SMALLER — the
 	// memory gate never RAISES what the operator asked for
 	// (pkg/agent/admission.go::applyMemoryCap).
-	if !strings.Contains(normalised, "An explicit smaller cap still applies") {
+	if !strings.Contains(normalised, "set explicitly still applies") {
 		t.Errorf("%s does not say that an explicit smaller cap still applies under the memory gate.\n\n"+
 			"Without this clause an operator who deliberately configured 1 reads the floor sentence as \"the system will run two anyway\".", configPage.name)
 	}
 
-	// The cannot-bypass clause, as one sentence: a larger configured value
-	// does not lift the memory gate on an unmeasurable or high-pressure host.
-	// This is the correction 8db0c04a0 made; the superseded sentence offered
-	// a way out the code does not give, which is exactly the expensive
-	// misunderstanding this test exists for.
-	if !strings.Contains(normalised, "setting a larger performance.max_parallel_agents value does not bypass this memory gate") {
-		t.Errorf("%s does not contain the cannot-bypass sentence (\"setting a larger performance.max_parallel_agents value does not bypass this memory gate\").\n\n"+
+	// The cannot-bypass clause: a larger configured value does not lift the
+	// memory gate on an unmeasurable or high-pressure host. First stated by
+	// the 8db0c04a0 correction (the superseded sentence had offered a way
+	// out the code does not give) and kept through the Settings rewrite.
+	if !strings.Contains(normalised, "does not lift this floor") {
+		t.Errorf("%s does not say that a larger configured value does not lift the memory floor.\n\n"+
 			"The memory gate is the one cap an operator cannot configure their way out of on a host that cannot be measured or is under pressure "+
 			"(pkg/agent/admission.go::memoryAdmissionCap); the docs must say so in words, because reading the floor as \"set the setting higher\" "+
 			"sends the operator tuning a value that cannot help.", configPage.name)

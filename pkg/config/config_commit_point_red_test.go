@@ -32,6 +32,7 @@ package config_test
 // locks because of a SearXNG repair the file does not need (BE-21-1).
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -229,7 +230,13 @@ func cpRowNoWrite(t *testing.T) {
 	steps := 0
 	res, err = config.UpdateConfigFile(path, noop, config.BeforeRename(func(final map[string]any) error {
 		steps++
-		assert.EqualValues(t, 5, upgradefix.Path(final, cpMaxResultsKeys...), "the step is given the final document")
+		// The writer decodes numbers exactly (brief F1: numbers exact), so the
+		// document holds json.Number, not a Go int — compare the number's
+		// value, never its Go type (spec: change gets the document as
+		// map[string]any; the number type is not fixed).
+		num, ok := upgradefix.Path(final, cpMaxResultsKeys...).(json.Number)
+		require.True(t, ok, "the writer document decodes numbers exactly: want json.Number for max_results, got %T", upgradefix.Path(final, cpMaxResultsKeys...))
+		assert.Equal(t, "5", num.String(), "the step is given the final document")
 		return nil
 	}))
 	require.NoError(t, err)
