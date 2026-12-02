@@ -9,14 +9,47 @@ package notifications
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 func everyone(accounts ...string) Audience {
 	return Audience{Scope: AudienceEveryone, Accounts: accounts}
+}
+
+// captureNotificationsLog redirects the package logger's output to a temp file
+// at the given level for the rest of the test and returns a reader for
+// everything logged so far. It mirrors the established captureLogFile pattern
+// in pkg/agent (boot_sweep_unified_meta_test.go): DisableConsole + SetLevel +
+// EnableFileLogging, restoring the level and file logging on cleanup. The
+// §8.2 rejections are LOUD — one ERROR per rejected event — and the log is
+// the only surface that distinguishes a kind rejection from a silent
+// notify-off gate.
+func captureNotificationsLog(t *testing.T, level logger.LogLevel) func() string {
+	t.Helper()
+	logFile := filepath.Join(t.TempDir(), "notifications-router.log")
+	prevLevel := logger.GetLevel()
+	t.Cleanup(logger.DisableConsole())
+	logger.SetLevel(level)
+	if err := logger.EnableFileLogging(logFile); err != nil {
+		t.Fatalf("EnableFileLogging: %v", err)
+	}
+	t.Cleanup(func() {
+		logger.DisableFileLogging()
+		logger.SetLevel(prevLevel)
+	})
+	return func() string {
+		data, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatalf("read captured log file: %v", err)
+		}
+		return string(data)
+	}
 }
 
 func taskFailedEvent(key string) Event {
@@ -34,16 +67,48 @@ func TestRouter_MapsKindsRejectsUnknownAndRoutesTarget(t *testing.T) {
 	s := newTestStore(t)
 
 	t.Run("unknown_kind_is_rejected_with_nothing_stored_or_pushed", func(t *testing.T) {
-		d := s.Notify(Event{Kind: "not_a_kind", Title: "x", Audience: everyone("dana")})
+		// The target is a VALID task target so that ONLY the kind check can
+		// reject this event. A store-only observable cannot tell that
+		// rejection from the notify-off gate (a kind stripped of its catalogue
+		// row also defaults notify off), so §8.2 step 1's LOUD half is the
+		// oracle: the rejection is one ERROR naming the kind. With the kind
+		// check removed, nothing logs and this subtest fails (mutation probe
+		// m3 proved the silent-drop hole).
+		capture := captureNotificationsLog(t, logger.ERROR)
+		d := s.Notify(Event{
+			Kind: "not_a_kind", Title: "x",
+			Target:   Target{Screen: ScreenTask, WorkspaceID: "ws-1", TaskID: "t-1"},
+			Audience: everyone("dana"),
+		})
 		assert.Empty(t, d, "§8.2 step 1: a kind outside the produced catalogue is rejected")
+		logs := capture()
+		require.Contains(t, logs, "notification kind is not in the catalogue",
+			"§8.2 step 1: the unknown kind is rejected with one ERROR, got log output:\n%s", logs)
+		require.Contains(t, logs, "not_a_kind",
+			"§8.2 step 1: the ERROR names the rejected kind, got log output:\n%s", logs)
 		list, err := s.ListForUser("dana")
 		require.NoError(t, err)
 		assert.Empty(t, list, "§8.2 step 1: nothing stored")
 	})
 
 	t.Run("landing_1_does_not_produce_the_8_incident_kinds", func(t *testing.T) {
-		d := s.Notify(Event{Kind: "provider_unreachable", Title: "x", Audience: everyone("dana")})
+		// Same instrument rule: a valid task target AND the loud §8.2 step-1
+		// rejection, so the rejection this subtest observes is the kind's.
+		capture := captureNotificationsLog(t, logger.ERROR)
+		d := s.Notify(Event{
+			Kind: "provider_unreachable", Title: "x",
+			Target:   Target{Screen: ScreenTask, WorkspaceID: "ws-1", TaskID: "t-1"},
+			Audience: everyone("dana"),
+		})
 		assert.Empty(t, d, "§1.6: the 8 incident, memory and disk kinds have no producer in landing 1")
+		logs := capture()
+		require.Contains(t, logs, "notification kind is not in the catalogue",
+			"§1.6: a not-yet-produced kind is rejected with one ERROR, got log output:\n%s", logs)
+		require.Contains(t, logs, "provider_unreachable",
+			"§1.6: the ERROR names the not-yet-produced kind, got log output:\n%s", logs)
+		list, err := s.ListForUser("dana")
+		require.NoError(t, err)
+		assert.Empty(t, list, "§1.6: nothing stored for a not-yet-produced kind")
 	})
 
 	t.Run("kind_maps_to_its_6_category_and_severity", func(t *testing.T) {

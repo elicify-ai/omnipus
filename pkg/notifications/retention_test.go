@@ -134,3 +134,42 @@ func TestSweep_ExplicitCallDeletesEverythingDue(t *testing.T) {
 	second := s.Sweep(now)
 	assert.Empty(t, second, "§8.4.3: a repeated sweep/clear changes nothing")
 }
+
+// TestSweep_AgeBoundaryAtExactly30DaysDeletes pins §8.5's age boundary
+// exactly: "every entry with created_at_ms ≥ 30×24h old is deleted" (D80:
+// waiting Needs-you entries included). An entry created EXACTLY 30 days ago
+// at the sweep instant is due — the removal comparison is inclusive. A
+// strict-inequality regression (`<` instead of `<=`) leaves the boundary
+// entry in the file and this test fails. The 30×24h age here is the spec's,
+// written as a literal so a drift of the code's own retention constant away
+// from §8.5 is caught too.
+func TestSweep_AgeBoundaryAtExactly30DaysDeletes(t *testing.T) {
+	s := newTestStore(t)
+	now := time.Now()
+
+	mustCreate(t, s, capEntry("dana", "boundary", "task_finished", true, now.Add(-time.Hour)))
+	// Age the entry to exactly the boundary millisecond, in the file, the way
+	// a real install ages entries between writes.
+	path := s.userFile("dana")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var doc recipientDoc
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	exactBoundary := now.Add(-30 * 24 * time.Hour).UnixMilli()
+	for i := range doc.Items {
+		doc.Items[i].CreatedAtMs = exactBoundary
+	}
+	out, err := json.Marshal(doc)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, out, 0o600))
+
+	removed := removalDeliveries(s.Sweep(now))
+	require.Len(t, removed, 1, "§8.5: an entry exactly 30×24h old is due at the boundary")
+	assert.Equal(t, FrameDeleted, removed[0].Frame, "§7.2: one boundary id is one notification_deleted frame")
+	assert.ElementsMatch(t, []string{"boundary"}, removed[0].RemovedIDs,
+		"§8.5/D80: the boundary entry itself is removed — created ≥ 30 days old is deleted")
+
+	list, _, err := s.List("dana")
+	require.NoError(t, err)
+	assert.Empty(t, list, "§8.5: the exactly-30-day entry does not survive its own boundary")
+}

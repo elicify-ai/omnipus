@@ -48,30 +48,41 @@ func capIDs(t *testing.T, s *Store, recipient string) map[string]bool {
 }
 
 // TestCap_NeverEvictsUnresolvedNeedsYou: the oldest entry overall is an
-// unresolved approval; the 51st creation must evict the oldest handled
-// informational entry instead (§8.5).
+// unresolved approval; eviction must spend the handled entries first and then
+// the older unhandled informational ones — the waiting approval is never a
+// candidate (§8.5). The file crosses the cap by THREE with only TWO handled
+// entries present, so a regression that treats a waiting Needs-you entry as
+// an ordinary eviction candidate must reach past the two handled entries
+// straight into the approval — the oldest non-handled entry in the file — and
+// evict it. (The earlier 49-handled-fillers form let such a regression pass:
+// with every filler handled, the mutation's extra victims were all handled
+// entries too, and the approval was never reached.)
 func TestCap_NeverEvictsUnresolvedNeedsYou(t *testing.T) {
 	s := newTestStore(t)
 
-	// The one unresolved Needs-you entry — oldest in the file.
+	// The one unresolved Needs-you entry — oldest in the file, and under the
+	// regression the third entry the evictor reaches.
 	mustCreate(t, s, capEntry("dana", "n-approval-old", "approval_requested", false, capBase))
-	// 49 handled informational entries, all newer than the approval.
-	for i := 0; i < 49; i++ {
-		mustCreate(t, s, capEntry("dana", "n-info-"+string(rune('a'+i)), "task_finished", true, capBase.Add(time.Duration(i+1)*time.Millisecond)))
+	// Two handled informational entries — the natural first eviction victims.
+	for i := 0; i < 2; i++ {
+		mustCreate(t, s, capEntry("dana", "n-done-"+string(rune('a'+i)), "task_finished", true, capBase.Add(time.Duration(i+1)*time.Millisecond)))
 	}
-	// The 51st creation crosses the cap.
-	mustCreate(t, s, capEntry("dana", "n-info-new", "task_finished", true, capBase.Add(time.Minute)))
+	// Fifty unhandled informational entries, all newer than the approval.
+	for i := 0; i < 50; i++ {
+		mustCreate(t, s, capEntry("dana", "n-info-"+string(rune('a'+i)), "task_failed", false, capBase.Add(10*time.Millisecond+time.Duration(i)*time.Millisecond)))
+	}
 
 	list, err := s.ListForUser("dana")
 	require.NoError(t, err)
-	require.Len(t, list, 50, "§8.5: the cap still bounds handled/informational entries")
+	require.Len(t, list, 50, "§8.5: the cap still bounds the file at 50")
 
 	ids := capIDs(t, s, "dana")
 	assert.True(t, ids["n-approval-old"],
-		"§8.5: an unresolved Needs-you entry is never evicted, not even the oldest")
-	assert.False(t, ids["n-info-a"],
-		"§8.5: eviction removes the oldest handled informational entry")
-	assert.True(t, ids["n-info-new"], "the entry that crossed the cap is kept")
+		"§8.5: an unresolved Needs-you entry is never evicted, not even the oldest entry in the file")
+	assert.False(t, ids["n-done-a"], "§8.5: eviction removes handled entries first")
+	assert.False(t, ids["n-done-b"], "§8.5: eviction removes handled entries first")
+	assert.False(t, ids["n-info-a"], "§8.5: then the oldest unhandled informational entries")
+	assert.True(t, ids["n-info-z"], "the newest entries are kept")
 }
 
 // TestCap_NeedsYouFloodSurvives (S-27, MIN-002): with 51 unresolved

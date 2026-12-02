@@ -183,6 +183,63 @@ func TestNotificationCentreREST(t *testing.T) {
 		}
 	})
 
+	t.Run("delete_store_unwritable_is_500_notification_store_unwritable", func(t *testing.T) {
+		api, store, dir := newNotificationsRESTAPI(t)
+		n := seedCentreEntry(t, store, "sess-9")
+
+		require.NoError(t, os.Chmod(dir, 0o500), "setup: make the store directory unwritable")
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+		resp := notifRESTRequest(t, api, http.MethodDelete, "/api/v1/notifications/"+n.ID, nil)
+		require.Equal(t, 500, resp.Code, "§7.3: a failed delete answers 500, got %d body %s", resp.Code, resp.Body.String())
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+		assert.Equal(t, "notification_store_unwritable", body["code"],
+			"§7.3: the store-write failure carries its code, got body %s", resp.Body.String())
+
+		// §8.6: the failed change leaves the data — the entry is still there.
+		list, err := store.ListForUser("dana")
+		require.NoError(t, err)
+		assert.Len(t, list, 1, "§8.6: the entry survives the failed delete")
+	})
+
+	t.Run("clear_all_store_unwritable_is_500_notification_store_unwritable", func(t *testing.T) {
+		api, store, dir := newNotificationsRESTAPI(t)
+		seedCentreEntry(t, store, "sess-9")
+		// A second DISTINCT entry — seedCentreEntry's coalesce key would merge
+		// a same-key seed into the first (§8.3), and the clear must have more
+		// than one thing to clear.
+		_, err := store.Create(notifications.Notification{
+			Recipient:   "dana",
+			Type:        notifications.TypeScheduleFailed,
+			Title:       `Scheduled task "Weekly report" failed`,
+			Severity:    notifications.SeverityError,
+			SessionID:   "sess-10",
+			AgentID:     "mia",
+			CoalesceKey: "schedule:job-2",
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, os.Chmod(dir, 0o500), "setup: make the store directory unwritable")
+		t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+		resp := notifRESTRequest(t, api, http.MethodDelete, "/api/v1/notifications", nil)
+		require.Equal(t, 500, resp.Code, "§7.3: a failed clear all answers 500, got %d body %s", resp.Code, resp.Body.String())
+		var body map[string]any
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+		assert.Equal(t, "notification_store_unwritable", body["code"],
+			"§7.3: the store-write failure carries its code, got body %s", resp.Body.String())
+
+		list, err := store.ListForUser("dana")
+		require.NoError(t, err)
+		assert.Len(t, list, 2, "§8.6: the entries survive the failed clear all")
+	})
+}
+
+// TestNotificationPreferencesREST — the preferences endpoints (§9), split
+// from the centre table to stay under the 240-line function budget: the
+// §9.3 codes, the G2 conflict bodies and the DS-PREF rows 5 and 10.
+func TestNotificationPreferencesREST(t *testing.T) {
 	t.Run("prefs_get_lists_exactly_the_11_kinds", func(t *testing.T) {
 		api, _, _ := newNotificationsRESTAPI(t)
 
@@ -315,6 +372,86 @@ func TestNotificationCentreREST(t *testing.T) {
 		require.Equal(t, 200, get.Code)
 		assert.NotContains(t, get.Body.String(), "stop_notice",
 			"§1.6: GET lists only the 11 landing-1 kinds — stop_notice is not among them")
+	})
+}
+
+// TestNotificationPreferencesDSRows — DS-PREF rows 5 and 10 (S-37): the
+// inherit drop and the deleted-workspace drop, split out to stay under the
+// 240-line function budget.
+func TestNotificationPreferencesDSRows(t *testing.T) {
+	t.Run("prefs_patch_last_override_inherit_drops_the_workspace", func(t *testing.T) {
+		api, _, _ := newNotificationsRESTAPI(t)
+		// Workspace existence is resolved from <home>/workspaces/<id>.json
+		// (rest_workspaces.go readWorkspaceFile); the test wires its own home.
+		api.homePath = t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(api.homePath, "workspaces"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(api.homePath, "workspaces", "ws-1.json"),
+			[]byte(`{"id":"ws-1","name":"WS 1"}`), 0o600), "setup: workspace ws-1 exists")
+
+		first := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"workspaces":    map[string]any{"ws-1": map[string]any{"task_failed": map[string]any{"popup": "off"}}},
+		})
+		require.Equal(t, 200, first.Code, "setup: the override is accepted, got %d body %s", first.Code, first.Body.String())
+
+		stored := notifPrefsRequest(t, api, http.MethodGet, nil)
+		require.Equal(t, 200, stored.Code)
+		var before generated.NotificationPreferences
+		require.NoError(t, json.Unmarshal(stored.Body.Bytes(), &before))
+		require.Contains(t, before.Workspaces, "ws-1", "setup: the stored override is present before the inherit")
+
+		// DS-PREF row 5 (S-37): setting the workspace's LAST override back to
+		// inherit removes that override, and a workspace whose fields are all
+		// inherit is dropped (§9.1).
+		second := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 1,
+			"workspaces":    map[string]any{"ws-1": map[string]any{"task_failed": map[string]any{"popup": "inherit"}}},
+		})
+		require.Equal(t, 200, second.Code, "§9.2: inherit is accepted, got %d body %s", second.Code, second.Body.String())
+		var after generated.NotificationPreferences
+		require.NoError(t, json.Unmarshal(second.Body.Bytes(), &after))
+		assert.Empty(t, after.Workspaces,
+			"DS-PREF row 5/§9.1: a workspace whose fields are all inherit is dropped")
+		assert.Equal(t, int64(2), after.Revision, "§9.1: the accepted update bumps the revision")
+
+		// The drop is persisted in the file, not just echoed in the response.
+		reget := notifPrefsRequest(t, api, http.MethodGet, nil)
+		require.Equal(t, 200, reget.Code)
+		var persisted generated.NotificationPreferences
+		require.NoError(t, json.Unmarshal(reget.Body.Bytes(), &persisted))
+		assert.Empty(t, persisted.Workspaces,
+			"DS-PREF row 5: the workspace stays dropped after a reload of the record")
+	})
+
+	t.Run("prefs_patch_drops_override_of_deleted_workspace_on_next_save", func(t *testing.T) {
+		api, _, _ := newNotificationsRESTAPI(t)
+		api.homePath = t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(api.homePath, "workspaces"), 0o700))
+		wsFile := filepath.Join(api.homePath, "workspaces", "ws-1.json")
+		require.NoError(t, os.WriteFile(wsFile, []byte(`{"id":"ws-1","name":"WS 1"}`), 0o600))
+
+		first := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"workspaces":    map[string]any{"ws-1": map[string]any{"task_failed": map[string]any{"notify": "off"}}},
+		})
+		require.Equal(t, 200, first.Code, "setup: the override is accepted while the workspace exists, got %d", first.Code)
+
+		// The workspace is deleted. DS-PREF row 10 (S-37): the NEXT accepted
+		// update drops the stale override — that update need not name ws-1.
+		require.NoError(t, os.Remove(wsFile), "setup: delete the workspace")
+
+		second := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 1,
+			"global":        map[string]any{"task_started": map[string]any{"popup": true}},
+		})
+		require.Equal(t, 200, second.Code, "§9.2: the next update is accepted, got %d body %s", second.Code, second.Body.String())
+
+		reget := notifPrefsRequest(t, api, http.MethodGet, nil)
+		require.Equal(t, 200, reget.Code)
+		var prefs generated.NotificationPreferences
+		require.NoError(t, json.Unmarshal(reget.Body.Bytes(), &prefs))
+		assert.NotContains(t, prefs.Workspaces, "ws-1",
+			"DS-PREF row 10: an override for a deleted workspace is dropped on the next accepted save")
 	})
 }
 

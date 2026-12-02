@@ -16,9 +16,11 @@
 // session — becomes a stop_notice centre entry for the person who pressed
 // Stop only, carried as one notification_created frame that opens the chat,
 // never as a terminal chat error and never with a pop-up. A latch expiry
-// with NO session cannot open a chat (§7.6: chat needs session_id), so §8.2
-// rejects the event — nothing stored, nothing pushed; the gap that the
-// person is then never told is reported, not papered over here. An approved
+// with NO session cannot open a chat (§7.6: chat needs session_id), so it
+// stores nothing and pushes nothing; CA ruling 2026-12-02 14:13Z (recorded
+// b639524) ACCEPTED that shape for landing 1 with one guard — publishStopNotice
+// must log an ERROR naming the recipient and the stop class, pinned by
+// stop_notice_empty_session_test.go. An approved
 // outcome that stopped nothing, and a notice with no authenticated
 // recipient, produce nothing, as today. The real_turn_error_control case
 // keeps its error frame: a real turn failure is terminal and unrelated to
@@ -78,8 +80,10 @@ func TestStopOutcomes_ReachTheirPersonThroughTheCentre(t *testing.T) {
 		{"latch_expired", 1, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.buildCancelHooks(f.wc).OnLatchExpired(agent.CancelScope{SessionID: owner}, agent.CancelCanceller{UserID: f.wc.userID, Channel: "web"})
 		}},
-		// §7.6/§8.2: a stop notice with no session cannot open a chat, so the
-		// router rejects the event — nothing stored, nothing pushed.
+		// §7.6: a stop notice with no session cannot open a chat — nothing
+		// stored, nothing pushed. CA ruling 14:13Z accepted this shape for
+		// landing 1; its ERROR-log guard is pinned by
+		// stop_notice_empty_session_test.go.
 		{"latch_no_session", 0, false, func(t *testing.T, f *stopHelperApprovalFixture, _ string) {
 			f.h.buildCancelHooks(f.wc).OnLatchExpired(agent.CancelScope{Channel: "webchat", ChatID: "old-chat"}, agent.CancelCanceller{UserID: f.wc.userID, Channel: "web"})
 		}},
