@@ -200,6 +200,14 @@ func (o *packageRecoveryOps) RemovePublished(agentID string) error {
 	return err
 }
 
+// RemoveImportedFiles is omnpkg.ImportedFilesRemover: an agent an unfinished
+// multi-agent import published and whose record is already deleted again
+// loses only the import's own files, and its folder when that is then empty,
+// by the live undo's rule (removeImportedFiles): files a person put there stay.
+func (o *packageRecoveryOps) RemoveImportedFiles(agentID string) error {
+	return removeImportedFiles(o.home, agentID)
+}
+
 func (o *packageRecoveryOps) PendingIDs() ([]string, error) {
 	entries, err := os.ReadDir(o.store().Dir())
 	if errors.Is(err, os.ErrNotExist) {

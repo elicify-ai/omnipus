@@ -45,6 +45,18 @@ type PublishedRemover interface {
 	RemovePublished(agentID string) error
 }
 
+// ImportedFilesRemover is the store edge that undoes an agent an unfinished
+// import of slice B2 published and that is already deleted again: its record
+// is gone and no pending record is left (the live undo's delete cascade
+// removed the record, but the import's own files never went). It removes only
+// the import's own files and the folder when it is then empty, the rule the
+// live undo applies: files a person put in the folder stay (B2A-18; docs
+// "Files you put in an agent's folder are kept"). Recovery through ops that
+// do not implement it keeps S1a's whole-folder discard.
+type ImportedFilesRemover interface {
+	RemoveImportedFiles(agentID string) error
+}
+
 // Recovery audit messages (FR-062: one audit entry per recovered import).
 const (
 	RecoveryFinishedMessage   = "import completed at start-up"
@@ -140,9 +152,11 @@ func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Reco
 // agent is published the import was committed and the journal is only closed
 // as done, nothing else changes; otherwise the whole import is undone in
 // reverse order, continuing past failures: a published agent through
-// PublishedRemover, any other through the leave of the journal's workspace and
-// S1a's discard. A failed step leaves the journal rollback_incomplete for the
-// next start.
+// PublishedRemover, a pending one through the leave of the journal's workspace
+// and S1a's discard, and one with neither record (published, then deleted
+// again: B2A-18 "counts as removed") through the leave and
+// ImportedFilesRemover, so a person's files in its folder are kept. A failed
+// step leaves the journal rollback_incomplete for the next start.
 func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	ids := j.IDs()
 	published := make([]bool, len(ids))
@@ -161,6 +175,15 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 		rep.Finished = append(rep.Finished, stagingID)
 		return
 	}
+	pendingIDs, err := ops.PendingIDs()
+	if err != nil {
+		fail(fmt.Errorf("list pending records: %w", err))
+		return
+	}
+	pending := make(map[string]bool, len(pendingIDs))
+	for _, id := range pendingIDs {
+		pending[id] = true
+	}
 	var errs []error
 	for i := len(ids) - 1; i >= 0; i-- {
 		id := ids[i]
@@ -175,7 +198,11 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 			}
 			continue
 		}
-		if err := rollbackRecovered(j.WorkspaceID, id, ops, ops.DiscardPending); err != nil {
+		discard := ops.DiscardPending
+		if remover, ok := ops.(ImportedFilesRemover); ok && !pending[id] {
+			discard = remover.RemoveImportedFiles
+		}
+		if err := rollbackRecovered(j.WorkspaceID, id, ops, discard); err != nil {
 			errs = append(errs, fmt.Errorf("undo pending agent %s: %w", id, err))
 		}
 	}

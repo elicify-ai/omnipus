@@ -86,9 +86,9 @@ func runExport(cmd *cobra.Command, opts Options, agentRefs []string, out string,
 	names := make([]string, 0, len(agentRefs))
 	refOf := make(map[string]string, len(agentRefs))
 	for _, ref := range agentRefs {
-		target, err := resolveAgent(roster, ref)
-		if err != nil {
-			return fail(cmd, exitFailed, "%v", err)
+		target, resolveErr := resolveAgent(roster, ref)
+		if resolveErr != nil {
+			return fail(cmd, exitFailed, "%v", resolveErr)
 		}
 		if first, dup := refOf[target.Id]; dup {
 			return fail(cmd, exitFailed, "--agent %q and --agent %q are the same agent (%s); name each agent once",

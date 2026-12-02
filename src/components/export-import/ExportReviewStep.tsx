@@ -50,6 +50,8 @@ export function planExpired(plan: PackageExportPlan): boolean {
 
 interface ExportReviewStepProps {
   planId: string
+  /** The agents chosen on Choose, in chosen order; handed back by Back when the review could not be read. */
+  chosenIds?: string[]
   onBack: (agentIds?: string[]) => void
   onDownload: () => void
   onExpired: () => void
@@ -121,7 +123,7 @@ function SecretRows({ secrets }: { secrets: PackageExportPlan['needs_secrets'] }
   )
 }
 
-export function ExportReviewStep({ planId, onBack, onDownload, onExpired }: ExportReviewStepProps) {
+export function ExportReviewStep({ planId, chosenIds, onBack, onDownload, onExpired }: ExportReviewStepProps) {
   // Never retried: a 404 is the answer (the review is gone), and a network
   // failure gets an explicit Retry.
   const planQuery = useQuery({
@@ -157,7 +159,7 @@ export function ExportReviewStep({ planId, onBack, onDownload, onExpired }: Expo
           <CalloutDescription>{PACKAGE_TEXT.readFailed}</CalloutDescription>
         </Callout>
         <div className="flex flex-wrap gap-[var(--space-2)]">
-          <Button variant="outline" onClick={() => onBack()}>
+          <Button variant="outline" onClick={() => onBack(chosenIds)}>
             Back
           </Button>
           <Button onClick={() => void planQuery.refetch()}>Retry</Button>
@@ -183,11 +185,10 @@ export function ExportReviewStep({ planId, onBack, onDownload, onExpired }: Expo
       {plan.elements.map((element) => (
         <div key={element.source_id} className="flex flex-col gap-[var(--space-2)]">
           {several ? (
-            <h3 className={sectionTitle}>
-              {element.name}
-              {' · '}
-              <span className="font-normal text-[var(--color-muted)]">{KIND_LABELS[element.kind]}</span>
-            </h3>
+            <div className="flex flex-wrap items-baseline gap-x-[var(--space-2)]">
+              <h3 className={sectionTitle}>{element.name}</h3>
+              <span className="text-[var(--color-muted)]">{`· ${KIND_LABELS[element.kind]}`}</span>
+            </div>
           ) : (
             <p className={bodyText}>
               <span className="font-semibold">{element.name}</span>

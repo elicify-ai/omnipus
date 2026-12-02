@@ -570,12 +570,13 @@ func (p *packageApplyRun) undo(w http.ResponseWriter, cause error, failed int, l
 		g := p.agents[i]
 		switch {
 		case g.published:
-			row, err := p.removePublished(g)
+			row, ok, err := p.removePublished(g)
+			if ok {
+				removed[i] = &row
+			}
 			if err != nil {
 				u.fail(packageUndoStepRemove, g.id(), fmt.Errorf("remove agent %s: %w", g.id(), err), omnpkg.LeftoverAgentRecord)
-				continue
 			}
-			removed[i] = &row
 		case i == failed:
 			p.compensate(u, g, leave)
 		default:
@@ -614,8 +615,12 @@ func (p *packageApplyRun) compensate(u *packageUndo, g *packageApplyAgent, leave
 }
 
 // removePublished removes one agent this import had already published
-// through the landed cascade (B2A-18) and reports the cascade's counts.
-func (p *packageApplyRun) removePublished(g *packageApplyAgent) (gen.PackageImportRemovedAgent, error) {
+// through the landed cascade (B2A-18) and reports the cascade's counts. When
+// the removal fails after the cascade already did work (for example a cleanup
+// failure after its chats were deleted, FR-037: the record stays), the row
+// still comes back with the error, so the answer and the audit entry name the
+// work that is gone (B2A-21); ok is false when there is no such work to name.
+func (p *packageApplyRun) removePublished(g *packageApplyAgent) (row gen.PackageImportRemovedAgent, ok bool, err error) {
 	ctx := p.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -623,15 +628,18 @@ func (p *packageApplyRun) removePublished(g *packageApplyAgent) (gen.PackageImpo
 	res, err := removeImportedAgent(p.a.homePath, g.id(), p.a.deleteCascadeStore(), func(sessionID string) string {
 		return p.a.stopBeforeDeleteFor(ctx, sessionID, p.actor)
 	})
-	if err != nil {
-		return gen.PackageImportRemovedAgent{}, err
-	}
-	return gen.PackageImportRemovedAgent{
+	row = gen.PackageImportRemovedAgent{
 		NewId: g.id(), Name: g.plan.Name,
 		SessionsDeleted: res.SessionsDeleted, SessionsKeptShared: res.SessionsPreservedShared,
 		TasksUnassigned: res.TasksUnassigned, WorkspacesUpdated: res.WorkspacesUpdated,
 		DelegationLinesRemoved: res.EdgesRemoved,
-	}, nil
+	}
+	if err != nil {
+		didWork := res.SessionsDeleted+res.SessionsPreservedShared+res.TasksUnassigned+
+			res.WorkspacesUpdated+res.EdgesRemoved > 0
+		return row, didWork, err
+	}
+	return row, true, nil
 }
 
 // answerUndo writes the undo's audit entry, journal and answer.

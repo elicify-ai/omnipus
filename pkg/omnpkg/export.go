@@ -156,7 +156,7 @@ func withAgentID(err error, id string) error {
 
 // bundleNeedsSecrets lists every agent's needs_secrets rows in bundle order.
 func bundleNeedsSecrets(agents []bundleAgent) []NeedsSecret {
-	out := make([]NeedsSecret, 0)
+	out := make([]NeedsSecret, 0, len(agents))
 	for _, a := range agents {
 		out = append(out, a.needsSecrets(a.id)...)
 	}

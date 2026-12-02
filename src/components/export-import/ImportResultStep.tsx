@@ -116,15 +116,14 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
 }
 
-/** True when the undo removed some work with an agent (any cascade count above zero). */
+/**
+ * True when the undo removed work made with an agent: a chat deleted, a task
+ * assignment removed or a delegation line removed. Its place in a workspace
+ * team (the import itself adds it) and chats kept because shared are not work
+ * removed, so they alone keep the plain undone lead.
+ */
 function removedWork(row: PackageImportRemovedAgent): boolean {
-  return (
-    row.sessions_deleted > 0 ||
-    row.sessions_kept_shared > 0 ||
-    row.tasks_unassigned > 0 ||
-    row.workspaces_updated > 0 ||
-    row.delegation_lines_removed > 0
-  )
+  return row.sessions_deleted > 0 || row.tasks_unassigned > 0 || row.delegation_lines_removed > 0
 }
 
 /** What the cascade removed and kept for one agent; parts with a zero count are left out. */

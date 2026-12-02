@@ -16,7 +16,11 @@ interface ExportView {
   step: ExportStep
   planId?: string
   notice?: string
-  /** The agents chosen before Review, kept when going Back (spec "Back navigation"). */
+  /**
+   * The agents chosen on Choose, in chosen order: carried through Review to
+   * Download (the export posts all of them) and kept when going Back (spec
+   * "Back navigation"). Not in the address: a reload re-reads the review.
+   */
   chosenIds?: string[]
 }
 
@@ -57,21 +61,23 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
           preselect={preselect}
           notice={view.notice}
           initialChosen={view.chosenIds}
-          onReviewed={(planId) => goStep({ step: 'review', planId })}
+          onReviewed={(planId, agentIds) => goStep({ step: 'review', planId, chosenIds: agentIds })}
         />
       )}
       {view.step === 'review' && view.planId && (
         <ExportReviewStep
           planId={view.planId}
+          chosenIds={view.chosenIds}
           onBack={(agentIds) => goStep({ step: 'choose', chosenIds: agentIds })}
-          onDownload={() => goStep({ step: 'download', planId: view.planId })}
+          onDownload={() => goStep({ step: 'download', planId: view.planId, chosenIds: view.chosenIds })}
           onExpired={expired}
         />
       )}
       {view.step === 'download' && view.planId && (
         <ExportDownloadStep
           planId={view.planId}
-          onBackToReview={() => goStep({ step: 'review', planId: view.planId })}
+          chosenIds={view.chosenIds}
+          onBackToReview={() => goStep({ step: 'review', planId: view.planId, chosenIds: view.chosenIds })}
           onExpired={expired}
           onExportAnother={() => goStep({ step: 'choose' }, false)}
           onDone={() => go({ step: 'choose' }, {})}
