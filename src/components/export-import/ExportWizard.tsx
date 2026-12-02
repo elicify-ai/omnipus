@@ -16,8 +16,8 @@ interface ExportView {
   step: ExportStep
   planId?: string
   notice?: string
-  /** The agent chosen before Review, kept when going Back (spec "Back navigation"). */
-  chosenId?: string
+  /** The agents chosen before Review, kept when going Back (spec "Back navigation"). */
+  chosenIds?: string[]
 }
 
 function viewFromSearch(search: ExportImportSearch): ExportView {
@@ -42,7 +42,7 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
   }
 
   // The review is gone (expired, evicted, or the gateway restarted): back to
-  // Choose with the notice; the agent stays ticked only through the address.
+  // Choose with the notice; only a preselected agent stays ticked (through the address).
   function expired() {
     goStep({ step: 'choose', notice: EXPORT_EXPIRED_NOTICE })
   }
@@ -56,14 +56,14 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
         <ExportChooseStep
           preselect={preselect}
           notice={view.notice}
-          initialChosen={view.chosenId}
+          initialChosen={view.chosenIds}
           onReviewed={(planId) => goStep({ step: 'review', planId })}
         />
       )}
       {view.step === 'review' && view.planId && (
         <ExportReviewStep
           planId={view.planId}
-          onBack={(agentId) => goStep({ step: 'choose', chosenId: agentId })}
+          onBack={(agentIds) => goStep({ step: 'choose', chosenIds: agentIds })}
           onDownload={() => goStep({ step: 'download', planId: view.planId })}
           onExpired={expired}
         />

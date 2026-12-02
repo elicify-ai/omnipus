@@ -1,0 +1,44 @@
+title: PackageImportUndoneDetails
+description: >
+  details of the 500 answers import_rolled_back and import_rollback_incomplete
+  of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a
+  and B2). The import failed partway and Omnipus undid it: every agent the
+  import had added is removed again, newest first, together with the work
+  made with it in the meantime. import_rolled_back means nothing is left;
+  import_rollback_incomplete means some items could not be removed and are
+  named in leftovers (failed_step and agent_id say where the undo stopped).
+  The staged upload stays until it expires or is cancelled.
+type: object
+additionalProperties: true
+required:
+  - staging_id
+properties:
+  staging_id:
+    type: string
+    description: The staged upload the import was applied from.
+  removed_with_work:
+    type: array
+    description: >
+      The agents the import had already published and the undo removed, in
+      manifest order, each with the work removed with it. Empty when no agent
+      was published yet.
+    items:
+      $ref: './PackageImportRemovedAgent.yaml'
+      x-go-type: PackageImportRemovedAgent
+  leftovers:
+    type: array
+    description: >
+      import_rollback_incomplete only. What could not be removed: team_entry,
+      delegation_edges, pending_record or agent_folder (names, never values).
+    items:
+      type: string
+  failed_step:
+    type: string
+    description: >
+      import_rollback_incomplete only. The undo step that failed: C1 (leave
+      the workspace team) or C2 (remove the pending agent) for the agent
+      whose step failed, or remove for an agent that was already published.
+    example: C1
+  agent_id:
+    type: string
+    description: The new ID of the agent the failure is about, when it is about one.

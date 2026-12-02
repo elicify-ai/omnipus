@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -32,10 +33,30 @@ import (
 // one audit entry per recovered import goes; nil opens the data folder's
 // audit log for the run when cfg.Sandbox.AuditLog is on, and writes nothing
 // when it is off.
+//
+// An agent an unfinished multi-agent import already published is removed
+// through the one shared session store of home (agent.SharedSessionStoreFor),
+// opened on first need before the roster and HTTP (B2A-16; Chief Architect
+// ruling option (a)).
 func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
 	auditWrite func(outcome, agentID, stagingID, message string) error,
 ) {
-	ops := &packageRecoveryOps{home: home, cfg: cfg, auditWrite: auditWrite}
+	recoverImportsWith(ctx, home, cfg, auditWrite, func() (systools.AgentSessionStore, error) {
+		store, err := agent.SharedSessionStoreFor(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return store, nil
+	})
+}
+
+// recoverImportsWith is bootRecoverImports with the session store the removal
+// of a published agent uses.
+func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
+	auditWrite func(outcome, agentID, stagingID, message string) error,
+	sessions func() (systools.AgentSessionStore, error),
+) {
+	ops := &packageRecoveryOps{home: home, cfg: cfg, auditWrite: auditWrite, sessions: sessions}
 	defer ops.close()
 	rep := omnpkg.RecoverImports(ctx, filepath.Join(home, "backups", ".staging"), ops)
 	for _, err := range rep.Errors {
@@ -61,10 +82,15 @@ func (a *restAPI) recoverImportsBeforeRoster(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	bootRecoverImports(ctx, a.homePath, a.agentLoop.GetConfig(), func(outcome, agentID, stagingID, message string) error {
+	recoverImportsWith(ctx, a.homePath, a.agentLoop.GetConfig(), func(outcome, agentID, stagingID, message string) error {
 		return a.packageAudit("recovery", "", agentID, map[string]string{
 			"outcome": outcome, "staging_id": stagingID, "message": message,
 		})
+	}, func() (systools.AgentSessionStore, error) {
+		if store := a.deleteCascadeStore(); store != nil {
+			return store, nil
+		}
+		return nil, errors.New("no live session store")
 	})
 	return nil
 }
@@ -85,6 +111,9 @@ type packageRecoveryOps struct {
 	cfg        *config.Config
 	auditWrite func(outcome, agentID, stagingID, message string) error
 	logger     *audit.Logger // opened on first use when auditWrite is nil and audit is on
+	// sessions returns the one shared session store, for removing an agent an
+	// unfinished import already published (B2A-16).
+	sessions func() (systools.AgentSessionStore, error)
 }
 
 func (o *packageRecoveryOps) store() *agentstore.Store { return agentstore.New(o.home) }
@@ -149,6 +178,26 @@ func (o *packageRecoveryOps) UnpublishAndDiscard(agentID string) error {
 		return fmt.Errorf("unpublish %s: %w", agentID, err)
 	}
 	return o.store().DiscardPending(agentID)
+}
+
+// RemovePublished is omnpkg.PublishedRemover: an agent an unfinished
+// multi-agent import already published is removed through the landed delete
+// cascade with the shared session store (its chats, task assignments, team
+// entries and delegation lines go with it), then the import's own files
+// (B2A-16, B2A-18). No session runs before the roster, so none is stopped.
+func (o *packageRecoveryOps) RemovePublished(agentID string) error {
+	if err := agentstore.ValidateAgentID(agentID); err != nil {
+		return err
+	}
+	if o.sessions == nil {
+		return errors.New("no session store for removing a published agent")
+	}
+	store, err := o.sessions()
+	if err != nil {
+		return fmt.Errorf("open the shared session store: %w", err)
+	}
+	_, err = removeImportedAgent(o.home, agentID, store, nil)
+	return err
 }
 
 func (o *packageRecoveryOps) PendingIDs() ([]string, error) {

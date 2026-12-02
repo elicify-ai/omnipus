@@ -2714,7 +2714,7 @@ type PackageImportPreview = {
 type PackageManifest = {
   format: "omnpkg";
   format_version: number;
-  scope: "workspace" | "system" | "custom";
+  scope: "workspace" | "system" | "custom" | "agents";
   elements: Array<
     {
       type: string;
@@ -2722,6 +2722,7 @@ type PackageManifest = {
       source_id: string;
       name: string;
       files: Array<string>;
+      bytes?: number | undefined;
     } & {
       [key: string]: any;
     }
@@ -2736,8 +2737,45 @@ type PackageManifest = {
     used_by: string;
     kind: string;
   }>;
+  left_out?:
+    | Array<{
+        type: string;
+        reason: string;
+        message: string;
+        items?: Array<string> | undefined;
+        source_id?: string | undefined;
+      }>
+    | undefined;
+  selection?:
+    | Partial<
+        {
+          scope: string;
+          agent_ids: Array<string>;
+        } & {
+          [key: string]: any;
+        }
+      >
+    | undefined;
 } & {
   [key: string]: any;
+};
+type PackageImportUndoneDetails = {
+  staging_id: string;
+  removed_with_work?: Array<PackageImportRemovedAgent> | undefined;
+  leftovers?: Array<string> | undefined;
+  failed_step?: string | undefined;
+  agent_id?: string | undefined;
+} & {
+  [key: string]: any;
+};
+type PackageImportRemovedAgent = {
+  new_id: string;
+  name: string;
+  sessions_deleted: number;
+  sessions_kept_shared: number;
+  tasks_unassigned: number;
+  workspaces_updated: number;
+  delegation_lines_removed: number;
 };
 type OperationResult = {
   success: boolean;
@@ -5947,20 +5985,20 @@ export const PackageExportPlan = z.object({
       reason: z.string(),
       message: z.string(),
       items: z.array(z.string()).optional(),
+      source_id: z.string().optional(),
     })
   ),
   needs_secrets: z.array(
     z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
   ),
   disclosures: z.array(z.object({ code: z.string(), message: z.string() })),
-  size_bytes: z.number().int(),
   file_name: z.string(),
 });
 export const PackageManifest: z.ZodType<PackageManifest> = z
   .object({
     format: z.literal("omnpkg"),
     format_version: z.number().int().gte(1),
-    scope: z.enum(["workspace", "system", "custom"]),
+    scope: z.enum(["workspace", "system", "custom", "agents"]),
     elements: z.array(
       z
         .object({
@@ -5969,6 +6007,7 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
           source_id: z.string(),
           name: z.string(),
           files: z.array(z.string()),
+          bytes: z.number().int().gte(0).optional(),
         })
         .passthrough()
     ),
@@ -5985,6 +6024,22 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
     needs_secrets: z.array(
       z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
     ),
+    left_out: z
+      .array(
+        z.object({
+          type: z.string(),
+          reason: z.string(),
+          message: z.string(),
+          items: z.array(z.string()).optional(),
+          source_id: z.string().optional(),
+        })
+      )
+      .optional(),
+    selection: z
+      .object({ scope: z.string(), agent_ids: z.array(z.string()) })
+      .partial()
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 export const PackageImportPreview: z.ZodType<PackageImportPreview> = z.object({
@@ -8695,6 +8750,26 @@ export const CreateEmailDraftResult = z.object({
   chat_link: z.string().nullable(),
   chat_link_reason: z.string().nullable(),
 });
+export const PackageImportRemovedAgent: z.ZodType<PackageImportRemovedAgent> =
+  z.object({
+    new_id: z.string(),
+    name: z.string(),
+    sessions_deleted: z.number().int().gte(0),
+    sessions_kept_shared: z.number().int().gte(0),
+    tasks_unassigned: z.number().int().gte(0),
+    workspaces_updated: z.number().int().gte(0),
+    delegation_lines_removed: z.number().int().gte(0),
+  });
+export const PackageImportUndoneDetails: z.ZodType<PackageImportUndoneDetails> =
+  z
+    .object({
+      staging_id: z.string(),
+      removed_with_work: z.array(PackageImportRemovedAgent).optional(),
+      leftovers: z.array(z.string()).optional(),
+      failed_step: z.string().optional(),
+      agent_id: z.string().optional(),
+    })
+    .passthrough();
 export const OnboardingStatusResponse = z
   .object({ onboarding_complete: z.boolean() })
   .passthrough();
@@ -13742,7 +13817,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export",
     alias: "exportPackage",
-    description: `Packs exactly one user-created agent (its cleaned record, SOUL.md and, when present, AGENT.md) into a zstd-compressed tar whose first entry is manifest.json. Built-in agents are refused, and so are external workers until S1b. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+    description: `Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
 `,
     requestFormat: "json",
     parameters: [
@@ -13756,7 +13831,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids does not hold exactly one ID (export_selection_invalid).`,
+        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid).`,
         schema: ErrorResponse,
       },
       {
@@ -13776,7 +13851,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).`,
+        description: `An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large).`,
         schema: ErrorResponse,
       },
       {
@@ -13795,7 +13870,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export/plan",
     alias: "createPackageExportPlan",
-    description: `Runs the same capture, cleaning and refusals as POST /packages/export for exactly one agent, builds the bundle in memory only to measure it, discards the bytes and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+    description: `Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
 `,
     requestFormat: "json",
     parameters: [
@@ -13809,7 +13884,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids does not hold exactly one ID (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
+        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
         schema: ErrorResponse,
       },
       {
@@ -13834,7 +13909,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).`,
+        description: `An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it).`,
         schema: ErrorResponse,
       },
       {
@@ -13915,7 +13990,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).`,
+        description: `The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).`,
         schema: ErrorResponse,
       },
       {
@@ -13977,7 +14052,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import/:staging_id/apply",
     alias: "applyPackageImport",
-    description: `Re-runs the preview checks on the current state, then imports in the requested mode (S1: new only). The new agent stays invisible until the commit point; a failure before it is rolled back (import_rolled_back), and a rollback that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
 `,
     requestFormat: "json",
     parameters: [
@@ -14026,7 +14101,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `The import failed before the commit point and was rolled back (import_rolled_back), or the rollback could not finish (import_rollback_incomplete).`,
+        description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).`,
         schema: ErrorResponse,
       },
       {

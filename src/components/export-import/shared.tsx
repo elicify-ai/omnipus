@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { PACKAGE_TEXT } from '@/lib/api/packages'
 
-export const EXPORT_STEPS = ['Choose agent', 'Review', 'Download']
+export const EXPORT_STEPS = ['Choose agents', 'Review', 'Download']
 export const IMPORT_STEPS = ['Choose file', 'Preview', 'Confirm', 'Result']
 
 /** The address of the Export & Import page; every wizard step lives in its search. */

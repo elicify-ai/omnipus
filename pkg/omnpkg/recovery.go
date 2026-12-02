@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // RecoveryOps is the store edge start-up recovery works through (FR-062,
@@ -33,10 +34,22 @@ type RecoveryOps interface {
 	Audit(outcome, agentID, stagingID, message string)
 }
 
+// PublishedRemover is the store edge that removes an agent an unfinished
+// import of slice B2 already published (B2A-16, B2A-18): the landed agent
+// delete cascade through the one shared session store (its chats, task
+// assignments, team entries and delegation lines go with it), then the
+// import's own files. A missing record counts as removed. The gateway's
+// RecoveryOps implements it; recovery of a published B2 agent through ops that
+// do not is a failed step, kept for the next start.
+type PublishedRemover interface {
+	RemovePublished(agentID string) error
+}
+
 // Recovery audit messages (FR-062: one audit entry per recovered import).
 const (
 	RecoveryFinishedMessage   = "import completed at start-up"
 	RecoveryRolledBackMessage = "import rolled back at start-up"
+	RecoveryClosedMessage     = "import found complete at start-up; journal closed"
 )
 
 // RecoveryReport is what one RecoverImports run did. Failed holds the staging
@@ -50,7 +63,7 @@ type RecoveryReport struct {
 	Errors         []error
 }
 
-// RecoverImports finishes or rolls back every unfinished import under
+// RecoverImports settles every unfinished import under
 // stagingBase ($OMNIPUS_HOME/backups/.staging), deciding from the disk and not
 // from the journal state, then removes orphan pending records no unfinished
 // journal names (FR-062). It never stops at a failed step: the failure is
@@ -92,13 +105,15 @@ func RecoverImports(ctx context.Context, stagingBase string, ops RecoveryOps) Re
 	return rep
 }
 
-// recoverOne applies the start-up recovery table to one unfinished journal.
+// recoverOne applies the start-up recovery table to one unfinished journal: a
+// pre-B2 journal as S1a does (recoverLegacy), a B2 journal by its list
+// (recoverList, B2A-16).
 func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, keep map[string]bool) {
 	fail := func(err error) {
 		rep.Failed = append(rep.Failed, stagingID)
 		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery of staging %s: %w", stagingID, err))
-		if j.AgentID != "" {
-			keep[j.AgentID] = true
+		for _, id := range j.IDs() {
+			keep[id] = true
 		}
 		if j.State != JournalRollbackIncomplete && j.State != JournalCommitted {
 			j.State = JournalRollbackIncomplete
@@ -107,10 +122,75 @@ func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Reco
 			}
 		}
 	}
-	if j.AgentID == "" {
+	if len(j.IDs()) == 0 {
 		fail(errors.New("journal names no agent"))
 		return
 	}
+	// B2A-16: for one agent S1a's outcome is kept (DB2-1, C6), whether the
+	// journal is pre-B2 or a B2 list of one.
+	if ids := j.IDs(); j.Legacy() || len(ids) == 1 {
+		j.AgentID = ids[0]
+		recoverLegacy(dir, stagingID, j, ops, rep, fail)
+		return
+	}
+	recoverList(dir, stagingID, j, ops, rep, fail)
+}
+
+// recoverList settles a B2 journal (B2A-16, CA change 2): when every listed
+// agent is published the import was committed and the journal is only closed
+// as done, nothing else changes; otherwise the whole import is undone in
+// reverse order, continuing past failures: a published agent through
+// PublishedRemover, any other through the leave of the journal's workspace and
+// S1a's discard. A failed step leaves the journal rollback_incomplete for the
+// next start.
+func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+	ids := j.IDs()
+	published := make([]bool, len(ids))
+	all := true
+	for i, id := range ids {
+		pub, err := ops.Published(id)
+		if err != nil {
+			fail(err)
+			return
+		}
+		published[i] = pub
+		all = all && pub
+	}
+	if all {
+		finishJournal(dir, stagingID, j, JournalDone, RecoveryClosedMessage, ops, rep)
+		rep.Finished = append(rep.Finished, stagingID)
+		return
+	}
+	var errs []error
+	for i := len(ids) - 1; i >= 0; i-- {
+		id := ids[i]
+		if published[i] {
+			remover, ok := ops.(PublishedRemover)
+			if !ok {
+				errs = append(errs, fmt.Errorf("agent %s is published and these recovery operations cannot remove it", id))
+				continue
+			}
+			if err := remover.RemovePublished(id); err != nil {
+				errs = append(errs, fmt.Errorf("remove published agent %s: %w", id, err))
+			}
+			continue
+		}
+		if err := rollbackRecovered(j.WorkspaceID, id, ops, ops.DiscardPending); err != nil {
+			errs = append(errs, fmt.Errorf("undo pending agent %s: %w", id, err))
+		}
+	}
+	if len(errs) > 0 {
+		fail(errors.Join(errs...))
+		return
+	}
+	finishJournal(dir, stagingID, j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
+	rep.RolledBack = append(rep.RolledBack, stagingID)
+}
+
+// recoverLegacy is S1a's start-up recovery of a pre-B2 journal (one agent):
+// finished forward by an idempotent re-join when the agent is published,
+// otherwise rolled back.
+func recoverLegacy(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	published, err := ops.Published(j.AgentID)
 	if err != nil {
 		fail(err)
@@ -128,11 +208,11 @@ func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Reco
 		}
 		// FR-062: the re-join failed, so the published record is rolled back
 		// too (nothing has loaded it yet; no success answer was ever sent).
-		if err := rollbackRecovered(j, ops, ops.UnpublishAndDiscard); err != nil {
+		if err := rollbackRecovered(j.WorkspaceID, j.AgentID, ops, ops.UnpublishAndDiscard); err != nil {
 			fail(errors.Join(joinErr, err))
 			return
 		}
-	} else if err := rollbackRecovered(j, ops, ops.DiscardPending); err != nil {
+	} else if err := rollbackRecovered(j.WorkspaceID, j.AgentID, ops, ops.DiscardPending); err != nil {
 		fail(err)
 		return
 	}
@@ -142,12 +222,12 @@ func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Reco
 
 // rollbackRecovered runs the leave (when the journal names a workspace) and
 // then the discard, always both (revision 7: a C1 failure does not stop C2).
-func rollbackRecovered(j JournalFile, ops RecoveryOps, discard func(string) error) error {
+func rollbackRecovered(wsID, agentID string, ops RecoveryOps, discard func(string) error) error {
 	var leaveErr error
-	if j.WorkspaceID != "" {
-		leaveErr = ops.Leave(j.WorkspaceID, j.AgentID)
+	if wsID != "" {
+		leaveErr = ops.Leave(wsID, agentID)
 	}
-	return errors.Join(leaveErr, discard(j.AgentID))
+	return errors.Join(leaveErr, discard(agentID))
 }
 
 // finishJournal writes the terminal journal state, deletes the staging folder
@@ -163,7 +243,7 @@ func finishJournal(dir, stagingID string, j JournalFile, state JournalState, mes
 	if err := os.RemoveAll(dir); err != nil {
 		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: delete staging %s: %w", stagingID, err))
 	}
-	ops.Audit(string(state), j.AgentID, stagingID, message)
+	ops.Audit(string(state), strings.Join(j.IDs(), ","), stagingID, message)
 }
 
 // removeOrphanPending discards every pending record that no kept journal

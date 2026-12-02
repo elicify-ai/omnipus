@@ -178,7 +178,7 @@ Run `omnipus doctor` after any big configuration change, and before exposing the
 
 ## How to move an agent to another install
 
-You can pack **one custom agent** into a single file, copy that file to another Omnipus you run yourself, look inside it, and add the agent there. The file is a package (`.omnpkg`). The agent on the new install is a new agent: it gets a new id, and it does not replace anyone who is already there.
+You can pack **1 to 50 custom agents** into a single file, copy that file to another Omnipus you run yourself, look inside it, and add the agents there. The file is a package (`.omnpkg`). Each agent on the new install is a new agent: it gets a new id, and it does not replace anyone who is already there.
 
 The same can be done from [Export & Import](export-import.md) in the app (self-hosted edition); the app's bundle is the same package file. No agent can do it for you. You use the commands below, the page, or the endpoints named on the [Agents](agents.md#how-to-create-your-own-agent) page. What is inside the file, and what changes on the way in, is on [Agents](agents.md#how-to-move-an-agent-to-another-install).
 
@@ -188,17 +188,18 @@ Exports, imports and start-up recovery are recorded in the audit log while audit
 
 A stopped server is started for you, the same way as for a one-shot task, when the master key is already available (see [Limits and things to watch](#limits-and-things-to-watch)). `export` and `import` talk to that server. They do not edit the data folder. The only local reads are the CLI token and the gateway address; the server does the export or the import. `package inspect` and `package verify` read only the file you name: they need no server and they write nothing.
 
-### Export one agent
+### Export agents
 
 ```bash
 omnipus export --agent Writer -o writer.omnpkg
+omnipus export --agent Writer --agent Editor --agent 3f1c9a2e-… -o team.omnpkg
 ```
 
-`--agent` takes an id or a name. An exact id is used first. A name matches ignoring letter case. If the name matches more than one agent, the command refuses and lists their ids. If it matches none, it names what you typed and writes no file.
+`--agent` takes an id or a name, and can be given 1 to 50 times; every agent goes into the one package. An exact id is used first. A name matches ignoring letter case. If the name matches more than one agent, the command refuses and lists their ids. If it matches none, it names what you typed and writes no file. Leaving out `--agent` is a usage error (exit 2). More than 50 `--agent` flags, or the same agent twice (also when once by name and once by id), is refused before anything is sent to the server.
 
 | Flag | What it does |
 |---|---|
-| `--agent <id\|name>` | Required. The one custom agent to pack. |
+| `--agent <id\|name>` | Required, 1 to 50 times. A custom agent to pack. |
 | `-o <file>` | Required. Where to write the package. |
 | `--force` | Replace an existing file at `-o`. Without it, an existing file is left byte for byte and the command stops. |
 
@@ -208,7 +209,7 @@ You see a progress line, for example `Exporting Writer…`. When that export fin
 Exported "Writer" (1 agent, 3 files, 4.2 KB) to writer.omnpkg
 ```
 
-That is the success line for this example: one agent, three files, that size. Every package in this version holds one agent. Every export then prints:
+That is the success line for this example: one agent, three files, that size. For several agents the line names each one in the order you gave them, for example `Exported "Writer", "Editor" (2 agents, 6 files, 8.1 KB) to team.omnpkg`. A package over 64 MB is refused (`export_too_large`) and no file is written: export fewer agents at a time. The package is written to a temporary file next to `-o` while it arrives and renamed into place only when complete. Every export then prints:
 
 ```text
 SOUL.md and AGENT.md are copied as they are; check them for pasted secrets before sharing.
@@ -251,6 +252,12 @@ The command uploads the file, prints a **provisional** preview, then asks:
 
 ```text
 Import 1 agent as new? [y/N]
+```
+
+All agents in the package go into the one workspace. When the package holds more than one agent, the command prints this loss warning on the error output after the preview and before it asks, also with `--yes`:
+
+```text
+If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept.
 ```
 
 The preview lists the agent that would be added and the name it would get, anything skipped, warnings (a skill or a provider the new install does not have, a connector assignment that will be dropped), and anything you must type again. It is provisional: confirming checks the install again, and applies what is true then. You see `Uploading <file>…` while the file is sent. Nothing on the install changes at preview: no agent, workspace, skill, connector or configuration file. The upload is remembered for 30 minutes from the moment it is ready. At exactly 30 minutes it is gone. A restart forgets a preview you have not confirmed; upload the file again. At most five previews can wait at once. Only one import can be applied at a time.
@@ -330,7 +337,16 @@ If the undo itself cannot finish, the agent was still never visible. The command
 Import failed and could not be fully undone. The agent was never visible. Agent <id>, staging <staging_id>. Restart the gateway to finish the clean-up; see 'Recover from a failed import' in the CLI guide.
 ```
 
-Restarting the gateway is the normal fix. The next start finishes an import whose save had completed, or undoes one whose save had not, before any agent is loaded. Recovery removes the staging folder as part of finishing. If that removal fails, the gateway logs the failure and the folder can remain. A later upload sweep retries removal of terminal staging folders. A `finished` or `rolled_back` summary alone does not prove the folder was removed. Delete the folder yourself only in step 2 of [Recover from a failed import](#recover-from-a-failed-import), with the gateway stopped, after recovery for this import keeps failing. Look for the gateway log line `packages: start-up recovery`. While audit logging is on, the audit log message is `import rolled back at start-up` or `import completed at start-up`.
+Restarting the gateway is the normal fix. The next start finishes an import whose save had completed, or undoes one whose save had not, before any agent is loaded.
+
+**A package of several agents.** The agents are added one after another, and each one becomes visible as it is added. If a later step fails, the whole import is undone, last agent first. An agent that was already visible is deleted the same way as deleting an agent, even if it was used or changed in the meantime: chats only it took part in are deleted, shared chats are kept, its task assignments are cleared, and it leaves every team and delegation line. Files you put in its folder are kept. For each agent removed this way the command prints a line before the failure line, for example:
+
+```text
+Removed "Writer" (<id>) with its work: 1 chat deleted, 0 chats kept because shared, 2 tasks unassigned, 1 workspace updated, 1 delegation line removed.
+Import failed and was undone; no agent from the package is left: <reason>.
+```
+
+If that undo cannot finish, the last line is `Import failed and could not be fully undone (staging <staging_id>; left: <what>). Restart the gateway to finish the clean-up; see 'Recover from a failed import' in the CLI guide.` At the next start, an import whose agents were all added is only closed; any other is undone the same way. Recovery removes the staging folder as part of finishing. If that removal fails, the gateway logs the failure and the folder can remain. A later upload sweep retries removal of terminal staging folders. A `finished` or `rolled_back` summary alone does not prove the folder was removed. Delete the folder yourself only in step 2 of [Recover from a failed import](#recover-from-a-failed-import), with the gateway stopped, after recovery for this import keeps failing. Look for the gateway log line `packages: start-up recovery`. While audit logging is on, the audit log message is `import rolled back at start-up` or `import completed at start-up`.
 
 **If the connection drops after you confirm,** the command cannot know which of those happened. It prints the following and exits 1:
 
@@ -365,7 +381,7 @@ If you do not see the recovery line, set `gateway.log_level` to `info` and resta
 
 While audit logging is on (the default), the audit log also has one entry whose message is `import completed at start-up` or `import rolled back at start-up`. That sentence is in the audit log, not in the gateway's ordinary log. If you turned `sandbox.audit_log` off, recovery still runs and is not refused, and there is no audit entry. A missing audit sentence does not mean recovery failed.
 
-The agent id is in the incomplete-undo message, in the `unfinished_import_found` warning (the two ids after the message), in the gateway log, or as `new_agent_id` in `$OMNIPUS_HOME/backups/.staging/<staging_id>/journal.json`.
+The agent id is in the incomplete-undo message, in the `unfinished_import_found` warning (the agent ids, then the staging id, after the message), in the gateway log, or as `new_agent_id` (a package of one agent from an older version) or the `new_agent_ids` list in `$OMNIPUS_HOME/backups/.staging/<staging_id>/journal.json`.
 
 Manual cleanup is only for this import's recovery that keeps failing after you have fixed the cause reported by the gateway. Match the agent and staging ids to the warning or journal before removing anything. A running gateway is not proof that recovery succeeded. Stop the gateway immediately before any file cleanup.
 
@@ -396,7 +412,7 @@ Most jobs can be done from either place.
 | Manage API keys | `omnipus credentials …` | Settings → Providers |
 | Review the audit log | `omnipus audit` | Settings → Security |
 | Create and edit agents | — | Ask Omnipus (**Add agent** in the sidebar or **Team → Add agent**); edit from the workspace's **Team** |
-| Move one custom agent to another install | `omnipus export`, `omnipus import`, `omnipus package inspect`, `omnipus package verify` | Export & Import page. After a confirmed import the agent shows on the workspace **Team** |
+| Move custom agents to another install | `omnipus export`, `omnipus import`, `omnipus package inspect`, `omnipus package verify` | Export & Import page. After a confirmed import the agent shows on the workspace **Team** |
 | Connect Telegram, Discord, Slack and more | — | The Connectors screen, Configure |
 | Add MCP servers | — | The Skills screen |
 | Follow task work | — | A workspace's Board and Calendar |
@@ -407,7 +423,7 @@ Most jobs can be done from either place.
 - **A stopped server is started for you when the master key is already available.** A one-shot task, `export` and `import` all do this. The key counts as available when `OMNIPUS_MASTER_KEY` or `OMNIPUS_KEY_FILE` is set, or when a `master.key` file is already in the data folder. You then see `Omnipus is not running — starting gateway...` and the command continues. You do not have to run `omnipus start` first. If none of those is set, the command does not start the server. It prints `` no gateway running and no non-interactive key configured; run `omnipus start` ``. If the connection is still refused after a start was attempted, a one-shot task prints `omnipus isn't running — start it with: omnipus start`. `export` and `import` print `error: the gateway is not reachable at <address> after starting it: <reason>`, and exit 1. A one-shot task stops waiting for the answer after five minutes by default; change it with `--timeout <duration>`. That only ends the terminal's wait: the agent's work has no time limit and carries on in the server, so you can read its result in the web app.
 - **Talking to a remote server is not supported yet.** The `--url` flag exists but is reserved.
 - **Command names shadow agent names, and worker agents cannot be addressed directly.** An agent named `start`, `export`, `import` or `package` cannot be run from the terminal, because the command is chosen first. There is no check at create time that refuses those names. Rename the agent or use the web app. `omnipus` with no arguments lists the agents you can run.
-- **A package holds one custom agent, and nothing over the size caps.** The upload can be at most 64 MiB. The decoded archive, headers and padding included, can be at most 256 MiB, with at most 10,000 entries. The manifest can be at most 1 MiB, and each agent file (the record, the prompt, the instructions) can be at most 1 MiB. The compressed file must use a decoder window of at most 8 MiB. Upload, `verify` and `inspect` use the same decoder limits. Sparse files, whose holes expand when read, are not supported. Upload and `verify` refuse GNU sparse entries, including PAX `GNU.sparse.*` entries, before reading their expanded file contents. This applies to the manifest and to later entries, whether or not the manifest lists them. `inspect` checks only the first manifest entry; it does not check later entries or the size of the whole decoded archive. Each reader decodes synchronously. Separate uploads can decode at the same time; only apply is limited to one at a time. The 256 MiB archive limit is not a cap on the application's total memory use. A body of 64 MiB is accepted and then checked as a package. One byte over 64 MiB is refused as too large (`package_too_large`), whether or not the request declares its length. The export and apply requests themselves stay on the ordinary 1 MiB JSON limit; that limit does not apply to the package upload.
+- **A package holds 1 to 50 custom agents, and nothing over the size caps.** An export over 64 MiB is refused. The upload can be at most 64 MiB. The decoded archive, headers and padding included, can be at most 256 MiB, with at most 10,000 entries. The manifest can be at most 1 MiB, and each agent file (the record, the prompt, the instructions) can be at most 1 MiB. The compressed file must use a decoder window of at most 8 MiB. Upload, `verify` and `inspect` use the same decoder limits. Sparse files, whose holes expand when read, are not supported. Upload and `verify` refuse GNU sparse entries, including PAX `GNU.sparse.*` entries, before reading their expanded file contents. This applies to the manifest and to later entries, whether or not the manifest lists them. `inspect` checks only the first manifest entry; it does not check later entries or the size of the whole decoded archive. Each reader decodes synchronously. Separate uploads can decode at the same time; only apply is limited to one at a time. The 256 MiB archive limit is not a cap on the application's total memory use. A body of 64 MiB is accepted and then checked as a package. One byte over 64 MiB is refused as too large (`package_too_large`), whether or not the request declares its length. The export and apply requests themselves stay on the ordinary 1 MiB JSON limit; that limit does not apply to the package upload.
 - **New is the only import mode.** `--mode replace` and `--mode merge` are refused. Replace is planned to become the default in a later version; it does not work now.
 - **Built-in agents never travel, and external workers travel without their runtime settings.** Export refuses a built-in, system or shipped worker agent, and the message says it cannot be exported. An external worker is exported and imported without its program path, environment overrides and additional CLI arguments. The program comes from **Settings → Third-party agents** on the new install. Re-enter the environment overrides and arguments in the worker's **Edit → Runtime** (the preview and result warn `runtime_settings_removed`). If no program is set there for that tool, the result warns `program_not_set` and says the worker cannot run yet: a completed import does not mean the worker can run. A package part of a type this version does not know, such as a skill, is checked and then skipped; the preview lists it and its files are never installed. Skills, connectors, memory, workspaces and chats do not travel. Details, the name-suffix rule and how a failed import is undone are in [How to move an agent to another install](#how-to-move-an-agent-to-another-install).
 

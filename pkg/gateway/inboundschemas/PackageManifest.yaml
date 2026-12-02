@@ -4,7 +4,10 @@ description: >
   zstd-compressed tar, and the `manifest` field of PackageImportPreview.
   Readers refuse a higher format_version (package_too_new) and a higher agent
   element schema (element_schema_too_new), and ignore unknown properties
-  (export-import S1 spec, FR-001 to FR-005).
+  (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to
+  50 agents, scope "agents", a byte total per element and the optional
+  left_out and selection; it writes no ref, owner or requires (B3 adds them
+  and raises the format number).
 type: object
 required:
   - format
@@ -28,19 +31,20 @@ properties:
   format_version:
     type: integer
     minimum: 1
-    description: Package format version; S1 writes 1.
-    example: 1
+    description: Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
+    example: 2
   scope:
     type: string
     enum:
       - workspace
       - system
       - custom
-    description: What the package was made from; S1 writes custom.
-    example: custom
+      - agents
+    description: What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+    example: agents
   elements:
     type: array
-    description: The elements in the package (S1 exports exactly one agent).
+    description: The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID).
     items:
       type: object
       required:
@@ -77,6 +81,12 @@ properties:
             type: string
           example:
             - omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/agent.json
+        bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Sum of the sizes of the element's files in bytes (format 2).
+          example: 2048
   counts:
     type: object
     description: Number of elements per element type.
@@ -139,3 +149,52 @@ properties:
           type: string
           description: Kind of secret (S1b writes executor_env).
           example: executor_env
+  left_out:
+    type: array
+    description: >
+      Format 2: what the bundle does not carry and why (the export review's
+      rows: bundle-wide rows first, then per-agent rows with source_id). Names
+      only, never values.
+    items:
+      type: object
+      required:
+        - type
+        - reason
+        - message
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          description: What is left out.
+          example: agent_memory
+        reason:
+          type: string
+          description: Why it is left out.
+          example: type_not_exportable
+        message:
+          type: string
+          description: Plain-English explanation. Never contains a value.
+        items:
+          type: array
+          description: Names concerned. Never values.
+          items:
+            type: string
+        source_id:
+          type: string
+          description: The agent the row is about; absent on bundle-wide rows.
+  selection:
+    type: object
+    description: >
+      Format 2: what was selected for export, written as scope and agent_ids
+      (in element order). Readers ignore it.
+    additionalProperties: true
+    properties:
+      scope:
+        type: string
+        description: The selection scope (agents).
+        example: agents
+      agent_ids:
+        type: array
+        description: The selected agents' source IDs.
+        items:
+          type: string

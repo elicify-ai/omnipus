@@ -1,7 +1,8 @@
 title: PackageExportPlan
 description: >
   The export review ("plan") of POST /api/v1/packages/export/plan (201) and
-  GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slice B1. It
+  GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and
+  B2 (1 to 50 agents). It
   says what a bundle exported now would contain and leave out, using the same
   capture, cleaning and refusals as the export itself. It is held in memory
   for 30 minutes (expires_at = created_at + 30 minutes) and never carries a
@@ -16,7 +17,6 @@ required:
   - left_out
   - needs_secrets
   - disclosures
-  - size_bytes
   - file_name
 additionalProperties: false
 properties:
@@ -40,7 +40,7 @@ properties:
     example: agents
   elements:
     type: array
-    description: The reviewed elements (exactly one agent in B1).
+    description: The reviewed elements, one per agent (1 to 50), ordered by name with letter case ignored, then source ID.
     items:
       type: object
       required:
@@ -97,10 +97,13 @@ properties:
   left_out:
     type: array
     description: >
-      What does not travel, and why, in a fixed order. type and reason are open
-      strings because later slices add values. B1 types: skill, connector,
-      agent_memory, session, work_files, team, agent_setting. B1 reasons:
-      type_not_exportable, host_path, secret_value, not_carried, not_restored.
+      What does not travel, and why, in a fixed order: the bundle-wide rows
+      first (agent_memory, session, work_files, team; no source_id), then each
+      agent's rows in element order (skill, connector, agent_setting; with
+      source_id). type and reason are open strings because later slices add
+      values. Types: skill, connector, agent_memory, session, work_files, team,
+      agent_setting. Reasons: type_not_exportable, host_path, secret_value,
+      not_carried, not_restored.
     items:
       type: object
       required:
@@ -125,9 +128,12 @@ properties:
           description: Names concerned (skill names, connector IDs, environment variable names). Never values.
           items:
             type: string
+        source_id:
+          type: string
+          description: The agent the row is about (its source ID); absent on bundle-wide rows.
   needs_secrets:
     type: array
-    description: Secrets the importer must enter again (same item shape as the manifest's needs_secrets; names only).
+    description: Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only).
     items:
       type: object
       required:
@@ -164,11 +170,10 @@ properties:
         message:
           type: string
           description: Plain-English text of the disclosure.
-  size_bytes:
-    type: integer
-    format: int64
-    description: Byte length of the bundle as it would be built at review time.
   file_name:
     type: string
-    description: The download file name the export will use (same rule as the export's Content-Disposition).
+    description: >
+      The download file name the export will use (same rule as the export's
+      Content-Disposition): for one agent its safe name plus .omnpkg, for
+      several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
     example: Writer.omnpkg

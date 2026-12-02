@@ -22,6 +22,7 @@ import {
   PACKAGE_TEXT,
   refreshSession,
   type PackageImportPreview,
+  type PackageImportRemovedAgent,
   type PackageImportResult,
 } from '@/lib/api/packages'
 import { mainSessionIdOfMember } from '@/lib/nav/sessionCoreSeam'
@@ -49,7 +50,7 @@ import {
 import { ImportFileStep } from './ImportFileStep'
 import { ImportPreviewStep } from './ImportPreviewStep'
 import { ImportConfirmStep } from './ImportConfirmStep'
-import { ImportResultStep } from './ImportResultStep'
+import { ImportResultStep, ImportUndoneResult } from './ImportResultStep'
 
 export const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
 
@@ -59,6 +60,7 @@ type ImportView =
   | { kind: 'preview'; preview: PackageImportPreview }
   | { kind: 'confirm'; preview: PackageImportPreview }
   | { kind: 'result'; result: PackageImportResult; workspaceName: string }
+  | { kind: 'undone'; removed: PackageImportRemovedAgent[] }
   | { kind: 'finished'; summary: ImportRecordResult; workspaceId?: string }
   | { kind: 'uncertain'; workspaceId?: string }
   | { kind: 'unknown'; workspaceId?: string }
@@ -237,7 +239,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
         ? 1
         : view.kind === 'confirm'
           ? 2
-          : view.kind === 'result' || view.kind === 'finished'
+          : view.kind === 'result' || view.kind === 'finished' || view.kind === 'undone'
             ? 3
             : search.step === 'confirm'
               ? 2
@@ -297,6 +299,12 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             held.current = null
             show({ kind: 'file', notices: notice ? [notice] : [] }, FILE_ADDRESS)
           }}
+          onUndone={(removed) => {
+            // The record is already cleared: a reload of this Result address
+            // finds no finished import and shows the landing.
+            held.current = null
+            go({ kind: 'undone', removed }, { wizard: 'import', step: 'result', staging_id: view.preview.staging_id })
+          }}
           onApplied={(result, workspaceName) => {
             const created = result.created[0]
             const record = readImportRecord()
@@ -310,6 +318,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
                 new_id: created?.new_id ?? '',
                 workspace_name: workspaceName,
                 activation: result.activation,
+                count: result.created.length,
               },
             })
             held.current = null
@@ -335,11 +344,14 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
           }}
         />
       )}
+      {view.kind === 'undone' && <ImportUndoneResult removed={view.removed} onStartOver={startOver} />}
       {view.kind === 'finished' && (
         <section className="flex flex-col gap-[var(--space-3)]">
           <StepHeading>Import finished</StepHeading>
           <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
-            {`${view.summary.name} was added to ${view.summary.workspace_name}.`}
+            {(view.summary.count ?? 1) > 1
+              ? `${view.summary.count} agents were added to ${view.summary.workspace_name}.`
+              : `${view.summary.name} was added to ${view.summary.workspace_name}.`}
           </p>
           <div className="flex flex-wrap gap-[var(--space-2)]">
             {view.workspaceId && (

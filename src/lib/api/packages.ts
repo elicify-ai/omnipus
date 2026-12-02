@@ -22,6 +22,7 @@ import {
   PackageImportPreview as PackageImportPreviewSchema,
   PackageImportResult as PackageImportResultSchema,
   PackageExportPlan as PackageExportPlanSchema,
+  PackageImportUndoneDetails as PackageImportUndoneDetailsSchema,
 } from './generated/schemas'
 import type { ZodType } from 'zod'
 import { request, requestResponse, type RequestOptions } from './http'
@@ -46,6 +47,12 @@ export type PackageExportPlanElement = PackageExportPlan['elements'][number]
 export type PackageExportPlanLeftOutItem = PackageExportPlan['left_out'][number]
 export type PackageExportPlanNeedsSecret = PackageExportPlan['needs_secrets'][number]
 export type PackageExportPlanDisclosure = PackageExportPlan['disclosures'][number]
+
+// B2: the `details` of the apply 500 import_rolled_back /
+// import_rollback_incomplete, and one agent the undo removed with the
+// cascade's counts (B2A-19, B2A-21).
+export type PackageImportUndoneDetails = components['schemas']['PackageImportUndoneDetails']
+export type PackageImportRemovedAgent = components['schemas']['PackageImportRemovedAgent']
 
 /** The download outcome: the bundle bytes and the server's file name. */
 export interface PackageDownload { // not-wire-format: the in-browser result of the export download (a Blob and its file name)
@@ -73,7 +80,7 @@ export const packageErrorText: Record<string, string> = {
   unsafe_entry_type: UNSAFE,
   no_supported_element: NOTHING_IMPORTABLE,
   element_type_not_supported: NOTHING_IMPORTABLE,
-  too_many_agents: 'This bundle holds more than one agent. This version imports one agent per bundle.',
+  too_many_agents: 'This bundle holds more than 50 agents. This version imports up to 50 agents per bundle.',
   invalid_element: 'The agent in this bundle is not valid.',
   external_worker_not_supported_yet: 'Third-party workers cannot be exported or imported yet.',
   too_many_staged_imports:
@@ -89,7 +96,7 @@ export const packageErrorText: Record<string, string> = {
   core_agent_not_exportable: 'Built-in agents are on every install and cannot be exported.',
   agent_prompt_missing: 'This agent has no prompt, so it cannot be exported.',
   agent_not_found: 'This agent no longer exists.',
-  export_selection_invalid: 'Choose exactly one agent.',
+  export_selection_invalid: 'Choose between 1 and 50 agents.',
   plan_not_found: 'The review expired. Check your choice and review again.',
   audit_failed: 'The export was stopped because the audit log could not be written. Nothing was downloaded.',
 }
@@ -108,6 +115,13 @@ export const PACKAGE_TEXT = {
   sessionUpload: 'Your session needed refreshing. Choose the file again.',
   sessionCancel: 'Your session needed refreshing. Select Cancel again.',
   readFailed: 'Omnipus could not be reached. Check the connection and try again.',
+  // B2 (several agents per bundle): shown only when more than one agent is imported.
+  addedOneAfterAnother:
+    'Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically.',
+  lossWarning:
+    "If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept.",
+  undoneWithWork:
+    'The import failed and was undone. Nothing was added. Some agents had already been used or changed, and were removed together with their work:',
 } as const
 
 /**
@@ -122,6 +136,15 @@ export interface PackageErrorTextContext { // not-wire-format: in-browser text-m
   field?: string
   check?: string
   file?: string
+  /** export_too_large: the measured bundle size (details.size_bytes). */
+  sizeBytes?: number
+}
+
+// "2.0 KB", "65.0 MB": the same rounding the wizard uses for sizes.
+function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
 export function packageErrorTextFor(code: string, serverText: string, ctx?: PackageErrorTextContext): string {
@@ -137,25 +160,45 @@ export function packageErrorTextFor(code: string, serverText: string, ctx?: Pack
     const tooLarge = ctx?.check === 'too_large' ? ' It is over 1 MB.' : ''
     return `A file of this agent could not be read safely${file}.${tooLarge}`
   }
+  if (code === 'export_too_large') {
+    const size = ctx?.sizeBytes !== undefined ? `${sizeText(ctx.sizeBytes)}, ` : ''
+    return `This bundle would be ${size}more than the 64 MB an import accepts. Choose fewer agents, or remove large files from their instructions.`
+  }
   return Object.prototype.hasOwnProperty.call(packageErrorText, code) ? packageErrorText[code] : serverText
 }
 
+interface ErrorBodyParts { // not-wire-format: fields read out of the ErrorResponse body, never sent
+  field?: string
+  file?: string
+  check?: string
+  error?: string
+  agentId?: string
+  sizeBytes?: number
+}
+
 // The error body's optional `field` and `details` (ErrorResponse: field,
-// details.file, details.check), read from the raw body ApiError keeps.
-function errorBodyParts(err: ApiError): { field?: string; file?: string; check?: string; error?: string } {
-  const out: { field?: string; file?: string; check?: string; error?: string } = {}
+// details.file, details.check, details.agent_id, details.size_bytes), read
+// from the raw body ApiError keeps.
+function errorBodyParts(err: ApiError): ErrorBodyParts {
+  const out: ErrorBodyParts = {}
   if (err.field) out.field = err.field
   if (!err.body) return out
   try {
     const parsed = JSON.parse(err.body) as {
       field?: unknown
       error?: unknown
-      details?: { file?: unknown; check?: unknown }
+      details?: { file?: unknown; check?: unknown; agent_id?: unknown; size_bytes?: unknown }
     }
     if (typeof parsed.field === 'string' && !out.field) out.field = parsed.field
     if (typeof parsed.error === 'string') out.error = parsed.error
     if (typeof parsed.details?.file === 'string') out.file = parsed.details.file
     if (typeof parsed.details?.check === 'string') out.check = parsed.details.check
+    if (typeof parsed.details?.agent_id === 'string' && parsed.details.agent_id !== '') {
+      out.agentId = parsed.details.agent_id
+    }
+    const size = parsed.details?.size_bytes
+    if (typeof size === 'number' && Number.isFinite(size)) out.sizeBytes = size
+    else if (typeof size === 'string' && /^\d+$/.test(size)) out.sizeBytes = Number(size)
   } catch {
     // Not JSON — no field or details to read.
   }
@@ -172,7 +215,36 @@ export function packageErrorMessage(err: unknown, side: 'import' | 'export'): st
     field: parts.field,
     file: parts.file,
     check: parts.check,
+    sizeBytes: parts.sizeBytes,
   })
+}
+
+/**
+ * The `details` of an undone apply (500 import_rolled_back), parsed with the
+ * generated schema. Undefined when the body carries no details of that shape
+ * (for example an answer without staging_id): the code alone still proves
+ * the import was undone, only the removed agents cannot be named.
+ */
+export function packageUndoneDetails(err: unknown): PackageImportUndoneDetails | undefined {
+  if (!isApiError(err) || !err.body) return undefined
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(err.body)
+  } catch {
+    return undefined
+  }
+  const details = (parsed as { details?: unknown } | null)?.details
+  const result = PackageImportUndoneDetailsSchema.safeParse(details)
+  return result.success ? (result.data as PackageImportUndoneDetails) : undefined
+}
+
+/**
+ * The agent an export refusal names (details.agent_id, B2A-03), or undefined
+ * when the refusal is not about one agent.
+ */
+export function packageErrorAgentId(err: unknown): string | undefined {
+  if (!isApiError(err)) return undefined
+  return errorBodyParts(err).agentId
 }
 
 /**

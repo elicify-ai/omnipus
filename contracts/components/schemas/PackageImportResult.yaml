@@ -24,7 +24,7 @@ properties:
     example: new
   created:
     type: array
-    description: The elements the import created.
+    description: The elements the import created, one row per added agent in manifest order.
     items:
       type: object
       required:
