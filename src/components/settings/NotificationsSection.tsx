@@ -47,30 +47,32 @@ function SaveStateLine({ status }: { status: SaveStatus }) {
 /** The save state line, the rejection reason and the conflict line (§9.3). */
 export function PreferencesSaveStatus<E>({ saver }: { saver: PreferencesSaver<E> }) {
   return (
-    <div className="flex flex-col gap-[var(--space-2)]">
-      <div className="flex min-h-[var(--space-5)] items-center gap-[var(--space-2)]">
-        <SaveStateLine status={saver.status} />
-        {saver.status === 'error' && (
-          <Button type="button" variant="link" size="sm" onClick={saver.retry}>
-            Retry
-          </Button>
+    <>
+      <div className="flex flex-col gap-[var(--space-2)]">
+        <div className="flex min-h-[var(--space-3)] items-center gap-[var(--space-2)]">
+          <SaveStateLine status={saver.status} />
+          {saver.status === 'error' && (
+            <Button type="button" variant="link" size="sm" onClick={saver.retry}>
+              Retry
+            </Button>
+          )}
+        </div>
+        {saver.rejected && (
+          <Callout variant="error">
+            <CalloutDescription>{saver.rejected}</CalloutDescription>
+          </Callout>
+        )}
+        {saver.conflict && (
+          <Callout variant="error">
+            <CalloutDescription>These settings changed in another tab.</CalloutDescription>
+            <CalloutActions>
+              <Button type="button" variant="outline" size="sm" onClick={saver.reload}>
+                Reload settings
+              </Button>
+            </CalloutActions>
+          </Callout>
         )}
       </div>
-      {saver.rejected && (
-        <Callout variant="error">
-          <CalloutDescription>{saver.rejected}</CalloutDescription>
-        </Callout>
-      )}
-      {saver.conflict && (
-        <Callout variant="error">
-          <CalloutDescription>These settings changed in another tab.</CalloutDescription>
-          <CalloutActions>
-            <Button type="button" variant="outline" size="sm" onClick={saver.reload}>
-              Reload settings
-            </Button>
-          </CalloutActions>
-        </Callout>
-      )}
       <ConfirmDialog
         open={saver.confirmReplace}
         onOpenChange={(open) => {
@@ -81,7 +83,7 @@ export function PreferencesSaveStatus<E>({ saver }: { saver: PreferencesSaver<E>
         confirmLabel="Replace"
         onConfirm={saver.confirmReplaceYes}
       />
-    </div>
+    </>
   )
 }
 
@@ -166,7 +168,7 @@ export function NotificationsSection() {
     saver.edit((edits) => ({ ...edits, [kind]: { ...edits[kind], [field]: v } }))
 
   return (
-    <div className="flex flex-col gap-[var(--space-4)]">
+    <div className="flex flex-col gap-[var(--space-3)]">
       {prefs.load_state === 'unreadable' && (
         <ErrorState
           message="Your saved notification settings could not be read. Defaults are in effect."
