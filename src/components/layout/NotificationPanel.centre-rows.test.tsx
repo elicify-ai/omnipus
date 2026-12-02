@@ -239,14 +239,21 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
     await vi.waitFor(() => {
       expect(screen.getByText('First'), '§8.6: the item is restored (no optimistic loss)').toBeInTheDocument()
     })
-    // §8.6 Mutation failed pins the exact sentence: "Could not delete — Retry".
+    // §8.6 Mutation failed (clarified 2026-12-02): the sentence names only
+    // the state — "Could not delete." — and Retry is a SEPARATE button after
+    // it; the spec dropped the "— Retry" join.
     expect(
-      await screen.findByText('Could not delete — Retry', {}, { timeout: 2000 }).catch(() => null),
-      'BLOCKED: §8.6 Mutation failed not implemented — the row shows the exact sentence "Could not delete — Retry"',
+      await screen.findByText('Could not delete.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §8.6 Mutation failed not implemented — the row shows "Could not delete."',
     ).not.toBeNull()
+    const deleteRetry = screen.getByRole('button', { name: 'Retry' })
+    expect(
+      screen.getByText('Could not delete.').compareDocumentPosition(deleteRetry) & Node.DOCUMENT_POSITION_FOLLOWING,
+      '§8.6: Retry follows the sentence',
+    ).toBeTruthy()
 
     // Retry repeats the SAME call and it succeeds this time.
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    fireEvent.click(deleteRetry)
     await vi.waitFor(() => expect(apiMocks.deleteNotification).toHaveBeenCalledTimes(2))
     expect(apiMocks.deleteNotification.mock.calls[0]?.[0], '§8.6: Retry repeats the same call').toBe(
       apiMocks.deleteNotification.mock.calls[1]?.[0],
@@ -273,9 +280,15 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
       expect(screen.getByText('First'), '§8.6: items are restored (no optimistic loss)').toBeInTheDocument()
       expect(screen.getByText('Approval'), '§8.6: every item is restored').toBeInTheDocument()
     })
+    // §8.6 Mutation failed (clarified 2026-12-02): "Could not clear." with a
+    // separate Retry button after it (never the joined "— Retry" sentence).
     expect(
-      await screen.findByText('Could not clear — Retry', {}, { timeout: 2000 }).catch(() => null),
-      'BLOCKED: §8.6 Mutation failed not implemented — the header shows the exact sentence "Could not clear — Retry"',
+      await screen.findByText('Could not clear.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §8.6 Mutation failed not implemented — the header shows "Could not clear."',
+    ).not.toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' }),
+      '§8.6: the header offers the Retry control',
     ).not.toBeNull()
     await vi.waitFor(() => {
       expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored (4 unread: t-1, t-2, n-1 and the D68 stop_notice)').toBe(4)

@@ -3,20 +3,19 @@
  * preferences journey against a REAL gateway (embedded Go binary serves the
  * real SPA; HTTP edges fixture-scripted, same pattern as providers-toast).
  *
- * Scope here: Settings → Notifications exists (the new tab beside Chat), the
- * 11 landing-1 kinds render as Notify me / Also pop up rows, the three
- * Needs-you rows are locked with their copy, flipping an unlocked switch
- * auto-saves (PATCH carries base_revision) and ends at "Saved", and the
- * workspace Settings tab offers the per-field "Use global · On · Off"
- * tri-state for this workspace. The unreadable-file and 409-conflict flows
- * are pinned at the component level
+ * Scope here: Profile → Notifications exists (a region below Chat display;
+ * clarified 2026-12-02 — NOT a Settings tab, #1519 FR-001 keeps Settings at
+ * 12 sections), the 11 landing-1 kinds render as Notify me / Also pop up
+ * rows, the three Needs-you rows are locked with their copy, flipping an
+ * unlocked switch auto-saves (PATCH carries base_revision) and ends at
+ * "Saved", and the workspace Settings tab offers the per-field "Use global ·
+ * On · Off" tri-state for this workspace. The unreadable-file and
+ * 409-conflict flows are pinned at the component level
  * (src/components/settings/NotificationsSection.saveflow.test.tsx).
  *
- * RED: the tab and the workspace section do not exist yet; the journey gates
- * on the tab with a BLOCKED message.
- *
- * Spec sources: §9.3 (UI + states), §9.1 (locks, disable rule), §7.3
- * (PATCH protocol), §1.6 (only the 11 produced kinds), R-PREF-2.
+ * Spec sources: §9.3 (UI + states, line 868 as clarified), §9.1 (locks,
+ * disable rule), §7.3 (PATCH protocol), §1.6 (only the 11 produced kinds),
+ * R-PREF-2.
  */
 
 import { expect, test } from '@playwright/test'
@@ -45,9 +44,10 @@ function preferencesPayload() {
   ]
   const globalPrefs: Record<string, { notify: boolean; popup: boolean }> = {}
   // W13(d), decided by the generated types: the catalogue row's wire keys are
-  // `default_notify` / `default_popup` (NotificationCatalogueRow) — the
-  // earlier `notify` / `popup` row keys failed the SPA's schema check and the
-  // screen showed "Notification settings could not be loaded."
+  // `default_notify` / `default_popup` (NotificationCatalogueRow) — row keys
+  // outside the generated schema fail the SPA's schema check and the screen
+  // shows its load-failure state (§9.3 line 871 pins that state as
+  // query-error-state with Retry; the spec pins no wording for it).
   const catalogue = kinds.map((k) => ({
     kind: k.kind,
     category: k.category,
@@ -85,7 +85,7 @@ const WORKSPACE: Workspace = {
   updated_at: '2026-01-01T00:00:00Z',
 }
 
-test('preferences: the tab, the rows and locks, auto-save, the workspace tri-state', async ({ page }) => {
+test('preferences: the Profile section, the rows and locks, auto-save, the workspace tri-state', async ({ page }) => {
   let gateway: GatewayHandle | undefined
   const unexpectedEdges: string[] = []
   const patchBodies: unknown[] = []
@@ -140,6 +140,12 @@ test('preferences: the tab, the rows and locks, auto-save, the workspace tri-sta
             break
           case '/api/v1/notifications':
             body = { items: [], unread_count: 0, revision: 0 }
+            break
+          case '/api/v1/user-context':
+            // The Profile screen's own section reads the USER.md context on
+            // mount (UserContextResponse, system.ts::fetchUserContext) — a
+            // known edge of the new placement, not notification behaviour.
+            body = { content: '' }
             break
           case '/api/v1/workspaces':
             body = [WORKSPACE]
@@ -238,14 +244,32 @@ test('preferences: the tab, the rows and locks, auto-save, the workspace tri-sta
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
     })
 
-    // ── §9.3: Settings → Notifications (new tab beside Chat) ────────────────
+    // ── §9.3 line 868 (clarified 2026-12-02): Settings has NO Notifications ──
     await page.goto(`${origin}/#/settings`)
-    const tab = page.getByRole('tab', { name: 'Notifications' })
     await expect(
-      tab,
-      'BLOCKED: §9.3 not implemented — Settings has no Notifications tab',
+      page.getByRole('tab', { name: 'Notifications' }),
+      '§9.3/#1519 FR-001: Settings keeps 12 sections — no Notifications tab',
+    ).toHaveCount(0, { timeout: 5_000 })
+    await expect(
+      page.getByRole('region', { name: 'Notifications' }),
+      '§9.3/#1519 FR-001: no Notifications region in Settings',
+    ).toHaveCount(0, { timeout: 5_000 })
+
+    // ── §9.3: Profile → Notifications, below Chat display ───────────────────
+    await page.goto(`${origin}/#/profile`)
+    const region = page.getByRole('region', { name: 'Notifications' })
+    await expect(
+      region,
+      'BLOCKED: §9.3 not implemented — Profile has no "Notifications" region',
     ).toBeVisible({ timeout: 5_000 })
-    await tab.click()
+    // "below Chat display": the section follows #chat-display in DOM order.
+    const placement = await page.evaluate(() => {
+      const chat = document.getElementById('chat-display')
+      const section = document.getElementById('notifications')
+      if (!chat || !section) return 0
+      return chat.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING
+    })
+    expect(placement, '§9.3 line 868: Notifications sits below Chat display').toBeTruthy()
 
     // ── §1.6 + §9.1: 11 kinds, two switches per kind, three locks ───────────
     const notify = page.getByRole('switch', { name: 'Notify me' })
@@ -264,8 +288,10 @@ test('preferences: the tab, the rows and locks, auto-save, the workspace tri-sta
       (request) => request.method() === 'PATCH' && request.url().endsWith('/api/v1/notification-preferences'),
     )
     // Any unlocked, currently-OFF Notify-me switch (§6: task_started et al.
-    // ship off and unlocked). State is aria-checked on the Radix switch.
-    const target = notify.and(page.locator('[aria-checked="false"]:not([disabled])')).first()
+    // ship off and unlocked). State is aria-checked on the Radix switch;
+    // locked switches are aria-disabled (§15.3 line 1524), not disabled, so
+    // both markers are excluded — same rule as the saveflow unit helper.
+    const target = notify.and(page.locator('[aria-checked="false"]:not([disabled]):not([aria-disabled="true"])')).first()
     await target.click()
     const patch = await patchSeen
     const payload = patch.postDataJSON() as { base_revision?: number }

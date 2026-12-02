@@ -1,16 +1,18 @@
 // NotificationsSection.saveflow.test.tsx — §9.3 save flows and §9.2 update
 // protocol, browser-side: the unreadable-file confirm-and-replace flow, the
-// AutoSaveIndicator states ("Saved" / "Saving…" / "Not saved — Retry"), the
-// 409 preferences_changed flow (FormError + Reload settings, unsaved edit
+// AutoSaveIndicator states ("Saved" / "Saving…" / "Not saved." with a
+// separate Retry button — the spec dropped "— Retry", clarified 2026-12-02),
+// the 409 preferences_changed flow (FormError + Reload settings, unsaved edit
 // kept), the 400 rejection flow (reason + revert), and the serialised
 // auto-saves rule (one request in flight per screen; later edits queued).
 //
-// ORACLE: notifications spec §9.3 state table, §9.2 (update protocol +
-// serialisation), §7.3 (the one 409 body, G2), §9.1 (load_state unreadable,
-// replace_unreadable). Never the code under test.
+// ORACLE: notifications spec §9.3 state table (line 868 as clarified),
+// §9.2 (update protocol + serialisation), §7.3 (the one 409 body, G2), §9.1
+// (load_state unreadable, replace_unreadable). Never the code under test.
 //
-// MOCK BOUNDARY: '@/lib/api' (the REST client) only; sibling settings
-// sections stubbed as in src/components/screens/SettingsScreen.test.tsx.
+// MOCK BOUNDARY: '@/lib/api' (the REST client) only; the sibling Profile
+// sections (ProfileSection, ChatSection) are stubbed to keep the render
+// light. No production component under test is stubbed.
 
 import { act } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -40,19 +42,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
-vi.mock('@/components/settings/ProvidersSection', () => ({ ProvidersSection: () => null }))
-vi.mock('@/components/settings/IntegrationsSection', () => ({ IntegrationsSection: () => null }))
-vi.mock('@/components/settings/SecuritySection', () => ({ SecuritySection: () => null }))
-vi.mock('@/components/settings/GatewaySection', () => ({ GatewaySection: () => null }))
-vi.mock('@/components/settings/DataSection', () => ({ DataSection: () => null }))
-vi.mock('@/components/settings/AboutSection', () => ({ AboutSection: () => null }))
-vi.mock('@/components/settings/DevicesSection', () => ({ DevicesSection: () => null }))
-vi.mock('@/components/settings/PerformanceSection', () => ({ PerformanceSection: () => null }))
+// Profile hosts the section now; its sibling sections are stubbed.
+vi.mock('@/components/settings/ProfileSection', () => ({ ProfileSection: () => null }))
 vi.mock('@/components/settings/ChatSection', () => ({ ChatSection: () => null }))
-vi.mock('@/components/settings/MemorySection', () => ({ MemorySection: () => null }))
-vi.mock('@/components/settings/ContextSection', () => ({ ContextSection: () => null }))
 
-import { SettingsScreen } from '@/components/screens/SettingsScreen'
+import { ProfileScreen } from '@/components/screens/ProfileScreen'
 import { makePreferences } from '@/test/notifications-harness'
 
 function makeClient() {
@@ -62,18 +56,16 @@ function makeClient() {
 function renderScreen() {
   return render(
     <QueryClientProvider client={makeClient()}>
-      <SettingsScreen />
+      <ProfileScreen />
     </QueryClientProvider>,
   )
 }
 
 async function openNotificationsSection(): Promise<HTMLButtonElement[]> {
-  const tab = screen.queryByRole('tab', { name: 'Notifications' })
   expect(
-    tab,
-    'BLOCKED: §9.3 not implemented — Settings has no Notifications tab (new tab beside Chat)',
+    screen.queryByRole('region', { name: 'Notifications' }),
+    'BLOCKED: §9.3 not implemented — Profile has no "Notifications" region (§9.3 line 868: Profile → Notifications, below Chat display)',
   ).not.toBeNull()
-  fireEvent.click(tab!)
   await waitFor(() => {
     expect(screen.queryAllByRole('switch', { name: 'Notify me' }).length).toBeGreaterThan(0)
   })
@@ -86,9 +78,16 @@ function isChecked(el: HTMLButtonElement): boolean {
   return el.getAttribute('aria-checked') === 'true'
 }
 
+// §15.3 line 1524: a locked switch is aria-disabled but focusable — NOT
+// disabled. Since the R5-2 fix both markers must be skipped, or this helper
+// picks a locked switch that no click can move (the fe round-2 defect note).
+function isUnlocked(el: HTMLButtonElement): boolean {
+  return !el.disabled && el.getAttribute('aria-disabled') !== 'true'
+}
+
 /** The first unlocked, ON Notify-me switch (§6: task_failed et al.). */
 function firstUnlockedOn(switches: HTMLButtonElement[]): HTMLButtonElement {
-  const chosen = switches.find((el) => !el.disabled && isChecked(el))
+  const chosen = switches.find((el) => isUnlocked(el) && isChecked(el))
   expect(chosen, 'setup: an unlocked, ON switch exists among the §6 defaults').toBeDefined()
   return chosen!
 }
@@ -122,15 +121,22 @@ describe('§9.3 save flows', () => {
     expect(await screen.findByText('Saved', {}, { timeout: 2000 }), '§9.3: the indicator ends at "Saved"').not.toBeNull()
   })
 
-  it('a failed save shows "Not saved — Retry" (§9.3)', async () => {
+  it('a failed save shows "Not saved." with its Retry button (§9.3 line 879)', async () => {
     apiMocks.updateNotificationPreferences.mockRejectedValueOnce(new Error('network down'))
     renderScreen()
     const switches = await openNotificationsSection()
 
     fireEvent.click(firstUnlockedOn(switches))
+    // §9.3 line 879 (clarified 2026-12-02): the indicator reads "Not saved."
+    // and the Retry is a SEPARATE control after it — never the joined
+    // "Not saved — Retry" sentence.
     expect(
-      await screen.findByText('Not saved — Retry', {}, { timeout: 2000 }).catch(() => null),
-      'BLOCKED: §9.3 save-failure not implemented — the indicator must show "Not saved — Retry"',
+      await screen.findByText('Not saved.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §9.3 save-failure not implemented — the indicator must show "Not saved."',
+    ).not.toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' }),
+      '§9.3 line 879: the Retry is its own button next to the text',
     ).not.toBeNull()
   })
 
@@ -213,9 +219,17 @@ describe('§9.3 save flows', () => {
       },
       { timeout: 2000 },
     )
+    // §9.3 line 880: a 400 has NO indicator state at all — neither the
+    // "Not saved." text (line 879's network/5xx copy) nor its Retry button.
+    // (The old negative checked the retired joined sentence, which the
+    // wording ruling made a tautology; this checks the spec's actual rule.)
     expect(
-      screen.queryByText('Not saved — Retry'),
-      '§9.3: a 400 never shows the network-failure indicator state (W7)',
+      screen.queryByText('Not saved.'),
+      '§9.3 line 880: a 400 never shows the "Not saved." indicator state',
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' }),
+      '§9.3 line 880: a 400 offers no Retry',
     ).toBeNull()
   })
 
@@ -227,7 +241,7 @@ describe('§9.3 save flows', () => {
     renderScreen()
     const switches = await openNotificationsSection()
     const first = firstUnlockedOn(switches)
-    const second = switches.filter((el) => !el.disabled && el !== first)[1]
+    const second = switches.filter((el) => isUnlocked(el) && el !== first)[1]
 
     fireEvent.click(first)
     await waitFor(() => {
