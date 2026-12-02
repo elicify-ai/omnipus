@@ -14,6 +14,36 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
+// stripRetiredToolLoadingKeys is the tool-loading part of the C-19
+// config.json conversion (skills-tools-redesign-spec.md lines 206 and 209,
+// Dataset D7 row 17, C-19 step B at line 471): it removes
+// tools.manifest.compressed, tools.manifest.preview_all_lazy and each
+// tools.mcp.servers.<id>.deferred from a config.json document, from the
+// lower-case tools section and from any case variant of it (encoding/json
+// binds "Tools" to the same field, and detectUnknownConfigFields keeps the
+// variant as its own key). A manifest object left empty is removed, and so
+// is a case-variant section left empty. It returns the removed paths,
+// sorted. updateConfigLocked runs it on every write, the load included, so
+// the keys leave config.json in the same write that stores the levels.
+func stripRetiredToolLoadingKeys(doc map[string]any) []string {
+	var paths []string
+	for key, v := range doc {
+		if !strings.EqualFold(key, "tools") {
+			continue
+		}
+		section, ok := v.(map[string]any)
+		if !ok {
+			continue
+		}
+		paths = append(paths, removeRetiredToolLoadingLeaves(key, section)...)
+		if key != "tools" && len(section) == 0 {
+			delete(doc, key)
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 // dropRetiredToolLoadingKeys removes the retired tool-loading keys
 // (tools.manifest.compressed, tools.manifest.preview_all_lazy and
 // tools.mcp.servers.<id>.deferred, Skills & Tools C-22) from a case variant
@@ -26,10 +56,11 @@ import (
 // the retired key, and PUT /api/v1/config refuses any body that names one, so
 // a whole-config round trip would fail (Chief Architect ruling 2026-12-02,
 // decisions/2026-12-02-ca-1963-retired-keys-and-skills-field.md). The keys
-// are dropped here, on load, never in the PUT check. The lower-case tools
-// section needs nothing: its retired fields left Config, so they are never
-// served. Field names are matched case-insensitively, as encoding/json binds
-// them. config.json itself is not changed here.
+// are dropped here, on load, never in the PUT check. A file load normally
+// finds nothing to drop, because the writer already removed the keys from
+// config.json (stripRetiredToolLoadingKeys); this covers bytes that did not
+// pass through the writer. The lower-case tools section needs nothing here:
+// its retired fields left Config, so they are never served.
 func dropRetiredToolLoadingKeys(cfg *Config) {
 	var dropped []string
 	for key, raw := range cfg.UnknownFields {

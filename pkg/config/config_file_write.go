@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
@@ -96,11 +97,15 @@ type updateResult struct {
 	written bool
 	// missing is true when config.json did not exist.
 	missing bool
+	// retiredRemoved lists the retired tool-loading keys this write took
+	// out of config.json (C-19 conversion).
+	retiredRemoved []string
 }
 
 // UpdateConfigFile is the one entry every config.json writer goes through.
-// Inside both locks it reads the stored bytes, runs change on that document,
-// runs the self-heal (C-2), runs the BeforeRename steps, and writes with
+// Inside both locks it reads the stored bytes, removes the retired
+// tool-loading keys (C-19), runs change on that document, runs the self-heal
+// (C-2), runs the BeforeRename steps, and writes with
 // fileutil.WriteFileAtomic only when the document differs from the stored
 // one. A missing config.json is treated as an empty document and written
 // only when change adds something.
@@ -166,6 +171,10 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 			return nil, err
 		}
 		doc = cloneJSONMap(stored)
+		// C-19 conversion, tool-loading part: the retired keys leave the
+		// document before the change, so they are gone from config.json in
+		// the same write (spec lines 206 and 209, D7 row 17, line 471).
+		res.retiredRemoved = stripRetiredToolLoadingKeys(doc)
 	}
 
 	if change != nil {
@@ -216,6 +225,10 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 		return nil, err
 	}
 	res.Committed, res.written, res.Bytes = true, true, out
+	if len(res.retiredRemoved) > 0 {
+		logger.InfoCF("config", "retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools",
+			map[string]any{"path": path, "keys": strings.Join(res.retiredRemoved, ", ")})
+	}
 	return effects, nil
 }
 
@@ -239,6 +252,12 @@ func loadConfigBytes(path string, onSelfHeal SelfHealWriteHook) ([]byte, error) 
 	}
 	raw, readErr := ReadConfigView(path)
 	if readErr != nil {
+		// A file that does not parse fails the writer and the read view
+		// with the same parse error: name it once (the writer's error keeps
+		// the decoder's cause).
+		if errors.Is(err, errConfigParse) && errors.Is(readErr, errConfigParse) {
+			return nil, err
+		}
 		return nil, errors.Join(err, readErr)
 	}
 	logger.ErrorCF("config", path+" could not be written; its stored values are used with the self-heal applied in memory, and the next load tries again",
@@ -246,23 +265,28 @@ func loadConfigBytes(path string, onSelfHeal SelfHealWriteHook) ([]byte, error) 
 	return healInMemory(path, raw), nil
 }
 
-// healInMemory runs the self-heal on the stored bytes without writing
-// anything, and without the heal's work outside config.json (it never runs
-// after a failed write). A heal that fails is logged at Error and the stored
-// bytes are used as they are.
+// healInMemory runs the retired tool-loading key removal and the self-heal
+// on the stored bytes without writing anything, and without the heal's work
+// outside config.json (it never runs after a failed write), so the load
+// goes on with the converted view (C-19). A heal that fails is logged at
+// Error and the stored bytes are used with only the key removal applied.
 func healInMemory(path string, raw []byte) []byte {
-	if skillMapHeal == nil {
-		return raw
-	}
 	doc, err := decodeConfigObject(raw)
 	if err != nil {
 		return raw
 	}
-	changed, _, healErr := skillMapHeal(filepath.Dir(path), doc)
-	if healErr != nil {
-		logger.ErrorCF("config", "the skill self-heal of "+path+" failed; the stored values are used as they are",
-			map[string]any{"path": path, "error": healErr.Error()})
-		return raw
+	changed := len(stripRetiredToolLoadingKeys(doc)) > 0
+	if skillMapHeal != nil {
+		before := cloneJSONMap(doc)
+		healed, _, healErr := skillMapHeal(filepath.Dir(path), doc)
+		switch {
+		case healErr != nil:
+			logger.ErrorCF("config", "the skill self-heal of "+path+" failed; the stored values are used as they are",
+				map[string]any{"path": path, "error": healErr.Error()})
+			doc = before
+		case healed:
+			changed = true
+		}
 	}
 	if !changed {
 		return raw
@@ -343,6 +367,10 @@ func applyRawEdit(m map[string]any, edit func(data []byte) ([]byte, error)) erro
 	return nil
 }
 
+// errConfigParse marks an error from decodeConfigObject: config.json is not
+// one JSON object. Its text is the start of the error sentence.
+var errConfigParse = errors.New("config: parse config.json")
+
 // decodeConfigObject decodes config.json into a document whose numbers are
 // json.Number, so every number keeps its stored text exactly: an integer
 // beyond float64 precision (for example the int64 "unlimited" marker
@@ -351,7 +379,7 @@ func applyRawEdit(m map[string]any, edit func(data []byte) ([]byte, error)) erro
 func decodeConfigObject(raw []byte) (map[string]any, error) {
 	m, err := DecodeConfigJSONObject(raw)
 	if err != nil {
-		return nil, fmt.Errorf("config: parse config.json: %w", err)
+		return nil, fmt.Errorf("%w: %w", errConfigParse, err)
 	}
 	return m, nil
 }
