@@ -204,7 +204,7 @@ func installedSkillEntry() AgentSkillEntry {
 // fixture has one, keeps every member set) with the installed-skill row added last.
 func agentToolsWithInstalledSkill() AgentToolsResponse {
 	response := FixtureAgentToolsResponse_Populated()
-	response.Skills = append(response.Skills, installedSkillEntry())
+	response.SkillEntries = append(response.SkillEntries, installedSkillEntry())
 	return response
 }
 
@@ -216,16 +216,16 @@ func mutatedInstalledSkillDoc(t *testing.T, mutate func(row map[string]any)) (ra
 	require.NoError(t, err)
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(encoded, &doc))
-	skills, ok := doc["skills"].([]any)
-	require.True(t, ok && len(skills) > 0, "fixture instrument: the response lists skills")
+	skills, ok := doc["skill_entries"].([]any)
+	require.True(t, ok && len(skills) > 0, "fixture instrument: the response lists skill_entries")
 	last := len(skills) - 1
 	row, ok := skills[last].(map[string]any)
-	require.True(t, ok, "fixture instrument: a skills row is an object")
+	require.True(t, ok, "fixture instrument: a skill_entries row is an object")
 	require.Equal(t, "deep-research", row["key"], "fixture instrument: the last row is the installed skill")
 	mutate(row)
 	raw, err = json.Marshal(doc)
 	require.NoError(t, err)
-	return raw, fmt.Sprintf("/skills/%d", last)
+	return raw, fmt.Sprintf("/skill_entries/%d", last)
 }
 
 // TestContract_AgentToolsResponse_InstalledSkillNullFields: an installed skill's row, with

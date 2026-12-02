@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -23,13 +24,21 @@ import (
 // live old instance's config.json still holds a retired tool-loading key
 // (`tools.manifest.compressed` — the field left pkg/config), and the
 // whole-config round trip must still work for it: the file LOADS, GET /config
-// does not return the key, and a PUT of exactly that GET body succeeds. Spec
+// does not return the key, and a PUT of that GET body (minus the sections
+// PUT refuses by design, see alwaysRefusedConfigSections) succeeds. Spec
 // line 505: a body that names a retired key is refused by name; a body that
 // does not name one is not.
 //
-// NOTE (round 25, test author): this test is EXPECTED TO FAIL until the
-// developer's round 2 lands. It is written from the ruling, not from the
-// current code.
+// alwaysRefusedConfigSections is ONE named list on purpose: if the PUT
+// refusal surface ever widens, this test reds here instead of silently
+// dropping the new section from its body.
+var alwaysRefusedConfigSections = []string{
+	"providers",                           // credentials must use /providers (ADR-004 boundary)
+	"sandbox",                             // security-sensitive section, refused whole
+	"security",                            // security-sensitive section, refused whole
+	"agents.defaults.max_tool_iterations", // refused dot-path under agents.defaults
+}
+
 func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 	tmpDir := t.TempDir()
 	path := filepath.Join(tmpDir, "config.json")
@@ -62,10 +71,49 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 	require.NotContains(t, body, "compressed",
 		"GET /config of an old instance must not return the retired tools.manifest.compressed key")
 
-	// A PUT of exactly that GET body succeeds: it names no retired key.
-	put := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(body))
+	// Drop exactly the always-refused sections from the served body — never
+	// more — so what remains is what a real old instance can round-trip.
+	// Nested dot-paths need each mutated level re-encoded back into its
+	// parent: a RawMessage tree decoded level by level is otherwise edited on
+	// a detached copy (caught by this test's own red run: the dot-path drop
+	// was a no-op and PUT answered 403).
+	var served map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(body), &served), "GET /config body must be an object: %s", body)
+	for _, section := range alwaysRefusedConfigSections {
+		parts := strings.Split(section, ".")
+		type rawLevel struct {
+			parent map[string]json.RawMessage
+			key    string
+			body   map[string]json.RawMessage
+		}
+		node := served
+		var chain []rawLevel
+		for _, key := range parts[:len(parts)-1] {
+			msg, ok := node[key]
+			require.True(t, ok, "fixture expectation: GET body carries %s so the drop is real", key)
+			var child map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(msg, &child))
+			chain = append(chain, rawLevel{parent: node, key: key, body: child})
+			node = child
+		}
+		delete(node, parts[len(parts)-1])
+		for i := len(chain) - 1; i >= 0; i-- {
+			out, err := json.Marshal(chain[i].body)
+			require.NoError(t, err)
+			chain[i].parent[chain[i].key] = out
+		}
+	}
+	// Ruling guard (CA addendum 2026-12-02 17:02Z): the PUT body must still
+	// carry the section the old key lived in — the tools config — so the test
+	// proves THAT part round-trips instead of silently sending less.
+	_, hasTools := served["tools"]
+	require.True(t, hasTools, "guard: the dropped-sections round trip must still send the tools section")
+
+	putBody, err := json.Marshal(served)
+	require.NoError(t, err)
+	put := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewReader(putBody))
 	put.Header.Set("Content-Type", "application/json")
 	pw := httptest.NewRecorder()
 	api.updateConfig(pw, put)
-	require.Equal(t, http.StatusOK, pw.Code, "PUT of the GET body of an old-instance config must succeed: %s", rtlShort(pw.Body.String()))
+	require.Equal(t, http.StatusOK, pw.Code, "PUT of the GET body of an old-instance config (minus the always-refused sections) must succeed: %s", rtlShort(pw.Body.String()))
 }
