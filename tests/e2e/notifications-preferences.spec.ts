@@ -245,7 +245,14 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
     })
 
     // ── §9.3 line 868 (clarified 2026-12-02): Settings has NO Notifications ──
+    // CHECK residual (a): absence can only be read once Settings has painted —
+    // wait for a positive landmark first, then assert the absence (a bare
+    // toHaveCount(0) right after goto passes on a blank page too).
     await page.goto(`${origin}/#/settings`)
+    await expect(
+      page.getByTestId('settings-nav-providers'),
+      'the Settings shell painted (positive landmark before the absence is read)',
+    ).toBeVisible({ timeout: 15_000 })
     await expect(
       page.getByRole('tab', { name: 'Notifications' }),
       '§9.3/#1519 FR-001: Settings keeps 12 sections — no Notifications tab',

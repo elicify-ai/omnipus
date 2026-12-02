@@ -281,15 +281,17 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
       expect(screen.getByText('Approval'), '§8.6: every item is restored').toBeInTheDocument()
     })
     // §8.6 Mutation failed (clarified 2026-12-02): "Could not clear." with a
-    // separate Retry button after it (never the joined "— Retry" sentence).
+    // separate Retry button after it (never the joined "— Retry" sentence) —
+    // the same order pin the delete test carries (CHECK residual b).
     expect(
       await screen.findByText('Could not clear.', {}, { timeout: 2000 }).catch(() => null),
       'BLOCKED: §8.6 Mutation failed not implemented — the header shows "Could not clear."',
     ).not.toBeNull()
+    const clearRetry = screen.getByRole('button', { name: 'Retry' })
     expect(
-      screen.queryByRole('button', { name: 'Retry' }),
-      '§8.6: the header offers the Retry control',
-    ).not.toBeNull()
+      screen.getByText('Could not clear.').compareDocumentPosition(clearRetry) & Node.DOCUMENT_POSITION_FOLLOWING,
+      '§8.6: Retry follows the sentence',
+    ).toBeTruthy()
     await vi.waitFor(() => {
       expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored (4 unread: t-1, t-2, n-1 and the D68 stop_notice)').toBe(4)
     })

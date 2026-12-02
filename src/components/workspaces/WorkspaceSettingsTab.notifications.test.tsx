@@ -93,6 +93,44 @@ describe('§9.3 — Notifications for this workspace', () => {
     ).not.toBeNull()
   })
 
+  it('Load failed: the sentence, Retry after it, and no switches — same state as Profile (§9.3 line 877, clarified 2026-12-02)', async () => {
+    apiMocks.getNotificationPreferences.mockRejectedValueOnce(new Error('gateway down'))
+    renderTab()
+
+    const failed = await waitFor(
+      () => screen.getByTestId('query-error-state'),
+      { timeout: 2000 },
+    ).catch(() => null)
+    expect(
+      failed,
+      'BLOCKED: §9.3 Load failed not implemented on the workspace tab — query-error-state with Retry',
+    ).not.toBeNull()
+    // §9.3 line 877 (clarified 2026-12-02): the clarified sentence applies to
+    // Profile → Notifications AND to the workspace tab — the exact text, a
+    // Retry control after it, no switches.
+    const sentence = await screen
+      .findByText('Notification settings could not be loaded.', {}, { timeout: 2000 })
+      .catch(() => null)
+    expect(
+      sentence,
+      '§9.3 line 877: the workspace tab shows the load-failure sentence "Notification settings could not be loaded."',
+    ).not.toBeNull()
+    const loadRetry = screen.queryByRole('button', { name: 'Retry' })
+    expect(loadRetry, '§9.3 line 877: the workspace tab offers Retry').not.toBeNull()
+    expect(
+      sentence!.compareDocumentPosition(loadRetry!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      '§9.3 line 877: Retry follows the sentence',
+    ).toBeTruthy()
+    // W5 (fe report): getAllByRole THROWS when nothing matches — the
+    // no-switches oracle must be the non-throwing query. The tab's other
+    // sections render no switch roles (tri-state rows are segmented
+    // controls), so the global query is the honest "no switches shown".
+    expect(
+      screen.queryAllByRole('switch').length,
+      '§9.3 line 877: no switches on a failed load (never default-looking switches)',
+    ).toBe(0)
+  })
+
   it('offers per-field tri-state rows for exactly the 8 overridable kinds (§9.1, §9.3, R-PREF-2)', async () => {
     renderTab()
     expect(

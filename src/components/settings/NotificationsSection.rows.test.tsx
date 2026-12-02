@@ -272,13 +272,25 @@ describe('§9.3 state table — Loading, Load failed, defaults', () => {
       failed,
       'BLOCKED: §9.3 Load failed not implemented — query-error-state with Retry',
     ).not.toBeNull()
-    // §9.3 line 871: "query-error-state with Retry" — the one thing to do.
-    // (Item 6, red6: the spec pins NO wording for this state, so the oracle
-    // is the catalogue state + the Retry button, never a sentence.)
+    // §9.3 line 877 (clarified 2026-12-02, Team B request): the state table
+    // now NAMES the sentence — "Notification settings could not be loaded." —
+    // so the oracle is the exact text, the Retry control after it, and no
+    // switches (never default-looking switches that are not the real state).
     expect(
-      screen.queryByRole('button', { name: 'Retry' }),
-      '§9.3 line 871: the load-failure state offers Retry',
+      await screen.findByText('Notification settings could not be loaded.', {}, { timeout: 2000 }).catch(() => null),
+      '§9.3 line 877: the load-failure sentence is "Notification settings could not be loaded."',
     ).not.toBeNull()
+    const loadRetry = screen.queryByRole('button', { name: 'Retry' })
+    expect(
+      loadRetry,
+      '§9.3 line 877: the load-failure state offers Retry',
+    ).not.toBeNull()
+    expect(
+      screen
+        .getByText('Notification settings could not be loaded.')
+        .compareDocumentPosition(loadRetry!) & Node.DOCUMENT_POSITION_FOLLOWING,
+      '§9.3 line 877: Retry follows the sentence',
+    ).toBeTruthy()
     // W5 (fe report): getAllByRole THROWS when nothing matches — the
     // no-switches oracle must be the non-throwing query.
     expect(screen.queryAllByRole('switch').length, '§9.3: no switches on a failed load').toBe(0)
