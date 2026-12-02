@@ -65,7 +65,7 @@ const MAIN_CONTENT_ID = 'main-content'
 interface CentreFilterProps {
   value: Filter
   onChange: (filter: Filter) => void
-  /** Null while the list failed to load with nothing cached: no count is known. */
+  /** Null while the list is loading or failed to load with nothing cached: no count is known yet. */
   counts: Record<Filter, number> | null
   groupRef: React.RefObject<HTMLDivElement | null>
 }
@@ -184,7 +184,7 @@ function CentreRow({ item, failure, onOpen, onDelete, onFocusRow, registerRow }:
       {failure && (
         <div className="px-[var(--space-3)] pb-[var(--space-2)]">
           <Callout variant="error">
-            <CalloutDescription>Could not delete — Retry</CalloutDescription>
+            <CalloutDescription>Could not delete.</CalloutDescription>
             <CalloutActions>
               <Button type="button" variant="link" size="sm" onClick={() => onDelete(item.id)}>
                 Retry
@@ -406,7 +406,7 @@ export function NotificationPanel() {
           onFocus={focus.onFocusElsewhere}
           className="flex flex-col gap-[var(--space-2)] border-b border-[var(--color-border)] px-[var(--space-3)] pb-[var(--space-2)]"
         >
-          <CentreFilter value={filter} onChange={setFilter} counts={failedEmpty ? null : counts} groupRef={filterRef} />
+          <CentreFilter value={filter} onChange={setFilter} counts={failedEmpty || loadingEmpty ? null : counts} groupRef={filterRef} />
           <div className="flex flex-wrap items-center gap-[var(--space-3)]">
             {counts.all > 0 && (
               <Button type="button" variant="link" size="sm" className="px-0" onClick={() => void mutations.markAllRead()}>
@@ -421,7 +421,7 @@ export function NotificationPanel() {
           </div>
           {mutations.clearFailed && (
             <Callout variant="error">
-              <CalloutDescription>Could not clear — Retry</CalloutDescription>
+              <CalloutDescription>Could not clear.</CalloutDescription>
               <CalloutActions>
                 <Button type="button" variant="link" size="sm" onClick={() => void mutations.clearAll()}>
                   Retry

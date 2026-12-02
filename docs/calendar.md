@@ -64,7 +64,7 @@ An agent heartbeat is separate from scheduled task work and does not appear on t
 
 ## Notifications about scheduled runs
 
-A scheduled task that finishes or fails notifies you and pops up by default. A manual **Run now** of a Calendar task counts as an ordinary task result (task finished or task failed), not as a scheduled one. Change this in **Settings → Notifications**; see [notifications](notifications.md).
+A scheduled task that finishes or fails notifies you and pops up by default. A manual **Run now** of a Calendar task counts as an ordinary task result (task finished or task failed), not as a scheduled one. Change this in **Profile → Notifications**; see [notifications](notifications.md).
 
 ## Limits and things to watch
 

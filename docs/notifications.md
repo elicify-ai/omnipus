@@ -4,7 +4,7 @@
 
 Notifications tell you about events in your workspaces: an agent waiting for your approval, a task that failed, a scheduled task that finished. Each event becomes one entry in the **notification centre**. Some events also show a short **pop-up** in the bottom-right corner of the page.
 
-You decide per kind of event what notifies you and what also pops up, in **Settings → Notifications**, and per workspace in that workspace's **Settings** tab.
+You decide per kind of event what notifies you and what also pops up, in **Profile → Notifications** (see [Choose what notifies you](#choose-what-notifies-you)), and per workspace in that workspace's **Settings** tab.
 
 ## Open the notification centre
 
@@ -15,7 +15,7 @@ The centre opens on the right side of the page. **Escape** closes it and puts fo
 
 ## What the centre shows
 
-**Filter.** The row at the top is **All · Needs you · Tasks & plans · System-wide**. Each option shows how many unread entries it holds; if the list could not be loaded, no counts are shown. Choose one to see only that category; the left and right arrow keys move between the options. The centre opens on **All** each time.
+**Filter.** The row at the top is **All · Needs you · Tasks & plans · System-wide**. Each option shows how many unread entries it holds; while the list is first loading, or if it could not be loaded, no counts are shown. Choose one to see only that category; the left and right arrow keys move between the options. The centre opens on **All** each time.
 
 **Entries.** Newest first. Each entry shows an icon and colour for how serious it is, the title, a short description and how long ago it happened. An unread entry has a tinted background, a bold title and a small dot next to its time; a read entry has a grey title. An entry that was dealt with elsewhere (for example an approval you answered in the chat, or a task that later ran successfully) shows **Handled**.
 
@@ -82,8 +82,34 @@ Keyboard: pop-ups are in the normal Tab order after the page content. **Escape**
 | Grey placeholder rows | The list is loading for the first time. |
 | "Notifications could not be loaded." with **Retry** | The list could not be fetched. Nothing is shown rather than an empty list that may be wrong. |
 | "Could not refresh — showing the last loaded list." with **Retry** | The last list you saw stays, but it may be out of date until **Retry** succeeds. |
-| "Could not delete — Retry" or "Could not clear — Retry" | The delete or clear was not saved. The entries come back; **Retry** repeats the same action. |
+| "Could not delete." or "Could not clear.", with a **Retry** button | The delete or clear was not saved. The entries come back; **Retry** repeats the same action. |
 | An entry stays unread after you opened it | Marking it read could not be saved, so it stays unread. |
+
+## Choose what notifies you
+
+**Profile → Notifications** (below **Chat display** on the Profile screen; the sidebar user menu opens Profile) lists every kind of notification, grouped as **Needs you**, **Tasks & plans** and **System-wide**. Each kind has two switches:
+
+- **Notify me** — the event creates an entry in the notification centre.
+- **Also pop up** — the entry also shows a short pop-up. This switch only has an effect while **Notify me** is on, so it is greyed out while **Notify me** is off.
+
+The three **Needs you** kinds show a lock and "Always on — an agent is waiting for you": both their switches stay on and cannot be changed. You can still reach them with the keyboard, and a screen reader reads them as unavailable together with that sentence. The defaults for every kind are listed under [Kinds of notification and their defaults](#kinds-of-notification-and-their-defaults).
+
+A change saves on its own; the line above the switches shows "Saving…", then "Saved". If the save could not reach the server it shows "Not saved." with a **Retry** button; **Retry** sends it again. A change the server refuses shows the reason and the switch goes back to its saved position. The reasons you can meet:
+
+- "This switch is always on." — a **Needs you** switch cannot be turned off.
+- "This kind of notification is not available yet." — the kind is not produced in this version, so it cannot be set.
+- "System-wide notifications can only be set for all workspaces." — a **System-wide** kind can only be set here, not per workspace.
+- "This workspace no longer exists." — a workspace override named a workspace that was deleted.
+
+Any of these refuses the whole change, not just one switch.
+
+**"These settings changed in another tab."** Another tab saved first, so your change was not saved. Your change stays visible until you select **Reload settings**, which shows the saved settings; then make your change again.
+
+**"Your saved notification settings could not be read. Defaults are in effect."** The settings file on the server could not be read. **Retry** reads it again. The first change you make asks "Replace the saved settings?" and only after you confirm replaces the file with the settings shown. The unreadable file is not recovered.
+
+If the settings cannot be loaded at all, the section shows an error with **Retry** and no switches, so you never see switches that do not match what is saved.
+
+**For scripts and the API.** The same settings are read with `GET /api/v1/notification-preferences` and changed with `PATCH /api/v1/notification-preferences`. A change sends only the switches it changes, the `base_revision` it started from, and, for a workspace, `inherit` to go back to **Use global**. A refused change answers `400` with one of the codes `notification_switch_locked`, `unknown_notification_kind`, `system_wide_kind_global_only` or `unknown_workspace` (the four reasons above), and nothing is saved. Two answers are `409`: `preferences_changed` means another tab or script saved first, and the answer carries `current`, the settings now saved (this is what **Reload settings** shows); `preferences_unreadable` means the saved file could not be read, carries no `current`, and the change is saved only when it is sent again with `replace_unreadable: true` (what confirming "Replace the saved settings?" does).
 
 ## Several people on one install
 
@@ -91,6 +117,6 @@ Until per-person access exists, every account receives the notifications for tas
 
 ## Related pages
 
-- [Settings](settings.md#notifications) — the **Notifications** tab where you choose what notifies you.
+- [Settings](settings.md) — Settings and the Profile screen, which holds **Notifications** below **Chat display**.
 - [Workspaces](workspaces.md#notifications-for-this-workspace) — different choices for one workspace.
 - [Tasks](tasks.md), [Calendar](calendar.md), [Goals](goals.md) — the events behind most entries.

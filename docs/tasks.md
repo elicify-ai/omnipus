@@ -178,7 +178,7 @@ Click or tap a card or List row and the task detail panel slides in. The separat
 
 ## Notifications about tasks and plans
 
-A failed task or plan notifies you and pops up by default. A task or plan that starts or finishes does not, unless you switch it on in **Settings → Notifications**. Your own changes on the Board never notify you. Opening a task notification opens this panel with that task. See [notifications](notifications.md).
+A failed task or plan notifies you and pops up by default. A task or plan that starts or finishes does not, unless you switch it on in **Profile → Notifications**. Your own changes on the Board never notify you. Opening a task notification opens this panel with that task. See [notifications](notifications.md).
 
 ## Limits and things to watch
 

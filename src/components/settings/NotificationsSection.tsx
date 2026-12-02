@@ -1,4 +1,4 @@
-// NotificationsSection — Settings → Notifications (notifications spec §9.3,
+// NotificationsSection — Profile → Notifications (notifications spec §9.3,
 // §9.1, §1.6; R-PREF-1, D69, D67): per kind one row with its §6 label and two
 // switches, "Notify me" and "Also pop up", grouped by category. Only the kinds
 // the server's catalogue lists are shown (landing 1: the 11 produced kinds).
@@ -27,8 +27,10 @@ export const LOCKED_COPY = 'Always on — an agent is waiting for you'
 /** §9.3 line 868: the lock cue and its copy on every Needs-you row. */
 export function LockedNote({ id }: { id?: string }) {
   return (
-    <span id={id} className="flex items-center gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-      <LockSimple size={12} weight="fill" aria-hidden="true" className="shrink-0" />
+    // items-start + a nudge: on a narrow row the sentence wraps, and the lock
+    // stays beside its first line instead of centring on the wrapped block.
+    <span id={id} className="flex items-start gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+      <LockSimple size={12} weight="fill" aria-hidden="true" className="mt-[var(--space-0-5)] shrink-0" />
       {LOCKED_COPY}
     </span>
   )
@@ -36,7 +38,9 @@ export function LockedNote({ id }: { id?: string }) {
 
 /**
  * The §9.3 save state: "Saving…" / "Saved" in a polite live region that stays
- * mounted (so the first change is announced), "Not saved — Retry" as an alert.
+ * mounted (so the first change is announced), "Not saved." as an alert,
+ * followed by the Retry button (Chief Architect ruling 2026-12-02 17:02Z: the
+ * text names only the state wherever a Retry button is shown).
  */
 function SaveStateLine({ status }: { status: SaveStatus }) {
   const text = status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : ''
@@ -48,7 +52,7 @@ function SaveStateLine({ status }: { status: SaveStatus }) {
       </span>
       {status === 'error' && (
         <span role="alert" className="text-[var(--color-error)]">
-          Not saved — Retry
+          Not saved.
         </span>
       )}
     </span>

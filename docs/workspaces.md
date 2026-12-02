@@ -157,12 +157,12 @@ Omnipus can change a workspace's name, description, team and delegation lines wi
 
 A workspace's **Settings** tab has a section **Notifications for this workspace**. It lists the **Tasks & plans** and **Needs you** kinds of [notification](notifications.md), each with its two switches, **Notify me** and **Also pop up**. Each switch has three choices:
 
-- **Use global** — follow **Settings → Notifications** (the normal case).
+- **Use global** — follow **Profile → Notifications** (the normal case).
 - **On** or **Off** — for events in this workspace only, whatever the global setting says.
 
 Each switch is set on its own, so a workspace can, for example, turn off only the pop-up for failed tasks. **System-wide** kinds are not listed here: they are not about one workspace and are set only in Settings. The kinds are grouped under **Needs you** and **Tasks & plans**, as in Settings. The **Needs you** kinds are shown locked, with a lock and **On** chosen, because they are always on.
 
-Changes save on their own, with the same messages as the Settings tab: "Saving…", "Saved", "Not saved — Retry", and "These settings changed in another tab." with **Reload settings**. If the saved notification settings could not be read, the first change asks "Replace the saved settings?" and replaces the file only after you confirm; the unreadable file is not recovered. A refused change shows its reason, as listed under [Settings → Notifications](settings.md#notifications), and the switch goes back to its saved choice. The workspace choices are saved through the same `PATCH /api/v1/notification-preferences` as the Settings tab, under `workspaces`, with the same `400` and `409` answers; choosing **Use global** sends `inherit`, which removes that one override.
+Changes save on their own, with the same messages as Profile → Notifications: "Saving…", "Saved", "Not saved." with a **Retry** button, and "These settings changed in another tab." with **Reload settings**. If the saved notification settings could not be read, the first change asks "Replace the saved settings?" and replaces the file only after you confirm; the unreadable file is not recovered. A refused change shows its reason, as listed under [Choose what notifies you](notifications.md#choose-what-notifies-you), and the switch goes back to its saved choice. The workspace choices are saved through the same `PATCH /api/v1/notification-preferences` as Profile → Notifications, under `workspaces`, with the same `400` and `409` answers; choosing **Use global** sends `inherit`, which removes that one override.
 
 ## Limits and things to watch
 
