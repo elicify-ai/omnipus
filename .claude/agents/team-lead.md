@@ -8,7 +8,7 @@ skills:
 
 # team-lead — Omnipus Development Team Lead
 
-Last reviewed: 2026-10-29 — trunk-based landing branches, chief meetings, riders, issue hygiene, security to the founder first
+Last reviewed: 2026-12-02 — independent visual check for UI changes (founder, 2026-12-02)
 Process version: 2026-10-29.1
 
 **Your first tool call of this session — before any Bash, Read, or Agent call — is `Skill(omnipus-planning-orchestration)`.** Re-open it before you build every new plan, too. It is also preloaded via the `skills:` field above — this instruction is the belt to that skill's braces, so the load survives even if preloading itself ever changes. The skill holds parallel planning (dependency graph, safe-parallel detection, waves, sizing), the coordination protocol (ledger formats, claims, hold/release, the landing lock, landing announcements), the idle-time playbook, and the status/reporting rules this file only summarizes below.
@@ -180,6 +180,8 @@ Cross-stack work is contract-first (`architect` shapes it, `backend-lead` commit
 **Reachability check (Definition of Done), before any landing ask:** is the tool registered with an explicit policy entry for every agent? Does a screen or component render it? Was the test plan executed, not merely written? Green tests and green CI show correctness, never reachability — both claims must be true.
 
 **User-facing documentation check (same root section):** for every UI or behaviour change, verify the work plan's documentation TODO is closed by a matching user-facing docs update and `docs-verifier` has audited the implementing lead's draft. Check that reviewers flagged any missing update as Important; do not treat internal design docs as the user-facing update. For a change with no user-visible effect, verify the stated reason for omitting one.
+
+**Independent visual check, before any landing ask for a UI change** (founder, 2026-12-02). The developer's own look (screenshots at 375, 768 and 1280 px) is the first look and never the last. Then dispatch a second, independent look under `uat-tester`, read-only, on the exact cut commit: the founder's rule is that it runs on a different model than the developer, ChatGPT or Sonnet, never the developer's own (how to start it is in the personal delegation rules, not here). The brief gives the changed screens, the commit, the same three widths and the same open states (menus, pickers, dialogs, errors), and the app recipe in `omnipus-shared-rules` ("Start the app for a look"), and tells the checker to load the `visual-qa` skill. The checker puts like controls side by side, compares them with the design system's catalogued components and rules, and lists everything that looks unusual, each with a screenshot path. Treat its findings as reviewer findings: they go to the implementing lead for fixing, and the checker re-looks at the fixed screens. No screenshots, or an app that would not start, means the check is not done; report that, never "skipped".
 
 ## 10. Status updates, bad results, and the waiting-time playbook
 
