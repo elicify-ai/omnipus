@@ -208,11 +208,11 @@ func TestAgentToolsRows_LaterInstalledBuiltinCompletesAllow(t *testing.T) {
 	w := getAgentToolsRaw(t, api, "test-agent")
 	require.Equal(t, http.StatusOK, w.Code, "GET tools failed: %s", w.Body.String())
 	var resp struct {
-		Skills []any `json:"skills"`
+		SkillEntries []any `json:"skill_entries"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "body: %s", w.Body.String())
 
-	entry := findSkillEntry(t, resp.Skills, "deep-research")
+	entry := findSkillEntry(t, resp.SkillEntries, "deep-research")
 	require.Equal(t, "allow", entry["global_policy"],
 		"R5-02/Q1 A: a later-installed built-in with no stored value shows the new-release Allow as its global value: %v", entry)
 	require.Equal(t, "allow", entry["effective_policy"],
@@ -238,11 +238,11 @@ func TestAgentToolsRows_NonBuiltinNoStoredValueCompletesAsk(t *testing.T) {
 	w := getAgentToolsRaw(t, api, "test-agent")
 	require.Equal(t, http.StatusOK, w.Code, "GET tools failed: %s", w.Body.String())
 	var resp struct {
-		Skills []any `json:"skills"`
+		SkillEntries []any `json:"skill_entries"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "body: %s", w.Body.String())
 
-	entry := findSkillEntry(t, resp.Skills, "notes-helper")
+	entry := findSkillEntry(t, resp.SkillEntries, "notes-helper")
 	require.Equal(t, "ask", entry["global_policy"],
 		"ST-Q3 B/Q1 A: a non-built-in with no stored value shows ask as its global value: %v", entry)
 	require.Equal(t, "ask", entry["effective_policy"],
@@ -277,11 +277,11 @@ func TestAgentToolsRows_UnrecognisedStoredGlobalReadsDeny(t *testing.T) {
 	w := getAgentToolsRaw(t, api, "test-agent")
 	require.Equal(t, http.StatusOK, w.Code, "GET tools failed: %s", w.Body.String())
 	var resp struct {
-		Skills []any `json:"skills"`
+		SkillEntries []any `json:"skill_entries"`
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "body: %s", w.Body.String())
 
-	entry := findSkillEntry(t, resp.Skills, "plan")
+	entry := findSkillEntry(t, resp.SkillEntries, "plan")
 	require.Equal(t, "deny", entry["global_policy"],
 		"FR-098: the unrecognised stored value reads deny as the global value: %v", entry)
 	require.Equal(t, "deny", entry["effective_policy"],
