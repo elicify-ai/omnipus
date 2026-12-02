@@ -22,6 +22,15 @@ func (h *WSHandler) publishStopNotice(wc *wsConn, sessionID, class, title, body,
 		slog.Warn("ws: Stop notice has no recipient", "session_id", sessionID, "class", class, "message", body)
 		return
 	}
+	if sessionID == "" {
+		// A Stop with no session (a latch expiry with no session) has no chat
+		// to open: store nothing, push nothing, and leave one ERROR naming who
+		// would have been told and which Stop outcome it was (Chief Architect
+		// ruling 2026-12-02 14:13Z).
+		slog.Error("ws: Stop notice has no session; no centre entry",
+			"recipient", wc.userID, "class", class, "title", title, "message", body)
+		return
+	}
 	if h.notifStore == nil {
 		slog.Error("ws: Stop notification store unavailable; no centre entry",
 			"session_id", sessionID, "recipient", wc.userID, "class", class, "message", body)
