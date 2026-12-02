@@ -716,7 +716,20 @@ func (a *restAPI) writeRefusableConfigJSONLocked(published *config.Config, mutat
 // fixture) would permanently fail every later reload with "unsupported
 // config version: 0", since there is no v0 fallback any more.
 func stampConfigVersion(m map[string]any) {
-	if v, ok := m["version"].(float64); !ok || int(v) < config.CurrentVersion {
+	// The writer's document holds numbers as json.Number (exact); a change
+	// may have put in a Go number.
+	var v float64
+	ok := false
+	switch n := m["version"].(type) {
+	case json.Number:
+		f, err := n.Float64()
+		v, ok = f, err == nil
+	case float64:
+		v, ok = n, true
+	case int:
+		v, ok = float64(n), true
+	}
+	if !ok || int(v) < config.CurrentVersion {
 		m["version"] = config.CurrentVersion
 	}
 }

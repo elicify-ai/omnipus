@@ -14,9 +14,11 @@ package config
 // and a change callback never loads, reloads or saves the config.
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -188,6 +190,11 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 		}
 	}
 
+	// Numbers a change or the heal put in as Go values (int, float64) are
+	// brought to the stored shape first, so only a real difference writes.
+	if doc, err = CanonicalConfigDocument(doc); err != nil {
+		return nil, fmt.Errorf("config: encode %s: %w", filepath.Base(path), err)
+	}
 	same := res.missing && len(doc) == 0
 	if !res.missing {
 		same = reflect.DeepEqual(doc, stored)
@@ -337,15 +344,52 @@ func applyRawEdit(m map[string]any, edit func(data []byte) ([]byte, error)) erro
 	return nil
 }
 
+// decodeConfigObject decodes config.json into a document whose numbers are
+// json.Number, so every number keeps its stored text exactly: an integer
+// beyond float64 precision (for example the int64 "unlimited" marker
+// 9223372036854775807) is never rounded, and a rewrite of the document
+// writes each untouched number as it was stored.
 func decodeConfigObject(raw []byte) (map[string]any, error) {
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
+	m, err := DecodeConfigJSONObject(raw)
+	if err != nil {
 		return nil, fmt.Errorf("config: parse config.json: %w", err)
+	}
+	return m, nil
+}
+
+// DecodeConfigJSONObject decodes one JSON object the way the config.json
+// writer reads it: numbers stay json.Number (exact), a JSON null gives an
+// empty map, and anything after the object is an error, as with
+// json.Unmarshal.
+func DecodeConfigJSONObject(raw []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		if err == nil {
+			err = errors.New("invalid character after top-level value")
+		}
+		return nil, err
 	}
 	if m == nil {
 		m = map[string]any{}
 	}
 	return m, nil
+}
+
+// CanonicalConfigDocument returns m in the writer's own shape: every number
+// a json.Number holding its JSON text. A change may put Go numbers (int,
+// float64) into the document; after this they compare equal to the same
+// stored number, so an unchanged value never causes a write.
+func CanonicalConfigDocument(m map[string]any) (map[string]any, error) {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, err
+	}
+	return DecodeConfigJSONObject(data)
 }
 
 func cloneJSONMap(m map[string]any) map[string]any {
