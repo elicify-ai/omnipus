@@ -43,8 +43,10 @@ func stopLineText(class string, n int) string {
 // publishStopLine reports a Stop operation, never the end of a chat turn, as
 // one warning system line in the chat where Stop was pressed (notifications
 // spec §11.2, D68): no centre entry and no pop-up. The line is saved to that
-// chat's transcript, then published through the chat's session hub and, when
-// the tab that pressed Stop is not bound to that chat, also to that tab.
+// chat's transcript, then published through the chat's session hub only: every
+// copy is sequenced, so it satisfies the SystemLineFrame rule (seq or
+// history_origin). A tab not bound to that chat sees the line when it opens
+// the chat (team-lead ruling pending the CA, I-b).
 // Every Stop appends its own line (no coalescing, CA ruling 12:33Z). A line
 // that cannot be saved is still sent live, with one ERROR naming the chat,
 // the line and the outcome class (T-57); nothing is retried.
@@ -73,13 +75,12 @@ func (h *WSHandler) publishStopLine(wc *wsConn, sessionID, class string, n int) 
 		slog.Error("ws: Stop line not saved; sent live only",
 			"session_id", sessionID, "line_id", line.LineId, "class", class, "error", err)
 	}
-	h.publishSystemLine(sessionID, line, wc)
+	h.publishSystemLine(sessionID, line)
 }
 
-// publishSystemLine sends one system_line frame for sessionID through its
-// session hub (sequenced for the tabs bound to that chat) and, when alsoTo
-// is non-nil and not bound to that chat, to alsoTo as well.
-func (h *WSHandler) publishSystemLine(sessionID string, line generated.SystemLine, alsoTo *wsConn) {
+// publishSystemLine sends one sequenced system_line frame for sessionID
+// through its session hub, to the tabs bound to that chat.
+func (h *WSHandler) publishSystemLine(sessionID string, line generated.SystemLine) {
 	frame := generated.SystemLineFrame{
 		Type:      string(generated.WsFrameTypeSystemLine),
 		SessionId: sessionID,
@@ -90,7 +91,7 @@ func (h *WSHandler) publishSystemLine(sessionID string, line generated.SystemLin
 		logsafeError("ws: marshal system_line for hub failed", "session_id", sessionID, "line_id", line.LineId, "error", err)
 		return
 	}
-	h.hubPublishAndDeliverAlsoTo(sessionID, string(generated.WsFrameTypeSystemLine), data, alsoTo)
+	h.hubPublishAndDeliver(sessionID, string(generated.WsFrameTypeSystemLine), data)
 }
 
 // hubSystemLine forwards an agent-produced system line (the retry-outcome
@@ -100,7 +101,7 @@ func (h *WSHandler) hubSystemLine(evt agent.Event) {
 	if !ok || p.SessionID == "" {
 		return
 	}
-	h.publishSystemLine(p.SessionID, p.Line, nil)
+	h.publishSystemLine(p.SessionID, p.Line)
 }
 
 // systemLineOfEntry returns the SystemLine a saved system_line entry carries
