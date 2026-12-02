@@ -101,7 +101,6 @@ func loadConfig(data []byte) (*Config, error) {
 	// SaveConfig to write "model_list" back out permanently duplicated
 	// alongside the renamed "providers" key on every load+save round-trip.
 	detectUnknownConfigFields(compatData, cfg)
-	dropRetiredToolLoadingKeys(cfg)
 	warnRemovedModelFallbacks(compatData)
 
 	return cfg, nil
