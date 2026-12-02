@@ -198,18 +198,18 @@ func TestReplayMatchesLiveAssembledSentence1857(t *testing.T) {
 			ID: "1857-" + code, Type: session.EntryTypeSystem, Status: "error",
 			Content: live.Message, ErrorCode: live.Code,
 		}
-		if live.ProviderMessage != nil {
-			entry.ProviderMessage = *live.ProviderMessage
+		if live.MessageAssembled != nil {
+			entry.ProviderMessage = *live.MessageAssembled
 		}
 		frame := buildReplayErrorFrame("session_1857", entry)
 		require.NotNil(t, frame.Payload, "SETUP: replay payload for %s", code)
 		replay := frame.Payload.LlmError
 
 		assert.NotRegexp(t, gw1857Slot, replay.Message, "D-A replay: literal slot on the reloaded frame for %s", code)
-		if assert.NotNil(t, live.ProviderMessage,
+		if assert.NotNil(t, live.MessageAssembled,
 			"D-A server layer: the live frame for %s must carry the flag so the reload can too", code) &&
-			assert.NotNil(t, replay.ProviderMessage, "D-A replay: the reloaded frame for %s must carry the flag", code) {
-			assert.Equal(t, *live.ProviderMessage, *replay.ProviderMessage, "D-A replay: flag parity for %s", code)
+			assert.NotNil(t, replay.MessageAssembled, "D-A replay: the reloaded frame for %s must carry the flag", code) {
+			assert.Equal(t, *live.MessageAssembled, *replay.MessageAssembled, "D-A replay: flag parity for %s", code)
 		}
 		assert.Equal(t, live.Message, replay.Message, "D-A replay: text parity for %s", code)
 	}
@@ -238,6 +238,6 @@ func TestReplayMatchesLiveAssembledSentence1857(t *testing.T) {
 		}
 		frame := buildReplayErrorFrame("session_1857", legacy)
 		require.NotNil(t, frame.Payload)
-		assert.Nil(t, frame.Payload.LlmError.ProviderMessage, "D-A replay: replay must never invent the flag")
+		assert.Nil(t, frame.Payload.LlmError.MessageAssembled, "D-A replay: replay must never invent the flag")
 	})
 }

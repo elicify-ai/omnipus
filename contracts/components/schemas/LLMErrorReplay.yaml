@@ -332,13 +332,41 @@ properties:
     maxLength: 4096
   retryable:
     type: boolean
-  provider_message:
+  message_assembled:
     type: boolean
     description: >-
-      Server-authored subtype/trust flag (MAJ-104, C-14), replay twin of the
-      live LLMError flag: when true, `message` carries the persisted
-      server-assembled catalogue sentence, every slot filled (any code),
-      and the SPA renders it after reload; when
-      absent or false, catalogue copy keyed on `code`, byte-identical to today
-      (RG-2). No `facts` object on the replay shape (§7.1 item 3 — the persisted
-      message itself carries the provider naming, C-13).
+      Replay twin of the live LLMError trust flag (notifications spec §7.4,
+      §11.4 item 4; replaces provider_message, no alias): when true, `message`
+      carries the persisted server-assembled sentence and the SPA renders it
+      after reload; when absent or false, catalogue copy keyed on `code`.
+  provider_says:
+    type: string
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      The provider's own error message, extracted (notifications spec §13.3)
+      and masked (§15.1); persisted and replayed (amends ADR-051). The spec
+      bound is 2,000 bytes; the server truncates by bytes, and this schema
+      bounds characters, which a byte-bounded string never exceeds.
+  failure_class:
+    type: string
+    enum:
+      - network
+      - api
+    description: >-
+      Network-vs-API class of the provider failure (notifications spec §7.4,
+      §14.1). Absent for non-provider codes and for the unknown class.
+  facts:
+    type: object
+    additionalProperties: false
+    description: >-
+      The persisted facts of the replayed error (notifications spec §7.4,
+      §11.4 item 5): only `host`. `facts.provider` and `facts.model` are
+      already carried by the persisted `message` itself (C-13);
+      `facts.http_status` and `facts.request_id` stay live-only.
+    properties:
+      host:
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: Host of the failing candidate's endpoint (D64).

@@ -439,7 +439,7 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
         code,
         message: assembled,
         retryable: false,
-        provider_message: true,
+        message_assembled: true,
       }
       const display = getLLMErrorDisplay(le, false)
       expect(display.message).toBe(assembled) // RED: catalogue copy renders today
@@ -487,7 +487,7 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
     expect(display.message).not.toBe(le.message)
   })
 
-  it('MAJ-104/C-17: the live frame reader propagates the provider_message flag', () => {
+  it('MAJ-104/C-17: the live frame reader propagates the message_assembled flag', () => {
     const frame = {
       type: 'error',
       payload: {
@@ -495,16 +495,16 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
           code: 'quota_billing',
           message: 'PROBE-ASSEMBLED-SENTENCE',
           retryable: false,
-          provider_message: true,
+          message_assembled: true,
         },
       },
     }
     const le = readLLMErrorFromFrame(frame)
     expect(le).toBeDefined()
-    expect(le?.provider_message).toBe(true) // RED: reader drops the flag today
+    expect(le?.message_assembled).toBe(true) // RED: reader drops the flag today
   })
 
-  it('MAJ-104/C-17: the replay frame reader propagates the provider_message flag', () => {
+  it('MAJ-104/C-17: the replay frame reader propagates the message_assembled flag', () => {
     const replay = {
       type: 'replay_error',
       payload: {
@@ -512,13 +512,13 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
           code: 'quota_billing',
           message: 'PROBE-ASSEMBLED-SENTENCE',
           retryable: false,
-          provider_message: true,
+          message_assembled: true,
         },
       },
     }
     const le = readLLMErrorFromReplayFrame(replay)
     expect(le).toBeDefined()
-    expect(le?.provider_message).toBe(true) // RED: reader drops the flag today
+    expect(le?.message_assembled).toBe(true) // RED: reader drops the flag today
   })
 })
 

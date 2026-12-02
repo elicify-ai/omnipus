@@ -82,7 +82,7 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 					t.Fatalf("actual live payload=%+v, want code=%s message=%q with attempt facts", p, code, want)
 				}
 				wire := WireLLMError(p)
-				if wire.Code != code || wire.Message != want || wire.ProviderMessage == nil || !*wire.ProviderMessage || wire.Detail == nil || strings.Contains(*wire.Detail, "sk-proj") {
+				if wire.Code != code || wire.Message != want || wire.MessageAssembled == nil || !*wire.MessageAssembled || wire.Detail == nil || strings.Contains(*wire.Detail, "sk-proj") {
 					t.Errorf("actual event wire loses safe sentence: %+v", wire)
 				}
 				entry := f.errorEntry(t)

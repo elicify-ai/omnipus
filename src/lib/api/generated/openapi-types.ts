@@ -5298,6 +5298,13 @@ export interface components {
              * @enum {string}
              */
             readonly unavailable_code?: "rate_limited" | "model_retired";
+            /** @description On a provider_fallback note: the first model's own error message, extracted and masked (notifications spec §7.4); omitted when unknown. */
+            readonly provider_says?: string;
+            /**
+             * @description On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+             * @enum {string}
+             */
+            readonly failure_class?: "network" | "api";
             verdict?: components["schemas"]["JudgeVerdict"];
             context_window_notice?: components["schemas"]["ContextWindowNotice"];
             /**
@@ -5305,8 +5312,9 @@ export interface components {
              * @example browser_handover_notice
              * @enum {string}
              */
-            system_subtype?: "browser_handover_notice" | "expiry_notice" | "goal_outcome" | "helper_event" | "subagent_start" | "subagent_state" | "subagent_message" | "subagent_end";
+            system_subtype?: "browser_handover_notice" | "expiry_notice" | "goal_outcome" | "helper_event" | "subagent_start" | "subagent_state" | "subagent_message" | "subagent_end" | "system_line";
             goal_outcome?: components["schemas"]["GoalOutcome"];
+            system_line?: components["schemas"]["SystemLine"];
             helper_event?: components["schemas"]["HelperEvent"];
             subagent_start?: components["schemas"]["SubagentStartFrame"];
             subagent_state?: components["schemas"]["SubagentStateFrame"];
@@ -16352,9 +16360,9 @@ export interface components {
         NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
         /**
          * FailureReason
-         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`, and by ProviderRetryFrame.reason.
          *
-         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason and components.schemas.ProviderRetryFrame.reason — keep all copies in sync by hand.
          * @enum {string}
          */
         FailureReason: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
@@ -19711,6 +19719,33 @@ export interface components {
             /** @description Present iff kind=human; absent when kind=agent. "web" for the web UI, otherwise the connector's platform (telegram, slack, google-chat, ...). Never an instance id. */
             source?: string;
             agent?: components["schemas"]["AgentAddress"];
+        };
+        /**
+         * SystemLine
+         * @description A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Trimmed by the Chief Architect landing-2 spec check (2026-12-02): only the fields its landing-2 producers fill (the network/API retry-outcome record line and the Stop outcome line). `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added when a first producer needs them.
+         *
+         *     Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at components.schemas.SystemLine (the generating copy for the Go and WS types) — keep both copies in sync by hand.
+         */
+        SystemLine: {
+            /** @description Stable id of the line. The client de-duplicates the live and history copies of one line by this id. */
+            line_id: string;
+            /**
+             * @description Visual type of the line (notifications spec §7.5, R-SL-3).
+             * @enum {string}
+             */
+            line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+            /** @description Final wording, server-authored and written with the voice skill (notifications spec §7.5, §13.2). The browser never composes it. */
+            text: string;
+            /**
+             * @description The lowest detail level that shows the line (notifications spec §7.5, R-SL-5): record lines are verbose; Debug shows everything Verbose shows.
+             * @enum {string}
+             */
+            min_level: "normal" | "verbose";
+            /**
+             * Format: date-time
+             * @description RFC 3339 time the line was created.
+             */
+            created_at: string;
         };
         /**
          * HistoryEntryOrigin

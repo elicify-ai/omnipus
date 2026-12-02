@@ -125,7 +125,7 @@ func TestRouting1340_Provider400Reporting(t *testing.T) {
 			if tc.reason == "format" && (!strings.Contains(text, "400") || !strings.Contains(text, "Bad Request")) {
 				t.Errorf("generic400 must name known HTTP rejection, not invent a model error: %q", text)
 			}
-			if wire.ProviderMessage == nil || !*wire.ProviderMessage {
+			if wire.MessageAssembled == nil || !*wire.MessageAssembled {
 				t.Error("wire must mark the safely assembled provider sentence for normal chat")
 			}
 			if wire.Facts == nil || wire.Facts.Provider == nil || *wire.Facts.Provider != provider || wire.Facts.Model == nil || *wire.Facts.Model != model {

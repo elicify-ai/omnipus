@@ -157,13 +157,15 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	}
 	if assembled || providerMessageFor(code, providerID, modelID) != "" {
 		flag := true
-		out.ProviderMessage = &flag
+		out.MessageAssembled = &flag
 	}
 	if providerID != "" || modelID != "" || requestID != "" {
 		out.Facts = &struct {
-			Model     *string `json:"model,omitempty"`
-			Provider  *string `json:"provider,omitempty"`
-			RequestId *string `json:"request_id,omitempty"`
+			Host       *string `json:"host,omitempty"`
+			HttpStatus *int    `json:"http_status,omitempty"`
+			Model      *string `json:"model,omitempty"`
+			Provider   *string `json:"provider,omitempty"`
+			RequestId  *string `json:"request_id,omitempty"`
 		}{
 			Model:     stringPtr(modelID),
 			Provider:  stringPtr(providerID),

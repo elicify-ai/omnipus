@@ -166,7 +166,7 @@ it.each(['system_notice', 'correlated_error'] as const)('SFH-R5-2: %s preserves 
   const notice: ReplayMessageFrame = { type: 'replay_message', session_id: SID, role: 'system',
     id: 'r5-helper-refusal', content: sentence, timestamp: stamp }
   const correlated: ErrorFrame = { type: 'error', session_id: SID, client_message_id: 'real-send-in-other-view',
-    message: sentence, payload: { llm_error: { code: 'delegation_not_resumable', message: sentence, retryable: false, provider_message: true } } }
+    message: sentence, payload: { llm_error: { code: 'delegation_not_resumable', message: sentence, retryable: false, message_assembled: true } } }
   expect(getMessages(useChatStore.getState().sessionsById[SID]).filter(m => m.role === 'user')).toEqual([])
   feed(carrier === 'system_notice' ? notice : correlated)
   const b = useChatStore.getState().sessionsById[SID]
@@ -191,7 +191,7 @@ it.each(['system_notice', 'correlated_error'] as const)('SFH-R5-2: %s preserves 
   const savedAnswer: ReplayMessageFrame = { type: 'replay_message', session_id: SID, id: ANSWER_ID, role: 'assistant',
     content: ANSWER, timestamp: stamp, agent_id: 'researcher', turn_id: TURN }
   const savedRefusal: ReplayErrorFrame = { type: 'replay_error', session_id: SID, entry_id: 'r5-helper-refusal', timestamp: stamp,
-    kind: 'error', message: sentence, payload: { llm_error: { code: 'delegation_not_resumable', message: sentence, retryable: false, provider_message: true } } }
+    kind: 'error', message: sentence, payload: { llm_error: { code: 'delegation_not_resumable', message: sentence, retryable: false, message_assembled: true } } }
   feed(savedAnswer, savedRefusal, savedRefusal)
   await act(async () => { rendered = mount() })
   expect(lines(rendered.container, ANSWER)).toHaveLength(1)
@@ -211,7 +211,7 @@ it('C2: refused helper follow-up marks only its sender row failed and preserves 
   })
   const sentence = llmErrorUserMessages.delegation_not_resumable.replace('{cli}', 'OpenCode')
   const refusal: ErrorFrame = { type: 'error', session_id: SID, client_message_id: clientId, message: sentence,
-    payload: { llm_error: { code: 'delegation_not_resumable', message: sentence, retryable: false, provider_message: true } } }
+    payload: { llm_error: { code: 'delegation_not_resumable', message: sentence, retryable: false, message_assembled: true } } }
   const failed: MessageStatusFrame = { type: 'message_status', session_id: SID, client_message_id: clientId, state: 'failed' }
   feed(refusal, failed)
   let rendered!: ReturnType<typeof mount>

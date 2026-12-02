@@ -1678,7 +1678,7 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// MAJ-104/C-14: round-trip the persisted assembled-sentence
 			// marker so the SPA renders the reloaded error exactly like
 			// the live frame did.
-			ProviderMessage: llmErrorReplayFlag(entry.ProviderMessage),
+			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
 		}
 		frame.Payload = &generated.ReplayErrorPayload{
 			LlmError: replay,

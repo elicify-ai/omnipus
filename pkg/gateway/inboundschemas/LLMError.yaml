@@ -365,6 +365,33 @@ properties:
     maxLength: 4096
   retryable:
     type: boolean
+  message_assembled:
+    type: boolean
+    description: >-
+      Server-authored trust flag (notifications spec §7.4, §11.4 item 4); it
+      replaces the former provider_message flag, greenfield, with no alias. When
+      true, `message` carries the sentence the server's one assembly function
+      rendered with every slot filled from emit-site facts (any code), and the
+      SPA renders it; when absent or false, the SPA keeps the catalogue copy
+      keyed on `code`. Set at write time and persisted; the replay shape
+      carries the same flag so a reloaded session renders identically.
+  provider_says:
+    type: string
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      The provider's own error message, extracted (notifications spec §13.3)
+      and masked (§15.1); persisted and replayed (amends ADR-051). The spec
+      bound is 2,000 bytes; the server truncates by bytes, and this schema
+      bounds characters, which a byte-bounded string never exceeds.
+  failure_class:
+    type: string
+    enum:
+      - network
+      - api
+    description: >-
+      Network-vs-API class of the provider failure (notifications spec §7.4,
+      §14.1). Absent for non-provider codes and for the unknown class.
   detail:
     type: string
     maxLength: 2048
@@ -375,8 +402,8 @@ properties:
     description: >-
       Structured facts about the FAILING attempt, assembled server-side
       (provider-messages spec §7.1 item 1). All fields optional — facts absent
-      means the catalogue sentence renders. Deliberately closed to
-      provider/model/request_id ONLY: no retry_after_seconds, no retry_at, no
+      means the catalogue sentence renders. Closed to provider/model/request_id/http_status/host
+      (notifications spec §7.4 adds the last two): no retry_after_seconds, no retry_at, no
       attempts, no max_attempts (OBS-103 — the SPA has no consumer for retry
       facts on the error frame; retry timing lives on the provider_retry frame,
       whose consumer is the indicator), no billing_url (D6), no error_id (no
@@ -397,12 +424,16 @@ properties:
           Provider request id (x-request-id / request-id / x-amzn-requestid /
           cf-ray as labelled last resort, OBS-003). VERBOSE-RENDER-ONLY (C-20,
           PM-2): renders only under Verbose chat, never to a non-Verbose viewer.
-  provider_message:
-    type: boolean
-    description: >-
-      Server-authored subtype/trust flag (MAJ-104, C-14): when true, `message`
-      carries the server-assembled catalogue sentence, every slot filled (any code),
-      and the SPA renders it; when absent or false, the SPA keeps today's catalogue-copy rendering
-      keyed on `code` (e.g. the own-limiter's internal rate_limited text — RG-2).
-      Set at write time by the agent's assembly path; the replay shape carries
-      the same flag so a reloaded session renders identically.
+      http_status:
+        type: integer
+        description: >-
+          HTTP status of the failing attempt (notifications spec §7.4). Live-only;
+          rendered only in technical details at Verbose/Debug, never on the Normal
+          main line.
+      host:
+        type: string
+        minLength: 1
+        maxLength: 253
+        description: >-
+          Host of the failing candidate's endpoint (notifications spec §7.4, D64);
+          named by the final network/API sentence. Persisted and replayed.

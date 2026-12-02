@@ -178,9 +178,9 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 		for _, s := range sentences {
 			filled := am1857Fill(t, s.text, am1857Facts)
 			wire := WireLLMError(ErrorPayload{Code: s.code, Message: filled})
-			if assert.NotNil(t, wire.ProviderMessage,
+			if assert.NotNil(t, wire.MessageAssembled,
 				"D-A server layer: a correctly filled %s/%q sentence must carry the trust flag, got none (the SPA would show the generic sentence)", s.code, s.variant) {
-				assert.True(t, *wire.ProviderMessage, "D-A server layer: flag must be true for %s/%q", s.code, s.variant)
+				assert.True(t, *wire.MessageAssembled, "D-A server layer: flag must be true for %s/%q", s.code, s.variant)
 			}
 			assert.Equal(t, filled, wire.Message,
 				"D-A server layer: the filled sentence for %s/%q must reach the wire byte for byte", s.code, s.variant)
@@ -203,9 +203,9 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 
 				assert.Equal(t, generic, wire.Message,
 					"D-A server layer: literal {cli} reached the wire — %s/%q with an unfilled slot must become the generic sentence", s.code, s.variant)
-				if assert.NotNil(t, wire.ProviderMessage,
+				if assert.NotNil(t, wire.MessageAssembled,
 					"D-A server layer: the generic sentence is a full sentence and must carry the flag (%s/%q)", s.code, s.variant) {
-					assert.True(t, *wire.ProviderMessage, "D-A server layer: flag true on the generic fallback (%s/%q)", s.code, s.variant)
+					assert.True(t, *wire.MessageAssembled, "D-A server layer: flag true on the generic fallback (%s/%q)", s.code, s.variant)
 				}
 
 				var warnLines []string
@@ -239,8 +239,8 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 			wire := WireLLMError(ErrorPayload{Code: code, Message: foreign})
 			assert.Equal(t, generated.LLMErrorUserMessages["unknown"], wire.Message,
 				"D-A server layer: foreign text on slotted code %s must not reach the wire", code)
-			if assert.NotNil(t, wire.ProviderMessage, "D-A server layer: the generic fallback is flagged (%s)", code) {
-				assert.True(t, *wire.ProviderMessage)
+			if assert.NotNil(t, wire.MessageAssembled, "D-A server layer: the generic fallback is flagged (%s)", code) {
+				assert.True(t, *wire.MessageAssembled)
 			}
 		}
 	})
@@ -251,7 +251,7 @@ func TestAssembledSentenceWire1857(t *testing.T) {
 		code := "rate_limited"
 		wire := WireLLMError(ErrorPayload{Code: code, Message: generated.LLMErrorUserMessages[code]})
 		assert.Equal(t, generated.LLMErrorUserMessages[code], wire.Message)
-		assert.Nil(t, wire.ProviderMessage, "D-A control: a slot-free code without provider identity must not gain the flag")
+		assert.Nil(t, wire.MessageAssembled, "D-A control: a slot-free code without provider identity must not gain the flag")
 	})
 }
 
@@ -280,9 +280,9 @@ func TestAgentRequestLimitMinutesWire1857(t *testing.T) {
 			wire := WireLLMError(ErrorPayload{Code: string(llm.Code), Message: llm.Message})
 			want := am1857Fill(t, template, map[string]string{"minutes": tc.minutes})
 			assert.Equal(t, want, wire.Message, "D-A server layer (B3 {minutes}): the filled sentence must reach the wire")
-			if assert.NotNil(t, wire.ProviderMessage,
+			if assert.NotNil(t, wire.MessageAssembled,
 				"D-A server layer (B3 {minutes}): the filled agent_request_limit sentence must carry the flag") {
-				assert.True(t, *wire.ProviderMessage)
+				assert.True(t, *wire.MessageAssembled)
 			}
 		})
 	}
@@ -291,8 +291,8 @@ func TestAgentRequestLimitMinutesWire1857(t *testing.T) {
 		llm := TranslateTurnError(&agentRequestLimitError{policyRule: "agent_llm_calls_per_hour", retryAfterSeconds: 0})
 		wire := WireLLMError(ErrorPayload{Code: string(llm.Code), Message: llm.Message})
 		assert.Equal(t, generic, wire.Message, "D-A server layer (B3): a missing {minutes} fact gives the generic sentence")
-		if assert.NotNil(t, wire.ProviderMessage, "D-A server layer (B3): the generic fallback is flagged") {
-			assert.True(t, *wire.ProviderMessage)
+		if assert.NotNil(t, wire.MessageAssembled, "D-A server layer (B3): the generic fallback is flagged") {
+			assert.True(t, *wire.MessageAssembled)
 		}
 	})
 }
@@ -397,10 +397,10 @@ func TestChatVoiceAndPersistedRecord1857(t *testing.T) {
 			wire := WireLLMError(*run.payload)
 			assert.Equal(t, chat, wire.Message,
 				"D-B chat voice: the chat frame must carry the chat entry rendered with the facts")
-			if assert.NotNil(t, wire.ProviderMessage,
+			if assert.NotNil(t, wire.MessageAssembled,
 				"D-A server layer: the live frame for %s must carry the trust flag", tc.code) {
-				assert.True(t, *wire.ProviderMessage)
-				assert.Equal(t, *wire.ProviderMessage, run.errEntry.ProviderMessage, "D-A: live/persisted flag parity")
+				assert.True(t, *wire.MessageAssembled)
+				assert.Equal(t, *wire.MessageAssembled, run.errEntry.ProviderMessage, "D-A: live/persisted flag parity")
 			}
 
 			assert.Equal(t, chat, run.errEntry.Content,

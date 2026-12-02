@@ -155,6 +155,8 @@ channels:
         $ref: '#/components/messages/BrowserHandoverNoticeFrame'
       GoalOutcomeFrame:
         $ref: '#/components/messages/GoalOutcomeFrame'
+      SystemLineFrame:
+        $ref: '#/components/messages/SystemLineFrame'
       HelperEventFrame:
         $ref: '#/components/messages/HelperEventFrame'
       LibraryChangedFrame:
@@ -965,6 +967,19 @@ operations:
     messages:
       - $ref: '#/channels/chat/messages/GoalOutcomeFrame'
 
+  receiveSystemLine:
+    action: receive
+    channel:
+      $ref: '#/channels/chat'
+    summary: >
+      A server-authored chat line with no structured carrier (notifications
+      spec §7.5): in landing 2 the network/API retry-outcome record line and
+      the Stop outcome line. Session-scoped. Persisted as a `type: system,
+      system_subtype: system_line` transcript entry and re-emitted as this
+      same frame type, with history_origin, on replay.
+    messages:
+      - $ref: '#/channels/chat/messages/SystemLineFrame'
+
   receivePlanStatus:
     action: receive
     channel:
@@ -1624,6 +1639,13 @@ components:
       contentType: application/json
       payload:
         $ref: '#/components/schemas/HelperEventFrame'
+    SystemLineFrame:
+      name: SystemLineFrame
+      title: system_line
+      summary: A server-authored chat line (server → client).
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/SystemLineFrame'
     GoalOutcomeFrame:
       name: GoalOutcomeFrame
       title: goal_outcome
@@ -3005,6 +3027,7 @@ components:
       - whatsapp_pairing
       - whatsapp_pairing_subscribe
       - notification_created
+      - system_line
       - notification_changed
       - notification_deleted
       - notification_cleared
@@ -4217,6 +4240,33 @@ components:
           maxLength: 4096
         retryable:
           type: boolean
+        message_assembled:
+          type: boolean
+          description: >-
+            Server-authored trust flag (notifications spec §7.4, §11.4 item 4); it
+            replaces the former provider_message flag, greenfield, with no alias. When
+            true, `message` carries the sentence the server's one assembly function
+            rendered with every slot filled from emit-site facts (any code), and the
+            SPA renders it; when absent or false, the SPA keeps the catalogue copy
+            keyed on `code`. Set at write time and persisted; the replay shape
+            carries the same flag so a reloaded session renders identically.
+        provider_says:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: >-
+            The provider's own error message, extracted (notifications spec §13.3)
+            and masked (§15.1); persisted and replayed (amends ADR-051). The spec
+            bound is 2,000 bytes; the server truncates by bytes, and this schema
+            bounds characters, which a byte-bounded string never exceeds.
+        failure_class:
+          type: string
+          enum:
+            - network
+            - api
+          description: >-
+            Network-vs-API class of the provider failure (notifications spec §7.4,
+            §14.1). Absent for non-provider codes and for the unknown class.
         detail:
           type: string
           maxLength: 2048
@@ -4227,8 +4277,8 @@ components:
           description: >-
             Structured facts about the FAILING attempt, assembled server-side
             (provider-messages spec §7.1 item 1). All fields optional — facts absent
-            means the catalogue sentence renders. Deliberately closed to
-            provider/model/request_id ONLY — no retry_after_seconds, no retry_at, no
+            means the catalogue sentence renders. Closed to provider/model/request_id/http_status/host
+            (notifications spec §7.4 adds the last two) — no retry_after_seconds, no retry_at, no
             attempts, no max_attempts (OBS-103 — the SPA has no consumer for retry
             facts on the error frame; retry timing lives on the provider_retry frame,
             whose consumer is the indicator), no billing_url (D6), no error_id (no
@@ -4249,15 +4299,19 @@ components:
                 Provider request id (x-request-id / request-id / x-amzn-requestid /
                 cf-ray as labelled last resort, OBS-003). VERBOSE-RENDER-ONLY (C-20,
                 PM-2) — renders only under Verbose chat, never to a non-Verbose viewer.
-        provider_message:
-          type: boolean
-          description: >-
-            Server-authored subtype/trust flag (MAJ-104, C-14) — when true, `message`
-            carries the server-assembled catalogue sentence, every slot filled (any code),
-            and the SPA renders it; when absent or false, the SPA keeps today's catalogue-copy rendering
-            keyed on `code` (e.g. the own-limiter's internal rate_limited text — RG-2).
-            Set at write time by the agent's assembly path; the replay shape carries
-            the same flag so a reloaded session renders identically.
+            http_status:
+              type: integer
+              description: >-
+                HTTP status of the failing attempt (notifications spec §7.4). Live-only;
+                rendered only in technical details at Verbose/Debug, never on the Normal
+                main line.
+            host:
+              type: string
+              minLength: 1
+              maxLength: 253
+              description: >-
+                Host of the failing candidate's endpoint (notifications spec §7.4, D64);
+                named by the final network/API sentence. Persisted and replayed.
     LLMErrorReplay:
       title: LLMErrorReplay
       description: Replay-safe translated provider/LLM error with live-only detail omitted.
@@ -4595,16 +4649,44 @@ components:
           maxLength: 4096
         retryable:
           type: boolean
-        provider_message:
+        message_assembled:
           type: boolean
           description: >-
-            Server-authored subtype/trust flag (MAJ-104, C-14), replay twin of the
-            live LLMError flag — when true, `message` carries the persisted
-            server-assembled catalogue sentence, every slot filled (any code),
-            and the SPA renders it after reload; when
-            absent or false, catalogue copy keyed on `code`, byte-identical to today
-            (RG-2). No `facts` object on the replay shape (§7.1 item 3 — the persisted
-            message itself carries the provider naming, C-13).
+            Replay twin of the live LLMError trust flag (notifications spec §7.4,
+            §11.4 item 4; replaces provider_message, no alias): when true, `message`
+            carries the persisted server-assembled sentence and the SPA renders it
+            after reload; when absent or false, catalogue copy keyed on `code`.
+        provider_says:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: >-
+            The provider's own error message, extracted (notifications spec §13.3)
+            and masked (§15.1); persisted and replayed (amends ADR-051). The spec
+            bound is 2,000 bytes; the server truncates by bytes, and this schema
+            bounds characters, which a byte-bounded string never exceeds.
+        failure_class:
+          type: string
+          enum:
+            - network
+            - api
+          description: >-
+            Network-vs-API class of the provider failure (notifications spec §7.4,
+            §14.1). Absent for non-provider codes and for the unknown class.
+        facts:
+          type: object
+          additionalProperties: false
+          description: >-
+            The persisted facts of the replayed error (notifications spec §7.4,
+            §11.4 item 5): only `host`. `facts.provider` and `facts.model` are
+            already carried by the persisted `message` itself (C-13);
+            `facts.http_status` and `facts.request_id` stay live-only.
+          properties:
+            host:
+              type: string
+              minLength: 1
+              maxLength: 253
+              description: Host of the failing candidate's endpoint (D64).
     ErrorFrame:
       title: ErrorFrame
       description: 'Server → client. Error notification. May be global (no session_id, e.g., auth failure) or session-scoped.
@@ -6073,6 +6155,7 @@ components:
       - attempt
       - max_attempts
       - error_code
+      - text
       additionalProperties: false
       anyOf:
       - required:
@@ -6139,6 +6222,40 @@ components:
             fallback chain's retry causes (rate_limited and the #1280 causes),
             `no_response` or `empty_reply` (issue #1664, the agent loop's own
             retry). Plain string, not an enum.
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: >-
+            The finished cause sentence, assembled by the server WITHOUT the retry
+            clause (notifications spec §7.4, §11.4 item 3; R2-MAJ-006), e.g. "I can't
+            reach OpenRouter: connection refused." The browser appends the one fixed
+            retry clause filled from retry_at, sent_at, attempt and max_attempts.
+        reason:
+          type: string
+          description: >-
+            FailureReason (notifications spec §7.4, §14.1) of the observed cause.
+            Keep in sync by hand with contracts/components/schemas/FailureReason.yaml.
+          enum:
+            - dns_failure
+            - connection_refused
+            - network_unreachable
+            - tls_failure
+            - timed_out
+            - connection_dropped
+            - http_status
+            - invalid_response
+            - unknown
+        http_status:
+          type: integer
+          description: HTTP status of the failed attempt; technical details only (notifications spec §7.4).
+        provider_says:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: >-
+            The provider's own error message, extracted and masked (notifications
+            spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
         seq:
           type: integer
           format: int64
@@ -6352,6 +6469,7 @@ components:
       - answered_model
       - unavailable_model
       - unavailable_code
+      - text
       additionalProperties: false
       properties:
         type:
@@ -6379,6 +6497,29 @@ components:
           - rate_limited
           - model_retired
           - model_not_found
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: >-
+            The finished fallback note sentence, byte-identical to the note text
+            persisted for this turn and replayed as ProviderFallbackNote.message
+            (notifications spec §7.4, §11.4 item 3).
+        provider_says:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: >-
+            The provider's own error message, extracted and masked (notifications
+            spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
+        failure_class:
+          type: string
+          enum:
+            - network
+            - api
+          description: >-
+            Network-vs-API class of the provider failure (notifications spec §7.4,
+            §14.1). Absent for non-provider codes and for the unknown class.
         seq:
           type: integer
           format: int64
@@ -6441,6 +6582,21 @@ components:
           type: string
           minLength: 1
           maxLength: 4096
+        provider_says:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: >-
+            The provider's own error message, extracted and masked (notifications
+            spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
+        failure_class:
+          type: string
+          enum:
+            - network
+            - api
+          description: >-
+            Network-vs-API class of the provider failure (notifications spec §7.4,
+            §14.1). Absent for non-provider codes and for the unknown class.
     LibraryChangedFrame:
       title: LibraryChangedFrame
       description: >
@@ -9818,6 +9974,101 @@ components:
           type: string
           format: date-time
 
+    SystemLine:
+      title: SystemLine
+      description: >
+        A server-authored, persisted chat line for a message that has no
+        structured carrier (notifications spec §7.5, D79). The persisted content,
+        shared by the live SystemLineFrame and by history (Message.system_line).
+        Trimmed by the Chief Architect landing-2 spec check (2026-12-02): only the
+        fields its landing-2 producers fill (the network/API retry-outcome record
+        line and the Stop outcome line). `details`, `in_progress`,
+        `replaces_line_id`, `action` and `provider_says` are added when a first
+        producer needs them.
+        Keep in sync by hand with contracts/components/schemas/SystemLine.yaml.
+      type: object
+      required:
+      - line_id
+      - line_type
+      - text
+      - min_level
+      - created_at
+      additionalProperties: false
+      properties:
+        line_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: >-
+            Stable id of the line. The client de-duplicates the live and history
+            copies of one line by this id.
+        line_type:
+          type: string
+          enum:
+            - info
+            - warning
+            - error
+            - resolved
+            - needs_you
+          description: Visual type of the line (notifications spec §7.5, R-SL-3).
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: >-
+            Final wording, server-authored and written with the voice skill
+            (notifications spec §7.5, §13.2). The browser never composes it.
+        min_level:
+          type: string
+          enum:
+            - normal
+            - verbose
+          description: >-
+            The lowest detail level that shows the line (notifications spec §7.5,
+            R-SL-5): record lines are verbose; Debug shows everything Verbose shows.
+        created_at:
+          type: string
+          format: date-time
+          description: RFC 3339 time the line was created.
+    SystemLineFrame:
+      title: SystemLineFrame
+      description: >
+        Server → client. Transport of one SystemLine (notifications spec §7.5).
+        A live copy carries the hub-assigned `seq`; an entry-derived historical
+        copy (replay or prepared history page) carries `history_origin`. Every
+        copy carries one of the two: a historical copy without `history_origin`
+        is invalid (DS-FRAME 11). Session-scoped.
+        Keep in sync by hand with contracts/components/schemas/SystemLineFrame.yaml.
+      type: object
+      required:
+      - type
+      - session_id
+      - line
+      additionalProperties: false
+      anyOf:
+      - required:
+        - seq
+      - required:
+        - history_origin
+      properties:
+        type:
+          type: string
+          const: system_line
+        session_id:
+          type: string
+          minLength: 1
+          maxLength: 255
+        seq:
+          type: integer
+          format: int64
+          minimum: 1
+          description: >-
+            Per-session sequence number of this frame (#823 catch-up redesign),
+            assigned by the gateway's per-session hub. Present on a live copy.
+        history_origin:
+          $ref: '#/components/schemas/HistoryEntryOrigin'
+        line:
+          $ref: '#/components/schemas/SystemLine'
     GoalOutcomeFrame:
       title: GoalOutcomeFrame
       description: >

@@ -108,6 +108,7 @@ describe('ProviderRetryIndicator — the empty_reply cause (issue #1664 Q4 A, fo
       attempt: 3,
       max_attempts: 3,
       error_code: 'empty_reply',
+      text: 'The provider did not answer.',
     }
     const { container } = renderRetry({
       provider: frame.provider,

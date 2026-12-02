@@ -6737,6 +6737,24 @@ func (e MessageEffortReason) Valid() bool {
 	}
 }
 
+// Defines values for MessageFailureClass.
+const (
+	MessageFailureClassApi     MessageFailureClass = "api"
+	MessageFailureClassNetwork MessageFailureClass = "network"
+)
+
+// Valid indicates whether the value is a known member of the MessageFailureClass enum.
+func (e MessageFailureClass) Valid() bool {
+	switch e {
+	case MessageFailureClassApi:
+		return true
+	case MessageFailureClassNetwork:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MessageGoalOutcomeEnding.
 const (
 	MessageGoalOutcomeEndingMet             MessageGoalOutcomeEnding = "met"
@@ -7185,6 +7203,7 @@ const (
 	MessageSystemSubtypeSubagentMessage       MessageSystemSubtype = "subagent_message"
 	MessageSystemSubtypeSubagentStart         MessageSystemSubtype = "subagent_start"
 	MessageSystemSubtypeSubagentState         MessageSystemSubtype = "subagent_state"
+	MessageSystemSubtypeSystemLine            MessageSystemSubtype = "system_line"
 )
 
 // Valid indicates whether the value is a known member of the MessageSystemSubtype enum.
@@ -7205,6 +7224,8 @@ func (e MessageSystemSubtype) Valid() bool {
 	case MessageSystemSubtypeSubagentStart:
 		return true
 	case MessageSystemSubtypeSubagentState:
+		return true
+	case MessageSystemSubtypeSystemLine:
 		return true
 	default:
 		return false
@@ -19071,9 +19092,9 @@ type ExecutorSmokeTestResponse struct {
 // ExternalCliTool The three external CLI executors Omnipus can drive for a subagent_3p worker (kind="external-cli"): "claude-code" (pkg/agent/runner/driver_claude.go), "codex" (driver_codex.go), and "opencode" (driver_opencode.go). Shared by ExecutorConfig.cli (the agent's configured executor), ExecutorDefaults.cli (GET /api/v1/agents/executor-defaults' per-CLI reference row), and CliValidateRequest.cli (POST /api/v1/system/cli-validate) so the three stay a single generated type instead of three independently-declared enums that can drift apart (see the earlier oapi-codegen collision this schema resolves: before extraction, the symbol clash across the three inline enums forced generated constant names like "ExecutorConfigCliClaudeCode" instead of a clean shared "ExternalCliToolClaudeCode"). Titled "ExternalCliTool" rather than the shorter "ExternalCli" because ExecutorConfig.kind's "external-cli" enum VALUE (a completely different field, the execution- runtime selector) already generates an unprefixed Go constant literally named `ExternalCli` (of type ExecutorConfigKind) — reusing that identifier here would collide at compile time.
 type ExternalCliTool string
 
-// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`, and by ProviderRetryFrame.reason.
 //
-// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason and components.schemas.ProviderRetryFrame.reason — keep all copies in sync by hand.
 type FailureReason string
 
 // FallbackModel One entry in an agent's fallback model chain. Carries its own provider so the fallback can route through a different provider than the primary (FR-007 / Phase 1B).
@@ -22441,6 +22462,9 @@ type Message struct {
 		Sent *string `json:"sent,omitempty"`
 	} `json:"effort,omitempty"`
 
+	// FailureClass On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+	FailureClass *MessageFailureClass `json:"failure_class,omitempty"`
+
 	// GoalId session-core FR-039 / C-GOAL. The goal the entry's producing turn was dispatched under (from session.TranscriptEntry.GoalID). REST history, live delivery and replay retain the SAME association so the SPA joins each message to its own exact keyed goal criteria. Absent means UNKNOWN association; a later goal's frame must never rebind an earlier message.
 	GoalId *string `json:"goal_id,omitempty"`
 
@@ -22525,6 +22549,9 @@ type Message struct {
 		// Source Present iff kind=human; absent when kind=agent. "web" for the web UI, otherwise the connector's platform (telegram, slack, google-chat, ...). Never an instance id.
 		Source *string `json:"source,omitempty"`
 	} `json:"participant,omitempty"`
+
+	// ProviderSays On a provider_fallback note: the first model's own error message, extracted and masked (notifications spec §7.4); omitted when unknown.
+	ProviderSays *string `json:"provider_says,omitempty"`
 
 	// ReplyToMessageId Present only on a guest reply (session-core FR-027): the message_id of the admitted request this entry answers. The guest author is the existing agent_id. Same value live and on replay.
 	ReplyToMessageId *string `json:"reply_to_message_id,omitempty"`
@@ -22744,6 +22771,11 @@ type Message struct {
 	// Summary Compaction summary text (present only on type=compaction entries).
 	Summary *string `json:"summary,omitempty"`
 
+	// SystemLine A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Trimmed by the Chief Architect landing-2 spec check (2026-12-02): only the fields its landing-2 producers fill (the network/API retry-outcome record line and the Stop outcome line). `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added when a first producer needs them.
+	//
+	// Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at components.schemas.SystemLine (the generating copy for the Go and WS types) — keep both copies in sync by hand.
+	SystemLine *SystemLine `json:"system_line,omitempty"`
+
 	// SystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one).
 	SystemSubtype *MessageSystemSubtype `json:"system_subtype,omitempty"`
 
@@ -22893,6 +22925,9 @@ type MessageContextWindowNoticeKind string
 
 // MessageEffortReason Why `sent` differs from `chosen`. Absent when the chosen value was sent as chosen.
 type MessageEffortReason string
+
+// MessageFailureClass On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+type MessageFailureClass string
 
 // MessageGoalOutcomeEnding WHY the goal ended. `met` — the Judge confirmed every criterion (Goal.state `met`). `rounds_exhausted` — the round limit was reached with no met verdict, including the bare-claim round-bound path (Goal.state `exhausted`, terminal note "round bound reached …"). `stopped_by_user` — an EXPLICIT user ending only: the owning session's `/goal clear` (aliases `stop|off|reset|cancel|none`) or an authorized parent's `delegate(action="clear_goal")` (Goal.state `cleared`, terminal note "cleared by user"). NEVER written for a session lifecycle transition — a Stop, timeout, plan stop, restart or failure keeps the goal record active; only natural met / round-exhaustion adjudication and these explicit clears end a goal. `other` — every remaining ending (today: the idle-expiry sweep, or the working agent being deleted; any future terminal brake lands here too). Deliberately NOT subdivided: the goal outcome line for these is a neutral "not met" with the tries count only (founder decision 2026-09-14 — exactly three named variants: met, not met after N tries, stopped by you).
 type MessageGoalOutcomeEnding string
