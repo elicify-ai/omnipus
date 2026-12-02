@@ -153,6 +153,25 @@ type UnifiedMeta struct {
 	usageBaselineKnown bool
 }
 
+// OutsideReplyAddress is the one rule (#1931, FR-001) that says whether a
+// session's replies, wakes and reports can go outside the web app: only a
+// connector conversation (type channel) with a recorded chat id and a real
+// place has one. The kind comes from Type, never from the stored Channel, so
+// a legacy kind label (main, scheduled, ...) never makes an outside address.
+// Every other session answers in its own web chat ("webchat", session id).
+// Place, peer id and instance id are trimmed; whitespace-only counts as empty.
+func (m *UnifiedMeta) OutsideReplyAddress() (channel, chatID, instanceID string, ok bool) {
+	if m == nil || m.Type != SessionTypeChannel {
+		return "", "", "", false
+	}
+	channel = strings.TrimSpace(m.Channel)
+	chatID = strings.TrimSpace(m.PeerID)
+	if chatID == "" || channel == "" || channel == "webchat" {
+		return "", "", "", false
+	}
+	return channel, chatID, strings.TrimSpace(m.InstanceID), true
+}
+
 // Clone returns a deep, independent copy of m. Nil-safe (returns nil for a
 // nil receiver). This is the sole mechanism by which UnifiedStore.metaCache
 // entries are handed to or accepted from callers: scalar fields copy by
@@ -735,7 +754,7 @@ func (us *UnifiedStore) persistNewSessionLocked(sessionID string, meta *UnifiedM
 // session_mode primitive for fired schedules (issue #264, FR-005). It is a thin
 // wrapper over NewSession that pins the type so callers don't have to remember it.
 func (us *UnifiedStore) NewScheduledSession(ownerAgentID string) (*UnifiedMeta, error) {
-	return us.NewSession(SessionTypeScheduled, "scheduled", ownerAgentID)
+	return us.NewSession(SessionTypeScheduled, "", ownerAgentID)
 }
 
 // GetOrCreateMainSession returns the one standing main session for a
@@ -809,7 +828,6 @@ func (us *UnifiedStore) createMainSessionLocked(sessionID, workspaceID, agentID,
 			AgentID:     agentID,
 			AgentIDs:    []string{agentID},
 			Status:      StatusActive,
-			Channel:     "main",
 			WorkspaceID: workspaceID,
 			Owner:       owner,
 			CreatedAt:   now,
@@ -846,7 +864,7 @@ func (us *UnifiedStore) createMainSessionLocked(sessionID, workspaceID, agentID,
 // type enum is narrower by design), so a REST client can never spoof a
 // hidden verifier session.
 func (us *UnifiedStore) NewVerifierSession(ownerAgentID string) (*UnifiedMeta, error) {
-	meta, err := us.NewSession(SessionTypeVerifier, "verifier", ownerAgentID)
+	meta, err := us.NewSession(SessionTypeVerifier, "", ownerAgentID)
 	if err != nil {
 		return nil, fmt.Errorf("session: new verifier session (owner=%s): %w", ownerAgentID, err)
 	}
@@ -883,7 +901,7 @@ func (us *UnifiedStore) GetOrCreateScheduledSession(id, ownerAgentID string) (*U
 		// this external-facing existence check.
 		return meta.Clone(), nil
 	}
-	return us.createSessionLocked(id, SessionTypeScheduled, "scheduled", ownerAgentID)
+	return us.createSessionLocked(id, SessionTypeScheduled, "", ownerAgentID)
 }
 
 // GetMeta returns the metadata for a session.

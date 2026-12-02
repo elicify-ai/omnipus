@@ -63,6 +63,14 @@ func fakeOfficeProcess() int {
 	if strings.HasPrefix(string(behavior), "regread_") {
 		return regReadProcess()
 	}
+	if strings.HasPrefix(string(behavior), "officecache_") {
+		// Epic #2034 (office_cache_test.go): the cache fixtures — drift writes
+		// different PDF bytes on every run (the source-hash key's oracle),
+		// big/huge write fixed-size outputs (the budget's), stall parks for
+		// 30 s with no child process (the deadline's). Pure Go sleeps and file
+		// writes only, so they behave identically confined and unconfined.
+		return officeCacheFixtureProcess(string(behavior))
+	}
 	receipt := fakeOfficeReceipt{Args: os.Args[1:], Env: os.Environ(), PID: os.Getpid()}
 	if string(behavior) == "tree" {
 		child := exec.Command("/bin/sleep", "30")

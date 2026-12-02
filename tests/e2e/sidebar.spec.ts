@@ -102,16 +102,19 @@ test('(c) D8: Settings navigated to via the profile menu is clickable on the FIR
   await settingsItem.click();
   await expect(page).toHaveURL(/settings/, { timeout: 10_000 });
 
-  // Settings defaults to the "Providers" tab. Click "Integrations" exactly
-  // ONCE and assert it activates immediately — on the unfixed code this first
-  // click is swallowed by the stale backdrop and the tab stays on Providers.
-  const integrationsTab = page.getByTestId('settings-tab-integrations');
-  await expect(integrationsTab).toBeVisible({ timeout: 10_000 });
-  await integrationsTab.click();
-  await expect(integrationsTab).toHaveAttribute('aria-selected', 'true', { timeout: 2_000 });
-
-  const providersTab = page.getByTestId('settings-tab-providers');
-  await expect(providersTab).toHaveAttribute('aria-selected', 'false');
+  // FR-001: Integrations is now the Voice input and web search group IN
+  // Providers, not a second section. Keep the regression's essential change
+  // of destination: Gateway is non-default, and exactly ONE click must open it.
+  const sections = page.getByRole('navigation', { name: 'Settings sections' });
+  const providersLink = sections.getByRole('link', { name: 'Providers', exact: true });
+  await expect(providersLink).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('heading', { name: 'Voice input and web search', exact: true, level: 3 })).toBeVisible();
+  const gatewayLink = sections.getByRole('link', { name: 'Gateway', exact: true });
+  await expect(gatewayLink).toBeVisible({ timeout: 10_000 });
+  await gatewayLink.click();
+  await expect(gatewayLink).toHaveAttribute('aria-current', 'page', { timeout: 2_000 });
+  await expect(page.locator('#settings-content').getByRole('heading', { name: 'Gateway', exact: true, level: 2 })).toBeVisible();
+  await expect(providersLink).not.toHaveAttribute('aria-current', 'page');
 
   await expectA11yClean(page);
 });

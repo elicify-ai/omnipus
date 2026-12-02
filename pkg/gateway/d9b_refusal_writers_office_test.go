@@ -194,8 +194,11 @@ func d9bWriterRows() []d9bWriterRow {
 			api := &restAPI{agentLoop: al, homePath: tmpDir}
 			refusal, before := d9SeedOverlap(t, api)
 			w := httptest.NewRecorder()
+			// Settings redesign (#1519): session_days moved to PUT
+			// /api/v1/settings/retention and this writer refuses it before
+			// any save, so the body carries the memory fields alone.
 			r := httptest.NewRequest(http.MethodPut, "/api/v1/settings/memory",
-				strings.NewReader(`{"auto_recap_enabled":true,"idle_timeout_minutes":45,"session_days":60}`))
+				strings.NewReader(`{"auto_recap_enabled":true,"idle_timeout_minutes":45}`))
 			r.Header.Set("Content-Type", "application/json")
 			api.HandleMemorySettings(w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal

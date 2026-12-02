@@ -121,9 +121,12 @@ test(
     // "Default" fallback from rest.go:3468. Asserting its absence proves the
     // real configured provider list was returned.
     //
-    // Use 'exact: true' to avoid false positives if any other element contains
-    // the word "Default" (e.g., a badge or hint text).
-    const defaultFallback = page.getByText('Default', { exact: true })
+    // FR-001 puts web search on this same page; its unrelated Default badge
+    // is legitimate. The forbidden fallback is an AI-provider NAME, not a badge.
+    // Keep the exact zero assertion on every rendered AI-provider row title.
+    const providerTitles = page.locator('[data-testid^="provider-row-title-"]')
+    await expect(providerTitles.filter({ hasText: /^OpenRouter$/i })).toBeVisible()
+    const defaultFallback = providerTitles.filter({ hasText: /^Default$/ })
     await expect(defaultFallback).toHaveCount(0)
 
     // ── Count assertion: at least one provider row is in the DOM.

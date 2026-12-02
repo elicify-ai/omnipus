@@ -152,7 +152,10 @@ request carries a PDF again: the agent's model gets page images or the text.
 
 ### What previews need
 
-Most installs already have both components:
+Most installs already have both components. The Library's view of Office
+files needs only LibreOffice. For Office files, agents need LibreOffice to
+preview them; the PDF renderer is only needed for page images, and without it
+the agent still gets the PDF or its text.
 
 | How you installed Omnipus | LibreOffice and PDF renderer |
 |---|---|
@@ -252,28 +255,47 @@ a copy yourself.
     `config error: <field> entry "<entry>" would give agents write access to the <component> program folder <folder>; agents can never get write access there.`
     An entry Omnipus cannot reduce to a folder is refused too:
     `config error: <field> entry "<entry>": Omnipus cannot tell which folders it covers, so it may include a document preview program folder; write it as ^/<folder>(?:/\|$).`
-    In Settings, a new path refused on save does not become a saved entry. If
-    you have not started a newer change to the sandbox path list or the
-    internal-address list while that save was pending, both lists return to
-    their saved values, and the path that save added returns to the input with
-    the reason under it.
+    In Settings, **Sandbox & network**, a refused Save does not store the new
+    path. When the refusal identifies one new entry from that Save, the entry
+    leaves the list and returns to its own list's add box, with the reason
+    under the box. For **Internal network addresses**, **Advanced (custom
+    list)** opens to show that box. Text in an add box is not sent by the next
+    **Save changes** unless you press **Add** again.
 
-    If you have already typed something new in the input, your text stays and
-    the reason appears in the save error below the lists instead. If you have
-    started a newer change to either list, the earlier failure leaves the newer
-    lists and input alone; its reason still appears in the save error below the
-    lists.
+    Other changes sent with the refused sandbox request stay unsaved. The
+    network proxy has a separate write on the same Save and can still save
+    successfully.
+
+    An entry returned to its add box is no longer part of the list. If the
+    list is back to its saved value, it no longer counts as an unsaved or
+    failed change. If no other draft remains, the Save bar closes; the reason
+    under the input remains. A list that still has other unsaved edits counts
+    as one changed setting.
+
+    An already-saved refused path keeps its row. The reason appears under that
+    row when the refusal identifies the row; otherwise it appears below the
+    sandbox settings.
+
+    For a new entry, if you typed something new in its add box or changed the
+    submitted row while the Save was running, nothing is moved: your text and
+    the lists stay as they are, and the reason appears below the sandbox
+    settings. The same fallback applies when the refusal cannot be matched to
+    one new entry. An earlier refusal does not replace newer text or remove a
+    newer, different row.
 - Access that was already there is not refused: settings in force when Omnipus
   started, entries a reload leaves unchanged, and a mount or a remembered chat
   approval made before the folder became a program folder. Omnipus checks for
-  these before every preview. Any overlap turns the component off for everyone
-  until that access is removed; the preview then says which access is in the
-  way.
-- **An entry like that written straight into `config.json`** (for example by
-  editing the file by hand) blocks every save Omnipus makes to that file, not
-  only a save of that entry. Until you remove the entry from `config.json`,
-  each of these is refused with the same `config error: …` text and nothing is
-  saved:
+  these before every preview. An otherwise usable component whose folder
+  overlaps that access is turned off for everyone until the access is removed;
+  the preview then says which access is in the way. A missing or damaged
+  component keeps its usual message.
+- **If you add one of these entries directly to `config.json`** (for example
+  by editing the file by hand) while Omnipus is running, and it is not already
+  in the settings in force, configuration saves through the flows below are
+  refused with the same `config error: …` text while the entry remains in the
+  configuration being saved. This can block an unrelated change too. Each
+  refused configuration write leaves `config.json` unchanged. The affected
+  actions are:
   - any settings change, adding or removing a channel, connected (MCP) server
     or mailbox, deleting a provider (the provider stays) or a workspace whose
     channels must be unbound (the workspace stays), rotating the gateway token
@@ -289,6 +311,12 @@ a copy yourself.
     by the same text;
   - **a channel's starting messages**, which instead show
     `config error: config.json holds a write entry that would give agents write access to a document preview program folder; nothing was saved. Saving any other setting shows the entry.`
+
+  At the next gateway start, an entry still in the file becomes part of the
+  settings in force. Keeping it unchanged no longer causes this save refusal.
+  An otherwise usable preview component is not used when its folder overlaps
+  that write access; the preview names the access. A missing or damaged
+  component keeps its usual message.
 - A write allowance that names the start of a path rather than a whole folder
   (for example `^/srv/data`, which also matches `/srv/data2`) counts as
   covering the folder it sits in (`/srv`). A pattern Omnipus cannot reduce to
@@ -298,7 +326,7 @@ a copy yourself.
   like that is refused. The same applies to previews when Omnipus cannot read a source of write access: an unreadable
   settings file refuses registration, and an unreadable or partly invalid
   mount record keeps previews off.
-- `omnipus doctor` warns when a component is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)`, each with what it means for previews and how to fix it: `WARN-PREVIEW-001` for the PDF renderer, `WARN-PREVIEW-002` for LibreOffice. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is simply not installed is not a warning: previews report it when they are used. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts either program.
+- `omnipus doctor` warns when a component is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)`, each with what it means for previews and how to fix it: `WARN-PREVIEW-001` for the PDF renderer, `WARN-PREVIEW-002` for LibreOffice. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is not installed is a warning too. LibreOffice: Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with `omnipus office register <folder>`. PDF preview works without it. The PDF renderer uses the same shape: PDF renderer is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with `omnipus pdf-renderer register <folder>`. Without it, agent previews have no page images; the document or its text is still available. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts either program.
 - What these checks do not cover: a command that is still running and was
   given write access to a folder before that folder became a program folder
   (also a command still running after its mount was removed); a folder agents
@@ -343,8 +371,13 @@ Every completed preview is written to the audit log as the event
 when they apply, `converted_without_sandbox` and `memory_limit_not_enforced`
 with their reasons, so you can find runs that were not fully confined later.
 
-Previews are for agents and the chat. This adds no Office preview to the
-Library panel.
+The Library panel uses the same LibreOffice conversion to show `.docx`,
+`.xlsx` and `.pptx` files as pages (see
+[Office documents](library.md#office-documents)), under exactly the limits
+above: 50 MiB input, the 120-second budget including the wait for the single
+LibreOffice slot that agents' previews also use, and the same memory limits,
+which on macOS are best effort. The Library view needs only LibreOffice; it
+does not use the PDF renderer, because your browser draws the pages.
 
 ## PDFs you attach to a message
 
