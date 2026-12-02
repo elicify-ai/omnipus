@@ -388,6 +388,23 @@ Signals an unrecoverable error during a turn. Renders inline as an error message
 | session_id | string | no | The session the error relates to. |
 | client_message_id | string | no | Present when the error is about one message you sent. |
 
+**Model and provider failures.** When a turn ends because a model call failed, the frame also carries `payload.llm_error`:
+
+| Field | Persisted | Description |
+|---|---|---|
+| `code` | yes | The error code, for example `network`, `provider_error`, `rate_limited`, `provider_stalled` or `turn_timed_out` |
+| `message` | yes | The sentence to show |
+| `retryable` | yes | Whether retrying can help |
+| `message_assembled` | yes | `true` when the server wrote `message` from the facts of the failing attempt (provider, address, cause, the provider's own words). Show `message` then; when absent or `false`, show the standard sentence for `code`. Replaces the former `provider_message` flag |
+| `provider_says` | yes | The provider's own error message, masked, at most 2,000 bytes |
+| `failure_class` | yes | `network` (no reply came back from the provider's address) or `api` (the provider answered with an error); absent for other failures |
+| `facts.host` | yes | The address of the failing attempt's provider |
+| `facts.provider`, `facts.model` | no — live only | The failing attempt's provider display name and model; after a reload they are already part of `message` |
+| `facts.http_status`, `facts.request_id` | no — live only | For the technical details; never shown on the main line |
+| `detail` | no — live only | Technical detail |
+
+"Persisted" means the same value comes back when the chat is reopened (in the replayed error); live-only fields are not saved.
+
 An error that carries both `session_id` and `client_message_id` (and no `first_message_error`) is about that one message: it was refused, the error ends no turn, and the chat's running turn continues. A `message_status` frame with `state: "failed"` for the same message follows it.
 
 **Producer**: Gateway and agent loop error handlers in `pkg/gateway/`, `pkg/agent/`
@@ -519,6 +536,44 @@ Emitted by the WhatsApp native/QR channel during linked-device pairing so the SP
 **Producer**: WhatsApp native channel (`pkg/channels/whatsapp_native/`), forwarded by the gateway WebSocket handler (`pkg/gateway/websocket.go`)
 **Consumer**: `WhatsAppNativeNotice` in the channel Configure panel — renders the QR (`qrcode.react`) when `status === "code"` and the live waiting → linked status otherwise.
 
+### `system_line`
+
+A chat line written by the server, for a message that has no frame of its own: the outcome of a **Stop** request that could not finish cleanly, and the record line saved when a retry succeeds after a provider could not be reached or answered with an error ("Connection to OpenRouter restored after 2 retries (14 s).").
+
+```json
+{
+  "type": "system_line",
+  "session_id": "…",
+  "seq": 42,
+  "line": {
+    "line_id": "…",
+    "line_type": "warning",
+    "text": "I couldn't stop all of this reply's work: some of it could not be reached and may still be running. Press Stop again.",
+    "min_level": "normal",
+    "created_at": "2026-12-03T10:15:00Z"
+  }
+}
+```
+
+| Field | Description |
+|---|---|
+| `session_id` | The chat the line belongs to |
+| `seq` | Present on a live copy |
+| `history_origin` | Present instead of `seq` on a copy sent from saved history; every copy carries one of the two |
+| `line.line_id` | Stable id; a client shows one line once even when it receives both the live and the history copy |
+| `line.line_type` | `info`, `warning`, `error`, `resolved` or `needs_you` |
+| `line.text` | The finished sentence; the client never composes or changes it |
+| `line.min_level` | `normal` (always shown) or `verbose` (only in the detailed view). Stop outcomes are `normal` warnings; retry record lines are `verbose` |
+| `line.created_at` | When the line was created |
+
+The line is saved with its chat and comes back when the chat is reopened. If it cannot be saved, the server logs an error and the line is sent live only.
+
+### `provider_retry` and `provider_fallback` text
+
+`provider_retry` (a provider call failed and will be retried) carries `text`: the finished cause sentence, without the retry part, for example "I can't reach OpenRouter: connection refused." The client adds the retry part itself, counting down from `retry_at` and `sent_at` and showing `attempt` of `max_attempts`. The frame may also carry the cause behind the sentence: `reason`, `http_status` and `provider_says` (masked).
+
+`provider_fallback` (a fallback model answered) carries `text`: the finished note, the same text that is saved with the reply and replayed as `replay_provider_fallback`. Both frames may carry `provider_says` and `failure_class`, saying why the first model failed.
+
 ### Notification centre frames
 
 The notification centre sends four frame types. Each is delivered only to the connections of the account the entry belongs to. Every frame type is defined in `contracts/asyncapi.yaml`.
@@ -530,9 +585,9 @@ The notification centre sends four frame types. Each is delivered only to the co
 | `notification_deleted` | `id`, `revision` | One entry was removed. |
 | `notification_cleared` | `cleared_ids`, `revision` | Several entries were removed by one operation. Clear all sends exactly one of these frames. |
 
-**The entry.** `notification` carries `id`, `type` (the kind), `category` (`needs_you`, `tasks_plans` or `system_wide`), `title`, an optional `body`, `severity`, `read`, `created_at_ms`, optional `updated_at_ms` and `resolved_at_ms`, `revision`, optional `workspace_id` and `agent_id`, and `target`. Title and body are masked before they are saved (see [Security for users](../security.md#notifications)).
+**The entry.** `notification` carries `id`, `type` (the kind), `category` (`needs_you`, `tasks_plans` or `system_wide`), `title`, an optional `body`, `severity`, `read`, `created_at_ms`, optional `updated_at_ms` and `resolved_at_ms`, `revision`, optional `workspace_id` and `agent_id`, and `target`. Provider and resource incident entries also carry optional `provider_id`, `provider` (the provider's display name), `affected_chat_count`, `causes` (a list of `{provider, reason}`, at most 10) and `causes_omitted` (how many more providers were left out of `causes`). Title and body are masked before they are saved (see [Security for users](../security.md#notifications)).
 
-**The target.** `target.screen` names where the entry leads, and the ids that screen needs come with it: `chat` with `session_id`; `task` with `workspace_id` and `task_id` (plus `run_id` when a run record exists); `plan` with `workspace_id` and `plan_id`; `agent` with `agent_id`; `knowledge_base` with `workspace_id`, `root_path` and `collection_id`.
+**The target.** `target.screen` names where the entry leads, and the ids that screen needs come with it: `chat` with `session_id`; `task` with `workspace_id` and `task_id` (plus `run_id` when a run record exists); `plan` with `workspace_id` and `plan_id`; `agent` with `agent_id`; `knowledge_base` with `workspace_id`, `root_path` and `collection_id`; `providers_settings`, with `provider_id` when the entry is about one provider; `performance_settings` for memory, disk and reduced-concurrency entries.
 
 **Ordering.** Each account's entries have one `revision` counter that goes up by one for every saved change. An entry carries the revision of its last change; `notification_deleted`, `notification_cleared` and the `GET /api/v1/notifications` list carry the current revision. A client applies a pushed frame and replaces its list with a fetched one unless the fetched list's `revision` is lower than the newest revision it has already applied.
 
@@ -575,6 +630,7 @@ The notification centre sends four frame types. Each is delivered only to the co
 | S→C | `pong` | Server-originated heartbeat reply to a client `ping` (consumed by SPA for liveness; not surfaced to reducers) |
 | S→C | `device_pairing_request` | A remote device requests pairing; SPA shows the approval modal |
 | S→C | `whatsapp_pairing` | WhatsApp linked-device pairing QR/status (#283) |
+| S→C | `system_line` | A server-written chat line (a Stop outcome, or a retry record line); saved and replayed with the chat |
 | S→C | `notification_created` | A new notification-centre entry for this user, with the server's pop-up decision; delivered only to that user's connections |
 | S→C | `notification_changed` | An existing entry changed: refreshed by a repeat of the same event (`updated`), marked read (`read`) or handled (`resolved`) |
 | S→C | `notification_deleted` | One entry was removed, by you or by the 30-day age rule |

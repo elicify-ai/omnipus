@@ -19,9 +19,9 @@ Each session has a folder at `$OMNIPUS_HOME/sessions/<session-id>/` (`~/.omnipus
 | `message` (or empty) | A user or assistant chat turn |
 | `tool_call` | A tool invocation — name, args, status, duration, result |
 | `compaction` | Legacy context-compression summary records. Current context relief trims the retained model window without generating a new summarization response. |
-| `system` | System-level event (boot, shutdown, sandbox state change) |
+| `system` | System-level event (boot, shutdown, sandbox state change). An entry with `system_subtype: system_line` is a saved chat line written by the server, such as a Stop outcome or a "Connection to … restored" record line; its `system_line` field holds the line |
 | `turn_canceled` | A turn that was cancelled mid-stream, with cancel method + descendants |
-| `provider_fallback` | The note that a fallback model answered, with the models involved, written once per session and model pair |
+| `provider_fallback` | The note that a fallback model answered, with the models involved, written once per reply and model pair |
 | `judge_verdict` | The Judge agent's verdict on a task's completion claim |
 | `context_window_notice` | A context-window diagnostic shown only in Verbose chat; never part of the model's history |
 | `saved_input` | A private, deferred continuation input. Retained for model delivery and recovery, but excluded from REST chat history and WebSocket snapshot replay. |
@@ -190,11 +190,11 @@ While a turn is running, the agent loop emits typed events into the in-process e
 | **Sub-turns (sub-agents, spawn)** | `subturn_spawn`, `subturn_end`, `subturn_result_delivered`, `subturn_orphan` |
 | **Steering / interrupt** | `steering_injected`, `follow_up_queued`, `interrupt_received` |
 | **System / errors** | `error`, `rate_limit`, `background_process_kill` |
-| **Channel / user-facing** | `whatsapp_pairing`, `notification` |
+| **Channel / user-facing** | `whatsapp_pairing`, `notification`, `system_line` |
 | **Tasks, plans and goals** | `task_status_changed`, `plan_status_changed`, `goal_status_changed`, `loop_status_changed`, `task_run_status`, `goal_outcome`, `judge_verdict` |
 | **Helpers** | `subagent_message`, `subagent_state` |
 
-The `provider_fallback` event is emitted live when a fallback model answers, including ordinary chats and scheduled turns. Connected chat views receive it without a refresh. The saved fallback note is separate: it is written at turn end, after the assistant answer, once per session and unavailable/answering model pair. Repeated fallback events for that pair do not add duplicate visible notes.
+The `provider_fallback` event is emitted live when a fallback model answers, including ordinary chats and scheduled turns. Connected chat views receive it without a refresh. The saved fallback note is separate: it is written at turn end, after the assistant answer, once per reply and unavailable/answering model pair. Repeated fallback events for that pair within one reply do not add duplicate visible notes; a later reply with the same model pair but another cause saves its own note.
 
 If an event cannot be published because its agent loop or event bus is missing, the server logs **Agent event suppressed: publisher is not initialized** at warning level. The `reason` is `nil_loop` or `nil_event_bus`; `event_kind`, `agent_id`, `turn_id` and `source` identify the attempted event. The `suppressed_total` field counts these suppressed emissions across the current server process. The warning does not include the event payload. It identifies a missing event publisher, not necessarily a failed model call.
 
@@ -410,6 +410,36 @@ earlier calls from a newer catalog.
 A successful request with zero cache reads is an ordinary miss. For a live cache
 proof, however, send the same conversation twice: the second request must report
 more than zero cache-read tokens. HTTP success alone is not proof of caching.
+
+## Provider and connection diagnostics
+
+These lines are written to the server log at level `warn`. The provider's own words (`provider_says`) are masked before they are logged.
+
+| Log message | When it is written | Fields |
+|---|---|---|
+| `provider attempt failed` | Once for every request that was actually sent to a model provider and failed. Nothing is written for a request that worked, or for one you stopped | `failure_class` (`network`, `api` or `unknown`), `reason`, `provider`, `model`, `attempt_seq`, `candidate` (0 for the main model, then each fallback), `retry_round`; when known also `host`, `http_status`, `request_id`, `provider_says` (the provider's own words, masked), `session_id`, `turn_id` |
+| `provider incident started` / `provider incident ended` | A provider problem opens or closes a notification-centre entry (see [Notification-centre entries](../troubleshooting.md#notification-centre-entries-for-provider-and-resource-problems)) | started: `kind`, `provider`, `reason`, `episode` (`open`, or `reopen` when the same problem came back within 10 minutes); ended: `kind`, `provider`, `duration_ms`, `attempts`, `affected_chat_count` |
+| `resource incident started` / `resource incident ended` | The same, for low memory, low disk space and the reduced number of agents that run at once | the same fields |
+| `client connection outage` | A browser tab reports that its connection to the server was lost and has come back (see below) | `user`, `client_outage_kind`, `started_at`, `ended_at`, `observed_duration_ms`, `max_possible_duration_ms`, `reconnect_attempts`, `page_reloaded` |
+| `ws: connection closed unexpectedly` | A browser's live connection closed without a normal goodbye | `chat_id`, `user`, `connection_age_ms`, `error` |
+
+**Network or API?** Search the log for `provider attempt failed` and read `failure_class`. `network` means no reply came back from the provider's address; `reason` says why (`dns_failure`, `connection_refused`, `network_unreachable`, `tls_failure`, `timed_out` or `connection_dropped`), and `http_status` is absent. `api` means a reply came back and the provider refused or failed the request; `reason` is `http_status` (the status code is in the `http_status` field, and the provider's message in `provider_says` when it sent one) or `invalid_response` (the reply could not be read). `unknown` means Omnipus could not tell which of the two it was.
+
+The disk-space entry looks only at saves inside the Omnipus data folder. Saves of the notification list itself are ignored, so a full disk cannot trigger an endless loop of entries about itself.
+
+### Reporting a lost browser connection
+
+`POST /api/v1/client-events/connection-outage` lets the web app report, after the fact, that it lost its live connection to the server. The server writes the `client connection outage` line above and answers `204`. `observed_duration_ms` is how long the browser saw the connection down; `max_possible_duration_ms` is measured from the last moment the browser knew the connection worked, so the real outage lies between the two.
+
+| Rule | Value |
+|---|---|
+| Who may call it | A signed-in user (bearer token or the web app's session) |
+| Size of one report | at most 4 KiB; a larger report is refused with `400` |
+| How often | 10 reports per minute per user; beyond that `429` with a `Retry-After` header |
+| Outage length | an outage longer than 7 days, an end time before its start, or an end time more than 5 minutes in the future is refused with `400` |
+| Repeats | A report with a `report_id` the server has already seen is answered `204` and not logged again. The server remembers the last 1,000 report ids for 24 hours, in memory only, so a repeat can be logged twice after a server restart or after 1,000 newer reports |
+
+Reporting is best effort: a report that never arrives is simply missing from the log. Two tabs that both lost their connection send two reports.
 
 ## See also
 
