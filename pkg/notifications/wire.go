@@ -31,6 +31,22 @@ func (n Notification) Wire() gen.Notification {
 		v := n.ResolvedAtMs
 		g.ResolvedAtMs = &v
 	}
+	g.ProviderId = optString(n.ProviderID)
+	g.Provider = optString(n.Provider)
+	if n.AffectedChatCount > 0 {
+		v := n.AffectedChatCount
+		g.AffectedChatCount = &v
+	}
+	for _, c := range n.Causes {
+		g.Causes = append(g.Causes, struct {
+			Provider string `json:"provider"`
+			Reason   string `json:"reason"`
+		}{Provider: c.Provider, Reason: c.Reason})
+	}
+	if n.CausesOmitted > 0 {
+		v := n.CausesOmitted
+		g.CausesOmitted = &v
+	}
 	if t := n.Target; t != nil {
 		g.Target = gen.NotificationTarget{
 			Screen:       t.Screen,

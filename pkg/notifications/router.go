@@ -47,6 +47,18 @@ type Event struct {
 	WorkspaceID string
 	AgentID     string
 	Audience    Audience
+	// Incident carries the incident fields of a system-wide provider or
+	// resource entry (§7.1, §14.3); nil for every other kind.
+	Incident *IncidentFields
+}
+
+// IncidentFields are the incident-only fields of an entry (§7.1).
+type IncidentFields struct {
+	ProviderID        string
+	Provider          string
+	AffectedChatCount int
+	Causes            []IncidentCause
+	CausesOmitted     int
 }
 
 // Delivery frame types (§7.2).
@@ -124,7 +136,7 @@ func (s *Store) Notify(ev Event) []Delivery {
 			Title: title, Body: body, Severity: info.Severity,
 			WorkspaceID: ev.WorkspaceID, Target: &target, CoalesceKey: ev.CoalesceKey,
 			SessionID: target.SessionID, AgentID: ev.AgentID,
-		}, now)
+		}.withIncident(ev.Incident), now)
 		if err != nil {
 			logger.ErrorCF("notifications", "notification could not be saved; no entry made and nothing pushed",
 				map[string]any{"kind": ev.Kind, "recipient": recipient, "id": id, "error": err.Error()})
