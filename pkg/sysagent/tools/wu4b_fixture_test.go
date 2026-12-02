@@ -61,9 +61,18 @@ func newWU4BFixture(t *testing.T) *wu4bFixture {
 	d.UpdateConfigLocked = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 		require.True(t, f.configHeld)
 		require.True(t, f.loopHeld)
-		f.saves++
-		f.events = append(f.events, "save")
-		return save(change, opts...)
+		// Spec line 429: the named-operation checks run INSIDE change, on the
+		// view the writer decoded, so a refusal or a no-op still enters the one
+		// writer exactly once and nothing is committed. What "no config save on
+		// refusal/no-op" means is therefore the commit point (spec line 439,
+		// W-01), not the call: only a committed replace counts.
+		f.events = append(f.events, "save-call")
+		res, err := save(change, opts...)
+		if res.Committed {
+			f.saves++
+			f.events = append(f.events, "save")
+		}
+		return res, err
 	}
 	d.ReloadFunc = func() error { f.unlocked(t); f.reloads++; return nil }
 	d.ReconcileMCP = func(context.Context) error { f.unlocked(t); f.reconciles++; return nil }
