@@ -13,9 +13,13 @@ import (
 // forward when its agent is published (S1a, kept by B2A-16's DB2-1/C6), its
 // settled staging folder removed. An unfinished journal's own pending agent is
 // settled before the roster (B2A-16): never published, it is undone, so it is
-// gone after boot (ruling on item c). The sweep-side keep for a journal whose
-// undo failed (rollback_incomplete keeps its pendings, B2A-17) is covered by
-// TestPackagesB2RecoveryDuringUndo.
+// gone after boot (ruling on item c). Not covered here or anywhere else in
+// this package: whether a journal whose recovery failed again keeps its
+// referenced pendings across the orphan sweep (the B2A-17 keep).
+// TestPackagesB2RecoveryDuringUndo proves only a successful retry — it
+// injects no new failure at boot, so it shows every agent of the import gone
+// after recovery completes; no test here shows a pending surviving a failed
+// recovery.
 func TestPackagesB2LegacyJournalAndOwnedPending(t *testing.T) {
 	f := b2RecoverySeed(t, 1, 1, 0) // one pending agent named by an unfinished B2 journal
 	legacyID := "55555555-5555-4555-8555-555555555555"

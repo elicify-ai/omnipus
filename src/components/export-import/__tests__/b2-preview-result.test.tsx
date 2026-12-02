@@ -614,6 +614,33 @@ describe('B2A-21 (page half): the Result step has the three forms', () => {
     expect(document.querySelector('[aria-current="step"]')?.textContent, 'the undone form is the Result step\'s form (B2A-21)').toBe('Result')
   })
 
+  it('[RED] undone: the lead text names the undo and every removed agent is named', async () => {
+    // A removed published agent whose every cascade count is 0 is a valid
+    // removed_with_work row: the agent was already gone before the undo ran —
+    // a person deleted the imported agent, or its workspace was deleted
+    // during publish (TestPackagesB2AgentDeletedBeforeUndo,
+    // TestPackagesB2WorkspaceDeletedDuringPublish, both in pkg/gateway) — so
+    // the cascade had nothing left to remove. The removed-row contract puts
+    // minimum 0 on all five counters with no "at least one positive" rule,
+    // and B2A-21 names every published agent the undo removed, so the plain
+    // undone lead (no row carries work) is shown and both agents are still
+    // named. (The rows are published agents that were already gone, not
+    // discarded pendings: a pending is never published, so removed_with_work
+    // never names one.)
+    const rows = [
+      removedRow('a-new-1', 'X (imported)', [0, 0, 0, 0, 0]),
+      removedRow('a-new-2', 'Y', [0, 0, 0, 0, 0]),
+    ]
+    await openUndone(BUNDLES[3], undoneBody(rows))
+    expect(screen.getByText(UNDONE_LEAD)).toBeInTheDocument()
+    expect(screen.getAllByText('X (imported)').length, 'every removed agent is named').toBeGreaterThan(0)
+    expect(screen.getAllByText('Y').length, 'every removed agent is named').toBeGreaterThan(0)
+    expect(screen.getByRole('button', { name: 'Start over' }), 'the undone form offers Start over').toBeInTheDocument()
+    // The form is the Result step's (B2A-21): the stepper's current step is
+    // Result (B1 rule: aria-current="step" marks the current step).
+    expect(document.querySelector('[aria-current="step"]')?.textContent, 'the undone form is the Result step\'s form (B2A-21)').toBe('Result')
+  })
+
   it('[RED] undone with work removed: the work lead and, per agent, its own five cascade counts', async () => {
     // Two published agents, each with distinct multi-digit counts, so the
     // numbers cannot collide with each other, the staging id or the ids.
