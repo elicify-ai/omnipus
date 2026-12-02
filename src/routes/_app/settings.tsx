@@ -20,6 +20,7 @@ const SETTINGS_TABS = [
   'devices',
   'performance',
   'chat',
+  'notifications',
   'about',
 ] as const satisfies readonly SettingsTab[]
 

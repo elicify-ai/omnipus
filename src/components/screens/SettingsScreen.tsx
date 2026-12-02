@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { ProvidersSection } from '@/components/settings/ProvidersSection'
@@ -9,6 +10,7 @@ import { AboutSection } from '@/components/settings/AboutSection'
 import { DevicesSection } from '@/components/settings/DevicesSection'
 import { PerformanceSection } from '@/components/settings/PerformanceSection'
 import { ChatSection } from '@/components/settings/ChatSection'
+import { NotificationsSection } from '@/components/settings/NotificationsSection'
 import { MemorySection } from '@/components/settings/MemorySection'
 import { ContextSection } from '@/components/settings/ContextSection'
 import { SystemAgentsSection } from '@/components/settings/SystemAgentsSection'
@@ -32,6 +34,7 @@ export type SettingsTab =
   | 'devices'
   | 'performance'
   | 'chat'
+  | 'notifications'
   | 'about'
 
 export interface SettingsScreenProps { // not-wire-format: React props from the route's validated search params
@@ -54,6 +57,15 @@ export function SettingsScreen({ initialTab = 'providers', prefillOverride, focu
   // identical to "device pairing is disabled" and silently hide the Devices
   // tab instead of surfacing that the flag's real state is unknown.
   const devicePairingEnabled = isDevicePairingEnabled(aboutInfo)
+  // The open tab, controlled so a plain click on a tab opens it as well as
+  // the pointer press Radix listens to; a new `initialTab` (search params)
+  // resets it.
+  const [tab, setTab] = useState<string>(initialTab)
+  const [tabFor, setTabFor] = useState(initialTab)
+  if (tabFor !== initialTab) {
+    setTabFor(initialTab)
+    setTab(initialTab)
+  }
 
   return (
     <div className="absolute inset-0 flex flex-col">
@@ -87,22 +99,23 @@ export function SettingsScreen({ initialTab = 'providers', prefillOverride, focu
             ordinary in-page tab clicks never touch the URL, so they behave
             exactly as before. This also repairs the pre-existing
             ?provider=&model= deep link, which had the same flaw. */}
-        <Tabs key={initialTab} defaultValue={initialTab}>
+        <Tabs key={initialTab} value={tab} onValueChange={setTab}>
           {/* Sticky tab bar — stays visible while scrolling tab content */}
           <TabsList className="mb-[var(--space-4)] flex-wrap h-auto gap-[var(--space-1)] sticky top-0 z-10 bg-[var(--color-primary)] py-[var(--space-2)] -mx-[var(--space-1)] px-[var(--space-1)]">
-            <TabsTrigger data-testid="settings-tab-providers" value="providers">Providers</TabsTrigger>
-            <TabsTrigger data-testid="settings-tab-models" value="models">Models</TabsTrigger>
-            <TabsTrigger data-testid="settings-tab-system-agents" value="system-agents">System agents</TabsTrigger>
-            <TabsTrigger data-testid="settings-tab-third-party-agents" value="third-party-agents">Third-party agents</TabsTrigger>
-            <TabsTrigger data-testid="settings-tab-integrations" value="integrations">Integrations</TabsTrigger>
-            <TabsTrigger data-testid="settings-tab-security" value="security">Security</TabsTrigger>
-            <TabsTrigger value="gateway">Gateway</TabsTrigger>
-            <TabsTrigger value="data">Data</TabsTrigger>
-            <TabsTrigger value="memory">Memory</TabsTrigger>
-            {devicePairingEnabled && <TabsTrigger value="devices">Devices</TabsTrigger>}
-            <TabsTrigger value="performance">Performance</TabsTrigger>
-            <TabsTrigger value="chat">Chat</TabsTrigger>
-            <TabsTrigger data-testid="settings-tab-about" value="about">About</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-providers" value="providers" onClick={() => setTab('providers')}>Providers</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-models" value="models" onClick={() => setTab('models')}>Models</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-system-agents" value="system-agents" onClick={() => setTab('system-agents')}>System agents</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-third-party-agents" value="third-party-agents" onClick={() => setTab('third-party-agents')}>Third-party agents</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-integrations" value="integrations" onClick={() => setTab('integrations')}>Integrations</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-security" value="security" onClick={() => setTab('security')}>Security</TabsTrigger>
+            <TabsTrigger value="gateway" onClick={() => setTab('gateway')}>Gateway</TabsTrigger>
+            <TabsTrigger value="data" onClick={() => setTab('data')}>Data</TabsTrigger>
+            <TabsTrigger value="memory" onClick={() => setTab('memory')}>Memory</TabsTrigger>
+            {devicePairingEnabled && <TabsTrigger value="devices" onClick={() => setTab('devices')}>Devices</TabsTrigger>}
+            <TabsTrigger value="performance" onClick={() => setTab('performance')}>Performance</TabsTrigger>
+            <TabsTrigger value="chat" onClick={() => setTab('chat')}>Chat</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-notifications" value="notifications" onClick={() => setTab('notifications')}>Notifications</TabsTrigger>
+            <TabsTrigger data-testid="settings-tab-about" value="about" onClick={() => setTab('about')}>About</TabsTrigger>
           </TabsList>
 
           <TabsContent value="providers">
@@ -159,6 +172,11 @@ export function SettingsScreen({ initialTab = 'providers', prefillOverride, focu
 
           <TabsContent value="chat">
             <ChatSection />
+          </TabsContent>
+
+          {/* Notifications #1604 §9.3: per-kind Notify me / Also pop up. */}
+          <TabsContent value="notifications">
+            <NotificationsSection />
           </TabsContent>
 
           <TabsContent value="about">

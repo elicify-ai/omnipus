@@ -1,0 +1,180 @@
+// NotificationsSection — Settings → Notifications (notifications spec §9.3,
+// §9.1, §1.6; R-PREF-1, D69, D67): per kind one row with its §6 label and two
+// switches, "Notify me" and "Also pop up", grouped by category. Only the kinds
+// the server's catalogue lists are shown (landing 1: the 11 produced kinds).
+
+import { useId } from 'react'
+
+import { Switch } from '@/components/ui/switch'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
+import { FormError } from '@/components/ui/FormError'
+import { ErrorState } from '@/components/ui/error-state'
+import { QueryErrorState } from '@/components/ui/query-error-state'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
+import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
+import type { NotificationKind, NotificationPreferences } from '@/lib/api/generated/openapi-types'
+import { CATEGORY_LABEL, CATEGORY_ORDER, KIND_LABEL } from '@/components/notifications/notificationTargets'
+import { useNotificationPreferences, type PreferencesSaver } from './useNotificationPreferences'
+
+type CatalogueRow = NotificationPreferences['catalogue'][number]
+type GlobalEdits = Record<string, { notify?: boolean; popup?: boolean }>
+
+const NO_EDITS: GlobalEdits = {}
+const toUpdate = (edits: GlobalEdits) => ({ global: edits })
+
+export const LOCKED_COPY = 'Always on — an agent is waiting for you'
+
+/** The save state line, the rejection reason and the conflict line (§9.3). */
+export function PreferencesSaveStatus<E>({ saver }: { saver: PreferencesSaver<E> }) {
+  return (
+    <div className="flex flex-col gap-[var(--space-2)]">
+      <div className="flex min-h-[var(--space-5)] items-center gap-[var(--space-2)]">
+        <AutoSaveIndicator
+          status={saver.status}
+          savingLabel="Saving…"
+          error="Not saved — Retry"
+        />
+        {saver.status === 'error' && (
+          <Button type="button" variant="link" size="sm" onClick={saver.retry}>
+            Retry
+          </Button>
+        )}
+      </div>
+      {saver.rejected && <FormError error={saver.rejected} />}
+      {saver.conflict && (
+        <div className="flex items-center gap-[var(--space-2)]">
+          <FormError error="These settings changed in another tab." />
+          <Button type="button" variant="outline" size="sm" onClick={saver.reload}>
+            Reload settings
+          </Button>
+        </div>
+      )}
+      <ConfirmDialog
+        open={saver.confirmReplace}
+        onOpenChange={(open) => {
+          if (!open) saver.confirmReplaceNo()
+        }}
+        title="Replace the saved settings?"
+        description="The saved notification settings could not be read. Saving now replaces them with the settings shown here."
+        confirmLabel="Replace"
+        onConfirm={saver.confirmReplaceYes}
+      />
+    </div>
+  )
+}
+
+interface KindRowProps {
+  row: CatalogueRow
+  notify: boolean
+  popup: boolean
+  onChange: (field: 'notify' | 'popup', value: boolean) => void
+}
+
+function KindRow({ row, notify, popup, onChange }: KindRowProps) {
+  const labelId = useId()
+  const lockId = useId()
+  const locked = row.notify_locked
+  const describedBy = locked ? `${labelId} ${lockId}` : labelId
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-[var(--space-2)] py-[var(--space-2)]">
+      <div className="min-w-0 flex-1">
+        <span id={labelId} className="block text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+          {KIND_LABEL[row.kind]}
+        </span>
+        {locked && (
+          <span id={lockId} className="block text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+            {LOCKED_COPY}
+          </span>
+        )}
+      </div>
+      <label className="flex items-center gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+        <Switch
+          aria-label="Notify me"
+          aria-describedby={describedBy}
+          checked={locked || notify}
+          disabled={locked}
+          onCheckedChange={(v) => onChange('notify', v)}
+        />
+        <span aria-hidden="true">Notify me</span>
+      </label>
+      <label className="flex items-center gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+        <Switch
+          aria-label="Also pop up"
+          aria-describedby={describedBy}
+          checked={row.popup_locked || (notify && popup)}
+          // §9.1: pop-up is effective only when Notify me is on.
+          disabled={row.popup_locked || !notify}
+          onCheckedChange={(v) => onChange('popup', v)}
+        />
+        <span aria-hidden="true">Also pop up</span>
+      </label>
+    </li>
+  )
+}
+
+function SectionSkeleton() {
+  return (
+    <div className="flex flex-col gap-[var(--space-2)]" aria-busy="true">
+      {[0, 1, 2, 3].map((i) => (
+        <Skeleton key={i} className="h-[var(--space-8)] w-full" />
+      ))}
+    </div>
+  )
+}
+
+export function NotificationsSection() {
+  const saver = useNotificationPreferences(NO_EDITS, toUpdate)
+  const prefs = saver.query.data
+
+  if (saver.query.isPending) return <SectionSkeleton />
+  if (saver.query.isError || !prefs) {
+    return (
+      <QueryErrorState
+        layout="fill"
+        message="Notification settings could not be loaded."
+        onRetry={() => void saver.query.refetch()}
+      />
+    )
+  }
+
+  const value = (kind: NotificationKind, field: 'notify' | 'popup', fallback: boolean): boolean =>
+    saver.edits[kind]?.[field] ?? prefs.global[kind]?.[field] ?? fallback
+
+  const change = (kind: NotificationKind, field: 'notify' | 'popup', v: boolean) =>
+    saver.edit((edits) => ({ ...edits, [kind]: { ...edits[kind], [field]: v } }))
+
+  return (
+    <div className="flex flex-col gap-[var(--space-4)]">
+      {prefs.load_state === 'unreadable' && (
+        <ErrorState
+          message="Your saved notification settings could not be read. Defaults are in effect."
+          onRetry={() => void saver.query.refetch()}
+        />
+      )}
+      <PreferencesSaveStatus saver={saver} />
+      {CATEGORY_ORDER.map((category) => {
+        const rows = prefs.catalogue.filter((row) => row.category === category)
+        if (rows.length === 0) return null
+        return (
+          <section key={category} className="flex flex-col">
+            <h3 className="font-headline text-[length:var(--type-body-size)] font-bold text-[var(--color-secondary)]">
+              {CATEGORY_LABEL[category]}
+            </h3>
+            <ul className="divide-y divide-[var(--color-border)]">
+              {rows.map((row) => (
+                <KindRow
+                  key={row.kind}
+                  row={row}
+                  notify={value(row.kind, 'notify', row.default_notify)}
+                  popup={value(row.kind, 'popup', row.default_popup)}
+                  onChange={(field, v) => change(row.kind, field, v)}
+                />
+              ))}
+            </ul>
+          </section>
+        )
+      })}
+    </div>
+  )
+}
