@@ -176,6 +176,10 @@ Click or tap a card or List row and the task detail panel slides in. The separat
 - Press **Open in Chat** to read the run's conversation, once it has run.
 - Read the **Run history**: one row per attempt, its outcome, and a link into that run's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).
 
+## Notifications about tasks and plans
+
+A failed task or plan notifies you and pops up by default. A task or plan that starts or finishes does not, unless you switch it on in **Settings → Notifications**. Your own changes on the Board never notify you. Opening a task notification opens this panel with that task. See [notifications](notifications.md).
+
 ## Limits and things to watch
 
 A settings reload is not a gateway restart. A task that is already running keeps its run and conversation through the reload; crash recovery does not mark that live run interrupted. If the gateway process actually restarts during a task, the interrupted run ends Failed and does not resume automatically. Retry starts a fresh run. The one exception is a one-time scheduled run that a gateway shutdown or crash interrupted: the next gateway start runs it again, once (see [calendar](calendar.md)). A run you stopped yourself is never run again.

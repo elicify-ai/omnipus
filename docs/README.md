@@ -37,6 +37,7 @@ Day-to-day pages.
 | [Live browser](browser.md) | Watch or drive a browser |
 | [Previews](previews.md) | Sites agents build |
 | [Security](security.md) | Permissions, sandbox, credentials, audit |
+| [Notifications](notifications.md) | The notification centre, pop-ups and what notifies you |
 | [Settings](settings.md) | Providers, limits, profile, usage |
 | [Custom endpoint](custom-endpoint.md) | Connect Azure OpenAI or another unlisted provider |
 | [Troubleshooting](troubleshooting.md) | Problems by symptom |

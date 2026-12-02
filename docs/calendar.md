@@ -62,6 +62,10 @@ Week and Day use labelled chips with the meanings below. Month represents the ev
 
 An agent heartbeat is separate from scheduled task work and does not appear on the calendar. See [agents](agents.md) to configure one.
 
+## Notifications about scheduled runs
+
+A scheduled task that finishes or fails notifies you and pops up by default. A manual **Run now** of a Calendar task counts as an ordinary task result (task finished or task failed), not as a scheduled one. Change this in **Settings → Notifications**; see [notifications](notifications.md).
+
 ## Limits and things to watch
 
 - **A scheduled run has no time limit.** It runs until the agent finishes or someone stops it. Older versions stopped a run after five minutes (`schedules.run_timeout_seconds`, or a per-schedule timeout); those settings are now ignored. Runs recorded with the status **timeout** by an older version keep that status in the history.

@@ -153,6 +153,17 @@ Omnipus can change a workspace's name, description, team and delegation lines wi
 - The result carries the workspace's new `revision`, so the next change does not need another read. A change that would alter nothing writes nothing and keeps the revision.
 - Every workspace result has the same fields, with lists that are empty rather than missing.
 
+## Notifications for this workspace
+
+A workspace's **Settings** tab has a section **Notifications for this workspace**. It lists the **Tasks & plans** and **Needs you** kinds of [notification](notifications.md), each with its two switches, **Notify me** and **Also pop up**. Each switch has three choices:
+
+- **Use global** — follow **Settings → Notifications** (the normal case).
+- **On** or **Off** — for events in this workspace only, whatever the global setting says.
+
+Each switch is set on its own, so a workspace can, for example, turn off only the pop-up for failed tasks. **System-wide** kinds are not listed here: they are not about one workspace and are set only in Settings. The **Needs you** kinds are shown locked, because they are always on.
+
+Changes save on their own, with the same messages as the Settings tab: "Saving…", "Saved", "Not saved — Retry", and "These settings changed in another tab." with **Reload settings**. If the saved notification settings could not be read, the first change asks "Replace the saved settings?" and replaces the file only after you confirm; the unreadable file is not recovered.
+
 ## Limits and things to watch
 
 - **No line, no delegation.** Adding an agent to the team does not trust them for handoffs. Draw the line.
@@ -164,6 +175,7 @@ Omnipus can change a workspace's name, description, team and delegation lines wi
 
 ## Related pages
 
+- [notifications](notifications.md) — the notification centre, pop-ups and what notifies you.
 - [tasks](tasks.md) — the Tasks panel in depth: board, list, and graph views.
 - [plans](plans.md) — what a plan is, and how the graph view shows one.
 - [calendar](calendar.md) — scheduled and repeating work inside a workspace.

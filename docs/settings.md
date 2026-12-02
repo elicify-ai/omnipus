@@ -118,6 +118,7 @@ Each tab and neighbor screen has one job.
 | Settings, Devices | Pairing additional devices; hidden unless enabled on your install |
 | Settings, Performance | How many tool calls an agent may make in one turn, how many agents may run at once, the goal completion budget, and idle-reminder and stalled-work check-in timers |
 | Settings, Chat | Chat display, including the verbose view of tool calls; the **Verbose chat** toggle shows or hides the context-window retry notice, "Context window exceeded. Compressing history and retrying..." |
+| Settings, Notifications | Which events notify you and which also pop up; see [Notifications](#notifications) |
 | Settings, About | Version and build information |
 | Profile | Your name, timezone, font size, password, and workspace context |
 | Usage | Token totals by period, agent, model, provider, and session; cache-hit percentage by agent and provider |
@@ -353,6 +354,23 @@ Three protections are fixed in the code on purpose. They guard against malformed
 - When it checks who may steer a session, it climbs at most **64** ancestors — again a guard against a corrupt or looping chain, far beyond any real delegation depth.
 - The side panel holds at most **50** pending status updates for children whose "started" signal has not arrived yet, so a gap in the stream cannot grow memory without bound.
 
+## Notifications
+
+**Settings → Notifications** (the tab next to Chat) lists every kind of [notification](notifications.md), grouped as **Needs you**, **Tasks & plans** and **System-wide**. Each kind has two switches:
+
+- **Notify me** — the event creates an entry in the notification centre.
+- **Also pop up** — the entry also shows a short pop-up. This switch only has an effect while **Notify me** is on, so it is greyed out while **Notify me** is off.
+
+The three **Needs you** kinds show "Always on — an agent is waiting for you": both their switches stay on and cannot be changed. The defaults for every kind are listed on the [notifications page](notifications.md#kinds-of-notification-and-their-defaults).
+
+A change saves on its own; the line above the switches shows "Saving…", then "Saved". If the save could not reach the server it shows "Not saved — Retry"; **Retry** sends it again. A change the server refuses shows the reason (for example "This switch is always on.") and the switch goes back to its saved position.
+
+**"These settings changed in another tab."** Another tab saved first, so your change was not saved. Your change stays visible until you select **Reload settings**, which shows the saved settings; then make your change again.
+
+**"Your saved notification settings could not be read. Defaults are in effect."** The settings file on the server could not be read. **Retry** reads it again. The first change you make asks "Replace the saved settings?" and only after you confirm replaces the file with the settings shown. The unreadable file is not recovered.
+
+If the settings cannot be loaded at all, the tab shows an error with **Retry** and no switches, so you never see switches that do not match what is saved.
+
 ## Limits and things to watch
 
 - Usage is measured in tokens. If a provider bill surprises you, the Usage screen tells you which agent and which model drove it, not what it cost.
@@ -365,6 +383,7 @@ Three protections are fixed in the code on purpose. They guard against malformed
 
 ## Related pages
 
+- [notifications](notifications.md) — the notification centre, pop-ups and every kind of notification.
 - [security](security.md) — the rest of the Security tab: the sandbox, the encrypted credential vault, and the audit log.
 - [tools](tools.md) — which tools agents may use, and the allow, ask, and deny permissions that govern them.
 - [agents](agents.md) — giving one agent its own model instead of the default, the agent roster, and external workers.
