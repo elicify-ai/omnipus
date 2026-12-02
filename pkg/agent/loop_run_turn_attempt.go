@@ -44,6 +44,8 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 	// the preparation below.
 	callStarted := false
 	defer func() {
+		// D81: the provider's response is masked before anything reads it.
+		maskProviderErrorText(err)
 		if callStarted {
 			rt.observeProviderAttempt(providerName, model, err)
 			rt.reportIncidentOutcome(providerName, err)
