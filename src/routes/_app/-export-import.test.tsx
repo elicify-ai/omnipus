@@ -278,7 +278,11 @@ describe('/export-import — edition gating (US-1.4, fail closed)', () => {
 // unpinned, so the button must render — nothing in this file mocks the
 // store. The leading slot is proven as the kit contract makes it visible in
 // jsdom: the button sits inside the PageHeader's own container
-// ([data-slot="page-header"], page-header.tsx) before the page title. The
+// ([data-slot="page-header"], page-header.tsx) before the page title, and the
+// ORDER comparator is the button itself — the title must FOLLOW the button
+// (gate round 3, CHECK finding C5-1: comparing the header against the title
+// was tautological and passed with the button moved to a trailing actions
+// slot). The
 // title itself is the pre-existing heading — no second title is asserted
 // anywhere; the wizard-step row asserts the button alone, because the ruling
 // gives the wizard steps no PageHeader.
@@ -294,8 +298,8 @@ describe('/export-import — the header menu button (visual-QA finding F2)', () 
     ).not.toBeNull()
     const title = screen.getByRole('heading', { name: 'Export & Import' })
     expect(
-      header!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
-      'the menu button must precede the page title inside the header row (the leading slot renders before the title)',
+      button.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the page title must follow the menu button itself (the leading slot renders before the title) — a header-vs-title comparison would also pass with the button moved to a trailing actions slot',
     ).toBeTruthy()
     expect(view.container).toContainElement(button)
   })
@@ -312,8 +316,8 @@ describe('/export-import — the header menu button (visual-QA finding F2)', () 
     ).not.toBeNull()
     const title = screen.getByRole('heading', { name: 'Export & Import' })
     expect(
-      header!.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
-      'the menu button must precede the page title inside the header row (the leading slot renders before the title)',
+      button.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the page title must follow the menu button itself (the leading slot renders before the title) — a header-vs-title comparison would also pass with the button moved to a trailing actions slot',
     ).toBeTruthy()
     expect(view.container).toContainElement(button)
   })
