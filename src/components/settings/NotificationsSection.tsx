@@ -9,7 +9,6 @@ import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/callout'
-import { ErrorState } from '@/components/ui/error-state'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import type { NotificationKind, NotificationPreferences } from '@/lib/api/generated/openapi-types'
@@ -30,17 +29,18 @@ export const LOCKED_COPY = 'Always on — an agent is waiting for you'
  */
 function SaveStateLine({ status }: { status: SaveStatus }) {
   const text = status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : ''
+  // One inline box, so the empty live region adds no gap before the alert.
   return (
-    <>
-      <span aria-live="polite" className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+    <span className="text-[length:var(--type-caption-size)]">
+      <span aria-live="polite" className="text-[var(--color-muted)]">
         {text}
       </span>
       {status === 'error' && (
-        <span role="alert" className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">
+        <span role="alert" className="text-[var(--color-error)]">
           Not saved — Retry
         </span>
       )}
-    </>
+    </span>
   )
 }
 
@@ -170,10 +170,16 @@ export function NotificationsSection() {
   return (
     <div className="flex flex-col gap-[var(--space-3)]">
       {prefs.load_state === 'unreadable' && (
-        <ErrorState
-          message="Your saved notification settings could not be read. Defaults are in effect."
-          onRetry={() => void saver.query.refetch()}
-        />
+        // §9.3 banner: a compact inline notice above the rows, not the
+        // page-sized error-state block (the switches below stay usable).
+        <Callout variant="warning">
+          <CalloutDescription>Your saved notification settings could not be read. Defaults are in effect.</CalloutDescription>
+          <CalloutActions>
+            <Button type="button" variant="outline" size="sm" onClick={() => void saver.query.refetch()}>
+              Retry
+            </Button>
+          </CalloutActions>
+        </Callout>
       )}
       <PreferencesSaveStatus saver={saver} />
       {CATEGORY_ORDER.map((category) => {

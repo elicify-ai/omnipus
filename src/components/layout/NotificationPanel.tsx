@@ -121,15 +121,14 @@ function CentreRow({ item, failure, onOpen, onDelete, onFocusRow, registerRow }:
   const resolved = item.resolvedAtMs !== undefined
   return (
     <li className="flex flex-col" onFocus={() => onFocusRow(item.id)}>
-      <div className="flex items-start">
+      {/* Unread tint spans the whole row, delete button included. */}
+      <div className={`flex items-start ${item.read ? '' : 'bg-[var(--color-surface-2)]'}`}>
         <Button
           ref={(el) => registerRow(item.id, el)}
           type="button"
           variant="ghost"
           onClick={() => onOpen(item)}
-          className={`h-auto min-w-0 flex-1 items-start justify-start gap-[var(--space-2)] whitespace-normal rounded-none px-[var(--space-3)] py-[var(--space-2-5)] text-left font-[var(--font-weight-regular)] hover:bg-[var(--color-surface-2)] ${
-            item.read ? '' : 'bg-[var(--color-surface-2)]'
-          }`}
+          className="h-auto min-w-0 flex-1 items-start justify-start gap-[var(--space-2)] whitespace-normal rounded-none px-[var(--space-3)] py-[var(--space-2-5)] text-left font-[var(--font-weight-regular)] hover:bg-[var(--color-surface-2)]"
         >
           <Icon
             size={16}
@@ -327,19 +326,21 @@ function CentreSkeleton() {
 
 function CentreEmpty({ text, onShowAll }: { text: string; onShowAll?: () => void }) {
   return (
-    <Empty className="m-[var(--space-3)]">
-      <EmptyHeader>
-        <EmptyMedia variant="icon">
-          <Tray className="size-[var(--icon-size-prominent)]" />
-        </EmptyMedia>
-        <EmptyDescription>{text}</EmptyDescription>
-      </EmptyHeader>
-      {onShowAll && (
-        <Button type="button" variant="outline" size="sm" onClick={onShowAll}>
-          Show all
-        </Button>
-      )}
-    </Empty>
+    <div className="p-[var(--space-3)]">
+      <Empty>
+        <EmptyHeader>
+          <EmptyMedia variant="icon">
+            <Tray className="size-[var(--icon-size-prominent)]" />
+          </EmptyMedia>
+          <EmptyDescription>{text}</EmptyDescription>
+        </EmptyHeader>
+        {onShowAll && (
+          <Button type="button" variant="outline" size="sm" onClick={onShowAll}>
+            Show all
+          </Button>
+        )}
+      </Empty>
+    </div>
   )
 }
 
@@ -377,7 +378,7 @@ export function NotificationPanel() {
       <SheetContent
         side="right"
         widthClass="w-full min-[480px]:max-w-[360px]"
-        className="bg-[var(--color-surface-0)] border-[var(--color-border)] overflow-y-auto p-0"
+        className="flex flex-col bg-[var(--color-surface-0)] border-[var(--color-border)] overflow-y-auto p-0"
         onCloseAutoFocus={(event) => {
           const trigger = document.querySelector<HTMLElement>(ACCOUNT_MENU_TRIGGER)
           if (trigger) {
@@ -394,14 +395,14 @@ export function NotificationPanel() {
           className="flex flex-col gap-[var(--space-2)] border-b border-[var(--color-border)] px-[var(--space-3)] pb-[var(--space-2)]"
         >
           <CentreFilter value={filter} onChange={setFilter} counts={counts} groupRef={filterRef} />
-          <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+          <div className="flex flex-wrap items-center gap-[var(--space-3)]">
             {counts.all > 0 && (
-              <Button type="button" variant="link" size="sm" onClick={() => void mutations.markAllRead()}>
+              <Button type="button" variant="link" size="sm" className="px-0" onClick={() => void mutations.markAllRead()}>
                 Mark all read
               </Button>
             )}
             {items.length > 0 && (
-              <Button type="button" variant="link" size="sm" onClick={() => setConfirmClear(true)}>
+              <Button type="button" variant="link" size="sm" className="px-0" onClick={() => setConfirmClear(true)}>
                 Clear all
               </Button>
             )}
@@ -433,11 +434,13 @@ export function NotificationPanel() {
         {loadingEmpty ? (
           <CentreSkeleton />
         ) : failedEmpty ? (
-          <QueryErrorState
-            layout="fill"
-            message="Notifications could not be loaded."
-            onRetry={retryList ? () => retryList() : undefined}
-          />
+          <div className="flex min-h-0 flex-1 flex-col">
+            <QueryErrorState
+              layout="fill"
+              message="Notifications could not be loaded."
+              onRetry={retryList ? () => retryList() : undefined}
+            />
+          </div>
         ) : items.length === 0 ? (
           <CentreEmpty text="No notifications" />
         ) : visible.length === 0 ? (
