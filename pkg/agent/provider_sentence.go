@@ -8,6 +8,7 @@
 package agent
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -23,6 +24,7 @@ type providerSentenceFacts struct {
 	host     string
 	class    string // failure class (§14.1): network | api
 	reason   string // failure reason (§14.1); fills {reason} for network only
+	minutes  int    // the silence limit that fired, whole minutes (stalled final)
 }
 
 // sentenceFactsOf reads the facts off a failing attempt's ProviderError.
@@ -63,6 +65,8 @@ func sentenceCandidates(code LLMErrorCode) []string {
 		return []string{v["final"], v["final_no_host"], v["final_no_reason"], v["final_bare"]}
 	case CodeProviderError:
 		return []string{v["final"], v["final_no_host"], v["final_no_quote"], v["final_no_host_no_quote"]}
+	case CodeProviderStalled:
+		return []string{v["final"], v["final_no_host"]}
 	}
 	return []string{
 		generated.LLMErrorProviderMessagesQuoted[string(code)],
@@ -137,6 +141,11 @@ func slotValue(code LLMErrorCode, slot string, f providerSentenceFacts) string {
 			return ""
 		}
 		return networkReasonWords[f.reason]
+	case "{minutes}":
+		if f.minutes <= 0 {
+			return ""
+		}
+		return strconv.Itoa(f.minutes)
 	case "{fix}":
 		return generated.LLMErrorFixes[fixKeyFor(code, f)]
 	}

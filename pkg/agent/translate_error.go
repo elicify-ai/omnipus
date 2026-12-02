@@ -17,7 +17,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -1043,20 +1045,7 @@ func TranslateTurnError(err error) LLMError {
 	// for the same reason as the ToolArgumentsError branch below: the typed
 	// value carries information a string match cannot.
 	if errors.Is(err, common.ErrStreamStalled) {
-		code := CodeProviderStalled
-		var se *common.StallError
-		if errors.As(err, &se) && se.SilentFor > 0 {
-			// The curated copy names the shipped default; the Detail carries
-			// the operator's actual limit for Verbose chat.
-			return LLMError{
-				Code:      code,
-				Message:   defaultUserMessage(code),
-				Retryable: isRetryable(code),
-				Detail: buildDetail(nil, fmt.Sprintf(
-					"the model provider stopped responding for %s", se.SilentFor)),
-			}
-		}
-		return typedExitError(code, err)
+		return translateStalledTurnError(err)
 	}
 	// Issue #1664: an empty stream is its own typed code, checked before the
 	// StreamProviderError branch that carries it.
@@ -1268,6 +1257,48 @@ func TranslateTurnError(err error) LLMError {
 		}
 	}
 	return llm
+}
+
+// translateStalledTurnError is the provider_stalled presentation (§13.2
+// stalled final, §13.7): the N2 final line "{provider} ({host}) stopped
+// sending data for {minutes} min, so I ended the call. Fix: {fix}" when the
+// failing attempt's provider and the silence limit that fired are known
+// (the no-host form when the host is not), else the catalogue copy. The
+// Detail carries the operator's actual limit for Verbose chat.
+func translateStalledTurnError(err error) LLMError {
+	llm := typedExitError(CodeProviderStalled, err)
+	var se *common.StallError
+	minutes := 0
+	if errors.As(err, &se) && se.SilentFor > 0 {
+		llm.Detail = buildDetail(nil, fmt.Sprintf("the model provider stopped responding for %s", se.SilentFor))
+		minutes = stallMinutes(se.SilentFor)
+	}
+	pe := errorToProviderError(err)
+	if pe == nil || pe.Provider == "" {
+		return llm
+	}
+	llm.Provider, llm.Model = pe.Provider, pe.Model
+	f := providerSentenceFacts{provider: pe.Provider, model: pe.Model, host: providerHost(pe.Provider), minutes: minutes}
+	if class, reason, ok := providers.ClassifyFailure(err); ok {
+		llm.FailureClass = string(class)
+		f.class, f.reason = string(class), reason
+	}
+	if sentence := providerSentence(CodeProviderStalled, f); sentence != "" {
+		llm.Message = sentence
+		llm.ProviderMessage = true
+	}
+	return llm
+}
+
+// stallMinutes renders the silence limit as the {minutes} fact: whole
+// minutes, rounded to the nearest, never below 1 (a sub-minute limit reads
+// "1 min", not "0 min").
+func stallMinutes(d time.Duration) int {
+	m := int(math.Round(d.Minutes()))
+	if m < 1 {
+		return 1
+	}
+	return m
 }
 
 // previousReplyStillFinishingMessage is the user text for an admission refused
