@@ -46,6 +46,7 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 	defer func() {
 		if callStarted {
 			rt.observeProviderAttempt(providerName, model, err)
+			rt.reportIncidentOutcome(providerName, err)
 		}
 		rt.accountProviderAttempt(providerName, model, response, err)
 	}()

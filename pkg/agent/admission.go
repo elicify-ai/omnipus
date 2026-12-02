@@ -52,7 +52,7 @@ const unmeasurableHostAgentFloor = 2
 // memoryAdmissionCap reports the cap the live memory mechanism imposes on
 // concurrent agent turns right now, and whether it imposes one at all.
 //
-// It is the ONLY memory-derived input to admission, and it reads
+// It is the ONLY memory-derived input to admission, and it decides on
 // config.MemoryPressureHigh — the same accessor and threshold the browser
 // pool reads. There is no per-agent byte cost anywhere in this path; the old
 // availableRAM/3.5-MB-per-agent formula is deleted, not relocated.
@@ -65,9 +65,11 @@ const unmeasurableHostAgentFloor = 2
 // The last two collapse to the same answer on purpose. "I know this host is
 // short of memory" and "I cannot tell whether this host is short of memory"
 // are the same instruction to an admission gate: do not add load.
-func memoryAdmissionCap() (int, bool) {
-	high, ok := config.MemoryPressureHigh()
-	if !ok || high {
+//
+// The caller passes config.MemoryPressureHigh's one reading in, so the same
+// reading also feeds the D74 resource notifications (reportMemoryState).
+func memoryAdmissionCap(high, measured bool) (int, bool) {
+	if !measured || high {
 		return unmeasurableHostAgentFloor, true
 	}
 	return 0, false
@@ -82,11 +84,14 @@ func memoryAdmissionCap() (int, bool) {
 // the memory mechanism, never a floor that raises an operator's explicit
 // choice above what they asked for.
 func applyMemoryCap(configured int) (effective int, memoryBinding bool) {
-	memCap, imposed := memoryAdmissionCap()
-	if !imposed || memCap >= configured {
-		return configured, false
+	high, measured := config.MemoryPressureHigh()
+	memCap, imposed := memoryAdmissionCap(high, measured)
+	effective, memoryBinding = configured, false
+	if imposed && memCap < configured {
+		effective, memoryBinding = memCap, true
 	}
-	return memCap, true
+	reportMemoryState(high, measured, memoryBinding, effective)
+	return effective, memoryBinding
 }
 
 // AdmissionController is a soft-cap gate for concurrent session workers.
