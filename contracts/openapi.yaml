@@ -2049,6 +2049,8 @@ components:
       $ref: ./components/schemas/NotificationPreferencesUpdate.yaml
     NotificationPreferencesConflict:
       $ref: ./components/schemas/NotificationPreferencesConflict.yaml
+    ConnectionOutageReport:
+      $ref: ./components/schemas/ConnectionOutageReport.yaml
     Workspace:
       $ref: ./components/schemas/Workspace.yaml
     WorkspaceMemberConfig:
@@ -9870,6 +9872,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /client-events/connection-outage:
+    post:
+      operationId: reportConnectionOutage
+      summary: Report a browser-to-server connection outage
+      description: >
+        A tab reports one lost connection after it reconnects (notifications spec
+        §14.4). The server writes one WARN "client connection outage" per report_id
+        and stores nothing. A repeated report_id returns 204 and writes nothing new
+        while it is among the last 1,000 ids of this process (kept 24 h). The body is
+        at most 4 KiB. At most 10 reports per minute per user.
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionOutageReport'
+      responses:
+        '204':
+          description: Accepted (also for a repeated report_id).
+        '400':
+          $ref: '#/components/responses/400BadRequest'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '429':
+          $ref: '#/components/responses/429TooManyRequests'
   /notification-preferences:
     get:
       operationId: getNotificationPreferences

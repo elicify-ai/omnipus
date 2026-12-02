@@ -6866,6 +6866,15 @@ export const NotificationList: z.ZodType<NotificationList> = z.object({
   unread_count: z.number().int().gte(0),
   revision: z.number().int().gte(0),
 }).strict();
+export const ConnectionOutageReport = z.object({
+  report_id: z.string().uuid(),
+  kind: z.enum(["offline", "server_unreachable"]),
+  started_at: z.string().datetime({ offset: true }),
+  last_confirmed_at: z.string().datetime({ offset: true }),
+  ended_at: z.string().datetime({ offset: true }),
+  reconnect_attempts: z.number().int().gte(0),
+  page_reloaded: z.boolean(),
+});
 export const NotificationPreferences: z.ZodType<NotificationPreferences> =
   z.object({
     revision: z.number().int().gte(0),
@@ -10939,6 +10948,39 @@ Includes session_start events from all agent stores and task lifecycle events.
       {
         status: 404,
         description: `Channel ID not found.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/client-events/connection-outage",
+    alias: "reportConnectionOutage",
+    description: `A tab reports one lost connection after it reconnects (notifications spec §14.4). The server writes one WARN &quot;client connection outage&quot; per report_id and stores nothing. A repeated report_id returns 204 and writes nothing new while it is among the last 1,000 ids of this process (kept 24 h). The body is at most 4 KiB. At most 10 reports per minute per user.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ConnectionOutageReport,
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 429,
+        description: `Rate limit exceeded.`,
         schema: ErrorResponse,
       },
     ],

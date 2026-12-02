@@ -2654,6 +2654,24 @@ func (e ConfigurationPersistenceStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionOutageReportKind.
+const (
+	ConnectionOutageReportKindOffline           ConnectionOutageReportKind = "offline"
+	ConnectionOutageReportKindServerUnreachable ConnectionOutageReportKind = "server_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionOutageReportKind enum.
+func (e ConnectionOutageReportKind) Valid() bool {
+	switch e {
+	case ConnectionOutageReportKindOffline:
+		return true
+	case ConnectionOutageReportKindServerUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ContextWindowNoticeKind.
 const (
 	ContextWindowNoticeKindMidTurn       ContextWindowNoticeKind = "mid_turn"
@@ -17479,6 +17497,31 @@ type ConfigurationPersistenceStatus string
 // ConfigurationRevision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
 type ConfigurationRevision = string
 
+// ConnectionOutageReport One browser tab's record of a lost connection to the server, sent after the tab reconnects (notifications spec §14.4, R-LOG-3). The server logs it once per report_id (idempotent within its bounds) and stores nothing else. The body is at most 4 KiB; there is no free-text field, so nothing user-typed reaches the log.
+type ConnectionOutageReport struct {
+	// EndedAt The next successful authentication; not before started_at.
+	EndedAt time.Time `json:"ended_at"`
+
+	// Kind offline when the browser reported no network at the first unexpected close, else server_unreachable.
+	Kind ConnectionOutageReportKind `json:"kind"`
+
+	// LastConfirmedAt The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+	LastConfirmedAt time.Time `json:"last_confirmed_at"`
+
+	// PageReloaded True when the page was reloaded during the outage.
+	PageReloaded      bool `json:"page_reloaded"`
+	ReconnectAttempts int  `json:"reconnect_attempts"`
+
+	// ReportId Tab-generated id; a repeated id is accepted and not logged again.
+	ReportId openapi_types.UUID `json:"report_id"`
+
+	// StartedAt The first unexpected close the tab observed.
+	StartedAt time.Time `json:"started_at"`
+}
+
+// ConnectionOutageReportKind offline when the browser reported no network at the first unexpected close, else server_unreachable.
+type ConnectionOutageReportKind string
+
 // ContextModelOverride One per-(provider, model) operator override of the context window (ADR-066 D2 rung 2). Keyed on the exact catalog pair; the override can only lower the effective window (min(override, capability)), never raise it. Rows whose provider no longer exists are ignored by the resolver and pruned on the next settings write; DELETE /providers/{id} removes the provider's rows (ADR-068 FR-010 step 2b).
 type ContextModelOverride struct {
 	// ContextWindow Context window in tokens. 400 when below 1.
@@ -31615,6 +31658,9 @@ type SetChannelOutboundJSONRequestBody = ChannelOutboundUpdateRequest
 
 // SetChannelRoutingJSONRequestBody defines body for SetChannelRouting for application/json ContentType.
 type SetChannelRoutingJSONRequestBody = ChannelRoutingUpdateRequest
+
+// ReportConnectionOutageJSONRequestBody defines body for ReportConnectionOutage for application/json ContentType.
+type ReportConnectionOutageJSONRequestBody = ConnectionOutageReport
 
 // SetCredentialJSONRequestBody defines body for SetCredential for application/json ContentType.
 type SetCredentialJSONRequestBody = CredentialSetRequest

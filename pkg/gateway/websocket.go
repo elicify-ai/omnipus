@@ -1193,6 +1193,7 @@ const (
 
 // readLoop processes client frames until the connection closes.
 func (h *WSHandler) readLoop(ctx context.Context, conn *websocket.Conn, wc *wsConn, chatID string) {
+	readStarted := time.Now() // connection age for the unexpected-close WARN
 	wh := &wsHandlerReadLoop{h: h, ctx: ctx, wc: wc, chatID: chatID}
 
 	// Enforce a hard read limit so clients cannot exhaust server memory with
@@ -1223,7 +1224,10 @@ wsHandlerReadLoopLoop1:
 				return
 			}
 			if websocket.IsUnexpectedCloseError(err, websocket.CloseGoingAway, websocket.CloseAbnormalClosure) {
-				slog.Debug("ws: connection closed unexpectedly", "chat_id", wh.chatID, "error", err)
+				// §14.4 (O4): an unexpected close is an operator-visible WARN
+				// with the user and how long the connection had been reading.
+				slog.Warn("ws: connection closed unexpectedly", "chat_id", wh.chatID,
+					"user", wc.userID, "connection_age_ms", time.Since(readStarted).Milliseconds(), "error", err)
 				return
 			}
 			// Every other ReadMessage failure previously fell through to a

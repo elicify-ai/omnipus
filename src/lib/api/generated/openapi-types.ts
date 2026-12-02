@@ -2833,6 +2833,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/client-events/connection-outage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a browser-to-server connection outage
+         * @description A tab reports one lost connection after it reconnects (notifications spec §14.4). The server writes one WARN "client connection outage" per report_id and stores nothing. A repeated report_id returns 204 and writes nothing new while it is among the last 1,000 ids of this process (kept 24 h). The body is at most 4 KiB. At most 10 reports per minute per user.
+         */
+        post: operations["reportConnectionOutage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notification-preferences": {
         parameters: {
             query?: never;
@@ -16453,6 +16473,37 @@ export interface components {
             code: "preferences_changed" | "preferences_unreadable";
             current?: components["schemas"]["NotificationPreferences"];
         };
+        /** @description One browser tab's record of a lost connection to the server, sent after the tab reconnects (notifications spec §14.4, R-LOG-3). The server logs it once per report_id (idempotent within its bounds) and stores nothing else. The body is at most 4 KiB; there is no free-text field, so nothing user-typed reaches the log. */
+        ConnectionOutageReport: {
+            /**
+             * Format: uuid
+             * @description Tab-generated id; a repeated id is accepted and not logged again.
+             */
+            report_id: string;
+            /**
+             * @description offline when the browser reported no network at the first unexpected close, else server_unreachable.
+             * @enum {string}
+             */
+            kind: "offline" | "server_unreachable";
+            /**
+             * Format: date-time
+             * @description The first unexpected close the tab observed.
+             */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+             */
+            last_confirmed_at: string;
+            /**
+             * Format: date-time
+             * @description The next successful authentication; not before started_at.
+             */
+            ended_at: string;
+            reconnect_attempts: number;
+            /** @description True when the page was reloaded during the outage. */
+            page_reloaded: boolean;
+        };
         /** @description A Level 1 workspace record. Workspaces are lightweight metadata — no filesystem directories or room topology. task_count is computed at read time and never stored. core_team is a default agent roster, not an access gate. */
         Workspace: {
             /** @description Authoritative workspace delegation edges; revision covers membership and this graph. */
@@ -26989,6 +27040,31 @@ export interface operations {
             };
         };
     };
+    reportConnectionOutage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionOutageReport"];
+            };
+        };
+        responses: {
+            /** @description Accepted (also for a repeated report_id). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            429: components["responses"]["429TooManyRequests"];
+        };
+    };
     getNotificationPreferences: {
         parameters: {
             query?: never;
@@ -30888,6 +30964,7 @@ export type FailureReason = components["schemas"]["FailureReason"];
 export type NotificationPreferences = components["schemas"]["NotificationPreferences"];
 export type NotificationPreferencesUpdate = components["schemas"]["NotificationPreferencesUpdate"];
 export type NotificationPreferencesConflict = components["schemas"]["NotificationPreferencesConflict"];
+export type ConnectionOutageReport = components["schemas"]["ConnectionOutageReport"];
 export type Workspace = components["schemas"]["Workspace"];
 export type WorkspaceMemberConfig = components["schemas"]["WorkspaceMemberConfig"];
 export type WorkspaceMemberHeartbeat = components["schemas"]["WorkspaceMemberHeartbeat"];
