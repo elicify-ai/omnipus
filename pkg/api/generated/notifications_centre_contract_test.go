@@ -206,10 +206,14 @@ func TestNotificationCentreContract_Notification(t *testing.T) {
 			saved["persisted"] = true
 			schema.fail(t, "Notification", saved, "persisted was dropped (N2 = A)")
 
-			// The removed stop_notice kind is not in the closed catalogue.
+			// stop_notice keeps working as today until landing 2 (spec §1.6 Out;
+			// CA ruling): it is a valid centre kind again, carried as a
+			// system_wide entry. Its configurability is separate — the
+			// preferences catalogue stays at the 11 landing-1 kinds.
 			stop := centreAsMap(t, centreNotification())
 			stop["type"] = "stop_notice"
-			schema.fail(t, "Notification", stop, "stop_notice was removed (D68)")
+			stop["category"] = "system_wide"
+			schema.pass(t, "Notification", stop, "stop_notice is valid until landing 2 (D68 deferral)")
 		})
 	}
 	strictDecodeFails(t, map[string]any{"session_id": "sess-1"}, &Notification{})
@@ -251,7 +255,8 @@ func TestNotificationCentreContract_KindAndFailureReason(t *testing.T) {
 	mustPassComponent(t, "FailureReason", "connection_refused")
 	mustFailComponent(t, "FailureReason", "network", "not a failure reason")
 	require.True(t, NotificationKind("goal_paused").Valid())
-	require.False(t, NotificationKind("stop_notice").Valid())
+	require.True(t, NotificationKind("stop_notice").Valid(),
+		"§1.6: stop_notice keeps working as today until landing 2 — it stays in the contract enum")
 }
 
 func centrePreferences() map[string]any {

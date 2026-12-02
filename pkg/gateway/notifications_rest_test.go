@@ -1,25 +1,26 @@
 // notifications_rest_test.go — notifications spec T-22 + T-42 / §7.1, §7.3,
 // §9.3 and the §512-wired error table: the REST surface of the notification
-// centre, driven through the real HandleNotifications dispatcher.
-// Landing-1 contract pinned here: the list projects the WP-0 shape (category,
-// target.screen, revision); delete-one and clear-all exist with their spec
-// statuses; mark-read of an unknown id is 404 (today it is 500); a store
-// write failure answers 500 with code notification_store_unwritable and
-// leaves the entry unread (§8.6); the preferences endpoints answer the §9.3
-// codes. The preferences HANDLER does not exist yet (no route, no symbol at
-// red-l1 0de100d6f), so its rows are BLOCKED-fatals naming the section — the
-// shapes themselves are already pinned by T-48
-// (pkg/api/generated/notifications_centre_contract_test.go).
+// centre, driven through the real HandleNotifications and
+// HandleNotificationPreferences dispatchers. Landing-1 contract pinned here:
+// the list projects the WP-0 shape (category, target.screen, revision);
+// delete-one and clear-all exist with their spec statuses; mark-read of an
+// unknown id is 404 (today it is 500); a store write failure answers 500
+// with code notification_store_unwritable and leaves the entry unread (§8.6);
+// the preferences endpoints answer the §9.3 codes and the G2 conflict bodies
+// (current present only for preferences_changed).
 
 package gateway
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -63,6 +64,24 @@ func notifRESTRequest(t *testing.T, api *restAPI, method, path string, body any)
 	req := httptest.NewRequest(method, path, reader)
 	resp := httptest.NewRecorder()
 	api.HandleNotifications(resp, withUser(req, "dana"))
+	return resp
+}
+
+// notifPrefsRequest drives HandleNotificationPreferences directly — the
+// preferences endpoints are their own route (rest.go registers
+// /api/v1/notification-preferences on HandleNotificationPreferences), not
+// paths under HandleNotifications.
+func notifPrefsRequest(t *testing.T, api *restAPI, method string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		require.NoError(t, err)
+		reader = bytes.NewReader(raw)
+	}
+	req := httptest.NewRequest(method, "/api/v1/notification-preferences", reader)
+	resp := httptest.NewRecorder()
+	api.HandleNotificationPreferences(resp, withUser(req, "dana"))
 	return resp
 }
 
@@ -165,42 +184,145 @@ func TestNotificationCentreREST(t *testing.T) {
 	})
 
 	t.Run("prefs_get_lists_exactly_the_11_kinds", func(t *testing.T) {
-		t.Fatalf("BLOCKED: GET /api/v1/notification-preferences handler not implemented — required by §1.6/§9.2. "+
-			"Will assert 200 and a catalogue listing exactly the 11 landing-1 kinds %v — no more, no fewer.", landing1ProducedKinds)
+		api, _, _ := newNotificationsRESTAPI(t)
+
+		resp := notifPrefsRequest(t, api, http.MethodGet, nil)
+		require.Equal(t, 200, resp.Code, "§9.2: GET answers the caller's record, got %d body %s", resp.Code, resp.Body.String())
+		var prefs generated.NotificationPreferences
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &prefs))
+
+		assert.Equal(t, "defaults", string(prefs.LoadState), "§9.1: a user with no file reads load_state defaults")
+		kinds := make([]string, 0, len(prefs.Catalogue))
+		for _, row := range prefs.Catalogue {
+			kinds = append(kinds, string(row.Kind))
+		}
+		assert.ElementsMatch(t, landing1ProducedKinds, kinds,
+			"§1.6: the catalogue lists exactly the 11 landing-1 kinds — no more, no fewer")
+		assert.True(t, prefs.Global["approval_requested"].Notify, "§6/D69: approval_requested ships notify on")
 	})
 
 	t.Run("prefs_patch_unknown_kind_is_400", func(t *testing.T) {
-		t.Fatalf("BLOCKED: PATCH /api/v1/notification-preferences handler not implemented — required by §1.6/§9.3. "+
-			"Will assert: a PATCH naming any of the 8 not-yet-produced kinds %v answers 400 with code "+
-			"unknown_notification_kind, until landing 2 adds them with their producers.", the8NotYetProducedKinds)
+		api, _, _ := newNotificationsRESTAPI(t)
+		for _, kind := range the8NotYetProducedKinds {
+			resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+				"base_revision": 0,
+				"global":        map[string]any{kind: map[string]any{"notify": false}},
+			})
+			require.Equal(t, 400, resp.Code, "§1.6/§9.3: kind %s is not produced in landing 1", kind)
+			assert.Equal(t, "unknown_notification_kind", errBodyCode(t, resp),
+				"§9.3: the rejection names unknown_notification_kind, body %s", resp.Body.String())
+		}
 	})
 
 	t.Run("prefs_patch_locked_switch_is_400", func(t *testing.T) {
-		t.Fatal("BLOCKED: PATCH /api/v1/notification-preferences handler not implemented — required by §9.3. " +
-			"Will assert: switching goal_paused Notify off answers 400 with code notification_switch_locked " +
-			"(§6: the three Needs-you kinds' switches are locked on, D67/D69).")
+		api, _, _ := newNotificationsRESTAPI(t)
+
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"global":        map[string]any{"goal_paused": map[string]any{"notify": false}},
+		})
+		require.Equal(t, 400, resp.Code, "§9.3: a locked switch set off is rejected, got %d", resp.Code)
+		assert.Equal(t, "notification_switch_locked", errBodyCode(t, resp),
+			"§6/D67/D69: the three Needs-you kinds' switches are locked on, body %s", resp.Body.String())
 	})
 
 	t.Run("prefs_patch_system_wide_workspace_override_is_400", func(t *testing.T) {
-		t.Fatal("BLOCKED: PATCH /api/v1/notification-preferences handler not implemented — required by §9.2/§9.3 (T-42). " +
-			"Will assert: a workspace override for a System-wide kind (e.g. knowledge_drift under ws-1) answers 400 " +
-			"with code system_wide_kind_global_only.")
+		api, _, _ := newNotificationsRESTAPI(t)
+
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"workspaces":    map[string]any{"ws-1": map[string]any{"knowledge_drift": map[string]any{"notify": "off"}}},
+		})
+		require.Equal(t, 400, resp.Code, "§9.2/§9.3: a System-wide kind has no workspace overrides (T-42)")
+		assert.Equal(t, "system_wide_kind_global_only", errBodyCode(t, resp),
+			"§9.2: system_wide_kind_global_only, body %s", resp.Body.String())
 	})
 
 	t.Run("prefs_patch_unknown_workspace_is_400", func(t *testing.T) {
-		t.Fatal("BLOCKED: PATCH /api/v1/notification-preferences handler not implemented — required by §9.3. " +
-			"Will assert: a workspace override naming an unknown workspace id answers 400 with code unknown_workspace.")
+		api, _, _ := newNotificationsRESTAPI(t)
+
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"workspaces":    map[string]any{"ws-gone": map[string]any{"task_failed": map[string]any{"notify": "off"}}},
+		})
+		require.Equal(t, 400, resp.Code, "§9.3: workspace ids are checked against existing workspaces")
+		assert.Equal(t, "unknown_workspace", errBodyCode(t, resp), "§9.3, body %s", resp.Body.String())
 	})
 
 	t.Run("prefs_patch_stale_base_revision_is_409_with_current", func(t *testing.T) {
-		t.Fatal("BLOCKED: PATCH /api/v1/notification-preferences handler not implemented — required by §9.3. " +
-			"Will assert: a stale base_revision answers 409 with code preferences_changed and the body carries " +
-			"the current preferences (chief-architect ruling G2: `current` present for preferences_changed).")
+		api, _, _ := newNotificationsRESTAPI(t)
+
+		first := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"global":        map[string]any{"task_failed": map[string]any{"notify": false}},
+		})
+		require.Equal(t, 200, first.Code, "§9.2: a fresh base_revision is accepted, got %d body %s", first.Code, first.Body.String())
+
+		stale := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"global":        map[string]any{"task_started": map[string]any{"popup": true}},
+		})
+		require.Equal(t, 409, stale.Code, "§9.3: a stale base_revision answers 409, got %d body %s", stale.Code, stale.Body.String())
+		var body generated.NotificationPreferencesConflict
+		require.NoError(t, json.Unmarshal(stale.Body.Bytes(), &body))
+		assert.Equal(t, generated.NotificationPreferencesConflictCodePreferencesChanged, body.Code, "§9.3")
+		require.NotNil(t, body.Current, "G2: preferences_changed carries the current preferences")
+		assert.Equal(t, int64(1), body.Current.Revision, "§9.1: the current record's revision is the one accepted update")
 	})
 
 	t.Run("prefs_patch_over_unreadable_is_409_without_current", func(t *testing.T) {
-		t.Fatal("BLOCKED: PATCH /api/v1/notification-preferences handler not implemented — required by §9.3. " +
-			"Will assert: saving over unreadable preferences without replace_unreadable answers 409 with code " +
-			"preferences_unreadable and NO current in the body (chief-architect ruling G2: `current` absent here).")
+		api, store, dir := newNotificationsRESTAPI(t)
+		sum := sha256.Sum256([]byte("dana"))
+		prefsPath := filepath.Join(dir, "u_"+hex.EncodeToString(sum[:])+".prefs.json")
+		require.NoError(t, os.WriteFile(prefsPath, []byte("{garbage"), 0o600), "setup: corrupt the preferences file")
+
+		get := notifPrefsRequest(t, api, http.MethodGet, nil)
+		require.Equal(t, 200, get.Code)
+		var prefs generated.NotificationPreferences
+		require.NoError(t, json.Unmarshal(get.Body.Bytes(), &prefs))
+		assert.Equal(t, "unreadable", string(prefs.LoadState), "§9.1: a corrupt file reads as unreadable over REST too")
+
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 1,
+			"global":        map[string]any{"task_failed": map[string]any{"notify": false}},
+		})
+		require.Equal(t, 409, resp.Code, "§9.3: saving over unreadable without replace_unreadable is refused, got %d", resp.Code)
+		var body generated.NotificationPreferencesConflict
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+		assert.Equal(t, generated.NotificationPreferencesConflictCodePreferencesUnreadable, body.Code, "§9.3")
+		assert.Nil(t, body.Current, "G2: preferences_unreadable carries NO current — there is nothing to show")
+
+		raw, err := os.ReadFile(prefsPath)
+		require.NoError(t, err)
+		assert.Equal(t, "{garbage", string(raw), "§9.1: the unreadable file is not overwritten by the refused PATCH")
+		_ = store
 	})
+
+	t.Run("prefs_stop_notice_is_not_configurable", func(t *testing.T) {
+		api, _, _ := newNotificationsRESTAPI(t)
+
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"global":        map[string]any{"stop_notice": map[string]any{"notify": false}},
+		})
+		require.Equal(t, 400, resp.Code,
+			"§1.6: stop_notice works as today until landing 2 but is not a configurable kind, got %d body %s",
+			resp.Code, resp.Body.String())
+		assert.Equal(t, "unknown_notification_kind", errBodyCode(t, resp),
+			"§1.6: a switch for a kind that can never be configured is rejected, body %s", resp.Body.String())
+
+		get := notifPrefsRequest(t, api, http.MethodGet, nil)
+		require.Equal(t, 200, get.Code)
+		assert.NotContains(t, get.Body.String(), "stop_notice",
+			"§1.6: GET lists only the 11 landing-1 kinds — stop_notice is not among them")
+	})
+}
+
+// errBodyCode extracts the machine code from a JSON error body (§7.3).
+func errBodyCode(t *testing.T, resp *httptest.ResponseRecorder) string {
+	t.Helper()
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &body))
+	code, _ := body["code"].(string)
+	return code
 }

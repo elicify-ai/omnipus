@@ -32,29 +32,41 @@ import (
 )
 
 // pushStubExecutor satisfies scheduledExecutor by emitting the payload onto a
-// real EventBus — the same event the production AgentLoop publishes.
+// real EventBus — the same event the production AgentLoop publishes — and
+// holding the real session store the runner's R1 owner walk reads.
 type pushStubExecutor struct {
-	bus *agent.EventBus
-	cfg *config.Config
+	bus      *agent.EventBus
+	cfg      *config.Config
+	sessions *session.UnifiedStore
 }
 
 func (e *pushStubExecutor) ProcessScheduled(context.Context, string, string, string, string, string) (string, error) {
 	return "", nil
 }
-func (e *pushStubExecutor) GetSessionStore() *session.UnifiedStore { return nil }
+func (e *pushStubExecutor) GetSessionStore() *session.UnifiedStore { return e.sessions }
 func (e *pushStubExecutor) GetConfig() *config.Config              { return e.cfg }
 func (e *pushStubExecutor) EmitNotification(p agent.NotificationPayload) {
 	e.bus.Emit(agent.Event{Kind: agent.EventKindNotification, Payload: p})
 }
 
-// newPushRig wires store + runner + bus + real forwarder; frames for user
-// dana arrive on the returned channel. The bus is closed and drained in
-// cleanup, so every emitted frame is flushed before the test ends.
-func newPushRig(t *testing.T) (*scheduledRunner, *notifications.Store, chan []byte) {
+// newPushRig wires store + runner + bus + real forwarder, and backs the
+// runner with a REAL session store whose chat session is owned by dana —
+// §8.1 R1: a run with a session notifies its root owner. The session's
+// minted id is returned; frames for user dana arrive on the channel. The bus
+// is closed and drained in cleanup, so every emitted frame is flushed before
+// the test ends.
+func newPushRig(t *testing.T) (*scheduledRunner, *notifications.Store, chan []byte, string) {
 	t.Helper()
 	store := notifications.NewStore(t.TempDir())
 	cfg := config.DefaultConfig()
 	cfg.Gateway.Users = []config.UserConfig{{Username: "dana"}}
+	sessions, err := session.NewUnifiedStore(t.TempDir())
+	require.NoError(t, err, "setup: the session store must open")
+	meta, err := sessions.NewSession(session.SessionTypeChat, "webchat", "mia")
+	require.NoError(t, err, "setup: the chat session must be created")
+	owner := "dana"
+	require.NoError(t, sessions.SetMeta(meta.ID, session.MetaPatch{Owner: &owner}),
+		"setup: stamp the session owner (§8.1 R1)")
 	bus := agent.NewEventBus()
 	h := makeMinimalHandler()
 	wc, ch := makeForwarderTestConn(256)
@@ -63,10 +75,10 @@ func newPushRig(t *testing.T) (*scheduledRunner, *notifications.Store, chan []by
 	t.Cleanup(func() { bus.Close(); <-done }) // close first, then wait — done only fires after Close
 	runner := &scheduledRunner{
 		notifs:    store,
-		exec:      &pushStubExecutor{bus: bus, cfg: cfg},
+		exec:      &pushStubExecutor{bus: bus, cfg: cfg, sessions: sessions},
 		getConfig: func() *config.Config { return cfg },
 	}
-	return runner, store, ch
+	return runner, store, ch, meta.ID
 }
 
 func readPushFrames(t *testing.T, ch chan []byte, want int) []json.RawMessage {
@@ -84,10 +96,10 @@ func readPushFrames(t *testing.T, ch chan []byte, want int) []json.RawMessage {
 }
 
 func TestNotificationPush_CreatedFrame(t *testing.T) {
-	runner, store, ch := newPushRig(t)
+	runner, store, ch, sessID := newPushRig(t)
 
 	runner.onFailure(&cron.CronJob{ID: "job-1", Name: "Nightly report", AgentID: "mia", CreatedBy: "dana"},
-		"sess-1", errors.New("provider unreachable"))
+		sessID, errors.New("provider unreachable"))
 
 	entries, err := store.ListForUser("dana")
 	require.NoError(t, err)
@@ -110,11 +122,11 @@ func TestNotificationPush_CreatedFrame(t *testing.T) {
 }
 
 func TestNotificationPush_CoalescedUpdateEmitsChangedFrame(t *testing.T) {
-	runner, store, ch := newPushRig(t)
+	runner, store, ch, sessID := newPushRig(t)
 	job := &cron.CronJob{ID: "job-2", Name: "Nightly backup", AgentID: "mia", CreatedBy: "dana"}
 
-	runner.onFailure(job, "sess-2", errors.New("first failure"))
-	runner.onFailure(job, "sess-2", errors.New("second failure"))
+	runner.onFailure(job, sessID, errors.New("first failure"))
+	runner.onFailure(job, sessID, errors.New("second failure"))
 
 	entries, err := store.ListForUser("dana")
 	require.NoError(t, err)

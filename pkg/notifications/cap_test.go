@@ -4,25 +4,35 @@
 // entries (approval_requested, question_asked, goal_paused — unread and
 // unresolved) are NEVER evicted, so a file may hold more than 50 entries when
 // more than 50 requests are waiting. The cap is therefore not a hard bound;
-// the age rule is. Every expectation below is §8.5's wording, not the current
-// retain() behaviour (which blindly keeps the newest 50).
+// the age rule is. Fixtures use recent timestamps: the §8.5 age sweep (30
+// days, on every write) would otherwise delete the seeds before the cap
+// logic runs.
 
 package notifications
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const capBaseMs = 1_760_000_000_000
+// capBase is one day old — inside the 30-day age window, far from the sweep.
+var capBase = time.Now().Add(-24 * time.Hour)
 
-func capEntry(recipient, id, kind string, read bool, at int64) Notification {
+func capEntry(recipient, id, kind string, read bool, at time.Time) Notification {
 	return Notification{
 		Recipient: recipient, ID: id, Type: kind,
 		Title: "cap entry " + id, Severity: "info",
-		Read: read, CreatedAtMs: at, CoalesceKey: "cap:" + id,
+		Read: read, CreatedAtMs: at.UnixMilli(), CoalesceKey: "cap:" + id,
+	}
+}
+
+func mustCreate(t *testing.T, s *Store, n Notification) {
+	t.Helper()
+	if _, err := s.Create(n); err != nil {
+		t.Fatalf("Create(%s): %v", n.ID, err)
 	}
 }
 
@@ -44,16 +54,13 @@ func TestCap_NeverEvictsUnresolvedNeedsYou(t *testing.T) {
 	s := newTestStore(t)
 
 	// The one unresolved Needs-you entry — oldest in the file.
-	_, err := s.Create(capEntry("dana", "n-approval-old", "approval_requested", false, capBaseMs))
-	require.NoError(t, err)
+	mustCreate(t, s, capEntry("dana", "n-approval-old", "approval_requested", false, capBase))
 	// 49 handled informational entries, all newer than the approval.
 	for i := 0; i < 49; i++ {
-		_, err := s.Create(capEntry("dana", "n-info-"+string(rune('a'+i)), "task_finished", true, capBaseMs+int64(i)+1))
-		require.NoError(t, err)
+		mustCreate(t, s, capEntry("dana", "n-info-"+string(rune('a'+i)), "task_finished", true, capBase.Add(time.Duration(i+1)*time.Millisecond)))
 	}
 	// The 51st creation crosses the cap.
-	_, err = s.Create(capEntry("dana", "n-info-new", "task_finished", true, capBaseMs+100))
-	require.NoError(t, err)
+	mustCreate(t, s, capEntry("dana", "n-info-new", "task_finished", true, capBase.Add(time.Minute)))
 
 	list, err := s.ListForUser("dana")
 	require.NoError(t, err)
@@ -74,21 +81,20 @@ func TestCap_NeedsYouFloodSurvives(t *testing.T) {
 	s := newTestStore(t)
 
 	needsYouKinds := []string{"approval_requested", "question_asked", "goal_paused"}
+	floodID := func(i int) string {
+		return "n-need-" + string(rune('a'+i/26)) + string(rune('a'+i%26))
+	}
 	for i := 0; i < 51; i++ {
-		kind := needsYouKinds[i%len(needsYouKinds)]
-		_, err := s.Create(capEntry("dana", "n-need-"+string(rune('a'+i/26))+string(rune('a'+i%26)), kind, false, capBaseMs+int64(i)))
-		require.NoError(t, err)
+		mustCreate(t, s, capEntry("dana", floodID(i), needsYouKinds[i%len(needsYouKinds)], false, capBase.Add(time.Duration(i)*time.Millisecond)))
 	}
 	for i := 0; i < 3; i++ {
-		_, err := s.Create(capEntry("dana", "n-done-"+string(rune('a'+i)), "task_finished", true, capBaseMs+200+int64(i)))
-		require.NoError(t, err)
+		mustCreate(t, s, capEntry("dana", "n-done-"+string(rune('a'+i)), "task_finished", true, capBase.Add(200*time.Millisecond+time.Duration(i)*time.Millisecond)))
 	}
 
 	ids := capIDs(t, s, "dana")
 	for i := 0; i < 51; i++ {
-		id := "n-need-" + string(rune('a'+i/26)) + string(rune('a'+i%26))
-		assert.Truef(t, ids[id],
-			"§8.5/MIN-002: waiting Needs-you entry %q survives the cap", id)
+		assert.Truef(t, ids[floodID(i)],
+			"§8.5/MIN-002: waiting Needs-you entry %q survives the cap", floodID(i))
 	}
 	assert.False(t, ids["n-done-a"], "§8.5: handled entries are the eviction candidates")
 
