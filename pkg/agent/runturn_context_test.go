@@ -561,7 +561,12 @@ func TestRunTurn_InjectedSpanSubjectToD5(t *testing.T) {
 	// real creator minted (same prerequisite as the repaired recall tests).
 	taskSessionID := newRecallInjectionTaskSession(t, al, agent)
 	al.RegisterTool(&bigResultTool{size: 60_000})
-	offerToolLevels(al.GetConfig(), "big_tool")
+	// No offerToolLevels seed here, unlike the other big_tool fixtures: this
+	// fixture's D5 budget arithmetic is derived from the SHIPPED-DEFAULT nil
+	// levels (see recallInjectionFixture), and a stored map changes the
+	// surface resolution this sizing assumes. big_tool needs no seed anyway —
+	// the scripted ToolSearch promotion below loads it through the same
+	// bucket the offer gate and the surface accounting read.
 	agent.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{
 			"recall_conversation": config.ToolPolicyAllow,
