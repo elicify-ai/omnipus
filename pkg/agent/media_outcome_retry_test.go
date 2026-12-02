@@ -713,14 +713,17 @@ func TestClassifier_StillReturnsProviderRejected_ForKnownRejections(t *testing.T
 			want: CodeRateLimited,
 		},
 		{
-			name: "500 → network",
+			// §7.4 (landing 2): a 5xx is a provider-side API failure —
+			// CodeProviderError; `network` keeps only network-class failures.
+			name: "500 → provider_error",
 			pe:   &ProviderError{Status: 500, Body: ""},
-			want: CodeNetwork,
+			want: CodeProviderError,
 		},
 		{
-			name: "408 → network",
+			// §7.4 (landing 2): 408 is a provider-side API failure — see the 500 row.
+			name: "408 → provider_error",
 			pe:   &ProviderError{Status: 408, Body: ""},
-			want: CodeNetwork,
+			want: CodeProviderError,
 		},
 	}
 	for _, tc := range cases {

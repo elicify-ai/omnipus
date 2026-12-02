@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -117,13 +118,35 @@ func TestRouting1340_Provider400Reporting(t *testing.T) {
 			if llm.Code == CodeUnknown || wire.Code != string(llm.Code) || wire.Message != text {
 				t.Errorf("known400 not preserved at wire: llm=%+v wire=%+v", llm, wire)
 			}
-			for _, want := range []string{provider, model, tc.reason} {
-				if !strings.Contains(strings.ToLower(text), want) {
-					t.Errorf("safe terminal text lacks %q: %q", want, text)
+			// §13.2 (landing 2): the terminal line is the assembled catalogue
+			// sentence — the plain provider_request_rejected form when the body
+			// carried no message, the quoted bad_model form when it did (its
+			// {provider_says} is the masked body, §15.1 M6). The old reason token
+			// and the status-code fragments are gone: §13.2 VS-2 forbids status
+			// codes at Normal. Brief 13 Part B reconcile.
+			switch tc.reason {
+			case "format":
+				want := strings.ReplaceAll(strings.ReplaceAll(
+					generated.LLMErrorProviderMessages["provider_request_rejected"],
+					"{provider}", providers.DisplayName(provider)), "{model}", model)
+				if text != want {
+					t.Errorf("terminal text = %q, want the §13.2 provider_request_rejected sentence %q", text, want)
+				}
+			case "bad_model":
+				prefix, suffix, hasQuote := strings.Cut(generated.LLMErrorProviderMessagesQuoted["bad_model"], "{provider_says}")
+				if !hasQuote {
+					t.Fatal("SETUP: bad_model's quoted form carries {provider_says}")
+				}
+				prefix = strings.ReplaceAll(prefix, "{provider}", providers.DisplayName(provider))
+				prefix = strings.ReplaceAll(prefix, "{model}", model)
+				if !strings.HasPrefix(text, prefix) || !strings.HasSuffix(text, suffix) || !strings.Contains(text, "model unavailable") {
+					t.Errorf("terminal text = %q, want the §13.2 quoted bad_model sentence (%q … %q with the masked body)", text, prefix, suffix)
 				}
 			}
-			if tc.reason == "format" && (!strings.Contains(text, "400") || !strings.Contains(text, "Bad Request")) {
-				t.Errorf("generic400 must name known HTTP rejection, not invent a model error: %q", text)
+			for _, banned := range []string{"400", "Bad Request", tc.reason} {
+				if strings.Contains(text, banned) {
+					t.Errorf("§13.2 VS-2: terminal text must not carry %q at Normal: %q", banned, text)
+				}
 			}
 			if wire.MessageAssembled == nil || !*wire.MessageAssembled {
 				t.Error("wire must mark the safely assembled provider sentence for normal chat")

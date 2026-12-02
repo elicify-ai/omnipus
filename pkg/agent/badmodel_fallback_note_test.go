@@ -213,9 +213,16 @@ func TestBadModelFallbackLiveTurn(t *testing.T) {
 	// Spec change (chief ruling, 2026-10-24): the RED literal above
 	// accidentally pinned UnavailableCode empty; the ruling sets the bad_model
 	// hop's enum value to model_not_found (contract-first, developer adds it).
+	// §7.4 (landing 2): the event also carries the finished note byte-identical
+	// to the persisted one, the provider's own message (the fixture body's
+	// message — no secret-run, so §15.1 leaves it verbatim) and failure_class
+	// api (an HTTP-status bad_model, not a network failure). Brief 13 Part B.
 	require.Equal(t, ProviderFallbackPayload{
 		SessionID: meta.ID, TurnID: start.Meta.TurnID, AnsweredModel: fbNoteFinal,
 		UnavailableModel: fbNotePrimary, UnavailableCode: "model_not_found",
+		Text:         entries[noteIndex].Content,
+		ProviderSays: "the model does not exist",
+		FailureClass: "api",
 	}, live[0].Payload)
 	require.Equal(t, live[0], tapEvents[0])
 }

@@ -13,11 +13,12 @@
 // demand the §14.3 effects (entries, transitions, WARN lines, no probe
 // traffic, no chat lines), not a word in a source file.
 //
-// dsIncTable is DS-INC verbatim (spec a97d2d388): the row oracle. Each
-// behavioural test names the rows it pins; the rows a portable test cannot
-// drive (row 5's >10-min new episode, row 13's real no-space opener, row
-// 15's Notify-off recipient) are stated as gaps in the pack report, not
-// silently dropped.
+// Each behavioural test names the DS-INC rows it pins (the rows live in the
+// frozen spec a97d2d388 — copied verbatim here in brief 12, deleted in brief
+// 13 as dead weight when lint flagged the table unused: the citations below
+// carry the traceability). The rows a portable test cannot drive (row 5's
+// >10-min new episode, row 13's real no-space opener, row 15's Notify-off
+// recipient) are stated as gaps in the pack report, not silently dropped.
 package gateway
 
 import (
@@ -45,30 +46,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
-
-// dsIncTable is DS-INC verbatim (spec a97d2d388): sequence → expected.
-var dsIncTable = []struct{ row, sequence, want string }{
-	{"1", "P fails (network)", "provider_unreachable opens, pop-up"},
-	{"2", "P fails again in another chat", "updated, count 2, no pop-up"},
-	{"3", "P succeeds with another model", "resolved + restored entry"},
-	{"4", "P fails 9 min 59 s after resolve", "same entry re-opened, no pop-up"},
-	{"5", "P fails 10 min 1 s after resolve", "new entry, pop-up"},
-	{"6", "restart with the entry open, then P succeeds", "resolved, no duplicate"},
-	{"7", "P1 unreachable, P2 unreachable", "connections-failing opens with 2 causes"},
-	{"8", "then P1 recovers", "connections-failing resolves"},
-	{"9", "P answers model_retired", "no incident"},
-	{"10", "P answers 503", "provider_error opens"},
-	{"11", "P answers 402", "provider_quota_exhausted opens"},
-	{"12", "Omnipus limiter refuses", "no incident"},
-	{"13", "a session write fails with no space; a later session write succeeds", "disk opens; resolves"},
-	{"14", "memory measurement unavailable", "no memory kinds ever"},
-	{"15", "recipient turned Notify off while open; P succeeds", "entry still resolved"},
-	{"16", "P1…P11 unreachable", "one connections-failing entry: 10 causes earliest first, causes_omitted 1"},
-	{"17", "chats A and B waiting on P; B succeeds while A is at attempt 3", "incident resolved; A's line unchanged; A's later final failure → its Error line, no record"},
-	{"18", "a notification-store write fails with no space (either incident state)", "no change to the disk incident either way"},
-	{"19", "two no-space session writes", "one entry, updated once"},
-	{"20", "observer queue full", "the event is dropped and counted; the next observed write sets the state"},
-}
 
 // incidentTrackerLanded reports whether the §14.3 tracker's entry symbol
 // exists in a NON-test source of the tracker's home packages. The gate
@@ -153,16 +130,26 @@ func (e *trackerEdge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch mode {
 	case "answer":
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"answered"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}`))
-	case "502":
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"error":{"message":"bad gateway"}}`))
-	case "429":
-		w.Header().Set("Retry-After", "0")
-		w.WriteHeader(http.StatusTooManyRequests)
-		_, _ = w.Write([]byte(`{"error":{"message":"rate limit exceeded"}}`))
-	case "402":
-		w.WriteHeader(http.StatusPaymentRequired)
-		_, _ = w.Write([]byte(`{"error":{"message":"insufficient credits"}}`))
+	case "502", "429", "402":
+		// The failure modes carry Retry-After just over the C-9 ceiling
+		// (120 s), so the chain's A-4 rule skips the in-place retries and
+		// the turn ends on ONE observed attempt. The retry plan's waits are
+		// founder Q1's fixed policy — this pack's oracle is the tracker, not
+		// the plan, and every turn paying the full 2/5/10/20/40 s waits put
+		// the six tests past go test's package timeout (the b13-gw.log
+		// finding: 78 s per failing turn, 10 min for the file).
+		w.Header().Set("Retry-After", "121")
+		switch mode {
+		case "502":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":{"message":"bad gateway"}}`))
+		case "429":
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limit exceeded"}}`))
+		case "402":
+			w.WriteHeader(http.StatusPaymentRequired)
+			_, _ = w.Write([]byte(`{"error":{"message":"insufficient credits"}}`))
+		}
 	default: // "reset": a dispatched request whose connection is dropped
 		if hijacker, ok := w.(http.Hijacker); ok {
 			if conn, _, err := hijacker.Hijack(); err == nil {
@@ -194,10 +181,14 @@ func newTrackerFixture(t *testing.T, keys []string, storeDir string) *trackerFix
 	requireTrackerLanded(t)
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
+	// §8.1 R3: a system-wide entry goes to EVERY configured account — brief
+	// 12 W19: with no account configured, nothing is stored. One account,
+	// the fixture connection's user.
 	cfg := &config.Config{
 		Agents:      config.AgentsConfig{Defaults: config.AgentDefaults{Home: home, DefaultModel: config.DefaultModel{Model: "tracker-m"}, MaxTokens: 4096}},
-		Performance: config.PerformanceConfig{MaxParallelAgents: 6, MaxDelegationDepth: 3},
+		Performance: config.PerformanceConfig{MaxParallelAgents: 16, MaxDelegationDepth: 3},
 		Sandbox:     config.OmnipusSandboxConfig{Mode: config.SandboxModeOff},
+		Gateway:     config.GatewayConfig{Users: []config.UserConfig{{Username: "tracker-owner"}}},
 	}
 	edge := newTrackerEdge()
 	srv := httptest.NewServer(edge)
@@ -210,8 +201,15 @@ func newTrackerFixture(t *testing.T, keys []string, storeDir string) *trackerFix
 			Model:                 &config.AgentModelConfig{Primary: "tracker-m-" + key, Provider: "tprov-" + key},
 			ContextWindowOverride: &window,
 		})
+		// Brief 12 W23: the provider id must resolve to a CONFIGURED row or
+		// the pre-turn gate refuses every turn before any provider call
+		// (ADR-067 FR-016). tprov-* is an operator-named custom row
+		// (config.ModelConfig.Custom: "an id the catalog does not carry,
+		// defined entirely by this row's APIBase + Protocol"; several custom
+		// rows with different ids coexist), so every provider key keeps its
+		// own identity AND its own scripted edge segment.
 		cfg.Providers = append(cfg.Providers,
-			&config.ModelConfig{Provider: "tprov-" + key, Model: "tracker-m-" + key, APIBase: srv.URL + "/p/" + key})
+			&config.ModelConfig{Provider: "tprov-" + key, Model: "tracker-m-" + key, Custom: true, Protocol: "openai-compatible", APIBase: srv.URL + "/p/" + key})
 	}
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
@@ -227,6 +225,11 @@ func newTrackerFixture(t *testing.T, keys []string, storeDir string) *trackerFix
 	wc, _ := makeForwarderTestConn(256)
 	wc.userID = "tracker-owner"
 	h.sessions[wc.userID] = wc
+	// Brief 12 W20: boot starts the tracker (gateway_boot.go); the fixture
+	// must too, or the agent's observations never reach the store.
+	trackerDone := make(chan struct{})
+	t.Cleanup(func() { close(trackerDone) })
+	startIncidentTracker(store, al, al.GetConfig, home, trackerDone)
 	f := &trackerFixture{al: al, h: h, wc: wc, edge: edge, store: store}
 	f.al.SetEventSyncTap(func(event agent.Event) {
 		f.h.hubSyncTap(event)
@@ -243,7 +246,7 @@ func newTrackerFixture(t *testing.T, keys []string, storeDir string) *trackerFix
 type trackerNoRowProvider struct{}
 
 func (trackerNoRowProvider) Chat(_ context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
-	return nil, nil
+	return nil, fmt.Errorf("fixture breach: the loop called the no-row provider instead of a cfg provider row")
 }
 
 func (trackerNoRowProvider) GetDefaultModel() string { return "tracker-m" }
@@ -399,7 +402,7 @@ func TestIncidentStateMachine(t *testing.T) {
 	}, "row 3: a successful attempt resolves the incident")
 	restored, ok := f.latestOf(t, "connection_restored")
 	require.True(t, ok, "row 3: the resolution creates the connection_restored entry")
-	assert.Equal(t, "info", restored.Severity, "row 3: the restored entry is info (auto-handled)")
+	assert.Equal(t, "success", restored.Severity, "§6: connection_restored's severity is success (the resolution is auto-handled)")
 	end := logs()
 	assert.Contains(t, end, "provider incident ended", "row 3: WARN 'provider incident ended' — log:\n%s", end)
 
@@ -445,7 +448,6 @@ func TestIncidentTracker_APIDispatchedFailuresOpenTheirKinds(t *testing.T) {
 	}
 	wantKind := map[string]string{"e502": "provider_error", "e429": "provider_rate_limited", "e402": "provider_quota_exhausted"}
 	for _, key := range []string{"e502", "e429", "e402"} {
-		key := key
 		kind := wantKind[key]
 		f.waitFor(t, func() bool {
 			_, ok := f.latestOf(t, kind)
@@ -508,7 +510,11 @@ func TestIncidentTracker_ConnectionsFailingDerivedRule(t *testing.T) {
 
 func TestIncidentTracker_ConnectionsFailingCausesCappedAtTen(t *testing.T) {
 	// DS-INC row 16: P1…P11 unreachable → ONE derived entry with 10 causes
-	// (earliest incident first) and causes_omitted 1.
+	// (earliest incident first) and causes_omitted 1. x01's turn runs alone
+	// first so its incident is strictly the earliest (the ordering assert's
+	// oracle); the other ten fail concurrently — each turn's retries would
+	// otherwise serialise the test past go test's package timeout (the
+	// b13-gw.log finding).
 	requireTrackerLanded(t)
 	keys := make([]string, 0, 11)
 	for i := 1; i <= 11; i++ {
@@ -517,8 +523,30 @@ func TestIncidentTracker_ConnectionsFailingCausesCappedAtTen(t *testing.T) {
 	f := newTrackerFixture(t, keys, "")
 	for _, key := range keys {
 		f.edge.setMode(key, "reset")
-		chat := f.newChat(t, "tagent-"+key)
-		require.Error(t, f.runTurn(t, "tagent-"+key, chat), "fixture: %s's turn fails", key)
+	}
+	chat1 := f.newChat(t, "tagent-x01")
+	require.Error(t, f.runTurn(t, "tagent-x01", chat1), "fixture: x01's turn fails first")
+	f.waitFor(t, func() bool {
+		_, ok := f.latestOf(t, "provider_unreachable")
+		return ok
+	}, "fixture: x01's incident is open before the other ten fail")
+
+	var wg sync.WaitGroup
+	errs := make([]error, len(keys)-1)
+	chats := make([]string, len(keys)-1)
+	for i, key := range keys[1:] {
+		chats[i] = f.newChat(t, "tagent-"+key) // sequential: the handler's maps are not for concurrent writers
+	}
+	for i, key := range keys[1:] {
+		wg.Add(1)
+		go func(i int, key, chat string) {
+			defer wg.Done()
+			errs[i] = f.runTurn(t, "tagent-"+key, chat)
+		}(i, key, chats[i])
+	}
+	wg.Wait()
+	for i, err := range errs {
+		require.Error(t, err, "fixture: %s's turn fails", keys[i+1])
 	}
 	f.waitFor(t, func() bool {
 		entry, ok := f.latestOf(t, "provider_connections_failing")
@@ -548,15 +576,20 @@ func TestIncidentTracker_RestartSeedsOpenEntries(t *testing.T) {
 	}, "fixture: the incident is open before the restart")
 	require.Len(t, f1.createdOf("provider_unreachable"), 1, "fixture: exactly one entry so far")
 
-	// The restart: a fresh process over the SAME data directory.
+	// The restart: a fresh process over the SAME data directory. §14.3's
+	// seeding row: the unresolved entry seeds the tracker as open — no
+	// pop-up and NO NEW ENTRY, so seeding SENDS NOTHING (brief 12 W21: a
+	// frame never arrives; the seeded state is read from the store).
 	f2 := newTrackerFixture(t, []string{"r"}, storeDir)
 	f2.edge.setMode("r", "reset")
-	f2.waitFor(t, func() bool {
-		_, ok := f2.latestOf(t, "provider_unreachable")
-		return ok
-	}, "row 6: the restart re-seeds the unresolved entry as open")
-	assert.Len(t, f2.createdOf("provider_unreachable"), 1,
-		"row 6: seeding opens no new entry and raises no pop-up — one entry, the store's")
+	open, err := f2.store.OpenIncidents()
+	require.NoError(t, err)
+	require.Len(t, open, 1, "row 6: the restart seeds the one unresolved entry as open")
+	assert.Equal(t, "provider_unreachable", open[0].Kind, "row 6: the seeded entry's kind")
+	assert.Equal(t, "tprov-r", open[0].ProviderID, "row 6: the seeded entry's provider")
+	f2.drain(t)
+	assert.Empty(t, f2.createdOf("provider_unreachable"),
+		"row 6: seeding opens no new entry and raises no pop-up — one entry, the store's, and nothing is sent")
 
 	// The seeded entry resolves on the next success.
 	f2.edge.setMode("r", "answer")

@@ -345,7 +345,9 @@ func TestClassifyOperatorOnlyTurnError(t *testing.T) {
 		{"model_retired_404", &common.ProviderError{Status: 404, Body: "This model has been decommissioned"}, CodeModelRetired, operatorFixModelRetired},
 
 		{"rate_limited_429", &providers.FailoverError{Reason: providers.FailoverRateLimit, Status: 429, Wrapped: errors.New("slow down")}, CodeRateLimited, operatorFixNone},
-		{"outage_503", &common.ProviderError{Status: 503, Body: "unavailable"}, CodeNetwork, operatorFixNone},
+		// §7.4 (landing 2): a 5xx outage is a provider-side API failure —
+		// CodeProviderError; `network` keeps only network-class failures.
+		{"outage_503", &common.ProviderError{Status: 503, Body: "unavailable"}, CodeProviderError, operatorFixNone},
 		{"provider_stalled", &common.StallError{SilentFor: time.Minute}, CodeProviderStalled, operatorFixNone},
 		{"turn_timed_out", fmt.Errorf("%w: %w", ErrTurnTimedOut, context.DeadlineExceeded), CodeTurnTimedOut, operatorFixNone},
 		{"unclassified", errors.New("something odd happened"), CodeUnknown, operatorFixNone},

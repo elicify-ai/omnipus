@@ -17,11 +17,12 @@
 //     BLOCKED probe on the attempt body; without it the not-observed
 //     fixtures (DS-NET rows 19–24) and the once-per-dispatch count are
 //     not even expressible.
-//   - T-26 producer half: a real failing turn must publish the
-//     provider-unreachable notification event that opens the centre
-//     entry (one per chat hit — FR-002/FR-011 producer wiring). Today
-//     the turn publishes NO notification event at all, so the count
-//     assert fails at zero.
+//   - T-26 producer half (TestProviderIncidentOneEntryAffectedChats,
+//     brief 13 W18): a bare loop owns the IncidentActionSink feed, not
+//     notification events — the first failing turn feeds the tracker's
+//     OPEN action (kind per D71), a second failing turn in another chat
+//     feeds UPDATE with the affected-chat count grown, never a second
+//     OPEN (§14.3 rows 1–2).
 package agent
 
 import (
@@ -39,6 +40,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -159,25 +161,62 @@ func TestIncidentStartEndLogged(t *testing.T) {
 		"§14.3 row 3: the ended line names the provider — log:\n%s", end)
 }
 
-// TestProviderIncidentOneEntryAffectedChats — T-26's producer half: the
-// real failing turn must publish the provider-unreachable notification
-// event (one per affected chat, R-EV-3). RED today: zero notification
-// events leave a failing turn.
+// TestProviderIncidentOneEntryAffectedChats — T-26's producer half at the
+// seam the loop owns (brief 13 W18): a bare agent loop has no notification
+// store — centre entries are the tracker's actions applied through the
+// gateway's router (§8.2), so the loop's contract is the IncidentActionSink
+// feed. Rows 1–2 (§14.3): the first failing turn carries the OPEN action
+// (kind per D71 — a 502 is provider_error, not "unreachable"); a second
+// failing turn in another chat carries UPDATE with the affected-chat count
+// grown, never a second OPEN. The provider is keyed by the harness's
+// openrouter row (trackerLogLoop), the shape the per-provider key needs.
 func TestProviderIncidentOneEntryAffectedChats(t *testing.T) {
-	al, store, _ := attemptFailingLoop(t)
-	var notificationEvents []Event
-	al.SetEventSyncTap(func(event Event) {
-		if event.Kind == EventKindNotification {
-			notificationEvents = append(notificationEvents, event)
-		}
+	al, store := trackerLogLoop(t)
+	var sinkActions [][]notifications.IncidentAction
+	al.SetIncidentActionSink(func(actions []notifications.IncidentAction) {
+		sinkActions = append(sinkActions, actions)
 	})
-	_, turnErr := driveAttemptTurn(t, al, store)
-	require.Error(t, turnErr, "the scripted 502 turn fails")
+	t.Cleanup(func() { al.SetIncidentActionSink(nil) })
 
-	require.NotEmpty(t, notificationEvents,
-		"T-26/FR-002: a failed dispatched turn publishes the provider-unreachable notification event that opens the centre entry — today a failing turn publishes no notification event at all")
-	assert.Len(t, notificationEvents, 1,
-		"§14.3 rows 1–2: one event for this chat's failure — a second failure updates the same entry, it does not open another")
+	sid1 := trackerLogChat(t, al, store)
+	_, err := al.ProcessScheduled(context.Background(), testDefaultAgentID, sid1, "hello", "webchat", sid1)
+	require.Error(t, err, "fixture: turn 1 fails against the 502 edge")
+	require.NotEmpty(t, sinkActions,
+		"T-26/FR-002: a failed dispatched turn feeds the tracker's OPEN action to the sink — today nothing arrives")
+	var opens []notifications.IncidentAction
+	for _, batch := range sinkActions {
+		for _, a := range batch {
+			if a.Op == notifications.IncidentOpen && a.Kind == "provider_error" {
+				opens = append(opens, a)
+			}
+		}
+	}
+	require.Len(t, opens, 1, "§14.3 row 1: exactly one OPEN for the provider's first failure")
+	assert.Equal(t, "openrouter", opens[0].ProviderID, "§14.3: the incident keys by provider")
+
+	// Row 2: another chat, same provider — the entry UPDATES, it does not
+	// open again (one open incident per (kind, provider)).
+	sinkActions = nil
+	sid2 := trackerLogChat(t, al, store)
+	_, err = al.ProcessScheduled(context.Background(), testDefaultAgentID, sid2, "hello", "webchat", sid2)
+	require.Error(t, err, "fixture: turn 2 fails against the 502 edge")
+	var updates []notifications.IncidentAction
+	for _, batch := range sinkActions {
+		for _, a := range batch {
+			if a.Kind == "provider_error" && a.ProviderID == "openrouter" {
+				updates = append(updates, a)
+			}
+		}
+	}
+	require.NotEmpty(t, updates, "§14.3 row 2: the second failure feeds the tracker")
+	for _, a := range updates {
+		assert.NotEqual(t, notifications.IncidentOpen, a.Op,
+			"§14.3 row 2: a second failure at an open incident never opens another entry")
+	}
+	assert.Contains(t, []notifications.IncidentOp{notifications.IncidentUpdate}, updates[0].Op,
+		"§14.3 row 2: the same entry updates")
+	assert.Equal(t, 2, updates[0].AffectedChatCount,
+		"§14.3 row 2: affected_chat_count counts both chats")
 }
 
 // TestProviderAttemptObservedOncePerDispatch — T-38 (§14.2 R2-MAJ-008):

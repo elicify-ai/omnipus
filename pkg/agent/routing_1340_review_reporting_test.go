@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
@@ -59,11 +60,21 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				body := `{"error":{"message":"account header missing sk-proj-review1340SECRET"}}`
 				code := "provider_request_rejected"
-				want := "Provider OpenRouter rejected the request for model attempted (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+				// §13.2 (landing 2): the provider's own message was received, so the
+				// QUOTED catalogue form applies; its {provider_says} is the masked
+				// body — §15.1 M6 folds the ≥24-char mixed run into "[redacted]".
+				// Brief 13 Part B reconcile.
+				want := strings.ReplaceAll(strings.ReplaceAll(
+					generated.LLMErrorProviderMessagesQuoted["provider_request_rejected"],
+					"{provider}", providers.DisplayName("openrouter")), "{model}", "attempted")
+				want = strings.ReplaceAll(want, "{provider_says}", "account header missing [redacted]")
 				if badModel {
 					body = `{"error":{"code":"model_not_found","message":"not found sk-proj-review1340SECRET"}}`
 					code = "bad_model"
-					want = "Model attempted is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+					want = strings.ReplaceAll(strings.ReplaceAll(
+						generated.LLMErrorProviderMessagesQuoted["bad_model"],
+						"{provider}", providers.DisplayName("openrouter")), "{model}", "attempted")
+					want = strings.ReplaceAll(want, "{provider_says}", "not found [redacted]")
 				}
 				cause := &common.ProviderError{Status: 400, Body: body, RequestID: "review-request"}
 				err := providers.ClassifyError(cause, "openrouter", "attempted")

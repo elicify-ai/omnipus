@@ -148,11 +148,15 @@ func (e *rejectionEndpoint) handler(t *testing.T) http.HandlerFunc {
 		case http.StatusBadRequest:
 			// Distinct provider error messages keyed by ORDER so the test can
 			// pin WHICH attempt's failure surfaced (S-25: the original
-			// attempt's error, never a later retry's).
+			// attempt's error, never a later retry's). The markers stay
+			// UNDER §15.1 M6's 24-character opaque-run threshold (D82:
+			// 18 characters here) — brief 13 W22: a 24-character
+			// letters-and-digits run is masked to [redacted], which would
+			// erase the identity control this test exists for.
 			if failedAttempt == 1 {
-				_, _ = w.Write([]byte(`{"error":{"message":"attempt-1-rejection-7731","code":"400"}}`))
+				_, _ = w.Write([]byte(`{"error":{"message":"attempt-1-rej-7731","code":"400"}}`))
 			} else {
-				_, _ = w.Write([]byte(`{"error":{"message":"attempt-2-rejection-9999","code":"400"}}`))
+				_, _ = w.Write([]byte(`{"error":{"message":"attempt-2-rej-9999","code":"400"}}`))
 			}
 		}
 	}
@@ -293,7 +297,7 @@ func TestT_P2_S24_RejectedEffortRetriedOnce(t *testing.T) {
 		assert.Contains(t, lines[0], field)
 	}
 	assert.NotContains(t, lines[0], "messages")
-	assert.NotContains(t, lines[0], "attempt-1-rejection-7731", "provider response body is not copied into the diagnostic")
+	assert.NotContains(t, lines[0], "attempt-1-rej-7731", "provider response body is not copied into the diagnostic")
 }
 
 // TestT_P2_S25_FailingRetrySurfacesOriginalError pins D4 row 3: both the
@@ -315,9 +319,9 @@ func TestT_P2_S25_FailingRetrySurfacesOriginalError(t *testing.T) {
 	assert.NotContains(t, err.Error(), "effort", "the surfaced error claims nothing about effort (S-25)")
 	// Identity control: the two attempts carry distinct provider messages, so
 	// surfacing attempt 2's error instead of attempt 1's is detectable.
-	assert.Contains(t, err.Error(), "attempt-1-rejection-7731",
+	assert.Contains(t, err.Error(), "attempt-1-rej-7731",
 		"the ORIGINAL attempt's error surfaces (S-25)")
-	assert.NotContains(t, err.Error(), "attempt-2-rejection-9999",
+	assert.NotContains(t, err.Error(), "attempt-2-rej-9999",
 		"the resend's error never replaces the original (S-25)")
 }
 

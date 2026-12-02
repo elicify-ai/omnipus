@@ -51,6 +51,7 @@ func TestProviderFallbackLiveTurn(t *testing.T) {
 		name       string
 		primaryErr error
 		code       string
+		says       string // the primary's body — §7.4's provider_says, verbatim here (no secret-run to mask, §15.1)
 		scheduled  bool
 	}{
 		{
@@ -58,16 +59,19 @@ func TestProviderFallbackLiveTurn(t *testing.T) {
 			// Over the 120-second retry ceiling: immediate fallback, no sleep.
 			primaryErr: &common.ProviderError{Status: 429, Body: "rate limit exceeded", RetryAfterSeconds: 3600},
 			code:       "rate_limited",
+			says:       "rate limit exceeded",
 		},
 		{
 			name:       "ordinary_model_retired",
 			primaryErr: &common.ProviderError{Status: 404, Body: "model has been decommissioned"},
 			code:       "model_retired",
+			says:       "model has been decommissioned",
 		},
 		{
 			name:       "scheduled_rate_limited",
 			primaryErr: &common.ProviderError{Status: 429, Body: "rate limit exceeded", RetryAfterSeconds: 3600},
 			code:       "rate_limited",
+			says:       "rate limit exceeded",
 			scheduled:  true,
 		},
 		{name: "ordinary_primary_answers"},
@@ -187,9 +191,15 @@ func TestProviderFallbackLiveTurn(t *testing.T) {
 					AgentID: agent.ID, TurnID: start.Meta.TurnID, SessionKey: key, Iteration: 1,
 					Source: "runTurn", TracePath: "turn.llm.fallback",
 				}, live[0].Meta)
+				// §7.4 (landing 2): the payload adds the finished note byte-identical
+				// to the persisted one, the provider's own message and failure_class
+				// api (HTTP-status failures). Brief 13 Part B reconcile.
 				require.Equal(t, ProviderFallbackPayload{
 					SessionID: meta.ID, TurnID: start.Meta.TurnID, AnsweredModel: fbNoteFinal,
 					UnavailableModel: fbNotePrimary, UnavailableCode: tc.code,
+					Text:         notes[0].Content,
+					ProviderSays: tc.says,
+					FailureClass: "api",
 				}, live[0].Payload)
 				require.Equal(t, live[0], tapEvents[0])
 			}

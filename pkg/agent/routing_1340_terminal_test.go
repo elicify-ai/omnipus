@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -78,7 +79,12 @@ func TestRouting1340_DelegatedProviderFailureIsSanitized(t *testing.T) {
 		Wrapped: &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"sk-proj-routing1340canary"}}`},
 	}
 	outcome, state, reason := completionDisposition(turnResult{}, err, "")
-	const want = "failed: Model missing is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+	// §13.2 (landing 2): the body's lone ≥24-char mixed run folds to
+	// "[redacted]" (§15.1 M6), so the QUOTED bad_model form applies.
+	want := "failed: " + strings.ReplaceAll(strings.ReplaceAll(
+		generated.LLMErrorProviderMessagesQuoted["bad_model"],
+		"{provider}", providers.DisplayName("openrouter")), "{model}", "missing")
+	want = strings.ReplaceAll(want, "{provider_says}", "[redacted]")
 	if outcome != steer.OutcomeFailed || state != session.LifecycleFailed || reason != want || strings.Contains(reason, "sk-proj") {
 		t.Fatalf("delegate failure leaks raw provider data or loses classification: outcome=%s state=%s reason=%q; want %q", outcome, state, reason, want)
 	}

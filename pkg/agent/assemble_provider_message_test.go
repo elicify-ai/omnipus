@@ -130,9 +130,21 @@ func TestTemplate_SubstitutesFailingAttemptProvider_C16(t *testing.T) {
 	}
 	// The chain skipped the cooling primary; the FALLBACK attempt (anthropic)
 	// is the failing one — C-16 says the line names IT, never the primary.
-	want := templateWith("provider_auth_failed", "anthropic")
-	if llm.Message != want {
-		t.Fatalf("message = %q, want the §6 template naming the failing attempt's provider: %q (C-16/MAJ-110)", llm.Message, want)
+	// §13.2 (landing 2): the provider's own message was received, so the
+	// QUOTED catalogue form applies; its {provider_says} is the masked body
+	// (§15.1 M5 redacts the sk- fragment), so the fixed halves around the
+	// quote are the oracle, not the whole string (brief 13 Part B).
+	quoted := generated.LLMErrorProviderMessagesQuoted["provider_auth_failed"]
+	prefix, suffix, hasQuote := strings.Cut(quoted, "{provider_says}")
+	if !hasQuote {
+		t.Fatal("SETUP: provider_auth_failed's quoted form carries {provider_says}")
+	}
+	prefix = strings.ReplaceAll(prefix, "{provider}", providers.DisplayName("anthropic"))
+	if !strings.HasPrefix(llm.Message, prefix) || !strings.HasSuffix(llm.Message, suffix) {
+		t.Fatalf("message = %q, want the §13.2 quoted form for provider_auth_failed naming the failing attempt (%q…%q)", llm.Message, prefix, suffix)
+	}
+	if !strings.Contains(llm.Message, "Incorrect API key provided") {
+		t.Fatalf("message = %q, want the provider's (masked) message inside the quote", llm.Message)
 	}
 	// AU-3: the key fragment from the body never reaches the message.
 	if strings.Contains(llm.Message, "sk-proj") {

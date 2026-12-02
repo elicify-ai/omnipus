@@ -91,24 +91,33 @@ func TestRouter_MapsKindsRejectsUnknownAndRoutesTarget(t *testing.T) {
 		assert.Empty(t, list, "§8.2 step 1: nothing stored")
 	})
 
-	t.Run("landing_1_does_not_produce_the_8_incident_kinds", func(t *testing.T) {
-		// Same instrument rule: a valid task target AND the loud §8.2 step-1
-		// rejection, so the rejection this subtest observes is the kind's.
-		capture := captureNotificationsLog(t, logger.ERROR)
+	t.Run("landing_2_produces_the_8_incident_kinds", func(t *testing.T) {
+		// Brief 13: §1.6's landing-2 assignment — the 8 incident, memory and
+		// disk kinds ship WITH their producers in landing 2 (chief-architect
+		// landing-2 spec check, 2026-12-02: all 19 kinds are produced), so
+		// the landing-1 rejection is gone. Producer: the incident tracker
+		// (§14.3) fed by the per-attempt observation (§14.2) and the D73/D74
+		// resource feeds. Each kind is a catalogue row; a tracker event with
+		// its §7.6 target maps, stores and routes.
+		for _, kind := range []string{TypeProviderUnreachable, TypeProviderError, TypeProviderQuotaExhausted, TypeProviderRateLimited, TypeProviderConnectionsFailing, TypeConnectionRestored, TypeResourcesLow, TypeConcurrencyReduced} {
+			k, ok := LookupKind(kind)
+			require.True(t, ok, "%s: a produced kind at landing 2 (§1.6)", kind)
+			assert.Equal(t, CategorySystemWide, k.Category, "%s: system_wide (§6)", kind)
+		}
+		// A recipient of its own — the subtests share one store, and the
+		// following subtests pin dana's list lengths.
 		d := s.Notify(Event{
-			Kind: "provider_unreachable", Title: "x",
-			Target:   Target{Screen: ScreenTask, WorkspaceID: "ws-1", TaskID: "t-1"},
-			Audience: everyone("dana"),
+			Kind: TypeProviderUnreachable, Title: "OpenRouter can't be reached", Body: "1 chat waiting",
+			Target:      Target{Screen: ScreenProvidersSettings, ProviderID: "openrouter"},
+			CoalesceKey: ProviderIncidentKey(TypeProviderUnreachable, "openrouter"),
+			Audience:    everyone("erin"),
 		})
-		assert.Empty(t, d, "§1.6: the 8 incident, memory and disk kinds have no producer in landing 1")
-		logs := capture()
-		require.Contains(t, logs, "notification kind is not in the catalogue",
-			"§1.6: a not-yet-produced kind is rejected with one ERROR, got log output:\n%s", logs)
-		require.Contains(t, logs, "provider_unreachable",
-			"§1.6: the ERROR names the not-yet-produced kind, got log output:\n%s", logs)
-		list, err := s.ListForUser("dana")
+		require.Len(t, d, 1, "§1.6/§14.3: the incident kind maps, stores and routes its §7.6 target")
+		list, err := s.ListForUser("erin")
 		require.NoError(t, err)
-		assert.Empty(t, list, "§1.6: nothing stored for a not-yet-produced kind")
+		require.Len(t, list, 1)
+		assert.Equal(t, "system_wide", list[0].Category, "§6: provider_unreachable is system_wide")
+		assert.Equal(t, "providers_settings", list[0].Target.Screen, "§7.6: the entry targets the provider's settings")
 	})
 
 	t.Run("kind_maps_to_its_6_category_and_severity", func(t *testing.T) {
