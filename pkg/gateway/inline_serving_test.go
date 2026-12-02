@@ -206,6 +206,22 @@ type inlineServingSite struct {
 	// asymmetry is visible in the inventory. It is exactly the kind of thing a
 	// later reader tidies into consistency.
 	policyOnEveryResponse bool
+
+	// convertsToPDF is true for the ONE route whose success body is not the
+	// source bytes and whose type is not extension-derived: the office-PDF
+	// route (epic #2034 landing 1) converts a .docx/.xlsx/.pptx into a fixed
+	// application/pdf attachment (spec §3.1/FR-002 — "fixed, declared — no
+	// sniffing, no host MIME registry"), and FR-007/FR-026 require it to
+	// refuse every other extension and every non-OOXML content. No fixture in
+	// the shared matrix is an Office document, so for this route the matrix's
+	// byte-equality and extension-derived-type assertions cannot hold BY
+	// SPEC; its case asserts the refusal discipline instead, and its success
+	// posture (attachment, nosniff, fixed application/pdf, no policy, no
+	// ETag) is driven by the real-LibreOffice suites
+	// (TestLibraryOfficePDF_HappyPath/_NoETagNoRange, listed in
+	// scripts/office-preview-real/real-tests.txt) and pinned on the source
+	// side by this row.
+	convertsToPDF bool
 }
 
 var expectedInlineServingSites = []inlineServingSite{
@@ -213,6 +229,7 @@ var expectedInlineServingSites = []inlineServingSite{
 	{file: "rest_uploads.go", fn: "serveMedia"},
 	{file: "rest_library.go", fn: "handleLibraryDownload", forcesAttachment: true},
 	{file: "rest_library_preview.go", fn: "handleServeLibraryPreview", policyOnEveryResponse: true},
+	{file: "rest_library_office_pdf.go", fn: "handleLibraryOfficePDF", forcesAttachment: true, convertsToPDF: true},
 }
 
 // libraryIsolationPolicyImplFile is where the §10.3 policy is BUILT, and the
@@ -653,6 +670,11 @@ func inlineServingRouteCases() []inlineServingRouteCase {
 			label: "GET /library-preview/{token}/{path}",
 			serve: serveViaLibraryPreviewRoute,
 		},
+		{
+			site:  expectedInlineServingSites[4],
+			label: "GET /api/v1/library/{workspace}/office-pdf?path=",
+			serve: serveViaLibraryOfficePDFRoute,
+		},
 	}
 }
 
@@ -675,6 +697,35 @@ func TestInlineServingRoutes_PolicyTypeAndDisposition(t *testing.T) {
 		for _, fx := range inlineServingFixtures() {
 			t.Run(tc.site.fn+"/"+fx.name, func(t *testing.T) {
 				rec := tc.serve(t, fx.name, fx.body)
+
+				if tc.site.convertsToPDF {
+					// The office-PDF route's own contract (epic #2034 landing
+					// 1, spec §3.1/§3.2, FR-004/FR-005/FR-007): none of the
+					// shared fixtures is a .docx/.xlsx/.pptx, so the real
+					// handler must refuse every one of them with the
+					// unsupported-type envelope — a non-Office extension may
+					// never ride this route, the refusal names the three
+					// types it does accept, and it never echoes the file's
+					// bytes. See the inventory row's convertsToPDF note for
+					// where the success posture is driven.
+					require.Equal(t, http.StatusUnsupportedMediaType, rec.Code,
+						"%s: %q is not one of the three office extensions the route accepts, so FR-007 refuses it before any conversion", tc.label, fx.name)
+					var envelope gen.ErrorResponse
+					require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &envelope),
+						"the refusal is the shared error envelope (FR-004): %s", rec.Body.String())
+					require.NotNil(t, envelope.Code, "the refusal carries a machine code (FR-004)")
+					require.Equal(t, "office_preview_unsupported_type", *envelope.Code,
+						"the refusal carries the unsupported-type code (FR-004)")
+					for _, ext := range []string{".docx", ".xlsx", ".pptx"} {
+						require.Contains(t, envelope.Error, ext,
+							"the wrong-type sentence names the three supported extensions (§3.2)")
+					}
+					require.NotContains(t, rec.Body.String(), string(fx.body),
+						"FR-005: the refusal never echoes the file's bytes")
+					assert.Empty(t, rec.Header().Get("Content-Disposition"),
+						"the refusal serves nothing, so it sets no disposition — nothing inline ever leaves this route")
+					return
+				}
 
 				// A non-200 would make every header assertion below vacuous:
 				// a 404 carries no disposition, so "not inline" would pass
@@ -896,4 +947,25 @@ func serveViaLibraryDownloadRoute(t *testing.T, filename string, body []byte) *h
 
 	return libGet(t, api,
 		"/api/v1/library/"+workspaceID+"/download?path="+url.QueryEscape(filename))
+}
+
+// serveViaLibraryOfficePDFRoute drives the real office-PDF handler the way
+// download's driver does: the fixture bytes are written into the workspace's
+// Library under the fixture's name and fetched through the real dispatch.
+// No office component is registered in this harness, and none is needed: the
+// five matrix fixtures carry non-Office extensions (.html/.svg/.aac/.pdf/.dat),
+// so FR-007's extension gate answers 415 before any component lookup or
+// conversion (spec §4.1 step 5 precedes steps 8-10). The success path needs a
+// real conversion and is the real-LibreOffice suites' to drive (see the
+// inventory row's convertsToPDF note).
+func serveViaLibraryOfficePDFRoute(t *testing.T, filename string, body []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	api, workspaceID := buildLibraryTestAPI(t)
+
+	dir := workDir(api, workspaceID)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, filename), body, 0o600))
+
+	return libGet(t, api,
+		"/api/v1/library/"+workspaceID+"/office-pdf?path="+url.QueryEscape(filename))
 }

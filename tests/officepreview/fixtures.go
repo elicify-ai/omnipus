@@ -5,6 +5,7 @@ package officepreview
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -58,6 +59,17 @@ func Service(t *testing.T, office, renderer bool) *preview.Service {
 	} else if renderer {
 		root = rendererRoot
 	}
+	if office && !renderer && runtime.GOOS == "linux" {
+		// "Renderer absent" must stay absent even where the provisioned
+		// layout puts the renderer slot next to the Office slot (the
+		// real-program CI job): the resolver reads packaged slots next to the
+		// program, so register Office from a private prefix that holds only
+		// that slot, mirrored with hard links (a copy where linking is not possible).
+		stage := t.TempDir()
+		slot := filepath.Join(stage, "share", "omnipus", filepath.Base(officeRoot))
+		mirrorTree(t, officeRoot, slot)
+		officeRoot, root = slot, slot
+	}
 	if root != "" && runtime.GOOS == "linux" {
 		// <prefix>/share/omnipus/<slot> → <prefix>; the slot depth is fixed by
 		// the provision layout. A root that does not fit it cannot pass the
@@ -85,6 +97,54 @@ func Service(t *testing.T, office, renderer bool) *preview.Service {
 	svc, err := preview.New(preview.Config{Home: home, Self: self, Resolver: &component.Resolver{Home: home, Executable: program}})
 	require.NoError(t, err)
 	return svc
+}
+
+// mirrorTree recreates src under dst as real folders; each file is a hard link to
+// the original (a copy only across disks), so a large component is cheap.
+func mirrorTree(t *testing.T, src, dst string) {
+	t.Helper()
+	require.NoError(t, filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, relErr := filepath.Rel(src, p)
+		if relErr != nil {
+			return relErr
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return infoErr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			link, readErr := os.Readlink(p)
+			if readErr != nil {
+				return readErr
+			}
+			return os.Symlink(link, target)
+		}
+		if linkErr := os.Link(p, target); linkErr == nil {
+			return nil
+		}
+		// Another disk than the original: copy instead of linking.
+		in, openErr := os.Open(p)
+		if openErr != nil {
+			return openErr
+		}
+		defer func() { _ = in.Close() }()
+		out, createErr := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_EXCL, info.Mode().Perm())
+		if createErr != nil {
+			return createErr
+		}
+		if _, copyErr := io.Copy(out, in); copyErr != nil {
+			_ = out.Close()
+			return copyErr
+		}
+		return out.Close()
+	}))
 }
 
 // PDF emits an independently specified PDF: 200 x 100 points, alternating

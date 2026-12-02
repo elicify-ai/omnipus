@@ -777,6 +777,11 @@ export function inlineEmbedTreatment(kind: LibraryPreviewKind): InlineEmbedTreat
     case 'text':
     case 'other':
       return 'link-only'
+    // Epic #2034: `office` is a Library-pane kind only. `classifyEmbedKind`
+    // never answers it (a `.docx` embed target stays `other`), and an inline
+    // Office render is out of that epic's scope — link-only, like `other`.
+    case 'office':
+      return 'link-only'
     default: {
       const unhandled: never = kind
       return unhandled

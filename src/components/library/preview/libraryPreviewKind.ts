@@ -44,6 +44,7 @@ export const LIBRARY_PREVIEW_KINDS = [
   'mermaid',
   'text',
   'other',
+  'office',
 ] as const
 
 // Derived from the runtime array rather than declared separately, so a new kind
@@ -58,6 +59,11 @@ const HTML_EXTS = new Set(['html', 'htm'])
 // absent: the Library type table has no entry for it, so it stays a download card
 // (E-14) rather than an <audio> element the browser refuses to play.
 const AUDIO_EXTS = new Set(['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wav', 'flac'])
+// Epic #2034: exactly the three OOXML types. The gateway's office-pdf route
+// converts these to a PDF drawn by LibraryPdfPreview. The legacy binary
+// formats (.doc/.xls/.ppt) are deliberately absent: the decided scope is these
+// three, and widening it is a new decision.
+const OFFICE_EXTS = new Set(['docx', 'xlsx', 'pptx'])
 
 /** Lowercased extension without the leading dot, or '' if there isn't one. */
 export function libraryEntryExt(name: string): string {
@@ -80,6 +86,9 @@ export function classifyLibraryEntry(entry: ClassifiableEntry): LibraryPreviewKi
   if (HTML_EXTS.has(e)) return 'html'
   if (e === 'pdf') return 'pdf'
   if (AUDIO_EXTS.has(e)) return 'audio'
+  // Epic #2034 — extension only, below the mime-driven checks, for the same two
+  // reasons as the D15 kinds (see the header note).
+  if (OFFICE_EXTS.has(e)) return 'office'
   // view-kinds-design-2026-09-03 §7 — a .base file opens as its views (tabs
   // over evaluated view results), never as a download card and never as raw
   // YAML-behind-Edit. Extension only, below the mime-driven checks, for the

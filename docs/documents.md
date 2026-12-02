@@ -152,7 +152,10 @@ request carries a PDF again: the agent's model gets page images or the text.
 
 ### What previews need
 
-Most installs already have both components:
+Most installs already have both components. The Library's view of Office
+files needs only LibreOffice. For Office files, agents need LibreOffice to
+preview them; the PDF renderer is only needed for page images, and without it
+the agent still gets the PDF or its text.
 
 | How you installed Omnipus | LibreOffice and PDF renderer |
 |---|---|
@@ -298,7 +301,7 @@ a copy yourself.
   like that is refused. The same applies to previews when Omnipus cannot read a source of write access: an unreadable
   settings file refuses registration, and an unreadable or partly invalid
   mount record keeps previews off.
-- `omnipus doctor` warns when a component is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)`, each with what it means for previews and how to fix it: `WARN-PREVIEW-001` for the PDF renderer, `WARN-PREVIEW-002` for LibreOffice. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is simply not installed is not a warning: previews report it when they are used. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts either program.
+- `omnipus doctor` warns when a component is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)`, each with what it means for previews and how to fix it: `WARN-PREVIEW-001` for the PDF renderer, `WARN-PREVIEW-002` for LibreOffice. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is not installed is a warning too. LibreOffice: Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with `omnipus office register <folder>`. PDF preview works without it. The PDF renderer uses the same shape: PDF renderer is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with `omnipus pdf-renderer register <folder>`. Without it, agent previews have no page images; the document or its text is still available. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts either program.
 - What these checks do not cover: a command that is still running and was
   given write access to a folder before that folder became a program folder
   (also a command still running after its mount was removed); a folder agents
@@ -343,8 +346,13 @@ Every completed preview is written to the audit log as the event
 when they apply, `converted_without_sandbox` and `memory_limit_not_enforced`
 with their reasons, so you can find runs that were not fully confined later.
 
-Previews are for agents and the chat. This adds no Office preview to the
-Library panel.
+The Library panel uses the same LibreOffice conversion to show `.docx`,
+`.xlsx` and `.pptx` files as pages (see
+[Office documents](library.md#office-documents)), under exactly the limits
+above: 50 MiB input, the 120-second budget including the wait for the single
+LibreOffice slot that agents' previews also use, and the same memory limits,
+which on macOS are best effort. The Library view needs only LibreOffice; it
+does not use the PDF renderer, because your browser draws the pages.
 
 ## PDFs you attach to a message
 
