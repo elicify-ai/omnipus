@@ -140,17 +140,21 @@ Send a normal reply to resume the goal and reset that count. This is a pause, no
 
 Ordinary automatic reminders wait while the goal session's background commands, dispatched tasks or plans, or delegated helpers are still working. Their output or completion counts as progress. An ordinary reminder that has already finished also waits for that work before its outcome is assessed. The stalled-work check-in below is the one exception. A Stop, an unanswered question or a blocked or waiting-on-you claim still holds automatic reminders, including check-ins. If a Stop is accepted before a waiting reminder is admitted, that reminder does not start. An ended goal receives none.
 
-### A bell notice when a goal pauses
+### A notification when a goal pauses
 
-A paused goal is a **Needs you** [notification](notifications.md): it is always on and always pops up, except in the chat you are looking at. Goal reached and goal given up are off by default; switch them on in **Settings → Notifications**.
+A paused goal is a **Needs you** [notification](notifications.md): it always pops up, except in the chat you are looking at.
 
-The notification bell shows a warning when the goal first pauses after five completed reminders without progress, after three failed automatic reminders in a row, or when the agent claims it is blocked or waiting for your reply. The warning names the chat and a short reason, for example **Goal paused in Jim - Main Session: blocked**. A chat with a title is named by that title. An agent's main chat is named the way the sidebar shows it: the agent's display name followed by **- Main Session**, as in the example for an agent named Jim. A main chat whose agent has no display name, and any other chat without a title, appear as **an untitled chat**; the warning never shows an agent or chat ID in their place. Clicking it marks it read and opens that chat. It is not a Judge verdict.
+The notification centre shows a **Needs you** entry when the goal first pauses after five completed reminders without progress, after three failed automatic reminders in a row, or when the agent claims it is blocked or waiting for your reply. This kind is always on: its switches cannot be turned off. The entry names the chat and a short reason, for example **Goal paused in Jim - Main Session** with the reason **blocked**. A chat with a title is named by that title. An agent's main chat is named the way the sidebar shows it: the agent's display name followed by **- Main Session**, as in the example for an agent named Jim. A main chat whose agent has no display name, and any other chat without a title, appear as **an untitled chat**; the entry never shows an agent or chat ID in their place. Opening it takes you to that chat. It is not a Judge verdict.
 
-There is at most one **unread** warning for the same goal in each recipient's saved bell history. A later pause updates that unread item rather than stacking another one. After you mark it read, a genuinely later pause can create a new item. Replying to resume the goal does **not** mark the warning read or remove it; read it or use the bell's mark-as-read control separately.
+There is at most one open entry for the same goal in each recipient's notifications. A later pause refreshes that entry rather than adding another one, and keeps it read if you already read it. When the goal resumes or ends, the entry is marked **Handled** in every tab; a later pause after that creates a new entry.
 
-For a chat with a recorded owner, only that owner receives the warning. A genuinely shared or unowned chat notifies the configured accounts. With no accounts configured, it is a live-only broadcast to connected clients: there is no per-account saved item to recover after reload. If the chat's ownership metadata cannot be read, Omnipus logs the delivery problem instead of treating the chat as shared.
+For a chat with a recorded owner, only that owner receives the entry. A chat with no recorded owner notifies every configured account. With no accounts configured, no entry is made and the gateway log records a warning. If the chat's ownership metadata cannot be read, nobody is notified and Omnipus logs the problem instead of treating the chat as shared.
 
-Saving a bell item can fail independently of pausing the goal. Omnipus logs that failure and still sends a live warning, but that live-only item cannot be recovered from saved history. Pausing and saving the bell item are not one transaction: a crash between them can leave a pause without a bell warning, and retrying an already-saved brake pause does not recreate its warning. Use the chat and goal status to check the goal itself; the bell is a notification, not its authoritative state.
+Saving the entry can fail independently of pausing the goal. When it does, no entry is shown and the gateway log records the error. Pausing and saving the entry are not one transaction: a crash between them can leave a pause without a notification. Use the chat and goal status to check the goal itself; the notification is not its authoritative state.
+
+### A notification when a goal ends
+
+When a goal in a chat ends, the notification centre can show **Goal reached in {chat}** (the goal was met) or **Goal given up in {chat}** (it ran out of rounds or ended for another reason), with the goal text. Both kinds are off by default. A goal you stopped yourself never notifies. Recipients follow the same owner rule as the pause entry above.
 
 ### One check-in for stalled background work
 
