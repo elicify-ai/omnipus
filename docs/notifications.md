@@ -59,6 +59,8 @@ There are three categories. The three **Needs you** kinds are always on: an agen
 
 Your own actions never notify you: moving a task on the Board, stopping a plan, or stopping a run you started produce no entry.
 
+**Stop notices.** When you press **Stop** and it could not fully take effect (for example a tool request was already approved, or the stop request timed out), a **System-wide** entry says so. It shows under **All** and **System-wide**, opens the chat where you pressed Stop, never pops up, and has no switch in Settings. In a later version these notices move into the chat itself.
+
 ## Pop-ups
 
 A pop-up appears only for a new entry of a kind with **Also pop up** on. Changes to an existing entry never pop up.
@@ -75,6 +77,9 @@ Keyboard: pop-ups are in the normal Tab order after the page content. **Escape**
 
 | What you see | What it means |
 |---|---|
+| "No notifications" | There are no entries. |
+| "Nothing under {category}" with **Show all** | There are entries, but none in the category you chose. **Show all** returns to **All**. |
+| Grey placeholder rows | The list is loading for the first time. |
 | "Notifications could not be loaded." with **Retry** | The list could not be fetched. Nothing is shown rather than an empty list that may be wrong. |
 | "Could not refresh — showing the last loaded list." with **Retry** | The last list you saw stays, but it may be out of date until **Retry** succeeds. |
 | "Could not delete — Retry" or "Could not clear — Retry" | The delete or clear was not saved. The entries come back; **Retry** repeats the same action. |

@@ -363,13 +363,22 @@ Three protections are fixed in the code on purpose. They guard against malformed
 
 The three **Needs you** kinds show "Always on — an agent is waiting for you": both their switches stay on and cannot be changed. The defaults for every kind are listed on the [notifications page](notifications.md#kinds-of-notification-and-their-defaults).
 
-A change saves on its own; the line above the switches shows "Saving…", then "Saved". If the save could not reach the server it shows "Not saved — Retry"; **Retry** sends it again. A change the server refuses shows the reason (for example "This switch is always on.") and the switch goes back to its saved position.
+A change saves on its own; the line above the switches shows "Saving…", then "Saved". If the save could not reach the server it shows "Not saved — Retry"; **Retry** sends it again. A change the server refuses shows the reason and the switch goes back to its saved position. The reasons you can meet:
+
+- "This switch is always on." — a **Needs you** switch cannot be turned off.
+- "This kind of notification is not available yet." — the kind is not produced in this version, so it cannot be set.
+- "System-wide notifications can only be set for all workspaces." — a **System-wide** kind can only be set here, not per workspace.
+- "This workspace no longer exists." — a workspace override named a workspace that was deleted.
+
+Any of these refuses the whole change, not just one switch.
 
 **"These settings changed in another tab."** Another tab saved first, so your change was not saved. Your change stays visible until you select **Reload settings**, which shows the saved settings; then make your change again.
 
 **"Your saved notification settings could not be read. Defaults are in effect."** The settings file on the server could not be read. **Retry** reads it again. The first change you make asks "Replace the saved settings?" and only after you confirm replaces the file with the settings shown. The unreadable file is not recovered.
 
 If the settings cannot be loaded at all, the tab shows an error with **Retry** and no switches, so you never see switches that do not match what is saved.
+
+**For scripts and the API.** The same settings are read with `GET /api/v1/notification-preferences` and changed with `PATCH /api/v1/notification-preferences`. A change sends only the switches it changes, the `base_revision` it started from, and, for a workspace, `inherit` to go back to **Use global**. A refused change answers `400` with one of the codes `notification_switch_locked`, `unknown_notification_kind`, `system_wide_kind_global_only` or `unknown_workspace` (the four reasons above), and nothing is saved. Two answers are `409`: `preferences_changed` means another tab or script saved first, and the answer carries `current`, the settings now saved (this is what **Reload settings** shows); `preferences_unreadable` means the saved file could not be read, carries no `current`, and the change is saved only when it is sent again with `replace_unreadable: true` (what confirming "Replace the saved settings?" does).
 
 ## Limits and things to watch
 

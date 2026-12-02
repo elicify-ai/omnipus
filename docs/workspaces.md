@@ -162,7 +162,7 @@ A workspace's **Settings** tab has a section **Notifications for this workspace*
 
 Each switch is set on its own, so a workspace can, for example, turn off only the pop-up for failed tasks. **System-wide** kinds are not listed here: they are not about one workspace and are set only in Settings. The **Needs you** kinds are shown locked, because they are always on.
 
-Changes save on their own, with the same messages as the Settings tab: "Saving…", "Saved", "Not saved — Retry", and "These settings changed in another tab." with **Reload settings**. If the saved notification settings could not be read, the first change asks "Replace the saved settings?" and replaces the file only after you confirm; the unreadable file is not recovered.
+Changes save on their own, with the same messages as the Settings tab: "Saving…", "Saved", "Not saved — Retry", and "These settings changed in another tab." with **Reload settings**. If the saved notification settings could not be read, the first change asks "Replace the saved settings?" and replaces the file only after you confirm; the unreadable file is not recovered. A refused change shows its reason, as listed under [Settings → Notifications](settings.md#notifications), and the switch goes back to its saved choice. The workspace choices are saved through the same `PATCH /api/v1/notification-preferences` as the Settings tab, under `workspaces`, with the same `400` and `409` answers; choosing **Use global** sends `inherit`, which removes that one override.
 
 ## Limits and things to watch
 
