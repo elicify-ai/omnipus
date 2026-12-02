@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -358,20 +357,17 @@ func decodeConfigObject(raw []byte) (map[string]any, error) {
 }
 
 // DecodeConfigJSONObject decodes one JSON object the way the config.json
-// writer reads it: numbers stay json.Number (exact), a JSON null gives an
-// empty map, and anything after the object is an error, as with
-// json.Unmarshal.
+// writer reads it: numbers stay json.Number (exact) and a JSON null gives an
+// empty map. Malformed JSON (including anything after the object) is
+// reported with json.Unmarshal's own error, so a broken file reads as before.
 func DecodeConfigJSONObject(raw []byte) (map[string]any, error) {
+	var m map[string]any
+	if !json.Valid(raw) {
+		return nil, json.Unmarshal(raw, &m)
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var m map[string]any
 	if err := dec.Decode(&m); err != nil {
-		return nil, err
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		if err == nil {
-			err = errors.New("invalid character after top-level value")
-		}
 		return nil, err
 	}
 	if m == nil {
