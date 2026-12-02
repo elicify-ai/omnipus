@@ -32,6 +32,7 @@ type wu4bFixture struct {
 	cfg                                            *config.Config
 	configHeld, loopHeld                           bool
 	saves, reloads, reconciles, listings, sequence int
+	attempts                                       int
 	events                                         []string
 }
 
@@ -67,6 +68,7 @@ func newWU4BFixture(t *testing.T) *wu4bFixture {
 		// refusal/no-op" means is therefore the commit point (spec line 439,
 		// W-01), not the call: only a committed replace counts.
 		f.events = append(f.events, "save-call")
+		f.attempts++
 		res, err := save(change, opts...)
 		if res.Committed {
 			f.saves++

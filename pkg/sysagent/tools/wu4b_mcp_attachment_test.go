@@ -84,7 +84,10 @@ func TestWU4B_MCPMinimalAttachPreservesEveryOtherFieldAndGrant(t *testing.T) {
 			assert.Equal(t, "ask", f.cfg.Sandbox.ToolPolicies["add_mcp_server"])
 			assert.Equal(t, before.credentials, f.snapshot(t).credentials)
 			assert.Equal(t, before.saves+1, f.saves)
-			assert.Equal(t, []string{"config-lock", "loop-lock", "save", "loop-unlock", "config-unlock"}, f.events)
+			// save-call is the fixture's writer-entry record (spec line 429);
+			// save is the commit point (spec line 439). This row commits one
+			// descriptor-preserving attach, so both appear, in that order.
+			assert.Equal(t, []string{"config-lock", "loop-lock", "save-call", "save", "loop-unlock", "config-unlock"}, f.events)
 		})
 	}
 }
