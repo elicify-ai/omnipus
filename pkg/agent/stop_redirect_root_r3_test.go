@@ -3,8 +3,6 @@ package agent
 // Reviewer round 3 for /stop-redirect on an ordinary chat: the branches the
 // round-2 pack left unpinned.
 //
-//	R1: a channel chat with no recorded chat id, redirected from the web frame,
-//	    is refused visibly and leaves the running turn alone.
 //	R2: when the instruction cannot be routed, the chat gets the visible
 //	    not-applied notice quoting the instruction.
 
@@ -21,77 +19,8 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 )
 
-func TestStopRedirectRoot_R1_ChannelChatWithoutChatIDIsRefusedAndTurnKeepsRunning(t *testing.T) {
-	al, _ := newSteerAL(t)
-	wireSteerCompletionDeps(t, al)
-	provider := &r1CompletionProvider{
-		answers: []string{"first draft"}, entered: make(chan int, 1), release: []chan struct{}{make(chan struct{})},
-	}
-	inst, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
-	if !ok {
-		t.Fatal("SETUP: registered agent missing")
-	}
-	inst.Provider = provider
-	t.Cleanup(provider.openAll)
-	// A channel chat whose session recorded no chat id (empty PeerID).
-	meta, err := al.GetSessionStore().NewChannelSession("telegram", "telegram", "", testDefaultAgentID, "Alice")
-	if err != nil {
-		t.Fatalf("SETUP: channel session: %v", err)
-	}
-	first := bus.InboundMessage{
-		Channel: "telegram", ChatID: r2Chat, SessionID: meta.ID, Content: "Draft the full rollout plan.",
-		Sender: bus.SenderInfo{CanonicalID: r2Owner}, GatewayUserID: r2Owner, UserInitiated: true,
-		Metadata: map[string]string{"agent_id": testDefaultAgentID},
-	}
-	turnDone := make(chan error, 1)
-	go func() {
-		_, _, perr := al.processMessageAsPrimaryForTest(context.Background(), first)
-		turnDone <- perr
-	}()
-	r1AwaitProvider(t, provider, 0)
-	if al.activeTurnForCancel(meta.ID, CancelScope{SessionID: meta.ID, TurnOnly: true}) == nil {
-		t.Fatal("SETUP: the chat has no live turn")
-	}
-
-	err = al.RedirectSessionTurn(context.Background(), meta.ID, r2Instruction, r2Owner, "web")
-	if err == nil || !strings.Contains(err.Error(), "no recorded chat id") {
-		t.Fatalf("redirect = %v, want the visible \"no recorded chat id\" refusal", err)
-	}
-	if al.activeTurnForCancel(meta.ID, CancelScope{SessionID: meta.ID, TurnOnly: true}) == nil {
-		t.Error("the refused redirect stopped the chat's turn; it must keep running")
-	}
-	if rec, lerr := al.GetSessionLifecycleStore().Load(meta.ID); lerr == nil && rec.Stop != nil {
-		t.Errorf("the refused redirect recorded a Stop: %+v", rec.Stop)
-	}
-	provider.open(0)
-	select {
-	case perr := <-turnDone:
-		if perr != nil {
-			t.Errorf("the untouched turn ended with %v, want a normal finish", perr)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the untouched turn did not finish")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if !al.WaitForActiveRequestsContext(ctx) {
-		t.Fatal("active requests did not drain")
-	}
-	if n := len(provider.Requests()); n != 1 {
-		t.Errorf("provider calls = %d, want 1: a refused redirect starts no second turn", n)
-	}
-	for {
-		select {
-		case out := <-al.bus.OutboundChan():
-			if out.ChatID == meta.ID {
-				t.Errorf("a message went to the fabricated chat id %q (the session id): %q", out.ChatID, out.Content)
-			}
-			continue
-		default:
-		}
-		break
-	}
-}
+// #1931 / ADR-20261128 D2(b): R1 removed as sanctioned by the spec.
+// Replaced by TestRedirect1931_ConnectorChatWithoutPeerFromWebContinuesInWebChat.
 
 func TestStopRedirectRoot_R2_NoticeQuotesInstruction_RouteError(t *testing.T) {
 	al, sessionID, provider := r2ChannelChat(t, "unused")

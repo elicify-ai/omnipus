@@ -2286,7 +2286,7 @@ func (pe *PlanEngine) mintPlanSession(agentID, title string) (string, error) {
 	if store == nil {
 		return "", fmt.Errorf("plan_engine: agent %q has no resolvable session store", agentID)
 	}
-	meta, err := store.NewSession(session.SessionTypeTask, "system", agentID)
+	meta, err := store.NewSession(session.SessionTypeTask, "", agentID)
 	if err != nil {
 		return "", fmt.Errorf("plan_engine: mint session for agent %q: %w", agentID, err)
 	}
