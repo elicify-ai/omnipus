@@ -226,7 +226,11 @@ func (rau *restAPIUpdateAgentTools) normalizeBuiltinPolicies() bool {
 	// so a client can read, modify and write back the same shape. When the
 	// top-level `builtin` is absent and `config.builtin` is present, the
 	// policy map (and MCP bindings, from `config.mcp`) are read from there;
-	// `tools` and `agent_type` are read-only echoes and are ignored. A body
+	// `tools`, `agent_type` and `skill_entries` are read-only echoes and are
+	// ignored (`skill_entries` was named `skills` before the Chief Architect
+	// ruling of 2026-12-02; a top-level `skills` is now only the C-4
+	// AgentSkillsCfg write, spec line 180, and an array there is refused as
+	// a body that does not decode). A body
 	// carrying NEITHER `builtin` nor `config.builtin` is still rejected.
 	rau.roundTrip = rau.req.Builtin == nil && rau.req.Config != nil && rau.req.Config.Builtin != nil
 	if rau.req.Builtin == nil && !rau.roundTrip && len(rau.req.OverrideNames) > 0 {

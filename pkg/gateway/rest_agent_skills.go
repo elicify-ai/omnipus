@@ -183,31 +183,8 @@ func bufferRequestBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 		jsonErr(w, http.StatusBadRequest, "The request body could not be read.")
 		return nil, false
 	}
-	raw = dropSkillRowsEcho(raw)
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	return raw, true
-}
-
-// dropSkillRowsEcho removes a top-level skills ARRAY: the read-only rows
-// (AgentSkillEntry[]) as the GET response named them before the Chief
-// Architect ruling of 2026-12-02 renamed them skill_entries, echoed back by
-// a client that writes the GET body as is (D-86). Only the skills OBJECT
-// ({policies}) is a write. Any other body is returned unchanged.
-func dropSkillRowsEcho(raw []byte) []byte {
-	var doc map[string]json.RawMessage
-	if json.Unmarshal(raw, &doc) != nil {
-		return raw
-	}
-	v, ok := doc["skills"]
-	if !ok || !bytes.HasPrefix(bytes.TrimSpace(v), []byte("[")) {
-		return raw
-	}
-	delete(doc, "skills")
-	out, err := json.Marshal(doc)
-	if err != nil {
-		return raw
-	}
-	return out
 }
 
 // refuseNullSkills refuses skills: null (top level or under config); the
