@@ -213,7 +213,10 @@ func TestNotificationCentreContract_Notification(t *testing.T) {
 			stop := centreAsMap(t, centreNotification())
 			stop["type"] = "stop_notice"
 			stop["category"] = "system_wide"
-			schema.pass(t, "Notification", stop, "stop_notice is valid until landing 2 (D68 deferral)")
+			// pass takes no message; the reason lives in this comment:
+			// stop_notice is a valid centre kind until landing 2 (spec §1.6
+			// Out, a194b2d98; CA ruling on D68).
+			schema.pass(t, "Notification", stop)
 		})
 	}
 	strictDecodeFails(t, map[string]any{"session_id": "sess-1"}, &Notification{})

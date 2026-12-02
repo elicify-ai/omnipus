@@ -43,7 +43,10 @@ func TestSweepClearAndWritesShareOneLock(t *testing.T) {
 		go func(w int) {
 			defer wg.Done()
 			d := s.Notify(Event{
-				Kind: TypeTaskFinished, Title: fmt.Sprintf("lock write %d", w),
+				// task_failed ships notify ON (§6) — task_finished's OFF
+				// default would gate every write away and vacate the
+				// created-side conservation below.
+				Kind: TypeTaskFailed, Title: fmt.Sprintf("lock write %d", w),
 				Target:   Target{Screen: ScreenTask, WorkspaceID: "ws-1", TaskID: fmt.Sprintf("t-%d", w)},
 				Audience: everyone("dana"),
 			})
@@ -67,6 +70,34 @@ func TestSweepClearAndWritesShareOneLock(t *testing.T) {
 				_, _ = s.ReadAll("dana") // read path shares the lock (§8.4.1)
 			}
 		}()
+	}
+	// A SECOND store instance on the SAME directory is the in-process stand-in
+	// for a second process (§8.4.1): it shares no in-process mutex with s, so
+	// the sidecar flock is the ONLY thing serialising its writes against the
+	// first instance's read-modify-write cycles. Removing the flock must show
+	// up here as a lost update (a created id neither present nor reported
+	// removed), not as a race-detector silence.
+	s2 := NewStore(s.dir)
+	for w := 0; w < 8; w++ {
+		wg.Add(1)
+		go func(w int) {
+			defer wg.Done()
+			d := s2.Notify(Event{
+				Kind: TypeTaskFailed, Title: fmt.Sprintf("lock write 2nd-%d", w),
+				Target:   Target{Screen: ScreenTask, WorkspaceID: "ws-1", TaskID: fmt.Sprintf("t2-%d", w)},
+				Audience: everyone("dana"),
+			})
+			mu.Lock()
+			defer mu.Unlock()
+			for _, del := range d {
+				if del.Item != nil {
+					created = append(created, del.Item.ID)
+				}
+				for _, rid := range del.RemovedIDs {
+					removed[rid] = true
+				}
+			}
+		}(w)
 	}
 	wg.Add(1)
 	go func() {
