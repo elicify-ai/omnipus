@@ -361,7 +361,7 @@ Three protections are fixed in the code on purpose. They guard against malformed
 - **Notify me** — the event creates an entry in the notification centre.
 - **Also pop up** — the entry also shows a short pop-up. This switch only has an effect while **Notify me** is on, so it is greyed out while **Notify me** is off.
 
-The three **Needs you** kinds show "Always on — an agent is waiting for you": both their switches stay on and cannot be changed. The defaults for every kind are listed on the [notifications page](notifications.md#kinds-of-notification-and-their-defaults).
+The three **Needs you** kinds show a lock and "Always on — an agent is waiting for you": both their switches stay on and cannot be changed. You can still reach them with the keyboard, and a screen reader reads them as unavailable together with that sentence. The defaults for every kind are listed on the [notifications page](notifications.md#kinds-of-notification-and-their-defaults).
 
 A change saves on its own; the line above the switches shows "Saving…", then "Saved". If the save could not reach the server it shows "Not saved — Retry"; **Retry** sends it again. A change the server refuses shows the reason and the switch goes back to its saved position. The reasons you can meet:
 

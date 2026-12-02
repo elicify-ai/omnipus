@@ -15,9 +15,9 @@ The centre opens on the right side of the page. **Escape** closes it and puts fo
 
 ## What the centre shows
 
-**Filter.** The row at the top is **All · Needs you · Tasks & plans · System-wide**. Each option shows how many unread entries it holds. Choose one to see only that category; the left and right arrow keys move between the options. The centre opens on **All** each time.
+**Filter.** The row at the top is **All · Needs you · Tasks & plans · System-wide**. Each option shows how many unread entries it holds; if the list could not be loaded, no counts are shown. Choose one to see only that category; the left and right arrow keys move between the options. The centre opens on **All** each time.
 
-**Entries.** Newest first. Each entry shows an icon and colour for how serious it is, the title, a short description and how long ago it happened. An entry that was dealt with elsewhere (for example an approval you answered in the chat, or a task that later ran successfully) shows **Handled**.
+**Entries.** Newest first. Each entry shows an icon and colour for how serious it is, the title, a short description and how long ago it happened. An unread entry has a tinted background, a bold title and a small dot next to its time; a read entry has a grey title. An entry that was dealt with elsewhere (for example an approval you answered in the chat, or a task that later ran successfully) shows **Handled**.
 
 **Open an entry.** Select it. The entry is marked read, the centre closes, and you go to where the event happened:
 
