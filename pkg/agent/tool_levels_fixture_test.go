@@ -49,6 +49,26 @@ func everyToolFull(cfg *config.Config, extra ...string) {
 	cfg.Sandbox.ToolVisibility = everyToolFullLevels(extra...)
 }
 
+// offerToolLevels stores the Full level for names so the C-6 offer gate lets
+// their calls run (the fixtures' tools are offered, not discovery subjects).
+// On a config with no stored levels it uses the D7 row 9 every-tool-Full
+// surface — adding only the stub names to a nil map would make Levels
+// non-nil and drop every unstored catalog tool from the request
+// (pkg/config::ResolveToolVisibility resolves an absent name to Hidden).
+// A config that already stores levels keeps them; only names are added.
+func offerToolLevels(cfg *config.Config, names ...string) {
+	if cfg == nil {
+		return
+	}
+	if cfg.Sandbox.ToolVisibility == nil {
+		everyToolFull(cfg, names...)
+		return
+	}
+	for _, name := range names {
+		cfg.Sandbox.ToolVisibility[name] = config.VisibilityFull
+	}
+}
+
 // freshInstallLevels returns a level map that stores, for every static tool,
 // the level a fresh install starts it at (Dataset D7 row 18), then applies
 // overrides. Storing the fresh-install levels explicitly lets a test change one

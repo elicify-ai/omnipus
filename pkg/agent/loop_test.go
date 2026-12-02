@@ -558,6 +558,8 @@ func TestToolRegistry_ToolRegistration(t *testing.T) {
 	// Register a custom tool
 	customTool := &mockCustomTool{}
 	al.RegisterTool(customTool)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), customTool.Name())
 
 	// Verify tool is registered by checking it doesn't panic on GetStartupInfo
 	// (actual tool retrieval is tested in tools package tests)
@@ -631,6 +633,7 @@ func TestToolRegistry_GetDefinitions(t *testing.T) {
 	// Register a test tool and verify it shows up in startup info
 	testTool := &mockCustomTool{}
 	al.RegisterTool(testTool)
+	offerToolLevels(al.GetConfig(), testTool.Name())
 
 	info := al.GetStartupInfo()
 	toolsInfo, ok := info["tools"].(map[string]any)
@@ -681,6 +684,7 @@ func TestProcessMessage_MediaToolDeliveryEmitsMediaAndCallsFollowUp(t *testing.T
 		store: store,
 		path:  imagePath,
 	})
+	offerToolLevels(al.GetConfig(), "handled_media_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -787,6 +791,7 @@ func TestProcessMessage_HandledToolProcessesQueuedSteeringBeforeReturning(t *tes
 		path:  imagePath,
 		loop:  al,
 	})
+	offerToolLevels(al.GetConfig(), "handled_media_with_steering_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -867,6 +872,7 @@ func TestProcessMessage_MediaArtifactCanBeForwardedBySendFile(t *testing.T) {
 		store: store,
 		path:  imagePath,
 	})
+	offerToolLevels(al.GetConfig(), "media_artifact_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -2368,6 +2374,7 @@ func TestAgentLoop_ToolLimitUsesDedicatedFallback(t *testing.T) {
 	provider := &toolLimitOnlyProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(&toolLimitTestTool{})
+	offerToolLevels(al.GetConfig(), "tool_limit_test_tool")
 
 	response, err := al.processDirectWithChannelPrimaryForTest(context.Background(), "hello", "tool-limit", "test", "chat1")
 	if err != nil {

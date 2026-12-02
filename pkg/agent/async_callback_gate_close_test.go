@@ -95,6 +95,8 @@ func TestAsyncCallbackGate_CloseWaitsForAnAdmittedCompletionAndRefusesALateOne(t
 	al, msgBus, _ := newBashAsyncTestLoop(t, provider)
 	probe := &gateProbeTool{}
 	al.RegisterTool(probe)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), probe.Name())
 	for _, id := range al.GetRegistry().ListAgentIDs() {
 		if ag, ok := al.GetRegistry().GetAgent(id); ok {
 			ag.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{"bash": "allow", "gate_async_probe": "allow"}})

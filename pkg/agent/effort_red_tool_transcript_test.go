@@ -37,6 +37,16 @@ func TestT_Tools_S63_ActualDispatchStoresEffortCallAndResult(t *testing.T) {
 	cfg.Sandbox.ToolPolicies = config.DefaultToolPolicyCeiling()
 	cfg.Sandbox.ToolPolicies["update_agent"] = string(config.ToolPolicyAllow)
 	cfg.Sandbox.ToolPolicies["get_agent"] = string(config.ToolPolicyAllow)
+	// Skills & Tools C-6, D7 row 18: update_agent and get_agent both start
+	// Hidden on a fresh install and this test's subject is the effort
+	// transcript, not tool discovery. The fixture stores the fresh-install
+	// levels with both raised to Full BEFORE the loop is built — the
+	// constructor owns the config from here on — so the offer gate lets both
+	// calls through.
+	cfg.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{
+		"update_agent": config.VisibilityFull,
+		"get_agent":    config.VisibilityFull,
+	})
 	al, store, _ := newContainmentLoop(t, cfg, scenario)
 	configPath := filepath.Join(home, "config.json")
 	require.NoError(t, cfgfile.Save(configPath, cfg))

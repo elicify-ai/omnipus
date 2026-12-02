@@ -83,6 +83,8 @@ func TestRunTurn_FailedToolCall_PersistsErrorReasonInTranscript(t *testing.T) {
 
 	stub := &failingStubTool{}
 	al.RegisterTool(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), stub.Name())
 	// No-default-policy model (CLAUDE.md hard constraint 6): explicit allow
 	// so the scripted "fail_tool" call actually reaches Execute rather than
 	// failing closed to "deny" before this test can observe anything.

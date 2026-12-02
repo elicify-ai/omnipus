@@ -210,6 +210,8 @@ func newProvisioningFixture(t *testing.T, external, manual bool) *provisioningFi
 	f.worker, ok = f.loop.GetRegistry().GetAgent(workerCfg.ID)
 	require.True(t, ok, "fixture worker must be really registered")
 	f.worker.Tools.Register(f.tool)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(f.loop.GetConfig(), f.tool.Name())
 	f.loop.SetEventSyncTap(f.events.record)
 	f.executor = &TaskExecutor{
 		agentLoop: f.loop, store: f.loop.taskStore,

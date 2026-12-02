@@ -69,6 +69,8 @@ func newCtxTurnHarness(t *testing.T, provider *testutil.ScenarioProvider, window
 
 	mia := registerAgent(t, al, home, "mia", provider)
 	al.RegisterTool(&bigResultTool{size: toolSize})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "big_tool")
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"big_tool": "allow"},
 	})
@@ -395,6 +397,7 @@ func TestRunTurn_MidTurnNeverAdvancesSkip(t *testing.T) {
 	h.provider = providerB
 	h.agent.Provider = providerB
 	h.al.RegisterTool(&bigResultTool{size: 30_000})
+	offerToolLevels(h.al.GetConfig(), "big_tool")
 
 	reply, err := h.al.ProcessScheduled(context.Background(), "mia", h.sessionID, "turn B", "scheduled", h.sessionID)
 	require.NoError(t, err)
@@ -558,6 +561,7 @@ func TestRunTurn_InjectedSpanSubjectToD5(t *testing.T) {
 	// real creator minted (same prerequisite as the repaired recall tests).
 	taskSessionID := newRecallInjectionTaskSession(t, al, agent)
 	al.RegisterTool(&bigResultTool{size: 60_000})
+	offerToolLevels(al.GetConfig(), "big_tool")
 	agent.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{
 			"recall_conversation": config.ToolPolicyAllow,
