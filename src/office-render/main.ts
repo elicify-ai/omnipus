@@ -24,6 +24,14 @@ function post(message: OfficeRenderHostMessage): void {
 
 let started = false
 
+/** Capture mode: the page is open as a top-level tab, as the gateway's
+ *  document-picture renderer opens it (#2054 stage 2,
+ *  pkg/tools/browser/office_render.go). Its parent is then itself. In the
+ *  Library the page is always a framed child, so this is false there.
+ *  Capture mode mounts every slide and lets the document, not the root,
+ *  scroll, so each page's position is a position in the document. */
+const captureMode = window.parent === window
+
 async function render(format: 'docx' | 'pptx', bytes: ArrayBuffer, target: HTMLElement): Promise<number> {
   if (format === 'docx') {
     const { renderDocx } = await import('./docx')
@@ -32,7 +40,7 @@ async function render(format: 'docx' | 'pptx', bytes: ArrayBuffer, target: HTMLE
     return notShown
   }
   const { renderPptx } = await import('./pptx')
-  const { viewer, notShown } = await renderPptx(bytes, target)
+  const { viewer, notShown } = await renderPptx(bytes, target, { mountAll: captureMode })
   window.addEventListener('pagehide', () => viewer.destroy(), { once: true })
   return notShown
 }
@@ -42,7 +50,7 @@ async function render(format: 'docx' | 'pptx', bytes: ArrayBuffer, target: HTMLE
 function fitWidth(target: HTMLElement): void {
   const apply = () => {
     target.style.zoom = ''
-    const natural = target.scrollWidth
+    const natural = docxContentWidth(target)
     const available = document.documentElement.clientWidth
     if (natural > available && natural > 0) {
       target.style.zoom = String(available / natural)
@@ -52,12 +60,34 @@ function fitWidth(target: HTMLElement): void {
   window.addEventListener('resize', apply)
 }
 
+/** The width the drawn Word document needs: its widest page plus the
+ *  wrapper's side padding. docx-preview centres the pages in a flex column,
+ *  so a page wider than the frame spills out on BOTH sides, and scrollWidth
+ *  only counts the right-hand spill; the left part would be cut off. */
+function docxContentWidth(target: HTMLElement): number {
+  let widest = 0
+  let padding = 0
+  for (const wrapper of Array.from(target.children)) {
+    if (!(wrapper instanceof HTMLElement)) continue
+    const style = getComputedStyle(wrapper)
+    const sidePadding = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight)
+    for (const page of Array.from(wrapper.children)) {
+      if (page instanceof HTMLElement && page.offsetWidth > widest) {
+        widest = page.offsetWidth
+        padding = Number.isFinite(sidePadding) ? sidePadding : 0
+      }
+    }
+  }
+  return Math.max(widest + padding, target.scrollWidth)
+}
+
 window.addEventListener('message', (event: MessageEvent) => {
   if (event.source !== window.parent || started) return
   const request = parseRenderRequest(event.data)
   if (!request || !root) return
   started = true
   root.dataset.format = request.format
+  if (captureMode) root.dataset.mode = 'capture'
   render(request.format, request.bytes, root)
     .then((notShown) => post({ source: OFFICE_RENDER_SOURCE, type: 'rendered', notShown }))
     .catch((err: unknown) => {
