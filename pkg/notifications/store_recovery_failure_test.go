@@ -1,7 +1,9 @@
 // store_recovery_failure_test.go — brief-22/23 silent-failure finding SF-N1:
-// no read or write may ever answer at or below a revision this store already
-// published, whatever happened to the recipient's file outside the store or
-// to the recovery itself.
+// within one running process — the published floor (Store.published) is
+// in-memory, so the §8.4.3 guarantee does not reach across a restart
+// (architect gate M2) — no read or write may answer at or below a revision
+// this store already published, whatever happened to the recipient's file
+// outside the store or to the recovery itself.
 //
 // Oracle (notifications spec, frozen at 8c23aef87):
 //   - §8.4.3: the counter is "strictly increasing" — every answered revision
