@@ -120,7 +120,7 @@ function TurnStatsTrigger({
               type="button"
               variant="ghost"
               aria-label={`${model}, turn statistics`}
-              className="h-auto min-w-0 justify-start p-0 font-[var(--font-weight-regular)] hover:bg-transparent pointer-coarse:min-h-0 pointer-coarse:min-w-0"
+              className="h-auto min-w-0 self-start justify-start p-0 font-[var(--font-weight-regular)] hover:bg-transparent pointer-coarse:min-h-0 pointer-coarse:min-w-0"
             >
               {slug}
             </Button>
