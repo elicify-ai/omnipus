@@ -44,6 +44,7 @@ describe('PreviewUnavailableCard storage_failed headline', () => {
       renderer_missing: 'Page previews unavailable — the PDF renderer is not installed',
       renderer_damaged: 'Page previews unavailable — the PDF renderer is damaged',
       renderer_failed: 'Page previews unavailable — rendering the pages failed',
+      browser_missing: 'Page previews unavailable — no browser is available to draw the pages',
     }
     for (const reason of Object.keys(headlines) as Array<keyof typeof headlines>) {
       const view = renderCard(reason)

@@ -2,60 +2,256 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-package tools
-
-// RED tests — Office preview redesign #2054, lane B backend, stage 2
-// POSITIVE render path (spec part R2; S-B1/S-B2 acceptance shapes; Chief
-// Architect rulings Q1/Q4/Q5/Q6): with a usable built-in Chrome on the
-// machine, preview_document on an Office file returns page pictures — one
-// per page for Word (approximate, Q6), one per slide for PowerPoint (Q5's
-// shape, S-B2), one per sheet for Excel (Q5) — plus the docextract text
-// (Q1), a complete display record, and never a converted PDF (R2.12).
+// Package tools_test is the EXTERNAL test package for the stage-2 Office
+// Chrome render rows (#2054 lane B, fix pass 2). It must stay external: the
+// Office renderer is installed as process-wide state (pkg/preview
+// SetOfficeRenderer) by the GATEWAY at boot
+// (pkg/gateway/gateway_boot.go::startDocumentPreview — pkg/preview cannot
+// reach the browser package itself), so a test inside package tools runs with
+// no renderer installed at all and every row degenerates to the no-browser
+// answer. From here the test installs the SAME production renderer object the
+// gateway installs — browser.NewOfficeRenderer over a handler that serves the
+// render host page — and the real launch, CDP, page-protocol and result
+// builder code runs end to end. t.Cleanup uninstalls it so the package's
+// other tests keep the no-renderer world they assume.
 //
-// RED expectation (baseline f5fa94e1d): the Office branch still requires a
-// registered LibreOffice, so a machine that HAS the seeded browser double
-// still dies with the tool's Office refusal — observed on the red run as
-// "preview_document: Office preview is not installed. Ask the person to
-// re-run the Omnipus installer, or to run \"omnipus office register
-// <folder>\". PDF preview works without it." The branch under test launches
-// the browser for real and is observed through the double's CDP
-// conversation (pkg/mcp's stub_mcp_server build shape; cdppipe framing).
+// The browser is faked at the process edge only: a compiled CDP-pipe double
+// (testdata/fakechrome) seeded at the ADR-052 managed layout, reached through
+// the REAL resolver → --version probe → pipe launch path, incl. the scrubbed
+// child environment. The double is scripted by a sibling fakechrome.script.json
+// (env knobs cannot reach the double: cdppipe launches children from the
+// closed allowlist) into speaking the host page's protocol
+// (src/office-render/protocol.ts, messages tagged omnipus-office-render; the
+// input {source, type: "render", format, bytes}; pages marked
+// [data-office-page], Word with data-page-aspect) and answering every real
+// Page.captureScreenshot with a decodable PNG. The in-process request
+// interception is exercised for real too: the double raises the page request
+// as paused, and the renderer must answer it from the host handler
+// (Fetch.fulfillRequest in the double's log).
 //
-// Traces to: R2.1 (Chrome branch renders the pictures), R2.2 (same viewer
-// renderer as stage 1 — the render happens inside the browser page the
-// double hosts), R2.3 (pages map to pages/slides/sheets), R2.4 + Q1 (text
-// via pkg/docextract), R2.12 (Office files stop reaching models as a
-// converted PDF), S-B1 (result states the delivered range; record
-// first_page/last_page + today's "thumbnails stored: N of N" builder line),
-// S-B2 (one picture per slide, in order), Q4/Q5/Q6 (page shapes).
+// RED history: wave 2 (2fe1d4958) ran this file inside package tools with no
+// renderer installed — all subtests got 0 pictures through the no-browser
+// answer, and the fake answered every query with the page count. Fix pass 2
+// installs the renderer, scripts the protocol, and splits Excel out to its
+// honest row (the host page does not draw sheets yet).
+//
+// Traces to: R2.1 (Chrome branch renders the pictures; Excel half pending the
+// host page's Excel viewer — see the xlsx row), R2.2 (the same viewer page —
+// the protocol conversation mirrors protocol.ts), R2.3 (pages map to
+// pages/slides), R2.4 + Q1 (text via pkg/docextract), R2.6/Q2 + S8 (an honest
+// per-call failure, no silent fallback), R2.7 (the page's bytes come only
+// through the in-process interception), R2.12 (Office files stop reaching
+// models as a converted PDF), R2.13 (input gates unchanged), S-B1 (result
+// states the delivered range; complete record), S-B2 (one picture per slide,
+// in order), Q4 (MaxLongEdge respected by the renderer's clips), Q5 (Excel
+// per-sheet shape — pending row), Q6 (Word page shapes).
+package tools_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"image/png"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"testing"
+	"testing/fstest"
 	"time"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/docextract"
 	"github.com/elicify-ai/omnipus/pkg/media"
-	"github.com/stretchr/testify/require"
+	"github.com/elicify-ai/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
 
-// The fakechrome double's scripting knobs (see testdata/fakechrome/main.go):
-// FAKECHROME_PAGES answers Runtime.evaluate page-count questions,
-// FAKECHROME_LOG records every received CDP method so a test can prove the
-// pictures really came through the browser conversation. They reach the
-// double through the ordinary environment the launcher passes on.
+// Reasons pinned as literals from the ruling/contract (MediaPreview.yaml,
+// direction check Q3), not as Go constants, so these rows compile against the
+// contract text.
 const (
-	fakeChromePagesEnv = "FAKECHROME_PAGES"
-	fakeChromeLogEnv   = "FAKECHROME_LOG"
+	reasonBrowserMissing = "browser_missing"
+	reasonRendererFailed = "renderer_failed"
 )
+
+// --- real OOXML fixtures (mirror the internal-package helpers; one author) —
+
+// makeStage2Docx writes a real (minimal but valid) OOXML word-processing
+// package: [Content_Types].xml declares the Word main type and
+// word/document.xml carries one paragraph per argument. pkg/docextract and
+// officeContentCheck parse it through their ordinary paths.
+func makeStage2Docx(t *testing.T, paragraphs ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	ct, err := zw.Create("[Content_Types].xml")
+	require.NoError(t, err)
+	_, err = ct.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` +
+		`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+		`<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>` +
+		`</Types>`))
+	require.NoError(t, err)
+	var doc bytes.Buffer
+	doc.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
+	doc.WriteString(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>`)
+	for _, p := range paragraphs {
+		doc.WriteString(`<w:p><w:r><w:t>` + p + `</w:t></w:r></w:p>`)
+	}
+	doc.WriteString(`</w:body></w:document>`)
+	f, err := zw.Create("word/document.xml")
+	require.NoError(t, err)
+	_, err = f.Write(doc.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// makeStage2Pptx writes a real minimal OOXML presentation package: one slide
+// per slideTexts element, each carrying DrawingML <a:t> runs.
+func makeStage2Pptx(t *testing.T, slideTexts ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	ct, err := zw.Create("[Content_Types].xml")
+	require.NoError(t, err)
+	_, err = ct.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` +
+		`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+		`<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>` +
+		`</Types>`))
+	require.NoError(t, err)
+	for i, text := range slideTexts {
+		name := "ppt/slides/slide" + strconv.Itoa(i+1) + ".xml"
+		f, createErr := zw.Create(name)
+		require.NoError(t, createErr)
+		slide := `<?xml version="1.0" encoding="UTF-8"?>` +
+			`<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+			`xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">` +
+			`<p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>` + text + `</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>`
+		_, writeErr := f.Write([]byte(slide))
+		require.NoError(t, writeErr)
+	}
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// makeStage2Xlsx writes a real minimal OOXML spreadsheet package: a shared
+// strings pool plus one worksheet whose cells reference the pool.
+func makeStage2Xlsx(t *testing.T, cellTexts ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	ct, err := zw.Create("[Content_Types].xml")
+	require.NoError(t, err)
+	_, err = ct.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?>` +
+		`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+		`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+		`</Types>`))
+	require.NoError(t, err)
+	var sst bytes.Buffer
+	sst.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
+	sst.WriteString(`<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="` + strconv.Itoa(len(cellTexts)) + `" uniqueCount="` + strconv.Itoa(len(cellTexts)) + `">`)
+	for _, text := range cellTexts {
+		sst.WriteString(`<si><t>` + text + `</t></si>`)
+	}
+	sst.WriteString(`</sst>`)
+	f, err := zw.Create("xl/sharedStrings.xml")
+	require.NoError(t, err)
+	_, err = f.Write(sst.Bytes())
+	require.NoError(t, err)
+	var sheet bytes.Buffer
+	sheet.WriteString(`<?xml version="1.0" encoding="UTF-8"?>`)
+	sheet.WriteString(`<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1">`)
+	for i := range cellTexts {
+		sheet.WriteString(`<c r="` + columnLetter(i+1) + `1" t="s"><v>` + strconv.Itoa(i) + `</v></c>`)
+	}
+	sheet.WriteString(`</row></sheetData></worksheet>`)
+	sheetFile, err := zw.Create("xl/worksheets/sheet1.xml")
+	require.NoError(t, err)
+	_, err = sheetFile.Write(sheet.Bytes())
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+func columnLetter(n int) string {
+	name := ""
+	for n > 0 {
+		name = string(rune('A'+(n-1)%26)) + name
+		n = (n - 1) / 26
+	}
+	return name
+}
+
+// --- test service, renderer install, browser double -------------------------
+
+// newStage2TestService builds a real preview.Service over a home the test
+// controls, so browser doubles can be seeded at the ADR-052 managed layout
+// under the SAME home the service classifies (<home>/browser/chromium).
+// Nothing is registered: the machine has no LibreOffice and no PDF renderer.
+func newStage2TestService(t *testing.T, home string) *preview.Service {
+	t.Helper()
+	self, err := os.Executable()
+	require.NoError(t, err)
+	resolver := &component.Resolver{Home: home, Executable: self}
+	svc, err := preview.New(preview.Config{Home: home, Self: self, Resolver: resolver})
+	require.NoError(t, err)
+	return svc
+}
+
+// managedChromePath returns the managed-layout executable path the browser
+// package resolves on Linux (installer.go::findInstalledBuild scanning
+// <installRoot>/<version>/chrome-linux64/chrome; InstallRootForProfileDir
+// over DefaultConfig's <home>/browser/profiles/default profile).
+func managedChromePath(home string) string {
+	return filepath.Join(home, "browser", "chromium", "131.0.6778.108", "chrome-linux64", "chrome")
+}
+
+// renderContext carries a transcript session id like the turn engine's, so
+// the stored thumbnails take the session uploads path (testContext's shape in
+// the internal package).
+func renderContext(t *testing.T) context.Context {
+	t.Helper()
+	return tools.WithTranscriptSessionID(context.Background(), "session-office-render")
+}
+
+// installOfficeRenderer does what the gateway does at boot
+// (gateway_boot.go::startDocumentPreview): install the real browser renderer
+// over a handler that serves the render host page. The handler here is a
+// minimal file server carrying office-render.html — the same file name the
+// embedded SPA build ships (gateway embed.go::officeRenderHostPath); the
+// gateway's full SPA handler with its per-path policies is covered by the
+// gateway's own embed tests. The install is process-global: uninstalled at
+// cleanup so the package's no-renderer rows keep the world they assume.
+func installOfficeRenderer(t *testing.T) {
+	t.Helper()
+	host := http.FileServer(http.FS(fstest.MapFS{
+		"office-render.html": &fstest.MapFile{Data: []byte("<!doctype html><html><body>office render host page</body></html>")},
+	}))
+	preview.SetOfficeRenderer(browser.NewOfficeRenderer(
+		func() (browser.BrowserConfig, error) { return browser.OfficeRenderBrowserConfig(nil) },
+		host,
+	))
+	t.Cleanup(func() { preview.SetOfficeRenderer(nil) })
+}
+
+// fakeChromeScript is the double's behaviour file. The real launch path
+// scrubs the child environment (cdppipe allocator.go: sandbox.ScrubGatewayEnv
+// plus the HOME/XDG overrides), so the test scripts the double through this
+// sibling file instead of env vars.
+type fakeChromeScript struct {
+	Log      string `json:"log"`
+	HostPage bool   `json:"hostPage"`
+	Format   string `json:"format"`
+	Pages    int    `json:"pages"`
+}
 
 // buildFakeChrome compiles the CDP pipe test double on demand
 // (pkg/mcp's stub_mcp_server shape: go build -o <tmp> <testdata dir>).
@@ -81,11 +277,10 @@ func buildFakeChrome(t *testing.T) string {
 
 // installFakeChromeDouble places the compiled double at the ADR-052 managed
 // layout under the service home — exactly where a real managed Chromium
-// lives — and scripts its conversation via the environment the launcher
-// passes on. A non-Linux pod has no managed-layout double shape to stand in
-// (posix paths, chrome-linux64 layout), so the caller says so rather than
-// pretending. Inlined per subtest: the copy plus the two t.Setenv knobs.
-func installFakeChromeDouble(t *testing.T, home, bin, cdpLog string, pages int) {
+// lives — with its script file beside it, and returns the CDP log path. A
+// non-Linux pod has no managed-layout double shape to stand in (posix paths,
+// chrome-linux64 layout), so the caller says so rather than pretending.
+func installFakeChromeDouble(t *testing.T, home, bin, format string, pages int) string {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Skip("linux managed-layout browser double (chrome-linux64 layout)")
@@ -95,22 +290,47 @@ func installFakeChromeDouble(t *testing.T, home, bin, cdpLog string, pages int) 
 	data, err := os.ReadFile(bin)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(target, data, 0o755), "the double installs at the managed layout")
-	t.Setenv(fakeChromePagesEnv, strconv.Itoa(pages))
-	t.Setenv(fakeChromeLogEnv, cdpLog)
+	cdpLog := filepath.Join(t.TempDir(), "fake-cdp.log")
+	script, err := json.Marshal(fakeChromeScript{Log: cdpLog, HostPage: true, Format: format, Pages: pages})
+	require.NoError(t, err)
+	// The double reads fakechrome.script.json from its own folder (see its
+	// loadScript) — the exact sibling name, not a suffixed executable name.
+	scriptPath := filepath.Join(filepath.Dir(target), "fakechrome.script.json")
+	require.NoError(t, os.WriteFile(scriptPath, script, 0o600),
+		"the double's script file sits beside the executable (the launch env is scrubbed)")
+	return cdpLog
 }
+
+// requireRealCDPConversation proves the pictures went through the browser
+// conversation: the CDP log must show the page request answered by the
+// in-process interception (R2.7) and the real screenshot exchange (R2.1) —
+// a hidden non-browser path never produces either line.
+func requireRealCDPConversation(t *testing.T, cdpLog string) {
+	t.Helper()
+	logData, readErr := os.ReadFile(cdpLog)
+	require.NoError(t, readErr, "the double's CDP log must be written (the script file must reach the double)")
+	require.Contains(t, string(logData), "Fetch.fulfillRequest",
+		"the host page's request must be answered by the in-process interception, not a network path (R2.7)")
+	require.Contains(t, string(logData), "Page.captureScreenshot",
+		"the pictures must come from the browser conversation, not a hidden path")
+}
+
+// --- the positive Chrome path (R2.1, S-B1, S-B2, Q1, R2.12, R2.8) -----------
 
 func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		ext          string
+		doubleFormat string
 		fixture      func(t *testing.T) []byte
 		doublePages  int
-		wantPictures int // Q5/Q6: sheets and approximate Word pages; slide count for .pptx
+		wantPictures int // Q5/Q6 shape: pages (Word), slides (PowerPoint)
 		seedText     string
 	}{
 		{
-			name:         "docx one approximate page (Q6)",
+			name:         "docx one picture per viewer page (R2.1, S-B1)",
 			ext:          ".docx",
+			doubleFormat: "docx",
 			fixture:      func(t *testing.T) []byte { return makeStage2Docx(t, "Alpha report", "Beta section", "Gamma total") },
 			doublePages:  1,
 			wantPictures: 1,
@@ -119,26 +339,19 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 		{
 			name:         "pptx one picture per slide in order (S-B2)",
 			ext:          ".pptx",
+			doubleFormat: "pptx",
 			fixture:      func(t *testing.T) []byte { return makeStage2Pptx(t, "Slide one title", "Slide two title") },
 			doublePages:  2,
 			wantPictures: 2,
 			seedText:     "Slide one title",
 		},
-		{
-			name:         "xlsx one picture per sheet (Q5)",
-			ext:          ".xlsx",
-			fixture:      func(t *testing.T) []byte { return makeStage2Xlsx(t, "Revenue", "Total") },
-			doublePages:  1,
-			wantPictures: 1,
-			seedText:     "Revenue",
-		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("OMNIPUS_HOME", home)
-			cdpLog := filepath.Join(t.TempDir(), "fake-cdp.log")
+			installOfficeRenderer(t)
 			bin := buildFakeChrome(t)
-			installFakeChromeDouble(t, home, bin, cdpLog, tc.doublePages)
+			cdpLog := installFakeChromeDouble(t, home, bin, tc.doubleFormat, tc.doublePages)
 
 			svc := newStage2TestService(t, home)
 			store := media.NewFileMediaStoreWithCleanup(media.MediaCleanerConfig{
@@ -146,7 +359,7 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 			})
 			t.Cleanup(store.Stop)
 			ws := t.TempDir()
-			tool := NewPreviewDocumentTool(ws, true, WithPreviewService(svc))
+			tool := tools.NewPreviewDocumentTool(ws, true, tools.WithPreviewService(svc))
 			tool.SetMediaStore(store)
 
 			docBytes := tc.fixture(t)
@@ -154,6 +367,7 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 			// Fixture instrument check (rule 6): the fixture must be a real
 			// OOXML package the spec-named extractor genuinely reads, so a
 			// failure below is the branch contract, never a broken fixture.
+			// This same extraction is also the Q1 oracle asserted below.
 			wantText, wantOK, wantReason := docextract.ExtractBytes(docBytes, "", "fixture"+tc.ext)
 			require.True(t, wantOK, "fixture must extract through pkg/docextract: %s", wantReason)
 			require.Contains(t, wantText, tc.seedText, "fixture must carry its text through the extractor")
@@ -161,7 +375,19 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 			path := filepath.Join(ws, "fixture"+tc.ext)
 			require.NoError(t, os.WriteFile(path, docBytes, 0o600))
 
-			got := tool.Execute(testContext(t), map[string]any{"file": path})
+			got := tool.Execute(renderContext(t), map[string]any{"file": path})
+			// Triage aid: on any failure below, print the double's whole CDP
+			// conversation, so a hung protocol step is visible from the log
+			// alone (the double's own log file dies with the runner's /tmp).
+			t.Cleanup(func() {
+				if t.Failed() {
+					if b, err := os.ReadFile(cdpLog); err == nil {
+						t.Logf("fakechrome CDP conversation:\n%s", b)
+					} else {
+						t.Logf("fakechrome CDP log unreadable: %v", err)
+					}
+				}
+			})
 			require.False(t, got.IsError, "a machine WITH the browser renders page pictures; got: %s", got.ForLLM)
 			require.NotNil(t, got.DocumentPreview)
 			doc := got.DocumentPreview
@@ -170,17 +396,12 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 			// positive path included.
 			require.Empty(t, doc.PDF, "Office input stops being delivered as a converted PDF on the Chrome path too (R2.12)")
 
-			// The pictures: eager or lazy (RenderPages is the live-turn
-			// contract), but by the end of the call they exist.
-			pages := doc.Pages
-			if len(pages) == 0 && doc.RenderPages != nil {
-				rendered, unavailable, note := doc.RenderPages(context.Background())
-				require.Empty(t, unavailable, "with the browser double live, pages render; note: %s", note)
-				pages = rendered
-			}
-			require.Len(t, pages, tc.wantPictures, "one picture per page/slide/sheet (Q5/Q6, S-B2)")
-			for i, p := range pages {
-				require.Equal(t, i+1, p.Number, "pictures stay in page/slide/sheet order")
+			// R2.1/S-B2: one picture per page/slide, in document order, each
+			// a real decodable PNG (the double answers every capture with a
+			// real PNG, so a non-PNG here means a hidden byte path).
+			require.Len(t, doc.Pages, tc.wantPictures, "one picture per page/slide (R2.1, S-B2, Q5/Q6 shape)")
+			for i, p := range doc.Pages {
+				require.Equal(t, i+1, p.Number, "pictures stay in page/slide order (S-B2)")
 				require.NotEmpty(t, p.PNG, "page %d carries image bytes", i+1)
 				_, decErr := png.Decode(bytes.NewReader(p.PNG))
 				require.NoError(t, decErr, "page %d image is a real PNG", i+1)
@@ -193,7 +414,7 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 			require.Equal(t, 1, doc.Record.FirstPage)
 			require.Equal(t, tc.wantPictures, doc.Record.LastPage)
 			require.Equal(t, tc.wantPictures, doc.Record.PageCount)
-			require.Len(t, doc.Thumbnails, tc.wantPictures, "the person gets the stored display group")
+			require.Len(t, doc.Thumbnails, tc.wantPictures, "the person gets the stored display group (R2.8)")
 			for i, thumb := range doc.Thumbnails {
 				require.Equal(t, i+1, thumb.PageNumber, "thumbnails stay in page order")
 			}
@@ -203,21 +424,128 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 			// stage 2 reuses for the display group.
 			require.Contains(t, got.ForLLM, fmt.Sprintf("thumbnails stored: %d of %d", tc.wantPictures, tc.wantPictures))
 
-			// Ruling Q1: the text form is still the pure-Go extractor's.
-			// (Contains, not equality: the positive path may append
-			// builder notes; exact wording is the prompt lane's, not a
-			// spec-pinned oracle.)
-			require.Contains(t, doc.Text, wantText, "the text form is pkg/docextract's (ruling Q1)")
+			// Ruling Q1: the text form is exactly the pure-Go extractor's —
+			// officeTextForm returns docextract's text verbatim when nothing
+			// truncated it.
+			require.Equal(t, wantText, doc.Text, "the text form is pkg/docextract's, byte for byte (ruling Q1)")
 
-			// The pictures demonstrably went through the browser double —
-			// the CDP conversation must show a real screenshot exchange.
-			// (If the launcher scrubs the environment, FAKECHROME_LOG never
-			// reaches the double and this fails by design: the test then
-			// says the conversation could not be observed.)
-			logData, readErr := os.ReadFile(cdpLog)
-			require.NoError(t, readErr, "the double's CDP log must be written (FAKECHROME_LOG must reach the double)")
-			require.Contains(t, string(logData), "Page.captureScreenshot",
-				"the pictures must come from the browser conversation, not a hidden path")
+			// R2.7 + R2.1: the pictures demonstrably went through the browser
+			// conversation over the in-process interception.
+			requireRealCDPConversation(t, cdpLog)
 		})
 	}
+}
+
+// --- Excel while the host page cannot draw sheets yet (R2.6, S8, Q2) --------
+//
+// Spec R2.1 includes Excel (Q5: one picture per sheet), but the render host
+// page draws only what stage 1 has landed — protocol.ts's OfficeRenderFormat
+// is "docx" | "pptx"; A2's XlsxPreview lands the sheets. Until then the
+// renderer must refuse honestly per call (ruling Q2: no silent fallback) with
+// the renderer_failed reason — never browser_missing (a renderer IS
+// installed; it is the page that cannot draw sheets). The positive Q5 row
+// (one picture per sheet + the "first N rows and M columns shown" note)
+// activates in this file when the host page draws Excel.
+
+func TestPreviewDocument_OfficeXlsx_RendererFailedWhileHostPageCannotDrawSheets(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMNIPUS_HOME", home)
+	installOfficeRenderer(t)
+	// No Chrome double is seeded on purpose: the refusal must come from the
+	// page's format gate, before any browser resolution — a browser_missing
+	// answer here would mean the error came from the resolver instead, and
+	// the reason pin below fails.
+	svc := newStage2TestService(t, home)
+	ws := t.TempDir()
+	data := makeStage2Xlsx(t, "Revenue", "Total")
+	path := filepath.Join(ws, "book.xlsx")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	tool := tools.NewPreviewDocumentTool(ws, true, tools.WithPreviewService(svc))
+
+	// Fixture instrument check (rule 6): the extractor must read the fixture,
+	// so the text oracle below is the extractor's, not an accident.
+	wantText, wantOK, wantReason := docextract.ExtractBytes(data, "", "book.xlsx")
+	require.True(t, wantOK, "fixture must extract through pkg/docextract: %s", wantReason)
+	require.Contains(t, wantText, "Revenue", "fixture must carry its text through the extractor")
+
+	got := tool.Execute(renderContext(t), map[string]any{"file": path})
+	require.False(t, got.IsError, "a format the page cannot draw yet is an honest unavailable answer, not a tool refusal; got: %s", got.ForLLM)
+	require.NotNil(t, got.DocumentPreview)
+	doc := got.DocumentPreview
+
+	// R2.6/Q2/S8: honest per-call failure with its real reason.
+	require.Equal(t, "unavailable", doc.Record.Outcome)
+	require.NotNil(t, doc.Record.UnavailableReason, "the record names why there are no pictures")
+	require.NotEqual(t, reasonBrowserMissing, *doc.Record.UnavailableReason,
+		"browser_missing is the no-renderer answer; this row runs WITH the renderer installed")
+	require.Equal(t, reasonRendererFailed, *doc.Record.UnavailableReason,
+		"the page's format gate reports renderer_failed")
+	require.Contains(t, got.ForLLM, "page images unavailable: ",
+		"R2.5's unavailable line shape keeps naming the situation")
+	require.Contains(t, got.ForLLM, "cannot draw .xlsx",
+		"the real reason reaches the model (honest failure, Q2)")
+	require.Contains(t, got.ForLLM, "pages: not counted",
+		"no page count is claimed without pictures")
+
+	// Ruling Q1 survives a failed render: the text is still delivered.
+	require.Equal(t, wantText, doc.Text)
+	require.Empty(t, doc.PDF, "no converted PDF is produced for Office input on any stage-2 path (R2.12)")
+	require.Empty(t, doc.Thumbnails)
+	require.Empty(t, doc.Pages)
+}
+
+// --- a Chrome that cannot start (R2.6, S8, Q2; T2.8 shape) ------------------
+//
+// Moved here from the internal-package branch file in fix pass 2: the row
+// only means anything once the renderer IS installed — the reason pin below
+// is what makes it fail if the renderer goes missing (the wave-2 defect: the
+// same missing-renderer browser_missing answer satisfied every assertion).
+
+func TestPreviewDocument_OfficeChromeCrash_LaunchFailureIsHonestRendererFailed(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMNIPUS_HOME", home)
+	installOfficeRenderer(t)
+
+	// A double that survives the resolver's --version probe (so resolution
+	// succeeds and the branch proceeds to a real launch) and then dies before
+	// speaking CDP. If it failed the probe too, the answer would be
+	// browser_missing — the missing-renderer cause this row must stay
+	// distinct from.
+	target := managedChromePath(home)
+	require.NoError(t, os.MkdirAll(filepath.Dir(target), 0o755))
+	crashDouble := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"--version\" ]; then echo \"FakeChrome/131.0.6778.108\"; exit 0; fi\n" +
+		"exit 1\n"
+	require.NoError(t, os.WriteFile(target, []byte(crashDouble), 0o755))
+
+	svc := newStage2TestService(t, home)
+	ws := t.TempDir()
+	data := makeStage2Docx(t, "Crash report paragraph")
+	path := filepath.Join(ws, "crash.docx")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+	tool := tools.NewPreviewDocumentTool(ws, true, tools.WithPreviewService(svc))
+
+	// Fixture instrument check (rule 6).
+	wantText, wantOK, wantReason := docextract.ExtractBytes(data, "", "crash.docx")
+	require.True(t, wantOK, "fixture instrument check: %s", wantReason)
+
+	got := tool.Execute(context.Background(), map[string]any{"file": path})
+	require.False(t, got.IsError, "a Chrome launch failure is an honest unavailable answer, not a tool refusal; got: %s", got.ForLLM)
+	require.NotNil(t, got.DocumentPreview)
+	doc := got.DocumentPreview
+	require.Equal(t, "unavailable", doc.Record.Outcome)
+	require.NotNil(t, doc.Record.UnavailableReason, "a failed Chrome render still names its reason")
+	require.NotEqual(t, reasonBrowserMissing, *doc.Record.UnavailableReason,
+		"browser_missing is the no-renderer answer; this row runs WITH the renderer installed")
+	require.Equal(t, reasonRendererFailed, *doc.Record.UnavailableReason,
+		"the renderer was engaged and its launch failed — renderer_failed; browser_missing here means "+
+			"the Office renderer is not installed (the wave-2 defect this row now catches)")
+	require.Regexp(t, `(?m)^page images unavailable: .+$`, got.ForLLM)
+	require.Contains(t, got.ForLLM, "did not start",
+		"the real launch failure reaches the model (R2.6: reported with its reason)")
+	// Ruling Q1 survives a failed render: the text is still delivered.
+	require.Equal(t, wantText, doc.Text)
+	require.Empty(t, doc.PDF, "no converted PDF is produced for Office input on any stage-2 path (R2.12)")
+	require.Empty(t, doc.Thumbnails)
+	require.Empty(t, doc.Pages)
 }

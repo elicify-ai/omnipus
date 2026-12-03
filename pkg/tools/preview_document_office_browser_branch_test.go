@@ -31,7 +31,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -179,32 +178,11 @@ func newStage2TestService(t *testing.T, home string) *preview.Service {
 	return svc
 }
 
-// managedChromePath returns the managed-layout executable path the browser
-// package resolves on Linux (installer.go::findInstalledBinary scanning
-// <installRoot>/<version>/<build-subdir>/<binary>; package_chrome.go layout
-// chrome-linux64/chrome).
-func managedChromePath(home string) string {
-	return filepath.Join(home, "browser", "chromium", "131.0.6778.108", "chrome-linux64", "chrome")
-}
-
-// seedChromeDouble writes an executable shell-script double at the managed
-// layout. script "crash" exits non-zero immediately (a Chrome that cannot
-// start); script "marker" touches markerPath and exits — doctor must classify
-// it without ever running it.
-func seedChromeDouble(t *testing.T, home, script, markerPath string) string {
-	t.Helper()
-	if runtime.GOOS != "linux" {
-		t.Skip("posix shell-script browser double (linux managed layout)")
-	}
-	bin := managedChromePath(home)
-	require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o755))
-	body := "#!/bin/sh\nexit 1\n"
-	if script == "marker" {
-		body = "#!/bin/sh\n touch '" + markerPath + "'\nexit 0\n"
-	}
-	require.NoError(t, os.WriteFile(bin, []byte(body), 0o755))
-	return bin
-}
+// managedChromePath and seedChromeDouble moved to the external render test
+// file (preview_document_office_chrome_render_test.go, package tools_test) in
+// fix pass 2: only the renderer-engaged rows seed a browser double, and those
+// must install the Office renderer — an install that has to happen from the
+// external package (see that file's header).
 
 // --- stage-2 no-browser contract (R2.5, R2.4/Q1, R2.12, Q3) ------------------
 
@@ -273,36 +251,8 @@ func TestPreviewDocument_OfficeNoBrowser_TextOnlyWithBrowserMissingReason(t *tes
 	}
 }
 
-// --- honest per-call failure (S8, R2.6, ruling Q2) ---------------------------
-
-// TestPreviewDocument_OfficeChromeCrash_HonestFailureNotFallback seeds a
-// Chrome double that cannot even start. The call must come back as a
-// non-error result whose text carries the real reason plus the extracted
-// text — never a silent LibreOffice conversion and never a blank result.
-func TestPreviewDocument_OfficeChromeCrash_HonestFailureNotFallback(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("OMNIPUS_HOME", home)
-	seedChromeDouble(t, home, "crash", "")
-	svc := newStage2TestService(t, home)
-	ws := t.TempDir()
-	data := makeStage2Docx(t, "Crash report paragraph")
-	path := filepath.Join(ws, "crash.docx")
-	require.NoError(t, os.WriteFile(path, data, 0o600))
-	tool := NewPreviewDocumentTool(ws, true, WithPreviewService(svc))
-
-	got := tool.Execute(context.Background(), map[string]any{"file": path})
-	require.False(t, got.IsError, "a Chrome launch failure is an honest unavailable answer, not a tool refusal; got: %s", got.ForLLM)
-	require.NotNil(t, got.DocumentPreview)
-	doc := got.DocumentPreview
-	require.Equal(t, "unavailable", doc.Record.Outcome)
-	require.NotNil(t, doc.Record.UnavailableReason, "a failed Chrome render still names its reason")
-	require.NotEqual(t, "", *doc.Record.UnavailableReason)
-	require.Regexp(t, unavailableLineRe, got.ForLLM)
-	// Ruling Q1 survives a failed render: the text is still delivered.
-	wantText, wantOK, wantReason := docextract.ExtractBytes(data, "", "crash.docx")
-	require.True(t, wantOK, "fixture instrument check: %s", wantReason)
-	require.Equal(t, wantText, doc.Text)
-	require.Empty(t, doc.PDF, "no converted PDF is produced for Office input on any stage-2 path (R2.12)")
-	require.Empty(t, doc.Thumbnails)
-	require.Empty(t, doc.Pages)
-}
+// TestPreviewDocument_OfficeChromeCrash_HonestFailureNotFallback moved to the
+// external render test file (package tools_test) in fix pass 2 — it seeds a
+// Chrome double and must install the Office renderer to mean anything; see
+// TestPreviewDocument_OfficeChromeCrash_LaunchFailureIsHonestRendererFailed
+// there.
