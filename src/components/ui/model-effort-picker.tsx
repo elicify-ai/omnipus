@@ -41,6 +41,7 @@ import { FormError } from './FormError'
 import { Popover, PopoverContent, PopoverTrigger } from './popover'
 import { RadioGroup, RadioGroupItem } from './radio-group'
 import { Tooltip, TooltipContent, TooltipTrigger } from './tooltip'
+import { TAP_DETAILS_POPOVER_CLASS, useTooltipWithTapPopover } from '@/hooks/useTooltipWithTapPopover'
 
 export interface EffortValue {
   provider: string
@@ -502,8 +503,7 @@ export function EffortControl(props: EffortControlProps) {
   } = props
   const { catalog, status, retry } = useServedCatalog()
   const [open, setOpen] = useState(false)
-  // Muted chip only: whether its Radix tooltip is open (see the muted branch).
-  const [mutedTipOpen, setMutedTipOpen] = useState(false)
+  const mutedLayers = useTooltipWithTapPopover()
   const cancelledRef = useRef(false)
   const contentRef = useRef<HTMLDivElement>(null)
   const descriptionId = useId()
@@ -599,25 +599,41 @@ export function EffortControl(props: EffortControlProps) {
             Radix adds the open bubble's id to the trigger's aria-describedby,
             so the sr-only copy describes the chip only while the bubble is
             closed: the text is read once either way. */}
-        <Tooltip onOpenChange={setMutedTipOpen}>
-          <TooltipTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-disabled="true"
-              tabIndex={tabIndex}
-              aria-label={name}
-              aria-describedby={mutedTipOpen ? undefined : descriptionId}
-              data-testid={props['data-testid']}
-              className="gap-[var(--space-1)] text-[var(--color-muted)]"
-            >
-              <Info size={12} aria-hidden="true" />
-              Effort
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{MUTED_EFFORT_TEXT}</TooltipContent>
-        </Tooltip>
+        {/* #1714 (design option A): touch never opens the tooltip, so a tap,
+            click, Enter or Space opens a Popover with the same sentence. The
+            chip stays aria-disabled: it changes nothing, it only explains. */}
+        <Popover {...mutedLayers.popover}>
+          <Tooltip {...mutedLayers.tooltip}>
+            <TooltipTrigger asChild>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  aria-disabled="true"
+                  tabIndex={tabIndex}
+                  aria-label={name}
+                  aria-describedby={mutedLayers.tooltip.open ? undefined : descriptionId}
+                  data-testid={props['data-testid']}
+                  className="gap-[var(--space-1)] text-[var(--color-muted)]"
+                >
+                  <Info size={12} aria-hidden="true" />
+                  Effort
+                </Button>
+              </PopoverTrigger>
+            </TooltipTrigger>
+            <TooltipContent>{MUTED_EFFORT_TEXT}</TooltipContent>
+          </Tooltip>
+          <PopoverContent
+            {...mutedLayers.popoverContent}
+            side="top"
+            aria-label={name}
+            data-testid="effort-muted-popover"
+            className={TAP_DETAILS_POPOVER_CLASS}
+          >
+            {MUTED_EFFORT_TEXT}
+          </PopoverContent>
+        </Popover>
         <span id={descriptionId} className="sr-only">
           {MUTED_EFFORT_TEXT}
         </span>

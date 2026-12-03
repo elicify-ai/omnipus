@@ -1,4 +1,8 @@
+import type { ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { TAP_DETAILS_POPOVER_CLASS, useTooltipWithTapPopover } from '@/hooks/useTooltipWithTapPopover'
 import type { EffortRecord } from '@/lib/api/generated/asyncapi-types'
 import { effortRecordNote, effortStatsLine, thinkingStatsLine } from '@/lib/effort/chatEffort'
 
@@ -75,24 +79,65 @@ export function ModelFooter({
     </span>
   )
   if (effort === undefined && turnReasoningTokens === undefined) return slug
+  return <TurnStatsTrigger model={model.trim()} slug={slug} effort={effort} turnReasoningTokens={turnReasoningTokens} />
+}
+
+/**
+ * The statistics trigger (#1714, design option A). Hover and keyboard focus
+ * keep the Radix tooltip; a tap, click, Enter or Space opens a Popover with
+ * the same lines, because touch never opens a tooltip. The trigger is the
+ * catalogued Button reset to look like the plain slug, so the footer row keeps
+ * its height on phones: the Button's shared `[data-ds-action]::before` hit
+ * region still gives touch its 44 px target (`--icon-target-touch` under
+ * `pointer: coarse`), and nothing else in the footer row is a control, so the
+ * expanded region overlaps nothing (design-system rule 12).
+ */
+function TurnStatsTrigger({
+  model,
+  slug,
+  effort,
+  turnReasoningTokens,
+}: {
+  model: string
+  slug: ReactNode
+  effort?: EffortRecord
+  turnReasoningTokens?: number
+}) {
+  const layers = useTooltipWithTapPopover()
   const effortLine = effortStatsLine(effort)
-  // The slug is plain text, so the trigger is a focusable span (the Radix
-  // migration's pattern for non-control triggers) carrying the accessible
-  // name the old Tooltip's `label` gave it.
+  const lines = (
+    <span className="flex flex-col">
+      {effortLine && <span>{effortLine}</span>}
+      <span>{thinkingStatsLine(turnReasoningTokens)}</span>
+    </span>
+  )
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span tabIndex={0} aria-label={`${model.trim()}, turn statistics`} className="inline-flex">
-          {slug}
-        </span>
-      </TooltipTrigger>
-      <TooltipContent>
-        <span className="flex flex-col">
-          {effortLine && <span>{effortLine}</span>}
-          <span>{thinkingStatsLine(turnReasoningTokens)}</span>
-        </span>
-      </TooltipContent>
-    </Tooltip>
+    <Popover {...layers.popover}>
+      <Tooltip {...layers.tooltip}>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label={`${model}, turn statistics`}
+              className="h-auto min-w-0 p-0 font-normal hover:bg-transparent pointer-coarse:min-h-0 pointer-coarse:min-w-0"
+            >
+              {slug}
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{lines}</TooltipContent>
+      </Tooltip>
+      <PopoverContent
+        {...layers.popoverContent}
+        side="top"
+        aria-label="Turn statistics"
+        data-testid="message-model-stats-popover"
+        className={TAP_DETAILS_POPOVER_CLASS}
+      >
+        {lines}
+      </PopoverContent>
+    </Popover>
   )
 }
 
