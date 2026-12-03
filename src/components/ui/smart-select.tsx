@@ -68,8 +68,9 @@ const FIELD_POPUP_COLLISION_PADDING = { top: 52, right: 8, bottom: 8, left: 8 }
 // the order left over from earlier searches, so the top row after a key
 // depended on what had been typed before (validator VA-08). Here a match is a
 // label containing the typed text (case-insensitive, "_" read as a space).
-// Rank 0: the label or its last "/" part starts with it (the city of a zone);
-// rank 1: any "/" part or word starts with it; rank 2: it appears anywhere.
+// Rank 0: its last "/" part starts with it (the city of a zone; a label with
+// no "/" is its own last part); rank 1: the label, any other "/" part or any
+// word starts with it (e.g. the region "America/"); rank 2: anywhere.
 // Ties keep the caller's item order, so the ranking is the same every time.
 function normaliseForSearch(text: string): string {
   return text.toLowerCase().replace(/_/g, ' ').trim()
@@ -84,9 +85,9 @@ function rankFieldMatches(items: SmartSelectItem[], search: string): SmartSelect
     if (!label.includes(query)) return
     const parts = label.split('/')
     const words = parts.flatMap((part) => part.split(' '))
-    const rank = label.startsWith(query) || parts[parts.length - 1].startsWith(query)
+    const rank = parts[parts.length - 1].startsWith(query)
       ? 0
-      : parts.some((part) => part.startsWith(query)) || words.some((word) => word.startsWith(query))
+      : label.startsWith(query) || parts.some((part) => part.startsWith(query)) || words.some((word) => word.startsWith(query))
         ? 1
         : 2
     ranked.push({ item, rank, index })
@@ -189,6 +190,7 @@ function SearchableSelect({
   // The default ('content') mode has the same cmdk behaviour; it is left
   // unchanged here and reported separately.
   const [highlighted, setHighlighted] = React.useState('')
+  const inputRef = React.useRef<HTMLInputElement>(null)
   React.useEffect(() => {
     if (popupFit === 'field' && listRef.current) listRef.current.scrollTop = 0
   }, [search, popupFit])
@@ -204,6 +206,25 @@ function SearchableSelect({
     () => (fieldFit ? rankFieldMatches(items, search) : items),
     [fieldFit, items, search],
   )
+
+  // F72 round 4 ('field' only): with the highlighted row controlled here, cmdk
+  // does not update the row it reports as active to assistive technology
+  // (`aria-activedescendant`), so the search field pointed at no row or at a
+  // row that no longer exists. Point the field and the list at the highlighted
+  // row ourselves, or at nothing when there is no match.
+  React.useLayoutEffect(() => {
+    if (!fieldFit || !open) return
+    const list = listRef.current
+    const input = inputRef.current
+    if (!list || !input) return
+    const row = highlighted
+      ? Array.from(list.querySelectorAll<HTMLElement>('[cmdk-item]')).find((el) => el.getAttribute('data-value') === highlighted) ?? null
+      : null
+    for (const el of [input, list]) {
+      if (row) el.setAttribute('aria-activedescendant', row.id)
+      else el.removeAttribute('aria-activedescendant')
+    }
+  }, [fieldFit, open, highlighted, shownItems])
 
   function handleSearchChange(next: string) {
     setSearch(next)
@@ -273,6 +294,7 @@ function SearchableSelect({
           onValueChange={fieldFit ? setHighlighted : undefined}
         >
           <CommandInput
+            ref={inputRef}
             placeholder="Search..."
             value={search}
             onValueChange={handleSearchChange}

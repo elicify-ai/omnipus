@@ -173,6 +173,47 @@ describe('F72: the Profile timezone list', () => {
     }
   })
 
+  it('round 4: a city that starts with the text ranks above a region that does ("Am" -> Asia/Amman before America/*, "Eu" -> Australia/Eucla before Europe/*)', () => {
+    // Oracle: docs/settings.md, "Zones whose city starts with what you type
+    // come first". The city is the part after the last "/".
+    openTimezoneList()
+    const input = document.querySelector('[cmdk-input]') as HTMLInputElement
+    const rows = () => Array.from(document.querySelectorAll('[cmdk-item]')).map((el) => el.textContent ?? '')
+    fireEvent.change(input, { target: { value: 'Am' } })
+    expect(rows().slice(0, 2)).toEqual(['Asia/Amman', 'Europe/Amsterdam'])
+    expect(rows()).toContain('America/Adak') // region matches stay, below the cities
+    fireEvent.change(input, { target: { value: 'Eu' } })
+    expect(rows()[0]).toBe('Australia/Eucla')
+    expect(rows()).toContain('Europe/Berlin')
+  })
+
+  it('round 4: the input\'s active row (aria-activedescendant) is always the highlighted row, also after no matches and back', async () => {
+    openTimezoneList()
+    const input = document.querySelector('[cmdk-input]') as HTMLInputElement
+    const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    const highlighted = () => document.querySelector('[cmdk-item][aria-selected="true"]') as HTMLElement | null
+    await settle()
+    expect(highlighted()).toHaveTextContent(/^UTC$/)
+    expect(input.getAttribute('aria-activedescendant')).toBe(highlighted()?.id)
+
+    fireEvent.change(input, { target: { value: 'Tok' } })
+    await settle()
+    expect(highlighted()).toHaveTextContent(/^Asia\/Tokyo$/)
+    expect(input.getAttribute('aria-activedescendant')).toBe(highlighted()?.id)
+
+    fireEvent.change(input, { target: { value: 'Tokxq' } })
+    await settle()
+    expect(document.querySelectorAll('[cmdk-item]')).toHaveLength(0)
+    expect(highlighted()).toBeNull()
+    const active = input.getAttribute('aria-activedescendant')
+    expect(active === null || document.getElementById(active) === null ? 'no live active row' : active).toBe('no live active row')
+
+    fireEvent.change(input, { target: { value: 'Tok' } })
+    await settle()
+    expect(highlighted()).toHaveTextContent(/^Asia\/Tokyo$/)
+    expect(input.getAttribute('aria-activedescendant')).toBe(highlighted()?.id)
+  })
+
   it('keyboard still works with the search: Arrow Down then Enter picks the second match and saves it', async () => {
     openTimezoneList()
     const input = document.querySelector('[cmdk-input]') as HTMLInputElement
@@ -184,6 +225,7 @@ describe('F72: the Profile timezone list', () => {
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(document.querySelector('[cmdk-item][aria-selected="true"]')).toHaveTextContent(rows[1] ?? '')
+    expect(input.getAttribute('aria-activedescendant')).toBe(document.querySelector('[cmdk-item][aria-selected="true"]')?.id)
     fireEvent.keyDown(input, { key: 'Enter' })
     await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
     expect(screen.getByRole('combobox', { name: 'Timezone' })).toHaveTextContent(rows[1] ?? '')
