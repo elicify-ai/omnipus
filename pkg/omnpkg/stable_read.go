@@ -2,9 +2,13 @@ package omnpkg
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"sort"
+	"strings"
+	"time"
 )
 
 // CheckChangedWhileReading is the details.check value when a file kept
@@ -40,14 +44,73 @@ func ReadStable(path string, o StableReadOptions, consume func(r io.Reader) erro
 	return readStable(osSource{}, path, o, consume)
 }
 
-// ReadStableIn is ReadStable for name inside root: every Lstat and Open goes
-// through the os.Root, so no link or ".." leads out of it (B5 request
-// R-B5-7: memory capture reads inside the memory room).
-func ReadStableIn(root *os.Root, name string, o StableReadOptions, consume func(r io.Reader) error) (present bool, err error) {
-	return readStable(root, name, o, consume)
+// ReadStableIn is ReadStable for rel inside root, opened without ever
+// following a link (base S6 "Rooted capture", DLJ-3, LJ3-06): every folder
+// of rel is opened relative to the one before it with no-follow semantics
+// (Unix: openat O_DIRECTORY|O_NOFOLLOW; Windows: NtCreateFile with
+// FILE_OPEN_REPARSE_POINT and reparse points refused), and the leaf with
+// O_NOFOLLOW|O_NONBLOCK, then checked to be the file inspected before the
+// open. os.Root is used only as the handle of the root folder: it follows
+// links that stay inside the root, so it is not the protection.
+//
+// rel uses "/" and must not be empty, absolute, or hold "", "." or ".."
+// segments. A link at a folder or at the leaf before the open is refused
+// check link; a leaf swapped to a link after the check fails its open and is
+// refused check unreadable; its target is never opened. A hard link to a
+// file inside the root cannot be told apart and is a stated limit.
+func ReadStableIn(root *os.Root, rel string, o StableReadOptions, consume func(r io.Reader) error) (present bool, err error) {
+	if _, serr := splitRel(rel); serr != nil {
+		return false, stableRefusal(o, CheckUnreadable)
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return false, stableRefusal(o, CheckUnreadable)
+	}
+	defer dir.Close()
+	return readStable(noFollowSource{dir: dir}, rel, o, consume)
 }
 
-// stableSource is where ReadStable looks: the plain file system or an os.Root.
+// splitRel splits a root-relative name into its segments.
+func splitRel(rel string) ([]string, error) {
+	parts := strings.Split(rel, "/")
+	for _, p := range parts {
+		if p == "" || p == "." || p == ".." || strings.ContainsRune(p, '\\') {
+			return nil, fmt.Errorf("omnpkg: rooted name %q is not a clean relative path", rel)
+		}
+	}
+	return parts, nil
+}
+
+// linkError reports a link met at a component of a rooted name.
+type linkError struct{ name string }
+
+func (e linkError) Error() string { return "omnpkg: " + e.name + " is a link" }
+
+// linkInfo is the FileInfo of a link met while walking a rooted name, so the
+// check before the open refuses it as a link.
+type linkInfo struct{ name string }
+
+func (i linkInfo) Name() string       { return i.name }
+func (i linkInfo) Size() int64        { return 0 }
+func (i linkInfo) Mode() fs.FileMode  { return fs.ModeSymlink }
+func (i linkInfo) ModTime() time.Time { return time.Time{} }
+func (i linkInfo) IsDir() bool        { return false }
+func (i linkInfo) Sys() any           { return nil }
+
+// testHookBeforeLeafOpen runs after the last check and before the leaf open
+// of a rooted read (the swap test). Production code never sets it.
+var testHookBeforeLeafOpen func(rel string)
+
+// SetBeforeLeafOpenForTest sets the hook run between the last check and the
+// leaf open of ReadStableIn, and returns the function that clears it (safe
+// to call twice). Production code never calls it.
+func SetBeforeLeafOpenForTest(fn func(rel string)) (restore func()) {
+	testHookBeforeLeafOpen = fn
+	return func() { testHookBeforeLeafOpen = nil }
+}
+
+// stableSource is where ReadStable looks: the plain file system or the
+// no-follow walk below a root folder.
 type stableSource interface {
 	Lstat(name string) (fs.FileInfo, error)
 	Open(name string) (*os.File, error)
@@ -116,7 +179,7 @@ func copyOnce(src stableSource, path string, maxBytes int64, attempt int, refuse
 	if err != nil {
 		return false, refuse(CheckUnreadable)
 	}
-	if !os.SameFile(before, opened) || changed(before, opened) {
+	if !sameFile(before, opened) || changed(before, opened) {
 		return false, nil // swapped before the copy began: never pass its bytes on
 	}
 	cr := &capReader{r: &countingReader{r: f}, max: maxBytes}
@@ -132,7 +195,7 @@ func copyOnce(src stableSource, path string, maxBytes int64, attempt int, refuse
 		return false, err
 	}
 	after, err := src.Lstat(path)
-	if err != nil || !os.SameFile(before, after) || changed(before, after) || cr.n != after.Size() {
+	if err != nil || !sameFile(before, after) || changed(before, after) || cr.n != after.Size() {
 		return false, nil
 	}
 	return true, nil
@@ -201,4 +264,52 @@ func (c *countingReader) Read(p []byte) (int, error) {
 		return n, &sourceReadError{err: err}
 	}
 	return n, err
+}
+
+// RootedEntry is one name of a folder listed by ListDirIn. Mode carries the
+// entry's own type, never its target's: fs.ModeSymlink for a link (also a
+// Windows junction or other reparse point), fs.ModeDir for a folder, no
+// type bit for a regular file, fs.ModeNamedPipe, fs.ModeSocket,
+// fs.ModeDevice or fs.ModeIrregular for the rest.
+type RootedEntry struct {
+	Name string
+	Mode fs.FileMode
+	Size int64
+}
+
+// ListDirIn lists the folder rel inside root without following a link at any
+// component (base S6 "Rooted capture"; B6 workspace capture, B5 rooms): every
+// folder of rel, the listed folder included, is opened relative to the one
+// before it with no-follow semantics, and each name is described from the
+// folder handle without following it. A folder of rel that is a link is
+// refused as stableRefusal(o, CheckLink) and nothing is listed; a missing
+// folder answers fs.ErrNotExist. rel "." lists the root itself. Entries are
+// sorted by name. The caller decides what a link or special entry means for
+// its kind (list it, refuse it); it never opens one through this function.
+func ListDirIn(root *os.Root, rel string, o StableReadOptions) ([]RootedEntry, error) {
+	var parts []string
+	if rel != "." {
+		p, err := splitRel(rel)
+		if err != nil {
+			return nil, stableRefusal(o, CheckUnreadable)
+		}
+		parts = p
+	}
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, stableRefusal(o, CheckUnreadable)
+	}
+	defer dir.Close()
+	out, err := noFollowSource{dir: dir}.list(parts)
+	var le linkError
+	switch {
+	case errors.As(err, &le):
+		return nil, stableRefusal(o, CheckLink)
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, err
+	case err != nil:
+		return nil, stableRefusal(o, CheckUnreadable)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
 }

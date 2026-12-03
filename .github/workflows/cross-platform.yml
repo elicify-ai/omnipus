@@ -353,7 +353,7 @@ jobs:
         run: |
           set -uo pipefail
           log="$RUNNER_TEMP/omnpkg-windows.log"
-          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestLJ(Names|Canonical|Extract|Exclusive|FreeBytes)' ./pkg/omnpkg/ > "$log" 2>&1; then
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestLJ(Names|Canonical|Extract|Exclusive|FreeBytes|Rooted|CaptureFileIn|PrivateStoreWriteReopenRemove|PrivateStoreNames|ListDirIn)' ./pkg/omnpkg/ > "$log" 2>&1; then
             status=0
           else
             status=$?
@@ -374,7 +374,10 @@ jobs:
             TestLJExtractWritesListedFiles TestLJExtractVerifyModeWritesNothing TestLJExtractClashBeforeListing \
             TestLJExtractUnlistedDeferred TestLJExtractHashAndSkip TestLJExtractEntryTypeAndCap \
             TestLJExtractReservesManifestTotal TestLJExtractManifestTotalChecked TestLJExtractCancelled TestLJExclusiveCreate \
-            TestLJFreeBytesReal TestLJFreeBytesSeam; do
+            TestLJFreeBytesReal TestLJFreeBytesSeam \
+            TestLJRootedReadsNestedFile TestLJRootedBadNames TestLJRootedLeafLinkRefused TestLJRootedFolderLinkRefused \
+            TestLJRootedSwapBeforeOpen TestLJCaptureFileIn TestLJPrivateStoreWriteReopenRemove TestLJPrivateStoreNames \
+            TestLJListDirInPlain TestLJListDirInLinkEntryDescribedAsItself TestLJListDirInFolderLinkRefused; do
             if ! grep -q -- "--- PASS: $name " "$log"; then
               echo "::error::missing '--- PASS: $name' (a SKIP or FAIL counts as missing)" >&2
               missing=1

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"os"
 	"strconv"
 	"sync"
 )
@@ -90,12 +91,7 @@ func CaptureFileOpts(h Host, pkgPath, srcPath string, mode int64, o StableReadOp
 	if err != nil {
 		return BundleFile{}, err
 	}
-	if o.File == "" {
-		o.File = pkgPath
-	}
-	if o.MaxBytes == 0 {
-		o.MaxBytes = EntryCapFor(pkgPath).MaxBytes
-	}
+	o = captureOpts(o, pkgPath)
 	return c.capture(pkgPath, mode, func(consume func(io.Reader) error) error {
 		present, err := ReadStable(srcPath, o, consume)
 		if err != nil {
@@ -106,6 +102,49 @@ func CaptureFileOpts(h Host, pkgPath, srcPath string, mode int64, o StableReadOp
 		}
 		return nil
 	})
+}
+
+// CaptureFileIn captures rel inside root (an agent home, a memory room, the
+// skills folder) as the bundle file pkgPath with mode, through ReadStableIn:
+// no link at any component is followed and the leaf is opened without
+// blocking (base S6 "Rooted capture"; B3, B5 and B6 call it). Refusals are
+// agent_file_unreadable naming pkgPath; kinds with their own code use
+// CaptureFileInOpts.
+func CaptureFileIn(h Host, root *os.Root, rel, pkgPath string, mode int64) (BundleFile, error) {
+	return CaptureFileInOpts(h, root, rel, pkgPath, mode, StableReadOptions{})
+}
+
+// CaptureFileInOpts is CaptureFileIn with the kind's own refusal code and
+// details. An empty o.File names pkgPath; a zero o.MaxBytes is the cap of
+// pkgPath's kind.
+func CaptureFileInOpts(h Host, root *os.Root, rel, pkgPath string, mode int64, o StableReadOptions) (BundleFile, error) {
+	c, err := captureRunOf(h)
+	if err != nil {
+		return BundleFile{}, err
+	}
+	o = captureOpts(o, pkgPath)
+	return c.capture(pkgPath, mode, func(consume func(io.Reader) error) error {
+		present, err := ReadStableIn(root, rel, o, consume)
+		if err != nil {
+			return err
+		}
+		if !present {
+			return stableRefusal(o, CheckUnreadable)
+		}
+		return nil
+	})
+}
+
+// captureOpts fills the defaults of o for the capture of pkgPath: the file
+// named is pkgPath and the cap is the cap of the kind of pkgPath.
+func captureOpts(o StableReadOptions, pkgPath string) StableReadOptions {
+	if o.File == "" {
+		o.File = pkgPath
+	}
+	if o.MaxBytes == 0 {
+		o.MaxBytes = EntryCapFor(pkgPath).MaxBytes
+	}
+	return o
 }
 
 // CaptureBytes captures bytes the kind built (records, cleaned JSON) as the
