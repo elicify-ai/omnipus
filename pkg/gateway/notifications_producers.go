@@ -14,6 +14,7 @@ import (
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 )
@@ -79,11 +80,28 @@ func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalCo
 
 // approvalSummary is the short summary of an approval: the command of a
 // command-carrying tool, bounded. Other tools carry no summary; the tool name
-// alone describes them. Secrets in it are masked by the router (§15.1).
+// alone describes them. The whole command is masked before it is shortened
+// (maskBeforeShortening); the router masks the final body again (§15.1).
 func approvalSummary(args map[string]any) string {
 	cmd, _ := args["command"].(string)
+	cmd = maskBeforeShortening(notifications.TypeApprovalRequested, cmd)
 	cmd = strings.Join(strings.Fields(cmd), " ")
 	return truncateRunes(cmd, approvalSummaryMaxRunes)
+}
+
+// maskBeforeShortening masks a producer's external text whole (§15.1) before
+// the producer shortens or reshapes it. A cut made first can split a secret
+// into a fragment that the router's final masking no longer recognises — a
+// registered value cut in two is no longer that value. The router still masks
+// the final title and body. Text whose masking fails is dropped (""), with
+// one ERROR that does not carry it (§15.1, last paragraph).
+func maskBeforeShortening(kind, text string) string {
+	masked, ok := logger.MaskSecretText(text)
+	if !ok {
+		slog.Error("notification text could not be masked and was dropped", "kind", kind)
+		return ""
+	}
+	return masked
 }
 
 // resolveApprovalNotification marks the approval's entry handled everywhere
