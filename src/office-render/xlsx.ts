@@ -87,7 +87,7 @@ function captionLines(prepared: PreparedWorkbook, sheetName: string, sheetIndex:
     )
   } else if (stopped && stoppedIndex >= 0 && sheetIndex > stoppedIndex) {
     lines.push(
-      `Calculation stopped early at row ${stopped.row} of “${stopped.sheet}” to keep the preview quick, so formulas on this sheet show their formula text too; Excel shows their results.`,
+      `Calculation stopped early at row ${stopped.row} of “${stopped.sheet}” to keep the preview quick, so formulas on this sheet that the file saved no result for show their formula text too; Excel shows their results.`,
     )
   }
   return lines
