@@ -1,0 +1,156 @@
+{
+  "_readme": "Manifest for the committed XLSX preview fixtures (Office preview redesign #2054, part X). Entries with a file in this folder pin that file's bytes (sha-verified against the generator's output); the two 'generated on demand' entries are NOT stored — build them with make_xlsx_fixtures.py (needs openpyxl, pillow, msoffcrypto-tool). Regenerating rewrites this file; keep the two generated kinds' prefixes when you do.",
+  "agent-formulas.xlsx": {
+    "expect": {
+      "Sales!B11": 179,
+      "Sales!C11": 253,
+      "Sales!D11": 427,
+      "Sales!E11": 501,
+      "Sales!F10": 4,
+      "Sales!F11": 1360,
+      "Sales!F2": 100,
+      "Sales!H10": 358,
+      "Sales!H16": 42,
+      "Sales!H17": 28560,
+      "Sales!H19": "big",
+      "Sales!H2": 20,
+      "Sales!H20": "North-South",
+      "Sales!I2": 21
+    },
+    "formulaText": {
+      "Sales!H18": "=SUM(B2:",
+      "Sales!H4": "=I4",
+      "Sales!H6": "=XLOOKUP(\"North\",A2:A10,F2:F10)",
+      "Sales!H7": "=[1]Sheet1!A1",
+      "Sales!H8": "=WEBSERVICE(\"https://attacker.example/x\")",
+      "Sales!I4": "=H4"
+    },
+    "kind": "agent-written, no stored results",
+    "sheets": [
+      "Sales",
+      "Other Data"
+    ],
+    "volatile": [
+      "Sales!H12",
+      "Sales!H13",
+      "Sales!H14"
+    ]
+  },
+  "big-60k.xlsx": {
+    "kind": "generated on demand by make_xlsx_fixtures.py --big (not stored in the repo): 60,000 rows of formulas, no stored results"
+  },
+  "charts.xlsx": {
+    "charts": {
+      "Costs": {
+        "anchors": [
+          "D2",
+          "D20"
+        ],
+        "count": 2
+      },
+      "Sales": {
+        "anchors": [
+          "D2"
+        ],
+        "count": 1
+      }
+    },
+    "kind": "charts on two sheets, a picture-only sheet, a plain sheet",
+    "noCharts": [
+      "Pictures",
+      "Plain"
+    ]
+  },
+  "colour-rules.xlsx": {
+    "cellIs": {
+      "Scores!C1": {
+        "fill": "FFC7CE",
+        "font": "9C0006"
+      },
+      "Scores!C2": null,
+      "Scores!C3": null,
+      "Scores!C4": {
+        "fill": "C6EFCE"
+      },
+      "Scores!C5": {
+        "fill": "C6EFCE"
+      },
+      "Scores!D1": {
+        "fill": "C6EFCE"
+      }
+    },
+    "colourScale2": {
+      "from": {
+        "theme": 4,
+        "tint": 0.7999816888943144
+      },
+      "range": "Scores!B1:B5",
+      "to": {
+        "indexed": 10
+      }
+    },
+    "colourScale3": {
+      "max": "63BE7B",
+      "mid": "FFEB84",
+      "min": "F8696B",
+      "nonNumeric": "Scores!A6",
+      "range": "Scores!A1:A6"
+    },
+    "kind": "conditional formatting: colour scales, cellIs, and kinds that are not drawn",
+    "notDrawn": [
+      "Scores!E1:E5 dataBar",
+      "Scores!F1:F5 iconSet",
+      "Scores!G1:G5 top10"
+    ]
+  },
+  "empty.xlsx": {
+    "kind": "0 bytes"
+  },
+  "encrypted.xlsx": {
+    "kind": "password-protected (password 'secret')"
+  },
+  "not-a-zip.xlsx": {
+    "kind": "CSV text renamed to .xlsx"
+  },
+  "stored-results.xlsx": {
+    "kind": "generated on demand by make_xlsx_fixtures.py (not stored in the repo): formulas with stored results (Excel-saved shape), plus shared formulas",
+    "sharedNoStoredExpect": {
+      "Sales!J10": 3,
+      "Sales!J2": 30,
+      "Sales!J3": 15,
+      "Sales!J4": 3,
+      "Sales!J5": 21,
+      "Sales!J6": 6,
+      "Sales!J7": 300,
+      "Sales!J8": 9,
+      "Sales!J9": 150
+    },
+    "sharedStored": {
+      "Sales!G10": 2,
+      "Sales!G2": 20,
+      "Sales!G3": 10,
+      "Sales!G4": 2,
+      "Sales!G5": 14,
+      "Sales!G6": 4,
+      "Sales!G7": 200,
+      "Sales!G8": 6,
+      "Sales!G9": 100
+    },
+    "stored": {
+      "Sales!F10": 4,
+      "Sales!F11": 999,
+      "Sales!F2": 100,
+      "Sales!F3": 80,
+      "Sales!F4": 10,
+      "Sales!F5": 34,
+      "Sales!F6": 20,
+      "Sales!F7": 1000,
+      "Sales!F8": 12,
+      "Sales!F9": 100,
+      "Sales!K2": 46000
+    }
+  },
+  "truncated.xlsx": {
+    "kind": "zip cut in half"
+  }
+}
