@@ -1,5 +1,8 @@
 // ImportConfirmStep — the workspace choice and the one Import request (spec
 // "Import · Confirm", "Import record transitions", "No automatic resend").
+// With more than one agent the step also shows the one-after-another notice
+// and, above Import, the loss warning (B2A-20): always visible, never
+// dismissable, on screen before any apply request is sent.
 //
 // The per-tab record moves to `apply_sent` BEFORE the apply request leaves.
 // The answer is read by what it proves:
@@ -7,7 +10,9 @@
 //   - a known refusal that leaves the upload usable → back to `previewed`,
 //     the mapped text, and a deliberate Import again;
 //   - the upload is gone (404 staging_not_found) → record cleared, File step;
-//   - rolled back → record cleared, the text and Start over;
+//   - rolled back → record cleared; inside the wizard the Result step shows
+//     the undone form with the removed agents (onUndone, B2A-21), else the
+//     text and Start over here;
 //   - rollback incomplete → record cleared, the restart text;
 //   - anything else → the Outcome-unknown screen; the record stays
 //     `apply_sent` and the apply is never sent again.
@@ -22,9 +27,11 @@ import {
   isSessionRefusal,
   packageErrorMessage,
   packageErrorText,
+  packageUndoneDetails,
   PACKAGE_TEXT,
   refreshSession,
   type PackageImportPreview,
+  type PackageImportRemovedAgent,
   type PackageImportResult,
 } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
@@ -35,11 +42,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Spinner } from '@/components/ui/spinner'
 import { clearImportRecord, readImportRecord, updateImportRecord, writeImportRecord } from './importRecord'
 import { BusyNotice, InlineError, EXPORT_IMPORT_PATH, ImportOutcomeUnknown, StepHeading } from './shared'
+import { SeveralAgentsNotice } from './ImportPreviewStep'
 
 interface ImportConfirmStepProps {
   stagingId: string
   preview: PackageImportPreview
   onApplied: (result: PackageImportResult, workspaceName: string) => void
+  /**
+   * The apply was undone (500 import_rolled_back): the agents the undo
+   * removed, from the answer's details (empty when it names none).
+   */
+  onUndone?: (removed: PackageImportRemovedAgent[]) => void
   onBack: () => void
   /**
    * The step sends the person back to File (the upload is gone, or Start
@@ -62,6 +75,7 @@ export function ImportConfirmStep({
   stagingId,
   preview,
   onApplied,
+  onUndone,
   onBack,
   onToFile,
   onCancel,
@@ -119,6 +133,10 @@ export function ImportConfirmStep({
       }
       if (code === 'import_rolled_back') {
         clearImportRecord()
+        if (onUndone) {
+          onUndone(packageUndoneDetails(err)?.removed_with_work ?? [])
+          return
+        }
         setOutcome({ kind: 'rolled_back' })
         return
       }
@@ -193,20 +211,29 @@ export function ImportConfirmStep({
     )
   }
 
-  const willAdd = preview.will_add[0]
+  const willAdd = preview.will_add
+  const several = willAdd.length > 1
   const busy = apply.isPending || !!cancelling
 
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
       <StepHeading>Confirm</StepHeading>
-      {willAdd && (
+      {willAdd.length === 1 && (
         <p className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">
-          {willAdd.proposed_name}
+          {willAdd[0].proposed_name}
         </p>
+      )}
+      {several && (
+        <ul className="flex list-disc flex-col gap-[var(--space-1)] pl-[var(--space-4)] text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">
+          {willAdd.map((item) => (
+            <li key={item.source_id}>{item.proposed_name}</li>
+          ))}
+        </ul>
       )}
       <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
         Added as new. Existing agents are never changed.
       </p>
+      <SeveralAgentsNotice count={willAdd.length} />
 
       {workspacesQuery.isPending && (
         <div className="flex items-center gap-[var(--space-2)]">
@@ -248,7 +275,12 @@ export function ImportConfirmStep({
           <CalloutDescription>{cancelError}</CalloutDescription>
         </Callout>
       )}
-      {apply.isPending && <BusyNotice>Importing…</BusyNotice>}
+      {several && (
+        <Callout variant="warning">
+          <CalloutDescription>{PACKAGE_TEXT.lossWarning}</CalloutDescription>
+        </Callout>
+      )}
+      {apply.isPending && <BusyNotice>{several ? `Importing ${willAdd.length} agents…` : 'Importing…'}</BusyNotice>}
 
       <div className="flex flex-wrap gap-[var(--space-2)]">
         <Button variant="outline" disabled={busy} onClick={onBack}>

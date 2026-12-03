@@ -107,14 +107,15 @@ describe('/export-import — the page (US-1, landing)', () => {
   it('the landing shows the heading, Start export and Start import with their texts', () => {
     renderPage()
     expect(screen.getByRole('heading', { name: 'Export & Import' })).toBeInTheDocument()
-    expect(screen.getByText('Save one of your agents as a bundle file.')).toBeInTheDocument()
-    expect(screen.getByText('Add an agent from a bundle file.')).toBeInTheDocument()
+    expect(screen.getByText('Save one or more of your agents as a bundle file.')).toBeInTheDocument()
+    expect(screen.getByText('Add one or more agents from a bundle file.')).toBeInTheDocument()
   })
 
   it('an export wizard address opens the export Choose step', () => {
     mockSearch = { wizard: 'export' }
     renderPage()
-    expect(screen.getByText('A bundle holds one agent in this version.')).toBeInTheDocument()
+    // B2A-01: the Choose step's note is the 50-agent cap.
+    expect(screen.getByText('A bundle can hold up to 50 agents.')).toBeInTheDocument()
   })
 
   it('a forged ?wizard=import&step=result with no tab record claims nothing (D3-9a)', () => {
@@ -130,7 +131,8 @@ describe('/export-import — preselect (Dataset D3 rows 5–7, US-3.3)', () => {
   it('D3-5 preselect=agent:a-writer opens the choose step with Writer ticked', async () => {
     mockSearch = { wizard: 'export', preselect: 'agent:a-writer' }
     renderPage()
-    const chosen = await screen.findByRole('radio', { name: /Writer/ })
+    // B2A-01: the Choose step is a checkbox list.
+    const chosen = await screen.findByRole('checkbox', { name: /Writer/ })
     expect(chosen).toBeChecked()
   })
 
@@ -138,16 +140,100 @@ describe('/export-import — preselect (Dataset D3 rows 5–7, US-3.3)', () => {
     mockSearch = { wizard: 'export', preselect: 'agent:' }
     renderPage()
     await screen.findByText(/cannot be exported yet|is not an agent that can be exported/)
-    const radios = screen.queryAllByRole('radio')
-    expect(radios.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+    const boxes = screen.queryAllByRole('checkbox')
+    expect(boxes.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
   })
 
   it('D3-7 a non-agent preselect type ticks nothing and explains why', async () => {
     mockSearch = { wizard: 'export', preselect: 'skill:x' }
     renderPage()
     await screen.findByText(/cannot be exported yet|is not an agent that can be exported/)
-    const radios = screen.queryAllByRole('radio')
-    expect(radios.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+    const boxes = screen.queryAllByRole('checkbox')
+    expect(boxes.every((r) => !(r as HTMLInputElement).checked)).toBe(true)
+  })
+})
+
+// Visual-QA round 1 finding F1 (epic #1094 slice B2 gate), measured and
+// wheel-tested in the browser: the Choose list with 51 agents (2277 px) and
+// the Review with 5 agents (1453 px, Download at y=1397) cannot be scrolled
+// in a 900 px window — mouse wheel does nothing, the action buttons are
+// unreachable. The finding names the likely cause: the route wraps the page
+// in a plain div with no scroll area. The contract those measurements
+// define, as a jsdom-visible structure (jsdom has no layout engine): the
+// page's own content must sit inside a vertical scroll container. Written
+// against roles the page already renders — no data-testid is invented; if
+// the fix instead scrolls an outer shell element outside this route's tree,
+// the lead must expose a hook for it (reported, not silently assumed).
+// The Playwright row (tests/e2e/export-import-b2-visual.spec.ts) covers the
+// real-layout behaviour this structural proxy stands in for.
+const VERTICAL_SCROLL_STYLE =
+  /\boverflow-y-\[?(?:auto|scroll)\]?|\boverflow-\[?(?:auto|scroll)\]?/
+
+// The safe-area bottom pad the other full-screen scroll containers carry
+// (ProfileScreen.tsx::ProfileScreen, SkillsScreen.tsx): the exact literal
+// the convention uses, asserted as one class token so a different inset
+// fallback cannot pass for it.
+const SAFE_AREA_BOTTOM_PAD = 'pb-[env(safe-area-inset-bottom,var(--space-0))]'
+
+function carriesVerticalScroll(element: Element): boolean {
+  const classes = typeof element.className === 'string' ? element.className : ''
+  if (VERTICAL_SCROLL_STYLE.test(classes)) return true
+  const inline = (element as HTMLElement).style
+  return ['auto', 'scroll', 'overlay'].includes(inline.overflowY) || ['auto', 'scroll'].includes(inline.overflow)
+}
+
+/** The route's own tree (between the content and RTL's mount container) that can scroll vertically, or null. */
+function verticalScrollContainer(content: HTMLElement, container: HTMLElement): Element | null {
+  let node: Element | null = content
+  while (node && node !== container) {
+    if (carriesVerticalScroll(node)) return node
+    node = node.parentElement
+  }
+  return null
+}
+
+describe('/export-import — the page scrolls (visual-QA finding F1)', () => {
+  it('[RED] the landing content sits inside a vertical scroll container', () => {
+    const view = renderPage()
+    const content = screen.getByRole('heading', { name: 'Export & Import' })
+    const scroller = verticalScrollContainer(content, view.container)
+    expect(
+      scroller,
+      'no element between the landing content and the route root carries a vertical scroll style (overflow-y-auto or equivalent) — with content taller than the window the page cannot be scrolled (visual-QA finding F1)',
+    ).not.toBeNull()
+  })
+
+  it('[RED] the export wizard content sits inside a vertical scroll container', async () => {
+    mockSearch = { wizard: 'export' }
+    const view = renderPage()
+    // The Choose step is the finding's first broken state (51 agents, the
+    // Review button unreachable); the wrapper is shared by every step, so
+    // the checkbox is only the marker that the wizard is on screen.
+    const content = await screen.findByRole('checkbox', { name: /Writer/ })
+    const scroller = verticalScrollContainer(content, view.container)
+    expect(
+      scroller,
+      'no element between the Choose step and the route root carries a vertical scroll style (overflow-y-auto or equivalent) — with more agents than fit the window the list and the Review button cannot be scrolled to (visual-QA finding F1)',
+    ).not.toBeNull()
+  })
+
+  // Gate round 3 (frontend review F-R2-1): the same scroll container also
+  // carries the safe-area bottom pad the other full screens put on their
+  // scroll area (ProfileScreen.tsx::ProfileScreen, SkillsScreen.tsx line
+  // ~174): without it the page's bottom content can sit under a device home
+  // indicator on notched screens. The class value is the shared convention's
+  // exact literal. jsdom proves the CLASS only, never the device rendering —
+  // the real inset behaviour stays the visual/Playwright surface.
+  it('[RED] the page scroll container also carries the safe-area bottom pad class', () => {
+    const view = renderPage()
+    const content = screen.getByRole('heading', { name: 'Export & Import' })
+    const scroller = verticalScrollContainer(content, view.container)
+    expect(scroller, 'the F1 scroll container is present to receive the pad class').not.toBeNull()
+    const classes = typeof scroller!.className === 'string' ? scroller!.className.split(/\s+/) : []
+    expect(
+      classes,
+      'the scroll container carries the safe-area bottom pad exactly as ProfileScreen and SkillsScreen do (frontend review F-R2-1)',
+    ).toContain(SAFE_AREA_BOTTOM_PAD)
   })
 })
 
@@ -156,7 +242,7 @@ describe('/export-import — edition gating (US-1.4, fail closed)', () => {
     rememberIdentityMode('platform')
     renderPage()
     expect(screen.getByText('Export & Import is not available in this edition.')).toBeInTheDocument()
-    expect(screen.queryByText('Save one of your agents as a bundle file.')).toBeNull()
+    expect(screen.queryByText('Save one or more of your agents as a bundle file.')).toBeNull()
   })
 
   it('edition unknown (null): the same unavailable notice — fail closed', () => {
@@ -172,5 +258,83 @@ describe('/export-import — edition gating (US-1.4, fail closed)', () => {
     await new Promise((r) => setTimeout(r, 20))
     const packageCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/api/v1/packages/'))
     expect(packageCalls, 'the unavailable page sends no package request').toEqual([])
+  })
+})
+
+// Visual-QA round finding F2 (epic #1094 slice B2 gate, PM ruling corrected by
+// the Chief Architect): the Export & Import pages show no app header menu
+// button, so on a phone the page is a dead end — the sidebar (and with it
+// every other destination) is unreachable from here. The ruling's fix: the
+// page already uses the kit PageHeader (landing.tsx, landing and unavailable
+// states); pass the existing SidebarShowButton as its `leading` slot; the
+// wizard steps have no PageHeader, so they carry the menu button in the same
+// spot. ScreenHeader is being retired and is neither used nor asserted here.
+//
+// Oracles: the ruling above; the button is located the way its own tests
+// locate it (ScreenHeader.test.tsx "renders Show sidebar while the sidebar is
+// hidden" — getByRole('button', { name: 'Show sidebar' }); the component's
+// aria-label is its only accessible name, no testId is invented). The real
+// zustand sidebar store decides visibility: a fresh store is closed and
+// unpinned, so the button must render — nothing in this file mocks the
+// store. The leading slot is proven as the kit contract makes it visible in
+// jsdom: the button sits inside the PageHeader's own container
+// ([data-slot="page-header"], page-header.tsx) before the page title, and the
+// ORDER comparator is the button itself — the title must FOLLOW the button
+// (gate round 3, CHECK finding C5-1: comparing the header against the title
+// was tautological and passed with the button moved to a trailing actions
+// slot). The
+// title itself is the pre-existing heading — no second title is asserted
+// anywhere; the wizard-step row asserts the button alone, because the ruling
+// gives the wizard steps no PageHeader.
+describe('/export-import — the header menu button (visual-QA finding F2)', () => {
+  it('[RED] the landing carries the sidebar menu button in the page header row', () => {
+    const view = renderPage()
+    const button = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(screen.getAllByRole('button', { name: 'Show sidebar' })).toHaveLength(1)
+    const header = button.closest('[data-slot="page-header"]')
+    expect(
+      header,
+      'the menu button is not inside the PageHeader container — the ruling puts SidebarShowButton in the kit leading slot on the landing (visual-QA finding F2)',
+    ).not.toBeNull()
+    const title = screen.getByRole('heading', { name: 'Export & Import' })
+    expect(
+      button.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the page title must follow the menu button itself (the leading slot renders before the title) — a header-vs-title comparison would also pass with the button moved to a trailing actions slot',
+    ).toBeTruthy()
+    expect(view.container).toContainElement(button)
+  })
+
+  it('[RED] the unavailable state carries the sidebar menu button in the page header row', () => {
+    rememberIdentityMode('platform')
+    const view = renderPage()
+    const button = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(screen.getAllByRole('button', { name: 'Show sidebar' })).toHaveLength(1)
+    const header = button.closest('[data-slot="page-header"]')
+    expect(
+      header,
+      'the menu button is not inside the PageHeader container on the unavailable state — the ruling puts SidebarShowButton in the kit leading slot there too (visual-QA finding F2)',
+    ).not.toBeNull()
+    const title = screen.getByRole('heading', { name: 'Export & Import' })
+    expect(
+      button.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the page title must follow the menu button itself (the leading slot renders before the title) — a header-vs-title comparison would also pass with the button moved to a trailing actions slot',
+    ).toBeTruthy()
+    expect(view.container).toContainElement(button)
+  })
+
+  it('[RED] the export Choose step carries the sidebar menu button above its content', () => {
+    mockSearch = { wizard: 'export' }
+    const view = renderPage()
+    const button = screen.getByRole('button', { name: 'Show sidebar' })
+    expect(screen.getAllByRole('button', { name: 'Show sidebar' })).toHaveLength(1)
+    // The wizard steps have no PageHeader (the ruling), so no title and no
+    // page-header container is asserted here — the button's spot is proven
+    // against the step's first content marker instead.
+    const note = screen.getByText('A bundle can hold up to 50 agents.')
+    expect(
+      button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the menu button must sit above the Choose step content (the same spot the PageHeader states carry it)',
+    ).toBeTruthy()
+    expect(view.container).toContainElement(button)
   })
 })

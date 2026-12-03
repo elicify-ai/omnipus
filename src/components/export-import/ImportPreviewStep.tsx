@@ -1,9 +1,10 @@
 // ImportPreviewStep — what the bundle will add (spec "Import · Preview"):
-// the agent with the name it will get (and why it was renamed), skipped
+// every agent with the name it will get (and why it was renamed; B2A-11),
+// the one-after-another notice when more than one agent will be added, skipped
 // items, warnings, secrets to enter again, and until when the upload can be
 // imported. Cancel discards the upload (the wizard sends the one cancel and
 // reads its answer); Continue goes to Confirm.
-import type { PackageImportPreview } from '@/lib/api/packages'
+import { PACKAGE_TEXT, type PackageImportPreview } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { BusyNotice, StepHeading } from './shared'
@@ -15,6 +16,19 @@ const bodyText = 'text-[length:var(--type-body-compact-size)] text-[var(--color-
 export function localTime(iso: string): string {
   const date = new Date(iso)
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
+}
+
+/**
+ * The one-after-another notice (FR-5a): shown on Preview, Confirm and Result
+ * only when more than one agent is added (B2A-11).
+ */
+export function SeveralAgentsNotice({ count }: { count: number }) {
+  if (count <= 1) return null
+  return (
+    <Callout variant="info">
+      <CalloutDescription>{PACKAGE_TEXT.addedOneAfterAnother}</CalloutDescription>
+    </Callout>
+  )
 }
 
 /** Messages and items the server sent, each in its own text (Warnings). */
@@ -94,6 +108,8 @@ export function ImportPreviewStep({ preview, cancelError, cancelling, onCancel, 
           ))}
         </ul>
       </div>
+
+      <SeveralAgentsNotice count={preview.will_add.length} />
 
       {preview.skipped_elements.length > 0 && (
         <div className="flex flex-col gap-[var(--space-2)]">
