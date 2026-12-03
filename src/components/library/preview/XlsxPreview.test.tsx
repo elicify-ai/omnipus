@@ -347,6 +347,21 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
     expect(screen.queryByText('NaN')).toBeNull()
   })
 
+  it('unsupported-function, cyclic and external-reference formulas show their formula text on the drawn sheet (pta2-1c, X-6)', async () => {
+    // Manifest formulaText pins (testdata/fixtures.json, agent-formulas.xlsx,
+    // restated): Sales!H6 = XLOOKUP (not a function this preview knows),
+    // Sales!H4 = I4 and Sales!I4 = H4 (a cycle), Sales!H7 = [1]Sheet1!A1 (an
+    // external reference). A person must see each formula's text in its grid
+    // cell, never an empty cell or a made-up value.
+    renderXlsx()
+    await screen.findByTestId('office-preview-xlsx')
+    const expected = ['=XLOOKUP("North",A2:A10,F2:F10)', '=I4', '=H4', '=[1]Sheet1!A1']
+    for (const text of expected) {
+      const shown = await screen.findAllByText(text, undefined, { timeout: 10_000 })
+      expect(shown.some((el) => el.closest('[role="gridcell"]') !== null), `${text} is drawn inside a grid cell`).toBe(true)
+    }
+  })
+
   it('final colours from the rules engine are visible on the drawn cells', async () => {
     // Manifest cellIs pins for colour-rules.xlsx: Scores!D1 (the computed
     // 250) paints C6EFCE; Scores!C1 paints FFC7CE fill with 9C0006 font.

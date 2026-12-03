@@ -79,6 +79,21 @@ type script struct {
 	// host outcome for a file its viewer could not draw) after the render
 	// input arrives, instead of "rendered". The page sends no reason text.
 	PageFails bool `json:"pageFails"`
+	// Sheets, for Format "xlsx", are the sheet facts the real host page
+	// writes on each [data-office-page] element (data-sheet-name,
+	// data-rows-shown, data-cols-shown, data-rows-total, data-cols-total;
+	// src/office-render/xlsx.ts). Entry i describes page i; absent entries
+	// leave those fields empty, as before.
+	Sheets []scriptSheet `json:"sheets,omitempty"`
+}
+
+// scriptSheet is one sheet's facts for the boxes answer.
+type scriptSheet struct {
+	Name      string `json:"name"`
+	RowsShown int    `json:"rowsShown"`
+	ColsShown int    `json:"colsShown"`
+	RowsTotal int    `json:"rowsTotal"`
+	ColsTotal int    `json:"colsTotal"`
 }
 
 // hostPageState is the simulated render page's protocol state.
@@ -339,10 +354,14 @@ func scriptedBoxes() [][]string {
 			w, h = 794, 1123 // A4 at 96 dpi
 			aspect = strconv.FormatFloat(h/w, 'f', 6, 64)
 		}
-		boxes = append(boxes, []string{
+		sheet := []string{"", "", "", "", ""}
+		if scr.Format == "xlsx" && i < len(scr.Sheets) {
+			s := scr.Sheets[i]
+			sheet = []string{s.Name, strconv.Itoa(s.RowsShown), strconv.Itoa(s.ColsShown), strconv.Itoa(s.RowsTotal), strconv.Itoa(s.ColsTotal)}
+		}
+		boxes = append(boxes, append([]string{
 			fmtNumber(0), fmtNumber(y), fmtNumber(w), fmtNumber(h), aspect,
-			"", "", "", "", "",
-		})
+		}, sheet...))
 		y += h + 24 // the page's vertical gap between documents pages
 	}
 	return boxes

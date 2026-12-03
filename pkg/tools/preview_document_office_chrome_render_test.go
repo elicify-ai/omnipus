@@ -254,6 +254,18 @@ type fakeChromeScript struct {
 	// PageFails makes the simulated host page report "failed" for the
 	// render input (the double's scripted outcome; see its package doc).
 	PageFails bool `json:"pageFails"`
+	// Sheets: the per-page sheet facts the double reports for xlsx (see the
+	// double's scriptSheet).
+	Sheets []fakeChromeSheet `json:"sheets,omitempty"`
+}
+
+// fakeChromeSheet mirrors the double's scriptSheet.
+type fakeChromeSheet struct {
+	Name      string `json:"name"`
+	RowsShown int    `json:"rowsShown"`
+	ColsShown int    `json:"colsShown"`
+	RowsTotal int    `json:"rowsTotal"`
+	ColsTotal int    `json:"colsTotal"`
 }
 
 // buildFakeChrome compiles the CDP pipe test double on demand
@@ -582,4 +594,92 @@ func TestPreviewDocument_OfficeChromeCrash_LaunchFailureIsHonestRendererFailed(t
 	require.Empty(t, doc.PDF, "no converted PDF is produced for Office input on any stage-2 path (R2.12)")
 	require.Empty(t, doc.Thumbnails)
 	require.Empty(t, doc.Pages)
+}
+
+// --- Excel picture for an agent, request to capture (pta3-agentpic) ----------
+//
+// pta-r3-707d74838.md asked for request-to-capture coverage of the agent's
+// Excel picture once the Go allow-list accepts xlsx (it does at this head:
+// preview_document.go case ".pdf", ".docx", ".xlsx", ".pptx";
+// browser.officeRenderPageFormats has "xlsx"). Only the failure row existed.
+// This row runs preview_document on a real .xlsx through the real renderer
+// and the Chrome double, scripted with the sheet facts the host page writes
+// (two sheets), and checks end to end: a real cell's text reaches the agent
+// (pkg/docextract's text form), each sheet picture is a real PNG in order,
+// each picture's line names its sheet and the rows/columns shown, and the
+// display record is complete.
+func TestPreviewDocument_OfficeXlsx_AgentPictureCarriesCellSheetAndPageMetadata(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OMNIPUS_HOME", home)
+	installOfficeRenderer(t)
+	bin := buildFakeChrome(t)
+	cdpLog := installFakeChromeDouble(t, home, bin, "xlsx", 2)
+	// Re-script the double with the two sheets' facts (same file the
+	// installer wrote; the double reads it at start).
+	script, err := json.Marshal(fakeChromeScript{
+		Log: cdpLog, HostPage: true, Format: "xlsx", Pages: 2,
+		Sheets: []fakeChromeSheet{
+			{Name: "Revenue Q4", RowsShown: 1, ColsShown: 2, RowsTotal: 1, ColsTotal: 2},
+			{Name: "Notes", RowsShown: 40, ColsShown: 12, RowsTotal: 900, ColsTotal: 30},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(managedChromePath(home)), "fakechrome.script.json"), script, 0o600))
+
+	svc := newStage2TestService(t, home)
+	store := media.NewFileMediaStoreWithCleanup(media.MediaCleanerConfig{Enabled: true, MaxAge: time.Nanosecond, Interval: time.Hour})
+	t.Cleanup(store.Stop)
+	ws := t.TempDir()
+	tool := tools.NewPreviewDocumentTool(ws, true, tools.WithPreviewService(svc))
+	tool.SetMediaStore(store)
+
+	data := makeStage2Xlsx(t, "Revenue", "Total")
+	wantText, wantOK, wantReason := docextract.ExtractBytes(data, "", "book.xlsx")
+	require.True(t, wantOK, "fixture must extract through pkg/docextract: %s", wantReason)
+	require.Contains(t, wantText, "Revenue", "instrument: the fixture's real cell A1 is in the extractor's text")
+	path := filepath.Join(ws, "book.xlsx")
+	require.NoError(t, os.WriteFile(path, data, 0o600))
+
+	got := tool.Execute(renderContext(t), map[string]any{"file": path})
+	t.Cleanup(func() {
+		if t.Failed() {
+			if b, rerr := os.ReadFile(cdpLog); rerr == nil {
+				t.Logf("fakechrome CDP conversation:\n%s", b)
+			}
+		}
+	})
+	require.False(t, got.IsError, "an agent xlsx preview renders sheet pictures; got: %s", got.ForLLM)
+	require.NotNil(t, got.DocumentPreview)
+	doc := got.DocumentPreview
+	require.Empty(t, doc.PDF, "an Excel file never reaches the model as a PDF")
+
+	// A real cell: the agent's text form is the extractor's, byte for byte,
+	// and carries the workbook's cell text.
+	require.Equal(t, wantText, doc.Text, "the text form is pkg/docextract's (ruling Q1)")
+	require.Contains(t, doc.Text, "Revenue")
+	require.Contains(t, doc.Text, "Total")
+
+	// Page metadata: one real PNG per sheet, in order, and a complete record.
+	require.Len(t, doc.Pages, 2, "one picture per sheet")
+	for i, p := range doc.Pages {
+		require.Equal(t, i+1, p.Number, "sheet pictures stay in sheet order")
+		_, decErr := png.Decode(bytes.NewReader(p.PNG))
+		require.NoError(t, decErr, "sheet picture %d is a real PNG", i+1)
+	}
+	require.Equal(t, "complete", doc.Record.Outcome)
+	require.Equal(t, 1, doc.Record.FirstPage)
+	require.Equal(t, 2, doc.Record.LastPage)
+	require.Equal(t, 2, doc.Record.PageCount)
+	require.Contains(t, got.ForLLM, "thumbnails stored: 2 of 2")
+
+	// Sheet identity: each picture's line names its sheet and what it shows
+	// (ruling Q5 line, browser.excelSheetNote).
+	require.Contains(t, got.ForLLM, "sheet 1 (Revenue Q4): first 1 rows and 2 columns shown; read_file has all cells")
+	require.Contains(t, got.ForLLM, "sheet 2 (Notes): first 40 rows and 12 columns shown; read_file has all cells")
+
+	// The workbook reached the page as xlsx and the page reported rendered.
+	logData, err := os.ReadFile(cdpLog)
+	require.NoError(t, err)
+	require.Contains(t, string(logData), "eval:render-input format=xlsx -> rendered")
+	requireRealCDPConversation(t, cdpLog)
 }

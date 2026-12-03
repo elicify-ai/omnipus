@@ -510,12 +510,44 @@ describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () =>
     )
   })
 
+  it('a 1904-system workbook keeps a STORED date-formula result: not recalculated, not replaced, and dependants read it (cr3-R2-1c)', () => {
+    // A1 = DATE(2026,1,1) with its stored result. In the 1904 system the
+    // serial of 2026-01-01 is the 1900 serial 46023 minus the 1,462-day
+    // offset = 44561 (derived by hand: 2026-01-01 = 46023 in the 1900
+    // system, see the NOW/TODAY row). A stored result is the file's own
+    // answer in the file's own date system: the piece must not recalculate
+    // it (the parser would answer in the 1900 system) and must not replace
+    // it with formula text. A2 = A1+1 has no stored result and no date
+    // function, so it calculates from the stored 44561 -> 44562.
+    const wb: XlsxWorkbookInput = {
+      date1904: true,
+      sheets: [
+        {
+          name: 'S',
+          usedRows: 2,
+          usedCols: 1,
+          cells: [{ ref: 'A1', formula: '=DATE(2026,1,1)', value: 44561 }, fcell('A2', 'A1+1')],
+        },
+      ],
+    }
+    const onComputed = vi.fn()
+    const r = fillMissingFormulaResults(wb, 'S', { onComputed })
+    expect(r.values['A1'], 'the stored date result is not recalculated (no new value for A1)').toBeUndefined()
+    expect(r.formulaTextRefs, 'the stored date result is not replaced by formula text').not.toContain('A1')
+    expect(r.reasons['A1'], 'no date-system refusal for a STORED result').toBeUndefined()
+    expect(r.values['A2'], 'the dependant reads the stored 1904 serial 44561 -> 44562').toBe(44562)
+    expect(r.formulaTextRefs).toEqual([])
+  })
+
   it('N1: a too-deep chain met from another sheet is not cached as failed — Data fills, and Summary refills to 200 (sfh r1)', () => {
     // The round-1 bug: Summary!A1 = Data!D200 walked the 199-deep running
     // balance, hit the depth limit, and the cascade CACHED D136..D200 as
     // failed, so the Data sheet then showed them as formula text for good.
     // The fix: a too-deep failure is not cached; Data calculates every cell
     // (D200 = 200), and a Summary refill sees the same 200.
+    // cr3-R2-1b (round 3): the production pipeline fills Summary ONCE, first;
+    // that first result is what a person sees, so it is asserted too (200,
+    // no formula-text fallback), and the refill must agree with it.
     const dataCells: Cell[] = [cell('D1', 1)]
     for (let n = 2; n <= 200; n++) dataCells.push(fcell(`D${n}`, `D${n - 1}+1`))
     const wb: XlsxWorkbookInput = {
@@ -525,7 +557,9 @@ describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () =>
       ],
     }
     const calc = createWorkbookCalculation(wb)
-    calc.fillSheet('Summary')
+    const firstSummary = calc.fillSheet('Summary')
+    expect(firstSummary.values['A1'], 'the FIRST Summary pass (the one the pipeline shows) calculates Data!D200 = 200').toBe(200)
+    expect(firstSummary.formulaTextRefs, 'the first Summary pass has no formula-text fallback').toEqual([])
     const data = calc.fillSheet('Data')
     expect(data.values['D200'], 'the deepest cell of the running balance calculates').toBe(200)
     for (let n = 2; n <= 200; n += 41) {
@@ -533,6 +567,7 @@ describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () =>
     }
     const summary = calc.fillSheet('Summary')
     expect(summary.values['A1'], 'the refilled Summary shows the same 200').toBe(200)
+    expect(summary.values, 'the refill agrees with the first pass').toEqual(firstSummary.values)
   })
 
   it('a 200-cell loop ENDS: every cell falls to formula text with reason cycle or dependency (X-B3)', () => {
