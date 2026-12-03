@@ -13,7 +13,9 @@ import (
 // notification centre (notifications spec §8.1, "Task outcome source"). Kind
 // is one of task_started, task_finished, task_failed, schedule_finished,
 // schedule_failed. Cause is the neutral cause sentence of a failure, never
-// the task's raw result text.
+// the task's raw result text. SessionID is the task session the execution
+// ran in, captured at dispatch with RunID (§7.6: a task target carries run_id
+// and session_id when a run exists).
 // not-wire-format
 type TaskNotificationEvent struct {
 	Kind        generated.NotificationKind
@@ -21,6 +23,7 @@ type TaskNotificationEvent struct {
 	TaskTitle   string
 	WorkspaceID string
 	RunID       string
+	SessionID   string
 	PlanID      string
 	AgentID     string
 	Cause       string
@@ -161,7 +164,7 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
 func (o taskDispatchOrigin) event(kind generated.NotificationKind, taskID, cause string) TaskNotificationEvent {
 	return TaskNotificationEvent{
 		Kind: kind, TaskID: taskID, TaskTitle: o.title, WorkspaceID: o.workspaceID,
-		RunID: o.runID, PlanID: o.planID, AgentID: o.agentID, Cause: cause,
+		RunID: o.runID, SessionID: o.sessionID, PlanID: o.planID, AgentID: o.agentID, Cause: cause,
 	}
 }
 
