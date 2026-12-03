@@ -60,10 +60,14 @@ vi.mock('@/components/ui/popover', () => {
 
 const FLAT_MODELS = ['claude-3-haiku', 'claude-3-sonnet']
 
-/** The sr-only description paragraph the combobox points at via aria-describedby. */
+/** The sr-only description paragraph, reached the way the component wires it:
+ * the popover content carries aria-describedby → the sr-only <p>
+ * (model-selector.tsx, "the combobox has an accessible name and description"). */
 function description(): string {
-  const describedBy = screen.getByRole('combobox').getAttribute('aria-describedby')
-  expect(describedBy, 'the picker must describe itself for screen readers').toBeTruthy()
+  const content = document.querySelector<HTMLElement>('[data-testid="popover-content"]')
+  expect(content, 'the picker popover renders in the stub so the description exists').toBeTruthy()
+  const describedBy = content?.getAttribute('aria-describedby')
+  expect(describedBy, 'the popover content must carry the description association').toBeTruthy()
   const el = document.getElementById(describedBy as string)
   expect(el, 'aria-describedby must point at a rendered element').toBeTruthy()
   return el?.textContent ?? ''

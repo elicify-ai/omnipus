@@ -20,6 +20,13 @@
 // barrel (so the session-switch history release of src/store/chat.ts runs),
 // real sendMessage/handleFrame; replaced edge: the socket sender only
 // (uf1_first-send-correlation precedent).
+//
+// Arrange mechanics mirror chat.first-message-foreign-ids.test.ts (the
+// #1090 pack): enterNewChat BEFORE A's first send (a first send exists only
+// under a new-chat origin), the store's setConnection/setConnected actions,
+// fake timers with a fixed NOW for queue timestamps, and the fuller
+// sendMessage options object. Those are mechanisms, not expectations — the
+// assertions below stay issue-derived.
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import type { WsConnection } from '@/lib/ws'
@@ -27,6 +34,7 @@ import { useChatStore } from '@/store/chat'
 import { getPendingFirstSend } from '@/store/chat/first-send'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
+import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { enterNewChat } from '@/store/session/newChatKey'
 import { queryClient } from '@/lib/queryClient'
@@ -40,11 +48,10 @@ const A_TEXT = 'First message of chat A.'
 const B_TEXT = 'First message of chat B.'
 const A_FOLLOWUP = 'Follow-up queued in confirmed chat A.'
 const B_FOLLOWUP = 'Follow-up typed while chat B was unconfirmed.'
+const NOW = '2026-12-03T12:00:00.000Z'
 
 function resetStores() {
   act(() => {
-    useChatStore.setState(useChatStore.getInitialState(), true)
-    useConnectionStore.setState(useConnectionStore.getInitialState(), true)
     useWorkspacesStore.setState(useWorkspacesStore.getInitialState(), true)
     useSessionStore.setState({
       ...useSessionStore.getInitialState(),
@@ -54,9 +61,26 @@ function resetStores() {
       attachedTaskTitle: null,
       sessionByWorkspace: {},
     }, true)
+    useChatStore.setState(useChatStore.getInitialState(), true)
+    useConnectionStore.setState(useConnectionStore.getInitialState(), true)
+    useUiStore.setState(useUiStore.getInitialState(), true)
+    localStorage.clear()
+    sessionStorage.clear()
   })
   queryClient.clear()
 }
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(NOW)
+  resetStores()
+})
+
+afterEach(() => {
+  resetStores()
+  vi.clearAllTimers()
+  vi.useRealTimers()
+})
 
 /** Owned follow-up items (typed under an unconfirmed first send) across both queue lists. */
 function ownedItems(clientId: string) {
@@ -68,29 +92,42 @@ function ownedItems(clientId: string) {
 }
 
 describe('#1836: a late duplicate receipt for chat A must not orphan pending chat B', () => {
-  beforeEach(resetStores)
-  afterEach(resetStores)
-
   it("keeps B's pending first send and delivers B's follow-ups once B is confirmed", () => {
     const sender = { send: vi.fn<WsConnection['send']>().mockReturnValue(true) }
+    // Chat A exists under its own new-chat origin (a first send requires it).
+    let aKey = ''
     act(() => {
-      useConnectionStore.setState({ connection: sender as unknown as WsConnection, isConnected: true })
+      useConnectionStore.getState().setConnection(sender as unknown as WsConnection)
+      useConnectionStore.getState().setConnected(true)
       useWorkspacesStore.setState({ activeWorkspaceId: WORKSPACE })
+      useChatStore.setState({ pendingAutoApproveChoice: false })
+      aKey = enterNewChat(WORKSPACE, 'mia')
     })
+    expect(aKey, 'fixture: chat A opened under a new-chat key').toBeTruthy()
 
-    // Step 1: A's first send, then its correlated confirmation.
+    // Step 1: A's first send, then its correlated confirmation — the save
+    // receipt is a message_status 'received' (session_started alone only
+    // moves the pending send to checking_chat; the #1090 pack is the
+    // mechanism precedent).
     act(() => {
       useChatStore.getState().sendMessage(A_TEXT, { clientMessageId: A_CID })
-    })
-    act(() => {
       useChatStore.getState().handleFrame({ type: 'session_started', session_id: A_SID, client_message_id: A_CID, agent_id: 'mia' })
+      useChatStore.getState().handleFrame({ type: 'message_status', session_id: A_SID, client_message_id: A_CID, state: 'received' })
     })
-    const aRow = useChatStore.getState().sessionsById[A_SID]?.messagesById[A_CID]
-    expect(aRow?.firstSendStatus, 'fixture: chat A is confirmed saved').toBe('saved')
+    const aRow = useChatStore.getState().messagesById[A_CID]
+    expect(aRow?.deliveryStatus, 'fixture: chat A is confirmed saved').toBe('received')
     expect(useChatStore.getState().pendingFirstSend, 'fixture: A no longer pending').toBeNull()
 
-    // Step 1 (cont.): follow-ups queued in A while its turn streams.
+    // Step 1 (cont.): A's answer turn starts (turn_started flips the chat to
+    // streaming), so the follow-up a person types now QUEUES in A — the
+    // issue's "follow-ups queued in A" (mechanism: turn-started-frames.ts;
+    // the issue supplies the expectation).
     act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'turn_started',
+        session_id: A_SID,
+        active_turn: { turn_id: 'ta-1836-turn-a', agent_id: 'mia' },
+      })
       useChatStore.getState().sendMessage(A_FOLLOWUP)
     })
     expect(
@@ -108,7 +145,7 @@ describe('#1836: a late duplicate receipt for chat A must not orphan pending cha
     expect(bKey, 'fixture: chat B opened through its new-chat key').toBeTruthy()
     expect(useChatStore.getState().pendingFirstSend?.clientMessageId, 'fixture: B is the pending first send').toBe(B_CID)
     expect(
-      useChatStore.getState().sessionsById[A_SID]?.messagesById[A_CID],
+      useChatStore.getState().messagesById[A_CID],
       'fixture: A\'s first-send row is no longer in its released bucket',
     ).toBeUndefined()
 

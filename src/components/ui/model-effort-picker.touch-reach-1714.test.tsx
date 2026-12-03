@@ -23,11 +23,10 @@
 import { describe, expect, it, vi, beforeAll, beforeEach } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactElement } from 'react'
-import { QueryClient } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { EffortControl } from './model-effort-picker'
 import { ModelFooter } from '@/components/chat/ModelFooter'
-import { fetchProvidersCatalog } from '@/lib/api'
-import type { ProvidersCatalog } from '@/lib/providersCatalogQuery'
+import { fetchProvidersCatalog, type ProvidersCatalog } from '@/lib/api'
 import type { EffortRecord } from '@/lib/api/generated/asyncapi-types'
 
 beforeAll(() => {
@@ -70,7 +69,8 @@ function makeCatalog(models: Record<string, { levels?: string[] | null; switch?:
 const CATALOG = makeCatalog({ 'budget-only-model-1714': { levels: [], switch: false } })
 
 function renderWithCatalog(ui: ReactElement) {
-  return render(<QueryClient client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClient>)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
 }
 
 const MUTED_TEXT = "Omnipus can't change effort for this model."
