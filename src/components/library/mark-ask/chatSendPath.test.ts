@@ -35,7 +35,7 @@ import { useChatStore } from '@/store/chat'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useConnectionStore } from '@/store/connection'
 import type { LibraryEntry } from '@/lib/api'
-import type { MessageFrame } from '@/lib/api/generated/asyncapi-types'
+import type { ClientFrame, MessageFrame } from '@/lib/api/generated/asyncapi-types'
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
@@ -61,7 +61,10 @@ const mockUploadFiles = vi.mocked(uploadFiles)
 const mockFetchLibraryEntries = vi.mocked(fetchLibraryEntries)
 
 // The socket edge: every wire frame both sends put out is captured here.
-const sendFrameSpy = vi.fn(() => true)
+const sendFrameSpy = vi.fn((frame: ClientFrame) => {
+  void frame
+  return true
+})
 
 function makeEntry(overrides: Partial<LibraryEntry> = {}): LibraryEntry {
   return {
@@ -78,18 +81,24 @@ function makeEntry(overrides: Partial<LibraryEntry> = {}): LibraryEntry {
 
 const PATH = 'reports/q4/plan.xlsx'
 const PLACE = 'Sheet "Sales", cells B2:F11'
-const CONTENT = ['Q1 | Q2 | Q3', '12 | 47 | 83']
+// The marked content as the wrapper hands it over: one line per row, cells
+// separated by " | " (place.ts::formatExcelContent).
+const CONTENT = 'Q1 | Q2 | Q3\n12 | 47 | 83'
 const REQUEST = 'Move the totals row under the December column'
 const CONTROL_TEXT = 'An ordinary typed message.'
 
 function resetStreamingBucket(): void {
   // The ordinary send flips the target bucket's isStreaming (its own turn
   // starts); the next send would then take the mid-turn steering branch.
-  // Resetting the bucket keeps both sends on the same ordinary branch so the
-  // key-set comparison compares like with like.
+  // REUSE the bucket the control send itself created — every field the
+  // store's real code reads (history state, message arrays) is then the
+  // store's own shape, not a hand-made stub (a stub broke the first run in
+  // history-live.ts) — and flip only the streaming flag.
+  const bucket = useChatStore.getState().sessionsById['sess-1']
+  if (!bucket) return
   useChatStore.setState({
     isStreaming: false,
-    sessionsById: { 'sess-1': { id: 'sess-1', messageOrder: [], messagesById: {} } as never },
+    sessionsById: { 'sess-1': { ...bucket, isStreaming: false } } as never,
   })
 }
 
@@ -145,7 +154,7 @@ describe('the PM condition — the ask rides the existing chat-send path unchang
     // Legibility of the same claim (distinct failure messages per block):
     expect(ask.content).toContain(PATH)
     expect(ask.content).toContain(PLACE)
-    expect(ask.content).toContain(`> ${CONTENT[0]}`)
+    expect(ask.content).toContain(`> ${CONTENT.split('\n')[0]}`)
     expect(ask.content).toContain(REQUEST)
 
     // NO media refs: the wire `media` field must be absent (Q136 — no picture).

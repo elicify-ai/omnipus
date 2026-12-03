@@ -28,22 +28,33 @@
 // (captured session, text-only — no media refs), M-12's abort (nothing is
 // half-sent: an aborted submit never lands a message).
 //
-// Assumed module: ./submitMarkAsk.ts (RED — does not exist yet; second-pass
-// assumption, listed in the lane C report):
-//   submitMarkAsk({ entry, place, content, request, sessionId, agentId,
-//                   workspaceId, signal? }) → Promise<void>
-//     content: string[] — the marked content's lines (markedContent.test.ts);
-//     file/PNG parameter REMOVED (Q136).
+// RECONCILIATION (second pass, same test author; implementation by lane C
+// landed as 34af96d18/61e567c84/17e62e114): the pack's assumed content shape
+// was string[]; the landed submitMarkAsk takes the marked content as one
+// STRING (place.ts::formatExcelContent output) plus an optional context
+// line — rows reshaped to the landed signature, no oracle weakened. The
+// refusal messages the pack pinned with noun-level regexes are matched by the
+// landed MARK_ASK_TEXT constants; one row was ADDED for the landed
+// not-connected refusal (US-M3's "cannot be sent … told plainly", the
+// annotate flow's own offline refusal).
+//
+// Module (landed): ./submitMarkAsk.ts
+//   submitMarkAsk({ entry, place, request, context?, content?, sessionId,
+//                   agentId, workspaceId, signal? }) → Promise<void>
+//     content: string — the marked content's text; file/PNG parameter
+//     REMOVED (Q136).
 //   MarkAskBusyError — thrown for the busy refusal (annotate precedent);
-//   other refusals throw Error subclasses whose messages name the cause.
+//   MarkAskDriftError — thrown for the drift refusals; other refusals throw
+//   Error subclasses whose messages name the cause.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { submitMarkAsk, MarkAskBusyError } from './submitMarkAsk'
 import { composeAskMessage } from './composeAskMessage'
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useConnectionStore } from '@/store/connection'
+import { queryClient } from '@/lib/queryClient'
 import type { LibraryEntry } from '@/lib/api'
 
 // uploadFiles rides the api barrel (@/lib/api); fetchLibraryEntries lives in
@@ -91,7 +102,9 @@ function makeEntry(overrides: Partial<LibraryEntry> = {}): LibraryEntry {
 
 const PATH = 'reports/q4/plan.xlsx'
 const PLACE = 'Sheet "Sales", cells B2:F11'
-const CONTENT = ['Q1 | Q2 | Q3', '12 | 47 | 83']
+// The marked content as the wrapper hands it over: one line per row, cells
+// separated by " | " (place.ts::formatExcelContent).
+const CONTENT = 'Q1 | Q2 | Q3\n12 | 47 | 83'
 const REQUEST = 'Move the totals row under the December column'
 
 function baseParams(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -123,6 +136,12 @@ describe('submitMarkAsk', () => {
     mockFetchLibraryEntries.mockResolvedValue([makeEntry()]) // unchanged listing by default
   })
 
+  afterEach(() => {
+    // The workspace row seeds the session cache; nothing else may inherit it.
+    queryClient.removeQueries({ queryKey: ['sessions'] })
+    queryClient.removeQueries({ queryKey: ['session-detail'] })
+  })
+
   describe('refusals happen before anything is sent (M-B5, M-7)', () => {
     it('refuses when no chat is open (empty session) and never uploads or sends', async () => {
       await expect(submitMarkAsk(baseParams({ sessionId: '' }) as never)).rejects.toThrow(/no (active )?chat/i)
@@ -149,10 +168,22 @@ describe('submitMarkAsk', () => {
     })
 
     it('refuses when the open chat belongs to a different workspace than the file, before sending', async () => {
-      useChatStore.setState({ sessionsById: { 'sess-1': { id: 'sess-1', workspace_id: 'ws-9' } as never } })
+      // The workspace guard reads the session's LOADED metadata from the
+      // query cache (outbound-lifecycle.ts::loadedSessionWorkspaceId), not
+      // from the chat bucket — seed the cache the way the app loads it
+      // (send-binding production-gaps test precedent).
+      queryClient.setQueryData(['sessions'], [{ id: 'sess-1', agent_id: 'agent-1', workspace_id: 'ws-9', title: 'Another workspace' }])
 
       await expect(submitMarkAsk(baseParams() as never)).rejects.toThrow(/different workspace|another workspace/i)
       expect(mockUploadFiles).not.toHaveBeenCalled()
+      expect(sendMessageSpy).not.toHaveBeenCalled()
+    })
+
+    it('refuses when the connection is down, before sending (US-M3: told plainly, nothing half-sent)', async () => {
+      useConnectionStore.setState({ isConnected: false, connection: null as never })
+
+      await expect(submitMarkAsk(baseParams() as never)).rejects.toThrow(/not connected|reconnect|connection/i)
+      expect(mockFetchLibraryEntries).not.toHaveBeenCalled()
       expect(sendMessageSpy).not.toHaveBeenCalled()
     })
   })

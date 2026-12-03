@@ -14,46 +14,32 @@
 //     no upload or picture at all — the pass-1 note "picture OUT until the
 //     founder answers" is resolved: the answer is NO, so the 2,000 px / 2 MB
 //     picture caps are permanent non-requirements, not withheld rows).
-//   • NEW second pass (Chief Architect ruling 3 Dec 10:59Z): the marked
-//     CONTENT itself travels as text and is cut at 8,000 characters — the
-//     number the ruling pins, so the exported constant is exact.
+//   • The second pass's marked-CONTENT cap (ruling 3 Dec 10:59Z: cut at
+//     8,000 characters) lives at its landed seam — place.ts
+//     (MARK_CONTENT_MAX / capMarkedContent), tested in place.test.ts.
 //
-// Assumed module: ./limits.ts (RED — does not exist yet; assumption listed
-// in the lane C report, extended in the second pass). `countRangeCells`
-// counts cells of an inclusive A1-style range (the viewer-reported selection
-// shape, M-3/M-B1).
+// Assumed module (landed): ./limits.ts. `countRangeCells` counts cells of an
+// inclusive A1-style range (the viewer-reported selection shape, M-3/M-B1).
 
 import { describe, it, expect } from 'vitest'
 import {
   EXCEL_CELL_LIMIT,
-  MARKED_CONTENT_CHAR_LIMIT,
   WORD_SELECTION_CHAR_LIMIT,
   countRangeCells,
   isExcelSelectionTooLarge,
   isWordSelectionTooLong,
 } from './limits'
 
-// Spreadsheet column letters, 0-based: 0→A, 25→Z, 26→AA, 199→GR.
-function colName(i: number): string {
-  let s = ''
-  let n = i + 1
-  while (n > 0) {
-    const r = (n - 1) % 26
-    s = String.fromCharCode(65 + r) + s
-    n = Math.floor((n - 1) / 26)
-  }
-  return s
-}
-
-// A range covering exactly n cells: full rows of 200 columns (Excel's real
-// grid is wide enough for every row built here), so AS-M7's 40,000-cell
-// selection is a 200×200 block, not an impossible 40,000-column row.
+// A range covering EXACTLY n cells. RECONCILIATION FIX (second pass): an
+// A1-style range is always a full RECTANGLE, so no formula over full-width
+// rows lands exactly on an arbitrary n — the pass-1 builder missed by whole
+// rows (a 10,001-cell selection came out as 51 cells), which the first real
+// run against the landed limits.ts exposed. A ONE-COLUMN rectangle is exact
+// for every n: A1:A{n} is n cells, and AS-M7's 40,000-cell selection is the
+// 1×40,000 rectangle, not an impossible 40,000-column row. The cap decision
+// reads only the count, so width carries no oracle weight.
 function rangeOfCells(n: number): string {
-  const cols = 200
-  const rows = Math.ceil(n / cols)
-  const remainder = n % cols
-  const lastCol = remainder === 0 ? colName(cols - 1) : colName(remainder - 1)
-  return `A1:${lastCol}${rows}`
+  return `A1:A${n}`
 }
 
 describe('limits — Excel cell cap (M-10: constant in [2,000, 10,000], "may not exceed")', () => {
@@ -115,11 +101,5 @@ describe('limits — Word character cap (M-10: exactly 5,000 characters)', () =>
 
   it('a selection of 5,001 characters is too long (max+1)', () => {
     expect(isWordSelectionTooLong('x'.repeat(5001))).toBe(true)
-  })
-})
-
-describe('limits — marked-content cap (ruling 3 Dec 10:59Z: content is cut at 8,000 characters)', () => {
-  it('the exported content cap is exactly 8,000 — the number the ruling pins', () => {
-    expect(MARKED_CONTENT_CHAR_LIMIT).toBe(8000)
   })
 })
