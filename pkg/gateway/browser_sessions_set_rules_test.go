@@ -387,7 +387,7 @@ func TestBrowserSessions_MintCountsAsUse(t *testing.T) {
 		n1 := f.login("") // 09:00; evicts the 08:01 sign-in; makes no request
 		bsRequireRefused(t, f.do(http.MethodGet, bsValidatePath, jars[0], "", nil, false),
 			"the 08:01 sign-in was ended by N1")
-		n2 := f.login("") // 09:01; the mint itself is the use
+		f.login("") // N2, 09:01; the mint itself is the use
 		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, n1, "", nil, false),
 			"N1 stays: N2's mint saw N1's mint as its use (R2-MAJ-008)")
 		bsRequireRefused(t, f.do(http.MethodGet, bsValidatePath, jars[1], "", nil, false),

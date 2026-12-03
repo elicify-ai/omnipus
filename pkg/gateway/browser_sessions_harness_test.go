@@ -28,7 +28,6 @@ package gateway
 // previewed-page navigation.
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -554,13 +553,13 @@ func bsEndPath(id string) string { return bsEndPathPrefix + id }
 const bsValidatePath = "/api/v1/auth/validate"
 
 // bsRequireAuthed asserts a probe request is authenticated (HTTP 200).
-func bsRequireAuthed(t *testing.T, rec *httptest.ResponseRecorder, what string) {
+func bsRequireAuthed(t *testing.T, rec *httptest.ResponseRecorder, what string, args ...any) {
 	t.Helper()
-	require.Equalf(t, http.StatusOK, rec.Code, "%s must be signed in (got %d: %s)", what, rec.Code, rec.Body.String())
+	require.Equalf(t, http.StatusOK, rec.Code, "%s must be signed in (got %d: %s)", fmt.Sprintf(what, args...), rec.Code, rec.Body.String())
 }
 
 // bsRequireRefused asserts a probe request is refused 401.
-func bsRequireRefused(t *testing.T, rec *httptest.ResponseRecorder, what string) {
+func bsRequireRefused(t *testing.T, rec *httptest.ResponseRecorder, what string, args ...any) {
 	t.Helper()
-	require.Equalf(t, http.StatusUnauthorized, rec.Code, "%s must be refused after the sign-in ended (got %d: %s)", what, rec.Code, rec.Body.String())
+	require.Equalf(t, http.StatusUnauthorized, rec.Code, "%s must be refused after the sign-in ended (got %d: %s)", fmt.Sprintf(what, args...), rec.Code, rec.Body.String())
 }

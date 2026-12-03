@@ -52,15 +52,26 @@ const STATE_URL_SUFFIX = '/api/v1/state'
 
 type FetchStep = (url: string, init: RequestInit | undefined) => Response | Promise<Response> | never | undefined
 
-/** Scripts the global fetch: each request runs through the steps in order; the first step that answers (or hangs, or throws) decides. */
+/**
+ * Scripts the global fetch: each request consumes the first NOT-YET-USED step
+ * that matches its URL, in order — so a CSRF 403 step and the retried 204 step
+ * can both live in one script without the retry matching the 403 again. A
+ * request no remaining step matches throws a TypeError (a network-shaped
+ * failure, which the wrapper reports as status 0).
+ */
 function scriptFetch(steps: FetchStep[]) {
   const calls: Array<{ url: string; method: string }> = []
+  const used = steps.map(() => false)
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     calls.push({ url, method: (init?.method ?? 'GET').toUpperCase() })
-    for (const step of steps) {
-      const out = step(url, init)
-      if (out !== undefined) return await out
+    for (let i = 0; i < steps.length; i++) {
+      if (used[i]) continue
+      const out = steps[i](url, init)
+      if (out !== undefined) {
+        used[i] = true
+        return await out
+      }
     }
     throw new TypeError(`unexpected fetch: ${url}`)
   })
@@ -79,20 +90,36 @@ const logoutStep = (make: () => Response | Promise<Response> | never): FetchStep
 const stateStep = (make: () => Response | Promise<Response> | never): FetchStep =>
   (url) => (url.endsWith(STATE_URL_SUFFIX) ? make() : undefined)
 
-/** Drives one manual Sign out through the real api.logout against the scripted fetch. */
-async function runManual(steps: FetchStep[]) {
-  const auth = await import('@/lib/authLogout')
-  expect(
-    typeof auth.runManualSignOut,
-    'BLOCKED RED (FR-105/FR-106): runManualSignOut not implemented on this base',
-  ).toBe('function')
+/**
+ * Starts one manual Sign out through the real api.logout against the scripted
+ * fetch, WITHOUT awaiting its completion — rows that drive the 15-second
+ * limit under fake timers must advance the clock while the flow is in
+ * flight. Await `done` for the outcome; at the base the BLOCKED RED gate
+ * rejects `done` and the row fails naming FR-105/FR-106.
+ */
+function startManual(steps: FetchStep[]) {
   const { calls } = scriptFetch(steps)
-  const api = await import('@/lib/api')
   const teardown = vi.fn()
-  await auth.runManualSignOut(
-    (signal: AbortSignal) => (api.logout as unknown as (s?: AbortSignal) => Promise<void>)(signal),
-    teardown,
-  )
+  const done = (async () => {
+    const auth = await import('@/lib/authLogout')
+    expect(
+      typeof auth.runManualSignOut,
+      'BLOCKED RED (FR-105/FR-106): runManualSignOut not implemented on this base',
+    ).toBe('function')
+    const api = await import('@/lib/api')
+    await auth.runManualSignOut(
+      (signal: AbortSignal) => (api.logout as unknown as (s?: AbortSignal) => Promise<void>)(signal),
+      teardown,
+    )
+    return auth
+  })()
+  return { done, calls, teardown }
+}
+
+/** Drives one manual Sign out to completion (the real-time rows). */
+async function runManual(steps: FetchStep[]) {
+  const { done, calls, teardown } = startManual(steps)
+  const auth = await done
   return { auth, calls, teardown }
 }
 
@@ -103,6 +130,11 @@ beforeEach(() => {
   vi.resetModules() // fresh authLogout slots (notice, in-flight flag) per row
   window.sessionStorage.clear()
   window.location.hash = ''
+  // The client CSRF gate (http.ts::gateAndDispatch) rejects every
+  // state-changing call with no CSRF cookie before fetch is reached; a
+  // signed-in browser carries the plain-HTTP `csrf` cookie, so seed it here —
+  // otherwise no row can ever reach the logout POST it is meant to drive.
+  document.cookie = 'csrf=manual-signout-test-csrf; path=/'
 })
 
 afterEach(() => {
@@ -152,7 +184,7 @@ describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper
     vi.useFakeTimers()
     try {
       const pending: Array<() => void> = []
-      const { auth, calls, teardown } = await runManual([
+      const { done, calls, teardown } = startManual([
         logoutStep(
           () =>
             new Promise<Response>((resolve) => {
@@ -160,8 +192,10 @@ describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper
             }),
         ),
       ])
+      await vi.advanceTimersByTimeAsync(0) // let the flow issue its one request
       expect(postCount(calls), 'one request, hanging').toBe(1)
       await vi.advanceTimersByTimeAsync(15_000)
+      const auth = await done
       expect(auth.consumeLoginNotice()).toBe(NO_ANSWER_NOTICE)
       expect(teardown, 'the teardown runs at the limit too').toHaveBeenCalledTimes(1)
       // Nothing is retried after the limit: release the hung request; no new POST may appear.
@@ -177,7 +211,7 @@ describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper
     vi.useFakeTimers()
     try {
       let release: (() => void) | null = null
-      const { auth, calls } = await runManual([
+      const { done, calls } = startManual([
         logoutStep(
           () =>
             new Promise<Response>((resolve) => {
@@ -185,7 +219,10 @@ describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper
             }),
         ),
       ])
+      await vi.advanceTimersByTimeAsync(0) // let the flow issue its one request
+      expect(postCount(calls), 'one request in flight').toBe(1)
       await vi.advanceTimersByTimeAsync(15_000)
+      const auth = await done
       expect(auth.consumeLoginNotice()).toBe(NO_ANSWER_NOTICE)
       release?.()
       await vi.advanceTimersByTimeAsync(0)
@@ -215,11 +252,13 @@ describe('The CSRF recovery rides the same 15-second limit (FR-106)', () => {
   it('a stalled /state inside the recovery hits the limit: no answer, one logout POST', async () => {
     vi.useFakeTimers()
     try {
-      const { auth, calls } = await runManual([
+      const { done, calls } = startManual([
         logoutStep(() => jsonResp({ error: 'csrf cookie missing' }, 403)),
         stateStep(() => new Promise<Response>(() => {})), // the recovery fetch never answers
       ])
+      await vi.advanceTimersByTimeAsync(0) // the 403 lands and the recovery fetch fires
       await vi.advanceTimersByTimeAsync(15_000)
+      const auth = await done
       expect(auth.consumeLoginNotice()).toBe(NO_ANSWER_NOTICE)
       expect(postCount(calls), 'the recovery hung inside the limit: still exactly one logout POST').toBe(1)
     } finally {

@@ -292,16 +292,55 @@ describe('The notice crosses the redirect as counts only (FR-104)', () => {
   })
 
   it('storage denied and a reload by hand before signing in: no notice, home page (DOC-009 limit)', async () => {
+    // The whole first half runs with storage DENIED: the notice lives in the
+    // memory slot only, is shown once on the sign-in screen, and a reload by
+    // hand before signing in loses it (FR-104, DOC-009 — the one documented
+    // limit; the spec row says the notice "was already shown once before the
+    // reload").
+    const deny = () => {
+      throw new DOMException('denied', 'SecurityError')
+    }
+    const broken = { getItem: deny, setItem: deny, removeItem: deny, clear: deny, key: () => null, length: 0 }
+    const real = window.sessionStorage
+    Object.defineProperty(window, 'sessionStorage', { configurable: true, value: broken })
+    try {
+      const auth = await freshAuth()
+      auth.registerUnsentCounter(() => ({ notKept: 1, mayNotSent: 0 }))
+      window.location.hash = '#/chat/x'
+      auth.forceLogout()
+      expect(
+        auth.consumeLoginNotice(),
+        'without storage the memory slot still shows the notice once',
+      ).toBe(
+        'You were signed out of this browser. 1 message you had not sent was not kept. Sign in to continue.',
+      )
+    } finally {
+      Object.defineProperty(window, 'sessionStorage', { configurable: true, value: real })
+    }
+    // The person reloads by hand before signing in: a fresh module registry is
+    // the fresh page; without storage nothing survived it.
+    vi.resetModules()
+    const reloaded = await freshAuth()
+    expect(reloaded.consumeLoginNotice(), 'nothing survives a reload without storage').toBeNull()
+  })
+
+  it('with storage available, the notice survives one reload by hand (FR-104 session storage)', async () => {
     const auth = await freshAuth()
     auth.registerUnsentCounter(() => ({ notKept: 1, mayNotSent: 0 }))
     window.location.hash = '#/chat/x'
     auth.forceLogout()
-
-    // The person reloads by hand before signing in: a fresh module registry is
-    // the fresh page; without storage nothing survives it.
+    // Reload by hand BEFORE any read: the fresh module finds the notice in
+    // session storage — the "where available, in session storage" half of
+    // FR-104 — and shows it there.
     vi.resetModules()
     const reloaded = await freshAuth()
-    expect(reloaded.consumeLoginNotice(), 'nothing survives a reload without storage').toBeNull()
+    expect(
+      reloaded.consumeLoginNotice(),
+      'session storage carries the notice across the reload',
+    ).toBe(
+      'You were signed out of this browser. 1 message you had not sent was not kept. Sign in to continue.',
+    )
+    expect(reloaded.consumeLoginNotice(), 'and it is still one-shot there').toBeNull()
   })
 
   it('the notice is consumed once — a second visit shows none', async () => {

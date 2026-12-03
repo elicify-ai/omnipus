@@ -158,7 +158,7 @@ func TestBrowserSessions_OneBcryptPerRequest(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				f.resetCompares()
 				rec := f.do(http.MethodGet, bsValidatePath, &bsJar{Session: tc.cookie}, "", nil, false)
-				bsRequireRefused(t, rec, "cookie "+tc.name)
+				bsRequireRefused(t, rec, "%s", "cookie "+tc.name)
 				require.Equal(t, int64(0), f.comparesSince(),
 					"a cookie of neither form, an unknown id or an empty part must cost NO bcrypt comparison (FR-077, D-6), got %d", f.comparesSince())
 			})
