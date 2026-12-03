@@ -640,3 +640,37 @@ describe('XlsxPreview — a reader data-loss warning comes first and is visible 
     )
   })
 })
+
+// ---------------------------------------------------------------------------
+// pta3-cap-notice on the Library page: the person must SEE why a formula
+// over 4,000,000 cells shows its text. RED until a notice does; loose on
+// purpose (exact sentence pinned after XD's fix): the pane's text mentions
+// the 4 million cell limit.
+// A workbook whose ONE formula reads a range over MAX_RANGE_CELLS
+// (4,000,000): Wide!A1 = SUM(A2:XFD1000); the used range is 250 rows (a value
+// at XFD250) x 16,384 columns, so the clamped read is 249 x 16,384 =
+// 4,079,616 cells -> refused as range-too-large (xlsxFormulaFill.ts), and A1
+// shows its formula text. Same shape as the unit row "SUM(A2:XFD1000) is a
+// range-too-large read".
+describe('XlsxPreview — the 4,000,000-cell range cap is named on screen (pta3-cap-notice)', () => {
+  it('RED (pta3-cap-notice): the pane names the 4,000,000-cell limit when a range is refused', async () => {
+    const bytes = await buildXlsxBytes({
+      sheets: [{ name: 'Wide', rows: [[null], [1]] }],
+      extraCells: { A1: '<f>SUM(A2:XFD1000)</f>', XFD250: '<v>1</v>' },
+    })
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({
+      data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      version: 'v1:etag',
+    }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'wide.xlsx', path: 'books/wide.xlsx' })
+    // Precondition: the sheet is drawn and the refused cell shows its text.
+    const shown = await screen.findAllByText('=SUM(A2:XFD1000)', undefined, { timeout: 10_000 })
+    expect(shown.some((el) => el.closest('[role="gridcell"]') !== null), 'A1 shows its formula text in its grid cell').toBe(true)
+    const pane = screen.getByTestId('office-preview-xlsx')
+    // RED: no notice names the cap today.
+    expect(pane.textContent ?? '', 'a visible notice must name the 4,000,000-cell range limit').toMatch(
+      /4,000,000|4 000 000|4 million|four million/i,
+    )
+  })
+})

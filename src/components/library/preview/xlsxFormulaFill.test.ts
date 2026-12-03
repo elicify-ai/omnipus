@@ -407,7 +407,7 @@ describe('xlsxFormulaFill (piece 1) — the calculation budget stops at a row bo
 // seam. Oracles: the CA Excel rulings (decisions/2026-12-03-office-preview-
 // excel-rulings.md sections 1-4) and the spec budget/range rules (X-5/X-6/X-18).
 describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () => {
-  it('keeps MAX_RANGE_CELLS at 4,000,000 (CA ruling section 4: keep; the notice is tested at the drawn-sheet level)', () => {
+  it('keeps MAX_RANGE_CELLS at 4,000,000 (CA ruling section 4: keep; the notice rows are pta3-cap-notice in xlsxPrepare.test.ts, XlsxPreview.test.tsx and office-render/xlsx.test.ts)', () => {
     expect(MAX_RANGE_CELLS, 'the ruling keeps the cap at exactly 4,000,000 cells').toBe(4_000_000)
   })
 

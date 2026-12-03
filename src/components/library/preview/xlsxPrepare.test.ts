@@ -286,3 +286,34 @@ describe('prepareXlsx — round-3 notice wording (N4)', () => {
     ).toMatch(/\b(remainder|rest|remaining|beyond|past the first|after the first)\b/i)
   })
 })
+
+// ---------------------------------------------------------------------------
+// pta3-cap-notice (pta-r3-707d74838.md): range-too-large is recorded in the
+// formula summary but no notice names it. RED until a notice does. Loose on
+// purpose (the exact sentence is XD's choice; it is pinned after the fix):
+// some notice line must mention the 4 million cell limit.
+// A workbook whose ONE formula reads a range over MAX_RANGE_CELLS
+// (4,000,000): Wide!A1 = SUM(A2:XFD1000); the used range is 250 rows (a value
+// at XFD250) x 16,384 columns, so the clamped read is 249 x 16,384 =
+// 4,079,616 cells -> refused as range-too-large (xlsxFormulaFill.ts), and A1
+// shows its formula text. Same shape as the unit row "SUM(A2:XFD1000) is a
+// range-too-large read".
+const FOUR_MILLION = /4,000,000|4 000 000|4 million|four million/i
+
+describe('prepareXlsx — the 4,000,000-cell range cap has a notice (pta3-cap-notice)', () => {
+  it('RED (pta3-cap-notice): a range over 4,000,000 cells shows a notice naming the limit', async () => {
+    const bytes = await buildXlsxBytes({
+      sheets: [{ name: 'Wide', rows: [[null], [1]] }],
+      extraCells: { A1: '<f>SUM(A2:XFD1000)</f>', XFD250: '<v>1</v>' },
+    })
+    const prepared = await prepareXlsx(bytes)
+    // Preconditions: the refusal really happened.
+    expect(prepared.workbook.sheets[0].rows[0]?.[0]?.value, 'A1 shows its formula text').toBe('=SUM(A2:XFD1000)')
+    expect(prepared.formulas.formulaText['range-too-large'], 'the summary records the refusal').toBe(1)
+    // RED: no notice line names the cap today.
+    expect(
+      prepared.notShown.some((line) => FOUR_MILLION.test(line)),
+      `a notice must name the 4,000,000-cell range limit; got: ${JSON.stringify(prepared.notShown)}`,
+    ).toBe(true)
+  })
+})
