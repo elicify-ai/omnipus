@@ -177,7 +177,7 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
             <Callout variant="info" data-testid="xlsx-preview-calc-stopped">
               <CalloutDescription>
                 Calculation stopped early at row {formulas.stoppedAt.row} of “{formulas.stoppedAt.sheet}” to keep the preview quick.
-                Formulas from there on show their formula text; Excel shows their results.
+                Formulas from there on, including those on any later sheets, show their formula text; Excel shows their results.
               </CalloutDescription>
             </Callout>
           ) : null}

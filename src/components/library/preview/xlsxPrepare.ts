@@ -117,16 +117,29 @@ function ruleWords(rule: Pick<ColourRule, 'kind' | 'operator'>): string {
   return RULE_WORDS[kind] ?? `${kind} rules`
 }
 
+/** Most empty cells one sheet's greater/less-than rules may colour. Empty
+ *  cells compare as 0, so a rule over a big empty range would otherwise make
+ *  one colour entry per empty cell. Past it, the notice says so. */
+export const MAX_COLOURED_BLANKS = 200_000
+
+/** Why a colour rule was drawn in kind but not in full, as the notice names
+ *  it: piece 2's reasons, plus 'unavailable-scale' (a colour scale with a
+ *  cell whose value is not known: its other colours may differ, not only that
+ *  cell) and 'blanks' (the MAX_COLOURED_BLANKS cap). */
+type NoticeReason = SkipReason | 'unavailable-scale' | 'blanks'
+
 /** Notice lines for colour rules that are drawn in kind but not in full. */
-const SKIP_TEXT: Readonly<Record<SkipReason | 'blanks', string>> = {
+const SKIP_TEXT: Readonly<Record<NoticeReason, string>> = {
   'unsupported-operand': 'Some colour rules compare with a formula this preview cannot work out, so they are not shown.',
   'unsupported-stop': 'Some colour scales use a formula threshold this preview cannot work out, so they are not shown.',
   'unavailable-operand':
     'Some colour rules depend on cells whose value is not known here (errors, or formulas shown as text), so those cells are not coloured.',
+  'unavailable-scale':
+    "Some colour scales include cells whose value is not known here (errors, or formulas shown as text), so those cells are not coloured and the other colours shown in those scales may differ from Excel's.",
   'style-only':
     'Some greater-than or less-than rules change only bold, italics, borders or similar, which this preview does not draw, so their cells look unchanged.',
   budget: 'The preview ran out of time while colouring cells, so colour rules are not shown from that point on.',
-  blanks: 'Colour rules on empty cells of very large ranges are not shown.',
+  blanks: `Colour rules are checked on the first ${MAX_COLOURED_BLANKS.toLocaleString('en-US')} empty cells of a sheet only; the remaining empty cells are not coloured, even where Excel colours them.`,
 }
 
 /** Notice line for pictures, shapes and text boxes on a sheet (charts have
@@ -271,11 +284,6 @@ export function toColourRule(rule: ConditionalRule, dxfs: readonly DifferentialS
   }
   return base
 }
-
-/** Most empty cells one sheet's greater/less-than rules may colour. Empty
- *  cells compare as 0, so a rule over a big empty range would otherwise make
- *  one colour entry per empty cell. Past it, the notice says so. */
-export const MAX_COLOURED_BLANKS = 200_000
 
 type Rows = ReadonlyArray<ReadonlyArray<Cell | undefined> | undefined>
 
@@ -456,7 +464,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     if (drawings && parts.otherDrawings) notShown.push(PICTURES_LINE)
     const filledBook = out.result()
     const undrawn = new Set<string>()
-    const skipped = new Set<SkipReason | 'blanks'>()
+    const skipped = new Set<NoticeReason>()
     workbook.sheets.forEach((sheet, si) => {
       const rules = (parts.rules.get(sheet.name) ?? []).map((rule) => toColourRule(rule, parts.dxfs, workbook))
       rules.filter((rule) => !isDrawnRule(rule)).forEach((rule) => undrawn.add(ruleWords(rule)))
@@ -488,7 +496,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
       if (given?.blanksLeftOut) skipped.add('blanks')
       const colours: CellColours = applyColourRules(rules, given?.cells ?? [], {
         valueAt: given?.valueAt,
-        onSkipped: (_rule, why) => skipped.add(why),
+        onSkipped: (rule, why) => skipped.add(why === 'unavailable-operand' && rule.kind === 'colorScale' ? 'unavailable-scale' : why),
         outOfTime,
       })
       for (const [ref, paint] of Object.entries(colours)) {
