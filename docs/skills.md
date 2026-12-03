@@ -205,6 +205,26 @@ A skill that lives in a folder mounted into a workspace (`.omnipus/skills` or `.
 
 A skill installed from a GitHub link takes its folder name from the link. That name must be a valid skill name: letters, digits and single hyphens, at most 64 characters, not a reserved Windows device name such as `CON`. Otherwise the install is refused before anything is written. A link that hides a slash or backslash in percent-encoding (`%2F`, `%5C`, or a double-encoded form) is refused outright, before anything is downloaded.
 
+## Export a skill
+
+You can put your own skills into a bundle and move them to another Omnipus you run yourself (see [Export & Import](export-import.md)).
+
+- **From the Skills screen.** Each of your own skills has an **Export** button (self-hosted edition only). It opens **Export & Import** with that skill already chosen, so you go straight to **Review**. Built-in skills have no button: every install has them.
+- **With an agent.** When you export an agent, the skills it uses are ticked too. You can untick any of them; agents that use an unticked skill then use a skill with the same name on the other install, if it has one.
+
+**What the bundle holds.** The skill's files as they are now, with their executable bit (a script that runs here still runs there). It does not hold the skill's version history or Omnipus's own bookkeeping files. Hidden files (names starting with a dot) are left out and listed on **Review**.
+
+**Keys stay behind.** Passwords, API keys and tokens stored in Omnipus never go into a bundle. Text you wrote in a skill file is copied exactly as it is: if you pasted a key into a skill file, it goes with the bundle. **Review** says so; check the files before you share the bundle.
+
+**When a skill can't be exported.** Export stops before anything is saved, and the message names the skill and the file, when the skill holds:
+
+- a link to another file or folder (replace the link with the file itself);
+- a special file that is not a regular file or folder;
+- a file name that can't be used on every system (for example one with a `:`);
+- more than a skill may hold: instructions up to 256 KB, files up to 10 MB each, 50 MB and 1,000 files in total.
+
+**On the other install** the skill is added before the agents that use it. If a skill with the same name is already there, the new one is added as a copy under a new name (`notes` becomes `notes-imported`), and the bundle's agents use the copy. The existing skill is not changed.
+
 ## Limits and things to watch
 
 - Installing is not granting. A new skill sits unused until you grant it to an agent, and a new agent starts with no skills at all.

@@ -166,7 +166,13 @@ type ImportedSkillRemoval struct {
 // are removed best effort through grants, and the audit entry names actor.
 // A missing folder or another generation is not the import's skill and is
 // left alone (Removed false). Running it again changes nothing.
-func RemoveImportedSkill(root, historyRoot, slug, generation string, actor ChangeActor, grants GrantEditor) (ImportedSkillRemoval, error) {
+//
+// guard (nil under automatic undo) is the person-undo check (base U2a, I38):
+// it receives the live parts of the folder (SkillParts' keys; empty when the
+// folder is missing) inside the same lock hold, after the generation check
+// and before the delete; an error leaves everything as it was and is
+// returned. It is not called for another generation (not the import's).
+func RemoveImportedSkill(root, historyRoot, slug, generation string, actor ChangeActor, grants GrantEditor, guard func(live map[string]string) error) (ImportedSkillRemoval, error) {
 	if generation == "" {
 		return ImportedSkillRemoval{}, invalidInput("an imported skill is removed only by its generation; none was given for %q", slug)
 	}
@@ -181,7 +187,7 @@ func RemoveImportedSkill(root, historyRoot, slug, generation string, actor Chang
 			runErr = fmt.Errorf("remove imported skill %q: settle interrupted changes: %w", slug, errors.Join(errs...))
 			return nil
 		}
-		res, runErr = removeImportedLocked(root, slug, generation, actor, grants)
+		res, runErr = removeImportedLocked(root, slug, generation, actor, grants, guard)
 		return nil
 	})
 	if lockErr != nil {
@@ -190,11 +196,14 @@ func RemoveImportedSkill(root, historyRoot, slug, generation string, actor Chang
 	return res, runErr
 }
 
-func removeImportedLocked(root, slug, generation string, actor ChangeActor, grants GrantEditor) (ImportedSkillRemoval, error) {
+func removeImportedLocked(root, slug, generation string, actor ChangeActor, grants GrantEditor, guard func(map[string]string) error) (ImportedSkillRemoval, error) {
 	dir := filepath.Join(root, slug)
 	info, err := os.Lstat(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if guard != nil {
+				return ImportedSkillRemoval{}, guard(map[string]string{})
+			}
 			return ImportedSkillRemoval{}, nil
 		}
 		return ImportedSkillRemoval{}, fmt.Errorf("remove imported skill %q: %w", slug, err)
@@ -208,6 +217,15 @@ func removeImportedLocked(root, slug, generation string, actor ChangeActor, gran
 	}
 	if gen != generation {
 		return ImportedSkillRemoval{}, nil
+	}
+	if guard != nil {
+		live, perr := skillPartsLocked(dir)
+		if perr != nil {
+			return ImportedSkillRemoval{}, fmt.Errorf("remove imported skill %q: %w", slug, perr)
+		}
+		if gerr := guard(live); gerr != nil {
+			return ImportedSkillRemoval{}, gerr
+		}
 	}
 	rev, err := ContentRevision(dir)
 	if err != nil {
