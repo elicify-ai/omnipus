@@ -227,3 +227,124 @@ func TestValidateKey_ListFetchTransportFailure_KeepsInternetText(t *testing.T) {
 		t.Errorf("SEC-16: the message must never contain the API key; message=%q", res.Message)
 	}
 }
+
+// ── Fix-row 6b: pins for behaviour that already holds ─────────────────────────
+
+// TestValidateKey_ListFetch500_KeepsGenericText pins the Chief Architect's
+// ruling on fix row 6's 5xx open point (evidence-check6.md, "R3 open
+// point"): a host that ANSWERS 500 to the model-list request keeps the
+// generic BuildMessage text of its locality — the internet-connection
+// sentence for a remote-looking address, the local-server sentence for a
+// loopback one. Only 404/405/410/422 (reachedNotFoundStatuses) switch to
+// the "answered, but … not found" sentence; 500 is not in that set, and a
+// later change that puts it there must fail here.
+//
+// Like the row-6 tests this describes behaviour that already holds, so it
+// is green from birth; its failability is proven separately against a
+// mutated scratch copy of validate.go (row6b-mutant-a-500.log).
+func TestValidateKey_ListFetch500_KeepsGenericText(t *testing.T) {
+	localities := []struct {
+		name      string
+		remote    bool
+		wantText  string // the sentence today's text must carry
+		forbidden string // the not-found sentence it must NOT drift into
+	}{
+		{
+			name:      "remote_host",
+			remote:    true,
+			wantText:  "check your internet connection",
+			forbidden: "answered, but the address or model was not found",
+		},
+		{
+			name:      "loopback_host",
+			remote:    false,
+			wantText:  "doesn't seem to be running",
+			forbidden: "answered, but the address or model was not found",
+		},
+	}
+	for _, loc := range localities {
+		t.Run(loc.name, func(t *testing.T) {
+			srvURL, rec := newRecordingStub(t, func(_ *http.Request, _ string) (int, string) {
+				return http.StatusInternalServerError, `{"error":{"message":"internal server error"}}`
+			})
+			base := srvURL + "/v1"
+			if loc.remote {
+				base = mappedRemoteURL(srvURL) + "/v1"
+			}
+			res := providers.ValidateKey(context.Background(), providers.ValidateInput{
+				ProviderID:   "acme-500",
+				ProviderName: "Acme",
+				BaseURL:      base,
+				APIKey:       fakeKey,
+				// No ProbeModels, no Catalog: the live fetch is the only source.
+			}, providers.NoopChecker{})
+			requireListFetchProbed(t, rec, "/v1/models")
+
+			if res.Outcome != providers.OutcomeUnreachable {
+				t.Errorf("HTTP 500 from a reached host stays a warning outcome (unreachable), got %s (message=%q)",
+					res.Outcome, res.Message)
+			}
+			if res.Blocks() {
+				t.Errorf("HTTP 500 from a reached host must not block the save")
+			}
+			if !strings.Contains(res.Message, loc.wantText) {
+				t.Errorf("HTTP 500 keeps today's generic text of the locality; want text containing %q, got %q",
+					loc.wantText, res.Message)
+			}
+			if strings.Contains(res.Message, loc.forbidden) {
+				t.Errorf("HTTP 500 is not in reachedNotFoundStatuses and must not carry the not-found sentence; message=%q",
+					res.Message)
+			}
+			if strings.Contains(res.Message, fakeKey) {
+				t.Errorf("SEC-16: the message must never contain the API key; message=%q", res.Message)
+			}
+		})
+	}
+}
+
+// TestValidateKey_ListFetchRefusedLoopback_KeepsServerDownText pins the
+// loopback half of fix-row 6b R2: a connection that is REFUSED — the local
+// server really is not running, no answer at all — keeps the loopback
+// server-down text on the list-fetch path. The row-6 guard
+// (TestValidateKey_ListFetchTransportFailure_KeepsInternetText) covers only
+// the non-loopback (mapped) refusal; TestValidateKey_TransportError pins
+// the outcome with a Catalog (the fetch never runs there) and
+// TestBuildMessage_Unreachable_LoopbackVsRemote pins BuildMessage's text
+// directly — neither covers this composition through ValidateKey, so it is
+// added here. Green from birth; failability proven against a mutated
+// scratch copy (row6b-mutant-b-loopback.log).
+func TestValidateKey_ListFetchRefusedLoopback_KeepsServerDownText(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	closedURL := srv.URL
+	srv.Close() // force the refusal: nothing is listening on the loopback port
+
+	res := providers.ValidateKey(context.Background(), providers.ValidateInput{
+		ProviderID:   "acme-down",
+		ProviderName: "Acme",
+		BaseURL:      closedURL + "/v1", // plain loopback URL — no mappedRemoteURL
+		APIKey:       fakeKey,
+		// No ProbeModels, no Catalog: the live fetch is the only source.
+	}, providers.NoopChecker{})
+
+	if res.Outcome != providers.OutcomeUnreachable {
+		t.Errorf("a refused connection stays a warning outcome (unreachable), got %s (message=%q)",
+			res.Outcome, res.Message)
+	}
+	if res.Blocks() {
+		t.Error("a refused connection must not block the save")
+	}
+	if !strings.Contains(res.Message, "doesn't seem to be running") {
+		t.Errorf("a refused LOOPBACK connection keeps the server-down text; message=%q", res.Message)
+	}
+	if strings.Contains(res.Message, "internet connection") {
+		t.Errorf("a refused loopback connection must not be blamed on the internet; message=%q", res.Message)
+	}
+	if strings.Contains(res.Message, "answered, but the address or model was not found") {
+		t.Errorf("a refused connection has no answer and must not carry the not-found sentence; message=%q", res.Message)
+	}
+	if strings.Contains(res.Message, fakeKey) {
+		t.Errorf("SEC-16: the message must never contain the API key; message=%q", res.Message)
+	}
+}
