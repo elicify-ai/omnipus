@@ -48,6 +48,12 @@ var stage3GoneSymbols = []string{
 	"readConvertedPDF",
 	"officeRestartExit",
 	"officeHelpers",
+	// maxOfficeRuns is banned by name only: stage 3 renames it to
+	// maxOfficeRenders (stage-3 plan §3a service.go row and §7.2, ruling
+	// Q8 — one Office render at a time survives on the Chrome path). The
+	// successor name maxOfficeRenders deliberately stays OFF this list;
+	// adding it would make the sanctioned rename unlandable and the slot
+	// unspeakable.
 	"maxOfficeRuns",
 	"officeComponent",
 	"officeProblem",
@@ -134,6 +140,13 @@ func repoRootFromWorkdir(t *testing.T) string {
 
 // goFilesUnder walks root and returns every non-test .go file, relative to
 // repoRoot, sorted (retired-tools-gate shape).
+//
+// Instrument note (stage-3 plan §5): the testdata exclusion must return
+// filepath.SkipDir, not SkipAll. SkipAll ends the WHOLE walk, so a single
+// testdata folder early in the tree (pkg/api holds one) silently cut every
+// package after it — the sweep reported 10 matching lines while the real
+// converter footprint is 167 lines in 26 files. SkipDir skips only that
+// folder and continues with its siblings.
 func goFilesUnder(t *testing.T, repoRoot, root string) []string {
 	t.Helper()
 	var files []string
@@ -143,7 +156,7 @@ func goFilesUnder(t *testing.T, repoRoot, root string) []string {
 		}
 		if d.IsDir() {
 			if d.Name() == "testdata" {
-				return filepath.SkipAll
+				return filepath.SkipDir
 			}
 			return nil
 		}
