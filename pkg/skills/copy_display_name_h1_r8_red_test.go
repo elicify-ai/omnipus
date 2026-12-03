@@ -102,16 +102,19 @@ func TestCopyOfH1LabelledSkill_ShowsItsOwnName(t *testing.T) {
 // source's label — the already-fixed half of V-7 stays fixed.
 func TestCopyOfH1LabelledSkill_MetadataSourceControl(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "skills")
-	source := "---\nname: plan\ndescription: A valid test skill with a sufficiently descriptive summary line.\nmetadata:\n  display_name: Plan\n---\n\n# Plan\n\nBody.\n"
-	require.NoError(t, os.MkdirAll(filepath.Join(root, "plan"), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(root, "plan", "SKILL.md"), []byte(source), 0o600))
+	// `report-helper` is not a built-in slug: a copy of a built-in is refused
+	// as a shipped-version mismatch (SAVE_CHECK_FAILED), which is not this
+	// test's subject.
+	source := "---\nname: report-helper\ndescription: A valid test skill with a sufficiently descriptive summary line.\nmetadata:\n  display_name: Report Helper\n---\n\n# Report Helper\n\nBody.\n"
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "report-helper"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "report-helper", "SKILL.md"), []byte(source), 0o600))
 	_, err := skills.ApplyChange(root, skills.ChangeRequest{
 		Kind:  skills.KindCreate,
-		Slug:  "plan",
-		To:    "plan-personal",
+		Slug:  "report-helper",
+		To:    "report-personal",
 		Expect: skills.Expectation{Absent: true},
 	})
 	require.NoError(t, err)
-	assert.Equal(t, "plan-personal", r8LoadedLabel(t, root, "plan-personal"),
+	assert.Equal(t, "report-personal", r8LoadedLabel(t, root, "report-personal"),
 		"a copy of a display_name-labelled source shows its own slug (round 6, 3ca91d08e)")
 }
