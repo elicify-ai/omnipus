@@ -251,6 +251,9 @@ type fakeChromeScript struct {
 	HostPage bool   `json:"hostPage"`
 	Format   string `json:"format"`
 	Pages    int    `json:"pages"`
+	// PageFails makes the simulated host page report "failed" for the
+	// render input (the double's scripted outcome; see its package doc).
+	PageFails bool `json:"pageFails"`
 }
 
 // buildFakeChrome compiles the CDP pipe test double on demand
@@ -436,25 +439,33 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 	}
 }
 
-// --- Excel while the host page cannot draw sheets yet (R2.6, S8, Q2) --------
+// --- Excel when the host page cannot draw the sheets (R2.6, S8, Q2) ---------
 //
-// Spec R2.1 includes Excel (Q5: one picture per sheet), but the render host
-// page draws only what stage 1 has landed — protocol.ts's OfficeRenderFormat
-// is "docx" | "pptx"; A2's XlsxPreview lands the sheets. Until then the
-// renderer must refuse honestly per call (ruling Q2: no silent fallback) with
-// the renderer_failed reason — never browser_missing (a renderer IS
-// installed; it is the page that cannot draw sheets). The positive Q5 row
-// (one picture per sheet + the "first N rows and M columns shown" note)
-// activates in this file when the host page draws Excel.
+// The render host page now accepts Excel (protocol.ts OfficeRenderFormat
+// includes "xlsx"; browser.officeRenderPageFormats since ef3791129), so the
+// old format-gate refusal this row pinned no longer exists. What stays true
+// is the failure path it guarded: when the page is handed the workbook and
+// reports it could not draw it, the call answers honestly per call (ruling
+// Q2: no silent fallback) with the renderer_failed reason — never
+// browser_missing (a renderer IS installed and the browser started) — and
+// the real reason reaches the model. The page never sends text from the
+// file, so the reason is the renderer's one sentence for a "failed" report.
+//
+// A Chrome double is seeded at the managed layout (scripted to report
+// "failed"), so no real Chromium is resolved or downloaded. Its CDP log
+// proves the workbook was handed to the page as xlsx, i.e. the failure came
+// from the page's report and not from an earlier gate or the resolver.
 
 func TestPreviewDocument_OfficeXlsx_RendererFailedWhileHostPageCannotDrawSheets(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	installOfficeRenderer(t)
-	// No Chrome double is seeded on purpose: the refusal must come from the
-	// page's format gate, before any browser resolution — a browser_missing
-	// answer here would mean the error came from the resolver instead, and
-	// the reason pin below fails.
+	bin := buildFakeChrome(t)
+	cdpLog := installFakeChromeDouble(t, home, bin, "xlsx", 1)
+	// Re-script the double: the page reports "failed" for the render input.
+	failScript, err := json.Marshal(fakeChromeScript{Log: cdpLog, HostPage: true, Format: "xlsx", Pages: 1, PageFails: true})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(managedChromePath(home)), "fakechrome.script.json"), failScript, 0o600))
 	svc := newStage2TestService(t, home)
 	ws := t.TempDir()
 	data := makeStage2Xlsx(t, "Revenue", "Total")
@@ -469,7 +480,16 @@ func TestPreviewDocument_OfficeXlsx_RendererFailedWhileHostPageCannotDrawSheets(
 	require.Contains(t, wantText, "Revenue", "fixture must carry its text through the extractor")
 
 	got := tool.Execute(renderContext(t), map[string]any{"file": path})
-	require.False(t, got.IsError, "a format the page cannot draw yet is an honest unavailable answer, not a tool refusal; got: %s", got.ForLLM)
+	t.Cleanup(func() {
+		if t.Failed() {
+			if b, readErr := os.ReadFile(cdpLog); readErr == nil {
+				t.Logf("fakechrome CDP conversation:\n%s", b)
+			} else {
+				t.Logf("fakechrome CDP log unreadable: %v", readErr)
+			}
+		}
+	})
+	require.False(t, got.IsError, "a workbook the page could not draw is an honest unavailable answer, not a tool refusal; got: %s", got.ForLLM)
 	require.NotNil(t, got.DocumentPreview)
 	doc := got.DocumentPreview
 
@@ -479,11 +499,22 @@ func TestPreviewDocument_OfficeXlsx_RendererFailedWhileHostPageCannotDrawSheets(
 	require.NotEqual(t, reasonBrowserMissing, *doc.Record.UnavailableReason,
 		"browser_missing is the no-renderer answer; this row runs WITH the renderer installed")
 	require.Equal(t, reasonRendererFailed, *doc.Record.UnavailableReason,
-		"the page's format gate reports renderer_failed")
+		"the page's failed report is renderer_failed")
 	require.Contains(t, got.ForLLM, "page images unavailable: ",
 		"R2.5's unavailable line shape keeps naming the situation")
-	require.Contains(t, got.ForLLM, "cannot draw .xlsx",
+	require.Contains(t, got.ForLLM, "the render page could not draw the file",
 		"the real reason reaches the model (honest failure, Q2)")
+
+	// The failure came from the page's report on the handed-over workbook:
+	// the double was asked to draw xlsx, and no picture was taken.
+	logData, readErr := os.ReadFile(cdpLog)
+	require.NoError(t, readErr, "the double's CDP log must be written (the double must have been launched)")
+	require.Contains(t, string(logData), "Fetch.fulfillRequest",
+		"the host page's request is answered by the in-process interception (R2.7)")
+	require.Contains(t, string(logData), "eval:render-input format=xlsx -> failed",
+		"the workbook reached the page as xlsx and the page reported failed")
+	require.NotContains(t, string(logData), "Page.captureScreenshot",
+		"no picture is taken after the page reported failed")
 	require.Contains(t, got.ForLLM, "pages: not counted",
 		"no page count is claimed without pictures")
 

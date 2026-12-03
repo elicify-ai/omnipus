@@ -21,7 +21,8 @@
 //	  "log":      "<path>",   // append every received CDP method line here
 //	  "hostPage": true,       // simulate A1's Office render host page
 //	  "format":   "docx",     // which viewer the simulated page drew
-//	  "pages":    1           // how many [data-office-page] elements it marks
+//	  "pages":    1,          // how many [data-office-page] elements it marks
+//	  "pageFails": false      // the simulated page reports "failed" for the input
 //	}
 //
 // In host-page mode the double speaks the render page's protocol
@@ -51,6 +52,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -73,6 +75,10 @@ type script struct {
 	HostPage bool   `json:"hostPage"`
 	Format   string `json:"format"`
 	Pages    int    `json:"pages"`
+	// PageFails makes the simulated page report "failed" (protocol.ts's
+	// host outcome for a file its viewer could not draw) after the render
+	// input arrives, instead of "rendered". The page sends no reason text.
+	PageFails bool `json:"pageFails"`
 }
 
 // hostPageState is the simulated render page's protocol state.
@@ -269,8 +275,19 @@ func evalResult(expr string) map[string]any {
 			// "render", format, bytes} posted to the parent (protocol.ts
 			// parseRenderRequest's shape). Checked FIRST: the expression also
 			// carries the byte-slot name below. A real page now draws the file
-			// and reports "rendered".
-			logLine("eval:render-input -> rendered")
+			// and reports "rendered" (or "failed" when scripted to). The
+			// format the input named is logged so a test can tell which
+			// viewer the page was asked for.
+			gotFormat := ""
+			if m := renderFormatRe.FindStringSubmatch(expr); m != nil {
+				gotFormat = m[1]
+			}
+			if scr.PageFails {
+				logLine("eval:render-input format=" + gotFormat + " -> failed")
+				page.outcome = "failed"
+				return numberResult(0)
+			}
+			logLine("eval:render-input format=" + gotFormat + " -> rendered")
 			page.outcome = "rendered"
 			return numberResult(0)
 		case has(expr, "__omnipusOfficeRenderBytes"):
@@ -295,6 +312,10 @@ func evalResult(expr string) map[string]any {
 	}
 	return map[string]any{"type": "undefined"}
 }
+
+// renderFormatRe reads the format field of the posted render input
+// (office_render.go postOfficeBytes marshals it as "format":"<ext>").
+var renderFormatRe = regexp.MustCompile(`"format":"([a-z]+)"`)
 
 // truncate cuts s to at most n runes for one log line.
 func truncate(s string, n int) string {
