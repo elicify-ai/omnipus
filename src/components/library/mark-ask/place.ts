@@ -15,16 +15,19 @@ export function formatPptxPlace(slide: number, shapeId: number | string): string
 }
 
 /** Word: the selection itself, quoted. The caller enforces the length cap
- *  (limits.ts) before a place is formed. */
+ *  (limits.ts) before a place is formed. Line breaks and whitespace runs
+ *  become one space: the place line is a single-line field, which would
+ *  otherwise drop the breaks and glue paragraphs together
+ *  ("reportThis document"). */
 export function formatWordPlace(selectedText: string): string {
-  return `Selected text: "${selectedText}"`
+  return `Selected text: "${selectedText.replace(/\s+/g, ' ').trim()}"`
 }
 
 /** The most characters of surrounding Word text kept on each side. */
 export const WORD_CONTEXT_CHARS = 200
 
 /** Word context line: the text just before and after the selection, with the
- *  selection between ⟦ ⟧, so a phrase that occurs more than once in the
+ *  selection between [[ ]] (plain characters every font draws), so a phrase that occurs more than once in the
  *  document is still found at the right place (no picture, founder Q136).
  *  Whitespace runs collapse to one space; each side is cut to
  *  WORD_CONTEXT_CHARS, marked with "…" where it was cut. Empty when there is
@@ -36,7 +39,7 @@ export function formatWordContext(before: string, selected: string, after: strin
   if (b.length > WORD_CONTEXT_CHARS) b = `…${b.slice(b.length - WORD_CONTEXT_CHARS)}`
   if (a.length > WORD_CONTEXT_CHARS) a = `${a.slice(0, WORD_CONTEXT_CHARS)}…`
   if (b.trim() === '' && a.trim() === '') return ''
-  return `"${b}⟦${squash(selected)}⟧${a}"`
+  return `"${b}[[${squash(selected)}]]${a}"`
 }
 
 /** The most characters of marked content (cell values, shape text) one ask
