@@ -1,17 +1,54 @@
 title: PackageExportRequest
 description: >
-  Request body of POST /api/v1/packages/export. 1 to 50 distinct agent IDs;
-  no ID, more than 50 or the same ID twice is refused with 400
-  export_selection_invalid.
+  Request body of POST /api/v1/packages/export. The same selection shape and
+  refusals as PackageExportPlanRequest (epic #1094 landing 1, base S5); scope
+  absent means "agents" (1 to 50 distinct agent IDs, as in slice B2). Refusals
+  are 400 export_selection_invalid with details.reason.
 type: object
 required:
   - agent_ids
 additionalProperties: false
 properties:
+  scope:
+    type: string
+    enum:
+      - agents
+      - pick
+      - workspace
+      - everything
+    description: What to export; absent means agents.
+    example: agents
   agent_ids:
     type: array
-    description: IDs of the agents to export (1 to 50, distinct).
+    description: >
+      IDs of the agents chosen as roots: 1 to 50 for scope agents, 0 to 50 for
+      pick or workspace; may be empty for pick with other roots, workspace or
+      everything.
     items:
       type: string
     example:
       - 5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c
+  roots:
+    type: array
+    maxItems: 500
+    description: Further chosen items of any exportable kind (pick and workspace only).
+    items:
+      $ref: './PackageElementRef.yaml'
+      x-go-type: PackageElementRef
+  exclude:
+    type: array
+    maxItems: 500
+    description: Items left out on purpose; always wins over a dependency.
+    items:
+      $ref: './PackageElementRef.yaml'
+      x-go-type: PackageElementRef
+  types:
+    type: array
+    uniqueItems: true
+    description: Owned parts to include for the chosen owners.
+    items:
+      type: string
+      enum:
+        - memory
+        - knowledge
+        - files

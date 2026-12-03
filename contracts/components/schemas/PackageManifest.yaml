@@ -6,8 +6,12 @@ description: >
   element schema (element_schema_too_new), and ignore unknown properties
   (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to
   50 agents, scope "agents", a byte total per element and the optional
-  left_out and selection; it writes no ref, owner or requires (B3 adds them
-  and raises the format number).
+  left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2)
+  adds ref, owner, requires and executable on each element and the kinds
+  skill, connector, agent_memory, workspace, work_files and knowledge.
+  Readers check ref, owner and requires on format 3 only (manifest_mismatch
+  with details.reason ref_mismatch, duplicate_ref, dangling_owner,
+  owner_not_allowed or dangling_requires).
 type: object
 required:
   - format
@@ -31,8 +35,8 @@ properties:
   format_version:
     type: integer
     minimum: 1
-    description: Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
-    example: 2
+    description: Package format version, 1, 2 or 3; this build writes 3. Readers accept 1, 2 and 3 and refuse a higher one (package_too_new).
+    example: 3
   scope:
     type: string
     enum:
@@ -40,7 +44,12 @@ properties:
       - system
       - custom
       - agents
-    description: What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+      - pick
+      - everything
+    description: >
+      What the package was made from. Format 1 wrote custom, which readers
+      read as agents; format 2 writes agents; format 3 writes agents, pick,
+      workspace or everything.
     example: agents
   elements:
     type: array
@@ -58,8 +67,11 @@ properties:
         type:
           type: string
           description: >
-            Element type. Open string: S1 knows "agent"; later Omnipus
-            versions add more types.
+            Element type. Open string; later Omnipus versions add more types.
+            Top-level kinds: agent, skill, connector, workspace. Owned kinds
+            (always with an owner): agent_memory (owner an agent), work_files
+            and knowledge (owner a workspace). Reserved, not written by this
+            build: workspace_memory, mounted_folder, session.
           example: agent
         schema:
           type: integer
@@ -87,9 +99,26 @@ properties:
           minimum: 0
           description: Sum of the sizes of the element's files in bytes (format 2).
           example: 2048
+        ref:
+          type: string
+          description: Format 3. "<type>:<source_id>", unique in the bundle.
+          example: agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c
+        owner:
+          type: string
+          description: Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+        requires:
+          type: array
+          description: Format 3. Refs of the elements of this bundle that this element uses.
+          items:
+            type: string
+        executable:
+          type: array
+          description: Format 3. Package paths of this element's files that are written executable (mode 0755).
+          items:
+            type: string
   counts:
     type: object
-    description: Number of elements per element type.
+    description: Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
     additionalProperties:
       type: integer
       minimum: 0
@@ -147,8 +176,11 @@ properties:
           description: Source ID of the element that uses the secret.
         kind:
           type: string
-          description: Kind of secret (S1b writes executor_env).
+          description: Kind of secret (executor_env, program, connector_env, connector_header).
           example: executor_env
+        used_by_ref:
+          type: string
+          description: Format 3. Ref of the element that uses the secret.
   left_out:
     type: array
     description: >
@@ -182,19 +214,38 @@ properties:
         source_id:
           type: string
           description: The agent the row is about; absent on bundle-wide rows.
+        ref:
+          type: string
+          description: Format 3. Ref of the item the row is about; absent on bundle-wide rows.
   selection:
     type: object
     description: >
-      Format 2: what was selected for export, written as scope and agent_ids
-      (in element order). Readers ignore it.
+      Format 2 and 3: what was selected for export, written as scope and
+      agent_ids (in element order); format 3 adds roots, exclude and types
+      (the request's values). Readers ignore it.
     additionalProperties: true
     properties:
       scope:
         type: string
-        description: The selection scope (agents).
+        description: The selection scope (agents, pick, workspace or everything).
         example: agents
       agent_ids:
         type: array
         description: The selected agents' source IDs.
+        items:
+          type: string
+      roots:
+        type: array
+        description: Format 3. The chosen roots as "<type>:<id>" refs.
+        items:
+          type: string
+      exclude:
+        type: array
+        description: Format 3. The items left out on purpose as refs.
+        items:
+          type: string
+      types:
+        type: array
+        description: Format 3. The owned parts turned on (memory, knowledge, files).
         items:
           type: string

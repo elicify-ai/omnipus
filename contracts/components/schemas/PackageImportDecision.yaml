@@ -1,0 +1,34 @@
+title: PackageImportDecision
+description: >
+  The person's choice for one bundle item in a Replace or Merge import (epic
+  #1094 landing 1, B8; founder rule of 22 Nov: Replace and Merge are chosen per
+  item). ref is the bundle ref of the item ("<type>:<source_id>"); target_id
+  names the existing item on this install that replace or merge acts on, when
+  the preview offered several (target_choices).
+type: object
+required:
+  - ref
+  - action
+additionalProperties: false
+properties:
+  ref:
+    type: string
+    minLength: 3
+    maxLength: 545
+    description: Bundle ref of the item, "<type>:<source_id>".
+    example: skill:notes
+  action:
+    type: string
+    enum:
+      - add
+      - replace
+      - merge
+      - skip
+    description: What to do with the item.
+    example: replace
+  target_id:
+    type: string
+    minLength: 1
+    maxLength: 512
+    description: ID of the existing item on this install that replace or merge acts on.
+    example: notes

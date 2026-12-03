@@ -112,8 +112,17 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 		jsonErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	if !req.Scope.Valid() {
+	// Landing 1 base: the contract now carries the scopes pick, workspace and
+	// everything and the members roots, exclude and types (the frozen
+	// contract of the interface commit). Until the selection resolver is
+	// built the review keeps B2's answers: only scope agents, and none of the
+	// new members (landed TestExportPlanHandler_RequestValidation).
+	if !req.Scope.Valid() || req.Scope != gen.PackageExportPlanRequestScopeAgents {
 		jsonErrField(w, http.StatusBadRequest, `scope is required and must be "agents"`, "scope")
+		return
+	}
+	if req.Roots != nil || req.Exclude != nil || req.Types != nil {
+		jsonErr(w, http.StatusBadRequest, "invalid JSON body: roots, exclude and types are not accepted yet")
 		return
 	}
 	if packageT5.PlanOpenSecretFile != nil {

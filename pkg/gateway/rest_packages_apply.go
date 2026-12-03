@@ -78,6 +78,13 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 		a.handlePackageImportCancel(w, r)
 		return
 	}
+	// Landing 1 base (BASE-19): GET …/{id}/preview?mode= is the mode preview
+	// (B8); the interface commit answers 501 not_built. Other methods keep
+	// the landed answers below.
+	if id, sub, _ := strings.Cut(rest, "/"); id != "" && sub == "preview" && r.Method == http.MethodGet {
+		writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
+		return
+	}
 	if r.Method != http.MethodPost {
 		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
 		return

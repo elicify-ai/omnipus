@@ -29,7 +29,11 @@ properties:
     $ref: ./PackageManifest.yaml
   will_add:
     type: array
-    description: The elements New mode would add (1 to 50 agents, manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle.
+    description: >
+      Agents only (unchanged since slice B2): the agents New mode would add
+      (manifest order), with their proposed (provisional) names, allocated
+      against the live names and the earlier names in the same bundle. Every
+      kind, agents included, is in items.
     items:
       type: object
       required:
@@ -78,6 +82,12 @@ properties:
         name:
           type: string
           description: The element's name in the package.
+        ref:
+          type: string
+          description: Format 3. The element's bundle ref.
+        reason:
+          type: string
+          description: Why it is skipped (type_not_supported).
   warnings:
     type: array
     description: >
@@ -98,6 +108,9 @@ properties:
         element_source_id:
           type: string
           description: Source ID of the element the warning is about, when it is about one.
+        ref:
+          type: string
+          description: Bundle ref of the item the warning is about, when it is about one.
         message:
           type: string
           description: Plain-language explanation.
@@ -126,3 +139,58 @@ properties:
         kind:
           type: string
           description: Kind of secret.
+        used_by_ref:
+          type: string
+          description: Bundle ref of the item that uses the secret.
+  items:
+    type: array
+    description: >
+      Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then
+      the other kinds in display order, owned parts right after their owner.
+      Optional in the schema; always written by this build.
+    items:
+      $ref: './PackageItemRow.yaml'
+      x-go-type: PackageItemRow
+  needs_target_workspace:
+    type: boolean
+    description: >
+      Whether at least one agent is taken in by no bundled workspace, so the
+      Confirm step asks for a workspace. Optional in the schema; always
+      written by this build.
+  disclosures:
+    type: array
+    description: Notices about what the bundle carries (same item shape as the export review's disclosures).
+    items:
+      type: object
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Disclosure code (free_text_copied, memory_copied, connector_address_check).
+        message:
+          type: string
+          description: Plain-English text of the disclosure.
+        items:
+          type: array
+          description: Names the disclosure is about. Never values.
+          items:
+            type: string
+        refs:
+          type: array
+          description: Refs of the items the disclosure is about.
+          items:
+            type: string
+  mode:
+    type: string
+    enum:
+      - new
+      - replace
+      - merge
+    description: Echo of the preview's mode (GET .../preview?mode=).
+  plan_digest:
+    type: string
+    pattern: '^[0-9a-f]{64}$'
+    description: Digest of this preview's plan; sent back on a replace or merge apply.

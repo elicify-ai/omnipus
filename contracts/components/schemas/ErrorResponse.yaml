@@ -54,7 +54,30 @@ properties:
       name_suffix_exhausted, import_rolled_back and
       import_rollback_incomplete (details as PackageImportUndoneDetails:
       details.staging_id, details.removed_with_work, details.failed_step,
-      details.leftovers, details.agent_id).
+      details.leftovers, details.agent_id, details.removed_items,
+      details.failed_ref, details.reason).
+      Export and import of every kind (epic #1094 landing 1) add:
+      export_selection_invalid details.reason no_roots, too_many_agents,
+      duplicate_root, too_many_roots, scope_roots_mismatch,
+      root_type_not_exportable, exclude_not_in_selection, owner_missing,
+      built_in_skill (400); skill_not_found (404, details.skill);
+      connector_not_found (404, details.connector); workspace_not_found
+      (404); skill_not_exportable (422, details.skill, details.file,
+      details.reason one of link, special_file, file_name, too_large);
+      workspace_not_exportable (422, details.reason one of
+      instructions_too_large, record_unreadable, delegation_unreadable,
+      file_name, file_changed; details.file); too_many_connectors (422,
+      details.count, details.limit); too_many_elements (422, details.type,
+      details.count, details.limit); export_too_large (422, details.limit
+      size or entries, details.count, details.limit_bytes); invalid_element
+      (details.element_type, details.element, details.file);
+      element_not_creatable (details.type, details.element);
+      manifest_mismatch details.reason ref_mismatch, duplicate_ref,
+      dangling_owner, dangling_requires, owner_not_allowed;
+      element_type_not_supported (details.type, details.element);
+      name_suffix_exhausted (409, details.type, details.name);
+      target_ambiguous (422, details.ref); plan_digest_mismatch (409);
+      not_built (501, an operation of this build that is not built yet).
       GET /library/{workspace_id}/office-pdf uses:
       office_preview_not_set_up (503), office_preview_unsupported_type
       (415), office_preview_too_large (413), office_preview_timed_out (504)

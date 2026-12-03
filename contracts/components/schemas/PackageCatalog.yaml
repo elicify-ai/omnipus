@@ -1,0 +1,167 @@
+title: PackageCatalog
+description: >
+  Response of GET /api/v1/packages/catalog (epic #1094 landing 1, base S15):
+  what this install can export. scopes and kinds list every planned choice,
+  including ones not built yet (available false with a plain reason; founder
+  Q93). items lists the exportable items here (built-in items are not listed;
+  an item that cannot be exported has exportable false and a plain reason).
+  options are the "Include" choices for owned parts. Names and plain text
+  only; never a secret, a path or a value.
+type: object
+required:
+  - scopes
+  - kinds
+  - items
+  - options
+additionalProperties: false
+properties:
+  scopes:
+    type: array
+    description: The export scopes in display order.
+    items:
+      type: object
+      required:
+        - scope
+        - label
+        - available
+      additionalProperties: false
+      properties:
+        scope:
+          type: string
+          enum:
+            - agents
+            - pick
+            - workspace
+            - everything
+          description: The scope value to send in the export request.
+          example: everything
+        label:
+          type: string
+          description: Display label.
+          example: Everything
+        available:
+          type: boolean
+          description: Whether the scope can be chosen in this build.
+        unavailable_reason:
+          type: string
+          description: Plain-English reason when available is false.
+  kinds:
+    type: array
+    description: Every planned top-level kind in display order, including unbuilt ones.
+    items:
+      type: object
+      required:
+        - kind
+        - label_one
+        - label_many
+        - available
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          description: Element type (open string).
+          example: skill
+        label_one:
+          type: string
+          description: Singular label.
+          example: skill
+        label_many:
+          type: string
+          description: Plural label.
+          example: Skills
+        available:
+          type: boolean
+          description: Whether this build exports the kind.
+        unavailable_reason:
+          type: string
+          description: Plain-English reason when available is false.
+  items:
+    type: array
+    description: The items of this install that can be chosen, in display order.
+    items:
+      type: object
+      required:
+        - ref
+        - kind
+        - id
+        - name
+        - exportable
+        - requires
+      additionalProperties: false
+      properties:
+        ref:
+          type: string
+          description: '"<kind>:<id>" with this install''s ID.'
+          example: skill:notes
+        kind:
+          type: string
+          description: Element type.
+          example: skill
+        id:
+          type: string
+          description: The item's ID on this install.
+          example: notes
+        name:
+          type: string
+          description: Display name.
+          example: notes
+        exportable:
+          type: boolean
+          description: Whether the item can be exported now.
+        reason:
+          type: string
+          description: Plain-English reason when exportable is false.
+        agent_kind:
+          type: string
+          enum:
+            - main
+            - worker
+            - external_worker
+          description: Agent items only.
+        requires:
+          type: array
+          description: Refs of the items this item uses (optional dependencies).
+          items:
+            type: string
+        owner:
+          type: string
+          description: Ref of the owning item, for owned parts.
+  options:
+    type: array
+    description: The "Include" choices (owned parts).
+    items:
+      type: object
+      required:
+        - type
+        - label
+        - description
+        - available
+        - owner_kinds
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          description: >
+            The value sent in the request's types list (open string: memory,
+            knowledge, files; chat_history is listed but never available in
+            this version).
+          example: memory
+        label:
+          type: string
+          description: Display label.
+          example: Memory
+        description:
+          type: string
+          description: Plain-English explanation of what the option adds.
+        available:
+          type: boolean
+          description: Whether the option can be chosen in this build.
+        unavailable_reason:
+          type: string
+          description: Plain-English reason when available is false.
+          example: Chat history comes in a later version.
+        owner_kinds:
+          type: array
+          description: Kinds whose items own the parts this option adds; the option is enabled once one of them is chosen.
+          items:
+            type: string

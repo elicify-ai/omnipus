@@ -1,8 +1,11 @@
 title: PackageImportApplyRequest
 description: >
   Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is
-  required and has no default; S1 accepts only "new" (replace and merge are
-  refused with 422 import_mode_not_available).
+  required and has no default. Until Replace and Merge are built (epic #1094
+  B8) only "new" is accepted (replace and merge are refused with 422
+  import_mode_not_available). For replace and merge the server requires
+  plan_digest (the preview's) and takes the person's per-item choices from
+  decisions.
 type: object
 required:
   - mode
@@ -14,11 +17,23 @@ properties:
       - replace
       - merge
       - new
-    description: How to import; S1 supports new (add as new items) only.
+    description: How to import.
     example: new
   workspace_id:
     type: string
     description: >
-      Workspace the imported agent joins. Absent: the default workspace
-      (409 default_workspace_missing when there is none).
+      Workspace that the imported agents join when no bundled workspace takes
+      them in. Absent: the default workspace (409 default_workspace_missing
+      when there is none).
     example: ws-1
+  plan_digest:
+    type: string
+    pattern: '^[0-9a-f]{64}$'
+    description: The preview's plan_digest; required by the server for replace and merge (409 plan_digest_mismatch when the plan changed).
+  decisions:
+    type: array
+    maxItems: 2000
+    description: Per-item choices for replace and merge.
+    items:
+      $ref: './PackageImportDecision.yaml'
+      x-go-type: PackageImportDecision

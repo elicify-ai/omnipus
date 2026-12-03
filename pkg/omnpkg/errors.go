@@ -51,7 +51,53 @@ const (
 	// whose folder could not be removed is cancelled with removal pending.
 	CodeStagingBusy          = "staging_busy"
 	CodeStagingCleanupFailed = "staging_cleanup_failed"
+
+	// Landing 1 base (epic #1094, contract 2.4): every kind of item.
+	CodeAgentNotFound          = "agent_not_found"          // 404 (the gateway's code of B1, now raised by the resolver too)
+	CodeWorkspaceNotFound      = "workspace_not_found"      // 404 (the gateway's code of B1, now a root's 404 too)
+	CodeSkillNotFound          = "skill_not_found"          // 404, details.skill
+	CodeConnectorNotFound      = "connector_not_found"      // 404, details.connector
+	CodeSkillNotExportable     = "skill_not_exportable"     // 422, details.skill, file, reason
+	CodeWorkspaceNotExportable = "workspace_not_exportable" // 422, details.reason, file (B6)
+	CodeTooManyConnectors      = "too_many_connectors"      // 422, details.count, limit
+	CodeTooManyElements        = "too_many_elements"        // 422, details.type, count, limit (KindInfo.MaxPerBundle, B6 R7)
+	CodeTargetAmbiguous        = "target_ambiguous"         // 422, details.ref (B8)
+	CodePlanDigestMismatch     = "plan_digest_mismatch"     // 409 (B8)
+	CodeNotBuilt               = "not_built"                // 501; stubs of the interface commit only
 )
+
+// Values of details.reason on manifest_mismatch for format 3 refs (BASE-02).
+const (
+	ManifestReasonRefMismatch      = "ref_mismatch"
+	ManifestReasonDuplicateRef     = "duplicate_ref"
+	ManifestReasonDanglingOwner    = "dangling_owner"
+	ManifestReasonDanglingRequires = "dangling_requires"
+	ManifestReasonOwnerNotAllowed  = "owner_not_allowed"
+)
+
+// Values of details.reason on skill_not_exportable.
+const (
+	SkillReasonLink        = "link"
+	SkillReasonSpecialFile = "special_file"
+	SkillReasonFileName    = "file_name"
+	SkillReasonTooLarge    = "too_large"
+)
+
+// Values of details.limit on export_too_large (landing 1).
+const (
+	ExportLimitSize    = "size"
+	ExportLimitEntries = "entries"
+)
+
+// Values of details.reason on an undone import (PackageImportUndoneDetails).
+const (
+	UndoneReasonStepFailed          = "step_failed"
+	UndoneReasonChangedSincePreview = "changed_since_preview"
+)
+
+// Value of skipped_elements[].reason for an element of a type this build
+// does not import (BASE-03).
+const SkippedReasonTypeNotSupported = "type_not_supported"
 
 // Values of details.limit on a package_too_large refusal (FR-008).
 const (
