@@ -834,7 +834,7 @@ func (a *restAPI) providerPutResolveExisting(p *providerPut) bool {
 			// placeholder (newRowPlaceholderModel).
 			defaultModel := newRowDefaultModel(p.providerID)
 			if defaultModel == "" {
-				defaultModel = "default"
+				defaultModel = placeholderModelID
 				p.newRowPlaceholderModel = true
 			}
 			p.req.Model = &defaultModel
@@ -1447,10 +1447,11 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 				jsonOK(w, gen.OperationResult{Success: false, Error: &errMsg})
 				return
 			}
-			// Presence gate only — firstModel is passed to pickProbeModel inside
-			// ValidateKey, which selects the actual probe model from the catalog.
-			// A non-empty firstModel here satisfies the "has a model configured"
-			// check below; the probe model may differ.
+			// firstModel satisfies the "has a model configured" check below.
+			// For a catalog row it is a presence gate only: ValidateKey picks
+			// the probe model from the catalog document. For a row the
+			// catalog does not know (a custom endpoint) it is also the probe
+			// model — see storedProbeModels (issue #2029).
 			if configuredModels, _ := modelMap["models"].([]any); len(configuredModels) > 0 {
 				firstModel, _ = configuredModels[0].(string)
 			}
@@ -1526,6 +1527,7 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 		ProviderName: providers_pkg.DisplayName(providerID),
 		BaseURL:      baseURL,
 		APIKey:       resolvedAPIKey,
+		ProbeModels:  storedProbeModels(providerID, firstModel),
 		Protocol:     probeProtocol,
 	}, a.ssrfChk())
 	slog.Debug("rest: provider test: classification complete",
@@ -1553,6 +1555,27 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 		resp.Error = &result.Message
 	}
 	jsonOK(w, resp)
+}
+
+// placeholderModelID is the model a new row saved without one stores
+// when the catalog offers it no model (a custom endpoint). It is not a model
+// of any host: no key check ever probes it.
+const placeholderModelID = "default"
+
+// storedProbeModels returns the probe candidates /test passes for a saved
+// row (issue #2029, CHECK C1): the row's stored model for a row the catalog
+// does not know, so a custom host that offers no model list is still probed
+// with the model it serves. A catalog row (whose probe candidates come from
+// the catalog document), a row with no stored model and a row storing only
+// the new-row placeholder return nil, leaving ValidateKey's own candidate
+// resolution unchanged.
+func storedProbeModels(providerID, storedModel string) []string {
+	storedModel = strings.TrimSpace(storedModel)
+	if storedModel == "" || storedModel == placeholderModelID ||
+		providers_pkg.IsCatalogProvider(providerID) {
+		return nil
+	}
+	return []string{storedModel}
 }
 
 // keyCheckEndpoint resolves the protocol a key check probes a row with
