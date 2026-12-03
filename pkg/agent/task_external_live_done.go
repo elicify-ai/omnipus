@@ -34,11 +34,16 @@ import (
 //
 // The streamer's finalize error is returned for the caller to join into the
 // turn's outcome, as on the native path (#1178), without the turn's latched
-// transcript-save failure, which does not fail the run (ruling R1-d).
+// transcript-save failure, which does not fail the run (ruling R1-d) but is
+// announced to the chat once, as finishExternalLiveView does.
 func (al *AgentLoop) endTaskExternalLiveView(ctx context.Context, ts *turnState, runErr error) error {
 	if ts == nil {
 		return nil
 	}
+	// A transcript-save failure latched during the run is made visible once
+	// (SFH-1 of #1895, announceExternalSaveFailure), whether or not a done is
+	// sent below; it does not fail the run (ruling R1-d).
+	al.announceExternalSaveFailure(ts)
 	o := al.sessionOwnership(ts)
 	if o.registeredOther {
 		if o.loadErr != nil {
@@ -66,7 +71,11 @@ func (al *AgentLoop) endTaskExternalLiveView(ctx context.Context, ts *turnState,
 	}
 	ts.markLastStreamerTranscriptPersisted()
 	err := ts.finalizeStreamer(ctx)
+	// finalizeStreamer can latch a save failure of its own (the pending call
+	// accounting flush): announce it (once per turn), then keep it out of the
+	// turn's error.
 	if saveErr := ts.callAccountingError(); saveErr != nil {
+		al.announceExternalSaveFailure(ts)
 		err = withoutSaveFailure(err, saveErr)
 	}
 	return err
