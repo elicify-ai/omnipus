@@ -25,6 +25,7 @@ import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useSelectSession } from '@/components/chat/useSelectSession'
+import { releaseQueuedForDeletedChat } from '@/lib/bound-send'
 import { AgentHeader, WorkspaceHeader } from '@/components/sessions/SessionGroupHeaders'
 import { SessionOverviewList, visibleOverviewIds } from '@/components/sessions/SessionOverviewList'
 import { buildSessionOverview, sessionActivation } from '@/components/sessions/sessionOverview'
@@ -228,6 +229,7 @@ export function SearchModal() {
     onSuccess: (_data, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ['sessions'] })
       useSessionStore.getState().pruneSessionDescriptor(deletedId)
+      releaseQueuedForDeletedChat(deletedId)
     },
     onError: (error) => addToast({ message: getErrorMessage(error, 'Delete failed'), variant: 'error' }),
   })

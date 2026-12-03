@@ -158,3 +158,24 @@ export function selectQueuedRows(
       typeof item !== 'string' && !shownIds.has(item.id) && queuedItemShownHere(item, activeSessionId))
     .sort((left, right) => left.timestamp.localeCompare(right.timestamp))
 }
+
+/**
+ * #1832: the queues without the messages written in chat `sessionId` (by the
+ * recorded chat, or by the frozen submission's origin), and those messages.
+ * Legacy string items have no chat and stay.
+ */
+export function splitQueuesForChat(
+  state: QueueLists,
+  sessionId: string,
+  originKeyOf: (item: QueuedOutboundMessage) => string | null,
+): { kept: QueueLists; removed: QueuedOutboundMessage[] } {
+  const forChat = (item: OutboundQueueItem): item is QueuedOutboundMessage =>
+    typeof item !== 'string' && (item.targetSessionId === sessionId || originKeyOf(item) === sessionId)
+  return {
+    kept: {
+      outboundQueue: state.outboundQueue.filter((item) => !forChat(item)),
+      pendingDrainQueue: state.pendingDrainQueue.filter((item) => !forChat(item)),
+    },
+    removed: [...state.pendingDrainQueue, ...state.outboundQueue].filter(forChat),
+  }
+}
