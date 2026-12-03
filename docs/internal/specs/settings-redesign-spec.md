@@ -314,7 +314,7 @@ A person running Omnipus wants to find a setting by the job it does ("my models"
 3. **Given** a link made for the old tabs (for example `?tab=performance`), **When** it is opened, **Then** the section that now holds those settings opens (Limits).
 4. **Given** the "No context length" link for a provider and model, **When** it is followed, **Then** Limits opens with Model overrides expanded and a new row filled with that provider and model.
 5. **Given** God Mode is on and the sidebar pill shows, **When** the pill is clicked, **Then** Protection opens with the God Mode button focused.
-6. **Given** an old backup or restore link, **When** it is opened, **Then** Data & retention opens with the notice "Backup and restore were removed."
+6. **Given** an old backup or restore link, **When** it is opened, **Then** Data & retention opens with the notice "Backup and restore were removed." *(Amended 2026-12-03, FR-003 amendment: Data & retention opens at the Backup and restore row, without the notice.)*
 7. **Given** an old link to the Chat tab, **When** it is opened, **Then** Profile opens at Chat display.
 8. **Given** the search box, **When** the person types "web search", **Then** the result says it moved to Skills & Tools and links there.
 9. **Given** a 390 px wide screen, **When** the person taps Gateway in the list, **Then** only Gateway shows, with a "Settings" back button.
@@ -1730,7 +1730,7 @@ Rows 1–12 and 29 of the round-0 order moved to `signed-in-browsers-spec.md`.
 | 8 | data | Same id | Data & retention | same | |
 | 9 | devices | Legacy, target hidden | Providers, no error | same | Sign-in hidden in this package; returns with `signed-in-browsers-spec.md` |
 | 10 | chat | Legacy | Profile → Chat display | same | also the chat leave-search link `/#/settings?tab=chat` |
-| 11 | backup, backups, restore | Removed | Data & retention + "Backup and restore were removed." | same | #1919 |
+| 11 | backup, backups, restore | Removed, then Backup and restore buttons (amended 2026-12-03, Q109 A) | Data & retention at the Backup and restore row, no notice (was: + "Backup and restore were removed.") | same | #1919; FR-003 amendment |
 | 12 | gateway&focus=god-mode | Legacy focus | Protection, God Mode button focused | BDD Scenario: The God Mode pill lands on the God Mode button | any tab with `focus=god-mode` |
 | 13 | models&provider=openrouter&model=acme/m1 | Pre-fill | Limits, Model overrides expanded, filled row | BDD Scenario: The "No context length" link pre-fills a model override | |
 | 14 | provider=openrouter&model=acme/m1 (no tab) | Pre-fill only | same as row 13 | same | today's rule (`settings.tsx::SettingsRoute`) kept |
@@ -1868,7 +1868,7 @@ Message R = `retention settings can only be changed through PUT /api/v1/settings
 | 1 | "port" | Label | Gateway → Port | BDD Scenario: Search results | |
 | 2 | "PORT" | Case | same as row 1 | same | case-insensitive |
 | 3 | "web search" | Moved out | moved to Skills & Tools, with link | BDD Scenario: Searching for a moved setting says where it went | |
-| 4 | "backup" / "restore" | Removed | "Backup and restore were removed." | same | |
+| 4 | "backup" / "restore" | Removed, then buttons (amended 2026-12-03, Q109 A) | one result "Backup and restore" → Data & retention, row backup-and-restore (was: "Backup and restore were removed.") | same | FR-007 amendment |
 | 5 | "pair" | Hidden | device pairing is not available in Settings at the moment | BDD Scenario: Device pairing stays hidden when switched on | |
 | 6 | "retention" | Description | Data & retention → both settings | BDD Scenario: Search results | |
 | 7 | "zzqx" | No match | Empty "No settings match" | BDD Scenario: Search with no match shows an empty state | |
@@ -1916,10 +1916,12 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 - **FR-001**: The Settings screen MUST show 12 sections in three groups, in this order: AI & agents (Providers, Memory & recaps, System agents, Third-party agents, Limits); Security (Protection, Sandbox & network, Keys & secrets, Programs); System (Gateway, Data & retention, About). With no section named in the address it MUST open Providers. Sign-in is hidden in this package (moved to `signed-in-browsers-spec.md`). Programs (S1) is placed by the Chief Architect's ruling `omnipus-coordination/decisions/2026-12-01-ca-2033-programs-in-settings.md`; `?tab=programs` opens it. The old tabs Models, Performance, Integrations, Security, Context, Credential vault, Devices, Chat and Backup MUST NOT appear.
 - **FR-002**: The open section MUST be named in the address as `tab=<id>` with the ids of D-3 row 2; a reload MUST reopen it, and each section switch MUST add one browser history entry so Back and Forward move between sections (#1154).
 - **FR-003**: Every old `tab=` value MUST open the section listed in Dataset D-3; an unknown or differently cased value, and the hidden section's `signin` and `devices`, MUST open Providers without an error; `backup`, `backups` and `restore` MUST show the notice "Backup and restore were removed." in Data & retention; `chat` MUST open Profile at Chat display.
+  - *Amended 2026-12-03 (founder Q109 A, Export / Import #1094, B7S-06):* `backup`, `backups` and `restore` open Data & retention at the Backup and restore row (FR-061 amendment) and no longer show the "Backup and restore were removed." notice. Outside the self-hosted edition there is no such row and the section opens without a notice.
 - **FR-004**: `provider=<p>&model=<m>`, with or without `tab=models` or `tab=limits`, MUST open Limits with Model overrides expanded and one new unsaved row filled with that provider and model (today's pre-fill rule in `src/routes/_app/settings.tsx::SettingsRoute`, kept).
 - **FR-005**: `focus=god-mode` with any `tab` MUST open Protection and move keyboard focus to the God Mode button, then remove `focus` from the address without a new history entry.
 - **FR-006**: Search settings MUST match the typed text case-insensitively as a plain substring over each setting's label and description (no new dependency), list results with their section, announce the count in a polite live region, show the kit Empty state "No settings match" with the typed text when nothing matches, and treat typed markup as text.
 - **FR-007**: Search MUST also answer for moved, removed and hidden items: web search, tool permissions and skill trust → "moved to Skills & Tools" with a link; backup and restore → "Backup and restore were removed."; device pairing → "Device pairing is not available in Settings at the moment."; signed-in browsers → "Signed-in browsers are not in Settings yet."
+  - *Amended 2026-12-03 (founder Q109 A, Export / Import #1094, B7S-06):* backup and restore answer one result, "Backup and restore" in Data & retention, which jumps to that row; the removal notice is gone.
 - **FR-008**: Below 768 px wide, the list MUST show first; choosing a section MUST show only that section with a "Settings" back button that returns to the list.
 - **FR-009**: Every in-app link into Settings MUST land per the table in "Links from other screens keep working": Omnipus chat gear → System agents; third-party agent profile → Third-party agents; Skills permissions link → Skills & Tools (Settings no longer holds the grid); default model card "No context length" → Limits per FR-004; `/app/policies` → Settings.
 
@@ -1990,6 +1992,7 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 - **FR-059**: Every row of the 88-row map (design-notes §2), as corrected by "Badge corrections from the code", MUST be in the place its row names, or absent for rows marked Removed, Hidden or Moved out (Dataset D-9).
 - **FR-060**: Settings MUST be cut and landed only after the Skills & Tools page has landed with the tool permission grid, web search and skill trust (S-Q3 A: "Settings is built after Skills & Tools lands; no temporary moving block"). Readiness check at the cut: the Skills & Tools route exists on the landing base and renders those three controls. These controls are absent from Settings, and Protection shows an info notice linking to Skills & Tools. No transitional layout is built.
 - **FR-061**: No backup or restore control MUST appear (#1919); old links show the FR-003 notice.
+  - *Amended 2026-12-03 (founder Q109 A, Export / Import #1094):* Data & retention MAY show two buttons, **Back up everything** (opens the Export page with Everything ticked) and **Restore from a backup** (opens the Import page), in the self-hosted edition only. They have no route or code path of their own (CA overengineering review F1). No other backup or restore control, and no request to the removed backup routes, MUST appear.
 
 ### States, accessibility and wording (User Story 9)
 
@@ -2160,7 +2163,7 @@ docs-verifier audits DOC-001 to DOC-011 and DOC-013 against the landed behaviour
 | FR-058 | US-6 | Limits holds three groups | settingsMap.test | DOC-006 |
 | FR-059 | US-6 | Every inventory control is where the map says | settingsMap.test (D-9); G-18 | DOC-002 |
 | FR-060 | US-6 | Moved items are announced in Protection | settingsMap.test; cut checklist | DOC-007 |
-| FR-061 | US-6 | Old and new section links land in the right place (D-3 row 11) | settingsRoute.legacyTabs.test | DOC-002 |
+| FR-061 | US-6 | Old and new section links land in the right place (D-3 row 11) | settingsRoute.legacyTabs.test; DataSection.backup-removal-1919.test.tsx | DOC-002 |
 | FR-062 | US-4 | A failed hot apply stays in the banner after Later; A later successful apply clears a failed one | TestPendingRestart_ApplyFailedEntries; restartBanner.test; G-29 | DOC-003 |
 | FR-063 | US-4 | A changed port shows where the gateway will answer; The new address confirms the restart on its own origin; Behind a proxy the window gives an instruction; An old process still answering does not count as restarted; The gateway does not come back | restartCompletion.test; G-10 | DOC-003 |
 | FR-065 | US-9 | Every section has a loading state | settings-redesign.spec.ts; G-25 | — (states; no doc change needed) |
