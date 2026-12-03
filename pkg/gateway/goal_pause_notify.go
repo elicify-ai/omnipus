@@ -24,7 +24,7 @@ func goalPausedNotifier(store *notifications.Store, emitter notificationEmitter,
 			slog.Error("goal: pause notification store unavailable; no centre entry", "session_id", event.SessionID, "goal_id", event.GoalID)
 			return
 		}
-		reason := goalPausedReason(maskBeforeShortening(notifications.TypeGoalPaused, event.Reason))
+		reason := goalPausedReason(maskBeforeShortening(notifications.TypeGoalPaused, event.GoalID, event.Reason))
 		deliverNotifications(emitter, store.Notify(notifications.Event{
 			Kind:        notifications.TypeGoalPaused,
 			Title:       fmt.Sprintf("Goal paused in %s", event.ChatTitle),
@@ -66,7 +66,7 @@ func goalOutcomeNotifier(store *notifications.Store, emitter notificationEmitter
 		deliverNotifications(emitter, store.Notify(notifications.Event{
 			Kind:        kind,
 			Title:       title,
-			Body:        truncateRunes(strings.TrimSpace(maskBeforeShortening(kind, event.GoalText)), goalOutcomeBodyMaxRunes),
+			Body:        truncateRunes(strings.TrimSpace(maskBeforeShortening(kind, event.GoalID, event.GoalText)), goalOutcomeBodyMaxRunes),
 			Target:      notifications.Target{Screen: notifications.ScreenChat, SessionID: event.SessionID},
 			CoalesceKey: "goal:" + event.GoalID,
 			AgentID:     event.AgentID,

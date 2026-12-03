@@ -104,6 +104,10 @@ type recipientDoc struct { // not-wire-format: the per-user file of §8.4.1/§15
 type Store struct {
 	dir string
 	mu  sync.Mutex
+	// published is, per recipient, the highest store revision this store
+	// has read from or saved to that recipient's file: the floor a
+	// recovered document restarts above (recoveryRevision). Guarded by mu.
+	published map[string]int64
 }
 
 // NewStore returns a store rooted at dir (e.g. $OMNIPUS_HOME/notifications).
@@ -199,60 +203,123 @@ func readDoc(path, username string) (doc recipientDoc, bad error, err error) {
 	return parsed, nil, nil
 }
 
-// quarantine renames a bad entries file to <file>.corrupt-<unixnano> so it no
-// longer blocks the recipient, and logs one ERROR (§15.2, §8.5). It reports
-// whether the file was moved aside.
-func quarantine(path, username string, reason error) bool {
-	target := fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
-	if err := os.Rename(path, target); err != nil {
-		logger.ErrorCF("notifications", "unreadable notification file could not be quarantined",
-			map[string]any{"recipient": username, "path": path, "reason": reason.Error(), "error": err.Error()})
-		return false
+// quarantine copies a bad entries file to <file>.corrupt-<unixnano> (§15.2,
+// §8.5) and returns the copy's name. The bad file itself stays in place until
+// the recovered document atomically replaces it (recoverBadDoc), so the path
+// is never left empty: a failed save or a crash in between leaves the bad
+// file, which the next attempt recovers again, never a missing file that
+// would read as a fresh document at revision 0.
+func quarantine(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
 	}
-	logger.ErrorCF("notifications", "unreadable notification file quarantined; the recipient starts a fresh list",
-		map[string]any{"recipient": username, "quarantine": filepath.Base(target), "reason": reason.Error()})
-	return true
+	target := fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
+	if err := fileutil.WriteFileAtomic(target, data, 0o600); err != nil {
+		return "", err
+	}
+	return filepath.Base(target), nil
 }
 
 // recoveryRevision is the revision a recipient's document restarts at when
 // its file could not be read and is replaced: the current Unix time in
-// milliseconds. Revisions otherwise only count writes up from 0, or from an
-// earlier recovery value, so it lies above every revision published from the
-// lost file. Restarting at 0 instead would make every open tab, which applies
-// only strictly newer lists (floor B), ignore the recovered list until the
-// counter caught up.
-func recoveryRevision() int64 {
-	return time.Now().UnixMilli()
+// milliseconds, and at least floor+1, where floor is the highest revision
+// known to have been published for that file (0 when none is known).
+// Revisions otherwise only count writes up from 0, or from an earlier
+// recovery value, so the time lies above every revision published from the
+// lost file; the floor keeps that true when the clock has stepped back.
+// Restarting at 0 instead would make every open tab, which applies only
+// strictly newer lists (floor B), ignore the recovered list until the counter
+// caught up.
+func recoveryRevision(floor int64) int64 {
+	return max(time.Now().UnixMilli(), floor+1)
 }
 
-// recoverBadDoc quarantines a bad entries file and saves an empty document at
-// the recovery revision in its place, so the next read and every later write
-// continue above everything published from the lost file — even when the
-// caller then changes nothing. If the file could not be moved aside it is left
-// for the next attempt and nothing is saved over it. A failure to save is
-// ErrStoreUnwritable. Caller holds withFileLock.
-func recoverBadDoc(path, username string, reason error) (recipientDoc, error) {
-	doc := recipientDoc{Username: username, Revision: recoveryRevision()}
-	if !quarantine(path, username, reason) {
-		return doc, nil
+// notePublishedLocked raises the recipient's known published revision to rev.
+// Caller holds s.mu.
+func (s *Store) notePublishedLocked(username string, rev int64) {
+	if s.published == nil {
+		s.published = map[string]int64{}
 	}
-	if err := saveDoc(path, doc); err != nil {
+	if rev > s.published[username] {
+		s.published[username] = rev
+	}
+}
+
+// recoverBadDoc quarantines a bad entries file (a copy) and then atomically
+// replaces it with an empty document at the recovery revision, so the next
+// read and every later write continue above everything published from the
+// lost file — even when the caller then changes nothing. If the copy cannot
+// be made, nothing is saved over the bad file: it is kept for the next
+// attempt and the read or write fails with ErrStoreUnwritable, so a change
+// makes no entry and pushes nothing (§8.2 step 6). A failure to save the
+// recovered document is ErrStoreUnwritable too, and leaves the bad file and
+// its copy in place. Each outcome logs one ERROR. Caller holds withFileLock.
+func (s *Store) recoverBadDoc(path, username string, reason error) (recipientDoc, error) {
+	copyName, err := quarantine(path)
+	if err != nil {
+		logger.ErrorCF("notifications", "unreadable notification file could not be quarantined; it is kept and nothing is saved over it",
+			map[string]any{"recipient": username, "path": path, "reason": reason.Error(), "error": err.Error()})
+		return recipientDoc{}, fmt.Errorf("%w: quarantine %s: %w", ErrStoreUnwritable, filepath.Base(path), err)
+	}
+	doc := recipientDoc{Username: username, Revision: recoveryRevision(s.published[username])}
+	if err := s.saveDocLocked(path, doc); err != nil {
+		logger.ErrorCF("notifications", "unreadable notification file quarantined, but the fresh list could not be saved; the file is kept",
+			map[string]any{"recipient": username, "quarantine": copyName, "reason": reason.Error(), "error": err.Error()})
 		return recipientDoc{}, err
 	}
+	logger.ErrorCF("notifications", "unreadable notification file quarantined; the recipient starts a fresh list",
+		map[string]any{"recipient": username, "quarantine": copyName, "reason": reason.Error(), "revision": doc.Revision})
 	return doc, nil
 }
 
 // loadForWrite reads a recipient's document under the lock, recovering a bad
 // file (recoverBadDoc). Caller holds withFileLock.
-func loadForWrite(path, username string) (recipientDoc, error) {
+func (s *Store) loadForWrite(path, username string) (recipientDoc, error) {
 	doc, bad, err := readDoc(path, username)
 	if err != nil {
 		return doc, err
 	}
 	if bad != nil {
-		return recoverBadDoc(path, username, bad)
+		return s.recoverBadDoc(path, username, bad)
 	}
+	return s.catchUpLocked(path, username, doc)
+}
+
+// catchUpLocked returns doc unchanged when its revision is at or above the
+// highest revision this store already published for username. A lower
+// revision means the file was deleted or replaced by an older copy outside
+// the store (the store never removes a recipient file); publishing it would
+// take the counter back, and every open tab would ignore the list (floor B).
+// The document then restarts at the recovery revision, keeps whatever entries
+// it holds, and is saved once, with one ERROR. A failure to save is
+// ErrStoreUnwritable. Caller holds withFileLock.
+func (s *Store) catchUpLocked(path, username string, doc recipientDoc) (recipientDoc, error) {
+	floor := s.published[username]
+	if doc.Revision >= floor {
+		s.notePublishedLocked(username, doc.Revision)
+		return doc, nil
+	}
+	fileRevision := doc.Revision
+	doc.Revision = recoveryRevision(floor)
+	if err := s.saveDocLocked(path, doc); err != nil {
+		logger.ErrorCF("notifications", "notification file is behind its published revision and could not be brought forward",
+			map[string]any{"recipient": username, "file_revision": fileRevision, "published": floor, "error": err.Error()})
+		return recipientDoc{}, err
+	}
+	logger.ErrorCF("notifications", "notification file is behind its published revision (deleted or replaced outside the store); it restarts above it",
+		map[string]any{"recipient": username, "file_revision": fileRevision, "published": floor, "revision": doc.Revision})
 	return doc, nil
+}
+
+// saveDocLocked saves doc (saveDoc) and records its revision as published.
+// Caller holds withFileLock.
+func (s *Store) saveDocLocked(path string, doc recipientDoc) error {
+	if err := saveDoc(path, doc); err != nil {
+		return err
+	}
+	s.notePublishedLocked(doc.Username, doc.Revision)
+	return nil
 }
 
 // saveDoc writes a recipient's document atomically. Any failure is
@@ -274,16 +341,23 @@ func saveDoc(path string, doc recipientDoc) error {
 
 // list reads a recipient's entries (newest first) and the store revision. A
 // bad file is recovered under the lock (recoverBadDoc) and reads as empty, at
-// a revision above everything published from it.
+// a revision above everything published from it; a bad file that cannot be
+// recovered is a read failure (ErrStoreUnwritable), never an unsaved list. A
+// file behind the revision this store already published is brought forward
+// the same way (catchUpLocked).
 func (s *Store) list(username string) ([]Notification, int64, error) {
 	path := s.userFile(username)
 	s.mu.Lock()
 	doc, bad, err := readDoc(path, username)
+	behind := err == nil && bad == nil && doc.Revision < s.published[username]
+	if err == nil && bad == nil && !behind {
+		s.notePublishedLocked(username, doc.Revision)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, 0, err
 	}
-	if bad != nil {
+	if bad != nil || behind {
 		// Re-read under the sidecar lock before moving the file aside: a
 		// writer in another process may have replaced it meanwhile.
 		lockErr := s.withFileLock(path, func() error {
@@ -292,10 +366,12 @@ func (s *Store) list(username string) ([]Notification, int64, error) {
 				return rerr
 			}
 			if stillBad != nil {
-				again, rerr = recoverBadDoc(path, username, stillBad)
-				if rerr != nil {
-					return rerr
-				}
+				again, rerr = s.recoverBadDoc(path, username, stillBad)
+			} else {
+				again, rerr = s.catchUpLocked(path, username, again)
+			}
+			if rerr != nil {
+				return rerr
 			}
 			doc = again
 			return nil
@@ -398,7 +474,7 @@ func (s *Store) upsert(n Notification, now time.Time) (upsertResult, error) {
 	path := s.userFile(n.Recipient)
 	var res upsertResult
 	err := s.withFileLock(path, func() error {
-		doc, err := loadForWrite(path, n.Recipient)
+		doc, err := s.loadForWrite(path, n.Recipient)
 		if err != nil {
 			return err
 		}
@@ -431,7 +507,7 @@ func (s *Store) upsert(n Notification, now time.Time) (upsertResult, error) {
 		}
 		res.evicted = applyCap(&doc)
 		res.revision = doc.Revision
-		return saveDoc(path, doc)
+		return s.saveDocLocked(path, doc)
 	})
 	if err != nil {
 		return upsertResult{}, err
@@ -543,7 +619,7 @@ func (s *Store) mutate(username string, now time.Time, change func(doc *recipien
 	path := s.userFile(username)
 	var out removal
 	err := s.withFileLock(path, func() error {
-		doc, err := loadForWrite(path, username)
+		doc, err := s.loadForWrite(path, username)
 		if err != nil {
 			return err
 		}
@@ -552,7 +628,7 @@ func (s *Store) mutate(username string, now time.Time, change func(doc *recipien
 		if err != nil || !changed {
 			return err
 		}
-		if err := saveDoc(path, doc); err != nil {
+		if err := s.saveDocLocked(path, doc); err != nil {
 			return err
 		}
 		out = swept

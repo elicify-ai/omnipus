@@ -63,7 +63,7 @@ func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalCo
 	}
 	chat := h.chatLabel(ctx.RootSessionID)
 	body := fmt.Sprintf("%s in %s", entry.ToolName, chat)
-	if summary := approvalSummary(entry.Args); summary != "" {
+	if summary := approvalSummary(entry.ApprovalID, entry.Args); summary != "" {
 		body = fmt.Sprintf("%s: %s in %s", entry.ToolName, summary, chat)
 	}
 	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(notifications.Event{
@@ -82,26 +82,46 @@ func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalCo
 // command-carrying tool, bounded. Other tools carry no summary; the tool name
 // alone describes them. The whole command is masked before it is shortened
 // (maskBeforeShortening); the router masks the final body again (§15.1).
-func approvalSummary(args map[string]any) string {
+func approvalSummary(approvalID string, args map[string]any) string {
 	cmd, _ := args["command"].(string)
-	cmd = maskBeforeShortening(notifications.TypeApprovalRequested, cmd)
+	cmd = maskBeforeShortening(notifications.TypeApprovalRequested, approvalID, cmd)
 	cmd = strings.Join(strings.Fields(cmd), " ")
 	return truncateRunes(cmd, approvalSummaryMaxRunes)
 }
+
+// notificationMasker is the masker maskBeforeShortening calls: always
+// logger.MaskSecretTextOrFailure in production. It is a variable only so a
+// test can substitute a failing masker (§15.1's failure path, S-94), which no
+// input can trigger through the real one.
+var notificationMasker = logger.MaskSecretTextOrFailure
 
 // maskBeforeShortening masks a producer's external text whole (§15.1) before
 // the producer shortens or reshapes it. A cut made first can split a secret
 // into a fragment that the router's final masking no longer recognises — a
 // registered value cut in two is no longer that value. The router still masks
 // the final title and body. Text whose masking fails is dropped (""), with
-// one ERROR that does not carry it (§15.1, last paragraph).
-func maskBeforeShortening(kind, text string) string {
-	masked, ok := logger.MaskSecretText(text)
-	if !ok {
-		slog.Error("notification text could not be masked and was dropped", "kind", kind)
+// one ERROR that does not carry it (§15.1, last paragraph) but names the
+// entry's kind, the id of what it is about (approval, task, plan or goal) and
+// why masking failed (panic type and stack). A caller that quotes the text
+// uses the no-quote form when it comes back empty (quotedTitle).
+func maskBeforeShortening(kind, id, text string) string {
+	masked, failure := notificationMasker(text)
+	if failure != nil {
+		slog.Error("notification text could not be masked and was dropped",
+			"kind", kind, "id", id, "panic_type", failure.PanicType, "stack", failure.Stack)
 		return ""
 	}
 	return masked
+}
+
+// quotedTitle is "<lead> "<name>" <tail>", or the no-quote form "<lead>
+// <tail>" when name is empty — dropped because its masking failed, or never
+// given — so a title never shows empty quotes (§15.1, last paragraph).
+func quotedTitle(lead, name, tail string) string {
+	if name == "" {
+		return lead + " " + tail
+	}
+	return fmt.Sprintf("%s %q %s", lead, name, tail)
 }
 
 // resolveApprovalNotification marks the approval's entry handled everywhere
@@ -160,21 +180,21 @@ func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCf
 		kind := string(ev.Kind)
 		// %q rewrites line breaks as \n, which hides a registered value split
 		// across lines from the router's masking; mask the whole title first.
-		taskTitle := maskBeforeShortening(kind, ev.TaskTitle)
+		taskTitle := maskBeforeShortening(kind, ev.TaskID, ev.TaskTitle)
 		var title, key string
 		switch ev.Kind {
 		case generated.NotificationKindTaskStarted:
-			title = fmt.Sprintf("Task %q started", taskTitle)
+			title = quotedTitle("Task", taskTitle, "started")
 		case generated.NotificationKindTaskFinished:
-			title, key = fmt.Sprintf("Task %q finished", taskTitle), "task:"+ev.TaskID
+			title, key = quotedTitle("Task", taskTitle, "finished"), "task:"+ev.TaskID
 			deliverNotifications(emitter, store.Resolve(notifications.TypeTaskFailed, key))
 		case generated.NotificationKindTaskFailed:
-			title, key = fmt.Sprintf("Task %q failed", taskTitle), "task:"+ev.TaskID
+			title, key = quotedTitle("Task", taskTitle, "failed"), "task:"+ev.TaskID
 		case generated.NotificationKindScheduleFinished:
-			title, key = fmt.Sprintf("Scheduled task %q finished", taskTitle), "schedule:"+ev.TaskID
+			title, key = quotedTitle("Scheduled task", taskTitle, "finished"), "schedule:"+ev.TaskID
 			deliverNotifications(emitter, store.Resolve(notifications.TypeScheduleFailed, key))
 		case generated.NotificationKindScheduleFailed:
-			title, key = fmt.Sprintf("Scheduled task %q failed", taskTitle), "schedule:"+ev.TaskID
+			title, key = quotedTitle("Scheduled task", taskTitle, "failed"), "schedule:"+ev.TaskID
 		default:
 			slog.Error("task: notification kind has no task producer; no centre entry", "task_id", ev.TaskID, "kind", kind)
 			return
@@ -210,20 +230,20 @@ func planStateNotifier(store *notifications.Store, emitter notificationEmitter, 
 		if store == nil || p == nil {
 			return
 		}
-		var kind, format string
+		var kind, outcome string
 		switch {
 		case p.State == plan.StateRunning && prevStartedAt == "":
-			kind, format = notifications.TypeTaskStarted, "Task %q started"
+			kind, outcome = notifications.TypeTaskStarted, "started"
 		case p.State == plan.StateDone:
-			kind, format = notifications.TypeTaskFinished, "Task %q finished"
+			kind, outcome = notifications.TypeTaskFinished, "finished"
 		case p.State == plan.StateFailed && p.FailedReason != plan.FailedReasonStoppedByUser:
-			kind, format = notifications.TypeTaskFailed, "Task %q failed"
+			kind, outcome = notifications.TypeTaskFailed, "failed"
 		default:
 			return
 		}
 		// Mask the whole title before %q rewrites its line breaks (§15.1),
 		// as taskNotifier does.
-		title := fmt.Sprintf(format, maskBeforeShortening(kind, p.Title))
+		title := quotedTitle("Task", maskBeforeShortening(kind, p.ID, p.Title), outcome)
 		key := ""
 		if kind != notifications.TypeTaskStarted {
 			key = "plan:" + p.ID
