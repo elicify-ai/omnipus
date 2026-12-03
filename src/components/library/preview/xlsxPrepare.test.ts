@@ -78,10 +78,13 @@ describe('prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling sectio
     // Completion is bounded by the vitest timeout; the cap's work-bounding is
     // proven by the exact notice (no wall-clock stopwatch, round 3).
     const prepared = await prepareXlsx(blanks)
+    // Round 3 (N4): the exact old wording is what the review rules wrong (it
+    // claims ALL empty-cell colours are missing); this row keeps the notice's
+    // PRESENCE, the N4 row below pins the new remainder wording.
     expect(
-      prepared.notShown,
+      prepared.notShown.some((line) => /empty cells/.test(line)),
       `the blanks notice must be present; got: ${JSON.stringify(prepared.notShown)}`,
-    ).toContain('Colour rules on empty cells of very large ranges are not shown.')
+    ).toBe(true)
     // The filled cells the rule does match still paint (the cap costs the
     // blanks, not the rule).
     expect(prepared.workbook.sheets[0].rows[0]?.[0]?.style?.fill, 'A1 (1 > 0) still paints').toBe('FFEB9C')
@@ -211,5 +214,70 @@ describe('prepareXlsx — data loss, pictures and unreadable packages (round 2)'
     const prepared = await prepareXlsx(wb)
     expect(prepared.workbook.sheets[0].rows[1]?.[0]?.value, 'One!A2 = Two!A1 * 2, cross-sheet through one calculation').toBe(2)
     expect(prepared.workbook.sheets[1].rows[0]?.[1]?.value, 'Two!B1 = One!A1 + 1 = 42').toBe(42)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// N4 (round-3 silent-failure review, sfh-r3-707d74838.md section 2): the
+// on-screen notices must match what the preview actually did. RED until the
+// wording changes; the regexes accept several phrasings on purpose.
+describe('prepareXlsx — round-3 notice wording (N4)', () => {
+  it('RED (N4a): a colour scale with an unavailable formula result says the colours shown in the scale may differ', async () => {
+    // A1..A4 = 1..4 are known; A5 = 1/0 has no stored result and falls to
+    // formula text (unavailable). A two-stop min/max colour scale over A1:A5
+    // still paints A1..A4 from the known values, but A5 could be the scale's
+    // real minimum or maximum — so the colours SHOWN may differ from Excel's.
+    const base = await buildXlsxBytes({
+      sheets: [{ name: 'Scale', rows: [[1], [2], [3], [4]] }],
+      extraCells: { A5: '<f>1/0</f>' },
+    })
+    const bytes = await patchXlsxPart(base, 'xl/worksheets/sheet1.xml', (xml) =>
+      xml.replace(
+        '</sheetData>',
+        '</sheetData><conditionalFormatting sqref="A1:A5"><cfRule type="colorScale" priority="1"><colorScale>' +
+          '<cfvo type="min"/><cfvo type="max"/><color rgb="FFF8696B"/><color rgb="FF63BE7B"/>' +
+          '</colorScale></cfRule></conditionalFormatting>',
+      ),
+    )
+    const prepared = await prepareXlsx(bytes)
+    const rows = prepared.workbook.sheets[0].rows
+    // Preconditions (the review's scenario): the unknown cell shows formula
+    // text, and the known cells ARE still painted by the scale.
+    expect(rows[4]?.[0]?.value, 'A5 shows its formula text').toBe('=1/0')
+    expect(rows[0]?.[0]?.style?.fill, 'A1 (a known value) is still painted by the scale').toBeDefined()
+    const line = prepared.notShown.find((l) => /value is not known|not known here/.test(l))
+    expect(line, `the unknown-value notice is present; got: ${JSON.stringify(prepared.notShown)}`).toBeDefined()
+    // RED: today the line only says "those cells are not coloured".
+    expect(
+      prepared.notShown.some((l) => /(may|can|might|could) (be )?differ/i.test(l)),
+      `N4a: a notice must say the colours shown in the scale may differ from Excel's; got: ${JSON.stringify(prepared.notShown)}`,
+    ).toBe(true)
+  })
+
+  it('RED (N4c): the blank-cell cap reached after some blanks were coloured describes the omitted remainder', async () => {
+    // manyBlanksSpec's shape (540,000 absent cells in A1:T30000) with a
+    // lessThan-1 rule: an empty cell counts as 0, so 0 < 1 colours blanks —
+    // the first MAX_COLOURED_BLANKS (200,000) of them ARE coloured, the rest
+    // are not. The notice must describe the remainder, not claim that colour
+    // rules on empty cells are not shown at all.
+    const spec = manyBlanksSpec()
+    const bytes = await buildXlsxBytes({
+      ...spec,
+      rules: [{ sqref: 'A1:T30000', operator: 'lessThan', formulae: ['1'], priority: 1 }],
+    })
+    const prepared = await prepareXlsx(bytes)
+    const rows = prepared.workbook.sheets[0].rows
+    // Preconditions: a blank early in the range IS coloured, one at the end
+    // is not (the cap was reached part-way).
+    expect(rows[0]?.[1]?.style?.fill, 'B1 (an early blank, 0 < 1) is coloured before the cap').toBe('FFEB9C')
+    expect(rows[29_999]?.[18]?.style?.fill, 'S30000 (past the 200,000 cap) is not coloured').toBeUndefined()
+    const line = prepared.notShown.find((l) => /empty cells/.test(l))
+    expect(line, `the blanks notice is present; got: ${JSON.stringify(prepared.notShown)}`).toBeDefined()
+    // RED: today the line says "Colour rules on empty cells of very large
+    // ranges are not shown." — as if none were.
+    expect(
+      line,
+      'N4c: the notice must describe the omitted remainder (e.g. "the rest", "remaining", "beyond the first …")',
+    ).toMatch(/\b(remainder|rest|remaining|beyond|past the first|after the first)\b/i)
   })
 })

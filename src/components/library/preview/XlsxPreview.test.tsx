@@ -527,3 +527,44 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
     expect(screen.queryByTestId('office-preview-error')).toBeNull()
   })
 })
+
+// ---------------------------------------------------------------------------
+// N4b (round-3 silent-failure review, sfh-r3-707d74838.md section 2): one
+// calculation covers the whole workbook, so once time runs out on one sheet,
+// every LATER sheet's formulas also fall to formula text. The callout names
+// only the first sheet and row today. RED until it says the later sheets are
+// affected too; the regex accepts several phrasings.
+describe('XlsxPreview — round-3 calculation-stop wording (N4b)', () => {
+  it('RED (N4b): calculation that expires on one sheet says the later sheets are affected too', async () => {
+    const prepMod = await import('./xlsxPrepare')
+    const realPrepare = prepMod.prepareXlsx
+    // The TEST controls the budget: the clock reads 0 once, then 1000 ms, so
+    // the 50 ms budget is out at the first check on the first sheet.
+    vi.spyOn(prepMod, 'prepareXlsx').mockImplementation((data, opts) => {
+      let calls = 0
+      const clock = (): number => (calls++ === 0 ? 0 : 1000)
+      return realPrepare(data, { ...opts, budgetMs: 50, clock })
+    })
+    const bytes = await buildXlsxBytes({
+      sheets: [
+        { name: 'First', rows: [[1], [2], [3]], extraCells: { B1: '<f>A1*2</f>', B2: '<f>A2*2</f>', B3: '<f>A3*2</f>' } },
+        { name: 'Second', rows: [[4], [5]], extraCells: { B1: '<f>A1*2</f>', B2: '<f>A2*2</f>' } },
+      ],
+    })
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({
+      data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      version: 'v1:etag',
+    }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'two-sheets.xlsx', path: 'books/two-sheets.xlsx' })
+    const callout = await screen.findByTestId('xlsx-preview-calc-stopped', undefined, { timeout: 10_000 })
+    // Precondition: the stop happened on the FIRST sheet, so Second is a
+    // later sheet whose formulas also show formula text.
+    expect(callout.textContent, 'the callout names the sheet where time ran out').toContain('First')
+    // RED: today it says only "Formulas from there on show their formula text".
+    expect(
+      callout.textContent,
+      'N4b: the callout must say the later sheets are affected too (e.g. "later sheets", "other sheets", "remaining sheets")',
+    ).toMatch(/(later|other|remaining|following|next|subsequent) sheets/i)
+  })
+})
