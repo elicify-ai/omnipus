@@ -108,7 +108,9 @@ function cellXml(ref: string, inner: string): string {
  */
 export async function buildXlsxBytes(spec: TestWorkbook): Promise<Uint8Array> {
   const sheets: Sheet[] = spec.sheets.map((s) =>
-    fromDataset({ data: s.rows.map((row) => row.map((v) => (v === undefined ? null : v))) }, { name: s.name, headerRow: 0 }),
+    // Array rows carry no column titles, so no header row is written either
+    // way; header: false states that explicitly.
+    fromDataset({ data: s.rows.map((row) => row.map((v) => (v === undefined ? null : v))) }, { name: s.name, header: false }),
   )
   const base = await toUint8Array({ sheets } as Parameters<typeof toUint8Array>[0])
 

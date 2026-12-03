@@ -389,7 +389,7 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
     // it can display is a real second read.
     const alt = await buildXlsxBytes({ sheets: [{ name: 'Other', rows: [[777]] }] })
     const spy = await downloadSpy()
-    spy.mockImplementation(((wsId: string, path: string) => {
+    spy.mockImplementation(((_wsId: string, path: string) => {
       if (path === 'books/two.xlsx') return Promise.resolve({ data: alt.buffer.slice(0) as ArrayBuffer, version: 'v1:etag' })
       return Promise.resolve({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' })
     }) as typeof import('@/lib/api').downloadLibraryFileVersioned)
