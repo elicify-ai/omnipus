@@ -238,7 +238,29 @@ func (ts *turnState) turnWaitBudgetForChain() *providers.WaitBudget {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if ts.turnWaitBudget == nil {
-		ts.turnWaitBudget = providers.NewWaitBudget(providers.MaxWaitBudgetPerTurn)
+		ts.turnWaitBudget = providers.NewWaitBudget(ts.al.turnWaitBudgetTotal())
 	}
 	return ts.turnWaitBudget
+}
+
+// SetTurnWaitBudget sets the D14 per-turn total retry-wait budget for turns
+// that start after the call; d <= 0 restores the default,
+// providers.MaxWaitBudgetPerTurn. It is not a configuration setting: it lets
+// a test run failing turns without the retry plan's real waits (a wait the
+// budget cannot cover in full is skipped, never shortened).
+func (al *AgentLoop) SetTurnWaitBudget(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	al.turnWaitBudget.Store(int64(d))
+}
+
+// turnWaitBudgetTotal is the budget a new turn starts with.
+func (al *AgentLoop) turnWaitBudgetTotal() time.Duration {
+	if al != nil {
+		if d := al.turnWaitBudget.Load(); d > 0 {
+			return time.Duration(d)
+		}
+	}
+	return providers.MaxWaitBudgetPerTurn
 }
