@@ -15,15 +15,16 @@
  * named in the FE2 report for the CA to confirm.
  */
 
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { ApiError } from '@/lib/api'
-import { packageErrorText } from '@/lib/api/packages'
-import {
-  importErrorText,
-  importErrorTextFor,
-  isReauthRefusal,
-  REFUSED_BEFORE_WRITE_CODES,
-} from '../importErrors'
+import { isReauthRequired, packageErrorText } from '@/lib/api/packages'
+import { importErrorText, importErrorTextFor, REFUSED_BEFORE_WRITE_CODES } from '../importErrors'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const IMPORT_ERRORS_SOURCE = readFileSync(resolve(here, '../importErrors.ts'), 'utf8')
 
 const GiB = 1024 * 1024 * 1024
 const MiB = 1024 * 1024
@@ -145,13 +146,27 @@ describe('refused before any write (spec-base GBR2-09, Part 3)', () => {
   })
 })
 
-describe('isReauthRefusal', () => {
+describe('one-way dependency (lead A, 3 Dec 2026)', () => {
+  // packages.ts spreads importErrorText into packageErrorText, so importErrors.ts
+  // must never load packages.ts: a two-way import can crash the page at start.
+  it('importErrors.ts does not import or re-export packages.ts', () => {
+    expect(IMPORT_ERRORS_SOURCE).not.toMatch(/from\s+['"][^'"]*\/packages['"]/)
+    expect(IMPORT_ERRORS_SOURCE).not.toMatch(/import\(\s*['"][^'"]*\/packages['"]/)
+  })
+
+  it('importErrors.ts no longer exports its own reauth check (one check: packages.ts isReauthRequired)', async () => {
+    const mod: Record<string, unknown> = await import('../importErrors')
+    expect(mod.isReauthRefusal).toBeUndefined()
+  })
+})
+
+describe('isReauthRequired (the one reauth check, used by the password step)', () => {
   it('is true only for a 403 with the code reauth_required', () => {
-    expect(isReauthRefusal(new ApiError(403, 'refused', { code: 'reauth_required' }))).toBe(true)
-    expect(isReauthRefusal(new ApiError(403, 'Forbidden'))).toBe(false)
-    expect(isReauthRefusal(new ApiError(403, 'csrf', { code: 'csrf_missing' }))).toBe(false)
-    expect(isReauthRefusal(new ApiError(401, 'refused', { code: 'reauth_required' }))).toBe(false)
-    expect(isReauthRefusal(new Error('reauth_required'))).toBe(false)
-    expect(isReauthRefusal(undefined)).toBe(false)
+    expect(isReauthRequired(new ApiError(403, 'refused', { code: 'reauth_required' }))).toBe(true)
+    expect(isReauthRequired(new ApiError(403, 'Forbidden'))).toBe(false)
+    expect(isReauthRequired(new ApiError(403, 'csrf', { code: 'csrf_missing' }))).toBe(false)
+    expect(isReauthRequired(new ApiError(401, 'refused', { code: 'reauth_required' }))).toBe(false)
+    expect(isReauthRequired(new Error('reauth_required'))).toBe(false)
+    expect(isReauthRequired(undefined)).toBe(false)
   })
 })
