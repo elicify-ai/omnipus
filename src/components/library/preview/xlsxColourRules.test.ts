@@ -19,7 +19,7 @@
 //     under a positive tint stays white, the reading with HLSMAX = 255).
 //
 // Expected values come from the REAL shared fixture
-// (dev/fixtures/colour-rules.xlsx, sheet "Scores"), independently read with
+// (testdata/colour-rules.xlsx, sheet "Scores"), independently read with
 // openpyxl on 3 Dec 2026 and cross-checked against fixtures.json:
 //   colourScale3 A1:A6: stops min F8696B / percentile-50 FFEB84 / max 63BE7B;
 //     values 0,25,50,75,100,"n/a"  (A6 non-numeric)
@@ -334,7 +334,7 @@ describe('applyColourRules — kinds that are not drawn stay undrawn (X-9, X-B8,
       rules(
         { kind: 'dataBar', priority: 7, sqref: 'E1:E5', fill: '638EC6' },
         { kind: 'iconSet', priority: 8, sqref: 'F1:F5' },
-        // dev/fixtures/colour-rules.xlsx carries a dxf fill on its top10 rule.
+        // testdata/colour-rules.xlsx carries a dxf fill on its top10 rule.
         { kind: 'top10', priority: 9, sqref: 'G1:G5', fill: 'FFC7CE' },
         { kind: 'expression', priority: 10, sqref: 'H1', fill: 'FFC7CE' },
       ),

@@ -19,7 +19,7 @@
 //     a row boundary; remaining cells fall to formula text; one clear note.
 //
 // Expected values are derived from the REAL shared fixture
-// (dev/fixtures/agent-formulas.xlsx, sheet "Sales"), independently re-derived
+// (testdata/agent-formulas.xlsx, sheet "Sales"), independently re-derived
 // here by hand from its cell values (read with openpyxl, 3 Dec 2026):
 //   B2:B10 = 10,5,1,7,2,100,3,50,1        -> SUM = 179   (B11)
 //   C2:C10 = 20,15,2,8,4,200,3,0,1        -> SUM = 253   (C11)
@@ -30,7 +30,7 @@
 // Sales!H10 = SUM(B:B) = 358: in Excel, SUM(B:B) includes B11's own computed
 // value, so the total is 179 + 179 = 358 (H10 is outside column B, so there is
 // no circular reference). Chief Architect ruling, 3 Dec 2026; the fixture
-// manifest (dev/fixtures/fixtures.json) also says 358.
+// manifest (testdata/fixtures.json) also says 358.
 //
 // Assumed seam (reported to the lead; lane A2 owns the file):
 //   xlsxFormulaFill.ts exports fillMissingFormulaResults(workbook, sheetName,
@@ -57,7 +57,7 @@ function fcell(ref: string, formula: string): Cell {
   return { ref, formula }
 }
 
-/** The Sales sheet of dev/fixtures/agent-formulas.xlsx, distilled to the IR
+/** The Sales sheet of testdata/agent-formulas.xlsx, distilled to the IR
  *  (values above are the verified cell contents, not implementation output). */
 function salesWorkbook(): XlsxWorkbookInput {
   return {
@@ -169,7 +169,8 @@ describe('xlsxFormulaFill (piece 1) — stored results are left untouched (X-B2,
           cells: [
             cell('A1', 2),
             cell('B2', 10),
-            // dev/fixtures/stored-results.xlsx Sales shape: every F cell
+            // stored-results.xlsx Sales shape (generated on demand by
+            // testdata/make_xlsx_fixtures.py, not committed): every F cell
             // carries BOTH <f> and <v>; F11's stored 999 is deliberately
             // NOT the computed 1360 — the piece must leave it alone.
             { ref: 'F2', formula: '=SUM(B2:E2)', value: 100 },

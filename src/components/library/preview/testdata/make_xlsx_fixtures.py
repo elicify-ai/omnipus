@@ -34,7 +34,20 @@ from openpyxl.workbook.defined_name import DefinedName
 
 OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 OUT.mkdir(parents=True, exist_ok=True)
-MANIFEST: dict = {}
+# The manifest note. It lives here, not in fixtures.json, so regenerating keeps it.
+README = (
+    "Manifest for the XLSX preview fixtures (Office preview redesign #2054, part X), written "
+    "by make_xlsx_fixtures.py from the README constant at its top: edit the note there, not "
+    "here. It records what each workbook holds, cell by cell. It pins no checksums, and no "
+    "test reads this file: the tests restate the values they need in their "
+    "own comments. Workbooks present in this folder are committed; entries whose kind starts "
+    "with 'generated on demand' are not stored. Build those with make_xlsx_fixtures.py (needs "
+    "openpyxl, pillow, msoffcrypto-tool); big-60k.xlsx is built only with --big. The "
+    "60,000-row check (xlsxPrepare.test.ts) does not use big-60k.xlsx: it builds its workbook "
+    "in-process with xlsxTestBytes.ts (sparseRuleSpec). encrypted.xlsx differs on every run "
+    "(random cipher salt)."
+)
+MANIFEST: dict = {"_readme": README}
 
 # Fixed document times so the zips are byte-stable between runs.
 import datetime as _dt

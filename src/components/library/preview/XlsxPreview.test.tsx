@@ -33,8 +33,9 @@
 //   mapping. Marker: `office-preview-xlsx` (the root, also asserted by the
 //   seam suite) and `office-preview-error` for error states.
 //
-// REAL fixtures: the committed tiny workbooks under ./testdata/ (copied from
-// dev/fixtures, manifest-checked there) are read as bytes and handed to the
+// REAL fixtures: the committed tiny workbooks under ./testdata/ (built by
+// testdata/make_xlsx_fixtures.py; testdata/fixtures.json lists what each
+// holds, but no test reads it) are read as bytes and handed to the
 // mocked byte read — the reader, the viewer, piece 1 and piece 2 all run for
 // real in jsdom.
 //
@@ -303,7 +304,7 @@ describe('XlsxPreview — the pipeline runs read -> piece 1 -> piece 2 -> draw (
   })
 
   it('piece 2 sees piece 1’s calculated value: the Scores D1 reference rule paints on the computed 250', async () => {
-    // dev/fixtures/colour-rules.xlsx Scores!D1 = SUM(A1:A5) is UNSTORED; the
+    // testdata/colour-rules.xlsx Scores!D1 = SUM(A1:A5) is UNSTORED; the
     // fixture's cellIs rule (greaterThan $D$2, D2 = 10) must see 250. If the
     // pipeline ever ran the colour pass on raw values, D1 would have no value
     // and the colour would be lost — the pipeline-order product oracle.
@@ -323,9 +324,10 @@ describe('XlsxPreview — the pipeline runs read -> piece 1 -> piece 2 -> draw (
 // The drawn sheet — the Mac test reviewer's coverage gaps: a component test
 // must assert what a person actually SEES (a grid cell, its final colours, a
 // formula shown as text), the file switch, a late result arriving after the
-// switch, and the Retry affordance. Oracles are the fixture manifest
-// (testdata/fixtures.json) and the viewer's real DOM (div[role=gridcell]
-// with inline styles), never the implementation.
+// switch, and the Retry affordance. Oracles are the expected values written
+// in each row (restated from testdata/fixtures.json, which no test reads) and
+// the viewer's real DOM (div[role=gridcell] with inline styles), never the
+// implementation.
 describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
   it('a computed formula result is displayed as a grid cell text (piece 1 feeds the sheet)', async () => {
     // Manifest pins: Sales!B11 = 179, Sales!F11 = 1360 — both UNSTORED in
@@ -573,8 +575,9 @@ describe('XlsxPreview — round-3 calculation-stop wording (N4b)', () => {
 // Review item C1 (round 3, test coverage): the reader-data-loss warning is
 // the FIRST thing in the visible notice, ahead of ordinary omissions, and the
 // workbook is still drawn (warn and continue, Chief Architect ruling 4.2).
-// Oracles: the fixture manifest (testdata/fixtures.json "data-loss.xlsx":
-// Sheet1!A3 loses its text, INVALID_SHARED_STRING, noticeWords "text") and
+// Oracles: the values restated below from testdata/fixtures.json
+// ("data-loss.xlsx": Sheet1!A3 loses its text, INVALID_SHARED_STRING,
+// noticeWords "text"; no test reads the manifest itself) and
 // the ruling (lost category named, calculated results may be wrong, said
 // first, plainly visible).
 describe('XlsxPreview — a reader data-loss warning comes first and is visible (C1, round 3)', () => {
