@@ -207,3 +207,65 @@ describe('§7.6 knowledge_base target — required ids (gate1 U9)', () => {
     expect(openLibraryAtMock, '§7.6: the Library is not opened').not.toHaveBeenCalled()
   })
 })
+
+// Round 9 N3 (Mac silent-failure review; §7.6 line 692 as scoped by the
+// round-9 commit): the task fallback is for a GONE run only — missing from
+// the run history, its chat 404, or the task 404. Any OTHER lookup failure
+// (a 500, the network) is not "gone": the run's chat opens and its screen
+// shows its own load error, so the failure stays visible instead of being
+// swallowed into a task the notification never named.
+describe('round 9 N3: only a gone run falls back — other lookup errors open the run’s chat', () => {
+  const target: NotificationTarget = {
+    screen: 'task',
+    workspace_id: 'ws-1',
+    task_id: 'task-9',
+    run_id: 'run-4',
+    session_id: 'sess-run-4',
+  }
+
+  it('the run-history lookup failing with 500 opens the run’s chat, not the task', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    apiMocks.fetchTaskRuns.mockRejectedValue(new ApiError(500, 'store unavailable'))
+    const navigate = vi.fn()
+
+    const opened = openNotificationTarget(target, navigate)
+    expect(opened, '§7.6: the target carries every required id, so it opens').toBe(true)
+    await vi.waitFor(() => {
+      expect(
+        navigate,
+        'BLOCKED: N3 not implemented — a 500 lookup fell back to the task, swallowing the error',
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ to: '/sessions/$sessionId', params: { sessionId: 'sess-run-4' } }),
+      )
+    })
+    expect(
+      navigate,
+      '§7.6: no task fallback for an error that is not "gone"',
+    ).not.toHaveBeenCalledWith(expect.objectContaining({ to: '/workspaces/$workspaceId/chat' }))
+    expect(
+      useUiStore.getState().notificationTaskFocus,
+      'and no task identity is handed to any destination',
+    ).toBeNull()
+  })
+
+  it('the run chat answering 500 (the run IS in history) opens the run’s chat the same way', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    apiMocks.fetchSessionDetail.mockRejectedValue(new ApiError(500, 'chat unavailable'))
+    const navigate = vi.fn()
+
+    const opened = openNotificationTarget(target, navigate)
+    expect(opened, '§7.6: the target carries every required id, so it opens').toBe(true)
+    await vi.waitFor(() => {
+      expect(
+        navigate,
+        'BLOCKED: N3 not implemented — a 500 chat check fell back to the task',
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ to: '/sessions/$sessionId', params: { sessionId: 'sess-run-4' } }),
+      )
+    })
+    expect(
+      navigate,
+      '§7.6: no task fallback for an error that is not "gone"',
+    ).not.toHaveBeenCalledWith(expect.objectContaining({ to: '/workspaces/$workspaceId/chat' }))
+  })
+})

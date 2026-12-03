@@ -22,6 +22,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 
 import { NotificationPanel } from './NotificationPanel'
+import { useAuthStore } from '@/store/auth'
 import { useNotificationsStore } from '@/store/notifications'
 import { useChatStore } from '@/store/chat'
 import { useUiStore } from '@/store/ui'
@@ -565,5 +566,123 @@ describe('in-flight delete and Clear all (§8.4.3 rule 1, CA ruling 3 Dec 2026, 
     ).not.toBeNull()
     expect(screen.getByText('First'), 'the failed clear restores the rows (no optimistic loss)').toBeInTheDocument()
     expect(refetches, 'the failed clear refetches the list once, like a failed delete').toHaveBeenCalledTimes(1)
+  })
+
+  // Round 9 N1 (Mac architect 08:33Z; docs/notifications.md:38): the list
+  // refetch answering WHILE the delete is in flight must not bring the row
+  // back — a list is an upsert of every row, and an upsert for a pending id
+  // is dropped (choice B). The delete's own answer decides what the user
+  // sees: 500 → the row returns WITH its "Could not delete." + Retry.
+  it('N1: a list refetch during the in-flight delete keeps the row hidden; the failed delete still brings it back with its failure', async () => {
+    let rejectDelete: (err: unknown) => void = () => {}
+    apiMocks.deleteNotification.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => (rejectDelete = reject)),
+    )
+    // The refetch this time answers with a list that STILL CARRIES t-1 —
+    // exactly the answer that resurrected the row before the fix.
+    const refetches = vi.fn(() => {
+      useNotificationsStore.getState().hydrate(
+        makeNotificationList([
+          makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 6 }),
+          makeNotification({ id: 't-2', type: 'task_failed', title: 'Second', revision: 2 }),
+          makeNotification({ id: 'n-1', type: 'approval_requested', title: 'Approval', revision: 3 }),
+          makeNotification({ id: 's-1', type: 'knowledge_drift', title: 'Drift', read: true, revision: 4 }),
+          makeNotification({ id: 's-2', type: 'stop_notice', title: 'Stop could not finish', revision: 5 }),
+        ], { revision: 6, unread_count: 4 }),
+      )
+    })
+    useNotificationsStore.getState().setListLoad('ready', refetches)
+    render(<NotificationPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete notification: First' }))
+    await vi.waitFor(() => {
+      expect(
+        screen.queryByText('First'),
+        'setup: the optimistic removal took the row away',
+      ).toBeNull()
+    })
+
+    // The refetch fires while the delete is still pending (the shell's
+    // window-focus refetch, played here through the store's retryList seam).
+    await act(async () => {
+      refetches()
+    })
+    expect(
+      screen.queryByText('First'),
+      'BLOCKED: N1 not implemented — the refetched list brought the deleting row back while its delete is in flight',
+    ).toBeNull()
+    expect(
+      screen.queryByText('Could not delete.'),
+      'the hidden row shows no failure line while its delete is undecided',
+    ).toBeNull()
+    // The rest of the list updated (the refetch applied; only E stayed out).
+    expect(screen.getByText('Approval'), 'the refetched list’s other rows are showing').toBeInTheDocument()
+
+    // The delete answers 500: the row returns, with its own failure line.
+    await act(async () => {
+      rejectDelete(Object.assign(new Error('boom'), { status: 500, code: 'notification_store_unwritable' }))
+    })
+    expect(
+      await screen.findByText('Could not delete.', {}, { timeout: 2000 }).catch(() => null),
+      'the failed delete shows "Could not delete."',
+    ).not.toBeNull()
+    expect(
+      within(screen.getByText('First').closest('li')!).getByText('Could not delete.'),
+      'the failure line sits in E’s own row',
+    ).toBeInTheDocument()
+    expect(
+      within(screen.getByText('First').closest('li')!).getByRole('button', { name: /retry/i }),
+      '§8.6/§1509: the row’s failure carries its Retry',
+    ).toBeInTheDocument()
+  })
+
+  // S1-R7-2 at the panel level (founder: fix now; the http-layer pin is
+  // http.csrf-retry.test.ts): A's Clear all gets a CSRF 403, A signs out and
+  // B signs in before the answer — the transport must not replay the DELETE
+  // (no second DELETE reaches the server as B), and the panel must neither
+  // report a failure nor touch B's rows (its own sameUser guard).
+  it('S1-R7-2: a Clear-all CSRF 403 answering after the user changed sends no replayed DELETE and reports nothing to B', async () => {
+    let rejectClear: (err: unknown) => void = () => {}
+    apiMocks.clearNotifications.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => (rejectClear = reject)),
+    )
+    render(<NotificationPanel />)
+    expect(screen.getByText('First'), 'setup: A’s rows are showing').toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    fireEvent.click(dialogConfirm(screen.getByRole('alertdialog')))
+    await vi.waitFor(() => expect(apiMocks.clearNotifications).toHaveBeenCalledTimes(1))
+
+    // A signs out; B signs in — the epoch moves while the DELETE is open.
+    act(() => {
+      useAuthStore.getState().clearAuth()
+      useAuthStore.getState().setUsername('bob')
+    })
+
+    // The server answers A's DELETE with the CSRF 403.
+    await act(async () => {
+      rejectClear(Object.assign(new Error('csrf'), { status: 403, code: 'csrf_missing', body: '{"error":"csrf cookie missing"}' }))
+    })
+
+    expect(
+      apiMocks.clearNotifications,
+      'BLOCKED: S1-R7-2 not implemented — the panel or the transport issued a second DELETE after the user changed',
+    ).toHaveBeenCalledTimes(1)
+    expect(
+      screen.queryByText('Could not clear.'),
+      'the answer belonged to A — the panel reports nothing into B’s screen',
+    ).toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' }),
+      'no failure UI reports into the screen after the user changed',
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('First'),
+      'A’s rows do not linger into the switched session (the S1 store reset)',
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'Notifications' }),
+      'the centre is still mounted — no crash',
+    ).toBeInTheDocument()
   })
 })

@@ -700,3 +700,127 @@ describe('#1604 S1: a preferences save answering after the sign-out writes nothi
     ).toBe(0)
   })
 })
+
+// Round 9 N2 (Mac silent-failure review, incl. the 11:43Z variant): a
+// refused save's reason belongs to ITS row. The save flow serialises —
+// an edit made while a PATCH is in flight queues behind it (§9.2) — so a
+// refused A followed by a queued B is the normal sequence, and whichever
+// way B's save ends, A's reason must stay beside A's switch and never
+// land under B's (§9.3: the 400 reason renders in the changed row; the
+// other-failure row shows "Not saved." with Retry, line 879).
+describe('round 9 N2: a refused reason stays under its own switch after a queued save', () => {
+  /** A: task_failed (the §6 default-ON row), B: Task or plan started. */
+  async function setupTwoSwitches() {
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const a = firstUnlockedOn(switches) // task_failed, §6 default ON
+    const b = switchIn(rowOf('Task or plan started')) // §6 default OFF
+    return { a, b }
+  }
+
+  function patchCalls(): NotificationPreferencesUpdate[] {
+    return apiMocks.updateNotificationPreferences.mock.calls.map((c) => c[0])
+  }
+
+  it('A is refused (400) while B is queued; B’s save then succeeds — A’s reason stays under A, and B’s row shows none', async () => {
+    let rejectFirst: (err: unknown) => void = () => {}
+    let resolveSecond: (p: NotificationPreferences) => void = () => {}
+    apiMocks.updateNotificationPreferences
+      .mockImplementationOnce(
+        () => new Promise<NotificationPreferences>((_, reject) => (rejectFirst = reject)),
+      )
+      .mockImplementationOnce(
+        () => new Promise<NotificationPreferences>((resolve) => (resolveSecond = resolve)),
+      )
+    const { a, b } = await setupTwoSwitches()
+
+    fireEvent.click(a)
+    await waitFor(() => expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1))
+    fireEvent.click(b)
+    expect(apiMocks.updateNotificationPreferences, 'setup: B queued behind A’s in-flight save (§9.2)').toHaveBeenCalledTimes(1)
+
+    // A’s save answers 400: the switch reverts and the reason shows (§9.3
+    // line 880); the queued B then goes out (U4).
+    await act(async () => {
+      rejectFirst(Object.assign(new Error('locked'), { status: 400, code: 'notification_switch_locked' }))
+    })
+    await waitFor(() => expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2))
+    expect(
+      patchCalls()[1]?.global,
+      'the queued save carries B’s edit, not A’s reverted one',
+    ).toEqual({ task_started: { notify: true } })
+    expect(
+      await screen.findByText('This switch is always on.', {}, { timeout: 2000 }).catch(() => null),
+      '§9.3: A’s refusal reason is shown',
+    ).not.toBeNull()
+
+    // B’s save succeeds.
+    await act(async () => {
+      resolveSecond(makePreferences({ revision: 2 }))
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    const aRow = a.closest('li') as HTMLElement
+    const bRow = b.closest('li') as HTMLElement
+    expect(
+      within(aRow).getByTestId('preferences-save-failure').textContent,
+      'BLOCKED: N2 not implemented — A’s reason did not stay beside A’s switch after the queued save landed',
+    ).toContain('This switch is always on.')
+    expect(
+      within(bRow).queryByTestId('preferences-save-failure'),
+      'B’s saved row shows no failure',
+    ).toBeNull()
+    expect(screen.getAllByTestId('preferences-save-failure').length, 'the refusal appears exactly once (I1)').toBe(1)
+  })
+
+  it('the 11:43Z variant: A refused (400), B’s follow-up save fails (500) — A’s reason never appears under B; B shows its own "Not saved." + Retry', async () => {
+    let rejectFirst: (err: unknown) => void = () => {}
+    let rejectSecond: (err: unknown) => void = () => {}
+    apiMocks.updateNotificationPreferences
+      .mockImplementationOnce(
+        () => new Promise<NotificationPreferences>((_, reject) => (rejectFirst = reject)),
+      )
+      .mockImplementationOnce(
+        () => new Promise<NotificationPreferences>((_, reject) => (rejectSecond = reject)),
+      )
+    const { a, b } = await setupTwoSwitches()
+
+    fireEvent.click(a)
+    await waitFor(() => expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1))
+    fireEvent.click(b)
+    await act(async () => {
+      rejectFirst(Object.assign(new Error('locked'), { status: 400, code: 'notification_switch_locked' }))
+    })
+    await waitFor(() => expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2))
+    await act(async () => {
+      rejectSecond(Object.assign(new Error('boom'), { status: 500 }))
+    })
+    expect(
+      await screen.findByText('Not saved.', {}, { timeout: 2000 }).catch(() => null),
+      '§9.3 line 879: B’s failure shows "Not saved."',
+    ).not.toBeNull()
+    expect(
+      screen.getByRole('button', { name: 'Retry' }),
+      '§9.3 line 879: with its own Retry action',
+    ).toBeInTheDocument()
+
+    const bRow = b.closest('li') as HTMLElement
+    const bBox = within(bRow).queryByTestId('preferences-save-failure')
+    expect(
+      bBox?.textContent ?? '',
+      'BLOCKED: N2 (11:43Z) not implemented — A’s refusal reason leaked into B’s row when B’s own save failed',
+    ).not.toContain('This switch is always on.')
+    // If any row still shows the refusal box, it must be A’s own (the
+    // brief pins only: never under B).
+    for (const box of screen.queryAllByTestId('preferences-save-failure')) {
+      const inB = bRow.contains(box)
+      expect(
+        box.textContent.includes('This switch is always on.') && inB,
+        'A’s refusal reason must never render under B’s row',
+      ).toBe(false)
+    }
+    void a
+  })
+})

@@ -559,4 +559,121 @@ describe('in-flight delete (§8.4.3 rule 1, 3 Dec 2026 ruling, choice B)', () =>
     useNotificationsStore.getState().restore(snapshot)
     expect([...useNotificationsStore.getState().order].sort(), 'a failed clear restores every cleared row').toEqual(['c-1', 'c-2'])
   })
+
+  // Round 9 N1 (Mac architect 08:33Z; docs/notifications.md:38 "a change or
+  // delete already underway is not applied to the next person"): a list is
+  // an upsert of EVERY row, so the same choice-B rule applies to hydrate —
+  // a row whose delete is STILL PENDING (pendingRemovals entry a number)
+  // stays out of a refetched list; a row whose removal has SETTLED (the
+  // entry cleared, or the id marked 'gone' by a newer removal frame) is
+  // not hidden by anything.
+  it('N1: a refetched list leaves out only the row with a still-pending delete', () => {
+    // Seed E rev 5 and start its delete.
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'e-1', revision: 5, title: 'E v5' }),
+      ], { revision: 5, unread_count: 1 })),
+      'setup: E is loaded',
+    ).toBe(true)
+    const snapshot = useNotificationsStore.getState().removeLocal(['e-1'])
+    expect(useNotificationsStore.getState().pendingRemovals['e-1'], 'setup: the delete is pending at E’s revision').toBe(5)
+
+    // A refetch answers WHILE the delete is in flight, still carrying E.
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'e-1', revision: 6, title: 'E v6 from the list' }),
+      ], { revision: 6, unread_count: 1 })),
+      'the list itself applies (newer than the floor)',
+    ).toBe(true)
+    const s = useNotificationsStore.getState()
+    expect(
+      s.byId['e-1'],
+      'BLOCKED: N1 not implemented — the refetched list resurrected the row whose delete is still in flight',
+    ).toBeUndefined()
+    expect(s.order, 'and the row is not in the render order').toEqual([])
+    expect(s.pendingRemovals['e-1'], 'the pending entry survives the list (the delete still decides)').toBe(5)
+
+    // The delete FAILS: the row returns with its failure (panel-level UI is
+    // pinned in NotificationPanel.centre-rows.test.tsx).
+    useNotificationsStore.getState().restore(snapshot)
+    expect(useNotificationsStore.getState().byId['e-1'], 'a failed delete brings its row back').toBeDefined()
+  })
+
+  it('N1: only a STILL-PENDING delete hides a row — gone and settled ids show again from a newer list', () => {
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'e-1', revision: 5, title: 'E v5' }),
+      ], { revision: 5, unread_count: 1 })),
+      'setup: E is loaded',
+    ).toBe(true)
+    useNotificationsStore.getState().removeLocal(['e-1'])
+
+    // Variant A — the removal was overtaken by a newer removal frame
+    // (another tab deleted E): the id is marked 'gone', nothing is pending.
+    act(() => useChatStore.getState().handleFrame(makeDeletedFrame('e-1', { revision: 6 })))
+    expect(useNotificationsStore.getState().pendingRemovals['e-1'], 'setup: E is marked gone, not pending').toBe('gone')
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'e-1', revision: 7, title: 'E back per the newer list' }),
+      ], { revision: 7, unread_count: 1 })),
+      'the newer list applies',
+    ).toBe(true)
+    expect(
+      useNotificationsStore.getState().byId['e-1'],
+      'BLOCKED: N1 gone-variant not implemented — a row marked gone is still hidden from a newer list',
+    ).toBeDefined()
+
+    // Variant B — the delete SETTLED (succeeded): no entry at all, so a
+    // list that still carries the id (a stale answer) is not filtered.
+    useNotificationsStore.setState({ byId: {}, wire: {}, order: [], floorRevision: 0, floorList: null, pendingRemovals: {} })
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'e-2', revision: 3, title: 'F v3' }),
+      ], { revision: 3, unread_count: 1 })),
+      'setup: F is loaded',
+    ).toBe(true)
+    const snapshot = useNotificationsStore.getState().removeLocal(['e-2'])
+    useNotificationsStore.getState().settleRemoval(snapshot)
+    expect(useNotificationsStore.getState().pendingRemovals['e-2'], 'setup: the settled delete left no pending entry').toBeUndefined()
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'e-2', revision: 4, title: 'F v4' }),
+      ], { revision: 4, unread_count: 1 })),
+      'the newer list applies',
+    ).toBe(true)
+    expect(
+      useNotificationsStore.getState().byId['e-2'],
+      'a settled delete hides nothing — the list’s row shows',
+    ).toBeDefined()
+  })
+
+  // W1 (Mac test-analyzer): settleRemoval's own contract, pinned directly —
+  // a settled id's pending entry is forgotten, so a later upsert for it is
+  // NOT dropped any more (the in-flight drop is scoped to still-pending
+  // ids; the panel-level settle path is pinned by the centre-rows CONTROL).
+  it('W1: settleRemoval forgets the pending entry — a later upsert for the settled id applies again', () => {
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'e-1', revision: 5, title: 'E v5' }),
+      ], { revision: 5, unread_count: 1 })),
+      'setup: E is loaded',
+    ).toBe(true)
+    const snapshot = useNotificationsStore.getState().removeLocal(['e-1'])
+
+    // While pending, an upsert for E is dropped (the round-8 rule above).
+    useNotificationsStore.getState().apply(makeChangedFrame('updated', makeNotification({ id: 'e-1', revision: 6, title: 'E dropped' })))
+    expect(useNotificationsStore.getState().byId['e-1'], 'setup: the pending delete still drops the upsert').toBeUndefined()
+
+    // The delete succeeds: settle.
+    useNotificationsStore.getState().settleRemoval(snapshot)
+    expect(useNotificationsStore.getState().pendingRemovals['e-1'], 'settleRemoval forgot the entry').toBeUndefined()
+
+    // E comes back (re-created server-side) — the upsert applies now.
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 7, title: 'E re-created' }), false))
+    expect(
+      useNotificationsStore.getState().byId['e-1'],
+      'BLOCKED: settleRemoval not implemented — a settled id is still treated as pending',
+    ).toBeDefined()
+    expect(useNotificationsStore.getState().byId['e-1'].title, 'the re-creating upsert carries its own content').toBe('E re-created')
+  })
 })
