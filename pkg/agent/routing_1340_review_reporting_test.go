@@ -78,7 +78,7 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 				if badModel {
 					body = `{"error":{"code":"model_not_found","message":"not found sk-proj-review1340SECRET"}}`
 					code = "bad_model"
-					want = `OpenRouter doesn't offer the model attempted: "not found [redacted]". Pick a different model in the agent's settings.`
+					want = `OpenRouter doesn't offer the model attempted: "not found [redacted]". Pick a new model in the agent's settings.`
 				}
 				cause := &common.ProviderError{Status: 400, Body: body, RequestID: "review-request"}
 				err := providers.ClassifyError(cause, "openrouter", "attempted")
@@ -152,7 +152,7 @@ func TestRouting1340_ReviewRealHookFailureIdentity(t *testing.T) {
 	// §13.2 / WORDING §1 final sentence for bad_model, pinned as a literal
 	// (CHECK finding 3); the fixture body's message has no secret-run, so
 	// {provider_says} is verbatim (§15.1 M6). Brief 14 A.
-	want := `OpenRouter doesn't offer the model hook-model: "model not found". Pick a different model in the agent's settings.`
+	want := `OpenRouter doesn't offer the model hook-model: "model not found". Pick a new model in the agent's settings.`
 	p := f.errorPayload(t)
 	entry := f.errorEntry(t)
 	if p.Message != want || p.ProviderError == nil || p.ProviderError.Model != "hook-model" || entry.Content != want || entry.ErrorCode != "bad_model" {
