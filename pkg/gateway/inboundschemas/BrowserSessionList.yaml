@@ -12,12 +12,11 @@ properties:
     items:
       $ref: './BrowserSession.yaml'
     description: >
-      Every unexpired sign-in still stored: live ones and
-      ended ones whose removal is not saved (end_not_saved true). Expired
-      ones are never listed. Never null. Order: the current sign-in first;
-      then end_not_saved rows; then the rest by last_used_at, newest first,
-      rows without last_used_at after rows with it; ties by signed_in_at,
-      newest first; full ties by id.
+      Every live sign-in. Ended and expired ones are never listed, also
+      when the removal of an ended one could not be saved yet. Never null.
+      Order: the current sign-in first; then the rest by last_used_at,
+      newest first, rows without last_used_at after rows with it; ties by
+      signed_in_at, newest first; full ties by id.
   max_sessions:
     type: integer
     minimum: 10

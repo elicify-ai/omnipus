@@ -64,10 +64,11 @@ properties:
       #1096) and POST /auth/logout use: browser_session_not_found (404, one
       body for an unknown, malformed, removed or expired id),
       browser_session_is_current (409, the id is the caller's own browser;
-      use sign out), browser_session_required (409, the request was not
-      authenticated by a browser sign-in) and browser_session_end_not_saved
-      (500, the sign-in is ended and refused but its removal could not be
-      saved; details.count is how many).
+      use sign out) and browser_session_required (409, the request was not
+      authenticated by a browser sign-in). When a sign-in was ended (and is
+      refused) but the change could not be saved, they answer a plain 500
+      without a code, body exactly
+      {"error":"Signed out, but the change could not be saved"}.
     example: "csrf_missing"
   field:
     type: string
@@ -86,6 +87,4 @@ properties:
       `keys`, an array of the dotted config keys the body changed (for
       example ["gateway.log_level", "context.mcp_result_cap"]), which are
       also recorded as apply_failed entries in GET /config/pending-restart.
-      For `browser_session_end_not_saved`: `count`, the number of ended
-      sign-ins whose removal was not saved.
     additionalProperties: true
