@@ -10,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
@@ -68,21 +67,18 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				body := `{"error":{"message":"account header missing sk-proj-review1340SECRET"}}`
 				code := "provider_request_rejected"
-				// §13.2 (landing 2): the provider's own message was received, so the
-				// QUOTED catalogue form applies; its {provider_says} is the masked
-				// body — §15.1 M6 folds the ≥24-char mixed run into "[redacted]".
-				// Brief 13 Part B reconcile.
-				want := strings.ReplaceAll(strings.ReplaceAll(
-					generated.LLMErrorProviderMessagesQuoted["provider_request_rejected"],
-					"{provider}", providers.DisplayName("openrouter")), "{model}", "attempted")
-				want = strings.ReplaceAll(want, "{provider_says}", "account header missing [redacted]")
+				// §13.2 / WORDING §1 final sentences (landing 2), pinned as
+				// literals with the slots filled by hand — CHECK finding 3:
+				// the expected sentence must not move with the generated
+				// catalogue. The provider's own message was received, so the
+				// QUOTED wording applies; its {provider_says} is the masked
+				// body — §15.1 M6 folds the ≥24-char mixed run into
+				// "[redacted]". "OpenRouter" is the catalog display name.
+				want := `OpenRouter rejected the request for attempted: "account header missing [redacted]". Retry; if it repeats, please report it to the Omnipus.ai team.`
 				if badModel {
 					body = `{"error":{"code":"model_not_found","message":"not found sk-proj-review1340SECRET"}}`
 					code = "bad_model"
-					want = strings.ReplaceAll(strings.ReplaceAll(
-						generated.LLMErrorProviderMessagesQuoted["bad_model"],
-						"{provider}", providers.DisplayName("openrouter")), "{model}", "attempted")
-					want = strings.ReplaceAll(want, "{provider_says}", "not found [redacted]")
+					want = `OpenRouter doesn't offer the model attempted: "not found [redacted]". Pick a different model in the agent's settings.`
 				}
 				cause := &common.ProviderError{Status: 400, Body: body, RequestID: "review-request"}
 				err := providers.ClassifyError(cause, "openrouter", "attempted")
@@ -153,13 +149,10 @@ func TestRouting1340_ReviewRealHookFailureIdentity(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("failed hook-modified request did not exit")
 	}
-	// §13.2 (landing 2): the quoted bad_model catalogue form; the fixture
-	// body's message has no secret-run, so {provider_says} is verbatim
-	// (§15.1 M6). Brief 14 A.
-	want := strings.ReplaceAll(strings.ReplaceAll(
-		generated.LLMErrorProviderMessagesQuoted["bad_model"],
-		"{provider}", providers.DisplayName("openrouter")), "{model}", "hook-model")
-	want = strings.ReplaceAll(want, "{provider_says}", "model not found")
+	// §13.2 / WORDING §1 final sentence for bad_model, pinned as a literal
+	// (CHECK finding 3); the fixture body's message has no secret-run, so
+	// {provider_says} is verbatim (§15.1 M6). Brief 14 A.
+	want := `OpenRouter doesn't offer the model hook-model: "model not found". Pick a different model in the agent's settings.`
 	p := f.errorPayload(t)
 	entry := f.errorEntry(t)
 	if p.Message != want || p.ProviderError == nil || p.ProviderError.Model != "hook-model" || entry.Content != want || entry.ErrorCode != "bad_model" {
@@ -177,11 +170,15 @@ func TestRouting1340_ReviewRouteCauseIsLiveOnly(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("route refusal did not end the turn")
 	}
-	// §13.2 (landing 2): the model_route_unavailable catalogue sentence with
-	// {provider} filled (wording 2026-10-22). Brief 14 A.
-	want := strings.ReplaceAll(
-		generated.LLMErrorProviderMessages["model_route_unavailable"],
-		"{provider}", providers.DisplayName("openrouter"))
+	// §13.2 / WORDING §1 final sentence for model_route_unavailable
+	// (wording 2026-10-22), pinned as a literal (CHECK finding 3), with
+	// {provider} hand-filled from the catalog display name. Note: the
+	// wording row reads "…so nothing was sent: {reason}." — the shipped
+	// sentence carries no reason clause because no {reason} source exists
+	// for this code (§13.2's reason words are the network classes only);
+	// that wording-vs-catalogue drift is reported to team-lead, not
+	// silently absorbed here.
+	want := `I couldn't connect to OpenRouter with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.`
 	p, entry := f.errorPayload(t), f.errorEntry(t)
 	wire := WireLLMError(p)
 	if p.Code != "model_route_unavailable" || p.Message != want || p.ProviderError == nil || p.ProviderError.Status != 0 || entry.Content != want || entry.ErrorCode != "model_route_unavailable" || !entry.ProviderMessage {

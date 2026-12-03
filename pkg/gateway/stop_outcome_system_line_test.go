@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -219,6 +220,81 @@ func drainStopNoticeInputs(t *testing.T, f *stopHelperApprovalFixture) []any {
 			return frames
 		}
 	}
+}
+
+// TestStopLine_HubOnly_TabOnAnotherChatStaysSilent — the I-b ruling
+// (brief 12 W9) as its own assertion, added per the landing-2 CHECK finding
+// 2: the other stop-line tests bind only the one fixture connection, so a
+// line sent to EVERY open connection passed them. Here a second connection
+// is a genuinely open tab — registered on the handler, bound to a DIFFERENT
+// chat's hub — and it must receive NO system_line, not even an unsequenced
+// copy: the Stop line lives on the Stop chat's session hub only (D68's
+// "the line exists only in the chat where Stop was pressed").
+func TestStopLine_HubOnly_TabOnAnotherChatStaysSilent(t *testing.T) {
+	f := newStopHelperApprovalFixture(t)
+	f.h.notifStore = notifications.NewStore(t.TempDir())
+	owner := f.newChat(t)
+	// The tab that pressed Stop: bound to the chat's session hub (the real
+	// browser connection that opened the chat).
+	bindTestConnToSession(f.h, owner, owner, f.wc)
+
+	// The second tab: an open connection on ANOTHER chat — never bound to
+	// the Stop chat's hub.
+	other, otherFrames := makeForwarderTestConn(256)
+	other.userID = f.wc.userID
+	bindTestConnToSession(f.h, "hubonly-other-chat", "hubonly-other-session", other)
+
+	forward := &eventForwardState{h: f.h, wc: f.wc}
+	f.al.SetEventSyncTap(func(event agent.Event) {
+		f.h.hubSyncTap(event)
+		if event.Kind == agent.EventKindNotification {
+			forward.onNotification(event)
+		}
+	})
+
+	// Two Stop outcomes, two carriers of the rule: the latch expiry (the
+	// pure in-process failure) and the approved-outcome line.
+	f.h.buildCancelHooks(f.wc).OnLatchExpired(agent.CancelScope{SessionID: owner}, agent.CancelCanceller{UserID: f.wc.userID, Channel: "web"})
+	f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{AlreadyApproved: 1})
+
+	// The chat's own tab: exactly the two lines, with their frozen sentences.
+	frames := drainStopNoticeInputs(t, f)
+	require.Len(t, frames, 2, "the Stop chat's own tab receives exactly the two Stop lines")
+	assertStopSystemLine(t, frames[0], owner, "hub-only latch line")
+	assertStopSystemLine(t, frames[1], owner, "hub-only approved line")
+	texts := make([]string, 0, 2)
+	for i, raw := range frames {
+		rawBytes, ok := raw.([]byte)
+		require.True(t, ok, "frame %d arrives as raw JSON bytes", i)
+		var frame struct {
+			Line map[string]any `json:"line"`
+		}
+		require.NoError(t, json.Unmarshal(rawBytes, &frame))
+		text, _ := frame.Line["text"].(string)
+		texts = append(texts, text)
+	}
+	require.Equal(t, []string{stopLineLatch, stopLineApproved}, texts,
+		"§13.2: the two lines carry their frozen sentences in emission order")
+
+	// The other tab: no system_line, ever — the line goes through the Stop
+	// chat's session hub, never to every open connection.
+	require.Never(t, func() bool {
+		for {
+			select {
+			case rawBytes := <-otherFrames:
+				var head struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(rawBytes, &head) == nil && head.Type == "system_line" {
+					return true
+				}
+				continue
+			default:
+			}
+			return false
+		}
+	}, 500*time.Millisecond, 50*time.Millisecond,
+		"I-b: a tab that has not opened the Stop chat receives no system_line — sending the line to every open connection is the defect this assertion exists to catch (CHECK finding 2)")
 }
 
 // TestStopLine_SecondStopAppendsSecondLine pins the CA 12:33Z analogue for
