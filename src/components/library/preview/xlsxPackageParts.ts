@@ -73,6 +73,9 @@ export interface PackageParts {
   rules: Map<string, ConditionalRule[]>
   dxfs: DifferentialStyle[]
   charts: ChartPlacement[]
+  /** True when a worksheet's drawings hold anything besides charts
+   *  (pictures, shapes, text boxes): the preview draws none of them. */
+  otherDrawings: boolean
 }
 
 export class PackagePartsError extends Error {}
@@ -366,15 +369,15 @@ function parseDxfs(stylesXml: Document | null): DifferentialStyle[] {
   })
 }
 
-async function chartsOnWorksheet(pkg: Package, sheetPart: string): Promise<{ count: number; anchors: string[] }> {
+async function chartsOnWorksheet(pkg: Package, sheetPart: string): Promise<{ count: number; anchors: string[]; other: boolean }> {
   let count = 0
+  let other = false
   const anchors: string[] = []
   const rels = await relationships(pkg, sheetPart)
   for (const rel of rels.values()) {
     if (rel.type !== 'drawing') continue
     const drawingRels = await relationships(pkg, rel.target)
     const chartIds = new Set([...drawingRels].filter(([, r]) => r.type === 'chart' || r.type === 'chartex').map(([id]) => id))
-    if (chartIds.size === 0) continue
     const drawing = await pkg.xml(rel.target)
     if (!drawing) continue
     for (const anchor of Array.from(drawing.documentElement.children)) {
@@ -382,7 +385,11 @@ async function chartsOnWorksheet(pkg: Package, sheetPart: string): Promise<{ cou
         const id = relId(el)
         return id !== null && chartIds.has(id)
       })
-      if (charts.length === 0) continue
+      if (charts.length === 0) {
+        // A picture, shape or text box: not a chart, and not drawn either.
+        other = true
+        continue
+      }
       count += charts.length
       const from = childrenByLocalName(anchor, 'from')[0]
       if (from) {
@@ -392,7 +399,7 @@ async function chartsOnWorksheet(pkg: Package, sheetPart: string): Promise<{ cou
       }
     }
   }
-  return { count, anchors }
+  return { count, anchors, other }
 }
 
 /**
@@ -411,6 +418,7 @@ export async function readPackageParts(bytes: Uint8Array | ArrayBuffer): Promise
 
   const rules = new Map<string, ConditionalRule[]>()
   const charts: ChartPlacement[] = []
+  let otherDrawings = false
   for (const sheet of byLocalName(workbook, 'sheet')) {
     const name = sheet.getAttribute('name')
     const id = relId(sheet)
@@ -426,10 +434,11 @@ export async function readPackageParts(bytes: Uint8Array | ArrayBuffer): Promise
     const sheetRules = parseRules(xml)
     if (sheetRules.length > 0) rules.set(name, sheetRules)
     const found = await chartsOnWorksheet(pkg, rel.target)
-    if (found.count > 0) charts.push({ sheet: name, kind: 'worksheet', ...found })
+    if (found.other) otherDrawings = true
+    if (found.count > 0) charts.push({ sheet: name, kind: 'worksheet', count: found.count, anchors: found.anchors })
   }
 
   const stylesPart = [...wbRels.values()].find((r) => r.type === 'styles')?.target
   const dxfs = parseDxfs(stylesPart ? await pkg.xml(stylesPart) : null)
-  return { rules, dxfs, charts }
+  return { rules, dxfs, charts, otherDrawings }
 }

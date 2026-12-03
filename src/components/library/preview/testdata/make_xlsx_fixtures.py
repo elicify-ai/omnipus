@@ -329,6 +329,41 @@ write(
     },
 )
 
+# ---------------------------------------------------------------- data loss
+# A workbook the reader opens but loses data from: cell A3 is rewritten to
+# point at shared string 99, which does not exist (openpyxl writes text as
+# inline strings, so the file has no shared-string table at all).
+# javascript-excel reports INVALID_SHARED_STRING, a data-loss warning, and
+# the cell reads as empty; the preview still shows the workbook, with the
+# data-loss line first in its notice (Chief Architect ruling 4.2).
+def build_data_loss() -> bytes:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = "Sheet1"
+    ws.append(["Region", "Q1"])
+    ws.append(["North", 10])
+    ws.append(["South", 5])
+    ws["C1"] = "=SUM(B2:B3)"
+    data = save(wb, "data-loss.xlsx")
+
+    def break_cell(xml: str) -> str:
+        out, n = re.subn(r'<c r="A3" t="inlineStr"><is><t>South</t></is></c>', '<c r="A3" t="s"><v>99</v></c>', xml)
+        if n != 1:
+            raise SystemExit("data-loss.xlsx: cell A3 not written as expected")
+        return out
+
+    return rewrite_zip(data, {"xl/worksheets/sheet1.xml": break_cell})
+
+
+write(
+    "data-loss.xlsx",
+    build_data_loss(),
+    {
+        "kind": "reader loses data: Sheet1!A3 points at shared string 99, which does not exist (INVALID_SHARED_STRING)",
+        "dataLoss": {"code": "INVALID_SHARED_STRING", "cell": "Sheet1!A3", "noticeWords": "text"},
+    },
+)
+
 # ---------------------------------------------------------------- broken inputs
 write("empty.xlsx", b"", {"kind": "0 bytes"})
 good = (OUT / "agent-formulas.xlsx").read_bytes()

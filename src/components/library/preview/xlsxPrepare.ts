@@ -129,6 +129,10 @@ const SKIP_TEXT: Readonly<Record<SkipReason | 'blanks', string>> = {
   blanks: 'Colour rules on empty cells of very large ranges are not shown.',
 }
 
+/** Notice line for pictures, shapes and text boxes on a sheet (charts have
+ *  their own notice). */
+const PICTURES_LINE = 'Pictures and shapes are not shown.'
+
 /** Notice text for warnings that mean the reader lost data (javascript-excel's
  *  isDataLossWarning), by code. UNSUPPORTED_PART has its own lines. */
 const DATA_LOSS_WORDS: Readonly<Partial<Record<string, string>>> = {
@@ -419,8 +423,13 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
 
   const notShown: string[] = []
   const lost = new Set<string>()
+  // The reader's own drawings line also covers charts, which have their own
+  // notice; it is replaced below once the package says what else is there.
+  let drawings = false
   for (const w of warnings) {
-    if (w.code === 'UNSUPPORTED_PART') {
+    if (w.code === 'UNSUPPORTED_PART' && w.partKind === 'drawing') {
+      drawings = true
+    } else if (w.code === 'UNSUPPORTED_PART') {
       const line = /VBA|macro/i.test(w.message) ? 'Macros in this workbook are not run.' : w.message
       if (!notShown.includes(line)) notShown.push(line)
     } else if (isDataLossWarning(w)) {
@@ -444,6 +453,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     const parts = await readPackageParts(bytes)
     options.signal?.throwIfAborted()
     charts = parts.charts
+    if (drawings && parts.otherDrawings) notShown.push(PICTURES_LINE)
     const filledBook = out.result()
     const undrawn = new Set<string>()
     const skipped = new Set<SkipReason | 'blanks'>()
@@ -484,6 +494,8 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     // bug report).
     console.error('Excel preview: colour rules and charts could not be read', err)
     notShown.push('Colour rules and charts in this workbook could not be read, so they are not shown.')
+    // Not known whether the drawings were only charts: say it.
+    if (drawings && !notShown.includes(PICTURES_LINE)) notShown.push(PICTURES_LINE)
   }
 
   return { workbook: out.result(), charts, notShown, formulas: summary }

@@ -1,5 +1,5 @@
 {
-  "_readme": "Manifest for the committed XLSX preview fixtures (Office preview redesign #2054, part X). Entries with a file in this folder pin that file's bytes (sha-verified against the generator's output); the two 'generated on demand' entries are NOT stored — build them with make_xlsx_fixtures.py (needs openpyxl, pillow, msoffcrypto-tool). Regenerating rewrites this file; keep the two generated kinds' prefixes when you do.",
+  "_readme": "Manifest for the committed XLSX preview fixtures (Office preview redesign #2054, part X). Entries with a file in this folder pin that file's bytes (sha-verified against the generator's output); the two 'generated on demand' entries are NOT stored \u2014 build them with make_xlsx_fixtures.py (needs openpyxl, pillow, msoffcrypto-tool). Regenerating rewrites this file; keep the two generated kinds' prefixes when you do.",
   "agent-formulas.xlsx": {
     "expect": {
       "Sales!B11": 179,
@@ -102,6 +102,14 @@
       "Scores!F1:F5 iconSet",
       "Scores!G1:G5 top10"
     ]
+  },
+  "data-loss.xlsx": {
+    "dataLoss": {
+      "cell": "Sheet1!A3",
+      "code": "INVALID_SHARED_STRING",
+      "noticeWords": "text"
+    },
+    "kind": "reader loses data: Sheet1!A3 points at shared string 99, which does not exist (INVALID_SHARED_STRING)"
   },
   "empty.xlsx": {
     "kind": "0 bytes"
