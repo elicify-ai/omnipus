@@ -7,7 +7,7 @@ description: >
   User-Agent header and are informational only — a client can send any
   User-Agent.
 additionalProperties: false
-required: [id, label, device_kind, signed_in_at, expires_at, current, end_not_saved]
+required: [id, label, device_kind, signed_in_at, expires_at, current]
 properties:
   id:
     type: string
@@ -51,12 +51,3 @@ properties:
     description: >
       True only for the browser sign-in the request itself was authenticated
       with. Always false for a bearer-authenticated request.
-  end_not_saved:
-    type: boolean
-    description: >
-      True when this sign-in was ended and is refused, but saving its
-      removal failed. A gateway restart before the removal is saved would
-      make it work again. Ending it again retries the save; any later
-      successful save of the sign-in set also removes it (C-1 "Ending is
-      ordered"). Always false for the current sign-in. Once the sign-in's
-      24 hours have passed it is no longer listed at all.

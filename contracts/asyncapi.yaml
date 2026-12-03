@@ -13,7 +13,7 @@ info:
     \ (#1096): a browser authenticates both sockets (/api/v1/chat/ws and the live-browser socket) with its\
     \ omnipus-session cookie on the upgrade request; the auth frame is the fallback for clients without the\
     \ cookie. A sign-in refused at upgrade gets an error frame followed by close code 1008 (policy violation).\
-    \ When the sign-in of an open socket ends, the server closes the socket within 5 s, sending the error\
+    \ When the sign-in of an open socket ends, the server closes the socket within 15 s, sending the error\
     \ frame and close code 1008 when the connection still carries data (a broken connection may only drop).\
     \ The SPA goes to the sign-in screen on 1008. No frame is added for this.\n"
   contact:
@@ -201,7 +201,7 @@ channels:
       screencast frame stream on this channel. Authenticated like the chat channel (#1096): the browser omnipus-session
       cookie on the upgrade request, with the auth frame as the fallback for clients without the cookie. A sign-in refused
       at upgrade gets an error frame followed by close code 1008 (policy violation); when the sign-in of an open socket
-      ends, the server closes the socket within 5 s, sending the error frame and 1008 when the connection still carries
+      ends, the server closes the socket within 15 s, sending the error frame and 1008 when the connection still carries
       data (a broken connection may only drop).
 
       '
