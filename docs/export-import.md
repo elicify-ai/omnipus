@@ -1,6 +1,6 @@
 # Export & Import
 
-Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 500 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds every agent in a bundle as a **new** agent in one workspace you choose. Nothing that already exists is changed.
+Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 500 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds the items of a bundle to one workspace you choose. Items whose name already exists here can be added as new, replaced or merged; Replace and Merge ask for your password, and a finished import can be undone for 7 days (see [Replace, Merge and the password](#replace-merge-and-the-password) and [Undo this import](#undo-this-import)).
 
 The page is in the sidebar under **Assets → Export & Import**. It is available in the self-hosted edition only. In any other edition, and while the app has not yet learned which edition it runs, the sidebar entry is hidden and the page says "Export & Import is not available in this edition."
 
@@ -29,7 +29,7 @@ flowchart LR
    - **Enter again after import**: names of secrets the agent needs, such as an external worker's environment overrides (names only, never values);
    - a warning that text you wrote is copied exactly as it is;
    - the fixed statement of what is never included.
-5. Select **Download**. Omnipus checks that the review is still held, creates the bundle and your browser saves it. One agent is saved under its own name, for example "Saved Writer.omnpkg (3.1 KB)."; several agents are saved as `omnipus-<number>-agents-<date>.omnpkg`, for example `omnipus-3-agents-2026-12-02.omnpkg`. A bundle over 64 MB is refused before anything is downloaded: export fewer agents at a time. **Download again** saves the same file again without asking Omnipus. **Export another** starts over; **Done** returns to the page.
+5. Select **Download**. Omnipus checks that the review is still held, creates the bundle and your browser saves it. One agent is saved under its own name, for example "Saved Writer.omnpkg (3.1 KB)."; several agents are saved as `omnipus-<number>-agents-<date>.omnpkg`, for example `omnipus-3-agents-2026-12-02.omnpkg`. A bundle over 8 GB, or with more than 250,000 files, is refused before anything is downloaded: export fewer items at a time. **Download again** saves the same file again without asking Omnipus. **Export another** starts over; **Done** returns to the page.
 
 **Quick Export.** In an agent's edit sheet (open the agent's card on the workspace **Team**, then **Edit**), the **Export** button next to the agent's badges closes the sheet and opens the export with that agent already chosen. Built-in agents have no Export button.
 
@@ -44,7 +44,7 @@ flowchart LR
 ## How to import agents
 
 1. Open **Export & Import** and select **Start import**.
-2. **Choose file.** Select **Choose a bundle file** and pick a file that ends in `.omnpkg`. A file over 64 MB is refused in the browser and never sent. Omnipus checks the bundle ("Checking the bundle…"). If it is refused, the reason is shown and you stay on this step.
+2. **Choose file.** Select **Choose a bundle file** and pick a file that ends in `.omnpkg`. A file over 8 GB is refused in the browser and never sent. Omnipus checks the bundle ("Checking the bundle…"). If it is refused, the reason is shown and you stay on this step.
 3. **Preview** shows:
    - **Will be added**: every agent in the bundle and the name it will get. When an agent with that name already exists, or an earlier agent in the same bundle gets that name, the new one is renamed, for example "Writer → Writer (imported)", with the note "renamed: an agent with this name exists; it is not changed";
    - **Skipped**: parts of the bundle this version does not import;
@@ -70,6 +70,44 @@ If Omnipus stops in the middle of an import, the next start settles it before an
 **Activation pending.** If Omnipus saved the agent but could not yet confirm it is running, the result shows the activation message and no chat link. The agent is complete and stored. Wait, or restart Omnipus, before you chat with it. Do not import the file again.
 
 **Open it from the Team.** If the app cannot look up the new agent's kind, the result stays and says "Open it from the Team."
+
+## Replace, Merge and the password
+
+When items in the bundle have the same name as items already here, Import asks what to do with them: **Add as new** keeps what you have and adds the bundle's items with new names, **Replace** updates your items with the bundle's settings and instructions, and **Merge** only adds what is missing.
+
+**Replace** and **Merge** change items you already have, so **Import** asks for your password first ("Type your password to replace or merge items."). Nothing is written before you type it and confirm.
+
+- A wrong password says "The password is incorrect." and nothing is sent. After too many tries, wait a minute, then try again.
+- If Omnipus does not accept the confirmation when the import starts, the page says "The password was not accepted. Nothing was changed. Type it again to continue." and asks for the password again. Every try asks for the password again; the page never retries by itself.
+- **Add as new** asks for no password.
+
+## Undo this import
+
+After a finished import, **Undo this import** takes back the whole import. It is offered for 7 days after the import, also after you reload the page. It asks for your password, like Replace and Merge.
+
+- Every item the import added is removed, and every item it replaced or merged into is put back.
+- An item you changed after the import is kept, together with anything that holds it, and the result lists it.
+- There is no undo of single items.
+
+## What never travels
+
+**Keys and passwords.** A key, token or password in an MCP server's settings is removed from the bundle. On the other computer the server is marked **Needs a key** with the name of each missing key, and it arrives switched off: "Added switched off. Enter its keys and replaced values in Skills → MCP Servers, then switch it on." Nothing connects until you switch it on.
+
+**Installed programs.** Programs Omnipus installed for a workspace (for example LibreOffice) are left out of every export. The review lists each one as "installed runtime, reinstalled on the other computer".
+
+## If Omnipus stops during an import
+
+If Omnipus stops in the middle of an import, the next start settles it (see [If an import of several agents fails](#if-an-import-of-several-agents-fails)). When it undoes the import, it never removes or puts back an item it cannot prove the import made:
+
+- such an item stays as it is and is listed by name: "Omnipus could not tell whether it or someone else made {items}, so it left them as they are. Check these items.";
+- an item that was being replaced when Omnipus stopped is kept and listed; its line says it may now be the imported version. Check it, and change it back by hand if needed.
+
+## Backup and restore
+
+In the self-hosted edition, **Settings → Data & retention** has two buttons (see [Settings](settings.md)):
+
+- **Back up everything** opens Export with everything chosen.
+- **Restore from a backup** opens Import with **Replace** already chosen. You can change it before you confirm, and the preview shows what Replace changes for each item. Replace asks for your password. It does not put back older versions of notes or files you changed; it only adds the ones that are missing. **Undo this import** takes the whole restore back for 7 days.
 
 ## Cancel
 
@@ -109,8 +147,11 @@ An upload can be imported for 30 minutes. Its temporary files stay on disk until
 | Limit | Value |
 |---|---|
 | Agents per bundle | 1 to 500 |
-| Import mode | Add as new only; nothing existing is changed |
-| Bundle size | 64 MB on export and import (256 MB unpacked) |
+| Import mode | Add as new, Replace or Merge (Replace and Merge ask for your password) |
+| Bundle size | 8 GB per export and import (32 GB unpacked) |
+| Files per export | 250,000 |
+| One work or knowledge file | 2 GB |
+| Undo this import | 7 days after the import |
 | Review valid for | 30 minutes |
 | Upload can be imported for | 30 minutes |
 | Uploads waiting at once | Five |
