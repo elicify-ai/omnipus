@@ -21,12 +21,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '@/lib/api-error'
 import { ApiSchemaError } from './http'
 import * as Schemas from './generated/schemas'
+import { importErrorText } from '@/components/export-import/importErrors'
 import {
   applyAnswerKind,
   applyPackageImport,
   classifyApplyOutcome,
   getPackageImport,
   isReauthRequired,
+  packageBaseErrorText,
+  packageErrorText,
+  packageErrorTextFor,
   replanPackageImport,
   undoAnswerKind,
   undoPackageImport,
@@ -318,5 +322,23 @@ describe('isReauthRequired — only the coded 403', () => {
     [new Error('x'), false],
   ])('%o → %s', (err, expected) => {
     expect(isReauthRequired(err)).toBe(expected)
+  })
+})
+
+describe('packageErrorText holds the import texts of importErrors.ts (lead, 3 Dec; one table per code)', () => {
+  it('every importErrorText code has the same text in packageErrorText', () => {
+    for (const [code, text] of Object.entries(importErrorText)) {
+      expect(packageErrorText[code], code).toBe(text)
+    }
+  })
+
+  it('the base table (FE1 codes) and importErrorText share no code, so the spread overrides nothing', () => {
+    const overlap = Object.keys(importErrorText).filter((code) => Object.prototype.hasOwnProperty.call(packageBaseErrorText, code))
+    expect(overlap).toEqual([])
+    for (const [code, text] of Object.entries(packageBaseErrorText)) expect(packageErrorText[code], code).toBe(text)
+  })
+
+  it('packageErrorTextFor gives the import text for reauth_required instead of the server text', () => {
+    expect(packageErrorTextFor('reauth_required', 'server words')).toBe(importErrorText.reauth_required)
   })
 })
