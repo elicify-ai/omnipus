@@ -359,6 +359,11 @@ func TestIncidentStateMachine(t *testing.T) {
 	}
 
 	f := newTrackerFixture(t, []string{"a"}, "")
+	// The D14 wait-budget seam (landing 2): failing turns skip the retry
+	// plan's real waits — a wait the budget cannot cover in full is skipped,
+	// never shortened. No oracle changes; the batch fits CI's -timeout with
+	// room to spare.
+	f.al.SetTurnWaitBudget(time.Millisecond)
 	prov := "tprov-a"
 	f.edge.setMode("a", "reset")
 
@@ -439,6 +444,7 @@ func TestIncidentTracker_APIDispatchedFailuresOpenTheirKinds(t *testing.T) {
 	// open incident per provider, each keyed (kind, provider).
 	requireTrackerLanded(t)
 	f := newTrackerFixture(t, []string{"e502", "e429", "e402"}, "")
+	f.al.SetTurnWaitBudget(time.Millisecond)
 	f.edge.setMode("e502", "502")
 	f.edge.setMode("e429", "429")
 	f.edge.setMode("e402", "402")
@@ -468,6 +474,7 @@ func TestIncidentTracker_ConnectionsFailingDerivedRule(t *testing.T) {
 	// after the turns are done.
 	requireTrackerLanded(t)
 	f := newTrackerFixture(t, []string{"c1", "c2"}, "")
+	f.al.SetTurnWaitBudget(time.Millisecond)
 	f.edge.setMode("c1", "reset")
 	f.edge.setMode("c2", "reset")
 
@@ -521,6 +528,7 @@ func TestIncidentTracker_ConnectionsFailingCausesCappedAtTen(t *testing.T) {
 		keys = append(keys, fmt.Sprintf("x%02d", i))
 	}
 	f := newTrackerFixture(t, keys, "")
+	f.al.SetTurnWaitBudget(time.Millisecond)
 	for _, key := range keys {
 		f.edge.setMode(key, "reset")
 	}
@@ -567,6 +575,7 @@ func TestIncidentTracker_RestartSeedsOpenEntries(t *testing.T) {
 	storeDir := filepath.Join(t.TempDir(), "notifications")
 
 	f1 := newTrackerFixture(t, []string{"r"}, storeDir)
+	f1.al.SetTurnWaitBudget(time.Millisecond)
 	f1.edge.setMode("r", "reset")
 	chat := f1.newChat(t, "tagent-r")
 	require.Error(t, f1.runTurn(t, "tagent-r", chat), "fixture: the turn fails, the incident opens")
@@ -581,6 +590,7 @@ func TestIncidentTracker_RestartSeedsOpenEntries(t *testing.T) {
 	// pop-up and NO NEW ENTRY, so seeding SENDS NOTHING (brief 12 W21: a
 	// frame never arrives; the seeded state is read from the store).
 	f2 := newTrackerFixture(t, []string{"r"}, storeDir)
+	f2.al.SetTurnWaitBudget(time.Millisecond)
 	f2.edge.setMode("r", "reset")
 	open, err := f2.store.OpenIncidents()
 	require.NoError(t, err)
@@ -611,6 +621,7 @@ func TestIncidentTracker_DiskAndMemoryKindsControl(t *testing.T) {
 	// pressure-signal seam and are stated gaps of this pack.
 	requireTrackerLanded(t)
 	f := newTrackerFixture(t, []string{"d"}, "")
+	f.al.SetTurnWaitBudget(time.Millisecond)
 	f.edge.setMode("d", "reset")
 	chat := f.newChat(t, "tagent-d")
 	require.Error(t, f.runTurn(t, "tagent-d", chat), "fixture: the turn fails")

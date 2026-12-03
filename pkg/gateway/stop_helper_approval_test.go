@@ -215,6 +215,7 @@ func newStopHelperApprovalFixture(t *testing.T) *stopHelperApprovalFixture {
 		entered: make(chan context.Context, 16), release: make(chan struct{}), finishHelper: make(chan struct{}),
 	}
 	al := mustAgentLoop(t, cfg, msgBus, provider)
+	al.SetTurnWaitBudget(time.Millisecond) // D14 seam (Part D): failing turns skip the retry waits; no oracle change
 	lifecycle := al.GetSessionLifecycleStore()
 	setGatewaySteerCanceller(al, agent.NewSteerCanceller(lifecycle, al.SteerGenerationCancel))
 	t.Cleanup(func() { gatewaySteerCancellers.Delete(al) })

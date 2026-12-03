@@ -162,6 +162,10 @@ func b1CompBoot(t *testing.T, shared, accountless bool) *b1CompFixture {
 	cfg.Sandbox.ToolPolicies[b1CompOutputToolName] = "allow" // test-only external edge, no product policy changed
 	mb := bus.NewMessageBus()
 	al := mustAgentLoop(t, cfg, mb, &restMockProvider{})
+	// The D14 wait-budget seam (landing 2, Part D): the boot round's
+	// failing turns skip the retry plan's real waits — a wait the budget
+	// cannot cover in full is skipped, never shortened. No oracle change.
+	al.SetTurnWaitBudget(time.Millisecond)
 	store := credentials.NewStore(filepath.Join(home, "credentials.json"))
 	require.NoError(t, store.UnlockWithKey(bytes.Repeat([]byte{0x41}, 32)))
 	bootCtx, bootCancel := context.WithCancel(context.Background())
