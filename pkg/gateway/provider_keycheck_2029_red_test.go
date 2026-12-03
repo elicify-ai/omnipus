@@ -261,6 +261,35 @@ func kc2029NoEnumerationStub(t *testing.T, goodKey, goodModel string) (string, *
 	return srv.URL, rec
 }
 
+// kc2029EnumeratedAnthropicStub behaves like a private Anthropic-protocol
+// deployment that DOES offer a model list: GET /v1/models answers exactly
+// goodModel, and POST /v1/messages succeeds only with the good key AND that
+// model — any other model id, including the generated new-row placeholder
+// "default" (no host serves it), is answered 404 model-not-found. Where
+// kc2029AnthropicStub accepts any model and kc2029NoEnumerationStub offers
+// no list at all, this stub can see whether /test KEPT enumerating a real
+// deployment model when a saved row only carries the placeholder.
+func kc2029EnumeratedAnthropicStub(t *testing.T, goodKey, goodModel string) (string, *kc2029Recorder) {
+	t.Helper()
+	rec := &kc2029Recorder{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		m := kc2029Observe(rec, req)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case req.Method == http.MethodGet && req.URL.Path == "/v1/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"`+goodModel+`"}]}`)
+		case req.Method == http.MethodPost && req.URL.Path == "/v1/messages" &&
+			req.Header.Get("X-Api-Key") == goodKey && m == goodModel:
+			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"`+goodModel+`","content":[{"type":"text","text":"h"}],"stop_reason":"max_tokens","usage":{"input_tokens":1,"output_tokens":1}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = io.WriteString(w, `{"type":"error","error":{"type":"not_found_error","message":"no such model or address"}}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, rec
+}
+
 // kc2029RequireSeen fails the test when the stub saw no request at all.
 func kc2029RequireSeen(t *testing.T, rec *kc2029Recorder) {
 	t.Helper()
@@ -416,6 +445,138 @@ func TestProviderTest_CustomAnthropicRow_StoredModelWithoutEnumeration(t *testin
 	var result gen.OperationResult
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 	assert.True(t, result.Success, "the stored valid key and model must test successfully without any model list; body=%s", w.Body.String())
+	assert.Nil(t, result.Validation,
+		"a successful inference probe must return no unreachable warning; body=%s", w.Body.String())
+}
+
+// TestProviderTest_CatalogRow_SavedModelKeepsCatalogCandidates is CHECK
+// finding C4 guard 1: /test on a SAVED CATALOG row that carries a distinct
+// model must keep the catalog document as its probe candidates (FR-022) —
+// never fire the operator's saved model. The saved value here is
+// deliberately NOT a catalog candidate: a stale or retired operator choice
+// must fall through the catalog's bounded candidate probe, not become the
+// one model a usable key is judged by. The existing catalog regression
+// fixture (rest_probe_catalog_test.go) saves NO model on purpose, so it
+// cannot see this. The expected candidate sequence derives from the served
+// catalog document via expectedProbeCandidates (FR-022 / A-20, first active
+// tool-calling text models in document order), never from the
+// implementation.
+func TestProviderTest_CatalogRow_SavedModelKeepsCatalogCandidates(t *testing.T) {
+	const providerID = "zai"
+	const savedModel = "operator-saved-stale-choice"
+	candidates := expectedProbeCandidates(t, providerID)
+	require.NotEmpty(t, candidates, "instrument check: the zai catalog row lists no probe candidates")
+	require.NotContains(t, candidates, savedModel,
+		"instrument check: the saved value must not itself be a catalog candidate, or this row cannot discriminate")
+
+	// The stub answers 200 only for the catalog document's own probe
+	// candidates; the saved model — and any other non-catalog id — gets
+	// 404 model_not_found, the answer the catalog fall-through exists to
+	// step past.
+	allowed := make(map[string]bool, len(candidates))
+	for _, m := range candidates {
+		allowed[m] = true
+	}
+	rec, base := startProbeRecorder(t, func(model string, w http.ResponseWriter) {
+		if !allowed[model] {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"message":"model_not_found","code":404}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hi"}}]}`))
+	})
+
+	api := newKeyCheck2029API(t)
+	require.NoError(t, api.credStore.Set(providerID+"_API_KEY", "good"))
+	cfgJSON := map[string]any{
+		"version": 1,
+		"agents":  map[string]any{"defaults": map[string]any{}, "list": []any{}},
+		"providers": []any{map[string]any{
+			"model_name":  providerID,
+			"provider":    providerID,
+			"model":       savedModel,
+			"api_base":    base,
+			"api_key_ref": providerID + "_API_KEY",
+		}},
+	}
+	b, err := json.Marshal(cfgJSON)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(api.homePath+"/config.json", b, 0o600))
+
+	w := doProviderTest(t, api, providerID)
+	require.Equal(t, http.StatusOK, w.Code, "provider test must return 200; body=%s", w.Body.String())
+
+	gets, probed := rec.snapshot()
+	assert.Zero(t, gets,
+		"FR-022: a catalog row's key check must not pre-fetch GET /models")
+	require.Equal(t, candidates[:1], probed,
+		"a saved model must not become a catalog row's probe candidate — the catalog document decides; upstream saw %v", probed)
+
+	var result gen.OperationResult
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	assert.True(t, result.Success,
+		"a valid key must test successfully via the catalog candidate; body=%s", w.Body.String())
+	assert.Nil(t, result.Validation,
+		"the catalog candidate answered 200, so the outcome is valid and carries no warning; body=%s", w.Body.String())
+}
+
+// TestProviderTest_CustomAnthropicRow_StoredPlaceholderKeepsEnumeration is
+// CHECK finding C4 guard 2: /test on a SAVED custom anthropic row whose
+// stored model is the generated new-row placeholder "default" must keep
+// live candidate resolution — enumerate a real model from the deployment
+// (GET /v1/models) and probe POST /v1/messages with THAT model — never POST
+// the placeholder itself, which no host serves (report §5, fix step 2: a
+// new row saved without a model stores a marker, not a model). The existing
+// "no default" row exercises PUT creation of a new catalog row, not /test
+// on a saved row, so it cannot see this. The request sequence is asserted
+// exactly: enumeration first, then exactly one completion POST carrying the
+// enumerated model.
+func TestProviderTest_CustomAnthropicRow_StoredPlaceholderKeepsEnumeration(t *testing.T) {
+	api := newKeyCheck2029API(t)
+	srvURL, rec := kc2029EnumeratedAnthropicStub(t, "good", "served-deployment")
+
+	require.NoError(t, api.credStore.Set("my-private-gateway_API_KEY", "good"))
+	cfgJSON := map[string]any{
+		"version": 1,
+		"agents":  map[string]any{"defaults": map[string]any{}, "list": []any{}},
+		"providers": []any{map[string]any{
+			"model_name":  "my-private-gateway",
+			"provider":    "my-private-gateway",
+			"model":       "default",
+			"api_base":    srvURL,
+			"protocol":    "anthropic",
+			"custom":      true,
+			"api_key_ref": "my-private-gateway_API_KEY",
+		}},
+	}
+	b, err := json.Marshal(cfgJSON)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(api.homePath+"/config.json", b, 0o600))
+
+	w := doProviderTest(t, api, "my-private-gateway")
+	require.Equal(t, http.StatusOK, w.Code, "provider test must return 200; body=%s", w.Body.String())
+
+	kc2029RequireSeen(t, rec)
+	posts := rec.postsTo("/v1/messages")
+	if len(posts) != 1 {
+		t.Fatalf("the placeholder row must resolve a real deployment model and probe POST /v1/messages exactly once; upstream saw: %+v", rec.list())
+	}
+	if posts[0].Model != "served-deployment" {
+		t.Errorf("probe body model: want the enumerated deployment model served-deployment, got %q — the \"default\" placeholder is a stored marker, never a model to POST", posts[0].Model)
+	}
+	if !posts[0].XAPIKey {
+		t.Errorf("POST /v1/messages must carry the key in x-api-key; saw Authorization=%q", posts[0].Authorization)
+	}
+	seen := rec.list()
+	if len(seen) != 2 || seen[0].Method != http.MethodGet || seen[0].Path != "/v1/models" ||
+		seen[1].Method != http.MethodPost || seen[1].Path != "/v1/messages" {
+		t.Fatalf("the placeholder must keep live candidate resolution — GET /v1/models first, then the completion POST; upstream saw: %+v", seen)
+	}
+
+	var result gen.OperationResult
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	assert.True(t, result.Success,
+		"the valid key against the enumerated deployment model must test successfully; body=%s", w.Body.String())
 	assert.Nil(t, result.Validation,
 		"a successful inference probe must return no unreachable warning; body=%s", w.Body.String())
 }
