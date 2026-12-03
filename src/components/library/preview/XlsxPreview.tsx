@@ -16,17 +16,24 @@
 //
 // Size (X-12, ruling 2): refused in the browser from LibraryEntry.size before
 // any byte is fetched, and when the size is unknown.
+//
+// Mark & ask (stage 4): the viewer's own selection is the mark. The last
+// range of the selection, with the text the viewer draws in its cells, goes
+// to the mark-and-ask layer (xlsxSelection.ts).
 
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { SpinnerGap } from '@phosphor-icons/react'
 import { XlsxViewer } from 'react-xlsx-viewer'
+import type { RangeRef, Selection } from 'react-xlsx-viewer'
 import 'react-xlsx-viewer/styles.css'
 import './xlsxPreview.css'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutActions, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
 import { downloadLibraryFileVersioned, type LibraryEntry } from '@/lib/api'
 import { getLibraryErrorMessage } from '../libraryErrorMessage'
+import { MarkAsk } from '@/components/library/mark-ask/MarkAsk'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
+import { displaySheet, excelMark, viewerLocale } from './xlsxSelection'
 import { XLSX_PROBLEM_TEXT, XlsxPreviewError, prepareXlsx, problemForCode, sizeProblem } from './xlsxPrepare'
 import type { PreparedWorkbook, XlsxProblem } from './xlsxPrepare'
 import type { ChartPlacement } from './xlsxPackageParts'
@@ -41,7 +48,7 @@ export interface XlsxPreviewProps {
 type LoadState =
   | { status: 'loading' }
   | { status: 'ready'; prepared: PreparedWorkbook }
-  | { status: 'error'; message: string; retry: boolean }
+  | { status: 'error'; message: string; retry: boolean; problem?: XlsxProblem }
 
 /** The problem sentence with the file named in place of "This workbook". */
 function namedProblem(problem: XlsxProblem, fileName: string): string {
@@ -74,6 +81,7 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
   const [attempt, setAttempt] = useState(0)
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   const [sheet, setSheet] = useState(0)
+  const [selected, setSelected] = useState<RangeRef | null>(null)
 
   useEffect(() => {
     if (refused !== null) return
@@ -93,11 +101,12 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
         const prepared = await prepareXlsx(data, { signal: controller.signal })
         if (controller.signal.aborted) return
         setSheet(initialSheetIndex(prepared))
+        setSelected(null)
         setState({ status: 'ready', prepared })
       } catch (err) {
         if (controller.signal.aborted) return
         if (err instanceof XlsxPreviewError) {
-          setState({ status: 'error', message: namedProblem(err.problem, entry.name), retry: false })
+          setState({ status: 'error', message: namedProblem(err.problem, entry.name), retry: false, problem: err.problem })
         } else {
           // Not a file problem we can name: say so, keep Retry, and keep the
           // cause on the console for a bug report.
@@ -111,11 +120,25 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
 
   const prepared = state.status === 'ready' ? state.prepared : null
   const charts = useMemo(() => prepared?.charts ?? [], [prepared])
+  const locale = useMemo(() => viewerLocale(), [])
+  // The text the viewer draws, for the marked cells; built per sheet, read
+  // per selection, so the mark keeps its identity until the selection moves.
+  const display = useMemo(() => (prepared ? displaySheet(prepared.workbook, sheet, locale) : null), [prepared, sheet, locale])
+  const excelSelection = useMemo(() => (display && selected ? excelMark(display, selected) : null), [display, selected])
+  const onSelectionChange = useCallback((s: Selection) => setSelected(s.ranges.at(-1) ?? null), [])
+  const onSheetChange = useCallback((next: number) => {
+    setSheet(next)
+    setSelected(null)
+  }, [])
 
   let body
   if (refused !== null || state.status === 'error') {
     const message = refused !== null ? namedProblem(refused, entry.name) : state.status === 'error' ? state.message : ''
     const retry = refused === null && state.status === 'error' && state.retry
+    // The download card's sentence: "too large" for a size refusal; the
+    // card's only other fitting sentence is the general one.
+    const problem = refused ?? (state.status === 'error' ? state.problem : undefined)
+    const downloadReason = problem === 'too-large' || problem === 'limit' ? 'too_large' : 'unsupported'
     body = (
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="flex shrink-0 justify-center px-[var(--space-4)] pt-[var(--space-4)]" data-testid="office-preview-error">
@@ -131,7 +154,7 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
             ) : null}
           </Callout>
         </div>
-        <LibraryDownloadCard entry={entry} reason={refused === 'too-large' ? 'too_large' : 'unsupported'} onDownload={onDownload} />
+        <LibraryDownloadCard entry={entry} reason={downloadReason} onDownload={onDownload} />
       </div>
     )
   } else if (state.status === 'loading') {
@@ -186,7 +209,9 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
           <XlsxViewer
             source={state.prepared.workbook}
             sheet={sheet}
-            onSheetChange={setSheet}
+            onSheetChange={onSheetChange}
+            onSelectionChange={onSelectionChange}
+            locale={locale}
             aria-label={`Preview of ${entry.name}`}
             className="min-h-0 flex-1"
           />
@@ -195,9 +220,14 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
     )
   }
 
+  // Mark & ask is there while the workbook opens (the control shows, with
+  // nothing to mark yet) and once it is drawn; not when it cannot be shown.
+  // Its composer anchors to the bottom of this positioned root.
+  const showMarkAsk = refused === null && state.status !== 'error'
   return (
-    <div className="omnipus-xlsx flex h-full min-h-0 flex-1 flex-col" data-testid="office-preview-xlsx">
+    <div className="omnipus-xlsx relative flex h-full min-h-0 flex-1 flex-col" data-testid="office-preview-xlsx">
       {body}
+      {showMarkAsk ? <MarkAsk workspaceId={workspaceId} entry={entry} format="xlsx" excelSelection={excelSelection} /> : null}
     </div>
   )
 }
