@@ -51,7 +51,7 @@ function WorkspaceChatRoute() {
   // #1428 step 2: Unsent Open (openUnsentChat.ts) navigates through this route's navigate.
   const navigate = useNavigate()
   useEffect(() => registerAppNavigate(({ workspaceId: target, open: sessionId }) => {
-    void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId: target }, search: { open: sessionId } })
+    void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId: target }, search: sessionId ? { open: sessionId } : {} })
   }), [navigate])
   return <WorkspaceChatTab workspaceId={workspaceId} />
 }

@@ -386,7 +386,29 @@ function linkedPointer(linkedSessionId: string | null | undefined): string | nul
   return linkedSessionId
 }
 
+/**
+ * #1930: an Unsent "Open" re-entered new chat K in workspace W and then
+ * navigated to W's chat route; the entry that navigation starts must keep K
+ * instead of attaching W's remembered chat over it. One-shot: the first entry
+ * for W consumes it, and keeps K only while K is still the open new chat and
+ * no chat link names another target.
+ */
+let newChatEntryHold: { workspaceId: string; key: string } | null = null
+
+export function holdNewChatOnEntry(workspaceId: string, key: string): void {
+  newChatEntryHold = { workspaceId, key }
+}
+
+function consumeNewChatEntryHold(workspaceId: string, linked: string | null | undefined): boolean {
+  const hold = newChatEntryHold
+  if (!hold || hold.workspaceId !== workspaceId) return false
+  newChatEntryHold = null
+  const { activeSessionId, newChatKey } = useSessionStore.getState()
+  return !linked && activeSessionId === null && newChatKey === hold.key
+}
+
 async function execute(workspaceId: string, linkedSessionId?: string): Promise<void> {
+  if (consumeNewChatEntryHold(workspaceId, linkedPointer(linkedSessionId))) return
   clearPendingAutoApproveOnSessionChange()
   const token = supersedeNavigationIntent()
   const state = useSessionStore.getState()

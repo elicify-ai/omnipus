@@ -4,8 +4,16 @@
 // it. The workspace chat route registers a navigate while mounted; with nothing
 // registered, appNavigate does nothing and says so.
 
-/** Opens workspace `workspaceId`'s chat route naming chat `open` (#1437). */
-export type AppNavigate = (target: { workspaceId: string; open: string }) => void
+/**
+ * Opens workspace `workspaceId`'s chat route naming chat `open` (#1437), or,
+ * without `open`, the route with no chat named (an unsaved new chat, #1930).
+ */
+export type AppNavigate = (target: AppNavigateTarget) => void
+
+export interface AppNavigateTarget {
+  workspaceId: string
+  open?: string
+}
 
 let current: AppNavigate | null = null
 
@@ -18,7 +26,7 @@ export function registerAppNavigate(navigate: AppNavigate): () => void {
 }
 
 /** Navigates with the registered navigate; false when none is registered. */
-export function appNavigate(target: { workspaceId: string; open: string }): boolean {
+export function appNavigate(target: AppNavigateTarget): boolean {
   if (!current) return false
   current(target)
   return true

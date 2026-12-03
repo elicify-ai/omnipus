@@ -19,14 +19,16 @@ import { Button } from '@/components/ui/button'
 import { CopyButton } from '@/components/ui/copy-button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { fetchAgents, fetchSessions, fetchWorkspaces, type Session } from '@/lib/api'
+import { fetchAgents, fetchSessionDetail, fetchSessions, fetchWorkspaces, type Session } from '@/lib/api'
+import { ApiError } from '@/lib/api-error'
+import { logDiagnostic } from '@/lib/telemetry'
+import { FormError } from '@/components/ui/FormError'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { SEND_TEXT, currentSendCapability } from '@/lib/bound-send'
 import { subscribeConnectionEvents } from '@/lib/ws'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
-import { enterNewChat } from '@/store/session/newChatKey'
 import {
   canonical,
   clearNotStopped,
@@ -42,7 +44,7 @@ import {
   type UnsentItem,
 } from '@/store/chat/drafts'
 import { useOpenDraftKey } from './useSessionDraftBinding'
-import { openSavedChat } from './openUnsentChat'
+import { openNewChatItem, openSavedChat } from './openUnsentChat'
 
 type Action = 'open' | 'openAndSend' | 'copy' | 'discard' | 'move'
 
@@ -167,12 +169,31 @@ function useRows(openKey: string, unsupported: boolean): Row[] {
   return rows
 }
 
-function openRow(row: Row, sessionOf: (id: string) => Session | undefined): void {
-  const session = useSessionStore.getState()
+/** What Open on a saved chat's item is doing: checking the chat, or why it failed (spec 4.9). */
+type OpenState = { status: 'loading' } | { status: 'failed'; message: string } // not-wire-format: per-row UI state
+
+/** Spec 4.9 / #1936: the inline Open failure, by what was observed. Neutral voice (outside a chat). */
+const OPEN_FAILED_TEXT = {
+  deleted: 'This chat no longer exists. Copy the text, or discard it.',
+  unreachable: 'This chat could not be opened: the server could not be reached. Try again.',
+  refused: 'This chat could not be opened: the server answered with an error. Try again.',
+  notConnected: 'This chat could not be opened: not connected. Try again when connected.',
+} as const
+
+function failureOf(state: OpenState | undefined): string | null {
+  return state?.status === 'failed' ? state.message : null
+}
+
+/**
+ * Open on a new-chat row or a queued first message: re-enters K in K's own
+ * workspace (#1930). Synchronous, nothing to check on the server: K has no
+ * saved chat yet.
+ */
+function openNewChatRow(row: Row): void {
   const pending = useChatStore.getState().pendingFirstSend
   if (row.queued) {
     // 4.11: re-enter K with its original workspace and agent; the queue then drains it.
-    enterNewChat(row.queued.workspaceId, row.queued.agentId, undefined, row.queued.key)
+    openNewChatItem({ key: row.queued.key, workspaceId: row.queued.workspaceId, agentId: row.queued.agentId })
     useChatStore.getState().drainOutboundQueue()
     return
   }
@@ -180,22 +201,51 @@ function openRow(row: Row, sessionOf: (id: string) => Session | undefined): void
     const key = pending?.payload.origin?.new_chat_key
     if (!pending || !key) return
     const info = useChatStore.getState().draftState.newChats[key]
-    enterNewChat(info?.workspaceId ?? pending.workspaceId, info?.agentId ?? pending.payload.agent_id ?? null, undefined, key)
+    const agentId = info?.agentId ?? pending.payload.agent_id ?? null
+    openNewChatItem({ key, workspaceId: info?.workspaceId ?? pending.workspaceId, agentId })
     if (row.actions.includes('openAndSend')) {
       // 4.11: re-enter K with its original workspace and agent; the send then runs.
-      session.setActiveSession('__pending', info?.agentId ?? pending.payload.agent_id ?? undefined)
+      useSessionStore.getState().setActiveSession('__pending', agentId ?? undefined)
       useChatStore.getState().retryFirstSend()
     }
     return
   }
   const key = canonical(row.item.key)
-  if (isNewChatKey(key)) {
-    const info = useChatStore.getState().draftState.newChats[key]
-    enterNewChat(info?.workspaceId ?? row.item.workspaceId, info?.agentId ?? row.item.agentId, undefined, key)
-  } else {
-    const saved = sessionOf(key)
-    openSavedChat({ sessionId: key, workspaceId: row.item.workspaceId ?? saved?.workspace_id ?? null, type: saved?.type, title: saved?.title }, row.item.agentId ?? session.activeAgentId ?? undefined)
+  const info = useChatStore.getState().draftState.newChats[key]
+  openNewChatItem({ key, workspaceId: info?.workspaceId ?? row.item.workspaceId, agentId: info?.agentId ?? row.item.agentId })
+}
+
+/** A saved chat's row: its key, when the row names one; null for every new-chat row. */
+function savedChatKey(row: Row): string | null {
+  if (row.queued || !row.item) return null
+  const key = canonical(row.item.key)
+  return isNewChatKey(key) ? null : key
+}
+
+/**
+ * #1936 (spec 4.9): Open on a saved chat's item first checks that the chat
+ * still exists, so a deleted chat shows its inline failure on the item (which
+ * is kept) instead of an error inside a chat that is gone. Then it attaches
+ * and navigates. Resolves to null on success, else the inline failure text.
+ */
+async function openSavedChatRow(row: Row & { item: UnsentItem }, key: string, sessionOf: (id: string) => Session | undefined): Promise<string | null> {
+  let detail: Awaited<ReturnType<typeof fetchSessionDetail>>
+  try {
+    detail = await fetchSessionDetail(key)
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return OPEN_FAILED_TEXT.deleted
+    if (error instanceof ApiError && error.status === 0) return OPEN_FAILED_TEXT.unreachable
+    logDiagnostic('unsentOpenCheckFailed', { status: error instanceof ApiError ? error.status : null, errorName: error instanceof Error ? error.name : 'unknown' })
+    return OPEN_FAILED_TEXT.refused
   }
+  const saved = detail.session ?? sessionOf(key)
+  const opened = openSavedChat({
+    sessionId: key,
+    workspaceId: saved?.workspace_id ?? row.item.workspaceId ?? null,
+    type: saved?.type,
+    title: saved?.title,
+  }, row.item.agentId ?? useSessionStore.getState().activeAgentId ?? undefined)
+  return opened ? null : OPEN_FAILED_TEXT.notConnected
 }
 
 function discardRow(row: Row): void {
@@ -236,6 +286,7 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
   const [expanded, setExpanded] = useState(false)
   const [discarding, setDiscarding] = useState<Row | null>(null)
   const [focusAfter, setFocusAfter] = useState<string | null>(null)
+  const [openStates, setOpenStates] = useState<Record<string, OpenState>>({})
   const firstAction = useRef(new Map<string, HTMLElement | null>())
   const toggleRef = useRef<HTMLButtonElement | null>(null)
 
@@ -264,6 +315,33 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
     setFocusAfter(successor ? (shown.some((r) => r.id === successor.id) || expanded ? successor.id : 'toggle') : 'composer')
   }
 
+  function setOpenState(rowId: string, state: OpenState | null): void {
+    setOpenStates((current) => {
+      const next = { ...current }
+      if (state) next[rowId] = state
+      else delete next[rowId]
+      return next
+    })
+  }
+
+  async function openFromRow(row: Row): Promise<void> {
+    const key = savedChatKey(row)
+    if (key === null || !row.item) {
+      openNewChatRow(row)
+      focusComposer()
+      return
+    }
+    // Spec 4.9: loading disables Open with "Loading…"; a failure keeps the item with an inline error.
+    setOpenState(row.id, { status: 'loading' })
+    const failure = await openSavedChatRow(row as Row & { item: UnsentItem }, key, sessionOf)
+    if (failure) {
+      setOpenState(row.id, { status: 'failed', message: failure })
+      return
+    }
+    setOpenState(row.id, null)
+    focusComposer()
+  }
+
   function renderAction(row: Row, action: Action, first: boolean) {
     const ref = first ? (el: HTMLElement | null) => { firstAction.current.set(row.id, el) } : undefined
     if (action === 'copy') {
@@ -273,14 +351,15 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
         </span>
       )
     }
+    const loading = action === 'open' && openStates[row.id]?.status === 'loading'
     const onClick = action === 'discard'
       ? () => setDiscarding(row)
       : action === 'move'
         ? () => moveHere(row, openKey)
-        : () => { openRow(row, sessionOf); focusComposer() }
+        : () => { void openFromRow(row) }
     return (
-      <Button key={action} ref={ref as never} size="sm" variant={action === 'discard' ? 'ghost' : 'outline'} onClick={onClick}>
-        {ACTION_LABEL[action]}
+      <Button key={action} ref={ref as never} size="sm" variant={action === 'discard' ? 'ghost' : 'outline'} disabled={loading} onClick={onClick}>
+        {loading ? 'Loading…' : ACTION_LABEL[action]}
       </Button>
     )
   }
@@ -335,6 +414,7 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
               <CalloutActions className="flex-wrap">
                 {row.actions.map((action, i) => renderAction(row, action, i === 0))}
               </CalloutActions>
+              <FormError error={failureOf(openStates[row.id])} />
             </Callout>
           ))}
         </div>
