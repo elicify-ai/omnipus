@@ -500,6 +500,8 @@ A person using Settings wants the known small defects on these screens fixed whi
 
 **Sign-in is hidden in this package.** The signed-in browsers list moved to `signed-in-browsers-spec.md` (chief, 2026-11-20 05:08Z). The section list has no Sign-in entry, so the Security group holds Protection, Sandbox & network, Keys & secrets and (since the S1 merge, C-6) Programs. The design notes give no landing place for a hidden *section*; the nearest rule they give is the unknown-value fallback ("unknown values fall back to Providers"), so `?tab=signin` and `?tab=devices` open Providers with no error (D-3 rows 9 and 17), and searching "signed in" or "browsers" says "Signed-in browsers are not in Settings yet." When the #1096 package lands, Sign-in and the `devices` → Sign-in link come back.
 
+*Superseded 2026-12-03 (Signed-in browsers #1096 returns to #1519 as lane C, one landing): Sign-in is shown in the Security group after Programs, `?tab=signin` and `?tab=devices` open it, and search opens it; device pairing stays hidden (epic #2055). See `docs/internal/specs/signed-in-browsers-spec.md`, section "Changes to the Settings package (same #1519 landing)".*
+
 **Read dependencies** (review MAJ-009). A failed read blocks only the groups that need it; drafts in other groups stay and still save; Retry re-reads only the failed read and never replaces drafts elsewhere.
 
 | Section | Read | Groups that need it |
