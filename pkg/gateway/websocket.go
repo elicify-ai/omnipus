@@ -377,6 +377,10 @@ type wsConn struct {
 	historyStateSession string
 	historyReadiness    *generated.SessionHistoryState
 
+	// browserSession is the browser sign-in the upgrade cookie proved (#1096);
+	// nil for frame (bearer) auth. Its end closes this socket (FR-084).
+	browserSession *middleware.BrowserSessionMatch
+
 	// Per-connection ordered outbound queue (#823 BE-DESIGN.md §2.1,
 	// ws_conn_queue.go). Guarded by qmu. q holds frames that did not fit in
 	// sendCh; held holds live frames published while an attach is being
@@ -398,6 +402,12 @@ type wsConn struct {
 	// closeCode records 4008 once the connection was closed for falling too
 	// far behind (diagnostics and tests).
 	closeCode atomic.Int32
+	// signInEnded (cap 1) is the close request of an ended browser sign-in
+	// (#1096 FR-084), read by writePump ahead of queued frames;
+	// signInEndOnce makes closeEndedSignIn a one-time request. nil on a
+	// bare test fixture with no writePump.
+	signInEnded   chan struct{}
+	signInEndOnce sync.Once
 
 	// boundHub is the session hub this connection currently receives
 	// sequenced frames from (nil when bound to none). Guarded by
@@ -488,10 +498,11 @@ const wsConnSendWindow = 16
 // newWSConn builds the connection state for an accepted socket.
 func newWSConn(conn *websocket.Conn) *wsConn {
 	return &wsConn{
-		conn:     conn,
-		sendCh:   make(chan []byte, wsConnSendWindow),
-		doneCh:   make(chan struct{}),
-		closeReq: make(chan struct{}, 1),
+		conn:        conn,
+		sendCh:      make(chan []byte, wsConnSendWindow),
+		doneCh:      make(chan struct{}),
+		closeReq:    make(chan struct{}, 1),
+		signInEnded: make(chan struct{}, 1),
 	}
 }
 
@@ -664,6 +675,15 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.authenticateWS(conn, wc, r) {
 		return
 	}
+	// #1096 FR-084/FR-095: a cookie-authenticated socket is registered under
+	// its sign-in before anything is published or sent; an end racing the
+	// authentication above refuses it here with the error frame and 1008; a
+	// later end asks writePump to send them (wsConn.closeEndedSignIn).
+	unregisterSignIn, admitted := admitBrowserSessionSocket("ws", conn, wc.browserSession, wc.closeEndedSignIn)
+	if !admitted {
+		return
+	}
+	defer unregisterSignIn()
 	wc.browser = wsHandshakeIsBrowser(r) && !wc.isCLIToken
 
 	// server_capabilities is the first frame on every authenticated
@@ -1049,8 +1069,9 @@ func writeCloseAuthFailedWithReason(conn *websocket.Conn, reason string) {
 func (h *WSHandler) authenticateWS(conn *websocket.Conn, wc *wsConn, r *http.Request) bool {
 	cfg := h.agentLoop.GetConfig()
 
-	if user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users); err == nil && user != nil {
-		wc.userID = user.Username // FR-073: needed for session_state user scoping
+	if m, err := middleware.ResolveBrowserSession(r, cfg.Gateway.Users); err == nil && m != nil {
+		wc.userID = m.User.Username // FR-073: needed for session_state user scoping
+		wc.browserSession = m
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
 		return true
 	}
