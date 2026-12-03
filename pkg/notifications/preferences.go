@@ -302,7 +302,7 @@ func (s *Store) UpdatePreferences(username string, upd PreferencesUpdate, worksp
 			// The replaced file's revision is lost: restart above anything
 			// it could have held, so a tab still holding an old revision
 			// gets preferences_changed instead of saving over this replace.
-			doc = prefsDoc{Username: username, Revision: recoveryRevision()}
+			doc = prefsDoc{Username: username, Revision: recoveryRevision(0)}
 		case upd.BaseRevision != doc.Revision:
 			out = presentPrefs(doc, state)
 			return ErrPreferencesChanged
