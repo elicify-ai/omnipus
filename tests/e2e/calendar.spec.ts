@@ -402,14 +402,43 @@ async function createTaskWithDue(
 }
 
 /**
- * Delete a task by ID (best-effort cleanup).
+ * Delete a task by ID (cleanup with retries).
+ *
+ * NOT silently best-effort: a swallowed DELETE failure would leak the task
+ * into this file's shared workspace and turn every LATER test's empty-state
+ * precondition (`calendar-empty-note` visible) into a spurious failure that
+ * points at the wrong test. Cleanup therefore retries once, treats 404 as
+ * already-deleted success, and on persistent failure makes the leak VISIBLE
+ * (annotation on the current test + the failing response attached to the
+ * report) instead of throwing from a finally block — a cleanup throw would
+ * mask an original in-test failure and make triage harder.
  */
 async function deleteTask(taskId: string): Promise<void> {
   const ctx = await newAdminApiContext();
   try {
-    await ctx.delete(`/api/v1/tasks/${encodeURIComponent(taskId)}`);
-  } catch {
-    // best-effort
+    let lastFailure = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000));
+      }
+      try {
+        const res = await ctx.delete(`/api/v1/tasks/${encodeURIComponent(taskId)}`);
+        if (res.ok() || res.status() === 404) return;
+        lastFailure = `DELETE /tasks/${taskId} answered ${res.status()}: ${(await res.text()).slice(0, 300)}`;
+      } catch (err) {
+        lastFailure = `DELETE /tasks/${taskId} threw: ${err instanceof Error ? err.message : String(err)}`;
+      }
+    }
+    test.info().annotations.push({
+      type: 'cleanup-failure',
+      description:
+        `deleteTask failed after 2 attempts — task ${taskId} LEAKS into later tests' ` +
+        `empty-state preconditions in this file's shared workspace: ${lastFailure}`,
+    });
+    test.info().attach('deleteTask-failure.txt', {
+      body: lastFailure,
+      contentType: 'text/plain',
+    });
   } finally {
     await ctx.dispose();
   }
@@ -689,18 +718,27 @@ test(
 //     and cut "10:00 AM" to "10:0" at 375px).
 //   - Grid inside the panel: F73's overflow failure mode ("the grid keeps its
 //     old height and runs past the bottom of the panel by the note's height").
-//   - Reclaim: with expandRows, FullCalendar sizes the timegrid slots table
-//     from ITS OWN computed clientHeight (@fullcalendar/timegrid internal.js
-//     renders `style: { height: expandRows ? clientHeight : '' }`), and that
-//     value is recomputed only on updateSize — while the scroller itself is
-//     CSS-driven (.fc-scroller-liquid { height: 100% }). The reclaim is
-//     therefore only observable when the grid has SURPLUS height: the 24h
-//     grid is 48 slot rows × 2rem = 1536px (+ col headers + all-day row), so
-//     the transition checks run at a tall viewport (1900px) where the rows are
-//     stretched; after the note leaves, the scroller's scrollHeight must GROW
-//     (rows re-stretch) and again match clientHeight (no gap where the note
-//     was). At overflow heights both states scroll and the re-measure is
-//     visually a no-op — a short viewport would make check (5) unmeasurable.
+//   - Reclaim (round-2 corrected mechanism): the measurable element is the
+//     slots table — with expandRows, FullCalendar renders it with an inline
+//     `height: minHeight` where minHeight is the scroll grid's OWN measured
+//     clientHeight (@fullcalendar/timegrid internal.js TimeColsSlats render),
+//     while the scroller around it is CSS-driven (.fc-scroller-liquid
+//     { height: 100% }). FullCalendar's scroll grid DOES re-measure whenever
+//     its own React tree updates (SimpleScrollGrid.componentDidUpdate →
+//     handleSizing), e.g. when events arrive — it is NOT true that only
+//     updateSize can re-measure. The audited F73 bug is the note (a SIBLING
+//     of the <FullCalendar> element in fc-sovereign-wrapper) mounting or
+//     unmounting WITHOUT such an update reaching the scroll grid, so the
+//     table keeps the height measured before the DOM around it changed;
+//     FullCalendarView's showEmptyHint → updateSize effect is the fix that
+//     forces the re-measure. The reclaim is only OBSERVABLE when the grid
+//     has SURPLUS height (the 24h grid is 48 slot rows × 2rem = 1536px plus
+//     col headers and the all-day row), so the transition checks run at a
+//     tall viewport (1900px) where the rows are stretched, and assert in
+//     BOTH states that the slots table fills its scroller (within 1px), and
+//     across the transition that the table GROWS by the note's height. At
+//     overflow heights both states scroll and the re-measure is visually a
+//     no-op — a short viewport would make check (5) unmeasurable.
 //
 // Mid-test task visibility (no resize, no remount, no reload): the app's own
 // focus-refetch. TanStack focusManager listens for 'visibilitychange' on
@@ -813,8 +851,17 @@ interface CalendarAudit {
     heights: number[];
     /** Visual line count per header cushion (Range line-box rects — CSS-independent). */
     lines: number[];
-    /** Header texts whose content is wider than their box (clipped labels). */
-    clipped: string[];
+    /**
+     * Labels whose rendered text extends past their own column cell by more
+     * than 1px. Scrollgrid cells have NO overflow:hidden (verified: the only
+     * overflow:hidden rules in FC's injected CSS are on .fc-scroller-harness
+     * and h-event chips), so a too-wide label is not clipped — it visibly
+     * overflows into the neighbouring column. The measurement therefore
+     * compares the text's line boxes against the cell box (1px sub-pixel
+     * tolerance) instead of scrollWidth, which on a shrink-to-fit inline-block
+     * cushion never reports the overflow.
+     */
+    overflowingCells: string[];
   };
   allDay: {
     text: string;
@@ -828,7 +875,7 @@ interface CalendarAudit {
   note: AuditRect | null;
   fc: AuditRect | null;
   panel: AuditRect | null;
-  scroller: (AuditRect & { clientHeight: number; scrollHeight: number }) | null;
+  scroller: (AuditRect & { clientHeight: number; slotsTableHeight: number }) | null;
 }
 
 /**
@@ -850,15 +897,34 @@ async function measureCalendar(page: import('@playwright/test').Page): Promise<C
     const cushions = Array.from(
       document.querySelectorAll<HTMLElement>('.fc .fc-col-header-cell-cushion'),
     );
-    const lineCount = (el: HTMLElement): number => {
+    const lineRectsOf = (el: HTMLElement): DOMRect[] => {
       const range = document.createRange();
       range.selectNodeContents(el);
-      const tops = new Set<number>();
-      for (const r of Array.from(range.getClientRects())) {
-        if (r.width > 0 && r.height > 0) tops.add(Math.round(r.top));
-      }
-      return tops.size;
+      return Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
     };
+    const lineCount = (el: HTMLElement): number =>
+      new Set(lineRectsOf(el).map((r) => Math.round(r.top))).size;
+    // Labels whose text extends past their own column cell (the <th>) by more
+    // than 1px. There is no overflow:hidden on scrollgrid cells, so this is
+    // VISIBLE overflow into the neighbouring column, not clipping — and it is
+    // invisible to the cushion's own scrollWidth (a shrink-to-fit inline-block
+    // grows with its content).
+    const overflowingCells: string[] = [];
+    for (const c of cushions) {
+      const th = c.closest('th');
+      if (!th) continue;
+      const tb = th.getBoundingClientRect();
+      for (const r of lineRectsOf(c)) {
+        const pastRight = r.right - tb.right;
+        const pastLeft = tb.left - r.left;
+        if (pastRight > 1 || pastLeft > 1) {
+          overflowingCells.push(
+            `${(c.textContent ?? '').trim()} extends ${round(Math.max(pastRight, pastLeft))}px past its cell`,
+          );
+          break;
+        }
+      }
+    }
 
     const visibleInScroller = (el: HTMLElement): boolean => {
       const s = el.closest('.fc-scroller');
@@ -882,9 +948,7 @@ async function measureCalendar(page: import('@playwright/test').Page): Promise<C
         count: cushions.length,
         heights: cushions.map((c) => round(c.getBoundingClientRect().height)),
         lines: cushions.map(lineCount),
-        clipped: cushions
-          .filter((c) => c.scrollWidth > c.clientWidth)
-          .map((c) => (c.textContent ?? '').trim()),
+        overflowingCells,
       },
       allDay: {
         text: (allDayEl?.textContent ?? '').trim(),
@@ -903,7 +967,14 @@ async function measureCalendar(page: import('@playwright/test').Page): Promise<C
           ? {
               ...boxOf(scrollerEl),
               clientHeight: scrollerEl.clientHeight,
-              scrollHeight: scrollerEl.scrollHeight,
+              // The slots table inside THIS scroller — the element whose
+              // inline height FullCalendar computes (expandRows →
+              // `height: minHeight`, minHeight = its own measured clientHeight,
+              // @fullcalendar/timegrid internal.js TimeColsSlats render).
+              slotsTableHeight: (() => {
+                const table = scrollerEl.querySelector<HTMLElement>('.fc-timegrid-slots table');
+                return table ? round(table.getBoundingClientRect().height) : 0;
+              })(),
             }
           : null,
     };
@@ -962,8 +1033,9 @@ for (const surface of ['full', 'docked'] as const) {
           `line counts must be measurable on every header (got [${m.headers.lines.join(', ')}])`,
         ).toBe(true);
         expect(
-          m.headers.clipped,
-          `clipped day headers (text wider than the box): [${m.headers.clipped.join(', ')}]`,
+          m.headers.overflowingCells,
+          `day-header text extending past its own column cell (1px tolerance): ` +
+            `[${m.headers.overflowingCells.join(', ')}]`,
         ).toEqual([]);
 
         // (2) The "all-day" label and an hour label have the SAME computed
@@ -1048,6 +1120,17 @@ for (const surface of ['full', 'docked'] as const) {
           before.scroller,
           'the timegrid scroller must be measurable in the empty state',
         ).not.toBeNull();
+        // BEFORE state (note shown): the grid must already fill its
+        // note-squeezed container. This is the half of the audited bug the
+        // note-APPEARS direction would break — the grid keeping the taller
+        // height it measured before the note existed. Without this, a stale
+        // height on the BEFORE side would only show up as an inflated "growth".
+        expect(
+          Math.abs(before.scroller!.slotsTableHeight - before.scroller!.clientHeight),
+          `BEFORE the transition the slots table must fill its scroller: table ` +
+            `${before.scroller!.slotsTableHeight}px vs scroller clientHeight ` +
+            `${before.scroller!.clientHeight}px (1px tolerance)`,
+        ).toBeLessThanOrEqual(1);
 
         // Create the task through the API mid-test (the spec's existing REST
         // helpers) — due Wednesday of the current week so the chip lands in
@@ -1099,20 +1182,27 @@ for (const surface of ['full', 'docked'] as const) {
             'the timegrid scroller must still be measurable with tasks present',
           ).not.toBeNull();
 
-          // The grid reclaims the space (F73): the grid CONTENT grows by the
-          // note's height…
+          // The grid reclaims the space (F73): the slots table — the element
+          // whose height FullCalendar computes — must GROW by the note's
+          // height…
           expect(
-            after.scroller!.scrollHeight,
-            `timegrid content height must grow when the note leaves: ` +
-              `before=${before.scroller!.scrollHeight} after=${after.scroller!.scrollHeight}`,
-          ).toBeGreaterThan(before.scroller!.scrollHeight + 1);
-          // …fills the reclaimed area (no gap where the note was — the
-          // updateSize contract; the slots table is re-stretched)…
+            after.scroller!.slotsTableHeight,
+            `the slots table must grow when the note leaves (the reclaim): ` +
+              `before=${before.scroller!.slotsTableHeight}px ` +
+              `after=${after.scroller!.slotsTableHeight}px`,
+          ).toBeGreaterThan(before.scroller!.slotsTableHeight + 1);
+          // …and must exactly fill the scroller in the new state (within 1px):
+          // a stale height would leave a gap where the note was, and this is
+          // the assertion that fails if the updateSize effect is removed.
+          // (No scrollHeight comparison: scrollHeight is defined as at least
+          // clientHeight, so a "scrollHeight fills clientHeight" assertion can
+          // never fail and proves nothing.)
           expect(
-            after.scroller!.scrollHeight,
-            `timegrid content (${after.scroller!.scrollHeight}px) must fill the reclaimed ` +
-              `scroller (${after.scroller!.clientHeight}px) — no gap at the bottom`,
-          ).toBeGreaterThanOrEqual(after.scroller!.clientHeight - 1);
+            Math.abs(after.scroller!.slotsTableHeight - after.scroller!.clientHeight),
+            `AFTER the transition the slots table must fill its scroller: table ` +
+              `${after.scroller!.slotsTableHeight}px vs scroller clientHeight ` +
+              `${after.scroller!.clientHeight}px (1px tolerance)`,
+          ).toBeLessThanOrEqual(1);
           // …and the grid stays inside the panel.
           expect(
             after.fc!.bottom,
