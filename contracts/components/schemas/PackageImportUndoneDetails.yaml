@@ -29,7 +29,11 @@ properties:
     type: array
     description: >
       import_rollback_incomplete only. What could not be removed: team_entry,
-      delegation_edges, pending_record or agent_folder (names, never values).
+      delegation_edges, pending_record, agent_folder, skill_folder,
+      connector_entry, connector_key:<server>/<KEY>, memory_folder,
+      workspace_record, workspace_files or unverified_addition:<ref> (a
+      merge addition whose ownership could not be proven; kept) (names,
+      never values).
     items:
       type: string
   failed_step:
@@ -37,8 +41,25 @@ properties:
     description: >
       import_rollback_incomplete only. The undo step that failed: C1 (leave
       the workspace team) or C2 (remove the pending agent) for the agent
-      whose step failed, or remove for an agent that was already published.
+      whose step failed, remove for an agent that was already published, or
+      the kind whose undo failed (skill, connector, memory, workspace,
+      work_files, knowledge, edges, restore; failed_ref names the item).
     example: C1
   agent_id:
     type: string
     description: The new ID of the agent the failure is about, when it is about one.
+  removed_items:
+    type: array
+    description: Every item the undo removed or put back, newest first (action removed or restore).
+    items:
+      $ref: './PackageItemRow.yaml'
+      x-go-type: PackageItemRow
+  failed_ref:
+    type: string
+    description: >
+      import_rolled_back: the bundle ref of the item whose step failed.
+      import_rollback_incomplete: the bundle ref of the item whose undo
+      failed (with failed_step naming its kind).
+  reason:
+    type: string
+    description: Why the import was undone (step_failed, changed_since_preview, target_changed).

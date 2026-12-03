@@ -1942,6 +1942,18 @@ components:
       $ref: ./components/schemas/PackageImportRemovedAgent.yaml
     PackageImportUndoneDetails:
       $ref: ./components/schemas/PackageImportUndoneDetails.yaml
+    PackageElementRef:
+      $ref: ./components/schemas/PackageElementRef.yaml
+    PackageItemRow:
+      $ref: ./components/schemas/PackageItemRow.yaml
+    PackageCatalog:
+      $ref: ./components/schemas/PackageCatalog.yaml
+    PackageImportDecision:
+      $ref: ./components/schemas/PackageImportDecision.yaml
+    PackageImportPlanRequest:
+      $ref: ./components/schemas/PackageImportPlanRequest.yaml
+    PackageImportUndoResult:
+      $ref: ./components/schemas/PackageImportUndoResult.yaml
     OnboardingStatusResponse:
       $ref: ./components/schemas/OnboardingStatusResponse.yaml
     OperationResult:
@@ -7411,8 +7423,8 @@ paths:
   /packages/export:
     post:
       operationId: exportPackage
-      summary: Export 1 to 50 custom agents as one .omnpkg package
-      description: 'Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+      summary: Export a selection (up to 500 agents) as one .omnpkg package
+      description: 'Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review''s plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
 
         '
       tags:
@@ -7477,8 +7489,8 @@ paths:
   /packages/export/plan:
     post:
       operationId: createPackageExportPlan
-      summary: Review what a bundle of 1 to 50 agents would contain (export review)
-      description: 'Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+      summary: Review what a bundle (up to 500 agents) would contain (export review)
+      description: 'Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 500 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The review lists every item of every kind in items (elements stays agents only).
 
         '
       tags:
@@ -7577,11 +7589,84 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /packages/export/plan/{plan_id}/file:
+    get:
+      operationId: downloadPackageExportPlanFile
+      summary: Download the bundle of an export review as a plain link
+      description: 'Builds and streams the bundle of the review plan_id as an attachment (a plain download link; the page re-reads the review before handing over the link). When the selection no longer resolves to the reviewed shape the download is refused with 409 plan_stale; review again. Same refusals, size limit and audit entry as POST /packages/export. Local mode only; refused while developer bypass mode is on.
+
+        '
+      tags:
+      - Settings
+      parameters:
+      - name: plan_id
+        in: path
+        required: true
+        description: The plan_id of the review.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The package bytes.
+          headers:
+            Content-Disposition:
+              description: attachment; filename is the review's file_name.
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: Review unknown, malformed or expired (plan_not_found), or an item of it was removed (agent_not_found and the kind's not-found codes).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (only GET).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The selection changed since the review (plan_stale).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: An item cannot be exported (the export's 422 codes) or the bundle would be too large (export_too_large).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The audit entry could not be written (audit_failed); no bytes were sent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /packages/import:
     post:
       operationId: uploadPackage
       summary: Upload an .omnpkg package and get a provisional preview
-      description: 'Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once.
+      description: 'Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
 
         '
       tags:
@@ -7681,7 +7766,7 @@ paths:
     post:
       operationId: applyPackageImport
       summary: Apply a staged package import
-      description: 'Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+      description: 'Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is always added as new. Replace and merge take the plan_digest of the preview for the same mode and decisions (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed) and need the X-Reauth-Token header (403 before any write; the staged upload stays ready); a target edited since the plan undoes the import (409 target_changed).
 
         '
       tags:
@@ -7736,6 +7821,189 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
           description: The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/import/{staging_id}/undo:
+    post:
+      operationId: undoPackageImport
+      summary: Undo a whole committed import
+      description: >
+        Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole
+        committed import with the same steps as the automatic undo, newest
+        first. Every item the import added is removed and every item it
+        replaced or merged into is put back; an item changed after the import
+        is kept and listed (kept_items). There is no per-item undo and no
+        request body. Needs the X-Reauth-Token header (403 before any
+        change). Only one apply or undo runs at a time.
+      tags:
+      - Settings
+      parameters:
+      - name: staging_id
+        in: path
+        required: true
+        description: The staging_id the import was applied from.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The import is undone.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportUndoResult'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          description: No committed import with this ID (import_not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (only POST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Another apply or undo is running (import_in_progress), or the import was already undone (import_already_undone).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          description: The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref). It is finished at the next gateway start.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/catalog:
+    get:
+      operationId: getPackageCatalog
+      summary: List what this install can export
+      description: 'Returns every export scope and every planned kind of item (kinds and options not built yet are listed with available false and a plain reason), the items of this install that can be chosen (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason, and lists the items it uses in requires), and the Include options for owned parts. Names and plain text only; never a secret, a path or a value. Writes nothing. Local mode only; refused while developer bypass mode is on.
+
+        '
+      tags:
+      - Settings
+      responses:
+        '200':
+          description: The catalog.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageCatalog'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '405':
+          description: Method not allowed (only GET).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/import/{staging_id}/preview:
+    post:
+      operationId: replanPackageImport
+      summary: Preview a staged import again in a mode with the person's choices (Replace or Merge)
+      description: 'Re-plans a staged upload for the given mode and per-item decisions and returns the preview of exactly that plan, with each item''s action and, for replace and merge, the existing item it acts on (target_id, target_name) or the choices when several match (target_choices), plus the plan_digest the apply must send back. Writes nothing. Local mode only; refused while developer bypass mode is on.
+
+        '
+      tags:
+      - Settings
+      parameters:
+      - name: staging_id
+        in: path
+        required: true
+        description: The staging_id from the upload's preview.
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PackageImportPlanRequest'
+      responses:
+        '200':
+          description: The preview of this plan, with its plan_digest.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportPreview'
+        '400':
+          description: The body is not valid (mode or decisions).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: Staging unknown, expired or used (staging_not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (only POST).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: The upload is being received, applied or kept for clean-up (staging_busy).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          description: JSON body over 1 MiB.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: A decision names a target that is not allowed (target_not_allowed) or leaves a choice open or picks a target twice (target_ambiguous).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
           content:
             application/json:
               schema:
@@ -9696,7 +9964,7 @@ paths:
     get:
       operationId: listMcpServers
       summary: List MCP servers
-      description: Returns all configured MCP servers and their connection status.
+      description: Returns all configured MCP servers and their connection status. missing_secrets names the secrets a server needs that are not set (names only).
       tags:
       - Tools
       security:
