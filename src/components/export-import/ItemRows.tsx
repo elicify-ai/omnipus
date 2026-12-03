@@ -21,7 +21,6 @@ import {
   actionWord,
   agentKindLabel,
   includedBecause,
-  outcomeUnknownPlaces,
   outcomeUnknownText,
   refId,
   secretsToEnterAgain,
@@ -29,7 +28,7 @@ import {
   type AgentKind,
   type ItemAction,
   type ItemTense,
-  type OpenTarget,
+  type OutcomePlace,
 } from './itemRowsText'
 
 /** One item line, as the screen shows it. */
@@ -304,23 +303,20 @@ export function ItemRows({
 }
 
 export interface ItemsOutcomeUnknownProps {
-  /** open_target of every preview row still in page memory. */
-  openTargets: Array<OpenTarget | undefined>
-  /** The workspace the agents were imported into, when one was chosen. */
-  teamWorkspaceName?: string
+  /** The places stored when Import was pressed; absent after a reload that lost them. */
+  places: OutcomePlace[] | undefined
   onStartOver: () => void
 }
 
 /**
- * The lost-answer screen (GB-14): names the places to check from the preview
- * rows, never offers Import again and never cancels; stores nothing.
+ * The lost-answer screen (GB-14): names the stored places (or the generic
+ * ones), never offers Import again and never cancels; stores nothing.
  */
-export function ItemsOutcomeUnknown({ openTargets, teamWorkspaceName, onStartOver }: ItemsOutcomeUnknownProps) {
-  const text = outcomeUnknownText(outcomeUnknownPlaces(openTargets, teamWorkspaceName))
+export function ItemsOutcomeUnknown({ places, onStartOver }: ItemsOutcomeUnknownProps) {
   return (
     <div className="flex flex-col gap-[var(--space-3)]">
       <Callout variant="warning">
-        <CalloutDescription>{text}</CalloutDescription>
+        <CalloutDescription>{outcomeUnknownText(places)}</CalloutDescription>
       </Callout>
       <div className="flex flex-wrap gap-[var(--space-2)]">
         <Button onClick={onStartOver}>{ITEM_ROWS_TEXT.startOver}</Button>

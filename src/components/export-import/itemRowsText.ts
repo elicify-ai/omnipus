@@ -10,8 +10,8 @@
 //   {size}" when a size is known.
 // - replace/merge without target_name: "the existing item" (voice rule 12,
 //   no empty slot).
-// - Outcome unknown: the spec's "We could not tell …" breaks omnipus-voice
-//   rule 1 (no "we" outside a chat); built as "It is not known …".
+// Outcome unknown follows base r7 Part 3 (stored places, generic fallback)
+// and B6 r8 RQ5.
 import { formatBytes } from './shared'
 
 /** The row actions the base contract names (r3 I16: no `skip`). */
@@ -100,38 +100,89 @@ export function agentKindLabel(kind: AgentKind): string {
 }
 
 /**
- * The places to check after a lost import answer, from the preview rows'
- * open_target, each once, in first-appearance order. Agents join the Team of
- * the chosen workspace (or the default one).
+ * A place the outcome-unknown text names (base r7 Part 3). The page stores
+ * these when Import is pressed, so they hold no item name, ID or secret; the
+ * team place keeps the chosen workspace's name only.
  */
-export function outcomeUnknownPlaces(targets: Array<OpenTarget | undefined>, teamWorkspaceName?: string): string[] {
-  const places: string[] = []
-  for (const target of targets) {
-    if (!target) continue
-    const place =
-      target === 'agent'
-        ? `the Team of ${teamWorkspaceName || 'your default workspace'}`
-        : target === 'skills'
-          ? 'Skills'
-          : target === 'mcp_servers'
-            ? 'Skills, MCP servers'
-            : 'Workspaces'
-    if (!places.includes(place)) places.push(place)
+export type OutcomePlace = // not-wire-format: browser session record entry and text-builder input, never sent
+  | { place: 'team'; workspace?: string }
+  | { place: 'skills' | 'mcp' | 'workspaces' | 'agents' }
+
+/** A preview row as the places builder reads it (ref, open_target, requires). */
+export interface PlaceRow { // not-wire-format: view of a generated preview row, never sent
+  ref: string
+  openTarget?: OpenTarget
+  requires?: string[]
+}
+
+function samePlace(a: OutcomePlace, b: OutcomePlace): boolean {
+  return a.place === b.place && (a.place !== 'team' || (b.place === 'team' && a.workspace === b.workspace))
+}
+
+/**
+ * The places to check after a lost import answer, from the preview rows'
+ * open_target, each once, in first-appearance order. An agent joins the Team
+ * of the chosen workspace (or the default one), unless a bundled workspace
+ * row requires it: it then joins that workspace, named under Workspaces
+ * (B6 RQ5), never under the chosen workspace.
+ */
+export function outcomeUnknownPlaces(rows: PlaceRow[], teamWorkspaceName?: string): OutcomePlace[] {
+  const bundledTeam = new Set<string>()
+  for (const row of rows) {
+    if (row.openTarget === 'workspace') for (const ref of row.requires ?? []) bundledTeam.add(ref)
+  }
+  const places: OutcomePlace[] = []
+  for (const row of rows) {
+    let place: OutcomePlace
+    switch (row.openTarget) {
+      case undefined:
+        continue
+      case 'agent':
+        if (bundledTeam.has(row.ref)) place = { place: 'workspaces' }
+        else place = teamWorkspaceName ? { place: 'team', workspace: teamWorkspaceName } : { place: 'team' }
+        break
+      case 'skills':
+        place = { place: 'skills' }
+        break
+      case 'mcp_servers':
+        place = { place: 'mcp' }
+        break
+      case 'workspace':
+        place = { place: 'workspaces' }
+        break
+    }
+    if (!places.some((p) => samePlace(p, place))) places.push(place)
   }
   return places
 }
 
-function joinPlaces(places: string[]): string {
-  if (places.length === 1) return places[0]
-  return `${places.slice(0, -1).join(', ')} and ${places[places.length - 1]}`
+function placeLabel(p: OutcomePlace): string {
+  switch (p.place) {
+    case 'team':
+      return `the Team of ${p.workspace || 'your default workspace'}`
+    case 'skills':
+      return 'Skills'
+    case 'mcp':
+      return 'Skills, MCP servers'
+    case 'workspaces':
+      return 'Workspaces'
+    case 'agents':
+      return 'Agents'
+  }
 }
 
-const OUTCOME_UNKNOWN_LEAD = "It is not known whether the import finished. Don't import the file again yet."
+function joinPlaces(labels: string[]): string {
+  if (labels.length === 1) return labels[0]
+  return `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`
+}
 
-/** The outcome-unknown text (GB-14). No place: the lead alone, never an empty slot. */
-export function outcomeUnknownText(places: string[]): string {
-  if (places.length === 0) return OUTCOME_UNKNOWN_LEAD
-  return `${OUTCOME_UNKNOWN_LEAD} Check ${joinPlaces(places)} to see whether the items arrived.`
+const OUTCOME_UNKNOWN_LEAD = 'The result is not known. Do not import the file again yet.'
+const GENERIC_PLACES: OutcomePlace[] = [{ place: 'agents' }, { place: 'skills' }, { place: 'workspaces' }]
+
+/** The outcome-unknown text; with no stored place, the generic safe places. */
+export function outcomeUnknownText(places: OutcomePlace[] | undefined): string {
+  const named = places && places.length > 0 ? places : GENERIC_PLACES
+  return `${OUTCOME_UNKNOWN_LEAD} Check ${joinPlaces(named.map(placeLabel))} to see whether the items arrived.`
 }
 
 /** Fixed group headings and state texts. */
