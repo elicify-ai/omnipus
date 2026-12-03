@@ -17,6 +17,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, within, fireEvent } from '@testing-library/react'
 import { ItemRows, ItemsOutcomeUnknown, placeItemMessages, type ItemRowData, type ItemMessage } from '../ItemRows'
+import { outcomeUnknownPlaces } from '../itemRowsText'
 
 const MCP_EFFECT = 'Agents that use it lose access to it on the other install.'
 const SKILL_EFFECT = 'Agents that use it use a skill with the same name on the other install, if there is one.'
@@ -247,40 +248,33 @@ describe('ItemRows states (Part 3 "Catalog loading / empty / error")', () => {
   })
 })
 
-describe('ItemsOutcomeUnknown (Part 3 "Outcome unknown", BASE-S-29)', () => {
-  it('a skill-only lost answer names Skills, offers Start over and no Import', () => {
+describe('ItemsOutcomeUnknown (base r7 Part 3 "Outcome unknown", BASE-S-29)', () => {
+  it('a skill-only lost answer names Skills, offers Start over and no Import or Cancel', () => {
     const onStartOver = vi.fn()
-    render(<ItemsOutcomeUnknown rows={[{ ref: 'skill:s', openTarget: 'skills' }]} onStartOver={onStartOver} />)
-    expect(screen.getByText(/Check Skills to see whether the items arrived\./)).toBeInTheDocument()
+    render(<ItemsOutcomeUnknown places={[{ place: 'skills' }]} onStartOver={onStartOver} />)
+    expect(
+      screen.getByText('The result is not known. Do not import the file again yet. Check Skills to see whether the items arrived.'),
+    ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /import/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /cancel/i })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
     expect(onStartOver).toHaveBeenCalledTimes(1)
   })
 
-  it('an agent row names the Team of the chosen workspace', () => {
-    render(<ItemsOutcomeUnknown
-        rows={[
-          { ref: 'agent:a', openTarget: 'agent' },
-          { ref: 'skill:s', openTarget: 'skills' },
-        ]}
-        teamWorkspaceName="Research"
-        onStartOver={() => {}}
-      />)
-    expect(screen.getByText(/Check the Team of Research and Skills to see whether the items arrived\./)).toBeInTheDocument()
+  it('after a reload with no stored places it names Agents, Skills and Workspaces', () => {
+    render(<ItemsOutcomeUnknown places={undefined} onStartOver={() => {}} />)
+    expect(screen.getByText(/Check Agents, Skills and Workspaces to see whether the items arrived\./)).toBeInTheDocument()
   })
 
-  it('RQ5: a bundled workspace team is named under Workspaces, never the chosen workspace', () => {
-    render(
-      <ItemsOutcomeUnknown
-        rows={[
-          { ref: 'workspace:w', openTarget: 'workspace', requires: ['agent:a'] },
-          { ref: 'agent:a', openTarget: 'agent' },
-        ]}
-        teamWorkspaceName="Research"
-        onStartOver={() => {}}
-      />,
+  it('RQ5 end to end: places built from rows of a bundled team never name the chosen workspace', () => {
+    const places = outcomeUnknownPlaces(
+      [
+        { ref: 'workspace:w', openTarget: 'workspace', requires: ['agent:a'] },
+        { ref: 'agent:a', openTarget: 'agent' },
+      ],
+      'Research',
     )
+    render(<ItemsOutcomeUnknown places={places} onStartOver={() => {}} />)
     expect(screen.getByText(/Check Workspaces to see whether the items arrived\./)).toBeInTheDocument()
     expect(screen.queryByText(/Research/)).toBeNull()
   })

@@ -12,10 +12,11 @@
 // Architect in /workspace/logs/1094/fe1/report.md and must be re-pointed if
 // the answer differs; they do not prove the spec.
 //
-// Voice deviation (omnipus-voice rule 1, "no we" outside a chat): the spec's
-// lead sentence "We could not tell whether the import finished." is built as
-// "It is not known whether the import finished." The rest of the sentence is
-// the spec's text. Raised as a question in the report.
+// Outcome unknown follows base r7 (FINAL) Part 3: the places are a short list
+// of codes stored when Import is pressed (team with its workspace, skills,
+// mcp, workspaces, agents), built from the preview rows' open_target; the
+// text has a generic fallback when no place is stored. B6 r8 RQ5: an agent a
+// bundled workspace row requires is named under Workspaces.
 import { describe, it, expect } from 'vitest'
 import {
   actionWord,
@@ -143,25 +144,25 @@ describe('agentKindLabel (B1 kind labels)', () => {
   })
 })
 
-describe('outcome unknown (Part 3 "Outcome unknown", GB-14, BASE-S-29)', () => {
+describe('outcome-unknown places (base r7 Part 3, B6 RQ5)', () => {
   // Rows as the preview holds them: ref, open_target, requires.
   const r = (ref: string, openTarget?: 'agent' | 'workspace' | 'skills' | 'mcp_servers', requires?: string[]) => ({
     ref,
     openTarget,
     requires,
   })
-  it('places come from open_target: agent with a workspace name', () => {
-    expect(outcomeUnknownPlaces([r('agent:a', 'agent')], 'Research')).toEqual(['the Team of Research'])
+  it('an agent row gives the team place with the chosen workspace name', () => {
+    expect(outcomeUnknownPlaces([r('agent:a', 'agent')], 'Research')).toEqual([{ place: 'team', workspace: 'Research' }])
   })
-  it('agent without a workspace name: "your default workspace"', () => {
-    expect(outcomeUnknownPlaces([r('agent:a', 'agent')])).toEqual(['the Team of your default workspace'])
+  it('an agent row without a chosen workspace gives the team place without a name', () => {
+    expect(outcomeUnknownPlaces([r('agent:a', 'agent')])).toEqual([{ place: 'team' }])
   })
-  it('skills, MCP servers and workspace map to their spec places', () => {
-    expect(outcomeUnknownPlaces([r('skill:s', 'skills')])).toEqual(['Skills'])
-    expect(outcomeUnknownPlaces([r('connector:m', 'mcp_servers')])).toEqual(['Skills, MCP servers'])
-    expect(outcomeUnknownPlaces([r('workspace:w', 'workspace')])).toEqual(['Workspaces'])
+  it('skills, MCP servers and workspace rows give their place codes', () => {
+    expect(outcomeUnknownPlaces([r('skill:s', 'skills')])).toEqual([{ place: 'skills' }])
+    expect(outcomeUnknownPlaces([r('connector:m', 'mcp_servers')])).toEqual([{ place: 'mcp' }])
+    expect(outcomeUnknownPlaces([r('workspace:w', 'workspace')])).toEqual([{ place: 'workspaces' }])
   })
-  it('each place once, in first-appearance order; rows without a target add nothing', () => {
+  it('each place once, in first-appearance order; rows without open_target add nothing', () => {
     expect(
       outcomeUnknownPlaces(
         [
@@ -174,17 +175,20 @@ describe('outcome unknown (Part 3 "Outcome unknown", GB-14, BASE-S-29)', () => {
         ],
         'Research',
       ),
-    ).toEqual(['Skills', 'the Team of Research', 'Workspaces'])
+    ).toEqual([{ place: 'skills' }, { place: 'team', workspace: 'Research' }, { place: 'workspaces' }])
   })
-  // spec-b6 RQ5 / F10: an agent that a bundled workspace row requires joins that
-  // workspace's team, so it is named under "Workspaces", never under the chosen workspace.
   it('RQ5: agents of a bundled workspace team are named under Workspaces, not the chosen workspace', () => {
     expect(
       outcomeUnknownPlaces(
         [r('workspace:w', 'workspace', ['agent:a', 'agent:b']), r('agent:a', 'agent'), r('agent:b', 'agent')],
         'Research',
       ),
-    ).toEqual(['Workspaces'])
+    ).toEqual([{ place: 'workspaces' }])
+  })
+  it('RQ5: the team member listed before its workspace row is still named under Workspaces', () => {
+    expect(
+      outcomeUnknownPlaces([r('agent:a', 'agent'), r('workspace:w', 'workspace', ['agent:a'])], 'Research'),
+    ).toEqual([{ place: 'workspaces' }])
   })
   it('RQ5: an agent outside the bundled team still names the chosen workspace', () => {
     expect(
@@ -192,33 +196,45 @@ describe('outcome unknown (Part 3 "Outcome unknown", GB-14, BASE-S-29)', () => {
         [r('agent:x', 'agent'), r('workspace:w', 'workspace', ['agent:a']), r('agent:a', 'agent')],
         'Research',
       ),
-    ).toEqual(['the Team of Research', 'Workspaces'])
+    ).toEqual([{ place: 'team', workspace: 'Research' }, { place: 'workspaces' }])
   })
   it('RQ5: requires of a non-workspace row does not move an agent', () => {
     expect(outcomeUnknownPlaces([r('skill:s', 'skills', ['agent:a']), r('agent:a', 'agent')], 'Research')).toEqual([
-      'Skills',
-      'the Team of Research',
+      { place: 'skills' },
+      { place: 'team', workspace: 'Research' },
     ])
   })
+})
 
-  const lead = "It is not known whether the import finished. Don't import the file again yet."
+describe('outcome-unknown text (base r7 Part 3, BASE-S-29)', () => {
+  const lead = 'The result is not known. Do not import the file again yet.'
   it('BASE-S-29: a skill-only lost answer names Skills', () => {
-    const text = outcomeUnknownText(['Skills'])
-    expect(text).toBe(`${lead} Check Skills to see whether the items arrived.`)
-    expect(text).toContain('Check Skills to see whether the items arrived.')
+    expect(outcomeUnknownText([{ place: 'skills' }])).toBe(`${lead} Check Skills to see whether the items arrived.`)
+  })
+  it.each([
+    [{ place: 'team', workspace: 'Research' } as const, 'the Team of Research'],
+    [{ place: 'team' } as const, 'the Team of your default workspace'],
+    [{ place: 'skills' } as const, 'Skills'],
+    [{ place: 'mcp' } as const, 'Skills, MCP servers'],
+    [{ place: 'workspaces' } as const, 'Workspaces'],
+    [{ place: 'agents' } as const, 'Agents'],
+  ])('place %o reads "%s"', (place, label) => {
+    expect(outcomeUnknownText([place])).toBe(`${lead} Check ${label} to see whether the items arrived.`)
   })
   it('two places are joined with "and"', () => {
-    expect(outcomeUnknownText(['the Team of Research', 'Skills'])).toBe(
+    expect(outcomeUnknownText([{ place: 'team', workspace: 'Research' }, { place: 'skills' }])).toBe(
       `${lead} Check the Team of Research and Skills to see whether the items arrived.`,
     )
   })
   it('three places: commas, then "and"', () => {
-    expect(outcomeUnknownText(['the Team of Research', 'Skills', 'Workspaces'])).toBe(
+    expect(outcomeUnknownText([{ place: 'team', workspace: 'Research' }, { place: 'skills' }, { place: 'workspaces' }])).toBe(
       `${lead} Check the Team of Research, Skills and Workspaces to see whether the items arrived.`,
     )
   })
-  it('spec gap: no place gives the lead alone, never an empty "Check  to see"', () => {
-    expect(outcomeUnknownText([])).toBe(lead)
+  it('no stored places (none, or an empty list) gives the generic safe places', () => {
+    const generic = `${lead} Check Agents, Skills and Workspaces to see whether the items arrived.`
+    expect(outcomeUnknownText(undefined)).toBe(generic)
+    expect(outcomeUnknownText([])).toBe(generic)
   })
 })
 
