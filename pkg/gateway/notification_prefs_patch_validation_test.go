@@ -18,8 +18,13 @@
 // member, must each be answered 400 with nothing applied. The generated Go
 // type cannot tell a missing `base_revision` from `0` (it is a plain int64),
 // which is exactly why the body must go through `decodeAndValidate` (the
-// inbound validation strategy) with the server's validation switch on — the
-// config this test sets, matching the finding's named strategy.
+// inbound validation strategy). Gate finding N1 (round 2): the contract does
+// not depend on that strategy's switch — the handler validates the PATCH
+// unconditionally, whatever `gateway.validate_inbound` says — so both B2
+// cases are now repeated with the switch left at its default (false). A
+// regression that passes the config value instead of validating
+// unconditionally keeps the original test green (it also sets the switch)
+// and dies on the new one.
 package gateway
 
 import (
@@ -35,14 +40,17 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 )
 
-func newPrefsValidationAPI(t *testing.T) (*restAPI, *notifications.Store) {
+func newPrefsValidationAPI(t *testing.T, validateInbound bool) (*restAPI, *notifications.Store) {
 	t.Helper()
 	tmpDir := t.TempDir()
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
-			Host:            "127.0.0.1",
-			Port:            0,
-			ValidateInbound: true, // the inbound validation strategy under test
+			Host: "127.0.0.1",
+			Port: 0,
+			// N1: the caller picks the switch — true for the strategy finding
+			// itself (B2), false (the shipped default) for the new test that
+			// pins the PATCH's unconditional validation.
+			ValidateInbound: validateInbound,
 			Users:           []config.UserConfig{{Username: "dana"}},
 		},
 		Agents: config.AgentsConfig{
@@ -60,7 +68,7 @@ func newPrefsValidationAPI(t *testing.T) (*restAPI, *notifications.Store) {
 }
 
 func TestNotificationPrefsPatch_RejectsContractInvalidBodies_B2(t *testing.T) {
-	api, store := newPrefsValidationAPI(t)
+	api, store := newPrefsValidationAPI(t, true)
 
 	// Baseline: task_finished ships notify off by default (§6); turn it ON so
 	// an applied update would visibly flip it.
@@ -110,5 +118,61 @@ func TestNotificationPrefsPatch_RejectsContractInvalidBodies_B2(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, resp.Code,
 			"NotificationPreferencesUpdate additionalProperties:false: an unknown member is a 400")
 		assertUnchanged("unknown member")
+	})
+}
+
+// TestNotificationPrefsPatch_RejectsContractInvalidBodies_WhateverValidateInboundSays_B2 —
+// the N1 half of the B2 finding: the same two contract-invalid bodies with
+// `gateway.validate_inbound` left at its shipped default (false). §9.2's
+// "PATCH with `base_revision` (required)" does not carry a strategy-switch
+// exception, and the handler validates the PATCH unconditionally ("Always
+// schema-validated, whatever gateway.validate_inbound says",
+// notifications_centre.go::patchNotificationPreferences) — a regression that
+// consults the config value here survives the original test (whose fixture
+// also sets the switch true) and dies on this one.
+func TestNotificationPrefsPatch_RejectsContractInvalidBodies_WhateverValidateInboundSays_B2(t *testing.T) {
+	api, store := newPrefsValidationAPI(t, false)
+
+	// The same baseline as the B2 test: task_finished notify turned ON, so a
+	// leaked application of the `notify: false` patch is visible in the value
+	// as well as in the revision.
+	on := true
+	_, err := store.UpdatePreferences("dana", notifications.PreferencesUpdate{
+		BaseRevision: store.Preferences("dana").Revision,
+		Global:       map[string]notifications.SwitchPatch{"task_finished": {Notify: &on}},
+	}, func(string) bool { return true })
+	require.NoError(t, err, "setup: turn task_finished notify on")
+	baseRevision := store.Preferences("dana").Revision
+
+	assertUnchanged := func(stage string) {
+		t.Helper()
+		now := store.Preferences("dana")
+		require.Equal(t, baseRevision, now.Revision,
+			"%s: a rejected update writes nothing — the revision must not move", stage)
+		require.True(t, now.Global["task_finished"].Notify,
+			"%s: nothing was applied", stage)
+	}
+
+	t.Run("missing base_revision is a 400 with validate_inbound off", func(t *testing.T) {
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"global": map[string]any{"task_finished": map[string]any{"notify": false}},
+		})
+		require.Equal(t, http.StatusBadRequest, resp.Code,
+			"§9.2: the required base_revision is enforced whatever gateway.validate_inbound says — a plain decode reads it as 0, a fresh file's revision, and applies the update")
+		var errBody generated.ErrorResponse
+		require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &errBody),
+			"the contract's 400 carries the ErrorResponse shape")
+		require.NotEmpty(t, errBody.Error, "the 400 names the rejection")
+		assertUnchanged("missing base_revision, validate_inbound off")
+	})
+
+	t.Run("an unknown member is a 400 with validate_inbound off", func(t *testing.T) {
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": baseRevision,
+			"bogus_member":  true,
+		})
+		require.Equal(t, http.StatusBadRequest, resp.Code,
+			"NotificationPreferencesUpdate additionalProperties:false: an unknown member is a 400 whatever gateway.validate_inbound says")
+		assertUnchanged("unknown member, validate_inbound off")
 	})
 }

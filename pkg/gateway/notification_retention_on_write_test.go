@@ -354,6 +354,47 @@ func TestRetention_SweepRunsOnEveryWrite_S4(t *testing.T) {
 		s4WaitRemoval(t, f, aged.ID, "the aged approval entry")
 	})
 
+	t.Run("delete_a_swept_id_succeeds_with_only_the_sweeps_frame", func(t *testing.T) {
+		// §8.5 delete one, gate finding N3: an id the age sweep removed in the
+		// same change counts as deleted — the call succeeds (204, never a 404
+		// for an entry the same store change removed), the ONLY removal frame
+		// the client sees is the sweep's own, and nothing is lost: the entry
+		// is gone from the list.
+		f := s4NewFixture(t)
+		x := f.s4Create(t, `Scheduled task "Nightly report" failed X`, "s4-x7")
+		f.s4AgeEntry(t, x.ID)
+
+		resp := notifRESTRequest(t, f.api, http.MethodDelete, "/api/v1/notifications/"+x.ID, nil)
+		require.Equal(t, http.StatusNoContent, resp.Code,
+			"§8.5: deleting an entry the age sweep just removed succeeds")
+
+		list := s4List(t, f)
+		require.False(t, s4HasEntry(list, x.ID),
+			"the removed entry is gone — the sweep's removal is not lost when the delete rides it")
+		sweptRemovals := func() int {
+			f.acc.drain(f.frames)
+			f.acc.mu.Lock()
+			defer f.acc.mu.Unlock()
+			n := 0
+			for _, fr := range f.acc.deleted {
+				if fr.Id == x.ID {
+					n++
+				}
+			}
+			for _, fr := range f.acc.cleared {
+				for _, cid := range fr.ClearedIds {
+					if cid == x.ID {
+						n++
+					}
+				}
+			}
+			return n
+		}
+		require.Eventually(t, func() bool { return sweptRemovals() == 1 },
+			5*time.Second, 10*time.Millisecond,
+			"§8.5: exactly one removal frame announces the id — the sweep's own; the delete adds no second removal and sends no error")
+	})
+
 	t.Run("save_failure_delivers_nothing", func(t *testing.T) {
 		// Ordering guard: a mutation whose persistence fails removes
 		// nothing and delivers no frame — neither its own change nor a
@@ -363,7 +404,16 @@ func TestRetention_SweepRunsOnEveryWrite_S4(t *testing.T) {
 		x := f.s4Create(t, `Scheduled task "Nightly report" failed X`, "s4-x6")
 		f.s4AgeEntry(t, x.ID)
 
+		// N6: the premise "0o550 makes the store directory unwritable" is a
+		// file-permission fact; root bypasses it, so the fixture must refuse
+		// to run rather than pretend. The mode is restored in t.Cleanup so a
+		// failed assertion mid-subtest cannot leave the directory unwritable
+		// for the rest of the run.
+		if os.Geteuid() == 0 {
+			t.Skip("fixture premise (0o550 makes the store directory unwritable) does not hold for root")
+		}
 		require.NoError(t, os.Chmod(f.dir, 0o550), "fixture: the store directory is made unwritable")
+		t.Cleanup(func() { _ = os.Chmod(f.dir, 0o700) })
 		resp := notifRESTRequest(t, f.api, http.MethodPost, "/api/v1/notifications/"+b.ID+"/read", nil)
 		require.Equal(t, http.StatusInternalServerError, resp.Code,
 			"the mutation reports the failed persistence")

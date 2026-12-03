@@ -83,6 +83,15 @@ func (l *t2EventLog) outcomes() []TaskNotificationEvent {
 	return out
 }
 
+// snapshot copies every recorded event under the lock (N6): the notification
+// hook records from the run's own goroutine, so a bare range over events is
+// a data race the race detector flags when the run ends just after the read.
+func (l *t2EventLog) snapshot() []TaskNotificationEvent {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]TaskNotificationEvent(nil), l.events...)
+}
+
 // t2WaitOutcome polls until at least want outcomes are on the hook and
 // returns them: the applied branch writes the terminal status several writes
 // BEFORE publishTaskOutcome, so waiting on terminal status alone races the
@@ -253,6 +262,11 @@ func TestTaskOutcomeIntegration_RunCloseFails_OneOutcomeRunIDCarried_T2(t *testi
 	// Break ONLY the close write: the atomic record write creates its temp
 	// file in the runs directory, so a read-only runs directory fails the
 	// close with a real EACCES while reads (ListRuns, the fold) keep working.
+	// N6: root bypasses file permissions, so the premise cannot be built
+	// there — the fixture refuses instead of pretending.
+	if os.Geteuid() == 0 {
+		t.Skip("fixture premise (0o550 makes the runs directory read-only) does not hold for root")
+	}
 	runsDir := filepath.Dir(t2RunDayFile(t, al, tk.ID))
 	require.NoError(t, os.Chmod(runsDir, 0o550), "fixture: the runs directory is made read-only")
 	t.Cleanup(func() { _ = os.Chmod(runsDir, 0o700) })
@@ -343,7 +357,7 @@ func TestTaskOutcomeIntegration_ManualRunNowOfCalendarTask_OrdinaryOutcome_T2(t 
 	require.Equal(t, occurrenceMs, *runs[0].OccurrenceMs, "the occurrence is the calendar join key")
 
 	outcomes := t2WaitOutcome(t, log, 1)
-	for _, ev := range log.events {
+	for _, ev := range log.snapshot() {
 		require.NotEqual(t, generated.NotificationKindTaskStarted, ev.Kind,
 			"§8.1: manual runs publish finished/failed only — starting one is the user's own action")
 	}
