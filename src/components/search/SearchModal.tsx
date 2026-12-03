@@ -143,6 +143,7 @@ export function SearchModal() {
       prevVisible.current = []
       setActivationId(null)
       setAnnouncement('')
+      setDroppedNotice(null)
     }
   }, [open, mode])
 
