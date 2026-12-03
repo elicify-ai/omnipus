@@ -108,12 +108,13 @@ properties:
       agent's rows in element order (skill, connector, agent_setting; with
       source_id). type and reason are open strings because later slices add
       values. Types: skill, connector, agent_memory, session, work_files, team,
-      agent_setting, workspace, knowledge. Reasons: type_not_exportable,
+      agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable,
       host_path, secret_value, not_carried, not_restored, excluded_by_user,
       builtin_skill, builtin_agent, not_installed, not_configured,
       query_removed, path_segment_removed, arg_removed,
       chat_history_not_chosen, version_history, link, special_file,
-      too_large, unreadable, wrong_format, agent_not_in_bundle. A row about
+      too_large, unreadable, wrong_format, agent_not_in_bundle,
+      member_unaccounted. A row about
       one item carries its ref.
     items:
       type: object

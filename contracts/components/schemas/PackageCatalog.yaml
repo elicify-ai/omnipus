@@ -45,6 +45,19 @@ properties:
         unavailable_reason:
           type: string
           description: Plain-English reason when available is false.
+        default_types:
+          type: array
+          description: >
+            The Include options this scope ticks by default (for everything:
+            memory, knowledge and files, founder Q130); the server's constant
+            is the source, the page never hard-codes them.
+          uniqueItems: true
+          items:
+            type: string
+            enum:
+              - memory
+              - knowledge
+              - files
   kinds:
     type: array
     description: Every planned top-level kind in display order, including unbuilt ones.
@@ -75,6 +88,15 @@ properties:
         unavailable_reason:
           type: string
           description: Plain-English reason when available is false.
+        root_eligible:
+          type: boolean
+          description: Whether items of this kind can be chosen on their own (a kind that is not owned by another).
+        include_option:
+          type: string
+          description: >
+            For an owned kind, the options[].type that controls it (for
+            example work_files is controlled by files); absent for root
+            kinds. The page maps a kind to its option only through this.
   items:
     type: array
     description: The items of this install that can be chosen, in display order.
@@ -175,3 +197,6 @@ properties:
           description: Kinds whose items own the parts this option adds; the option is enabled once one of them is chosen.
           items:
             type: string
+        default_on:
+          type: boolean
+          description: Whether the option is ticked by default.

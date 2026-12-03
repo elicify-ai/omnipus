@@ -230,7 +230,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeUnsafePath:                 "the package contains an unsafe path",
 	omnpkg.CodeUnsafeEntryType:            "the package contains an entry that is not a regular file or folder",
 	omnpkg.CodeNoSupportedElement:         "the package contains no element this install can import",
-	omnpkg.CodeTooManyAgents:              "the package contains more than 50 agents",
+	omnpkg.CodeTooManyAgents:              "the package contains more than 500 agents",
 	omnpkg.CodeElementTypeNotSupported:    "the package contains an element type this install does not import",
 	omnpkg.CodeInvalidElement:             "an element in the package is not valid",
 	omnpkg.CodeElementNotCreatable:        "the agent in the package breaks a create rule",

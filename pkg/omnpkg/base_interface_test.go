@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -48,6 +49,10 @@ var (
 	_ func(omnpkg.Host, string, string, int64) (omnpkg.BundleFile, error)                         = omnpkg.CaptureFile
 	_ func(omnpkg.Host, string, []byte, int64) omnpkg.BundleFile                                  = omnpkg.CaptureBytes
 	_ func(string, string) string                                                                 = omnpkg.OwnedSourceID
+	// r7 I38 and the target_name rule:
+	_ func(omnpkg.UndoParts, omnpkg.UndoMarks, omnpkg.UndoParts, []string) error = omnpkg.CheckUndoParts
+	_ func(omnpkg.ItemRow) error                                                 = omnpkg.CheckRowTargetName
+	_ func(*omnpkg.RunContext, *omnpkg.JournalItem) omnpkg.ReceiptLog            = (*omnpkg.RunContext).Receipts
 )
 
 // methodSet returns "Name signature" for every method of the interface I.
@@ -105,8 +110,10 @@ func TestBaseInterfaceShape(t *testing.T) {
 			methodSet(t, reflect.TypeOf((*omnpkg.AfterCommitter)(nil)).Elem()), "B6 R3 after-commit hook")
 		require.Equal(t, []string{"WriteBatch func(context.Context, omnpkg.Host, []*omnpkg.JournalItem, omnpkg.PayloadSource) error"},
 			methodSet(t, reflect.TypeOf((*omnpkg.BatchWriter)(nil)).Elem()), "r3 I6")
-		require.Equal(t, []string{"CleanOwned func(context.Context, omnpkg.Host, omnpkg.ElementRef, string) error"},
-			methodSet(t, reflect.TypeOf((*omnpkg.OwnedCleaner)(nil)).Elem()), "r3 I7")
+		require.Equal(t, []string{"CleanOwned func(context.Context, omnpkg.Host, omnpkg.ElementRef, string, *omnpkg.UndoGuard) error"},
+			methodSet(t, reflect.TypeOf((*omnpkg.OwnedCleaner)(nil)).Elem()), "r3 I7, r7 I38 guard argument")
+		require.Equal(t, []string{"Changed func(context.Context, omnpkg.Host, omnpkg.JournalItem) (bool, string, omnpkg.UndoParts, error)"},
+			methodSet(t, reflect.TypeOf((*omnpkg.ChangeChecker)(nil)).Elem()), "r5 I30, parts per r7 U2f")
 		require.Equal(t, "w1/notes", omnpkg.OwnedSourceID("w1", "notes"), "r3 I14: <owner id>/<local id>")
 	})
 
@@ -137,15 +144,15 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Home func() string",
 			"Actor func() string",
 			"RunningConfig func() *config.Config",
-			"UpdateConfig func(func(*config.Config) error) error",
+			"UpdateConfig func(func(*config.Config) error) (omnpkg.WriteResult, error)", // I29, B4 R8
 			"ReconcileMCP func() error",
 			"CredentialNames func() ([]string, error)",
-			"DeleteCredentials func([]string) error",
+			"DeleteCredentials func([]string) (omnpkg.WriteResult, error)", // I29
 			"AgentRecord func(string) ([]uint8, error)",
 			"AgentHomeDir func(string) (string, error)",
 			"IsBuiltinSkill func(string) bool",
-			"IsCoreAgent func(string) bool", // B6 r4 RQ1
-			"RemoveSkillGrants func(string) error",
+			"IsCoreAgent func(string) bool",                              // B6 r4 RQ1
+			"RemoveSkillGrants func(string) (omnpkg.WriteResult, error)", // I29
 			"Workspaces func() omnpkg.WorkspaceAccess",
 			"Run func() *omnpkg.RunContext",              // r3 I1
 			"Checkpoint func(*omnpkg.JournalItem) error", // r3 I2
@@ -153,7 +160,26 @@ func TestBaseInterfaceShape(t *testing.T) {
 		require.Equal(t, sorted(
 			"Op string", "Selection *omnpkg.ResolvedSelection", "Mode string",
 			"Decisions map[string]omnpkg.Decision", "Targets omnpkg.TargetLookup", "UndoPolicy string",
+			"Private omnpkg.PrivateStore", // I23
+			"Guard *omnpkg.UndoGuard",     // I38
 		), fieldSet(t, reflect.TypeOf(omnpkg.RunContext{})), "r3 I1")
+		require.Equal(t, sorted(
+			"Create func(string) (io.WriteCloser, error)",
+			"Open func(string) (io.ReadCloser, error)",
+			"Remove func(string) error",
+			"List func(string) ([]string, error)", // I29
+		), methodSet(t, reflect.TypeOf((*omnpkg.PrivateStore)(nil)).Elem()), "I23, I29")
+		require.Equal(t, sorted(
+			"Plan func([]string) error",
+			"Done func([]string) error",
+			"Planned func() ([]string, error)",
+			"Completed func() ([]string, error)",
+		), methodSet(t, reflect.TypeOf((*omnpkg.ReceiptLog)(nil)).Elem()), "I29")
+		require.Equal(t, 20, omnpkg.MaxReceiptChunkEntries, "S8 W5: chunks of at most 20")
+		require.Equal(t, omnpkg.Persistence("none"), omnpkg.PersistenceNone)
+		require.Equal(t, omnpkg.Persistence("done"), omnpkg.PersistenceDone)
+		require.Equal(t, omnpkg.Persistence("unknown"), omnpkg.PersistenceUnknown)
+		require.Equal(t, sorted("Persistence omnpkg.Persistence", "Revision string"), fieldSet(t, reflect.TypeOf(omnpkg.WriteResult{})))
 		require.Equal(t, sorted("Action string", "TargetID string"), fieldSet(t, reflect.TypeOf(omnpkg.Decision{})))
 		require.Equal(t, []string{"TargetOf func(string) (string, bool)"},
 			methodSet(t, reflect.TypeOf((*omnpkg.TargetLookup)(nil)).Elem()))
@@ -171,7 +197,8 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"IsWorkerAgent func(string) bool",
 			"DelegationDepthCeiling func() int",
 			"ValidateDelegation func(map[string]bool, []workspace.DelegationEdge) ([]workspace.DelegationEdge, error)",
-			"DeleteWorkspace func(context.Context, string, string) (omnpkg.WorkspaceDeleteOutcome, error)",
+			"DeleteWorkspace func(context.Context, string, string, []string, *omnpkg.UndoGuard) (omnpkg.WorkspaceDeleteOutcome, error)", // B6 D6-12 manifest, I41 guard
+			"JoinWorkspaceTeam func(context.Context, string, string, string) (omnpkg.WriteResult, error)",                               // B6 D6-11, RB-4, W9
 			"WorkspaceCreated func(context.Context, string) error",
 		), methodSet(t, reflect.TypeOf((*omnpkg.WorkspaceAccess)(nil)).Elem()), "B6 R3, BE4 report 1")
 		require.Equal(t, sorted("NotFound bool", "TasksRemoved int", "ChatsRemoved int"),
@@ -195,7 +222,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 		require.Equal(t, "workspace", omnpkg.ScopeWorkspace)
 		require.Equal(t, "everything", omnpkg.ScopeEverything)
 		require.Equal(t, 500, omnpkg.MaxSelectionRoots)
-		require.Equal(t, 50, omnpkg.MaxBundleAgents)
+		require.Equal(t, 500, omnpkg.MaxBundleAgents, "founder Q125, I28")
 		reasons := map[string]string{
 			omnpkg.SelectionReasonNoRoots:              "no_roots",
 			omnpkg.SelectionReasonTooManyAgents:        "too_many_agents",
@@ -229,7 +256,12 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Identity string json:identity,omitempty",
 			"WrittenFingerprint string json:written_fingerprint,omitempty",
 			"TargetRevision string json:target_revision,omitempty",
-			"Added []string json:added,omitempty",
+			// r7 S8 (Added replaced by the receipt log):
+			"Receipts string json:receipts,omitempty",           // I29
+			"Pending []string json:pending,omitempty",           // S8
+			"Approved omnpkg.UndoParts json:approved,omitempty", // I37
+			"Baseline omnpkg.UndoParts json:baseline,omitempty", // I40
+			"KeptReason string json:kept_reason,omitempty",      // U2e reason of a kept item
 		), fieldSet(t, reflect.TypeOf(omnpkg.JournalItem{})))
 		jf := fieldSet(t, reflect.TypeOf(omnpkg.JournalFile{}))
 		for _, want := range []string{
@@ -237,9 +269,28 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Mode string json:mode,omitempty",
 			"Items []omnpkg.JournalItem json:items,omitempty",
 			"AgentIDs []string json:new_agent_ids,omitempty",
+			"UndoPolicy string json:undo_policy,omitempty",         // I31
+			"UndoMarks omnpkg.UndoMarks json:undo_marks,omitempty", // I37
 		} {
 			require.Contains(t, jf, want)
 		}
+		for got, want := range map[string]string{
+			omnpkg.ItemStatePlanned: "planned", omnpkg.ItemStateApplying: "applying",
+			omnpkg.ItemStateRefused: "refused", omnpkg.ItemStateUnchanged: "unchanged",
+			omnpkg.ItemStateWritten: "written", omnpkg.ItemStatePublished: "published",
+			omnpkg.ItemStateKept: "kept", omnpkg.ItemStateUndone: "undone",
+			string(omnpkg.JournalCommitting): "committing", string(omnpkg.JournalRollingBack): "rolling_back",
+			string(omnpkg.JournalRollbackIncomplete): "rollback_incomplete",
+		} {
+			require.Equal(t, want, got, "I22")
+		}
+		require.False(t, omnpkg.JournalCommitting.Terminal(), "committing is unfinished (K5)")
+		require.False(t, omnpkg.JournalRollingBack.Terminal(), "rolling_back is continued backwards")
+		require.Equal(t, 7*24*time.Hour, omnpkg.UndoWindow, "founder Q139 A")
+		require.Equal(t, 5000, omnpkg.MaxUndoPartsPerItem, "L-V")
+		require.Equal(t, 20000, omnpkg.MaxUndoPartsPerImport, "L-V")
+		require.Equal(t, sorted("Approved omnpkg.UndoParts", "Marks omnpkg.UndoMarks", "Mark func(map[string]string) error"),
+			fieldSet(t, reflect.TypeOf(omnpkg.UndoGuard{})), "I38")
 		// A B2 journal encodes exactly as before: the new members are omitted.
 		raw, err := json.Marshal(omnpkg.NewImportJournal(omnpkg.JournalStarted, "s", "ws", []string{"a", "b"}))
 		require.NoError(t, err)
@@ -300,11 +351,31 @@ func TestBaseInterfaceShape(t *testing.T) {
 	})
 
 	t.Run("Registry_S3", func(t *testing.T) {
-		// The interface commit registers no kind: agents stay on the landed
-		// path (Q-BASE-3 A), every new kind registers from its own file.
-		require.Empty(t, omnpkg.Kinds(), "no kind is registered by the base")
+		// Agents stay on the landed path (Q-BASE-3 A) and are never a
+		// registered kind; every other kind registers from its own file's
+		// init() (B6W-01), so the registry may hold them.
 		_, ok := omnpkg.KindOf("agent")
 		require.False(t, ok, "agents are the landed path, not a registered kind")
+		for _, k := range omnpkg.Kinds() {
+			require.NotEqual(t, omnpkg.ElementTypeAgent, k.Info().Type, "no registered kind is the agent type")
+		}
+	})
+
+	t.Run("Kind_order_owned_after_owner", func(t *testing.T) {
+		// S3: an owned kind has a higher Order than each of its owner kinds.
+		require.Less(t, omnpkg.OrderSkill, omnpkg.OrderConnector)
+		require.Less(t, omnpkg.OrderConnector, omnpkg.OrderWorkspace)
+		require.Less(t, omnpkg.OrderWorkspace, omnpkg.OrderAgentMemory, "agent_memory is owned by workspaces too (I36)")
+		require.Less(t, omnpkg.OrderWorkspace, omnpkg.OrderWorkFiles)
+		require.Less(t, omnpkg.OrderWorkspace, omnpkg.OrderKnowledge)
+		for _, k := range omnpkg.Kinds() {
+			info := k.Info()
+			for _, ownerType := range info.OwnerTypes {
+				if owner, ok := omnpkg.KindOf(ownerType); ok {
+					require.Greater(t, info.Order, owner.Info().Order, "%s must sort after its owner %s", info.Type, ownerType)
+				}
+			}
+		}
 	})
 
 	t.Run("Error_codes_2_4", func(t *testing.T) {
@@ -482,8 +553,25 @@ func checkGeneratedGo(t *testing.T) {
 	requireMembers(t, "PackageImportPreview.needs_secrets", member(t, pv, "needs_secrets"), "used_by_ref")
 
 	requireMembers(t, "PackageImportApplyRequest", reflect.TypeOf(gen.PackageImportApplyRequest{}), "mode", "workspace_id", "plan_digest", "decisions")
-	requireMembers(t, "PackageImportResult", reflect.TypeOf(gen.PackageImportResult{}), "items", "disclosures")
-	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "removed_items", "failed_ref", "reason")
+	requireMembers(t, "PackageImportResult", reflect.TypeOf(gen.PackageImportResult{}), "items", "disclosures",
+		"undo_until") // I33, Q139
+	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "removed_items", "failed_ref", "reason",
+		"deferred") // I34, L-R
+	requireMembers(t, "PackageImportState", reflect.TypeOf(gen.PackageImportState{}), "state", "result", "undo_until") // I33 readback
+	for _, st := range []string{"staging", "applying", "committed", "undone", "expired"} {
+		require.True(t, gen.PackageImportStateState(st).Valid(), "I33 readback state %s", st)
+	}
+	requireMembers(t, "PackageImportUndoResult.kept_items", member(t, undo, "kept_items"), "holds")
+	for _, r := range []string{
+		omnpkg.UndoKeptChangedSinceImport, omnpkg.UndoKeptChangedDuringUndo, omnpkg.UndoKeptHoldsChangedItem,
+		omnpkg.UndoKeptFinalStateMissing, omnpkg.UndoKeptRemovalInterrupted, omnpkg.UndoKeptTooManyParts,
+		omnpkg.UndoKeptNoChangeChecker, omnpkg.UndoKeptUnverifiedItem,
+	} {
+		require.True(t, gen.PackageImportUndoResultKeptItemsReason(r).Valid(), "kept reason %s is in the contract (U2e, L-V)", r)
+	}
+	requireMembers(t, "PackageCatalog.scopes", member(t, cat, "scopes"), "default_types")                 // I32
+	requireMembers(t, "PackageCatalog.kinds", member(t, cat, "kinds"), "root_eligible", "include_option") // I32
+	requireMembers(t, "PackageCatalog.options", member(t, cat, "options"), "default_on")                  // I32
 	requireMembers(t, "McpServer", reflect.TypeOf(gen.McpServer{}), "missing_secrets")
 
 	man := reflect.TypeOf(gen.PackageManifest{})
@@ -560,7 +648,15 @@ func checkGeneratedTS(t *testing.T) {
 	require.NotContains(t, src, "downloadPackageExportPlanFile", "base r5 K27 renamed it")
 	require.Contains(t, src, `"/packages/import/{staging_id}/undo"`, "TS paths carry Undo this import (founder Q128)")
 	require.Contains(t, src, "undoPackageImport", "founder Q128 operationId")
-	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "staging_id", "removed_items", "kept_items")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "staging_id", "removed_items", "kept_items", "holds")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportState"), "PackageImportState", "state", "result", "undo_until")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportResult"), "PackageImportResult", "undo_until")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoneDetails"), "PackageImportUndoneDetails", "deferred")
+	requireTSMembers(t, tsBlock(t, src, "PackageCatalog"), "PackageCatalog", "default_types", "root_eligible", "include_option", "default_on")
+	require.Contains(t, src, "getPackageImport", "I33 readback operationId")
+	require.Contains(t, src, "insufficient_disk", "I34 code in the error text")
+	require.Contains(t, src, "reauth_required", "I27 code in the error text")
+	require.Contains(t, strings.ToLower(src), "may now be the imported version", "Q-BASE-E result line")
 }
 
 // decodeStrict decodes raw into dst refusing unknown members.

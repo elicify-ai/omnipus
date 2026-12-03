@@ -40,8 +40,12 @@ func (w *packageWorkspaceAccess) ValidateDelegation(team map[string]bool, edges 
 	return nil, errPackageNotBuilt
 }
 
-func (w *packageWorkspaceAccess) DeleteWorkspace(ctx context.Context, id, expectedRevision string) (omnpkg.WorkspaceDeleteOutcome, error) {
+func (w *packageWorkspaceAccess) DeleteWorkspace(ctx context.Context, id, expectedRevision string, manifest []string, guard *omnpkg.UndoGuard) (omnpkg.WorkspaceDeleteOutcome, error) {
 	return omnpkg.WorkspaceDeleteOutcome{}, errPackageNotBuilt
+}
+
+func (w *packageWorkspaceAccess) JoinWorkspaceTeam(ctx context.Context, workspaceID, agentID, prevRevision string) (omnpkg.WriteResult, error) {
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
 }
 
 func (w *packageWorkspaceAccess) WorkspaceCreated(ctx context.Context, id string) error {
