@@ -439,7 +439,10 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 	}
 }
 
-// --- Excel when the host page cannot draw the sheets (R2.6, S8, Q2) ---------
+// --- Excel when the host page reports it failed (R2.6, S8, Q2) --------------
+//
+// Renamed from ..._RendererFailedWhileHostPageCannotDrawSheets: the row no
+// longer checks a format refusal but the page's "failed" report.
 //
 // The render host page now accepts Excel (protocol.ts OfficeRenderFormat
 // includes "xlsx"; browser.officeRenderPageFormats since ef3791129), so the
@@ -456,7 +459,7 @@ func TestPreviewDocument_OfficeWithChrome_RendersPicturesPerPageNotPDF(t *testin
 // proves the workbook was handed to the page as xlsx, i.e. the failure came
 // from the page's report and not from an earlier gate or the resolver.
 
-func TestPreviewDocument_OfficeXlsx_RendererFailedWhileHostPageCannotDrawSheets(t *testing.T) {
+func TestPreviewDocument_OfficeXlsx_RendererFailedWhenHostPageReportsFailed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	installOfficeRenderer(t)
