@@ -24,7 +24,9 @@ properties:
     example: new
   created:
     type: array
-    description: The elements the import created, one row per added agent in manifest order.
+    description: >
+      Agents only (unchanged since slice B2): one row per added agent in
+      manifest order. Every kind, agents included, is in items.
     items:
       type: object
       required:
@@ -56,7 +58,8 @@ properties:
     type: array
     description: >
       Items the import changed or left out, including changed_since_preview,
-      main_chat_pending and audit_failed.
+      main_chat_pending, audit_failed, skill_renamed, connector_renamed and
+      memory_kept_yours.
     items:
       type: object
       required:
@@ -109,3 +112,38 @@ properties:
   activation_message:
     type: string
     description: Plain-language guidance when activation is pending.
+  items:
+    type: array
+    description: >
+      Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then
+      the other kinds in display order, owned parts right after their owner.
+      Optional in the schema; always written by this build.
+    items:
+      $ref: './PackageItemRow.yaml'
+      x-go-type: PackageItemRow
+  disclosures:
+    type: array
+    description: Notices about what the bundle carries (same item shape as the export review's disclosures).
+    items:
+      type: object
+      required:
+        - code
+        - message
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+          description: Disclosure code (free_text_copied, memory_copied, connector_address_check).
+        message:
+          type: string
+          description: Plain-English text of the disclosure.
+        items:
+          type: array
+          description: Names the disclosure is about. Never values.
+          items:
+            type: string
+        refs:
+          type: array
+          description: Refs of the items the disclosure is about.
+          items:
+            type: string
