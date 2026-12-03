@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { createFileRoute } from '@tanstack/react-router'
 import { motion } from 'framer-motion'
 import { Eye, EyeSlash, SpinnerGap, ArrowRight, User, Key, Info } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
@@ -7,17 +7,12 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Wordmark } from '@/components/shared/Wordmark'
-import { login, fetchAppState, isApiError } from '@/lib/api'
-import { useAuthStore } from '@/store/auth'
+import { signIn, SignInBusyError, consumeSignInOutcome } from '@/lib/signIn'
 import { consumeLogoutReason, LOGOUT_REASON_MESSAGE } from '@/lib/authLogout'
-import { resetTokenValidationCache } from './authValidation'
-import { queryClient } from '@/lib/queryClient'
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 import { consumeLoginReturn } from './-loginReturn'
 
 function LoginScreen() {
-  const navigate = useNavigate()
-  const storeUsername = useAuthStore((s) => s.setUsername)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -39,88 +34,29 @@ function LoginScreen() {
     if (reason) setLogoutNotice(LOGOUT_REASON_MESSAGE[reason])
   }, [])
 
+  // The reason the last sign-in in this tab was refused, kept across the
+  // reload that ends every sign-in (#1604 S1-R7-2).
+  useEffect(() => {
+    const outcome = consumeSignInOutcome()
+    if (outcome) {
+      setStatus('error')
+      setError(outcome)
+    }
+  }, [])
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!username.trim() || !password) return
     setStatus('loading')
     setError('')
     try {
-      const resp = await login(username.trim(), password)
-      // The gateway has already issued the omnipus-session HttpOnly cookie
-      // (US-5) — the SPA only remembers the display-only username.
-      storeUsername(resp.username)
-      // #359: a fresh login issues a new session cookie — drop any cached
-      // validation verdict so the /_app guard re-validates this session
-      // immediately.
-      resetTokenValidationCache()
-      // Bugfix (slash-palette silent-empty): the commands query
-      // (['commands','web'], src/hooks/useSlashMenu.ts + ChatScreen.tsx) is
-      // behind withAuth and may have 401'd — and gone permanently
-      // errored — before this session's cookie existed (e.g. a composer
-      // mounted mid-race on a fresh install). Nothing else ever refetches
-      // it, so a successful login is the one point we KNOW the session is
-      // now valid — invalidate here so every mounted observer of the shared
-      // ['commands', ...] cache entry (useSlashMenu, plus ChatScreen's own
-      // UserMessage/useSkillChipData queries) refetches without needing a
-      // full page reload.
-      //
-      // Generalised (landing-race bugfix): the SAME failure class hits
-      // ['workspaces', ...] (workspacesQueryKeys.list, src/lib/api.ts) — it's
-      // shared between Sidebar.tsx's 30s poll and DefaultWorkspaceRedirect
-      // (the "/" front door this login is about to navigate into). A
-      // background 401 on that shared entry sets its cache state to error
-      // (TanStack Query v5 does this even when the entry previously had
-      // data), and DefaultWorkspaceRedirect's error branch has no automatic
-      // recovery — see its own doc comment. A fresh login is, again, the one
-      // point we KNOW the NEW session is valid, and clearing stale/errored
-      // data here also stops a re-login (same tab, possibly a different
-      // user) from riding cached data that belongs to a previous session.
-      // Prefer the bare 'workspaces' prefix (matches every params variant —
-      // see Sidebar.tsx's own createWorkspaceMut.onSuccess for the same
-      // pattern) over the single {status:'active'} key so the archived list
-      // is covered too.
-      queryClient.invalidateQueries({ queryKey: ['commands'] })
-      queryClient.invalidateQueries({ queryKey: ['workspaces'] })
-      // Check if onboarding is still needed
-      const state = await fetchAppState()
-      if (!state.onboarding_complete) {
-        navigate({ to: '/onboarding' })
-      } else {
-        const returnTo = consumeLoginReturn()
-        if (returnTo === null) {
-          navigate({ to: '/' })
-        } else {
-          // consumeLoginReturn has already rejected external and login-loop
-          // destinations. TanStack cannot infer a generated route literal
-          // from that runtime-validated string, so narrow only at this edge.
-          navigate({ to: returnTo as never })
-        }
-      }
+      // #1604 S1-R7-2 (founder decision 2026-12-03): signIn signs out anyone
+      // signed in here first, allows one sign-in per tab, and reloads the
+      // page when it ends. A refusal reason shows again after that reload.
+      await signIn(username.trim(), password, () => consumeLoginReturn() ?? '/')
     } catch (err) {
       setStatus('error')
-      // ApiError.fromResponse already parses {error: "..."} JSON bodies into
-      // userMessage, so the old "match status prefix → JSON.parse the rest"
-      // dance is no longer necessary. The transport-failure case (status 0)
-      // gets a sensible default from the network-error branch.
-      if (isApiError(err)) {
-        if (err.isNetworkError()) {
-          setError('Could not reach the server. Check your connection.')
-        } else if (err.status === 401) {
-          // A 401 FROM THE LOGIN ENDPOINT means the username/password didn't
-          // match — it is NOT an expired session. api-error.ts intentionally
-          // maps every 401 to the generic "your session has expired" copy
-          // (masking the server's "invalid credentials" to avoid leaking
-          // server phrasing), which is correct for authenticated requests but
-          // actively misleading on the sign-in form. Show the real cause here.
-          setError('Incorrect username or password.')
-        } else if (err.status === 429) {
-          setError('Too many attempts. Please wait a moment and try again.')
-        } else {
-          setError(err.userMessage || 'Login failed')
-        }
-      } else {
-        setError('Login failed')
-      }
+      setError(err instanceof SignInBusyError ? err.message : 'Login failed')
     }
   }
 

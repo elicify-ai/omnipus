@@ -1,9 +1,18 @@
 import { redirect } from '@tanstack/react-router'
 import type { AppState } from '@/lib/api/generated/openapi-types'
 import { forceLogout } from '@/lib/authLogout'
-import { hasStoredSession } from '@/store/auth'
-import { checkTokenValidity } from './authValidation'
+import { IdentityCheckError } from '@/lib/signIn'
+import { hasStoredSession, useAuthStore } from '@/store/auth'
+import { checkTokenValidity, resetTokenValidationCache } from './authValidation'
 import { captureLoginReturn } from './-loginReturn'
+
+// #1604 S1-R7-2 (founder decision 2026-12-03, simpler sign-in design): once
+// per page load, before the app shell starts any account activity (stores,
+// websocket, polling), the server says who is signed in and that identity is
+// recorded. Every sign-in ends in a reload, so this runs after each one. The
+// page never reloads by itself: a failed check throws IdentityCheckError,
+// whose error page offers Retry (src/components/shared/RouteErrorFallback.tsx).
+let identityRecorded = false
 
 type AuthenticatedRouteContext = {
   location?: { href?: string }
@@ -27,19 +36,31 @@ export async function authenticatedBeforeLoad(routeContext: AuthenticatedRouteCo
       rememberCurrentLocation()
       throw redirect({ to: '/login' })
     }
-    return
-  }
-
-  if (!hasStoredSession()) {
+    // Signed in by the server's own word: later navigations need no more.
+    if (identityRecorded) return
+  } else if (!hasStoredSession()) {
     rememberCurrentLocation()
     throw redirect({ to: '/login' })
   }
 
-  const verdict = await checkTokenValidity(validateToken)
+  // The first check of a page load must reach the server, never a cached
+  // verdict (another caller may have warmed the cache).
+  if (!identityRecorded) resetTokenValidationCache()
+  let signedInAs: string | undefined
+  const verdict = await checkTokenValidity(async () => {
+    signedInAs = (await validateToken()).username
+  })
   if (verdict === 'unauthorized') {
     console.warn('[auth] Session validation failed (401) — redirecting to login')
     rememberCurrentLocation()
     forceLogout('expired')
     throw redirect({ to: '/login' })
   }
+  if (identityRecorded) return
+  // The first check asked the server, so no answer here means it failed
+  // (network, server error): start nothing.
+  if (signedInAs === undefined) throw new IdentityCheckError()
+  const auth = useAuthStore.getState()
+  if (auth.username !== signedInAs) auth.setUsername(signedInAs)
+  identityRecorded = true
 }
