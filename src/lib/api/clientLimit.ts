@@ -16,9 +16,14 @@ export type LimitedOutcome<T> = // not-wire-format: client-side outcome of one l
   | { kind: 'error'; error: unknown }
   | { kind: 'no-answer' }
 
-/** True for a failure that carried no HTTP answer: a transport failure or an abort. */
+/**
+ * True for a failure that carried no HTTP answer: a transport failure, an
+ * abort, or http.ts's local CSRF refusal (`csrf_missing`, a 403 the client
+ * makes up without sending anything), so the copy never says the server
+ * answered when it was not asked.
+ */
 export function isNoAnswer(err: unknown): boolean {
-  if (isApiError(err)) return err.status === 0
+  if (isApiError(err)) return err.status === 0 || err.code === 'csrf_missing'
   return typeof err === 'object' && err !== null && (err as { name?: unknown }).name === 'AbortError'
 }
 
