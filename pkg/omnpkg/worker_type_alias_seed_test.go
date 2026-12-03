@@ -40,7 +40,7 @@ func TestMapAgentForImport_WorkerTypeAliasesSelectWorkerSeed(t *testing.T) {
 			require.NotNil(t, input.Tools)
 			require.Equal(t, map[string]config.ToolPolicy{"search_web": config.ToolPolicyAllow}, input.Tools.Builtin.Policies)
 			require.NotContains(t, input.Tools.Builtin.Policies, "create_task", "the omitted permission must actually come from type seed selection")
-			plan, err := omnpkg.MapAgentForImport(raw, testSourceID, target)
+			plan, err := omnpkg.MapAgentForImport(raw, testSourceID, target, omnpkg.ImportRenames{})
 			require.NoError(t, err, "accepted native type aliases must map")
 			require.NotNil(t, plan)
 			var mapped config.AgentConfig

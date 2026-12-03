@@ -59,7 +59,7 @@ func assertProgramPackageRoundTrip(t *testing.T) {
 	}
 	record, ok := payload["omnipus/agents/dev/agent.json"]
 	require.True(t, ok, "the exported persisted record is present")
-	plan, err := omnpkg.MapAgentForImport(record, "dev", programPackageTarget{})
+	plan, err := omnpkg.MapAgentForImport(record, "dev", programPackageTarget{}, omnpkg.ImportRenames{})
 	require.NoError(t, err)
 	var imported config.AgentConfig
 	require.NoError(t, json.Unmarshal(plan.Record, &imported))
@@ -78,7 +78,7 @@ func TestProgramImport_DefaultsOff(t *testing.T) {
 		// prevent this half of FR-022 from executing and detecting a carried switch.
 		raw, err := json.Marshal(config.AgentConfig{ID: "dev", Name: "Dev", Type: config.AgentTypeCustom, Programs: []string{"github"}})
 		require.NoError(t, err)
-		plan, err := omnpkg.MapAgentForImport(raw, "dev", programPackageTarget{})
+		plan, err := omnpkg.MapAgentForImport(raw, "dev", programPackageTarget{}, omnpkg.ImportRenames{})
 		require.NoError(t, err)
 		var after config.AgentConfig
 		require.NoError(t, json.Unmarshal(plan.Record, &after))
