@@ -68,7 +68,7 @@ const (
 // ItemKind is one kind of bundle item (CA F2). The engine, the gateway and the
 // CLI loop over Kinds() and never name a kind. A kind lives in one or two files
 // of its own and registers itself from init().
-type ItemKind interface {
+type ItemKind interface { //nolint:interfacebloat // one registration contract for every bundle kind (CA F2); splitting would hand each kind N interfaces
 	Info() KindInfo
 
 	// read (export side)
