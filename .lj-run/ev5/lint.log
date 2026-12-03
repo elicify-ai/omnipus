@@ -1,0 +1,15 @@
+level=warning msg="The linter 'gomodguard' is deprecated (since v2.12.0) due to: new major version. Replaced by gomodguard_v2."
+level=warning msg="Suggested new configuration:\nlinters:\n  enable:\n    - gomodguard_v2\n"
+pkg/omnpkg/host.go:20:11: the interface has more than 10 methods: 15 (interfacebloat)
+type Host interface {
+          ^
+pkg/omnpkg/kinds.go:71:15: the interface has more than 10 methods: 11 (interfacebloat)
+type ItemKind interface {
+              ^
+pkg/omnpkg/base_interface_examples_test.go:292:7: Consider preallocating out with capacity len(cps) (prealloc)
+		var out []string
+		    ^
+3 issues:
+* interfacebloat: 2
+* prealloc: 1
+exit=0

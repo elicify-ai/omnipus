@@ -124,8 +124,13 @@ func parseManifest(raw []byte) (*Manifest, error) {
 	if m.FormatVersion < 1 {
 		return nil, newErr(CodeNotAPackage, "reason", "manifest format_version is missing or below 1")
 	}
-	if m.FormatVersion > FormatVersion {
+	// Readers accept formats 1 to 3 and refuse 4 and above (base BASE-01,
+	// I20: this switch and the writer's are one commit).
+	if m.FormatVersion > FormatVersionItems {
 		return nil, newErr(CodePackageTooNew, "format_version", fmt.Sprint(m.FormatVersion))
+	}
+	if err := checkManifestRefs(&m); err != nil {
+		return nil, err
 	}
 	// Format 1 wrote scope custom for its one agent: it is read as agents
 	// (B2A-09), so every reader sees one scope for agent bundles.

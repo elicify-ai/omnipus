@@ -1,0 +1,41 @@
+=== RUN   TestLJListDirInPlain
+    large_listdir_test.go:36: ListDirIn(.): omnpkg: not_built
+--- FAIL: TestLJListDirInPlain (0.00s)
+=== RUN   TestLJListDirInLinkEntryDescribedAsItself
+    large_listdir_test.go:62: ListDirIn: omnpkg: not_built
+--- FAIL: TestLJListDirInLinkEntryDescribedAsItself (0.00s)
+=== RUN   TestLJListDirInFolderLinkRefused
+    large_listdir_test.go:89: control open: openat notes/day: path escapes from parent
+--- FAIL: TestLJListDirInFolderLinkRefused (0.08s)
+=== RUN   TestLJRootedSwapNeverOpensTarget
+    large_stable_open_linux_test.go:72: swapped=false err=<nil>, want the swap and a refusal
+--- FAIL: TestLJRootedSwapNeverOpensTarget (0.16s)
+=== RUN   TestLJRootedReadsNestedFile
+--- PASS: TestLJRootedReadsNestedFile (0.00s)
+=== RUN   TestLJRootedBadNames
+    large_stable_open_test.go:101: rel "notes/../control/counters.jsonl": got "SENTINEL-must-never-be-read" err=<nil>, want a refusal and no bytes
+    large_stable_open_test.go:101: rel "notes//day/file.md": got "real text" err=<nil>, want a refusal and no bytes
+    large_stable_open_test.go:101: rel "./notes/day/file.md": got "real text" err=<nil>, want a refusal and no bytes
+--- FAIL: TestLJRootedBadNames (0.00s)
+=== RUN   TestLJRootedLeafLinkRefused
+--- PASS: TestLJRootedLeafLinkRefused (0.00s)
+=== RUN   TestLJRootedFolderLinkRefused
+    large_stable_open_test.go:140: control open through os.Root: openat notes/day/file.md: path escapes from parent
+--- FAIL: TestLJRootedFolderLinkRefused (0.00s)
+=== RUN   TestLJRootedSwapBeforeOpen
+    large_stable_open_test.go:176: the swap ran 0 times, want once
+--- FAIL: TestLJRootedSwapBeforeOpen (0.00s)
+=== RUN   TestLJCaptureFileIn
+    large_stable_open_test.go:205: CaptureFileIn: omnpkg: not_built
+--- FAIL: TestLJCaptureFileIn (0.00s)
+=== RUN   TestLJRootedFIFORefused
+--- PASS: TestLJRootedFIFORefused (0.00s)
+=== RUN   TestLJRootedFIFOSwappedBeforeOpen
+    large_stable_open_unix_test.go:72: the swap did not run
+--- FAIL: TestLJRootedFIFOSwappedBeforeOpen (0.00s)
+=== RUN   TestLJStableReadInRoot
+--- PASS: TestLJStableReadInRoot (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.402s
+FAIL
+exit=1

@@ -1,0 +1,34 @@
+=== RUN   TestLJVerifyChecksKindsOnDisk
+    large_payload_disk_internal_test.go:93: clean payload: not_built
+--- FAIL: TestLJVerifyChecksKindsOnDisk (0.00s)
+=== RUN   TestLJDiskPayloadReadsListedFiles
+    large_payload_disk_test.go:48: Paths has 0 names, want 3
+--- FAIL: TestLJDiskPayloadReadsListedFiles (0.00s)
+=== RUN   TestLJDiskPayloadVerifyAllCatchesChange
+    large_payload_disk_test.go:89: the payload source lists no files
+--- FAIL: TestLJDiskPayloadVerifyAllCatchesChange (0.00s)
+=== RUN   TestLJDiskPayloadSameSizeChange
+    large_payload_disk_test.go:111: not_built
+--- FAIL: TestLJDiskPayloadSameSizeChange (0.00s)
+=== RUN   TestLJDiskPayloadGrownFileFailsEarly
+    large_payload_disk_test.go:129: not_built
+--- FAIL: TestLJDiskPayloadGrownFileFailsEarly (0.00s)
+=== RUN   TestLJDiskPayloadPrefixReaderCannotPass
+    large_payload_disk_test.go:153: not_built
+--- FAIL: TestLJDiskPayloadPrefixReaderCannotPass (0.00s)
+=== RUN   TestLJDiskPayloadMissingOrReplaced
+    large_payload_disk_test.go:184: want coded error payload_changed, got not_built
+--- FAIL: TestLJDiskPayloadMissingOrReplaced (0.00s)
+=== RUN   TestLJDiskPayloadVerifyAllCancelled
+    large_payload_disk_test.go:201: VerifyAll on a cancelled ctx: not_built, want context.Canceled
+--- FAIL: TestLJDiskPayloadVerifyAllCancelled (0.00s)
+=== RUN   TestLJVerifyFile
+--- PASS: TestLJVerifyFile (0.00s)
+=== RUN   TestLJVerifyFileDeferredChecks
+--- PASS: TestLJVerifyFileDeferredChecks (0.00s)
+=== RUN   TestLJVerifyFileRefusesBusyWorkFolder
+--- PASS: TestLJVerifyFileRefusesBusyWorkFolder (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.029s
+FAIL
+exit=1

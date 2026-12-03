@@ -1,0 +1,11 @@
+D01 TestLJDiskPayloadGrownFileFailsEarly pkg/omnpkg/payload_disk.go: exit=1 KILLED
+D02 TestLJDiskPayloadSameSizeChange pkg/omnpkg/payload_disk.go: exit=1 KILLED
+D03 TestLJDiskPayloadPrefixReaderCannotPass pkg/omnpkg/payload_disk.go: exit=1 KILLED
+D04 TestLJDiskPayloadPrefixReaderCannotPass pkg/omnpkg/payload_disk.go: exit=1 KILLED
+D05 TestLJDiskPayloadMissingOrReplaced pkg/omnpkg/payload_disk.go: exit=1 KILLED
+D06 TestLJDiskPayloadVerifyAllCancelled pkg/omnpkg/payload_disk.go: exit=1 KILLED
+D08 TestLJDiskPayloadReadsListedFiles pkg/omnpkg/payload_disk.go: exit=1 KILLED
+D09 TestLJVerifyChecksKindsOnDisk pkg/omnpkg/reader.go: exit=1 KILLED
+D10 TestLJVerifyChecksKindsOnDisk pkg/omnpkg/reader.go: exit=1 KILLED
+not killed: 0
+exit=0

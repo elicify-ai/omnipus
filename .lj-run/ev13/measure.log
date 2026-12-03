@@ -1,0 +1,17 @@
+=== RUN   TestLJMeasureManifestSizes
+    zz_lj_measure_internal_test.go:141: MEASURE size pathLen=60 files=249999 manifest=61330622 bytes (58.5 MiB) bytes/file=245 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 136776, 128 MiB: 547105
+    zz_lj_measure_internal_test.go:141: MEASURE size pathLen=90 files=249999 manifest=68288594 bytes (65.1 MiB) bytes/file=273 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 122840, 128 MiB: 491360
+    zz_lj_measure_internal_test.go:141: MEASURE size pathLen=120 files=249999 manifest=83198534 bytes (79.3 MiB) bytes/file=333 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 100825, 128 MiB: 403303
+--- PASS: TestLJMeasureManifestSizes (2.38s)
+=== RUN   TestLJMeasurePipeline250k
+    zz_lj_measure_internal_test.go:170: MEASURE export (captured element list in the base): heap peak=343.3 MiB above base 40.8 MiB; live peak=167.5 MiB above live base 40.8 MiB; 1.524263466s
+    zz_lj_measure_internal_test.go:186: MEASURE pipeline entries=250000 bundle=1483193 bytes (1.4 MiB)
+    zz_lj_measure_internal_test.go:191: MEASURE verify (VerifyFile, nothing held): heap peak=389.4 MiB above base 0.6 MiB; live peak=217.7 MiB above live base 0.6 MiB; 22.790905916s
+    zz_lj_measure_internal_test.go:195: MEASURE verify-extract-only (hash and discard, nothing held): heap peak=436.6 MiB above base 0.7 MiB; live peak=244.5 MiB above live base 0.7 MiB; 8.229009062s
+    zz_lj_measure_internal_test.go:200: MEASURE upload (nothing held; returns the manifest): heap peak=400.6 MiB above base 0.7 MiB; live peak=221.0 MiB above live base 0.7 MiB; 20.307480792s
+    zz_lj_measure_internal_test.go:213: MEASURE verify-extract-only WITH the upload manifest held (run4 setup): heap peak=573.8 MiB above base 74.4 MiB; live peak=271.6 MiB above live base 74.4 MiB; 8.526827744s
+    zz_lj_measure_internal_test.go:216: MEASURE apply (held manifest in the base): heap peak=78.9 MiB above base 74.4 MiB; live peak=4.9 MiB above live base 74.4 MiB; 8.284856681s
+--- PASS: TestLJMeasurePipeline250k (73.30s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	75.693s
+exit=0

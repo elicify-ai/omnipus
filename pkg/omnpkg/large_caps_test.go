@@ -18,11 +18,13 @@ func TestLJCapsBundleWide(t *testing.T) {
 	if omnpkg.CapDecodedBytes != 32*1024*1024*1024 {
 		t.Errorf("decoded cap %d, want 32 GiB", omnpkg.CapDecodedBytes)
 	}
-	if omnpkg.CapEntries != 50000 {
-		t.Errorf("entries cap %d, want 50,000", omnpkg.CapEntries)
+	// Founder Q3 A (3 Dec 2026, 18:27Z): 250,000 entries per export.
+	if omnpkg.CapEntries != 250000 {
+		t.Errorf("entries cap %d, want 250,000", omnpkg.CapEntries)
 	}
-	if omnpkg.CapManifestBytes != 32*1024*1024 {
-		t.Errorf("manifest cap %d, want 32 MiB", omnpkg.CapManifestBytes)
+	// CA ruling 36 (3 Dec 2026), option A with founder Q3 A: 128 MiB.
+	if omnpkg.CapManifestBytes != 128*1024*1024 {
+		t.Errorf("manifest cap %d, want 128 MiB", omnpkg.CapManifestBytes)
 	}
 	// Base S6 and DLJ-3: 1 MiB per in-memory capture, 8 MiB per run.
 	if omnpkg.CaptureMemoryFileMax != 1048576 || omnpkg.CaptureMemoryBudget != 8388608 {

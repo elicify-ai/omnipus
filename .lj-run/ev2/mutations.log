@@ -1,0 +1,14 @@
+R01 TestLJRootedSwapNeverOpensTarget pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R02 SETUP-ERROR: pattern occurs 2 times in pkg/omnpkg/stable_open_unix.go
+R03 TestLJRootedFIFOSwappedBeforeOpen pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R05 TestLJRootedBadNames pkg/omnpkg/stable_read.go: exit=1 KILLED
+R06 TestLJRootedFolderLinkRefused pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R07 TestLJRootedFolderLinkRefused pkg/omnpkg/stable_read.go: exit=1 KILLED
+R08 TestLJCaptureFileIn pkg/omnpkg/capture.go: exit=1 KILLED
+R09 TestLJRootedSwapBeforeOpen pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+L01 TestLJListDirInFolderLinkRefused pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+L02 TestLJListDirInLinkEntryDescribedAsItself pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+L03 TestLJListDirInPlain pkg/omnpkg/stable_read.go: exit=1 KILLED
+R10 SETUP-ERROR: pattern occurs 2 times in pkg/omnpkg/stable_open_unix.go
+mutations: 12 run, 10 killed, 2 not killed: [('R02', 'setup-error'), ('R10', 'setup-error')]
+exit=1

@@ -1,0 +1,15 @@
+=== RUN   TestLJMeasureManifestSizes
+    zz_lj_measure_internal_test.go:118: MEASURE size pathLen=60 files=249999 manifest=61330622 bytes (58.5 MiB) bytes/file=245 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 136776, 128 MiB: 547105
+    zz_lj_measure_internal_test.go:118: MEASURE size pathLen=90 files=249999 manifest=68288594 bytes (65.1 MiB) bytes/file=273 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 122840, 128 MiB: 491360
+    zz_lj_measure_internal_test.go:118: MEASURE size pathLen=120 files=249999 manifest=83198534 bytes (79.3 MiB) bytes/file=333 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 100825, 128 MiB: 403303
+--- PASS: TestLJMeasureManifestSizes (2.66s)
+=== RUN   TestLJMeasurePipeline250k
+    zz_lj_measure_internal_test.go:179: MEASURE pipeline entries=250000 bundle=1483193 bytes (1.4 MiB) listed files=249999
+    zz_lj_measure_internal_test.go:180: MEASURE export peak=320.5 MiB above base 40.8 MiB (1.661804877s; the captured element list is in the base)
+    zz_lj_measure_internal_test.go:181: MEASURE upload peak=377.8 MiB above base 0.6 MiB (19.208305877s)
+    zz_lj_measure_internal_test.go:182: MEASURE verify peak=576.7 MiB above base 74.4 MiB (7.83854484s)
+    zz_lj_measure_internal_test.go:183: MEASURE apply peak=77.8 MiB above base 74.4 MiB (7.591095374s; the held manifest is in the base)
+--- PASS: TestLJMeasurePipeline250k (40.01s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	42.671s
+exit=0

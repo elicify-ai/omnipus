@@ -11,10 +11,10 @@ import (
 // MaxDecodedBytes stays only as the bound of the in-memory ReadPackage,
 // which has no production caller (DLJ-7).
 const (
-	CapBundleBytes   int64 = 8 << 30  // bundle file: export result and upload body
-	CapDecodedBytes  int64 = 32 << 30 // decoded stream, headers and padding included
-	CapEntries             = 50000    // tar entries, manifest included
-	CapManifestBytes int64 = 32 << 20 // manifest.json
+	CapBundleBytes   int64 = 8 << 30   // bundle file: export result and upload body
+	CapDecodedBytes  int64 = 32 << 30  // decoded stream, headers and padding included
+	CapEntries             = 250000    // tar entries, manifest included (founder Q3 A, 3 Dec 18:27Z)
+	CapManifestBytes int64 = 128 << 20 // manifest.json (CA ruling 36, option A, with the 250,000 entry cap)
 )
 
 // Values of details.limit used by the per-type rows (requested of the base

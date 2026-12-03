@@ -1,0 +1,5 @@
+P01 TestLJCaptureRunPrivateAndEnd: exit=1 KILLED
+P02 TestLJCaptureRunPrivateAndEnd: exit=1 KILLED
+P03 TestLJCaptureMemoryBudget: exit=1 KILLED
+not killed: 0
+exit=0
