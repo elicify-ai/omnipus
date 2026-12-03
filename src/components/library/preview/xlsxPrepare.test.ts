@@ -290,9 +290,9 @@ describe('prepareXlsx — round-3 notice wording (N4)', () => {
 
 // ---------------------------------------------------------------------------
 // pta3-cap-notice (pta-r3-707d74838.md): range-too-large is recorded in the
-// formula summary but no notice names it. RED until a notice does. Loose on
-// purpose (the exact sentence is XD's choice; it is pinned after the fix):
-// some notice line must mention the 4 million cell limit.
+// formula summary but no notice named it (fixed in c33b71cbb). The notice
+// list must contain the exact range-cap sentence, built from MAX_RANGE_CELLS
+// and checked once against the literal.
 // A workbook whose ONE formula reads a range over MAX_RANGE_CELLS
 // (4,000,000): Wide!A1 = SUM(A2:XFD1000); the used range is 250 rows (a value
 // at XFD250) x 16,384 columns, so the clamped read is 249 x 16,384 =

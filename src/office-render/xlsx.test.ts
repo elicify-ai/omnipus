@@ -51,8 +51,10 @@ describe('renderXlsxPages — the workbook warnings on every sheet picture (roun
 // ---------------------------------------------------------------------------
 // sfh3-sec3b (sfh-r3-707d74838.md section 3): one calculation covers the
 // whole workbook, so when time runs out on sheet 1 the formulas of sheets 2
-// and 3 also show their formula text. captionLines writes the stop line only
-// on the stopped sheet. RED until every LATER affected sheet picture says so.
+// and 3 also show their formula text. captionLines used to write the stop
+// line on the stopped sheet only (fixed in c33b71cbb / 48d8cde57). This row
+// checks the exact stop sentence on the stopped sheet and the exact
+// later-sheet sentence, once, on every later sheet picture.
 describe('renderXlsxPages — the calculation stop on later sheet pictures (sfh3-sec3b)', () => {
   it('sfh3-sec3b: a stop on sheet 1 is stated, in exact words, on the pictures of sheets 1, 2 and 3', async () => {
     const prepMod = await import('@/components/library/preview/xlsxPrepare')
@@ -106,7 +108,7 @@ describe('renderXlsxPages — the calculation stop on later sheet pictures (sfh3
 // ---------------------------------------------------------------------------
 // pta3-cap-notice on the pictures: the notice list (notShown) is carried to
 // every sheet picture, so a range refused at the 4,000,000-cell cap must be
-// named there too. RED until it is; loose until XD's sentence is pinned.
+// named there too.
 describe('renderXlsxPages — the 4,000,000-cell range cap is named on the picture (pta3-cap-notice)', () => {
   it('pta3-cap-notice: the sheet picture carries the exact range-cap notice when a range is refused', async () => {
     const bytes = await buildXlsxBytes({

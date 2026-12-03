@@ -672,9 +672,9 @@ describe('XlsxPreview — a reader data-loss warning comes first and is visible 
 
 // ---------------------------------------------------------------------------
 // pta3-cap-notice on the Library page: the person must SEE why a formula
-// over 4,000,000 cells shows its text. RED until a notice does; loose on
-// purpose (exact sentence pinned after XD's fix): the pane's text mentions
-// the 4 million cell limit.
+// over 4,000,000 cells shows its text. The visible notice list must contain
+// the exact range-cap sentence (built from MAX_RANGE_CELLS, checked once
+// against the literal; fixed in c33b71cbb).
 // A workbook whose ONE formula reads a range over MAX_RANGE_CELLS
 // (4,000,000): Wide!A1 = SUM(A2:XFD1000); the used range is 250 rows (a value
 // at XFD250) x 16,384 columns, so the clamped read is 249 x 16,384 =
