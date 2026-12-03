@@ -54,12 +54,14 @@ func TestRouting1340_FrontedQualifierReachesAttachmentRecovery(t *testing.T) {
 	})
 
 	t.Run("neutral_fronted_phrase_stays_terminal", func(t *testing.T) {
-		wantBadModelSentence := routing1340SubjectContractSentence(routing1340SubjectBadModelTemplate, "m")
 		for _, tc := range []struct{ name, message string }{
 			{"sorry_comma", "Sorry, model m is not available."},
 			{"error_colon", "Error: model m is not available."},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
+				// The §13.2 provider_message_quoted bad_model sentence for THIS
+				// case (brief 21 item 1; the shared flat template is gone).
+				wantBadModelSentence := routing1340SubjectBadModelSentence("m", tc.message)
 				first := &common.ProviderError{Status: 400, Body: routing1340SubjectAgentBody(t, "", tc.message)}
 				client, f := runRouting1340SubjectTurn(t, first, routing1340SubjectMedia(false))
 				if len(client.seen) != 1 {
