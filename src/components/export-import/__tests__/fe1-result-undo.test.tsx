@@ -159,6 +159,19 @@ describe('Undo this import from the Result (B8R-22, B8R-27)', () => {
   })
 })
 
+describe('A plain 500 on a person undo (CA ruling 45, 2d876f6)', () => {
+  it('a 500 without a code: nothing changed, the not-undone text, Undo still offered, nothing read back', async () => {
+    mockUndo.mockRejectedValue(new ApiError(500, 'server text', {}))
+    renderIt()
+    fireEvent.click(undoButton())
+    expect(await screen.findByText(UNDO_READBACK_TEXT.notUndone)).toBeInTheDocument()
+    expect(undoButton()).toBeInTheDocument()
+    expect(mockGet).not.toHaveBeenCalled()
+    expect(mockUndo).toHaveBeenCalledTimes(1)
+    expect(onUndone).not.toHaveBeenCalled()
+  })
+})
+
 describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () => {
   const lost = () => mockUndo.mockRejectedValue(new TypeError('Failed to fetch'))
 
