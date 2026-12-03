@@ -210,17 +210,20 @@ func planStateNotifier(store *notifications.Store, emitter notificationEmitter, 
 		if store == nil || p == nil {
 			return
 		}
-		var kind, title string
+		var kind, format string
 		switch {
 		case p.State == plan.StateRunning && prevStartedAt == "":
-			kind, title = notifications.TypeTaskStarted, fmt.Sprintf("Task %q started", p.Title)
+			kind, format = notifications.TypeTaskStarted, "Task %q started"
 		case p.State == plan.StateDone:
-			kind, title = notifications.TypeTaskFinished, fmt.Sprintf("Task %q finished", p.Title)
+			kind, format = notifications.TypeTaskFinished, "Task %q finished"
 		case p.State == plan.StateFailed && p.FailedReason != plan.FailedReasonStoppedByUser:
-			kind, title = notifications.TypeTaskFailed, fmt.Sprintf("Task %q failed", p.Title)
+			kind, format = notifications.TypeTaskFailed, "Task %q failed"
 		default:
 			return
 		}
+		// Mask the whole title before %q rewrites its line breaks (§15.1),
+		// as taskNotifier does.
+		title := fmt.Sprintf(format, maskBeforeShortening(kind, p.Title))
 		key := ""
 		if kind != notifications.TypeTaskStarted {
 			key = "plan:" + p.ID
