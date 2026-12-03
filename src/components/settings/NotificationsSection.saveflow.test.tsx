@@ -47,6 +47,7 @@ vi.mock('@/components/settings/ProfileSection', () => ({ ProfileSection: () => n
 vi.mock('@/components/settings/ChatSection', () => ({ ChatSection: () => null }))
 
 import { ProfileScreen } from '@/components/screens/ProfileScreen'
+import { NOTIFICATION_PREFERENCES_KEY } from '@/components/settings/useNotificationPreferences'
 import { makePreferences } from '@/test/notifications-harness'
 
 function makeClient() {
@@ -59,6 +60,29 @@ function renderScreen() {
       <ProfileScreen />
     </QueryClientProvider>,
   )
+}
+
+/** Renders with a test-owned QueryClient so a test can play the OTHER TAB:
+ * writing a newer document into the cache is how another tab's save lands in
+ * this tab (the hook reads the cache at every send). */
+function renderScreenWithClient(): QueryClient {
+  const client = makeClient()
+  render(
+    <QueryClientProvider client={client}>
+      <ProfileScreen />
+    </QueryClientProvider>,
+  )
+  return client
+}
+
+/** The row `li` for a kind, addressed by its rendered §6 label. */
+function rowOf(label: string): HTMLElement {
+  return screen.getByText(label).closest('li') as HTMLElement
+}
+
+/** The Notify-me switch inside a row (§9.3: one row per kind, two switches). */
+function switchIn(row: HTMLElement): HTMLButtonElement {
+  return within(row).getByRole('switch', { name: 'Notify me' }) as HTMLButtonElement
 }
 
 async function openNotificationsSection(): Promise<HTMLButtonElement[]> {
@@ -157,18 +181,20 @@ describe('§9.3 save flows', () => {
     expect(within(boxes[0]!).getByRole('button', { name: 'Retry' }), 'I1: Retry sits in the failure box').toBeInTheDocument()
   })
 
-  it('409 preferences_changed: FormError "These settings changed in another tab." with Reload settings; the edit stays, and Reload applies the server\'s current (§7.3, §9.2, §9.3)', async () => {
+  it("409 preferences_changed: FormError \"These settings changed in another tab.\" with Reload settings; the edit stays, and Reload applies the server's current (§7.3, §9.2, §9.3)", async () => {
     // §9.2: the 409 body carries "the current preferences". The server's
-    // current flips the first unlocked-on kind (§6 defaults: task_failed) off
-    // — so "Reload settings" has an observable outcome that differs from BOTH
-    // the kept edit and the stale defaults. An implementation that only shows
-    // the sentence and the button while ignoring `current` fails here
-    // (CHECK C1-12: the Reload half of G2 was unasserted).
+    // current moves an UNTOUCHED kind (task_finished on) and keeps task_failed
+    // at its §6 default ON — while the user's kept edit says task_failed OFF.
+    // Gate1 U13 (pr-test-analyzer F6): the Reload expectation must be ABSENT
+    // before Reload (the kept edit and the stale defaults both disagree with
+    // it) and PRESENT after, so a no-op Reload cannot pass vacuously. (The
+    // old fixture flipped task_failed itself — the SAME value the kept edit
+    // already showed — so the post-Reload assertion proved nothing about
+    // Reload; CHECK C1-12's Reload half of G2 was unasserted.)
     const base = makePreferences({ revision: 9 })
-    const taskFailedOn = base.global['task_failed'] ?? { notify: true, popup: true }
     const current: NotificationPreferences = {
       ...base,
-      global: { ...base.global, task_failed: { ...taskFailedOn, notify: false } },
+      global: { ...base.global, task_finished: { notify: true, popup: false } },
     }
     apiMocks.updateNotificationPreferences.mockRejectedValueOnce(
       Object.assign(new Error('conflict'), { status: 409, code: 'preferences_changed', body: { error: 'conflict', code: 'preferences_changed', current } }),
@@ -177,6 +203,7 @@ describe('§9.3 save flows', () => {
     const switches = await openNotificationsSection()
     const target = firstUnlockedOn(switches)
     const wasChecked = isChecked(target)
+    const taskFinished = switchIn(rowOf('Task or plan finished (not scheduled)'))
 
     fireEvent.click(target)
     expect(
@@ -203,6 +230,12 @@ describe('§9.3 save flows', () => {
       isChecked(target),
       '§9.3: the unsaved edit is kept visible until reload',
     ).toBe(!wasChecked)
+    // U13, absent-before: the state Reload is expected to bring does NOT
+    // exist yet — the untouched kind still shows the stale default OFF.
+    expect(
+      isChecked(taskFinished),
+      'U13 guard: the server-current state (task_finished on) is absent before Reload — otherwise the post-Reload assertion proves nothing',
+    ).toBe(false)
 
     // Reload settings: the screen reflects the server's current preferences.
     apiMocks.getNotificationPreferences.mockResolvedValue(current)
@@ -210,12 +243,18 @@ describe('§9.3 save flows', () => {
     await waitFor(
       () => {
         expect(
-          isChecked(target),
-          '§9.2: Reload applies the 409 body\'s current — the switch shows the server\'s truth',
-        ).toBe(false)
+          isChecked(taskFinished),
+          '§9.2: Reload applies the 409 body\'s current — the untouched kind now shows the server\'s truth (ON)',
+        ).toBe(true)
       },
       { timeout: 2000 },
     )
+    // The kept edit is gone too: task_failed returns to the server's value
+    // (its §6 default ON), not the user's rejected OFF.
+    expect(
+      isChecked(target),
+      "§9.2/§9.3: Reload replaces the kept edit with the server's current — task_failed is back ON",
+    ).toBe(true)
   })
 
   it('400: the FormError shows the reason and the switch returns to its saved value (§9.3, §9.2)', async () => {
@@ -307,6 +346,118 @@ describe('§9.3 save flows', () => {
       expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
     })
   })
+
+  // Gate1 U11 (pr-test-analyzer F4): the save tests never pinned WHAT the
+  // PATCH saves. §7.3: "field-level partial update" — the body carries
+  // exactly the changed field (this flip touches notify only, so no popup
+  // key, no other kind), base_revision is the stored revision from the GET,
+  // and no workspace member rides along on a global-only edit.
+  it('gate1 U11: the auto-save PATCH pins exactly the saved values (§7.3 field-level partial update)', async () => {
+    // A non-zero stored revision, so the pin shows base_revision MIRRORS the
+    // GET document rather than a constant (makePreferences defaults to 0).
+    apiMocks.getNotificationPreferences.mockResolvedValue(makePreferences({ revision: 7 }))
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches)
+
+    fireEvent.click(target)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    const patch = apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]
+    expect(patch?.base_revision, '§9.2: base_revision is the stored revision (the GET document: 7)').toBe(7)
+    expect(
+      patch?.global,
+      '§7.3: exactly the flipped field — no popup key, no other kind',
+    ).toEqual({ task_failed: { notify: false } })
+    expect(patch?.workspaces, '§7.3: no workspace member on a global-only edit').toBeUndefined()
+  })
+
+  // Gate1 U2 (code-reviewer F3): a successful save must RETIRE its edit from
+  // the overlay. §7.3 makes PATCH a field-level partial update, so the next
+  // save carries only what the user changed SINCE — re-sending an
+  // acknowledged field clobbers whatever another tab saved in between.
+  it('gate1 U2: after a successful save, the next PATCH carries only the new edit — never the acknowledged one', async () => {
+    const client = renderScreenWithClient()
+    // PATCH1 accepted: the server doc now has task_failed off at revision 8.
+    const afterFirstSave = {
+      ...makePreferences({ revision: 8 }),
+      global: { ...makePreferences().global, task_failed: { notify: false, popup: true } },
+    }
+    apiMocks.updateNotificationPreferences.mockImplementationOnce(async () => afterFirstSave)
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches)
+
+    fireEvent.click(target)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    expect(
+      apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]?.global,
+      'setup: the first save sends exactly the first edit',
+    ).toEqual({ task_failed: { notify: false } })
+
+    // ANOTHER TAB saves meanwhile: on the server task_failed is back ON —
+    // the cache this tab reads now holds that document at revision 9.
+    client.setQueryData(NOTIFICATION_PREFERENCES_KEY, makePreferences({ revision: 9 }))
+
+    // The user flips a DIFFERENT kind (§6 default: task_started off → on).
+    fireEvent.click(switchIn(rowOf('Task or plan started')))
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
+    })
+    const patch2 = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
+    expect(patch2?.base_revision, "§9.2: base_revision is the stored revision (the other tab's 9)").toBe(9)
+    expect(
+      patch2?.global,
+      "BLOCKED: gate1 U2 not implemented — the acknowledged task_failed edit is re-sent (off) over the other tab's change (§7.3: field-level partial update)",
+    ).toEqual({ task_started: { notify: true } })
+  })
+
+  // Gate1 U4 (silent-failure F2): a 400 rejects the WHOLE update (§9.2), so
+  // the rejected edit reverts (§9.3 line 880) — but the edit queued behind
+  // the in-flight save was made against the pre-rejection screen and must
+  // still save ("later edits are queued and coalesced", §9.2): never
+  // idle-with-lost-edit.
+  it('gate1 U4: a rejected save reverts its own edit and still sends the edit queued behind it', async () => {
+    let rejectFirst: (err: unknown) => void = () => {}
+    apiMocks.updateNotificationPreferences.mockImplementationOnce(
+      () => new Promise<NotificationPreferences>((_, reject) => (rejectFirst = reject)),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches) // task_failed, §6 default ON
+    const started = switchIn(rowOf('Task or plan started')) // §6 default OFF
+
+    fireEvent.click(target)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    // The second edit queues while the first save is in flight (§9.2).
+    fireEvent.click(started)
+    expect(apiMocks.updateNotificationPreferences, 'setup: the second edit is queued, not sent').toHaveBeenCalledTimes(1)
+
+    // The first save is REJECTED (400 notification_switch_locked, §9.2).
+    await act(async () => {
+      rejectFirst(Object.assign(new Error('locked'), { status: 400, code: 'notification_switch_locked' }))
+    })
+
+    // §9.3 line 880: the REJECTED edit reverts to its saved value…
+    await waitFor(() => {
+      expect(
+        isChecked(target),
+        'BLOCKED: gate1 U4 not implemented — the rejected edit is not reverted (the revert guard skips whenever any later edit is queued)',
+      ).toBe(true)
+    })
+    // …and §9.2: the queued edit still saves, on its own.
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences, '§9.2: the queued edit is sent after the rejection').toHaveBeenCalledTimes(2)
+    })
+    expect(
+      apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]?.global,
+      '§9.2: the queued edit is sent alone — the rejected edit is not re-sent with it',
+    ).toEqual({ task_started: { notify: true } })
+  })
 })
 
 describe('§9.1 unreadable file — confirm before replacing', () => {
@@ -357,5 +508,65 @@ describe('§9.1 unreadable file — confirm before replacing', () => {
         'BLOCKED: §9.2 replace_unreadable not sent — the confirmed save must carry replace_unreadable: true',
       ).toBe(true)
     })
+  })
+
+  // Gate1 U3 (silent-failure F1): the file became unreadable AFTER the load —
+  // the screen loaded with load_state ok, and the FIRST save answers 409
+  // preferences_unreadable (G2: no `current`). Confirming the replace must
+  // send replace_unreadable: true on the retry, or the same 409 comes back
+  // and the confirm-replace loops forever.
+  it('gate1 U3: a file that turned unreadable after load — confirming the replace sends replace_unreadable: true, once', async () => {
+    // The file is readable at load time…
+    let fileReadable = true
+    apiMocks.getNotificationPreferences.mockImplementation(async () =>
+      makePreferences({ load_state: fileReadable ? 'ok' : 'unreadable' }),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches)
+
+    // …and turns unreadable before the first save; that save answers the
+    // §7.3 conflict body with code preferences_unreadable and NO current.
+    apiMocks.updateNotificationPreferences
+      .mockImplementationOnce(async () => {
+        fileReadable = false
+        throw Object.assign(new Error('unreadable'), {
+          status: 409,
+          code: 'preferences_unreadable',
+          body: { error: 'saved notification settings could not be read', code: 'preferences_unreadable' },
+        })
+      })
+      .mockResolvedValueOnce(makePreferences({ load_state: 'ok', revision: 8 }))
+
+    fireEvent.click(target)
+    const dialog = await screen.findByRole('alertdialog', {}, { timeout: 2000 }).catch(() => null)
+    expect(
+      dialog,
+      'BLOCKED: §9.1 not implemented — a 409 preferences_unreadable must open the replace confirm',
+    ).not.toBeNull()
+    expect(
+      within(dialog!).queryByText('Replace the saved settings?'),
+      '§9.3: the confirm-dialog carries the pinned copy',
+    ).not.toBeNull()
+
+    const confirm = dialog!.querySelector('[data-confirm-dialog-action]') as HTMLButtonElement | null
+    expect(confirm, 'the catalogue confirm-dialog exposes its confirm action').not.toBeNull()
+    await act(async () => {
+      fireEvent.click(confirm!)
+    })
+
+    await waitFor(() => {
+      const sent = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
+      expect(
+        sent?.replace_unreadable,
+        'BLOCKED: gate1 U3 not implemented — the confirmed replace derives replace_unreadable from the stale GET load_state (still ok), so it stays false and the confirm-replace loops',
+      ).toBe(true)
+    })
+    // No loop: the confirmed save lands, the dialog stays gone.
+    expect(
+      await screen.findByText('Saved', {}, { timeout: 2000 }),
+      'the confirmed save ends at "Saved" — no confirm-replace loop',
+    ).not.toBeNull()
+    expect(screen.queryByRole('alertdialog'), 'the confirm dialog is gone after the confirmed save').toBeNull()
   })
 })

@@ -381,4 +381,63 @@ describe('per-item revision gating (§8.4.3 rules 1–2 — DS-RECON rows 2, 3, 
     expect(s.unreadCount).toBe(1)
     expect(s.order).toEqual(['c-1'])
   })
+
+  // Gate round 1 U12 (pr-test-analyzer F5): the upsert gate is STRICTLY
+  // newer — §8.4.3 "applies … only when its revision is newer than what it
+  // holds for that item". An equal-revision replay therefore changes nothing,
+  // whatever content it carries (in practice a replay carries the same saved
+  // change — §8.4.1, one revision per saved change — so the no-op is the
+  // content-stable outcome the rule mandates).
+  it('rule 1 boundary (gate1 U12): an EQUAL-revision upsert is not applied — the replay does not overwrite the held content', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'r-1', revision: 5, title: 'R v5' })))
+
+    // A frame at the SAME revision 5 but different content (a late replay
+    // that would regress the title if it applied).
+    useNotificationsStore.getState().apply(makeChangedFrame('updated', makeNotification({ id: 'r-1', revision: 5, title: 'R v5 REPLAYED' })))
+
+    const s = useNotificationsStore.getState()
+    expect(
+      s.byId['r-1'].title,
+      'BLOCKED: §8.4.3 rule 1 (strictly newer) not implemented — an equal-revision upsert must be a no-op',
+    ).toBe('R v5')
+    expect(s.wire['r-1'].revision, '§8.4.3 rule 1: the held revision does not move for an equal frame').toBe(5)
+    expect(useNotificationsStore.getState().unreadCount, 'the badge is unchanged by a refused replay').toBe(1)
+  })
+
+  // Gate round 1 U6 (architect F3): §8.6 "Mutation failed" puts the removed
+  // item back so the user loses nothing — but §8.4.3 rule 2 already applied a
+  // NEWER removal frame from elsewhere while the DELETE was in flight. The
+  // entry is deleted (also elsewhere); restoring the optimistic snapshot
+  // would resurrect a deleted entry — the exact failure floor B exists to
+  // prevent ("a deleted entry visibly comes back", CA 2026-12-01). The plain
+  // restore-works control (delete fails, no newer frame) lives in
+  // NotificationPanel.centre-rows.test.tsx.
+  it('gate1 U6: a failed optimistic delete does not resurrect an entry a newer removal frame already removed', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 't-1', revision: 5, title: 'T v5' })))
+
+    // The user presses Delete: the optimistic removal, snapshot held for a
+    // failed call.
+    const snapshot = useNotificationsStore.getState().removeLocal(['t-1'])
+    expect(useNotificationsStore.getState().byId['t-1'], 'setup: the optimistic removal took the row away').toBeUndefined()
+
+    // While the DELETE is in flight, the other tab's deletion of the same
+    // entry arrives as a removal frame newer than the item (rev 6 > 5).
+    // §8.4.3 rule 2: applied.
+    act(() => useChatStore.getState().handleFrame(makeDeletedFrame('t-1', { revision: 6 })))
+    expect(
+      useNotificationsStore.getState().byId['t-1'],
+      'setup: §8.4.3 rule 2 applied the newer removal frame',
+    ).toBeUndefined()
+
+    // The DELETE now fails. The restore must NOT bring the entry back: the
+    // optimistic snapshot is older than the applied removal.
+    useNotificationsStore.getState().restore(snapshot)
+    const s = useNotificationsStore.getState()
+    expect(
+      s.byId['t-1'],
+      'BLOCKED: gate1 U6 not implemented — restore() resurrects an entry a newer removal frame already removed',
+    ).toBeUndefined()
+    expect(s.order, '§8.4.3 rule 2: the removed id stays out of the render order').toEqual([])
+    expect(s.unreadCount, 'the badge does not count a resurrected entry').toBe(0)
+  })
 })

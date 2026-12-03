@@ -16,7 +16,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Workspace } from '@/lib/api'
 import type { NotificationPreferences, NotificationPreferencesUpdate } from '@/lib/api/generated/openapi-types'
@@ -76,6 +76,19 @@ function renderTab() {
       <WorkspaceSettingsTab workspace={mockWorkspace} />
     </QueryClientProvider>,
   )
+}
+
+/** Renders with the client and view exposed, so a test can rerender the tab
+ * onto ANOTHER workspace while the mounted section instance survives — the
+ * exact shape of a workspace switch inside one screen. */
+function renderTabWithClient(): { client: QueryClient; view: RenderResult } {
+  const client = makeClient()
+  const view = render(
+    <QueryClientProvider client={client}>
+      <WorkspaceSettingsTab workspace={mockWorkspace} />
+    </QueryClientProvider>,
+  )
+  return { client, view }
 }
 
 beforeEach(() => {
@@ -405,5 +418,93 @@ describe('§9.3 unreadable state on the workspace tab (visual check rerun M2, st
         'the confirmed PATCH carries this workspace\'s field edit',
       ).toBeDefined()
     })
+  })
+})
+
+// ── gate round 1 U1 + U11 ────────────────────────────────────────────────────
+
+describe('gate1 — workspace-scoped edits and the §7.3 all-inherit drop rule', () => {
+  // U1 (code-reviewer F2 / architect F2): overrides are PER WORKSPACE (§9.1:
+  // "workspaces (workspace id → kind → field overrides)"). The tab swaps the
+  // workspace prop on one mounted section instance, so an edit made in
+  // workspace A must not survive the switch: B's controls read B's own
+  // overrides, and B's PATCH carries only B's edit.
+  it('gate1 U1: an edit made in workspace A does not carry into workspace B', async () => {
+    const { client, view } = renderTabWithClient()
+    const off = await firstUnlockedOff() // workspace A: first overridable field (§6 order: task_started notify)
+    fireEvent.click(off)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    expect(
+      apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]?.workspaces?.[WORKSPACE_ID],
+      'setup: the edit landed as workspace A\'s override',
+    ).toBeDefined()
+
+    // The tab switches to workspace B — the section instance is preserved
+    // (same tree position, no workspace key).
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsTab workspace={{ ...mockWorkspace, id: 'ws-test-002', name: 'Other Workspace' }} />
+      </QueryClientProvider>,
+    )
+
+    // Visible carry-over: B's untouched field must read Use global (its
+    // aria-pressed Off option is false), never the value edited in A.
+    const rowB = screen.getByText('Task or plan started').closest('li') as HTMLElement
+    const offInB = within(rowB).getAllByRole('button', { name: 'Off' })[0] as HTMLElement
+    expect(
+      offInB,
+      'BLOCKED: gate1 U1 not implemented — workspace B shows workspace A\'s edit (the section is not keyed by workspace)',
+    ).toHaveAttribute('aria-pressed', 'false')
+
+    // Wire carry-over: an edit in B sends ONLY B's edit under B's id — the
+    // acknowledged A edit is not re-sent into B's override map (§7.3:
+    // field-level partial update, per workspace).
+    fireEvent.click(within(rowB).getAllByRole('button', { name: 'Off' })[1] as HTMLElement)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
+    })
+    const patchB = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
+    expect(
+      patchB?.workspaces?.['ws-test-002'],
+      '§9.1: workspace B\'s PATCH carries only the edit made in B',
+    ).toEqual({ task_started: { popup: 'off' } })
+    expect(
+      patchB?.workspaces?.[WORKSPACE_ID],
+      '§9.1: workspace A is not written by an edit made in B',
+    ).toBeUndefined()
+  })
+
+  // U11 (pr-test-analyzer F4): §7.3 line 637 — "a workspace whose fields are
+  // all `inherit` is dropped". Setting a workspace's only override back to
+  // Use global must DROP the workspace from the PATCH's workspaces map, not
+  // send `{ kind: { notify: 'inherit' } }` (an all-inherit member).
+  it('gate1 U11: a workspace whose fields are all inherit is dropped from the PATCH (§7.3)', async () => {
+    renderTab()
+    const off = await firstUnlockedOff()
+    const index = screen.getAllByRole('button', { name: 'Off' }).indexOf(off)
+    fireEvent.click(off)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    expect(
+      apiMocks.updateNotificationPreferences.mock.calls[0]?.[0]?.workspaces?.[WORKSPACE_ID],
+      'setup: the override is set for this workspace',
+    ).toEqual({ task_started: { notify: 'off' } })
+
+    // The same field back to Use global — its own control's first option
+    // (the three options of one control render together, in the same order).
+    const useGlobal = screen.getAllByRole('button', { name: 'Use global' })[index]
+    expect(useGlobal, "setup: the field's Use global option exists").toBeDefined()
+    fireEvent.click(useGlobal!)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
+    })
+    const patch = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
+    expect(
+      patch?.workspaces?.[WORKSPACE_ID],
+      'BLOCKED: gate1 U11 not implemented — the all-inherit workspace is sent as an {inherit} member instead of being dropped (§7.3: "a workspace whose fields are all `inherit` is dropped")',
+    ).toBeUndefined()
   })
 })

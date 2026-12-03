@@ -100,6 +100,8 @@ import { AppShell } from './AppShell'
 import { useConnectionStore } from '@/store/connection'
 import { useUiStore } from '@/store/ui'
 import { useSidebarStore } from '@/store/sidebar'
+import { useNotificationsStore } from '@/store/notifications'
+import { makeCreatedFrame, makeNotification } from '@/test/notifications-harness'
 
 // ADR-0010 / login-and-onboarding-spec.md §2.2 — `identity` is a required
 // field on AppState. This fixture describes an unauthenticated core build;
@@ -964,5 +966,80 @@ describe('AppShell — God Mode corner dot navigation (2026-09-25)', () => {
     // focus, asserted in GodModeControl.test.tsx); URLSearchParams keeps
     // insertion order, hence tab before focus.
     expect(dot).toHaveAttribute('href', '/settings?tab=gateway&focus=god-mode')
+  })
+})
+
+// ── gate1 U8 (silent-failure F3; pairs with the backend B3 fix) ─────────────
+//
+// §8.4.3 rule 3 / CA floor B: "A tab ignores a list whose revision is lower
+// than the newest revision it has already applied." When the shell's list
+// fetch answers such a refused list (the B3 shape: a corrupt-file quarantine
+// restarted the server counter below the tab's floor), the query must not
+// report a successful load — 'ready' claims the rendered list reflects this
+// fetch, which rule 3 refused, and the centre would sit silently stale with
+// no way to recover. The store's load state has exactly three values
+// (src/store/notifications.ts): 'loading' is §8.6's "first fetch in flight,
+// nothing cached"; 'ready' claims success; 'failed' is the only state left
+// for "cached items + this fetch delivered nothing applicable", and its
+// §8.6 cached-items row is exactly "cached list stays; 'Could not refresh —
+// showing the last loaded list.' with Retry".
+describe('AppShell — a refused (older) notification list is not a successful load (gate1 U8)', () => {
+  function resetListState() {
+    useNotificationsStore.setState({
+      byId: {},
+      wire: {},
+      order: [],
+      unreadCount: 0,
+      floorRevision: 0,
+      floorList: null,
+      listLoad: 'ready',
+      retryList: null,
+    })
+  }
+
+  beforeEach(resetListState)
+  afterEach(resetListState)
+
+  it('does not mark the load ready when hydrate refused the list as older', async () => {
+    // The tab already applied revision 42 — its floor (one number per tab).
+    useNotificationsStore
+      .getState()
+      .apply(makeCreatedFrame(makeNotification({ id: 'held-1', revision: 42, title: 'Held entry' })))
+    // The refetch answers the quarantine-restarted list (B3: revision back at 3).
+    vi.mocked(api.fetchAppState).mockResolvedValue(APP_STATE_OK)
+    vi.mocked(api.fetchNotifications).mockResolvedValue({ items: [], unread_count: 0, revision: 3 })
+
+    renderShell()
+
+    await waitFor(() => expect(api.fetchNotifications).toHaveBeenCalled())
+    await waitFor(() => {
+      expect(
+        useNotificationsStore.getState().listLoad,
+        'BLOCKED: gate1 U8 not implemented — the shell marked a hydrate-refused list as ready, so the centre sits silently stale (§8.4.3 rule 3 / CA floor B)',
+      ).toBe('failed')
+    })
+    expect(
+      useNotificationsStore.getState().retryList,
+      '§8.6 cached-items failure row: Retry repeats the same call',
+    ).not.toBeNull()
+    expect(
+      useNotificationsStore.getState().byId['held-1'],
+      '§8.4.3 rule 3: the refused list changed nothing — the held entry survives',
+    ).toBeDefined()
+  })
+
+  it('CONTROL: an applicable list still marks the load ready', async () => {
+    vi.mocked(api.fetchAppState).mockResolvedValue(APP_STATE_OK)
+    vi.mocked(api.fetchNotifications).mockResolvedValue({ items: [], unread_count: 0, revision: 3 })
+
+    renderShell()
+
+    await waitFor(() => expect(api.fetchNotifications).toHaveBeenCalled())
+    await waitFor(() => {
+      expect(
+        useNotificationsStore.getState().listLoad,
+        '§8.4.3 rule 3: a list at or above the floor applies, and the load is ready',
+      ).toBe('ready')
+    })
   })
 })

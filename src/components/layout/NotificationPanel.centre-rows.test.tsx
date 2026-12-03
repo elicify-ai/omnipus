@@ -296,6 +296,63 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
       expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored (4 unread: t-1, t-2, n-1 and the D68 stop_notice)').toBe(4)
     })
   })
+
+  // Gate round 1 U5 (silent-failure F4): the failure state is PER ROW — two
+  // deletes failing while both errors stand means BOTH rows show their own
+  // "Could not delete." + Retry, and each Retry re-sends its own id. A single
+  // shared failure slot loses the first row's error the moment the second
+  // fails (§8.6 Mutation failed: "the row or header shows …" — a row state).
+  it('gate1 U5: two overlapping delete failures each keep their own error and Retry', async () => {
+    apiMocks.deleteNotification.mockRejectedValueOnce(
+      Object.assign(new Error('store unwritable'), { status: 500, code: 'notification_store_unwritable' }),
+    )
+    apiMocks.deleteNotification.mockRejectedValueOnce(
+      Object.assign(new Error('store unwritable'), { status: 500, code: 'notification_store_unwritable' }),
+    )
+    render(<NotificationPanel />)
+
+    // The delete is optimistic: the row leaves the list while the call is in
+    // flight and comes back when the failure is restored — so each row
+    // element is captured only AFTER its failure has landed.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete notification: First' }))
+    await vi.waitFor(() => {
+      expect(screen.getByText('First'), 'setup: the failed delete restored the row').toBeInTheDocument()
+    })
+    const firstRow = screen.getByText('First').closest('li') as HTMLElement
+    expect(
+      within(firstRow).getByText('Could not delete.'),
+      'setup: the first delete failed into its own row',
+    ).toBeInTheDocument()
+
+    // The second delete fails while the first error is still standing.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete notification: Second' }))
+    await vi.waitFor(() => {
+      expect(screen.getByText('Second'), 'setup: the second failed delete restored its row').toBeInTheDocument()
+    })
+    const secondRow = screen.getByText('Second').closest('li') as HTMLElement
+    expect(
+      within(secondRow).getByText('Could not delete.'),
+      '§8.6 Mutation failed: the second failing row shows its own error',
+    ).toBeInTheDocument()
+
+    expect(
+      within(screen.getByText('First').closest('li') as HTMLElement).queryByText('Could not delete.'),
+      'BLOCKED: gate1 U5 not implemented — the first row lost its error when the second failed (a single shared failure slot)',
+    ).not.toBeNull()
+
+    // Each row offers its own Retry, and First's Retry repeats FIRST's call.
+    const firstRetry = within(screen.getByText('First').closest('li') as HTMLElement).getByRole('button', { name: 'Retry' })
+    expect(
+      within(secondRow).getByRole('button', { name: 'Retry' }),
+      '§8.6: the second failing row offers its own Retry too',
+    ).toBeInTheDocument()
+    fireEvent.click(firstRetry)
+    await vi.waitFor(() => expect(apiMocks.deleteNotification).toHaveBeenCalledTimes(3))
+    expect(
+      apiMocks.deleteNotification.mock.calls[2]?.[0],
+      "§8.6: the row's Retry repeats the same call — its own id, not the other row's",
+    ).toBe('t-1')
+  })
 })
 
 describe('§8.6 focus repair', () => {
