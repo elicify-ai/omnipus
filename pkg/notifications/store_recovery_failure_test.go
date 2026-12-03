@@ -33,12 +33,18 @@
 //	D. The wall clock steps back (NTP correction, a synced home from an
 //	   ahead machine): the time-based recovery revision must still land
 //	   above a published revision the clock has already passed.
+//	E. The first touch after the outside change is a WRITE (a producer's
+//	   Create through loadForWrite), not a read (brief-24 G1): the
+//	   catch-up guards the write path too — nothing lands on the older
+//	   copy's own revision, the write is above the published mark, and
+//	   its revision is the one the file then holds.
 //
-// A, B, C and D are RED on 278c285ba (the pre-fix recovery answers 0 for a
-// missing file, answers the older copy's own revision, answers a recovery it
-// never saved, and cannot exceed a revision the clock passed). All are GREEN
-// on the fix (fa2890479 + ff4905ed6: catchUpLocked, the published floor,
-// copy-then-replace quarantine).
+// A, B, C, D and E are RED on 278c285ba (the pre-fix recovery answers 0 for
+// a missing file, answers the older copy's own revision, answers a recovery
+// it never saved, cannot exceed a revision the clock passed, and writes onto
+// the older copy's revision). All are GREEN on the fix (fa2890479 +
+// ff4905ed6: catchUpLocked, the published floor, copy-then-replace
+// quarantine).
 package notifications
 
 import (
@@ -173,6 +179,68 @@ func TestRecoveryFailure_NeverPublishesRevisionAtOrBelowPublished_SF1(t *testing
 		require.Equal(t, recovered, again, "§8.4.3: the catch-up is saved once — the second read is stable at the restarted revision")
 	})
 
+	t.Run("older_copy_first_touch_is_a_write_restarts_above_published", func(t *testing.T) {
+		// Brief-24 G1: the behind-file catch-up is guarded on the WRITE path
+		// too, not only on reads — the first touch after the outside change
+		// is often a producer's Create (loadForWrite), and §8.4.3's strictly
+		// increasing rule binds it the same way: nothing may be written onto
+		// the older copy's own revision, the write lands above the published
+		// high-water mark, and its revision is the one the file then holds.
+		store := NewStore(t.TempDir())
+		_, err := store.Create(Notification{
+			Recipient:   user,
+			Type:        TypeScheduleFailed,
+			Title:       `Scheduled task "Nightly report" failed (older copy's entry)`,
+			Severity:    SeverityError,
+			CoalesceKey: "schedule:sf1e-old",
+		})
+		require.NoError(t, err, "setup: the first write succeeds")
+		file := sfRecipientFile(t, store, user)
+		olderCopy, err := os.ReadFile(file)
+		require.NoError(t, err, "setup: the older copy is snapshotted")
+		var olderDoc struct {
+			Revision int64 `json:"revision"`
+		}
+		require.NoError(t, json.Unmarshal(olderCopy, &olderDoc), "setup: the snapshot decodes")
+		olderRevision := olderDoc.Revision
+
+		_, err = store.Create(Notification{
+			Recipient:   user,
+			Type:        TypeScheduleFailed,
+			Title:       `Scheduled task "Nightly report" failed (newer)`,
+			Severity:    SeverityError,
+			CoalesceKey: "schedule:sf1e-new",
+		})
+		require.NoError(t, err, "setup: the second write succeeds")
+		_, published, err := store.List(user)
+		require.NoError(t, err)
+		require.Greater(t, published, olderRevision, "setup: a newer revision was published")
+
+		// The file is replaced outside the store by the older copy — and
+		// the next touch is the producer's write, not a read.
+		require.NoError(t, os.WriteFile(file, olderCopy, 0o600),
+			"setup: the file is replaced by the older copy")
+
+		created, err := store.Create(Notification{
+			Recipient:   user,
+			Type:        TypeScheduleFailed,
+			Title:       `Scheduled task "Nightly report" failed after the replacement`,
+			Severity:    SeverityError,
+			CoalesceKey: "schedule:sf1e-after",
+		})
+		require.NoError(t, err, "§8.2: the producer write succeeds on the behind file")
+		require.Greater(t, created.Revision, published,
+			"§8.4.3 strictly increasing + §8.4.3 floor B: the first write after the file is replaced by an older copy lands above the published high-water mark (SF-N1: %d ≤ %d)", created.Revision, published)
+
+		// And it is the stored revision: the next read answers the write's
+		// own, with the older copy's entry and the new one both kept.
+		items, listed, err := store.List(user)
+		require.NoError(t, err, "§8.4.3: the file reads back")
+		require.Equal(t, created.Revision, listed,
+			"§8.4.3: the write's revision is the stored revision (SF-N1: List answered %d, the write stored %d)", listed, created.Revision)
+		require.Len(t, items, 2, "the older copy's entry and the new write are both stored")
+	})
+
 	t.Run("failed_replacement_save_answers_nothing_below_published", func(t *testing.T) {
 		store := NewStore(t.TempDir())
 		// A real write first, so the recipient's lock sidecar exists the way
@@ -201,7 +269,8 @@ func TestRecoveryFailure_NeverPublishesRevisionAtOrBelowPublished_SF1(t *testing
 
 		// The file becomes unreadable, and the replacement save cannot
 		// happen: the store directory is read-only for the recovery attempt.
-		require.NoError(t, os.WriteFile(file, []byte("{not json at all"), 0o600),
+		corrupt := []byte("{not json at all")
+		require.NoError(t, os.WriteFile(file, corrupt, 0o600),
 			"setup: the file is corrupted")
 		// The chmod premise is a file-permission fact: 0o550 stops an
 		// unprivileged writer only, so as root the premise cannot be built
@@ -213,16 +282,39 @@ func TestRecoveryFailure_NeverPublishesRevisionAtOrBelowPublished_SF1(t *testing
 		t.Cleanup(func() { _ = os.Chmod(store.Dir(), 0o700) })
 
 		// The next read: refuse, or answer above every published revision —
-		// never a fabricated recovered list the store could not save, and
-		// never at or below what was published (§8.4.1 + §8.4.3 floor B).
+		// never at or below what was published (§8.4.1 + §8.4.3 floor B) —
+		// and never an answer the file does not hold (§8.4.1, §8.5,
+		// FR-005): a recovered list that could not be saved must not be
+		// answered, so whatever List answers must be exactly what the
+		// recipient file then holds on disk.
 		items, recovered, err := store.List(user)
+		onDisk, readErr := os.ReadFile(file)
+		require.NoError(t, readErr, "§8.5: the recipient file survives the recovery attempt")
 		if err == nil {
 			require.Greater(t, recovered, published,
 				"§8.4.1 + §8.4.3 floor B: a recovery that could not be saved must not be answered, and never at or below a published revision (SF-N1: answered %d ≤ published %d, with nothing persisted)", recovered, published)
 			require.Empty(t, items, "the unsaved recovery's list holds no entries")
+
+			// CHECK round 4: an answered recovery must be a SAVED one. An
+			// answer with nothing persisted leaves the corrupt bytes on
+			// disk, so the file cannot carry the answered revision — the
+			// parse here is the rule's teeth, the equality its proof.
+			var doc struct {
+				Revision int64            `json:"revision"`
+				Items    []map[string]any `json:"items"`
+			}
+			require.NoError(t, json.Unmarshal(onDisk, &doc),
+				"§8.4.1 + §8.5 + FR-005: List answered %d, but the recipient file on disk does not even parse — an answer nothing holds", recovered)
+			require.Equal(t, recovered, doc.Revision,
+				"§8.4.1 + FR-005: the answered revision is the file's own — the file on disk holds revision %d while List answered %d", doc.Revision, recovered)
+			require.Len(t, doc.Items, len(items),
+				"§8.4.1 + FR-005: the file holds exactly the answered entries")
+		} else {
+			// The refused attempt leaves the corrupt original for the next
+			// attempt byte for byte — not merely an existing path.
+			require.Equal(t, corrupt, onDisk,
+				"§8.5: the refused recovery leaves the corrupt original untouched, byte for byte")
 		}
-		require.FileExists(t, file,
-			"§8.5: the corrupt original is not lost while the replacement save fails — it is left for the next attempt")
 
 		// The next write: refuse (§8.2 step 6 — no entry, nothing pushed) or
 		// land above every published revision.
