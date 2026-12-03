@@ -49,6 +49,9 @@ func (al *AgentLoop) redirectOrdinarySession(ctx context.Context, sessionID, ins
 		SessionID: sessionID,
 		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: userID},
 		Channel:   msg.Channel,
+		// This Stop is the redirect's own: it never drops a redirect already
+		// waiting on this chat (two redirects both run, as before #2043).
+		fromRedirect: true,
 	})
 	if err != nil {
 		return fmt.Errorf("stop this chat's current turn: %w", err)
@@ -63,9 +66,13 @@ func (al *AgentLoop) redirectOrdinarySession(ctx context.Context, sessionID, ins
 		return fmt.Errorf("the agent is shutting down; the current turn was stopped but the new instruction was not applied")
 	}
 	waitCtx := al.inboundRunContext()
+	// Registered after this redirect's own Stop: a later Stop during the wait
+	// drops the instruction (#2043 case 6).
+	pending := al.registerPendingRedirect(sessionID)
 	go func() {
 		defer al.endActiveRequest()
-		al.continueOrdinaryAfterStop(waitCtx, msg, redirectWaitDeadline)
+		defer al.releasePendingRedirect(sessionID, pending)
+		al.continueOrdinaryAfterStopPending(waitCtx, msg, redirectWaitDeadline, pending)
 	}()
 	return nil
 }
@@ -136,10 +143,21 @@ func errNilMeta(meta *session.UnifiedMeta) error {
 // turn with it. A wait that ends without the turn stopping (deadline,
 // shutdown) or a refused recording is reported to the chat.
 func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.InboundMessage, wait time.Duration) {
+	al.continueOrdinaryAfterStopPending(ctx, msg, wait, nil)
+}
+
+// continueOrdinaryAfterStopPending is continueOrdinaryAfterStop for a redirect
+// whose wait is registered as pending: a Stop that arrives before the new turn
+// starts drops the instruction, and the chat is told it was not run (#2043
+// case 6). The instruction is then not recorded either.
+func (al *AgentLoop) continueOrdinaryAfterStopPending(ctx context.Context, msg bus.InboundMessage, wait time.Duration, pending *pendingRedirect) {
 	deadline := time.Now().Add(wait)
 	poll := time.NewTicker(redirectPollInterval)
 	defer poll.Stop()
 	for !al.ordinaryTurnStopped(msg.SessionID) {
+		if pending.wasStopped() {
+			break
+		}
 		if time.Now().After(deadline) {
 			al.reportUndeliveredOrdinaryRedirect(msg, fmt.Errorf("the current turn did not stop within %s", wait))
 			return
@@ -150,6 +168,12 @@ func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.Inbo
 			return
 		case <-poll.C:
 		}
+	}
+	if !pending.claim() {
+		logger.InfoCF("agent", "redirect: a Stop arrived before the new instruction started; it is not run",
+			map[string]any{"session_id": msg.SessionID})
+		al.tellRedirectChat(msg, redirectStoppedBeforeRunLine)
+		return
 	}
 	// A web chat's user messages are recorded by the web intake; this
 	// message does not pass through it, so it is recorded here. Every other

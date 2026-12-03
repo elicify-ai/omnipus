@@ -66,6 +66,9 @@ type StopRequest struct {
 	// reaches only the requested session's own turn; helpers reached by Stop
 	// all and a Continue of an accepted control get none.
 	Shown *StopShown
+	// fromRedirect marks the stop half of a redirect: it does not drop a
+	// redirect already waiting to start on the session (#2043 case 6).
+	fromRedirect bool
 }
 
 // rootShown is the screen checkpoint for the requested session's own turn.
@@ -110,6 +113,11 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	var res StopResult
 	if al == nil || strings.TrimSpace(req.SessionID) == "" {
 		return res, fmt.Errorf("Stop requires a session")
+	}
+	if !req.fromRedirect && req.Continue == nil {
+		// #2043 case 6: a Stop before a waiting redirect's new turn starts
+		// drops that instruction.
+		al.stopPendingRedirects(req.SessionID)
 	}
 	intentCause := req.Cause
 	if req.Continue != nil {

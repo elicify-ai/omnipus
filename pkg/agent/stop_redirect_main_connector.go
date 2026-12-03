@@ -57,20 +57,19 @@ func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.
 		return
 	}
 	route, _, err := al.resolveMessageRoute(admitted)
-	// F-SF1: the turn runs detached, so a failure after it was admitted
-	// (stop fence, unreadable lifecycle, failed route, panic) must withdraw the
-	// capture and tell the chat here, or the answer is suppressed and nobody
-	// hears. A request already answered or settled is left alone.
-	onFailed := func(cause error) bool {
-		if _, open := al.pendingRequests.Load(admitted.TranscriptEntryID); !open {
-			return false
-		}
-		logger.ErrorCF("agent", "redirect: the admitted instruction's turn failed",
-			map[string]any{"session_id": mainID, "request_id": admitted.TranscriptEntryID, "error": cause.Error()})
-		al.withdrawMainConnectorRedirect(msg, mainID, admitted.TranscriptEntryID)
-		return true
+	// The Main's stop state before the turn: the redirect's own Stop is already
+	// on the record, and only a later Stop stops this turn (#2043).
+	base := al.readRedirectStopBaseline(mainID)
+	// The turn runs detached, so its end is settled on its goroutine (#2043,
+	// Chief Architect brief; F-SF1): a person's Stop, a shutdown, a stop by
+	// someone else or an error withdraws the capture and tells the chat one
+	// line, or the answer is suppressed and nobody hears. A normal end leaves
+	// the request to be answered (or reminded once). A request already
+	// answered or settled is left alone.
+	onEnded := func(cause error) bool {
+		return al.mainRedirectTurnEnded(msg, mainID, admitted.TranscriptEntryID, base, cause)
 	}
-	if err == nil && al.runRevivedOrdinaryTurnNotifying(admitted, resolveScopeKey(route, admitted.SessionKey), onFailed) {
+	if err == nil && al.runRevivedOrdinaryTurnNotifying(admitted, resolveScopeKey(route, admitted.SessionKey), onEnded) {
 		return
 	}
 	if err != nil {
