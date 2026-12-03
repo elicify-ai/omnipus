@@ -36,6 +36,7 @@ package providers_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -387,5 +388,88 @@ func TestBuildMessage_ReachedHostNotFound_DoesNotBlameNetwork(t *testing.T) {
 	}
 	if !strings.Contains(res.Message, "not found") {
 		t.Errorf("a reached host's 404 must say the address or model was not found; message=%q", res.Message)
+	}
+}
+
+// TestBuildMessage_ReachedHostNotFound_AllStatusesAndLocalities is the tests
+// gate's strengthening of
+// TestBuildMessage_ReachedHostNotFound_DoesNotBlameNetwork (findings 2 and 4),
+// left untouched. Two strengthenings in one table:
+//
+//   - Finding 2: the reached-host rule is not a 404 rule. 405, 410 and 422
+//     prove the host was reached just as well (reachedNotFoundStatuses), and
+//     the doc names all four statuses (docs/providers-and-models.md). Dropping
+//     any of 405/410/422 from that set must fail here, not only the 404 the
+//     old row pins.
+//   - Finding 4: the message is the documented sentence — "<provider>
+//     answered, but the address or model was not found. Check the address and
+//     the model name." — not merely any text containing "not found".
+//
+// Each case runs twice: against a REMOTE-looking host (the loopback stub
+// reached through its IPv4-mapped IPv6 URL, the reported case) and against a
+// LOOPBACK host — where the same regression would put the answer on the
+// "the local server doesn't seem to be running" sentence instead. Either way
+// the operator is told to check a server that answered.
+func TestBuildMessage_ReachedHostNotFound_AllStatusesAndLocalities(t *testing.T) {
+	statuses := []int{
+		http.StatusNotFound,
+		http.StatusMethodNotAllowed,
+		http.StatusGone,
+		http.StatusUnprocessableEntity,
+	}
+	localities := []struct {
+		name string
+		// remote rewrites the stub URL so it is no longer loopback to
+		// isLoopbackBaseURL (mappedRemoteURL), exercising the internet sentence
+		// branch; local keeps the plain 127.0.0.1 URL, exercising the
+		// local-server branch.
+		remote bool
+	}{
+		{name: "remote_host", remote: true},
+		{name: "loopback_host", remote: false},
+	}
+	for _, status := range statuses {
+		for _, loc := range localities {
+			t.Run(fmt.Sprintf("status_%d_%s", status, loc.name), func(t *testing.T) {
+				srvURL, rec := newRecordingStub(t, func(_ *http.Request, _ string) (int, string) {
+					return status, `{"error":{"message":"not found"}}`
+				})
+				base := srvURL + "/v1"
+				if loc.remote {
+					base = mappedRemoteURL(srvURL) + "/v1"
+				}
+				in := providers.ValidateInput{
+					ProviderID:   "openai",
+					ProviderName: "OpenAI",
+					BaseURL:      base,
+					APIKey:       "k",
+					ProbeModels:  []string{"gpt-6.1-sol"},
+				}
+				setProtocolField(t, &in, "openai-compatible")
+				res := providers.ValidateKey(context.Background(), in, providers.NoopChecker{})
+				requireStubSeen(t, rec)
+
+				if res.Outcome != providers.OutcomeUnreachable {
+					t.Errorf("HTTP %d from a REACHED host is a warning outcome (unreachable, the save proceeds), got %s (message=%q)",
+						status, res.Outcome, res.Message)
+				}
+				if !strings.Contains(res.Message, "answered, but the address or model was not found") {
+					t.Errorf("HTTP %d from a reached host must carry the documented reached-host sentence; message=%q",
+						status, res.Message)
+				}
+				if !strings.Contains(res.Message, "Check the address and the model name") {
+					t.Errorf("HTTP %d from a reached host must carry the documented remediation sentence; message=%q",
+						status, res.Message)
+				}
+				if strings.Contains(res.Message, "internet connection") {
+					t.Errorf("a host that ANSWERED HTTP %d must not be blamed on the internet; message=%q",
+						status, res.Message)
+				}
+				if strings.Contains(res.Message, "doesn't seem to be running") {
+					t.Errorf("a host that ANSWERED HTTP %d must not be reported as a server that is not running; message=%q",
+						status, res.Message)
+				}
+			})
+		}
 	}
 }

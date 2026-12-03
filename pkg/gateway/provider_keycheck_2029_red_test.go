@@ -665,3 +665,342 @@ func TestPutProvider_Ollama_UnknownModel_NotReportedAsServerDown(t *testing.T) {
 	assert.Contains(t, msg, "not found",
 		"the message must say the address or model was not found; message=%q", msg)
 }
+
+// TestPutProvider_OpenaiNewRowWithoutModel_ProbesFirstRecommendedModel is the
+// tests gate's strengthening of
+// TestPutProvider_NewCatalogRowWithoutModel_ProbesCatalogModel (finding 1):
+// "a model of the row" is not enough. The doc says a built-in provider saved
+// with no model is saved and checked with "the first recommended chat model"
+// (docs/providers-and-models.md) — ADR-068 FR-030/FR-036's Recommended-for-chat
+// rule (active, tool-calling, context window >= 128000, release_date
+// descending, id ascending on ties, at most three). That is a DIFFERENT id
+// than the document-order DefaultProbeModel the key check would fall back to:
+// for the embedded openai row the recommended rule's newest eligible model is
+// gpt-6.1-terra, while DefaultProbeModel picks gpt-4 (context window 8192,
+// excluded by the recommended rule). A regression that probes and stores
+// gpt-4 — a model a real OpenAI account can answer "not found" — must die
+// here. The expected id is re-derived from the served catalog document by
+// expectedRecommendedCandidates, never read off the implementation.
+func TestPutProvider_OpenaiNewRowWithoutModel_ProbesFirstRecommendedModel(t *testing.T) {
+	api := newKeyCheck2029API(t)
+	srvURL, rec := kc2029OpenAIStub(t)
+
+	recommended := expectedRecommendedCandidates(t, "openai")
+	require.NotEmpty(t, recommended,
+		"instrument check: the openai catalog row lists no Recommended-for-chat models")
+	wantModel := recommended[0]
+	require.NotEqual(t, "default", wantModel,
+		"instrument check: the first recommended model must not be the \"default\" placeholder, or this row cannot discriminate")
+	require.NotEqual(t, providers_pkg.DefaultProbeModel("openai"), wantModel,
+		"instrument check: the openai row's first recommended model must differ from the document-order "+
+			"DefaultProbeModel, or the regression this row guards is indistinguishable — revise the row")
+
+	body := `{"api_key":"good","api_base":"` + srvURL + `/v1"}`
+	w := doPutProvider(t, api, "openai", body)
+	require.Equal(t, http.StatusOK, w.Code, "a valid-key save must succeed; body=%s", w.Body.String())
+
+	kc2029RequireSeen(t, rec)
+	posts := rec.postsTo("/v1/chat/completions")
+	require.Len(t, posts, 1, "the save-time key check must probe exactly once; upstream saw %+v", rec.list())
+	assert.Equal(t, wantModel, posts[0].Model,
+		"a new catalog row saved without a model must be probed with its first RECOMMENDED chat model "+
+			"(active, tool-calling, context >= 128000, newest release first), not the document-order DefaultProbeModel")
+
+	raw, err := os.ReadFile(api.homePath + "/config.json")
+	require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	list, _ := stored["providers"].([]any)
+	require.Len(t, list, 1, "the save must persist exactly one provider row; config=%s", string(raw))
+	entry, _ := list[0].(map[string]any)
+	storedModel, _ := entry["model"].(string)
+	assert.Equal(t, wantModel, storedModel,
+		"the stored model must be the first recommended chat model — the same model the key check probed")
+
+	var provider gen.Provider
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &provider))
+	assert.Nil(t, provider.Validation,
+		"the recommended model answered 200, so the key is valid and the save carries no warning; body=%s", w.Body.String())
+}
+
+// TestOnboardingCompleteCustom_AnthropicEndpoint_ProbesMessages is the tests
+// gate's finding 3a: checkOnboardingKey must hand a custom row's protocol to
+// the key check (in.Protocol), so completing setup with a custom endpoint that
+// speaks Anthropic probes the address the chat runtime will use — POST
+// {base minus /v1}/v1/messages with x-api-key and anthropic-version and no
+// Bearer — not the OpenAI-style /chat/completions, which an Anthropic host
+// answers 404 and turns a valid key into a false "unreachable" warning. The
+// closest existing onboarding row is openai-compatible by body and asserts
+// /chat/completions, so it cannot see this.
+func TestOnboardingCompleteCustom_AnthropicEndpoint_ProbesMessages(t *testing.T) {
+	srvURL, rec := kc2029AnthropicStub(t, "k")
+	api, tmpDir := newCustomOnboardingAPI(t, false)
+
+	body := customCompleteBody(srvURL, map[string]string{
+		"endpoint": srvURL,
+		"protocol": "anthropic",
+		"model":    "claude-sonnet-4-6",
+	})
+	w := postComplete(t, api, body)
+	require.Equal(t, http.StatusOK, w.Code,
+		"a valid-key custom Anthropic endpoint must complete setup; body=%s", w.Body.String())
+
+	kc2029RequireSeen(t, rec)
+	posts := rec.postsTo("/v1/messages")
+	if len(posts) != 1 {
+		t.Fatalf("the onboarding key check must probe the Anthropic address POST /v1/messages exactly once; "+
+			"upstream saw: %+v", rec.list())
+	}
+	p := posts[0]
+	if !p.XAPIKey {
+		t.Errorf("POST /v1/messages must carry the key in x-api-key; saw Authorization=%q", p.Authorization)
+	}
+	if !p.AnthropicVersion {
+		t.Errorf("POST /v1/messages must carry the anthropic-version header")
+	}
+	if p.Authorization != "" {
+		t.Errorf("POST /v1/messages must NOT carry an Authorization/Bearer header; saw %q", p.Authorization)
+	}
+	if p.Model != "claude-sonnet-4-6" {
+		t.Errorf("probe body model: want the chosen model claude-sonnet-4-6, got %q", p.Model)
+	}
+
+	resp := decodeResponse(t, w)
+	_, hasWarning := resp["warning"]
+	assert.False(t, hasWarning,
+		"a valid Anthropic key must complete setup without a key warning; body=%s", w.Body.String())
+
+	saved := readSavedConfig(t, tmpDir)
+	require.Len(t, saved.Providers, 1, "exactly one provider row must be saved")
+	assert.Equal(t, "anthropic", saved.Providers[0]["protocol"],
+		"the saved row must carry the protocol the key check was driven with")
+}
+
+// TestOnboardingProbeProvider_CustomAnthropicEndpoint_ProbesMessages is the
+// tests gate's finding 3b: the probe-provider route's customProbeProtocol must
+// pass the request's protocol to the key check, so an Anthropic custom
+// endpoint is probed at POST /v1/messages with x-api-key and no Bearer — the
+// same verdict complete will later act on. A probe that silently falls back to
+// /chat/completions reports a working endpoint as unreachable before the
+// operator has saved anything.
+func TestOnboardingProbeProvider_CustomAnthropicEndpoint_ProbesMessages(t *testing.T) {
+	srvURL, rec := kc2029AnthropicStub(t, "k")
+	api, _ := newCustomOnboardingAPI(t, false)
+
+	prov := map[string]any{
+		"id":       "my-proxy",
+		"auth":     "api_key",
+		"api_key":  "k",
+		"model":    "claude-sonnet-4-6",
+		"api_base": srvURL,
+		"protocol": "anthropic",
+	}
+	b, err := json.Marshal(prov)
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/onboarding/probe-provider",
+		strings.NewReader(string(b)))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	api.HandleOnboardingProbeProvider(w, withFreshInstallConfig(req))
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+
+	kc2029RequireSeen(t, rec)
+	posts := rec.postsTo("/v1/messages")
+	if len(posts) != 1 {
+		t.Fatalf("the probe route must probe the Anthropic address POST /v1/messages exactly once; "+
+			"upstream saw: %+v", rec.list())
+	}
+	if !posts[0].XAPIKey {
+		t.Errorf("POST /v1/messages must carry the key in x-api-key; saw Authorization=%q", posts[0].Authorization)
+	}
+	if posts[0].Authorization != "" {
+		t.Errorf("POST /v1/messages must NOT carry an Authorization/Bearer header; saw %q", posts[0].Authorization)
+	}
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp),
+		"probe response must be JSON (body=%s)", w.Body.String())
+	assert.Equal(t, true, resp["success"],
+		"the valid key must probe successfully; body=%s", w.Body.String())
+	assert.Equal(t, "claude-sonnet-4-6", resp["probed_model"],
+		"the probe must report the model it actually exercised; body=%s", w.Body.String())
+	_, hasValidation := resp["validation"]
+	assert.False(t, hasValidation,
+		"a valid key's probe must return no validation object; body=%s", w.Body.String())
+}
+
+// kc2029RequireZaiAnthropicSecondary is the instrument check for the zai
+// secondary-protocol rows: it reads the catalog ROW's own protocols list (the
+// served document, not providers.CatalogEndpoint — that function is one of the
+// mutants these rows must kill) and fails loudly when the zai row stops
+// listing a secondary anthropic protocol, the state that gives the rows
+// something to pin.
+func kc2029RequireZaiAnthropicSecondary(t *testing.T) {
+	t.Helper()
+	row, ok := providers_pkg.CatalogProvider("zai")
+	require.True(t, ok, "instrument check: the embedded catalog must carry the zai row")
+	offered := false
+	for _, ep := range row.Protocols {
+		if ep.Protocol == catalog.ProtocolAnthropic {
+			offered = true
+		}
+	}
+	require.True(t, offered,
+		"instrument check: the zai catalog row no longer lists a secondary anthropic protocol — "+
+			"the rows below have nothing left to pin and must be re-derived")
+}
+
+// TestZaiSecondaryAnthropicProtocol_ProbedAtItsOwnAddress is the tests gate's
+// finding 3c: a CATALOG row saved with one of its OTHER listed protocols is
+// checked over that protocol (docs/providers-and-models.md). The zai row's
+// catalog document lists anthropic as a secondary protocol, so a zai row saved
+// with protocol anthropic must be probed the way an Anthropic host is asked —
+// POST {base minus /v1}/v1/messages with x-api-key and anthropic-version and
+// no Bearer — on all three surfaces that run the key check: the save itself,
+// the Settings Test button, and a key-only change (which carries no protocol
+// of its own and must fall back to the STORED row's protocol). A resolver that
+// ignores the requested protocol and returns the row's primary
+// (openai-compatible) pair sends every one of these probes to
+// /chat/completions, which the Anthropic-shaped stub answers 404 — the false
+// "unreachable" this issue is about. The saved model is the row's first
+// catalog probe candidate (expectedProbeCandidates, FR-022); the stub accepts
+// any model, so this row pins the address and the headers, not the candidate
+// rule (TestProviderTest_CatalogRow_SavedModelKeepsCatalogCandidates owns
+// candidates).
+func TestZaiSecondaryAnthropicProtocol_ProbedAtItsOwnAddress(t *testing.T) {
+	const providerID = "zai"
+	candidates := expectedProbeCandidates(t, providerID)
+	require.NotEmpty(t, candidates,
+		"instrument check: the zai catalog row lists no probe candidates")
+	savedModel := candidates[0]
+	kc2029RequireZaiAnthropicSecondary(t)
+
+	// requireMessagesProbe asserts the one request the stub saw was the
+	// Anthropic address in the Anthropic shape: exactly one POST
+	// /v1/messages, key in x-api-key, anthropic-version, no Bearer.
+	requireMessagesProbe := func(t *testing.T, rec *kc2029Recorder, what string) {
+		t.Helper()
+		kc2029RequireSeen(t, rec)
+		posts := rec.postsTo("/v1/messages")
+		if len(posts) != 1 {
+			t.Fatalf("%s must probe the secondary protocol's own address POST /v1/messages exactly once; "+
+				"upstream saw: %+v", what, rec.list())
+		}
+		p := posts[0]
+		if !p.XAPIKey {
+			t.Errorf("%s: POST /v1/messages must carry the key in x-api-key; saw Authorization=%q",
+				what, p.Authorization)
+		}
+		if !p.AnthropicVersion {
+			t.Errorf("%s: POST /v1/messages must carry the anthropic-version header", what)
+		}
+		if p.Authorization != "" {
+			t.Errorf("%s: POST /v1/messages must NOT carry an Authorization/Bearer header; saw %q",
+				what, p.Authorization)
+		}
+	}
+
+	t.Run("save_probes_messages", func(t *testing.T) {
+		api := newKeyCheck2029API(t)
+		srvURL, rec := kc2029AnthropicStub(t, "good")
+
+		body := `{"api_key":"good","api_base":"` + srvURL + `","protocol":"anthropic","model":"` + savedModel + `"}`
+		w := doPutProvider(t, api, providerID, body)
+		require.Equal(t, http.StatusOK, w.Code,
+			"a valid-key save must succeed; body=%s", w.Body.String())
+
+		requireMessagesProbe(t, rec, "saving a zai row with its secondary anthropic protocol")
+		if got := rec.postsTo("/v1/messages")[0].Model; got != savedModel {
+			t.Errorf("probe body model: want the saved model %s, got %q", savedModel, got)
+		}
+
+		var provider gen.Provider
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &provider))
+		assert.Nil(t, provider.Validation,
+			"the secondary protocol's probe answered 200, so the key is valid and the save carries no warning; body=%s", w.Body.String())
+
+		raw, err := os.ReadFile(api.homePath + "/config.json")
+		require.NoError(t, err)
+		var stored map[string]any
+		require.NoError(t, json.Unmarshal(raw, &stored))
+		list, _ := stored["providers"].([]any)
+		require.Len(t, list, 1, "the save must persist exactly one provider row; config=%s", string(raw))
+		entry, _ := list[0].(map[string]any)
+		assert.Equal(t, "anthropic", entry["protocol"],
+			"the saved catalog row must persist the secondary protocol it was saved with")
+		_, hasCustom := entry["custom"]
+		assert.False(t, hasCustom,
+			"a catalog row must not gain a custom flag, whichever of its protocols is saved")
+	})
+
+	t.Run("test_button_probes_messages", func(t *testing.T) {
+		api := newKeyCheck2029API(t)
+		srvURL, rec := kc2029AnthropicStub(t, "good")
+		require.NoError(t, api.credStore.Set(providerID+"_API_KEY", "good"))
+		cfgJSON := map[string]any{
+			"version": 1,
+			"agents":  map[string]any{"defaults": map[string]any{}, "list": []any{}},
+			"providers": []any{map[string]any{
+				"model_name":  providerID,
+				"provider":    providerID,
+				"model":       savedModel,
+				"api_base":    srvURL,
+				"protocol":    "anthropic",
+				"api_key_ref": providerID + "_API_KEY",
+			}},
+		}
+		b, err := json.Marshal(cfgJSON)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(api.homePath+"/config.json", b, 0o600))
+
+		w := doProviderTest(t, api, providerID)
+		require.Equal(t, http.StatusOK, w.Code,
+			"provider test must return 200; body=%s", w.Body.String())
+
+		requireMessagesProbe(t, rec, "the Test button on a zai row stored with its secondary anthropic protocol")
+
+		var result gen.OperationResult
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		assert.True(t, result.Success,
+			"the valid key must test successfully over the stored secondary protocol; body=%s", w.Body.String())
+		assert.Nil(t, result.Validation,
+			"a successful probe over the secondary protocol must return no unreachable warning; body=%s", w.Body.String())
+	})
+
+	t.Run("key_only_change_probes_messages", func(t *testing.T) {
+		api := newKeyCheck2029API(t)
+		srvURL, rec := kc2029AnthropicStub(t, "good")
+		require.NoError(t, api.credStore.Set(providerID+"_API_KEY", "good"))
+		seedProviderConfig(t, api, map[string]any{
+			"provider":    providerID,
+			"model":       savedModel,
+			"api_base":    srvURL,
+			"protocol":    "anthropic",
+			"api_key_ref": providerID + "_API_KEY",
+		})
+
+		// A key-only change carries no protocol of its own: the STORED row's
+		// secondary protocol decides the address, exactly as it decides which
+		// address a chat dials.
+		w := doPutProvider(t, api, providerID, `{"api_key":"good"}`)
+		require.Equal(t, http.StatusOK, w.Code,
+			"a key-only change must succeed; body=%s", w.Body.String())
+
+		requireMessagesProbe(t, rec, "a key-only change on a zai row stored with its secondary anthropic protocol")
+
+		var provider gen.Provider
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &provider))
+		assert.Nil(t, provider.Validation,
+			"the key-only re-check over the stored secondary protocol must not warn; body=%s", w.Body.String())
+
+		raw, err := os.ReadFile(api.homePath + "/config.json")
+		require.NoError(t, err)
+		var stored map[string]any
+		require.NoError(t, json.Unmarshal(raw, &stored))
+		list, _ := stored["providers"].([]any)
+		require.Len(t, list, 1, "the re-save must keep exactly one provider row; config=%s", string(raw))
+		entry, _ := list[0].(map[string]any)
+		assert.Equal(t, "anthropic", entry["protocol"],
+			"the key-only change must keep the stored secondary protocol on the row")
+	})
+}
