@@ -101,6 +101,8 @@ export interface PreferencesSaver<E> {
   rejected: string | null
   /** The kinds the last failed PATCH carried (where its failure belongs). */
   failedKinds: readonly string[]
+  /** The kinds the refused (400) PATCH carried: where `rejected` belongs. */
+  rejectedKinds: readonly string[]
   /** §9.1: the stored file is unreadable and the first save must confirm. */
   confirmReplace: boolean
   confirmReplaceYes: () => void
@@ -125,6 +127,9 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
   const [rejected, setRejected] = useState<string | null>(null)
   const [confirmReplace, setConfirmReplace] = useState(false)
   const [failedKinds, setFailedKinds] = useState<readonly string[]>([])
+  // A kept refusal reason stays beside the row it refused, even when a later
+  // save fails for another cause on another row (round 9, N2 variant).
+  const [rejectedKinds, setRejectedKinds] = useState<readonly string[]>([])
   const editsRef = useRef(edits)
   const inFlight = useRef(false)
   const queued = useRef(false)
@@ -166,6 +171,7 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
       // rejected PATCH are dropped (§9.2: any 400 rejects the whole update).
       // A later edit made while it was in flight stays and is still sent (U4).
       setRejected((info.code && REJECT_REASON[info.code]) || REJECT_FALLBACK)
+      setRejectedKinds(Object.keys(sent))
       const left = withoutSent(editsRef.current, sent)
       setAllEdits(left)
       if (isEmpty(left)) {
@@ -193,7 +199,10 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
     queued.current = false
     const sent = editsRef.current
     setStatus('saving')
-    if (!keepRejected) setRejected(null)
+    if (!keepRejected) {
+      setRejected(null)
+      setRejectedKinds([])
+    }
     let again: boolean
     try {
       const next = await updateNotificationPreferences({
@@ -207,10 +216,9 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
       // unreadable asks again.
       unreadableSeen.current = false
       replaceConfirmed.current = false
-      // A follow-up save after a 400 keeps that refusal's reason visible
-      // (keepRejected), so it also keeps where the reason belongs: beside the
-      // refused row, not the row saved now (round 9 N2).
-      if (!keepRejected) setFailedKinds([])
+      // A kept refusal reason has its own rows (rejectedKinds), so this
+      // success clears only the failure rows (round 9 N2).
+      setFailedKinds([])
       setAllEdits(withoutSent(editsRef.current, sent))
       queryClient.setQueryData(NOTIFICATION_PREFERENCES_KEY, next)
       setStatus('saved')
@@ -237,6 +245,7 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
     const current = conflict?.current
     setConflict(null)
     setRejected(null)
+    setRejectedKinds([])
     setStatus('idle')
     setFailedKinds([])
     setAllEdits(empty)
@@ -267,6 +276,7 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
     conflict: conflict !== null,
     rejected,
     failedKinds,
+    rejectedKinds,
     confirmReplace,
     confirmReplaceYes,
     confirmReplaceNo,

@@ -55,6 +55,12 @@ export function hasSaveFailure<E>(saver: PreferencesSaver<E>): boolean {
 }
 
 /**
+ * Which failure lines to show: all of them, only the refusal reason, or only
+ * the others ("Not saved." with Retry, the conflict line).
+ */
+type FailurePart = 'all' | 'rejected' | 'other'
+
+/**
  * The §9.3 failure states of the last save: "Not saved." with Retry (Chief
  * Architect ruling 2026-12-02 17:02Z: the text names only the state), the
  * rejection reason, and the conflict line with Reload settings. The section
@@ -62,11 +68,14 @@ export function hasSaveFailure<E>(saver: PreferencesSaver<E>): boolean {
  * rerun I1: at 375 px the section top can be screens away from that row).
  * Each line is an alert, so it is announced once when it appears.
  */
-export function PreferencesSaveFailure<E>({ saver }: { saver: PreferencesSaver<E> }) {
-  if (!hasSaveFailure(saver)) return null
+export function PreferencesSaveFailure<E>({ saver, part = 'all' }: { saver: PreferencesSaver<E>; part?: FailurePart }) {
+  const showError = part !== 'rejected' && saver.status === 'error'
+  const showRejected = part !== 'other' && saver.rejected !== null
+  const showConflict = part !== 'rejected' && saver.conflict
+  if (!showError && !showRejected && !showConflict) return null
   return (
     <div data-testid="preferences-save-failure" className="flex flex-col gap-[var(--space-2)]">
-      {saver.status === 'error' && (
+      {showError && (
         <div className="flex items-center gap-[var(--space-2)]">
           <span role="alert" className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">
             Not saved.
@@ -76,12 +85,12 @@ export function PreferencesSaveFailure<E>({ saver }: { saver: PreferencesSaver<E
           </Button>
         </div>
       )}
-      {saver.rejected && (
+      {showRejected && (
         <Callout variant="error">
           <CalloutDescription>{saver.rejected}</CalloutDescription>
         </Callout>
       )}
-      {saver.conflict && (
+      {showConflict && (
         <Callout variant="error">
           <CalloutDescription>These settings changed in another tab.</CalloutDescription>
           <CalloutActions>
@@ -135,22 +144,36 @@ export function UnreadableBanner({ onRetry }: { onRetry: () => void }) {
 
 /**
  * Where the last save's failure lines go: next to a row the failed save
- * carried (`failedKinds`; the one changed last when it is among them, so a
- * rejected edit's reason never lands on a later, unrelated row), or at the
- * section top when no shown row matches. Returns the slot to render for one
- * row (`forRow`) and for the top (`atTop`).
+ * carried (the one changed last when it is among them, so a rejected edit's
+ * reason never lands on a later, unrelated row), or at the section top when
+ * no shown row matches. A refusal reason kept through a follow-up save goes
+ * by the refused PATCH's kinds (`rejectedKinds`) and the other failure lines
+ * by the last failed PATCH's kinds (`failedKinds`): a later save that fails
+ * on row B shows "Not saved." under B while A's reason stays under A (round 9,
+ * N2 variant; §9.3 keeps the two states apart). Returns the slot to render
+ * for one row (`forRow`) and for the top (`atTop`).
  */
-export function useFailurePlacement(failure: ReactNode, shownKinds: readonly string[], failedKinds: readonly string[] = []) {
+export function useFailurePlacement<E>(saver: PreferencesSaver<E>, shownKinds: readonly string[]) {
   const [changedKind, setChangedKind] = useState<string | null>(null)
-  let rowKind: string | null = changedKind
-  if (failedKinds.length > 0 && (changedKind === null || !failedKinds.includes(changedKind))) {
-    rowKind = [...failedKinds].reverse().find((kind) => shownKinds.includes(kind)) ?? null
+  const rowFor = (kinds: readonly string[]): string | null => {
+    let rowKind: string | null = changedKind
+    if (kinds.length > 0 && (changedKind === null || !kinds.includes(changedKind))) {
+      rowKind = [...kinds].reverse().find((kind) => shownKinds.includes(kind)) ?? null
+    }
+    return rowKind !== null && shownKinds.includes(rowKind) ? rowKind : null
   }
-  const inRow = rowKind !== null && shownKinds.includes(rowKind)
+  const otherRow = rowFor(saver.failedKinds)
+  const rejectedRow = saver.rejected !== null ? rowFor(saver.rejectedKinds) : otherRow
+  const slot = (row: string | null): ReactNode => {
+    if (otherRow === rejectedRow) return row === otherRow ? <PreferencesSaveFailure saver={saver} /> : null
+    if (row === otherRow) return <PreferencesSaveFailure saver={saver} part="other" />
+    if (row === rejectedRow) return <PreferencesSaveFailure saver={saver} part="rejected" />
+    return null
+  }
   return {
     markChanged: setChangedKind,
-    forRow: (kind: string) => (inRow && kind === rowKind ? failure : null),
-    atTop: inRow ? null : failure,
+    forRow: (kind: string) => slot(kind),
+    atTop: slot(null),
   }
 }
 
@@ -223,9 +246,8 @@ export function NotificationsSection() {
   const saver = useNotificationPreferences(NO_EDITS, toUpdate)
   const prefs = saver.query.data
   const placement = useFailurePlacement(
-    <PreferencesSaveFailure saver={saver} />,
+    saver,
     prefs?.catalogue.map((row) => row.kind) ?? [],
-    saver.failedKinds,
   )
 
   if (saver.query.isPending) return <SectionSkeleton />

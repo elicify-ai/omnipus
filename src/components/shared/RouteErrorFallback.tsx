@@ -6,6 +6,8 @@
 // on every route, not just /agents.
 import { useRouter, type ErrorComponentProps } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
+import { QueryErrorState } from '@/components/ui/query-error-state'
+import { IdentityCheckError } from '@/lib/accountEpoch'
 
 // Both props are optional: RootErrorBoundary (src/main.tsx) renders this
 // outside the router with neither; the router passes both for a route error.
@@ -18,6 +20,12 @@ export function RouteErrorFallback({ error, reset }: Partial<ErrorComponentProps
     // Re-run the route's loaders, then clear the error boundary in place.
     void router?.invalidate()
     reset?.()
+  }
+  // #1604 S1-R7-2: the startup check of who is signed in failed. Nothing
+  // account-specific has started; Retry asks again. No page reload, and no
+  // automatic retry (Chief Architect condition 1, 2026-12-03).
+  if (error instanceof IdentityCheckError) {
+    return <QueryErrorState layout="fill" testId="identity-check-error" message={error.message} onRetry={tryAgain} />
   }
   return (
     <div className="flex flex-col items-center justify-center h-full gap-[var(--space-2-5)] text-center px-[var(--space-3)]">
