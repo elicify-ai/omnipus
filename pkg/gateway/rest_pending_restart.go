@@ -54,7 +54,9 @@ var RestartGatedKeys = []config.ConfigKey{
 	// operator is told, instead of believing a security setting applied when it
 	// has not.
 	config.SandboxWorkspacePathGuard,
-	config.SessionDMScope,
+	// session.dm_scope is NOT listed: the global setting is retired
+	// (omnipus-system-agent spec FR-148), so a saved value must never reach
+	// the restart banner (Settings #1519 follow-up 26).
 	// #1519 FR-036: the filesystem model is read when the sandbox policy is
 	// built at boot (sandbox_apply.go), and the shell network proxy when the
 	// agent loop is built (loop_construct.go) — a saved change to either
@@ -320,6 +322,15 @@ func deepCopyConfig(cfg *config.Config) (*config.Config, error) {
 	if err := json.Unmarshal(raw, &snapshot); err != nil {
 		return nil, fmt.Errorf("pending-restart: failed to unmarshal boot config snapshot: %w", err)
 	}
+	// Agents.Defaults.RestrictToWorkspace is json:"-" (config.go), so the
+	// round-trip above drops it to false. It is the resolved value of the
+	// restart-gated sandbox.workspace_path_guard (environment > saved >
+	// default true) that effectiveRestartGatedValues compares, so it is
+	// carried over by hand. Without this the snapshot always says false: an
+	// install running with the guard on (the default) listed the key as
+	// waiting for a restart from the first boot, and every restart listed it
+	// again (Settings #1519, lane B backend item 3).
+	snapshot.Agents.Defaults.RestrictToWorkspace = cfg.Agents.Defaults.RestrictToWorkspace
 	return &snapshot, nil
 }
 
