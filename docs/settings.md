@@ -158,7 +158,7 @@ Each section and neighbor screen has one job.
 | Settings, Keys & secrets | The credential vault |
 | Settings, Programs | Connected command-line programs such as `gh` and `fly`: their saved token, its account check, custom programs, and whether agents may use them for web-chat work |
 | Settings, Gateway | Bind address, port, gateway token, preview server, log level (locked when the `OMNIPUS_LOG_LEVEL` environment variable sets it); restarting the gateway |
-| Settings, Data & retention | How long chat history and memory are kept, storage numbers, clearing all chat history |
+| Settings, Data & retention | How long chat history and memory are kept, storage numbers, Backup and restore (self-hosted edition), clearing all chat history |
 | Settings, About | Version and build information, including the **Build commit**, or a line saying it is still loading or could not be read. **Copy** puts the system information on the clipboard, with the build commit when it has loaded |
 | Profile | Your name, timezone, font size, password, workspace context, and Chat display (Verbose chat) |
 | Usage | Token totals by period for agent, model and provider; up to 50 sessions by recorded total tokens, independent of the period; cache-hit percentage by agent and provider |
@@ -171,7 +171,7 @@ Old links keep working. An old `?tab=` name opens the section that holds those s
 | `integrations` | Providers |
 | `security` | Protection |
 | `chat` | Profile, Chat display |
-| `backup`, `backups`, `restore` | Data & retention, with the notice "Backup and restore were removed." |
+| `backup`, `backups`, `restore` | Data & retention, at the **Backup and restore** row |
 | `context`, `devices`, `signin`, or a name Settings does not know | Providers |
 
 Device pairing and signed-in browsers are not in Settings at the moment. The installation-wide tool-permission editor and unverified-skill trust control are also temporarily unavailable: neither the new Settings nor [Skills & Tools](skills.md) has replacement controls yet. Existing configured values still apply.
@@ -444,6 +444,13 @@ Three protections are fixed in the code on purpose. They guard against malformed
 
 These values are written only through Settings (or `GET` / `PUT /api/v1/settings/retention`); a whole-configuration `PUT /api/v1/config` that would change them is refused.
 
+**Backup and restore** (self-hosted edition only) sits between the storage numbers and the Danger zone. It has two buttons and no settings of its own:
+
+- **Back up everything** opens the [Export & Import](export-import.md) page with **Everything** chosen: your own agents, workspaces, skills and MCP servers, with their memory and files. Built-in agents and skills are not included; every install has them.
+- **Restore from a backup** opens the Import page with **Replace** already chosen, so items in the backup that already exist here are replaced rather than added as copies. Replace does not put back older versions of notes or files you changed; it only adds the ones that are missing. You can choose another way on the import screen before you confirm. You choose the bundle file, check the preview and confirm.
+
+The bundle holds no stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key you pasted into it goes with the file. The bundle is not a complete copy of the install: for that, stop Omnipus, then copy the data folder and any key file or channel database kept somewhere else ([Backup and restore in the Docker guide](docker.md#backup-and-restore) has the steps). The two buttons show even while the storage numbers are still loading. Searching Settings for "backup" or "restore" leads to this row.
+
 **Clear all chat history** asks for one confirmation and attempts to delete ordinary chats. Main chats and their helper sessions are kept. A running chat is stopped first; a chat that cannot be stopped, read or removed is kept and reported in the result. Deletion cannot be undone.
 
 ## Keys & secrets
@@ -502,7 +509,7 @@ Only a person signed in to the web app can use this tab. Agents, the command lin
 - Usage is measured in tokens. If a provider bill surprises you, the Usage screen tells you which agent and which model drove it, not what it cost.
 - Session retention is 90 days by default, adjustable from 1 to 365 days in Data & retention. Older transcripts are deleted automatically, and that deletion is permanent.
 - **Clear all chat history** in Data & retention attempts to delete ordinary chats. There is no undo; if you need to keep the history, copy the data folder outside the app before clearing it. Main chats are never deleted this way: a main chat (and the helper sessions that belong to it) goes only together with its agent. A chat that is still running is stopped first; if it will not stop, or it cannot be read or removed, it is kept, and the result tells you how many chats were kept and how many main chats were left alone.
-- **Backup and Restore has been removed** from Settings → Data & retention and the API. Existing backup files on disk are not deleted. Use the [Export & Import](export-import.md) page (or the command line) to move agents between installations; packages are not a full backup of the data folder.
+- **Backup and restore** in Data & retention makes a bundle with the Export & Import page; it is not a copy of the whole data folder. The old backup feature and its API routes are gone; backup files it made earlier stay on disk and are not deleted. For a complete copy, stop Omnipus and copy the data folder, plus any key file or channel database kept elsewhere.
 - A sign-in can expire. The provider row shows the state, and signing in again the same way restores it.
 - Changes in Limits apply on the next turn, with no restart; gateway port changes do need a restart.
 - When the `OMNIPUS_LOG_LEVEL` environment variable is set to a value (an empty variable does not count), it outranks the saved log level. **Settings → Gateway** then shows **Log level** locked, names the variable, and offers no change. A script or an agent that tries to change `gateway.log_level` (`PUT /api/v1/config` or the `set_config` tool) is refused with a message naming the variable, and nothing is saved. To change the log level, change or remove the variable and restart Omnipus. `GET /api/v1/config` reports `gateway.log_level_env_override: true` while this is the case.
