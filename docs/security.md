@@ -788,12 +788,12 @@ When the check passes, Omnipus runs exactly the file it checked, by the same pat
 Notification titles and bodies are masked before they are saved and before they are sent to your browser. Masking replaces each recognised secret with `[redacted]`. It recognises:
 
 - every secret value saved in Omnipus that is longer than 3 bytes, also when it appears split across lines or by spaces (a saved value of 3 bytes or fewer is too short to mask without hiding ordinary words, so it is not masked as a saved value);
-- authentication carriers: an `Authorization:` header, a `Bearer` or `Basic` token, and secret-named fields such as `"api_key": "…"` or `token=…`;
+- authentication carriers: the rest of an `Authorization:` or `Proxy-Authorization:` header line; the whole word after `Bearer`, however short; the word after `Basic` when it looks like a credential (it contains a digit, `+`, `/` or `=`, or mixes lower case with a capital after its first letter), so ordinary phrases such as "Basic settings" stay as written; and secret-named fields such as `"api_key": "…"` (escaped quotes inside the value included) or `token=…`;
 - key-shaped tokens such as `sk-…` keys and JSON Web Tokens;
 - partial key echoes that start with a known key prefix (`sk-`, `sk-ant-`, `sk-proj-`, `sk-or-`, `xai-`, `gsk_`, `AIza`, `ghp_`, `github_pat_`, `hf_`);
 - long opaque values: 24 or more letters, digits, `-` or `_` that mix letters and digits.
 
-If masking fails, the text is left out rather than shown unmasked: the title falls back to the kind's plain label and the body is dropped.
+Text that is shortened for a notification, such as a long command in an approval or a long goal, is masked whole before it is shortened, so a cut never leaves part of a secret behind. If masking fails, the text is left out rather than shown unmasked: the title falls back to the kind's plain label and the body is dropped.
 
 **Limit.** Masking recognises known key shapes only. A short fragment with no known prefix — for example the last few characters of a key, such as `…a1b2c3` — cannot be told apart from ordinary text, so it is not masked and is shown as it was received.
 
