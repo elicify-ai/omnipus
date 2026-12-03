@@ -35,6 +35,8 @@ On a narrow screen, where the sidebar lies over the page, the sidebar closes whe
 
 **Delete an entry.** Each entry has its own delete button (the bin icon) next to it. Deleting removes the entry in every open tab.
 
+**Signing out.** Your notifications belong to you. When you sign out, the notification centre and any pop-ups in that browser tab are emptied, and a change or delete that was still on its way is not applied to the next person. Whoever signs in next in the same tab sees only their own notifications and their own notification settings.
+
 **Mark all read** marks every entry read. **Clear all** asks first, then deletes every entry.
 
 Deleting an entry, or clearing all, does **not** answer anything. An approval or a question that is still waiting keeps waiting in its chat; answer it there.

@@ -15,6 +15,7 @@ import { useCallback, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { getNotificationPreferences, updateNotificationPreferences } from '@/lib/api'
+import { getAccountEpoch } from '@/lib/accountEpoch'
 import { NotificationPreferencesConflict as ConflictSchema } from '@/lib/api/generated/schemas'
 import type {
   NotificationPreferences,
@@ -133,6 +134,11 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
   // confirmed retry sends replace_unreadable even though the cached GET still
   // says otherwise.
   const unreadableSeen = useRef(false)
+  // #1604 S1: this screen's edits belong to the user who made them. Once that
+  // user signed out, nothing more is sent, and a late answer writes neither
+  // this screen's state nor the shared preferences cache of the next user.
+  const account = useRef(getAccountEpoch())
+  const sameUser = useCallback(() => getAccountEpoch() === account.current, [])
 
   const setAllEdits = useCallback((next: E) => {
     editsRef.current = next
@@ -175,6 +181,7 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
   }, [setAllEdits])
 
   const send = useCallback(async (keepRejected = false) => {
+    if (!sameUser()) return
     const saved = queryClient.getQueryData<NotificationPreferences>(NOTIFICATION_PREFERENCES_KEY)
     if (!saved) return
     const unreadable = saved.load_state === 'unreadable' || unreadableSeen.current
@@ -194,6 +201,7 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
         replace_unreadable: unreadable && replaceConfirmed.current,
         ...toUpdate(sent, saved),
       })
+      if (!sameUser()) return
       // The server holds these values now; they leave the overlay (U2). The
       // replaced file is readable again, so a file that later becomes
       // unreadable asks again.
@@ -205,12 +213,13 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
       setStatus('saved')
       again = queued.current
     } catch (err) {
+      if (!sameUser()) return
       again = handleFailure(err, sent)
     } finally {
       inFlight.current = false
     }
     if (again && !isEmpty(editsRef.current)) void send(true)
-  }, [queryClient, toUpdate, handleFailure, setAllEdits])
+  }, [queryClient, toUpdate, handleFailure, setAllEdits, sameUser])
 
   const edit = useCallback((change: (edits: E) => E) => {
     setAllEdits(change(editsRef.current))

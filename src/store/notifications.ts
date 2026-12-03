@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 
+import { onAccountChange } from '@/lib/accountEpoch'
+
 import type { NotificationList } from '@/lib/api/generated/openapi-types'
 import type {
   Notification,
@@ -15,11 +17,16 @@ import type {
 // and the four §7.2 frames (created, changed, deleted, cleared) both land
 // here, reconciled by ONE ordering rule on `revision`:
 //
-//   1. An upsert (created / changed) applies unless it is older than the
-//      revision the tab holds for that item. An EQUAL revision is the same
-//      saved change (the server bumps the store revision once per change,
-//      §8.4.1), so re-applying it is a no-op in content; only an OLDER
-//      upsert could roll an item back, and that one is refused.
+//   1. An upsert (created / changed) applies only when its revision is
+//      newer than the revision the tab holds for that item. An EQUAL
+//      revision is the same saved change again (the server bumps the store
+//      revision once per change, §8.4.1), a replay, so it changes nothing:
+//      it must not overwrite local state such as an optimistic read
+//      (review gate U12b). An upsert for an id whose delete is in flight
+//      (`pendingRemovals`) is dropped too: no apply, no pop-up, no
+//      announcement; a failed delete restores the item and refetches the
+//      list, so a change dropped meanwhile is not lost (CA ruling, 3 Dec
+//      2026, choice B).
 //   2. A removal (deleted, each id of cleared) removes the item only when the
 //      removal's revision is newer than the item's, so a late old delete
 //      never removes a re-created item; an absent id is a no-op.
@@ -144,6 +151,9 @@ interface NotificationsStore {
    * removal (a frame, or a list without it) showed the server removed it
    * anyway. A failed call puts back only the rows still held here (U6). */
   pendingRemovals: Record<string, number | 'gone'>
+  /** False between a sign-out and the next sign-in (#1604 S1): the list
+   * belongs to no user then, so frames, lists and restores are refused. */
+  accepting: boolean
   /** The shell's GET /notifications state; `ready` when no shell drives it. */
   listLoad: NotificationListLoad
   /** Re-runs the shell's list query (the Retry of the §8.6 failure states). */
@@ -171,6 +181,10 @@ interface NotificationsStore {
   settleRemoval: (snapshot: RemovedSnapshot) => void
   /** The shell reports its list query state. */
   setListLoad: (load: NotificationListLoad, retry: (() => void) | null) => void
+  /** #1604 S1: the signed-in user changed. `signedIn` false clears the
+   * list, its revision floor and pending removals and refuses input until
+   * `signedIn` true opens the store for the next user. */
+  setAccount: (signedIn: boolean) => void
 }
 
 type State = Pick<NotificationsStore, 'byId' | 'wire' | 'floorList' | 'floorRevision'>
@@ -221,16 +235,23 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
   floorRevision: 0,
   floorList: null,
   pendingRemovals: {},
+  accepting: true,
   listLoad: 'ready',
   retryList: null,
 
   apply: (frame) => {
     let created: NotificationCreatedEvent | null = null
     set((s) => {
+      if (s.accepting === false) return s
       const n = frame.notification
+      // CA ruling 3 Dec 2026 (choice B): this tab is deleting the item; an
+      // upsert for it would bring it back (and a replayed created frame
+      // would pop up). Dropped; a failed delete refetches the list.
+      if (s.pendingRemovals?.[n.id] !== undefined) return s
       const existing = wireOf(s, n.id)
-      // Rule 1: an upsert older than what the tab holds is refused.
-      if (existing && n.revision < existing.revision) return s
+      // Rule 1: an upsert applies only when newer than what the tab holds;
+      // an older or equal one (a replay) is refused.
+      if (existing && n.revision <= existing.revision) return s
       const item = fromWire(n)
       const byId = { ...s.byId, [n.id]: item }
       const wire = { ...s.wire, [n.id]: n }
@@ -255,6 +276,7 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
 
   applyRemoval: (frame) =>
     set((s) => {
+      if (s.accepting === false) return s
       const ids = frame.type === 'notification_deleted' ? [frame.id] : frame.cleared_ids
       // Rule 2: remove only when the removal is newer than the item.
       const gone = ids.filter((id) => {
@@ -292,7 +314,7 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
     let applied = false
     set((s) => {
       // Rule 3: a late, older list is ignored entirely.
-      if (list.revision < floorOf(s)) return s
+      if (s.accepting === false || list.revision < floorOf(s)) return s
       applied = true
       const byId: Record<string, NotifItem> = {}
       const wire: Record<string, Notification> = {}
@@ -383,6 +405,7 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
   restore: (snapshot) => {
     const restored: string[] = []
     set((s) => {
+      if (s.accepting === false) return s
       const ids = snapshot.items.map(({ item }) => item.id)
       const pendingRemovals = withoutPending(s.pendingRemovals, ids)
       // A row already back (a newer upsert) or removed by a newer removal
@@ -415,4 +438,25 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
     set((s) => ({ pendingRemovals: withoutPending(s.pendingRemovals, snapshot.items.map(({ item }) => item.id)) })),
 
   setListLoad: (listLoad, retryList) => set({ listLoad, retryList }),
+
+  setAccount: (signedIn) =>
+    set(signedIn
+      ? { accepting: true }
+      : {
+          byId: {},
+          wire: {},
+          order: [],
+          unreadCount: 0,
+          floorRevision: 0,
+          floorList: null,
+          pendingRemovals: {},
+          accepting: false,
+          listLoad: 'loading',
+          retryList: null,
+        }),
 }))
+
+// #1604 S1: the one place the list follows the signed-in user. Sign-out (or a
+// sign-in as someone else) clears this tab's list and floor; open pop-ups
+// leave with their entries (NotificationPopups removes ids no longer held).
+onAccountChange((signedIn) => useNotificationsStore.getState().setAccount(signedIn))

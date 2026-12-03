@@ -14,6 +14,8 @@ import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import { GodModeCornerDot } from './GodModeIndicators'
 import { queryClient } from '@/lib/queryClient'
 import { fetchTasks, fetchAgents, fetchAppState, fetchNotifications } from '@/lib/api'
+import { getAccountEpoch, onAccountChange } from '@/lib/accountEpoch'
+import { NOTIFICATION_PREFERENCES_KEY } from '@/components/settings/useNotificationPreferences'
 import { useConnectionStore } from '@/store/connection'
 import { useNotificationsStore } from '@/store/notifications'
 import { useUiStore } from '@/store/ui'
@@ -29,6 +31,17 @@ import { panels } from '@/components/panel-shell/registry'
 import { computeAppMetrics } from './appShellViewport'
 
 // US-4: Application shell — sidebar + main content area
+// #1604 S1: the cached notification list and preferences belong to the user
+// who loaded them. When that user is gone (sign-out, or a sign-in as someone
+// else), both cache entries go with them, so the next user's shell loads its
+// own list fresh instead of riding the previous user's cached answer. The
+// store itself clears on the same signal (src/store/notifications.ts).
+onAccountChange((signedIn) => {
+  if (signedIn) return
+  queryClient.removeQueries({ queryKey: ['notifications'] })
+  queryClient.removeQueries({ queryKey: NOTIFICATION_PREFERENCES_KEY })
+})
+
 export function AppShell() {
   const connectionError = useConnectionStore((s) => s.connectionError)
   const reconnect = useConnectionStore((s) => s.reconnect)
@@ -72,6 +85,11 @@ export function AppShell() {
     queryKey: ['notifications'],
     queryFn: async () => {
       const store = useNotificationsStore.getState()
+      // #1604 S1: a list fetched for a user who has signed out since (for
+      // example Alice's request answering after Bob signed in) is dropped: it
+      // never fills the store or sets its load state.
+      const account = getAccountEpoch()
+      const stillSameUser = () => getAccountEpoch() === account
       try {
         // Review gate U8: the list is ready only when the store applied it.
         // A list older than what the tab holds (a frame overtook the request)
@@ -80,8 +98,10 @@ export function AppShell() {
         // (or load) and offers Retry instead of calling an unapplied list
         // ready.
         let list = await fetchNotifications()
+        if (!stillSameUser()) return list
         if (!store.hydrate(list)) {
           list = await fetchNotifications()
+          if (!stillSameUser()) return list
           if (!store.hydrate(list)) {
             store.setListLoad('failed', retryNotifications)
             return list
@@ -90,7 +110,7 @@ export function AppShell() {
         store.setListLoad('ready', retryNotifications)
         return list
       } catch (err) {
-        store.setListLoad('failed', retryNotifications)
+        if (stillSameUser()) store.setListLoad('failed', retryNotifications)
         throw err
       }
     },
