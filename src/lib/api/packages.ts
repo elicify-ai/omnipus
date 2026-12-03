@@ -25,6 +25,7 @@ import {
   PackageImportUndoneDetails as PackageImportUndoneDetailsSchema,
   PackageImportUndoResult as PackageImportUndoResultSchema,
   PackageImportState as PackageImportStateSchema,
+  PackageImportList as PackageImportListSchema,
 } from './generated/schemas'
 import type { ZodType } from 'zod'
 import { request, requestResponse, type RequestOptions } from './http'
@@ -432,6 +433,8 @@ export function fileNameFromDisposition(header: string | null): string {
 export type PackageImportPlanRequest = components['schemas']['PackageImportPlanRequest']
 export type PackageImportState = components['schemas']['PackageImportState']
 export type PackageImportUndoResult = components['schemas']['PackageImportUndoResult']
+export type PackageImportList = components['schemas']['PackageImportList']
+export type PackageImportSummary = components['schemas']['PackageImportSummary']
 
 /**
  * Where the page goes after a failed apply (base Part 3 rows, GBR2-09):
@@ -510,6 +513,16 @@ export async function undoPackageImport(stagingId: string, reauthToken: string):
     undefined,
     NO_REPLAY,
   )
+}
+
+/**
+ * The imports still inside the 7 days Undo is offered, newest first
+ * (GET /packages/imports, contract 093d3dd87, CA ruling on wireframe Q2).
+ * Writes nothing. The Earlier imports box takes it as its listImports prop.
+ */
+export async function listPackageImports(): Promise<PackageImportList> {
+  void PackageImportListSchema
+  throw new Error('RED stub: listPackageImports is not built yet')
 }
 
 /** The readback of one import (I33): its state and, while committed, undo_until. Writes nothing. */

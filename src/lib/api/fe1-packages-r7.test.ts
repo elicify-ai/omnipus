@@ -28,12 +28,14 @@ import {
   classifyApplyOutcome,
   getPackageImport,
   isReauthRequired,
+  listPackageImports,
   packageBaseErrorText,
   packageErrorText,
   packageErrorTextFor,
   replanPackageImport,
   undoAnswerKind,
   undoPackageImport,
+  type PackageImportList,
   type PackageImportPreview,
   type PackageImportState,
   type PackageImportUndoResult,
@@ -226,6 +228,67 @@ describe('getPackageImport — GET readback (I33)', () => {
     mockFetch(() => jsonResponse(200, { state: 'gone' }))
     await expect(getPackageImport('S1')).rejects.toBeInstanceOf(ApiSchemaError)
     expect(calls()).toHaveLength(1)
+  })
+})
+
+// Additive contract 093d3dd87 (CA ruling on wireframe Q2): GET /packages/imports,
+// operationId listPackageImports, PackageImportList. Writes nothing.
+function importList(): PackageImportList {
+  return {
+    imports: [
+      {
+        id: 'S2',
+        imported_at: '2026-12-03T10:00:00Z',
+        undo_until: '2026-12-10T10:00:00Z',
+        state: 'committed',
+        counts: { agent: 2, skill: 1 },
+      },
+      {
+        id: 'S1',
+        imported_at: '2026-12-02T10:00:00Z',
+        undo_until: '2026-12-09T10:00:00Z',
+        state: 'undone',
+        counts: {},
+      },
+    ],
+  }
+}
+
+describe('listPackageImports — GET /packages/imports (contract 093d3dd87)', () => {
+  it('reads the list with GET, no body, and returns it parsed in server order', async () => {
+    mockFetch(() => jsonResponse(200, importList()))
+    const out = await listPackageImports()
+    expect(out).toEqual(importList())
+    const [[url, init]] = calls()
+    expect(url.endsWith('/api/v1/packages/imports')).toBe(true)
+    expect(String(init?.method ?? 'GET').toUpperCase()).toBe('GET')
+    expect(init?.body ?? null).toBeNull()
+  })
+
+  it('an empty list is a valid answer', async () => {
+    mockFetch(() => jsonResponse(200, { imports: [] }))
+    await expect(listPackageImports()).resolves.toEqual({ imports: [] })
+  })
+
+  it.each([
+    ['an unknown state', { imports: [{ ...importList().imports[0], state: 'gone' }] }],
+    ['a missing id', { imports: [{ ...importList().imports[0], id: undefined }] }],
+    ['a negative count', { imports: [{ ...importList().imports[0], counts: { agent: -1 } }] }],
+    ['no imports field', {}],
+  ])('a 200 with %s rejects with ApiSchemaError after one request', async (_name, body) => {
+    mockFetch(() => jsonResponse(200, body))
+    await expect(listPackageImports()).rejects.toBeInstanceOf(ApiSchemaError)
+    expect(calls()).toHaveLength(1)
+  })
+
+  it.each([
+    [501, 'not_built'],
+    [503, 'dev_bypass'],
+  ])('a %i answer rejects as an ApiError with its status', async (status, code) => {
+    mockFetch(() => jsonResponse(status, { error: 'server text', code }))
+    const err = await listPackageImports().catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).status).toBe(status)
   })
 })
 
