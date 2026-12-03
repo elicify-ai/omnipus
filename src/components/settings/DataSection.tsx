@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { ReadErrorCallout } from './ReadErrorCallout'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Database, Trash } from '@phosphor-icons/react'
@@ -20,6 +21,13 @@ import {
 import { useUiStore } from '@/store/ui'
 import { settingsRow } from './settingsSections'
 import { useReturnFocus } from './useReturnFocus'
+import { currentIdentityMode } from '@/lib/api/identityMode'
+import type { ExportImportSearch } from '@/routes/_app/export-import'
+
+// The two addresses of B7S-01: Export with Everything chosen, and Import
+// with Replace pre-chosen (founder Q126 B, a front-end default only per the CA).
+const BACKUP_SEARCH: ExportImportSearch = { wizard: 'export', step: 'choose', scope: 'everything' }
+const RESTORE_SEARCH: ExportImportSearch = { wizard: 'import', mode: 'replace' }
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -34,6 +42,9 @@ export function DataSection() {
   const { addToast } = useUiStore()
   const queryClient = useQueryClient()
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  const navigate = useNavigate()
+  // Backup and restore (founder Q109 A, #1094 B7S-01/02): self-hosted only.
+  const selfHosted = currentIdentityMode() === 'local'
 
   const {
     data: stats,
@@ -88,10 +99,6 @@ export function DataSection() {
     onError: (err: unknown) => addToast({ message: getErrorMessage(err, 'Clear failed'), variant: 'error' }),
   })
 
-  const isLoading = statsLoading
-
-  if (isLoading) return <div className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">Loading storage…</div>
-
   return (
     <div className="space-y-[var(--space-4)]" {...settingsRow('Storage')}>
       <div className="flex items-center justify-between">
@@ -116,6 +123,9 @@ export function DataSection() {
             data-testid="storage-stats-load-error"
           />
         )}
+        {/* B7S-07 (grill B7-11): the loading line covers only the storage
+            counts; the rest of the section does not wait for them. */}
+        {statsLoading && <p role="status" className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">Loading storage…</p>}
         <div className="grid grid-cols-3 gap-[var(--space-2-5)]">
           <StatBox
             icon={<Database size={16} />}
@@ -132,6 +142,39 @@ export function DataSection() {
           />
         </div>
       </section>
+
+      {/* Backup and restore (founder Q109 A, #1094 B7S-01, CA F1): two buttons
+          that only open Export with Everything chosen, or Import. No route,
+          request or state of their own. */}
+      {selfHosted && (
+        <>
+          <Separator />
+          <section className="space-y-[var(--space-2-5)]" {...settingsRow('Backup and restore')}>
+            <div>
+              <h3 className="font-headline font-bold text-base text-[var(--color-secondary)]">Backup and restore</h3>
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
+                Save your agents, workspaces, skills, MCP servers, memory and files to one file, or restore them from one. The file holds no stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key pasted into it goes too. This file is not a complete copy of the install. For a complete copy, stop Omnipus, then copy the data folder and any key file or channel database that is kept somewhere else. The steps are in Backup and restore in the Docker guide.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-[var(--space-2)]">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void navigate({ to: '/export-import', search: BACKUP_SEARCH })}
+              >
+                Back up everything
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void navigate({ to: '/export-import', search: RESTORE_SEARCH })}
+              >
+                Restore from a backup
+              </Button>
+            </div>
+          </section>
+        </>
+      )}
 
       <Separator />
 

@@ -4,8 +4,8 @@
  * Test Implementation Order row 18 (FR-003, Dataset D-3, SC-001): every old
  * `tab=` value opens the section D-3 lists; an unknown or differently cased
  * value, and the hidden `signin`/`devices`, open Providers without an
- * error; `backup`/`backups`/`restore` show "Backup and restore were
- * removed." in Data & retention; `chat` opens Profile at Chat display; the
+ * error; `backup`/`backups`/`restore` open Data & retention at the
+ * Backup and restore row (FR-003 amended 2026-12-03, founder Q109 A); `chat` opens Profile at Chat display; the
  * legacy God Mode focus link lands on Protection.
  *
  * Harness: the REAL routeTree in a REAL router (memory history) — the
@@ -22,10 +22,11 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup } from '@testing-library/react'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { routeTree } from '@/routeTree.gen'
+import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -157,10 +158,29 @@ describe('D-3 — old and new section links land in the right place', () => {
     ).toBeInTheDocument()
   })
 
-  it('D3 row 11: backup shows the removal notice in Data & retention', async () => {
+  // D-3 row 11 / FR-003 as amended 2026-12-03 (founder Q109 A, Export /
+  // Import #1094 B7S-06): backup, backups and restore open Data & retention
+  // at the Backup and restore row, without the old "removed" notice.
+  it.each(['backup', 'backups', 'restore'])('D3 row 11 (amended): %s lands at the Backup and restore row in Data & retention, no notice', async (tab) => {
+    rememberIdentityMode('local')
+    try {
+      await openSettings(`?tab=${tab}`)
+      await expectSection('Data & retention')
+      const button = await screen.findByRole('button', { name: 'Back up everything' }, { timeout: 5000 })
+      const row = button.closest('[data-settings-row="backup-and-restore"]')
+      expect(row, 'the buttons sit in the Backup and restore row').not.toBeNull()
+      await waitFor(() => expect(row).toHaveAttribute('aria-current', 'true'))
+      expect(screen.queryByText('Backup and restore were removed.')).not.toBeInTheDocument()
+    } finally {
+      rememberIdentityMode(undefined)
+    }
+  })
+
+  it('D3 row 11 (amended): outside the self-hosted edition backup opens Data & retention with no notice', async () => {
     await openSettings('?tab=backup')
     await expectSection('Data & retention')
-    expect(screen.getByText('Backup and restore were removed.')).toBeInTheDocument()
+    expect(screen.queryByText('Backup and restore were removed.')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back up everything' })).not.toBeInTheDocument()
   })
 
   it('D3 row 12: the legacy God Mode focus link lands on Protection', async () => {
