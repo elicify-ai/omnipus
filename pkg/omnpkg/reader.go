@@ -409,8 +409,8 @@ func fileOwners(m *Manifest) (map[string]string, error) {
 // failure. It takes no staging slot and writes nothing else. The CLI passes
 // a 0700 temp folder; the gateway a run folder under backups/.exports/.
 //
-// Each kind's Check over a DiskPayloadSource joins here with
-// payload_disk.go (BE2, next step).
+// Each registered kind's Check runs over a DiskPayloadSource on the
+// unpacked files.
 func VerifyFile(ctx context.Context, path, workDir string) (rep *VerifyReport, err error) {
 	payloadDir := filepath.Join(workDir, "payload")
 	if err = os.Mkdir(payloadDir, 0o700); err != nil {
@@ -434,7 +434,34 @@ func VerifyFile(ctx context.Context, path, workDir string) (rep *VerifyReport, e
 	if err = checkRecordIdentityOnDisk(x.Manifest, payloadDir); err != nil {
 		return nil, err
 	}
+	if err = checkKindsOnDisk(x.Manifest, payloadDir); err != nil {
+		return nil, err
+	}
 	return &VerifyReport{FilesVerified: sortedFileNames(x.Manifest.Files)}, nil
+}
+
+// checkKindsOnDisk runs each registered kind's Check over a DiskPayloadSource
+// on the unpacked files (DLJ-7); an integrity error any Check met while
+// reading fails the verify even if the kind returned nil (DLJ-18 (4)).
+func checkKindsOnDisk(m *Manifest, payloadDir string) error {
+	src, err := OpenDiskPayload(payloadDir, m)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	for _, el := range m.Elements {
+		k, ok := KindOf(el.Type)
+		if !ok {
+			continue
+		}
+		if err = k.Check(el, m, src); err != nil {
+			return err
+		}
+		if err = src.IntegrityErr(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // checkRecordIdentityOnDisk runs the landed record identity rule over the
