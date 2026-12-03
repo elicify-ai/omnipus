@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
+import { useSignInCheckPending } from '@/lib/authLogout'
 import { Link, useRouter } from '@tanstack/react-router'
 import {
   X,
@@ -190,6 +191,9 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
   const agentId = agentIdProp ?? editAgentId
   const isOpen = agentId !== null
   const smAndUp = useSmAndUp()
+  // #1096 FR-097: while a 401's sign-in recheck runs (or a forced sign-out
+  // is under way) a failed workspace read shows as loading, not as an error.
+  const checkingSignIn = useSignInCheckPending()
 
   const queryClient = useQueryClient()
 
@@ -2167,9 +2171,9 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
           <WarningCircle size={16} weight="fill" className="text-[var(--color-error)] shrink-0 mt-[var(--space-0-5)]" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-error)]">
-              {isWorkspaceLoading ? 'Loading workspace…' : 'Failed to load workspace'}
+              {isWorkspaceLoading || checkingSignIn ? 'Loading workspace…' : 'Failed to load workspace'}
             </p>
-            {isWorkspaceError && (
+            {isWorkspaceError && !checkingSignIn && (
               <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
                 Heartbeat settings cannot be saved until the workspace reloads. Check your connection and retry.
               </p>
