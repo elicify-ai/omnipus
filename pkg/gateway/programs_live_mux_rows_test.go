@@ -92,6 +92,7 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/sessions/all
 /api/v1/settings/context
 /api/v1/settings/memory
+/api/v1/settings/retention
 /api/v1/settings/third-party-agents
 /api/v1/skills
 /api/v1/skills/

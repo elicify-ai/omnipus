@@ -1,10 +1,9 @@
 title: PackageExportPlanRequest
 description: >
   Request body of POST /api/v1/packages/export/plan (the export review, epic
-  #1094 slice B1). B1 accepts scope "agents" and exactly one agent ID; any
-  other count is refused by the server with 400 export_selection_invalid (not
-  by this schema), so later slices can add several agents and other scopes
-  without breaking this shape.
+  #1094 slices B1 and B2). Scope "agents" with 1 to 50 distinct agent IDs; no
+  ID, more than 50 or the same ID twice is refused by the server with 400
+  export_selection_invalid (not by this schema).
 type: object
 required:
   - scope
@@ -19,7 +18,7 @@ properties:
     example: agents
   agent_ids:
     type: array
-    description: IDs of the agents to review (exactly one in B1).
+    description: IDs of the agents to review (1 to 50, distinct).
     items:
       type: string
     example:

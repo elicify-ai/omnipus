@@ -92,7 +92,8 @@ import type {
   GlobalToolPolicies,
   ToolPolicy,
   ChannelEntry,
-  RetentionConfig,
+  RetentionSettings,
+  RetentionSettingsUpdate,
   RetentionSweepResult,
   SandboxConfig,
   SandboxStatus,
@@ -182,7 +183,7 @@ import type {
   WorkspaceInstructionsResponse,
   WorkspaceInstructionsRequest,
   TokenUsageSummary,
-  // ADR-066 D9 — global context-budget settings (Settings → Models):
+  // ADR-066 D9 — global context-budget settings (Settings → Limits):
   ContextSettings,
   ContextSettingsUpdate,
   ContextModelOverride,
@@ -284,7 +285,8 @@ export type {
   GlobalToolPolicies,
   ToolPolicy,
   ChannelEntry,
-  RetentionConfig,
+  RetentionSettings,
+  RetentionSettingsUpdate,
   RetentionSweepResult,
   SandboxConfig,
   SandboxStatus,
@@ -373,7 +375,7 @@ export type {
   WorkspaceInstructionsResponse,
   WorkspaceInstructionsRequest,
   TokenUsageSummary,
-  // ADR-066 D9 — global context-budget settings (Settings → Models):
+  // ADR-066 D9 — global context-budget settings (Settings → Limits):
   ContextSettings,
   ContextSettingsUpdate,
   ContextModelOverride,

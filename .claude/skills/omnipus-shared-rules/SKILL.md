@@ -5,7 +5,7 @@ description: Baseline procedure for every Omnipus dev-team role — the fifteen 
 
 # Omnipus Shared Rules
 
-Last reviewed: 2026-10-29 — trunk-based landing branches, own-tests rule, failing-run log as RED proof
+Last reviewed: 2026-12-02 — start-the-app-for-a-look recipe
 
 Process version: 2026-10-29.1
 
@@ -135,6 +135,81 @@ to the section instead of copying it, so there is one source per fact.
 - Deep "is this really not our failure" diagnosis (narrowing by commit window, forcing a
   suspected timing deterministic, checking what a binary actually links): load
   `omnipus-failure-triage` on a failure dispatch — it is not preloaded here.
+
+### Start the app for a look
+
+For the visual check (screens at 375, 768 and 1280 px) you need a real gateway with the
+SPA embedded, on **your own port and your own data folder**. Never point a look at a live
+or shared instance, at `~/.omnipus`, or at `/tmp/omnipus-ci` (the CI binary and the
+suite's default-binary path). Run it from your own worktree. `<slot-runner>` is the slot
+runner from the bullet above; building is heavy, starting the gateway is not.
+
+```bash
+LOOK=<absolute scratch folder, e.g. /workspace/scratch/visual-BRANCH>; mkdir -p "$LOOK/home"
+# 1. SPA, then copy it into the embed target (make spa-embed minus its npm ci)
+<slot-runner> npm run build                    # writes dist/spa
+rm -rf pkg/gateway/spa && cp -r dist/spa pkg/gateway/spa   # agent-guard: allow
+ls -A pkg/gateway/spa/assets   # agent-guard: allow  (must list files; an empty folder embeds a blank page)
+# 2. binary: the tags and CGO setting are mandatory; output stays inside the worktree
+<slot-runner> env CGO_ENABLED=0 go build -tags goolm,stdjson -o build/omnipus-look ./cmd/omnipus/
+# 3. own port, own home, started directly (not through the slot runner)
+PORT=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
+printf '{\n  "version": 1,\n  "gateway": { "port": %s }\n}\n' "$PORT" > "$LOOK/home/config.json"
+OMNIPUS_HOME="$LOOK/home" OMNIPUS_BEARER_TOKEN='' nohup build/omnipus-look start > "$LOOK/gateway.log" 2>&1 &
+echo $! > "$LOOK/gateway.pid"
+for i in $(seq 60); do curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null && break; sleep 1; done
+```
+
+- **Why these steps.** `make build` also runs `npm ci` and `go generate ./...`: the first
+  can replace a shared `node_modules`, the second is whole-module, and no `//go:generate`
+  directive exists in the tree at this revision (checked by grep), so skipping it loses
+  nothing. A stub embed folder (root `CLAUDE.md`, "SPA embed stub trap") compiles but
+  shows a blank page, so a look needs the real build. A fresh data folder creates its own
+  `master.key` (`pkg/credentials/keymgr.go::Unlock`, mode 4), so no master key is needed.
+  `build/` and `dist/` are gitignored; if a runner job leaves no `build/omnipus-look`
+  behind, rerun that one step with `--local`.
+- **Sign in the way a user does; do not set `dev_mode_bypass`.** The e2e suite sets it
+  (`tests/e2e/global-setup.ts::validateOrSeedGatewayConfig`), but under bypass admin and
+  person-only routes answer 503/403 (`pkg/gateway/middleware/bypass_gate.go::RequireNotBypass`,
+  `person_session.go::personSessionRefusal`) and the SPA hides controls
+  (`AppState.dev_mode_bypass`), so the screens would not look like a user's. Bypass also does
+  not sign the SPA in: `/api/v1/state` is optional-auth, so it reports `signed_in: false`
+  and `src/routes/-authenticatedBeforeLoad.ts::authenticatedBeforeLoad` redirects to `/login`.
+- **Create the admin once** with `POST /api/v1/onboarding/complete` (CSRF-exempt, optional
+  auth in local mode: `pkg/gateway/auth_mode.go::localAuthMode`). Body as in
+  `.github/workflows/pr.yml` ("Complete onboarding via API"):
+  `{"provider":{"id":..,"auth_method":"api_key","api_key":..,"model":..,"endpoint":..},"admin":{"username":"admin","password":"admin123"}}`.
+  200 is fresh, 409 already done; the limit is 3 per minute. The gateway **probes the key
+  for real** and only a provider-confirmed bad key blocks (`pkg/gateway/rest_onboarding.go`),
+  so a fake key sent to the real vendor fails. Pick one: (a) no paid call: start a loopback
+  mock that answers `GET /models` (and `/v1/models`) and `POST /chat/completions` like
+  `tests/e2e/fixtures/scripted-reply-provider.ts::startScriptedReplyProvider`, and pass its
+  URL as `endpoint`, with the `fallback` provider and model of `tests/e2e/e2e-model.json`
+  and a placeholder key (the suite's is `tests/e2e/fixtures/gateway-process.ts::MOCK_PROVIDER_KEY`);
+  (b) a provider and model the founder consented to for this run (root `CLAUDE.md`, "UAT
+  provider/model"), key read from the environment and sent with Node `fetch`, never printed
+  and never through a Playwright request (`tests/e2e/fixtures/onboard-via-api.ts`, header).
+- **Then sign in.** Route A (MCP browser): open `http://127.0.0.1:$PORT/login` and fill
+  `login-username` / `login-password` (`src/routes/login.tsx`). Route B (script): do what the
+  suite does: `POST /api/v1/auth/login` (CSRF-exempt) through an `APIRequestContext`,
+  `ctx.storageState({ path })` to a file under `$LOOK`, and open every page with that
+  `storageState` (`tests/e2e/global-setup.ts::globalSetup`; `playwright.config.ts` reads
+  `OMNIPUS_AUTH_FILE` and `OMNIPUS_URL`). Do not run the repo's own `playwright.config.ts`
+  for a look: its global setup demands live model keys (`global-setup.ts::preflightCheck`).
+  Use your own small config under `$LOOK`.
+- **Stop it by PID, nothing else.** `kill "$(cat "$LOOK/gateway.pid")"`, wait up to 10 s
+  (the suite's grace, `tests/e2e/fixtures/gateway-process.ts::STOP_GRACE_MS`), then `kill -9`
+  that same PID only if `kill -0` still succeeds. Stop the mock the same way, from its own
+  PID. Never `pkill -f` a command string (a worker's brief sits in its argv). Delete
+  `$LOOK/home` only after the process has exited.
+- **Open points (not confirmed from the repo).** No checked-in script does the whole recipe;
+  this one was derived from the sources above and was not run end to end by its author.
+  Unconfirmed: whether every slot runner accepts the `env CGO_ENABLED=0` prefix; whether a
+  loopback `endpoint` is accepted by a local-edition binary without an SSRF allow-list entry
+  (the suite adds `sandbox.ssrf.allow_internal` for loopback in
+  `gateway-process.ts::create`; add the same to `config.json` if onboarding refuses the
+  endpoint); and the exact Mac slot-runner invocation (personal layer). Report a failing
+  step with its exact error; never skip the look.
 
 ## Contracts and wire types
 

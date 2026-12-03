@@ -100,6 +100,11 @@ type SandboxApplyResult struct {
 	BackendName string
 	// Mode is the resolved mode after CLI/config/legacy mapping.
 	Mode sandbox.Mode
+	// CLIMode is the --sandbox value this process started with ("" for no
+	// flag). A restart re-execs with the same argv, so the mode a restart
+	// would run is resolveMode(CLIMode, saved mode, …) — what the Settings
+	// screen and pending-restart report (#1519 S-04, S-08).
+	CLIMode string
 	// DisabledBy identifies the source of a Mode=Off decision: "cli_flag",
 	// "config", or "kernel_unsupported". Empty when Mode is enforce or
 	// permissive.
@@ -383,6 +388,7 @@ func (as *applySandboxState) resolveModeAndBackend() (*SandboxApplyResult, bool,
 		Backend:     as.backend,
 		BackendName: as.backendName,
 		Mode:        as.mode,
+		CLIMode:     as.opts.CLIMode,
 	}
 	// DisabledBy answers "what turned the sandbox OFF" and its own doc says
 	// it is empty for enforce and permissive. resolveMode returns the SOURCE

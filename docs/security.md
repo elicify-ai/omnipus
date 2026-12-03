@@ -25,23 +25,15 @@ For example: `write_file` is set to Ask. With Auto-approve off, every file write
 
 ### Set tool policies
 
-1. Open **Settings**, then select **Security**. You see the security health summary and the main protection settings.
-2. Open **Advanced / technical details**, then **Tool Access — Global Policies**. Choose Allow, Ask or Deny for each tool. Changes save immediately using your signed-in session, with no second password prompt. Changing a tool to **Allow** can enable it for every agent that follows the global setting; stricter per-agent **Ask** or **Deny** settings still apply. This exception does not remove the existing confirmation checks on Integrations, Providers, Sandbox, Credentials or Performance saves.
-3. To tighten one agent, open that agent's **Tools & Permissions** panel. An agent's setting can only be stricter than the global one, never looser. See [tools](tools.md) for how the two combine.
+The installation-wide tool-permission editor and the unverified-skill trust control are temporarily unavailable in the web app until the Skills & Tools update lands. Neither is in the new Settings, and Skills & Tools has no replacement controls yet. Existing configured values still apply.
 
-A global policy change must also be applied to running agents. If the save result
-says the settings were saved but could not be applied, the saved change has not
-been undone, but running agents may still use the previous permissions. Retry
-applying the change, or restart Omnipus before relying on it. The global-policy
-API returns HTTP 503 for this result, rather than reporting a successful update.
+To tighten one agent, open that agent's **Tools & Permissions** panel. This does not change the installation-wide ceiling: an agent's setting can only be stricter, never looser. See [tools](tools.md) for how the two combine.
 
-The global policy auto-save indicator shows the server's recovery message for
-this result, not just a generic server-unavailable message. It remains an error,
-not a successful-save confirmation.
+For scripts, saving a global policy and applying it to running agents are separate steps. A saved-but-not-applied response from `PUT /api/v1/security/tool-policies` means running agents may still use the previous policies. See [Replacing tool policies through the API](tools.md#replacing-tool-policies-through-the-api) for the response and recovery steps. There is no global-policy auto-save indicator in the current web app.
 
 On a new installation the shell tool, `bash`, is set to **Ask**.
 
-On a new installation `install_skill` is also set to **Ask**: you approve each skill install, and the card keeps appearing even with Auto-approve on (see the always-ask list below). An installation that already saved `install_skill` as Allow keeps that setting; change it in **Tool Access — Global Policies** if you want the prompt.
+On a new installation `install_skill` is also set to **Ask**: you approve each skill install, and the card keeps appearing even with Auto-approve on (see the always-ask list below). An installation that already saved `install_skill` as Allow keeps that setting. The temporary absence of the installation-wide editor does not reset it.
 
 ### Turn Auto-approve on or off
 
@@ -49,12 +41,12 @@ Auto-approve can be set in two places. On a new installation it is **on** global
 
 | Where | What it does | Example |
 |---|---|---|
-| **Settings → Security → Auto-approve** | The default for every agent and chat. Changing it asks you to confirm and re-type your password. | You turn it off. Every tool set to Ask now prompts every time, in every chat. |
+| **Settings → Protection → Auto-approve** | The default for every agent and chat. It carries a **Password** badge: a change waits for **Save changes**, which asks you to re-type your password once (with the prompt-injection Defense level and the rate limits, if you changed them too; those two need no password of their own). When you sign in through omnipus.ai, it asks for a confirmation instead of the password. Turning God Mode on or off does not save it. | You turn it off. Every tool set to Ask now prompts every time, in every chat. |
 | The **Auto** switch next to the message box in a chat | Turns Auto-approve on or off for that chat. You can flip it before typing anything — a brand-new chat has no conversation yet, so the switch records your choice and applies it from your very first message, before any tool call in that first turn runs. In a chat that is already running, a flip applies from the agent's very next tool call, not just your next typed message — even mid-turn, while the agent is still working. A prompt that is already open when you flip the switch is not resolved for you; it has already asked, and stays open until you answer it. | Auto-approve is off globally, but you are watching this chat closely. You switch it on before typing your first message, and that first message already runs under it. In a chat that is already going, you switch it on mid-turn and the agent's next tool call already runs under it. |
 
-On the Security screen, the switch carries this description:
+In **Settings → Protection**, the Auto-approve switch carries this description:
 
-> Tools set to “Ask” run without a prompt when it's safe: they stay inside your workspace.
+> Tools set to “Ask” run without a prompt when it's safe: reading, listing and searching run anywhere except Omnipus's protected files, and writing runs without a prompt only inside your workspace and the folders mounted into it. Each chat can still turn it off with its Auto button.
 
 Below the switch, **Always asks when set to Ask** is a collapsed list — click it to expand. It groups the fixed list of tools that keep asking whenever they're set to Ask, even with Auto-approve on:
 
@@ -113,7 +105,7 @@ There is no mode badge in the chat header. The composer has one labelled **Auto*
 
 ### God Mode
 
-God Mode is Omnipus's strongest override. It is one switch for the whole gateway, not a per-agent or per-chat setting — turning it on applies to every agent and every conversation at once. Change it under **Settings**, **Gateway**, **Danger zone**.
+God Mode is Omnipus's strongest override. It is one switch for the whole gateway, not a per-agent or per-chat setting — turning it on applies to every agent and every conversation at once. Change it under **Settings → Protection**, after Approvals, with the **Turn on God Mode…** / **Turn off God Mode…** control. It carries a **Password** badge and acts on its own: with a local account it asks for your password (when you sign in through omnipus.ai, a confirmation instead), it offers its own restart, and it is never part of a **Save changes**. Settings → Gateway no longer has a God Mode control; old links to it open Protection.
 
 **In practice:** God Mode removes global tool-policy prompts, ordinary per-command resource hardening and Omnipus's shell network filtering. It does not remove stricter per-agent policies, operator deny rules, protected-path application checks or the configured shell workspace-path guard. Your account's operating-system permissions and external firewalls still apply. The programs those shell commands start — and the runs of `environment_setup` — receive your full gateway environment, including saved provider API keys and mailbox passwords. Use it only when you trust the agent with that wider access.
 
@@ -124,9 +116,9 @@ When an enforcing kernel sandbox is active, God Mode shell commands and `environ
 | Switch | Question it answers | How it is set |
 |---|---|---|
 | **Available** | Can this installation use God Mode at all? | Starting the gateway with the `--allow-god-mode` flag, or your first-ever enable through this screen |
-| **On** | Is it active right now? | The Danger-zone toggle, once available |
+| **On** | Is it active right now? | The **Turn on God Mode…** / **Turn off God Mode…** button in **Settings → Protection** |
 
-The first time you turn God Mode on through this screen, on an installation that was never started with `--allow-god-mode`, Omnipus saves that choice but needs a gateway restart before God Mode actually takes effect. The toggle shows "Authorized but not yet active — restart the gateway to activate god-mode," with a "Cancel authorization" link if you change your mind first, and Omnipus opens a dialog offering to restart right away or later. After that first restart — or on any installation already started with `--allow-god-mode` — switching God Mode on or off again applies immediately, with no restart. **Turning God Mode off never needs a restart**, on any installation.
+The first time you turn God Mode on through this screen, on an installation that was never started with `--allow-god-mode`, Omnipus saves that choice but needs a gateway restart before God Mode actually takes effect. The toggle shows "Authorized but not yet active — restart the gateway to activate god-mode," with a "Cancel authorization" link if you change your mind first, and Omnipus opens a dialog offering to restart right away or later. After that first restart — or on any installation already started with `--allow-god-mode` — switching God Mode on or off normally applies at once, with no restart, because the gateway reloads its running agents. If that reload fails, or does not confirm in time, the choice is saved but running agents can still work under the previous mode; the message on screen does not show this, and the gateway log records it ("reload after god_mode toggle failed" or "did not confirm within the poll window"). After turning God Mode off, check the log for those lines, and restart the gateway if one appears; do not assume God Mode has ended until then.
 
 #### What changes
 
@@ -153,7 +145,7 @@ The first time you turn God Mode on through this screen, on an installation that
 | Other tools' own protected-path check | Generic file access through tools such as `read_file`, `write_file` and `grep` still refuses protected internal paths, independently of the kernel sandbox. A general tool approval may precede this check but cannot override its refusal. |
 | The gateway boot values | The master-key and key-file variables and the web token are never passed to the programs your `bash` commands or `environment_setup` runs start — God Mode or not. |
 | The syscall filter (Linux) | Installed once when the gateway starts and shared by every process it spawns afterward — there is no way to switch it off for one command, so it applies to a God-Mode shell command exactly as it does to any other. |
-| Audit logging | Every God-Mode call is still recorded. |
+| Audit logging | God Mode does not turn audit logging off. A God-Mode call is recorded when audit logging is on (`sandbox.audit_log`) and its log is available; with audit logging off, no record is written. |
 | The prompt-injection guard | Unaffected. |
 | Rate limiting | Unaffected. |
 | Connected-server (MCP) tool assignment | A tool from a server your agent is not assigned to is still hidden, God Mode or not. |
@@ -163,16 +155,16 @@ God Mode is one flag for the whole gateway process, so a delegated or steered su
 
 #### Turning it on or off
 
-Changing God Mode always asks you to re-type your password. After that:
+Changing God Mode is a separate action, never part of **Save changes**. With a local account it asks you to re-type your password; when you sign in through omnipus.ai, it asks for a confirmation instead. After that:
 
 - Turning it on shows a warning-styled "God-mode enabled" message — or, on a boot not yet authorized, "God-mode authorized — restart the gateway to activate it."
 - Turning it off shows "God-mode disabled."
 
-While God Mode is on, the sidebar shows a small red "God Mode" pill next to the omnipus.ai wordmark — and when the sidebar is hidden, a small red dot sits at the left edge of the screen instead, just below the header bar (clear of the sidebar-open button, and above full-screen panels on phones). Clicking either opens **Settings**, **Gateway**, scrolled to and focused on the God Mode control — switching to the Gateway tab even if Settings is already open. The chat header does not repeat God Mode; the composer **Auto** button stays pressed and disabled while God Mode is on, and its tooltip says so. In every other state — off, still loading, unknown, fetch error, or development-mode bypass — neither indicator shows anything at all: there is no amber "God Mode ?" unknown variant.
+While God Mode is on, the sidebar shows a small red "God Mode" pill next to the omnipus.ai wordmark — and when the sidebar is hidden, a small red dot sits at the left edge of the screen instead, just below the header bar (clear of the sidebar-open button, and above full-screen panels on phones). Clicking either indicator opens **Settings → Protection**, scrolled to and focused on the God Mode control, even if Settings is already open on another section. While God Mode is on, the button is **Turn off God Mode…**. The chat header does not repeat God Mode; the composer **Auto** button stays pressed and disabled while God Mode is on, and its tooltip says so. In every other state — off, still loading, unknown, fetch error, or development-mode bypass — neither indicator shows anything at all: there is no amber "God Mode ?" unknown variant.
 
-The Security screen's health summary also raises a high-severity "God-mode is armed" warning whenever it is switched on, or authorized and waiting for a restart, with a link back to **Settings**, **Security**, **Danger zone**.
+The health summary in Settings → Protection also raises a high-severity "God-mode is armed" warning whenever it is switched on, or authorized and waiting for a restart. Turn it off with the **Turn off God Mode…** button in **Settings**, **Protection**, after Approvals.
 
-In an agent's **Tools & Permissions** panel and in **Tool Access — Global Policies**, each tool set to Ask carries a small marker showing what Auto-approve does with it:
+In an agent's **Tools & Permissions** panel, each tool set to Ask carries a small marker showing what Auto-approve does with it:
 
 | Marker | Meaning |
 |---|---|
@@ -359,9 +351,11 @@ These controls answer different questions.
 
 The process sandbox offers three modes. **Enforce** blocks violations. **Permissive** records violations without blocking them. **Off** removes operating-system protection, but it does not disable the shell workspace limit. Only Enforce counts as an active kernel sandbox. In Permissive or Off, the composer **Auto** button stays pressed and its tooltip adds the no-sandbox caution: Auto-approve still runs for every other tool, but the shell only auto-runs a read-only command or one an operator's rule explicitly allows — every other shell command asks first, with no operating-system check behind the text-based one.
 
+**Restarting the gateway from Settings.** The sandbox protects the programs agents start; it is not a fence around every part of the gateway itself. When you restart the gateway from Settings, the gateway replaces itself with a fresh copy of the same program. On Linux that fresh copy starts outside the old process's Landlock rules on purpose, then runs sandbox setup again before the main gateway HTTP API starts serving. The restart runs only the program file the gateway is already running, never whatever was copied to that file's name since, so an agent that can write the folder Omnipus runs from cannot swap in another program. On macOS the sandbox applies to the programs agents start, not to the gateway, and the restart runs the program found at the gateway's file name at that moment. On Windows the gateway cannot restart itself: the request ends the gateway, and you start it again.
+
 The **Confined** filesystem model limits reads and execution to listed locations. The **Open** model lets agents read and run anything your account can reach, apart from Omnipus secret files. Writes remain limited to the workspace and mounted folders. Changes to the filesystem model take effect after a gateway restart.
 
-The Security screen reports the protection available on your current platform. If kernel-level protection is unavailable, Omnipus falls back to checks in the application. A program that ignores those checks is not contained by the operating system.
+**Settings → Sandbox & network** reports the protection available on your current platform (**Show capabilities** lists the details). If kernel-level protection is unavailable, Omnipus falls back to checks in the application. A program that ignores those checks is not contained by the operating system.
 
 ## Shell command rules
 
@@ -530,7 +524,7 @@ The application's default-deny rule also covers new internal locations before th
 | macOS | With Seatbelt available and the Process Sandbox enforcing, shell and environment-setup children receive a profile denying protected internal files, including in God Mode. File tools and the shell command-text check also apply. Programs that check website certificates through macOS itself, such as `gh` and other Go-built tools, can do so inside the profile, because it allows macOS's certificate-checking service. That access also lets a command read your certificate trust settings and clear that service's caches, which costs only performance. It does not reach the secrets stored in your keychain, and it cannot permanently change which certificates your Mac trusts, because that needs an authorization this sandbox does not grant. These limits come from Apple's published source code and were not checked against macOS 26 itself. |
 | Windows | There is no kernel sandbox. File tools refuse protected paths, and the command-text check refuses a shell command whose protected path it identifies. A command that builds its path at runtime can evade that text check. |
 
-On Linux and macOS with the sandbox Off, Permissive or degraded/unavailable, the same no-kernel limitation applies: file-tool checks remain, but the command-text check alone does not contain arbitrary shell programs. Check the Security screen's actual enforcement and capabilities, not just the operating-system name or version.
+On Linux and macOS with the sandbox Off, Permissive or degraded/unavailable, the same no-kernel limitation applies: file-tool checks remain, but the command-text check alone does not contain arbitrary shell programs. Check the actual enforcement and capabilities in **Settings → Sandbox & network**, not just the operating-system name or version.
 
 An authorized `environment_setup` run can create and read new files directly inside its selected installation folder, as well as use its selected cache and temporary folders. This does not authorize writes to sibling workspaces or unrelated operator-granted folders.
 
@@ -657,7 +651,7 @@ Only Omnipus can remove a secret, with `remove_secret`, and you approve it first
 
 ## How to manage saved secrets
 
-1. Open **Settings**, then select **Security**.
+1. Open **Settings**, then select **Keys & secrets**.
 2. Find **Credential Vault** and select **Add key**.
 3. Enter a key name and its value, then select **Save**.
 4. Re-type your password if Omnipus asks you to confirm the change.
@@ -691,14 +685,14 @@ If any entry cannot be authenticated during credential-file format conversion, t
 
 ## How to review security activity
 
-1. Open **Settings**, select **Security**, then open **Advanced / technical details**.
+1. Open **Settings**, then select **Protection**.
 2. Find **Audit Log** and select **View Log**.
 3. Filter entries by event or decision to narrow the list.
 4. Check the chain status. **Chain verified** means the displayed log passed its integrity check.
 
-The viewer refreshes every 30 seconds. The log includes security events, policy decisions, and tool executions. It can show security-setting changes with their previous and new values.
+The viewer reads the log again each time it opens, so an entry written just before is listed, and refreshes every 30 seconds while open. The log includes security events, policy decisions, and tool executions. It can show security-setting changes with their previous and new values, whether the value is text, a number, on/off, a list or a group of settings; a value that was not set shows as **(not set)**, and an empty text value as **(empty)**. If the viewer cannot read an entry, it does not list it, but it says how many entries it could not read, for example **1 entry could not be read and is not listed.**, and counts them in the total under the list.
 
-Not every entry can be opened in the viewer. An external-worker run (event `external_cli.run`) shows as a row without an arrow, so its details cannot be expanded there: the program, the standard parameters (`preset_args`), the model option dropped from them (`preset_flags_dropped`) and the flags dropped from the agent's own flags (`agent_flags_dropped`). To read them, open the audit file `~/.omnipus/system/audit.jsonl` (one entry per line, these values under `fields`), or ask the web app's audit endpoint `GET /api/v1/audit-log`, which returns the newest 100 entries. A **Send a test message** entry (event `executor.smoke_test`) is different: its details, which the viewer can expand, hold the program, the standard parameters and any model option dropped from them.
+An entry that carries details has an arrow; open it to see them. An external-worker run (event `external_cli.run`) shows its values in a **Fields** block: the program, the flags dropped from the agent's own flags (`agent_flags_dropped`) and, when they were used, the standard parameters (`preset_args`) and the model option dropped from them (`preset_flags_dropped`). In the audit file they are stored under `fields`. A **Send a test message** entry (event `executor.smoke_test`) shows the program and, when used, the standard parameters and any model option dropped from them, in a **Details** block; in the audit file they are stored under `details`. The audit file (by default `~/.omnipus/system/audit.jsonl`) holds one entry per line, and the web app's audit endpoint `GET /api/v1/audit-log` returns up to the newest 100 entries. In the event filter, a long event name wraps onto a second line instead of being cut off.
 
 Before an entry is written, Omnipus replaces recognised credentials with `[REDACTED]` in the command, tool parameters and event details. Recognised formats: `sk-…` and `key-…` keys, `Bearer …` tokens (in any letter case), GitHub `ghp_…`/`gho_…` tokens, Slack `xoxb-…`/`xoxp-…` tokens, AWS access-key IDs (`AKIA…`/`ASIA…`), Google `ya29.…` access tokens, JSON Web Tokens, and the password in a web address, such as `https://user:PASSWORD@host` or `redis://:PASSWORD@host` (only the password is replaced). A value is also replaced when its field is named exactly like a secret (`password`, `token`, `api_key`, `authorization` and a few similar names). This is always on and cannot be switched off. Email addresses are kept, so mail recipients and message IDs appear in full. Anything else is not caught: a plain password typed as a command argument, a raw `/` or `@` inside a web-address password, a scheme-less `user:pw@tcp(…)` connection string, an AWS secret access key, a GitHub fine-grained token (`github_pat_…`) or a Google API key (`AIza…`).
 
@@ -722,7 +716,7 @@ Three named exceptions:
 
 - **Gateway restart.** When the command line (`omnipus start`) or the desktop launcher starts the gateway in the background, the new gateway receives its own data-directory location and, if you started the current process with them, the master-key or key-file value and the web token — those are its own unlock and login values, and without them a headless restart could not open your saved credentials. No other value is forwarded.
 - **External CLI workers.** The external command-line workers (Claude Code, Codex, opencode runs inside an isolated workspace) also receive the provider login values their CLI needs — for example `ANTHROPIC_API_KEY` or `CODEX_HOME` — because their job is to authenticate to your model provider. This is the documented runner credential path; the general gateway secrets stay excluded there too.
-- **God Mode.** While God Mode is on (Settings → Gateway → Danger zone), the programs your agent's `bash` commands start — foreground or background — and the runs of the `environment_setup` tool receive your **full gateway environment** instead of the allowlist. That includes your saved provider API keys and mailbox passwords. This is an accepted risk: God Mode means full trust, and its documentation says that God Mode programs see your keys. One limit survives even here: the three gateway boot values — the master-key and key-file variables and the web token — are still withheld from these programs. When God Mode is off, and for every other starter (browser, hooks, git, MCP servers, transcoders, the launcher), the allowlist is all a child ever gets.
+- **God Mode.** While God Mode is on (Settings → Protection), the programs your agent's `bash` commands start — foreground or background — and the runs of the `environment_setup` tool receive your **full gateway environment** instead of the allowlist. That includes your saved provider API keys and mailbox passwords. This is an accepted risk: God Mode means full trust, and its documentation says that God Mode programs see your keys. One limit survives even here: the three gateway boot values — the master-key and key-file variables and the web token — are still withheld from these programs. When God Mode is off, and for every other starter (browser, hooks, git, MCP servers, transcoders, the launcher), the allowlist is all a child ever gets.
 
 ## How program tokens are hidden
 
@@ -771,7 +765,7 @@ So `User watching: yes` can occasionally be stale. This affects only what the ag
 
 ## Checking an external command-line program
 
-**Check CLI** under **Settings → Third-party agents** (`POST /api/v1/system/cli-validate`) runs the program at the path entered in that tool's **Program path** field, exactly as entered, with `--version` to read its version. It saves nothing.
+**Check** under **Settings → Third-party agents** (`POST /api/v1/system/cli-validate`) runs the program at the path entered in that tool's **Program path** field, exactly as entered, with `--version` to read its version. It saves nothing.
 
 Only a signed-in person can use it: the request must come from one of the configured user accounts. Requests made with the command-line token, while development-bypass mode is on, or with the legacy `OMNIPUS_BEARER_TOKEN` when no user account exists are refused with HTTP 403 before the request is read or any program starts. Settings then shows an error notice. The check itself never saves a program path or an agent, and **Save** works without it.
 
@@ -781,7 +775,7 @@ Before starting anything, Omnipus checks the program file with the same check th
 - the list of those places cannot be read completely — for example a workspace's mount record is unreadable — because then the check cannot tell what is safe (the message names the check `location_unverifiable`);
 - the file is not a regular file, or — on Linux and macOS — the account running Omnipus cannot execute it. On Windows only the regular-file and extension rules are checked before launch; if Windows then refuses to start the program, the result is **handshake-failed**, not **path-not-allowed**.
 
-These program-check refusals never include a file path or operating-system error. Run refusals, command-preview errors and Check CLI notices name the program and failed check. A Settings save explains the reason in plain words; its response carries the program key and failed check separately in `details.cli` and `details.check`. The path and system details are recorded only in the server log. The runner connection check treats a program that passed these checks the same way: if it cannot start or reports no version, its result is fixed text, and the program's output stays in the server log.
+These program-check refusals never include a file path or operating-system error. Run refusals, command-preview errors and **Check** notices name the program and failed check. A Settings save explains the reason in plain words; its response carries the program key and failed check separately in `details.cli` and `details.check`. The path and system details are recorded only in the server log. The runner connection check treats a program that passed these checks the same way: if it cannot start or reports no version, its result is fixed text, and the program's output stays in the server log.
 
 The check only asks whether an agent could have planted the program. It does not check who owns the program or who else can change it: like any program you run yourself, keeping the CLI and its folders protected is your responsibility.
 
@@ -793,15 +787,15 @@ When the check passes, Omnipus runs exactly the file it checked, by the same pat
 
 - Security controls reduce risk but do not make every agent action safe. Read approval details before allowing a request.
 - **Permissive** sandbox mode observes violations but does not stop them. **Off** removes operating-system protection.
-- Kernel-level protection varies by operating system and kernel capability. Trust the status shown on your Security screen for this installation.
-- On Linux, basic kernel-level file protection is available from Landlock's first interface, introduced in Linux 5.13. Later file and network rights depend on the detected interface. A kernel version alone does not prove enforcement: check the Security screen's actual status and capabilities. See [sandbox limitations](operations/sandbox-limitations.md).
+- Kernel-level protection varies by operating system and kernel capability. Trust the status shown in **Settings → Sandbox & network** for this installation.
+- On Linux, basic kernel-level file protection is available from Landlock's first interface, introduced in Linux 5.13. Later file and network rights depend on the detected interface. A kernel version alone does not prove enforcement: check the actual status and capabilities in **Settings → Sandbox & network**. See [sandbox limitations](operations/sandbox-limitations.md).
 - The Open filesystem model allows agents to read anything your account can read, except Omnipus's own files and other agents' work (see "Omnipus's own files are protected from every agent," above).
 - Personal secret folders outside Omnipus, such as `~/.ssh` and `~/.aws`, are not protected from reading and searching yet (issue [#921](https://github.com/elicify-ai/omnipus/issues/921)). See "What reading, searching and listing can reach" above.
 - Secret filtering is best-effort and can be switched off. It only knows registered credential values. Rotate a secret if you think it was exposed.
 - Removing a credential is permanent. Services that refer to it may stop working.
 - Losing the master key makes the encrypted credential store permanently inaccessible.
 - Omnipus overwrites the master key in memory at shutdown and when a command finishes, best-effort only — nothing in this programming environment can guarantee that every copy of a value in memory is erased, so a memory dump taken while the key was in use may still contain it.
-- **God-mode**, under **Settings**, **Gateway**, removes global permission prompts and widens shell access. It keeps the configured shell workspace-path guard, operator deny rules, stricter per-agent settings and protected-path application checks. Kernel protection for internal files requires an enforcing sandbox. Under God Mode the programs your shell commands and `environment_setup` runs start see your full gateway environment — provider API keys and mailbox passwords included — though the gateway boot values stay withheld from them. See "God Mode," above, for exactly what changes, the two-switch (allowed vs. on) model, and what happens when you turn it on or off.
+- **God Mode**, under **Settings**, **Protection**, after Approvals, removes global permission prompts and widens shell access. It keeps the configured shell workspace-path guard, operator deny rules, stricter per-agent settings and protected-path application checks. Kernel protection for internal files requires an enforcing sandbox. Under God Mode the programs your shell commands and `environment_setup` runs start see your full gateway environment — provider API keys and mailbox passwords included — though the gateway boot values stay withheld from them. See "God Mode," above, for exactly what changes, the two-switch (allowed vs. on) model, and what happens when you turn it on or off.
 
 ## Related pages
 

@@ -29,7 +29,7 @@ properties:
     $ref: ./PackageManifest.yaml
   will_add:
     type: array
-    description: The elements New mode would add, with their proposed (provisional) names.
+    description: The elements New mode would add (1 to 50 agents, manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle.
     items:
       type: object
       required:

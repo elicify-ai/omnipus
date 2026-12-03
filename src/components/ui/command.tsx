@@ -23,7 +23,9 @@ const CommandInput = React.forwardRef<
   <div className="flex items-center border-b px-[var(--space-2-5)]" style={{ borderColor: 'var(--color-border)' }}>
     <CommandPrimitive.Input
       ref={ref}
-      className={clsx("flex h-10 w-full rounded-md bg-transparent py-[var(--space-2-5)] text-[length:var(--type-body-compact-size)] outline-none [@media(pointer:coarse)]:min-h-[44px] disabled:cursor-not-allowed disabled:opacity-50", className)}
+      // U7-4 / FR-070: on a coarse pointer the search field keeps the touch
+      // minimum width too, so a flex row can never shrink it below it.
+      className={clsx("flex h-10 w-full rounded-md bg-transparent py-[var(--space-2-5)] text-[length:var(--type-body-compact-size)] outline-none [@media(pointer:coarse)]:min-h-[44px] pointer-coarse:min-w-[var(--target-touch-minimum)] disabled:cursor-not-allowed disabled:opacity-50", className)}
       style={{ color: 'var(--color-secondary)' }}
       {...props}
     />
@@ -77,13 +79,16 @@ const CommandSeparator = React.forwardRef<
 ))
 CommandSeparator.displayName = CommandPrimitive.Separator.displayName
 
+// U6-1 / FR-070: on a coarse pointer a list option is at least the 44 px touch
+// minimum high (the SegmentedControlItem pattern, design-system rule 12); a
+// mouse keeps the compact row.
 const CommandItem = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Item>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Item>
 >(({ className, ...props }, ref) => (
   <CommandPrimitive.Item
     ref={ref}
-    className={clsx("relative flex cursor-pointer select-none items-center rounded-sm px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-body-compact-size)] outline-none transition-colors data-[selected=true]:bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)] data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50", className)}
+    className={clsx("relative flex cursor-pointer select-none items-center pointer-coarse:min-h-[var(--target-touch-minimum)] rounded-sm px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-body-compact-size)] outline-none transition-colors data-[selected=true]:bg-[color-mix(in_srgb,var(--color-accent)_12%,transparent)] data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50", className)}
     style={{ color: 'var(--color-secondary)' }}
     {...props}
   />
