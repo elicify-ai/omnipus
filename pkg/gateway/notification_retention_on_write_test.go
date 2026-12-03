@@ -405,15 +405,20 @@ func TestRetention_SweepRunsOnEveryWrite_S4(t *testing.T) {
 		// target, mutate saves nothing, REST answers 404, and the row and
 		// badge stay until the timed sweep.
 		//
-		// Status-code note (open question, reported to team-lead): §9's
-		// mark-read row says "204 …; 404 unknown id" and does not name the
-		// swept-in-the-same-change id, so this row pins the saved sweep and
-		// the frame — deliberately NOT a specific answer code.
+		// Status code (team-lead Q1 = A, written down 2026-12-03 in
+		// docs/internal/specs/notifications-spec.md §8.5, developer commit
+		// da1f1613e): "Deleting, resolving or marking read an entry that
+		// the same write's age sweep removes counts as that write: the
+		// sweep is saved and its notification_cleared frame is sent.
+		// Delete and mark read answer 204, not 404; mark read sends no
+		// read change for the removed entry."
 		f := s4NewFixture(t)
 		x := f.s4Create(t, `Scheduled task "Nightly report" failed X`, "s4-x8")
 		f.s4AgeEntry(t, x.ID)
 
-		notifRESTRequest(t, f.api, http.MethodPost, "/api/v1/notifications/"+x.ID+"/read", nil)
+		resp := notifRESTRequest(t, f.api, http.MethodPost, "/api/v1/notifications/"+x.ID+"/read", nil)
+		require.Equal(t, http.StatusNoContent, resp.Code,
+			"§8.5 (2026-12-03): acting on an entry the sweep removes counts as that write — mark-read answers 204, never a 404 for an entry the same store change removed (M1: got %d)", resp.Code)
 
 		// §8.5: the sweep is saved — gone from the next list and from the
 		// file itself, not merely unserved.
