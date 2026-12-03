@@ -206,25 +206,10 @@ func (p *Provider) Chat(
 	model string,
 	options map[string]any,
 ) (*LLMResponse, error) {
-	var opts []option.RequestOption
-	if p.tokenSource != nil {
-		tok, err := p.tokenSource()
-		if err != nil {
-			return nil, fmt.Errorf("refreshing token: %w", err)
-		}
-		opts = append(opts,
-			option.WithAuthToken(tok),
-			option.WithAPIKey(""),
-			option.WithHeader("anthropic-beta", anthropicBetaHeader),
-		)
-	}
-
-	params, err := buildParams(messages, tools, model, options)
+	params, opts, err := p.prepareRequest(messages, tools, model, options)
 	if err != nil {
 		return nil, err
 	}
-	effortdialect.ReportProvider(options, p.effortProviderID())
-	p.markCache(&params, messages, model)
 
 	// OAuth/setup-tokens require streaming; API keys use non-streaming.
 	if p.tokenSource != nil {
@@ -263,27 +248,52 @@ func (p *Provider) ChatStream(
 	onChunk func(accumulated string),
 	onProgress protocoltypes.OnToolCallProgress,
 ) (*LLMResponse, error) {
-	var opts []option.RequestOption
-	if p.tokenSource != nil {
-		tok, err := p.tokenSource()
-		if err != nil {
-			return nil, fmt.Errorf("refreshing token: %w", err)
-		}
-		opts = append(opts,
-			option.WithAuthToken(tok),
-			option.WithAPIKey(""),
-			option.WithHeader("anthropic-beta", anthropicBetaHeader),
-		)
-	}
-
-	params, err := buildParams(messages, tools, model, options)
+	params, opts, err := p.prepareRequest(messages, tools, model, options)
 	if err != nil {
 		return nil, err
 	}
-	effortdialect.ReportProvider(options, p.effortProviderID())
-	p.markCache(&params, messages, model)
 
 	return p.streamWithCallbacks(ctx, params, opts, onChunk, onProgress)
+}
+
+// prepareRequest builds the request body and its options: OAuth auth when a
+// token source is set, the native thinking-replay rule (thinking_binding.go)
+// and one anthropic-beta header carrying every beta the request needs.
+func (p *Provider) prepareRequest(
+	messages []Message,
+	tools []ToolDefinition,
+	model string,
+	options map[string]any,
+) (anthropic.MessageNewParams, []option.RequestOption, error) {
+	var opts []option.RequestOption
+	var betas []string
+	if p.tokenSource != nil {
+		tok, err := p.tokenSource()
+		if err != nil {
+			return anthropic.MessageNewParams{}, nil, fmt.Errorf("refreshing token: %w", err)
+		}
+		opts = append(opts, option.WithAuthToken(tok), option.WithAPIKey(""))
+		betas = append(betas, anthropicBetaHeader)
+	}
+
+	native := p.nativeThinkingBinding()
+	source := messages
+	if native {
+		source = withoutEarlierTurnThinking(messages)
+	}
+	params, err := buildParams(source, tools, model, options)
+	if err != nil {
+		return anthropic.MessageNewParams{}, nil, err
+	}
+	if native {
+		betas = append(betas, bindReplayedThinking(&params, options))
+	}
+	effortdialect.ReportProvider(options, p.effortProviderID())
+	p.markCache(&params, source, model)
+	if header := betaHeader(betas...); header != "" {
+		opts = append(opts, option.WithHeader("anthropic-beta", header))
+	}
+	return params, opts, nil
 }
 
 func (p *Provider) chatStreaming(
@@ -801,6 +811,7 @@ func parseResponse(resp *anthropic.Message) (*LLMResponse, error) {
 		}
 	}
 
+	logDroppedThinking(resp)
 	for _, block := range resp.Content {
 		switch block.Type {
 		case "thinking":

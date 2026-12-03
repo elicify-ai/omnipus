@@ -333,11 +333,26 @@ func installExpandedThinkingCatalog(t *testing.T) {
 // blocks on its tool call, so FR-014's missing-own-block guard does not apply:
 // both requests carry exactly adaptive thinking plus configured Low effort,
 // without display or temperature. Signed/redacted replay assertions stay exact.
-func expandedThinkingRequireEnabledThinking(t *testing.T, body map[string]any, label string) {
+//
+// replays: the request sends signed blocks back on the native Anthropic API,
+// which binds each block to its conversation prefix (preserved thinking); such
+// a request also asks the API to drop a block it cannot verify, and carries
+// exactly {type: adaptive, block_binding: {prefix_mismatch_behavior:
+// drop_block}} (pkg/providers/anthropic/thinking_binding.go). A request with
+// no block to send back carries exactly {type: adaptive}.
+func expandedThinkingRequireEnabledThinking(t *testing.T, body map[string]any, label string, replays bool) {
 	t.Helper()
 	rawThinking, ok := body["thinking"].(map[string]any)
-	if !ok || len(rawThinking) != 1 || rawThinking["type"] != "adaptive" {
-		t.Fatalf("[%s] thinking = %v, want exactly {type: adaptive}, no budget or display", label, body["thinking"])
+	wantKeys := 1
+	if replays {
+		wantKeys = 2
+		binding, _ := rawThinking["block_binding"].(map[string]any)
+		if len(binding) != 1 || binding["prefix_mismatch_behavior"] != "drop_block" {
+			t.Fatalf("[%s] thinking.block_binding = %v, want exactly {prefix_mismatch_behavior: drop_block}", label, rawThinking["block_binding"])
+		}
+	}
+	if !ok || len(rawThinking) != wantKeys || rawThinking["type"] != "adaptive" {
+		t.Fatalf("[%s] thinking = %v, want adaptive (block_binding only when replaying), no budget or display", label, body["thinking"])
 	}
 	output, ok := body["output_config"].(map[string]any)
 	if !ok || len(output) != 1 || output["effort"] != "low" {
@@ -412,7 +427,7 @@ func runExpandedThinkingReplay(t *testing.T, fx *expandedThinkingFixture) map[st
 	if got := fx.tool.runCount.Load(); got != 1 {
 		t.Fatalf("fixture tool executed %d times, want exactly 1", got)
 	}
-	expandedThinkingRequireEnabledThinking(t, fx.server.bodies[0], "initial request")
+	expandedThinkingRequireEnabledThinking(t, fx.server.bodies[0], "initial request", false)
 	return fx.server.bodies[1]
 }
 
@@ -433,7 +448,7 @@ func TestExpandedThinking_SignedBlocksReplayOnToolContinuation_Plain(t *testing.
 	fx.server.mu.Unlock()
 
 	body := runExpandedThinkingReplay(t, fx)
-	expandedThinkingRequireEnabledThinking(t, body, "continuation")
+	expandedThinkingRequireEnabledThinking(t, body, "continuation", true)
 
 	blocks, after := expandedThinkingToolTurnBlocks(t, body)
 	if len(blocks) != 3 {
@@ -493,7 +508,7 @@ func TestExpandedThinking_SignedBlocksReplayOnToolContinuation_Streamed(t *testi
 	fx := newExpandedThinkingFixture(t, true)
 
 	body := runExpandedThinkingReplay(t, fx)
-	expandedThinkingRequireEnabledThinking(t, body, "streamed continuation")
+	expandedThinkingRequireEnabledThinking(t, body, "streamed continuation", true)
 
 	blocks, after := expandedThinkingToolTurnBlocks(t, body)
 	if len(blocks) != 3 {

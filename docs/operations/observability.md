@@ -390,6 +390,23 @@ before the tool call on the continuation request. Their signatures and redacted
 data are not rewritten or included in the accounting log. A synthesized answer
 assembled from several truncated replies does not inherit one reply's signature.
 
+On the native Anthropic API (the `anthropic` provider), newer Claude models
+accept a replayed thinking block only when everything before it is unchanged
+since the block was written. Because the clock and tool-summary notes above are
+rebuilt on every request, Omnipus applies three rules there:
+
+- thinking blocks from earlier turns are not sent again;
+- the current tool turn's blocks are sent with the API's "drop what you cannot
+  verify" setting, so an unverifiable block is dropped instead of failing the
+  turn — the gateway log records each drop as
+  `API dropped replayed thinking blocks`;
+- when thinking is switched off for the request, the current turn's blocks are
+  not sent either.
+
+A dropped block costs the model its earlier reasoning for that step, not the
+turn. Anthropic-compatible providers (for example MiniMax) keep receiving every
+stored block unchanged.
+
 ### Stored accounting for each call
 
 Each successfully completed model call made through the agent turn loop has its
