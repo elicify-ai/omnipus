@@ -59,6 +59,15 @@ properties:
       office_preview_not_set_up (503), office_preview_unsupported_type
       (415), office_preview_too_large (413), office_preview_timed_out (504)
       and office_preview_failed (422); no message carries a path.
+      The signed-in browser routes (/auth/browser-sessions,
+      /auth/browser-sessions/{id}, /auth/browser-sessions/sign-out-others;
+      #1096) and POST /auth/logout use: browser_session_not_found (404, one
+      body for an unknown, malformed, removed or expired id),
+      browser_session_is_current (409, the id is the caller's own browser;
+      use sign out), browser_session_required (409, the request was not
+      authenticated by a browser sign-in) and browser_session_end_not_saved
+      (500, the sign-in is ended and refused but its removal could not be
+      saved; details.count is how many).
     example: "csrf_missing"
   field:
     type: string
@@ -77,4 +86,6 @@ properties:
       `keys`, an array of the dotted config keys the body changed (for
       example ["gateway.log_level", "context.mcp_result_cap"]), which are
       also recorded as apply_failed entries in GET /config/pending-restart.
+      For `browser_session_end_not_saved`: `count`, the number of ended
+      sign-ins whose removal was not saved.
     additionalProperties: true

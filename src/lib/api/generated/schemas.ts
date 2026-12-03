@@ -3844,6 +3844,20 @@ type AgentDependency = {
   id: string;
   label: string;
 };
+type BrowserSessionList = {
+  sessions: Array<BrowserSession>;
+  max_sessions: number;
+};
+type BrowserSession = {
+  id: string;
+  label: string;
+  device_kind: "desktop" | "phone" | "tablet" | "unknown";
+  signed_in_at: string;
+  last_used_at?: string | undefined;
+  expires_at: string;
+  current: boolean;
+  end_not_saved: boolean;
+};
 
 export const PlatformAuthStartRequest = z.object({
   method: z.enum(["google", "email"]),
@@ -3886,6 +3900,23 @@ export const BrowserInspectResponse = z.object({
   text: z.string().max(8192).optional(),
   html: z.string().max(16384).optional(),
   reason: z.string().max(256).optional(),
+});
+export const BrowserSession: z.ZodType<BrowserSession> = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{16}$/),
+  label: z.string().min(1).max(64),
+  device_kind: z.enum(["desktop", "phone", "tablet", "unknown"]),
+  signed_in_at: z.string().datetime({ offset: true }),
+  last_used_at: z.string().datetime({ offset: true }).optional(),
+  expires_at: z.string().datetime({ offset: true }),
+  current: z.boolean(),
+  end_not_saved: z.boolean(),
+});
+export const BrowserSessionList: z.ZodType<BrowserSessionList> = z.object({
+  sessions: z.array(BrowserSession).max(10),
+  max_sessions: z.number().int().gte(10).lte(10),
+});
+export const BrowserSessionsSignOutOthersResponse = z.object({
+  ended: z.number().int().gte(0).lte(9),
 });
 export const ValidateTokenResponse = z
   .object({ username: z.string() })
@@ -10230,10 +10261,110 @@ Includes session_start events from all agent stores and task lifecycle events.
     ],
   },
   {
+    method: "get",
+    path: "/auth/browser-sessions",
+    alias: "listBrowserSessions",
+    description: `Lists the unexpired browser sign-ins of the caller&#x27;s account, at most 10: live ones and ended ones whose removal could not be saved (end_not_saved). Only a signed-in person may call it (withAuth + RequirePersonSession): a CLI token, the dev bypass and the legacy env token get 403 person_session_required. A bearer-authenticated request is allowed but marks no row current. A session cookie on a cross-site subresource request is ignored, so such a request gets 401. Never carries a cookie value or its hash. Registered in local and platform auth modes.
+`,
+    requestFormat: "json",
+    response: BrowserSessionList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/auth/browser-sessions/:id",
+    alias: "endBrowserSession",
+    description: `Ends another browser&#x27;s sign-in: its next request is refused, its live connections close within 5 seconds and its preview links stop working. App tokens are not touched. 204 means the removal is saved. A cookie-authenticated call needs the double-submit X-CSRF-Token header (403 otherwise); a bearer-authenticated call is CSRF-exempt and never counts as a browser sign-in. Errors: 403 person_session_required or the CSRF refusal; 404 browser_session_not_found, one fixed body for an unknown, malformed, removed or expired id; 409 browser_session_is_current (use POST /auth/logout); 500 browser_session_end_not_saved (details.count &#x3D; 1) when the sign-in is ended and refused but its removal could not be saved; ending it again retries the save.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/auth/browser-sessions/sign-out-others",
+    alias: "signOutOtherBrowsers",
+    description: `Ends every other browser sign-in of the account and saves their removal, including ones ended earlier whose removal had not been saved; the caller stays signed in. App tokens are not touched. Needs the double-submit X-CSRF-Token header. Errors: 403 person_session_required or the CSRF refusal; 409 browser_session_required when the request was not authenticated by a browser sign-in (for example it carried a bearer token); 500 browser_session_end_not_saved (details.count &#x3D; how many were ended but not saved).
+`,
+    requestFormat: "json",
+    response: z.object({ ended: z.number().int().gte(0).lte(9) }),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/auth/change-password",
     alias: "changePassword",
-    description: `Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. Requires authentication. Not registered at all in platform mode.
+    description: `Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. On success every browser sign-in of the account ends, the changing browser included, together with their live connections and preview links, and every app token is revoked (#1096 FR-083; local mode only, the route exists only there). Requires authentication. Not registered at all in platform mode.
 `,
     requestFormat: "json",
     parameters: [
@@ -10309,7 +10440,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "post",
     path: "/auth/logout",
     alias: "logout",
-    description: `Clears the user&#x27;s token_hash and session_token_hash in config.json, then revokes the omnipus-session and __Host-csrf browser cookies. Requires authentication.
+    description: `Ends only the credential that authenticated this request, together with the preview links (Library, mail and attachment) it opened: the browser sign-in when the omnipus-session cookie authenticated it, or the presented app token when a bearer token did. Every other browser sign-in and every other app token keeps working (#1096 Q2 A). Then clears the omnipus-session and __Host-csrf browser cookies. A 500 with code browser_session_end_not_saved (details.count &#x3D; 1) means this browser is signed out (cookies cleared, sign-in refused) but the removal of its sign-in could not be saved. Requires authentication.
 `,
     requestFormat: "json",
     response: z.void(),
@@ -11201,7 +11332,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "get",
     path: "/config/pending-restart",
     alias: "getPendingRestart",
-    description: `Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason &quot;restart_required&quot;, and (b) hot-reloaded keys whose last save did not apply since boot, with reason &quot;apply_failed&quot;. The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
+    description: `Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason &quot;restart_required&quot;, and (b) hot-reloaded keys whose last save did not apply since boot, with reason &quot;apply_failed&quot;. The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
 `,
     requestFormat: "json",
     response: z.array(PendingRestartEntry),

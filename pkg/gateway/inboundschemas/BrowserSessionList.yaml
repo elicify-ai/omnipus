@@ -1,0 +1,25 @@
+title: BrowserSessionList
+type: object
+description: >
+  The browsers signed in to the caller's account (#1096). Returned by
+  GET /auth/browser-sessions.
+additionalProperties: false
+required: [sessions, max_sessions]
+properties:
+  sessions:
+    type: array
+    maxItems: 10
+    items:
+      $ref: './BrowserSession.yaml'
+    description: >
+      Every unexpired sign-in still stored: live ones and
+      ended ones whose removal is not saved (end_not_saved true). Expired
+      ones are never listed. Never null. Order: the current sign-in first;
+      then end_not_saved rows; then the rest by last_used_at, newest first,
+      rows without last_used_at after rows with it; ties by signed_in_at,
+      newest first; full ties by id.
+  max_sessions:
+    type: integer
+    minimum: 10
+    maximum: 10
+    description: How many browsers may be signed in at once (founder #1096 Q1 A).
