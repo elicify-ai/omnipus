@@ -1,11 +1,17 @@
 package omnpkg
 
-import "time"
+import (
+	"encoding/json"
+	"time"
+)
 
 // Spec-fixed format identity and limits (FR-002, FR-008).
 const (
-	FormatName          = "omnpkg"
-	FormatVersion       = 2 // B2 writes 2; readers accept 1 and 2 (B2A-06, B2A-09)
+	FormatName = "omnpkg"
+	// FormatVersion is the slice-B2 format (B2A-06, B2A-09), kept only until
+	// BE2's reader/writer switch to FormatVersionItems, then retired; new
+	// code never uses it.
+	FormatVersion       = 2
 	AgentSchemaVersion  = 1
 	MaxDecodedBytes     = 256 << 20 // 256 MiB decoded stream (headers and padding included)
 	MaxEntries          = 10000
@@ -39,11 +45,11 @@ const (
 )
 
 // FormatVersionItems is the format number every bundle of landing 1 writes
-// (base S1: refs, owners, requires, executable, the new kinds). FormatVersion
-// stays 2 in the interface commit: the reader and the writer (reader.go,
-// export.go; BE2 from INTERFACE DONE, Chief Architect base spec check point
-// 1) switch to it together with the format 3 reader rules, so no build writes
-// a format 3 bundle the reader rules do not check.
+// (base S1: refs, owners, requires, executable, the new kinds). The reader
+// and the writer (reader.go, export.go; BE2, Chief Architect base spec check
+// point 1) switch to it together with the format 3 reader rules, so no build
+// writes a format 3 bundle the reader rules do not check. New code uses this
+// constant, never FormatVersion.
 const FormatVersionItems = 3
 
 // Manifest mirrors contracts/components/schemas/PackageManifest.yaml as written
@@ -96,6 +102,24 @@ type ManifestElement struct {
 	Owner      string   `json:"owner,omitempty"`
 	Requires   []string `json:"requires,omitempty"`
 	Executable []string `json:"executable,omitempty"`
+}
+
+// MarshalJSON writes requires on every format 3 element (one with a Ref),
+// as [] when it has none (base S-01), and leaves it out of format 1 and 2
+// elements, which never had it.
+func (e ManifestElement) MarshalJSON() ([]byte, error) {
+	type plain ManifestElement
+	if e.Ref == "" {
+		return json.Marshal(plain(e))
+	}
+	req := e.Requires
+	if req == nil {
+		req = []string{}
+	}
+	return json.Marshal(struct {
+		plain
+		Requires []string `json:"requires"`
+	}{plain(e), req})
 }
 
 // FileInfo is the per-file SHA-256 and size (FR-003).
