@@ -390,7 +390,9 @@ function ProviderConfigSheet({
     <Sheet open={open} onOpenChange={(o) => { if (!o) handleClose('esc') }}>
       <SheetContent
         side="right"
-        widthClass="w-[90vw] sm:max-w-lg"
+        // F61: the whole width on a phone (a 90vw panel left a 38 px strip of
+        // page beside it at 375); from the sm breakpoint up, the usual panel.
+        widthClass="w-full sm:w-[90vw] sm:max-w-lg"
         className="p-0"
         data-testid="provider-config-sheet"
         ref={sheetRef}
@@ -701,23 +703,26 @@ function ProviderConfigSheet({
             <div className="flex flex-wrap gap-[var(--space-2)]">
               {provider && provider.status === 'connected' && (
                 <Button
-                  variant="ghost"
+                  variant="outline"
+                  size="sm"
                   type="button"
                   onClick={() => handleTest(providerId)}
                   actionState={testing[providerId] ? 'pending' : 'idle'}
                   title="Re-test the connection"
-                  className="h-auto w-auto p-0 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-secondary)]"
                 >
                   Test connection
                 </Button>
               )}
-              {/* ADR-068 US-3 — destructive, so text tier and far from Save. */}
+              {/* ADR-068 US-3 — destructive, so far from Save. F61: a real
+                  outline button (it was small plain text), its words in the
+                  error colour; the Remove dialog still asks before anything goes. */}
               {provider && onRemove && (
                 <Button
-                  variant="ghost"
+                  variant="outline"
+                  size="sm"
                   type="button"
                   onClick={() => onRemove(provider)}
-                  className="h-auto w-auto p-0 text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-error)]"
+                  className="text-[var(--color-error)] hover:text-[var(--color-error)]"
                   data-testid={`remove-provider-btn-${providerId}`}
                 >
                   Remove provider
@@ -758,8 +763,9 @@ function ProviderConfigSheet({
         </div>
 
         {/* Disclaimer */}
+        {/* F61: the note and its divider keep the panel's side padding. */}
         {entry && (
-          <div className="mt-[var(--space-4)] pt-[var(--space-3)] border-t border-[var(--color-border)]">
+          <div className="mx-[var(--space-4)] mt-[var(--space-4)] mb-[var(--space-4)] pt-[var(--space-3)] border-t border-[var(--color-border)]">
             <BrandDisclaimer />
           </div>
         )}

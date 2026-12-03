@@ -175,6 +175,31 @@ export function SettingsScreen({
   const headingRef = useRef<HTMLHeadingElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
+  // F57: the program moves focus to the section heading (FR-069) so a screen
+  // reader announces the new section. A browser decides on its own whether
+  // that programmatic focus looks like keyboard focus, and after a tap or
+  // click that hid or replaced the control used (the phone list, a search
+  // hit) it often says yes: the person saw a gold box around a title they
+  // never tabbed to. The heading now follows the last input instead: after a
+  // pointer it carries the central rule's opt-out (data-no-focus-ring), after
+  // any key it shows the ring. The focus itself still moves either way.
+  const pointerInputRef = useRef(false)
+  useEffect(() => {
+    const onPointer = () => {
+      pointerInputRef.current = true
+    }
+    const onKey = () => {
+      pointerInputRef.current = false
+      headingRef.current?.removeAttribute('data-no-focus-ring')
+    }
+    document.addEventListener('pointerdown', onPointer, true)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer, true)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [])
+
   // ── Gateway reachability (FR-067) ──────────────────────────────────────
   const about = useQuery({ queryKey: ['about'], queryFn: fetchAboutInfo })
 
@@ -702,7 +727,14 @@ export function SettingsScreen({
                   <h2
                     ref={headingRef}
                     tabIndex={-1}
-                    className="font-headline text-xl font-bold text-[var(--color-secondary)] outline-none"
+                    // F57: w-fit keeps the keyboard ring around the title text
+                    // instead of a box wider than the column.
+                    className="w-fit max-w-full font-headline text-xl font-bold text-[var(--color-secondary)] outline-none"
+                    onFocus={(e) => {
+                      if (pointerInputRef.current) e.currentTarget.setAttribute('data-no-focus-ring', '')
+                      else e.currentTarget.removeAttribute('data-no-focus-ring')
+                    }}
+                    onBlur={(e) => e.currentTarget.removeAttribute('data-no-focus-ring')}
                   >
                     {info.label}
                   </h2>
