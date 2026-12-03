@@ -12,6 +12,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"testing"
 
@@ -75,7 +77,10 @@ func (exampleMemory) Plan(_ context.Context, h omnpkg.Host, els []omnpkg.Manifes
 	return plan, nil
 }
 
-func (m exampleMemory) CleanOwned(_ context.Context, _ omnpkg.Host, owner omnpkg.ElementRef, ownerTarget string) error {
+func (m exampleMemory) CleanOwned(_ context.Context, _ omnpkg.Host, owner omnpkg.ElementRef, ownerTarget string, guard *omnpkg.UndoGuard) error {
+	if guard != nil {
+		return errors.New("example: person undo goes through exampleGuardedStore")
+	}
 	*m.cleaned = append(*m.cleaned, owner.Type+":"+owner.ID+"->"+ownerTarget)
 	return nil
 }
@@ -130,15 +135,67 @@ func (exampleSkill) Plan(_ context.Context, h omnpkg.Host, els []omnpkg.Manifest
 // (5): an MCP server kind that writes all its items in one config write.
 type exampleConnector struct{ exampleBase }
 
+// It follows W2 and E1–E3 (base S8): every item is checkpointed applying in
+// one go before the single config write, and the write's own Persistence
+// decides the outcome, never a look at RunningConfig: done is written (with
+// the returned revision), none is refused, unknown stays applying.
 func (exampleConnector) WriteBatch(_ context.Context, h omnpkg.Host, items []*omnpkg.JournalItem, _ omnpkg.PayloadSource) error {
-	if err := h.UpdateConfig(func(*config.Config) error { return nil }); err != nil {
-		return err
-	}
 	for _, it := range items {
-		it.State = omnpkg.ItemStateWritten
+		it.State = omnpkg.ItemStateApplying
 		if err := h.Checkpoint(it); err != nil {
 			return err
 		}
+	}
+	res, werr := h.UpdateConfig(func(*config.Config) error { return nil })
+	var state string
+	switch res.Persistence {
+	case omnpkg.PersistenceDone:
+		state = omnpkg.ItemStateWritten
+	case omnpkg.PersistenceNone:
+		state = omnpkg.ItemStateRefused
+	default:
+		return fmt.Errorf("example: config write outcome unknown: %w", werr)
+	}
+	for _, it := range items {
+		it.State = state
+		if state == omnpkg.ItemStateWritten {
+			it.WrittenFingerprint = res.Revision
+		}
+		if err := h.Checkpoint(it); err != nil {
+			return err
+		}
+	}
+	if state == omnpkg.ItemStateWritten {
+		return nil // a refresh error after a save is still done (I29)
+	}
+	return werr
+}
+
+// (8): a store without a writer lock (a task file, named limit L-U): its
+// person undo runs the U2a steps in the pinned order — check the live parts
+// right before the removal, then mark, then remove — and calls nothing
+// destructive when the check or the mark fails.
+type exampleGuardedStore struct {
+	live  omnpkg.UndoParts
+	calls *[]string
+}
+
+func (s exampleGuardedStore) removeAll(g *omnpkg.UndoGuard, scope []string) error {
+	*s.calls = append(*s.calls, "check")
+	if err := omnpkg.CheckUndoParts(g.Approved, g.Marks, s.live, scope); err != nil {
+		return err
+	}
+	ends := map[string]string{}
+	for p := range s.live {
+		ends[p] = omnpkg.UndoEndAbsent
+	}
+	*s.calls = append(*s.calls, "mark")
+	if err := g.Mark(ends); err != nil {
+		return err
+	}
+	for p := range s.live {
+		*s.calls = append(*s.calls, "remove "+p)
+		delete(s.live, p)
 	}
 	return nil
 }
@@ -225,25 +282,92 @@ func checkDBASE8(t *testing.T) {
 		require.Empty(t, plan.Items[1].TargetRevision)
 	})
 
-	t.Run("batch_writer_connector_writes_once_and_checkpoints_each", func(t *testing.T) {
-		h := newFakeHost(t)
-		items := []*omnpkg.JournalItem{
+	connectorItems := func() []*omnpkg.JournalItem {
+		return []*omnpkg.JournalItem{
 			{Ref: "connector:github", Kind: omnpkg.ElementTypeConnector, State: omnpkg.ItemStatePlanned},
 			{Ref: "connector:linear", Kind: omnpkg.ElementTypeConnector, State: omnpkg.ItemStatePlanned},
 		}
-		require.NoError(t, exampleConnector{}.WriteBatch(ctx, h, items, nil))
-		require.Equal(t, 1, h.ConfigUpdates, "one config write for the phase")
-		require.Len(t, h.Checkpoints, 2)
-		for _, cp := range h.Checkpoints {
-			require.Equal(t, omnpkg.ItemStateWritten, cp.State)
+	}
+	states := func(cps []omnpkg.JournalItem) []string {
+		var out []string
+		for _, cp := range cps {
+			out = append(out, cp.Ref+"="+cp.State)
 		}
+		return out
+	}
+
+	t.Run("batch_writer_connector_writes_once_and_checkpoints_each", func(t *testing.T) {
+		h := newFakeHost(t)
+		h.ConfigRevision = "cfg-9"
+		require.NoError(t, exampleConnector{}.WriteBatch(ctx, h, connectorItems(), nil))
+		require.Equal(t, 1, h.ConfigUpdates, "one config write for the phase")
+		require.Equal(t, []string{
+			"connector:github=applying", "connector:linear=applying", // W2: intent before the side effect
+			"connector:github=written", "connector:linear=written", // E1: after Persistence done
+		}, states(h.Checkpoints))
+		require.Equal(t, "cfg-9", h.Checkpoints[3].WrittenFingerprint, "the revision the write returned (I29)")
+	})
+
+	t.Run("batch_writer_persistence_none_is_refused_unknown_stays_applying", func(t *testing.T) {
+		h := newFakeHost(t)
+		h.ConfigPersistence = omnpkg.PersistenceNone
+		require.Error(t, exampleConnector{}.WriteBatch(ctx, h, connectorItems(), nil))
+		require.Equal(t, []string{
+			"connector:github=applying", "connector:linear=applying",
+			"connector:github=refused", "connector:linear=refused", // E2
+		}, states(h.Checkpoints))
+
+		h = newFakeHost(t)
+		h.ConfigPersistence = omnpkg.PersistenceUnknown
+		require.Error(t, exampleConnector{}.WriteBatch(ctx, h, connectorItems(), nil))
+		require.Equal(t, []string{"connector:github=applying", "connector:linear=applying"}, states(h.Checkpoints),
+			"E3: an unknown outcome leaves the items applying")
 	})
 
 	t.Run("owned_cleaner_runs_for_an_agent_without_memory", func(t *testing.T) {
 		var cleaned []string
 		k := exampleMemory{cleaned: &cleaned}
-		require.NoError(t, k.CleanOwned(ctx, newFakeHost(t), omnpkg.ElementRef{Type: omnpkg.ElementTypeAgent, ID: "writer"}, "w-new"))
+		require.NoError(t, k.CleanOwned(ctx, newFakeHost(t), omnpkg.ElementRef{Type: omnpkg.ElementTypeAgent, ID: "writer"}, "w-new", nil))
 		require.Equal(t, []string{"agent:writer->w-new"}, cleaned)
+	})
+
+	// L-U (CA 14:38Z): the check sits immediately before the removal, after
+	// it comes the mark, and only then the destructive call. A failed check
+	// or a failed mark removes nothing.
+	t.Run("L_U_check_then_mark_then_remove", func(t *testing.T) {
+		approved := omnpkg.UndoParts{"task:t1": "h1", "task:t2": "h2"}
+		var marked map[string]string
+		guard := &omnpkg.UndoGuard{Approved: approved, Marks: omnpkg.UndoMarks{},
+			Mark: func(ends map[string]string) error { marked = ends; return nil }}
+
+		var calls []string
+		store := exampleGuardedStore{live: omnpkg.UndoParts{"task:t1": "h1", "task:t2": "h2"}, calls: &calls}
+		require.NoError(t, store.removeAll(guard, []string{"task:"}))
+		require.Equal(t, []string{"check", "mark"}, calls[:2], "check right before, then mark")
+		require.ElementsMatch(t, []string{"remove task:t1", "remove task:t2"}, calls[2:])
+		require.Equal(t, map[string]string{"task:t1": omnpkg.UndoEndAbsent, "task:t2": omnpkg.UndoEndAbsent}, marked)
+		require.Empty(t, store.live)
+
+		// A task created after the decide pass (in the L-U window it is
+		// seen by the check): nothing is marked, nothing removed.
+		calls, marked = nil, nil
+		store = exampleGuardedStore{live: omnpkg.UndoParts{"task:t1": "h1", "task:t2": "h2", "task:t3": "new"}, calls: &calls}
+		err := store.removeAll(guard, []string{"task:"})
+		require.ErrorIs(t, err, omnpkg.ErrChangedSinceApproval)
+		var pc *omnpkg.PartChangedError
+		require.ErrorAs(t, err, &pc)
+		require.Equal(t, "task:t3", pc.Part)
+		require.Equal(t, []string{"check"}, calls)
+		require.Nil(t, marked)
+		require.Len(t, store.live, 3)
+
+		// A failed mark write: nothing removed.
+		calls = nil
+		guard.Mark = func(map[string]string) error { return errors.New("journal write failed") }
+		store = exampleGuardedStore{live: omnpkg.UndoParts{"task:t1": "h1", "task:t2": "h2"}, calls: &calls}
+		require.Error(t, store.removeAll(guard, []string{"task:"}))
+		require.Equal(t, []string{"check", "mark"}, calls)
+		require.Len(t, store.live, 2)
 	})
 
 	t.Run("bundle_file_sha256_matches_its_capture", func(t *testing.T) {

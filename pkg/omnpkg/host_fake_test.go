@@ -9,7 +9,13 @@ package omnpkg_test
 // is recorded, nothing touches the disk except Home (a t.TempDir()).
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
 
@@ -37,6 +43,11 @@ type fakeWorkspaces struct {
 	Workers       map[string]bool  // agent id → IsWorkerAgent
 	DepthCeiling  int
 	DelegationErr error
+
+	Manifests [][]string          // cleanup manifest of each DeleteWorkspace call
+	Guards    []*omnpkg.UndoGuard // guard of each DeleteWorkspace call (nil under automatic)
+	Revisions map[string]string   // workspace id → live combined revision (JoinWorkspaceTeam)
+	Joined    []string            // "<workspace>/<agent>" of each successful join
 }
 
 func (f *fakeWorkspaces) TeamMemberCheck(agentID string) error { return f.MemberErr[agentID] }
@@ -59,11 +70,32 @@ func (f *fakeWorkspaces) ValidateDelegation(team map[string]bool, edges []worksp
 	return kept, nil
 }
 
-func (f *fakeWorkspaces) DeleteWorkspace(_ context.Context, id, _ string) (omnpkg.WorkspaceDeleteOutcome, error) {
+func (f *fakeWorkspaces) DeleteWorkspace(_ context.Context, id, _ string, manifest []string, guard *omnpkg.UndoGuard) (omnpkg.WorkspaceDeleteOutcome, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.Deleted = append(f.Deleted, id)
+	f.Manifests = append(f.Manifests, append([]string(nil), manifest...))
+	f.Guards = append(f.Guards, guard)
 	return f.DeleteOutcome, f.DeleteErr
+}
+
+// JoinWorkspaceTeam compares prevRevision with Revisions[workspaceID]; a
+// mismatch is target_changed with nothing written; a join returns the next
+// revision ("<prev>+<agent>").
+func (f *fakeWorkspaces) JoinWorkspaceTeam(_ context.Context, workspaceID, agentID, prevRevision string) (omnpkg.WriteResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.Revisions == nil {
+		f.Revisions = map[string]string{}
+	}
+	if f.Revisions[workspaceID] != prevRevision {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone},
+			&omnpkg.PackageError{Code: omnpkg.CodeTargetChanged, Detail: map[string]string{"target": workspaceID}}
+	}
+	next := prevRevision + "+" + agentID
+	f.Revisions[workspaceID] = next
+	f.Joined = append(f.Joined, workspaceID+"/"+agentID)
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone, Revision: next}, nil
 }
 
 func (f *fakeWorkspaces) WorkspaceCreated(_ context.Context, id string) error {
@@ -88,6 +120,11 @@ type fakeHost struct {
 	RunCtx       *omnpkg.RunContext
 	WS           *fakeWorkspaces
 
+	// ConfigPersistence is what UpdateConfig reports after fn succeeded
+	// (default done); ConfigRevision the revision it returns.
+	ConfigPersistence omnpkg.Persistence
+	ConfigRevision    string
+
 	// Recorded calls.
 	ConfigUpdates      int
 	ReconcileCalls     int
@@ -110,8 +147,11 @@ func newFakeHost(t *testing.T) *fakeHost {
 		HomeDirs:     map[string]string{},
 		BuiltinSkill: map[string]bool{},
 		CoreAgents:   map[string]bool{},
-		RunCtx:       &omnpkg.RunContext{Targets: fakeTargets{}},
+		RunCtx:       &omnpkg.RunContext{Targets: fakeTargets{}, Private: newFakePrivate()},
 		WS:           &fakeWorkspaces{},
+
+		ConfigPersistence: omnpkg.PersistenceDone,
+		ConfigRevision:    "cfg-1",
 	}
 }
 
@@ -119,11 +159,18 @@ func (h *fakeHost) Home() string                  { return h.HomeDir }
 func (h *fakeHost) Actor() string                 { return h.ActorName }
 func (h *fakeHost) RunningConfig() *config.Config { return h.Config }
 
-func (h *fakeHost) UpdateConfig(fn func(*config.Config) error) error {
+func (h *fakeHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.ConfigUpdates++
-	return fn(h.Config)
+	if err := fn(h.Config); err != nil {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, err
+	}
+	res := omnpkg.WriteResult{Persistence: h.ConfigPersistence, Revision: h.ConfigRevision}
+	if res.Persistence != omnpkg.PersistenceDone {
+		return res, errFakeConfigNotSaved
+	}
+	return res, nil
 }
 
 func (h *fakeHost) ReconcileMCP() error {
@@ -137,11 +184,11 @@ func (h *fakeHost) CredentialNames() ([]string, error) {
 	return append([]string(nil), h.Credentials...), nil
 }
 
-func (h *fakeHost) DeleteCredentials(names []string) error {
+func (h *fakeHost) DeleteCredentials(names []string) (omnpkg.WriteResult, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.DeletedCredentials = append(h.DeletedCredentials, names...)
-	return nil
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
 }
 
 func (h *fakeHost) AgentRecord(id string) ([]byte, error) {
@@ -164,11 +211,11 @@ func (h *fakeHost) IsBuiltinSkill(slug string) bool { return h.BuiltinSkill[slug
 
 func (h *fakeHost) IsCoreAgent(id string) bool { return h.CoreAgents[id] }
 
-func (h *fakeHost) RemoveSkillGrants(slug string) error {
+func (h *fakeHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.RemovedGrants = append(h.RemovedGrants, slug)
-	return nil
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
 }
 
 func (h *fakeHost) Workspaces() omnpkg.WorkspaceAccess { return h.WS }
@@ -188,4 +235,86 @@ func (h *fakeHost) Checkpoint(it *omnpkg.JournalItem) error {
 	}
 	h.Checkpoints = append(h.Checkpoints, *it)
 	return nil
+}
+
+// errFakeConfigNotSaved is UpdateConfig's error when ConfigPersistence is not
+// done (none: the save was refused; unknown: the outcome is not known).
+var errFakeConfigNotSaved = errors.New("fake: config not saved")
+
+// fakePrivate is an in-memory PrivateStore with the contract's rules: Create
+// fails on an existing name, Remove of a missing name is no error, List is
+// sorted. CreateErr makes every Create fail (a full disk).
+type fakePrivate struct {
+	mu        sync.Mutex
+	files     map[string][]byte
+	CreateErr error
+}
+
+func newFakePrivate() *fakePrivate { return &fakePrivate{files: map[string][]byte{}} }
+
+var _ omnpkg.PrivateStore = (*fakePrivate)(nil)
+
+type fakePrivateWriter struct {
+	p    *fakePrivate
+	name string
+	buf  bytes.Buffer
+}
+
+func (w *fakePrivateWriter) Write(b []byte) (int, error) { return w.buf.Write(b) }
+
+func (w *fakePrivateWriter) Close() error {
+	w.p.mu.Lock()
+	defer w.p.mu.Unlock()
+	w.p.files[w.name] = append([]byte(nil), w.buf.Bytes()...)
+	return nil
+}
+
+func (p *fakePrivate) Create(name string) (io.WriteCloser, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.CreateErr != nil {
+		return nil, p.CreateErr
+	}
+	if _, ok := p.files[name]; ok {
+		return nil, fs.ErrExist
+	}
+	p.files[name] = nil // reserved: exclusive from the moment of Create
+	return &fakePrivateWriter{p: p, name: name}, nil
+}
+
+func (p *fakePrivate) Open(name string) (io.ReadCloser, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	raw, ok := p.files[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return io.NopCloser(bytes.NewReader(append([]byte(nil), raw...))), nil
+}
+
+func (p *fakePrivate) Remove(name string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.files, name)
+	return nil
+}
+
+func (p *fakePrivate) List(prefix string) ([]string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	for n := range p.files {
+		if strings.HasPrefix(n, prefix) {
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// put stores raw under name directly (a file left by a crash).
+func (p *fakePrivate) put(name string, raw []byte) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.files[name] = raw
 }

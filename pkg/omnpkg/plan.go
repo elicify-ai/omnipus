@@ -45,6 +45,15 @@ const (
 	LeftOutReasonSecretValue   = "secret_value"
 	LeftOutReasonNotCarried    = "not_carried"
 	LeftOutReasonNotRestored   = "not_restored"
+
+	// Landing 1 (CA ruling on B6, 3 Dec 2026; contract PackageExportPlan
+	// left_out text).
+	LeftOutTypeWorkspaceData       = "workspace_data"
+	LeftOutReasonMemberUnaccounted = "member_unaccounted"
+	LeftOutReasonBuiltinAgent      = "builtin_agent"
+	LeftOutReasonVersionHistory    = "version_history"
+	LeftOutReasonLink              = "link"
+	LeftOutReasonSpecialFile       = "special_file"
 )
 
 // Left-out messages (spec "left_out rules for one agent"; exact text).
