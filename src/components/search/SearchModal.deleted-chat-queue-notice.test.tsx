@@ -100,7 +100,9 @@ function renderModal() {
   )
 }
 
-/** Queue `count` offline messages for chat A through the real send path. */
+/** Queue `count` offline messages for chat A through the real send path, and
+ * STAY offline: restoring the connection re-drains the queues (the store's
+ * reconnect path), which would empty the fixture before the deletion. */
 function queueForChatA(count: number, sender: WsConnection) {
   act(() => {
     useConnectionStore.setState({ connection: sender, isConnected: true })
@@ -108,12 +110,12 @@ function queueForChatA(count: number, sender: WsConnection) {
     useSessionStore.getState().setActiveSession(CHAT_A, 'mia', 'core')
     useConnectionStore.setState({ isConnected: false, reconnectPhase: 'reconnecting' })
     for (let i = 0; i < count; i += 1) useChatStore.getState().sendMessage(`queued message ${i + 1}`)
-    useConnectionStore.setState({ isConnected: true, reconnectPhase: null })
     useSessionStore.getState().setActiveSession(CHAT_B, 'mia', 'core')
   })
-  const queued = useChatStore
-    .getState()
-    .outboundQueue.filter((item) => typeof item !== 'string' && item.targetSessionId === CHAT_A)
+  const state = useChatStore.getState()
+  const queued = [...state.pendingDrainQueue, ...state.outboundQueue].filter(
+    (item) => typeof item !== 'string' && item.targetSessionId === CHAT_A,
+  )
   expect(queued, `fixture: ${count} offline message(s) queued for chat A`).toHaveLength(count)
 }
 

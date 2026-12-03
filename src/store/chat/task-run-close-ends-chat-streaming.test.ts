@@ -41,7 +41,16 @@ function openStreamingTaskChat(sid: string) {
     useChatStore.setState((state) => ({
       sessionsById: {
         ...state.sessionsById,
-        [sid]: { ...(state.sessionsById[sid] ?? {}), isStreaming: true, activeTurnId: 'turn-1994' },
+        // A real attached session carries a history bucket; the foreground
+        // sync after any frame walks it (bucket.messageOrder), so the
+        // fabricated chat gets the same empty-bucket shape.
+        [sid]: {
+          ...(state.sessionsById[sid] ?? {}),
+          messagesById: {},
+          messageOrder: [],
+          isStreaming: true,
+          activeTurnId: 'turn-1994',
+        },
       },
     }))
     useSessionStore.setState({ activeSessionId: sid, attachedTaskTitle: 'Summarize the run' })

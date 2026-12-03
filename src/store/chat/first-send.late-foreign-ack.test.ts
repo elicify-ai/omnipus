@@ -130,9 +130,12 @@ describe('#1836: a late duplicate receipt for chat A must not orphan pending cha
       })
       useChatStore.getState().sendMessage(A_FOLLOWUP)
     })
+    const chatState = useChatStore.getState()
     expect(
-      useChatStore.getState().outboundQueue.some((item) => typeof item !== 'string' && item.targetSessionId === A_SID),
-      'fixture: a follow-up is queued for chat A',
+      [...chatState.pendingDrainQueue, ...chatState.outboundQueue].some(
+        (item) => typeof item !== 'string' && item.targetSessionId === A_SID,
+      ),
+      'fixture: a follow-up is queued for chat A (held while its turn streams or waiting to send)',
     ).toBe(true)
 
     // Step 2: new chat B's first message (still unconfirmed). Leaving A for the
