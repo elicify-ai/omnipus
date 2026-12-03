@@ -41,7 +41,6 @@ import { mediaRefURL } from '@/lib/library-attachment'
 import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
 import { createForNewChat, resetNewChatCreations } from '@/lib/new-chat-creation'
 import { runningTurnId } from '@/lib/running-turn-id'
-import { splitQueuesForChat } from '@/store/chat/queue-target'
 import {
   NO_CHAT_KEY,
   addUnsentItem,
@@ -661,29 +660,6 @@ function onConfirmedNotFound(sessionId: string): void {
       reason: SEND_TEXT.upload404, agentId: sent.submission.agentId, workspaceId: sent.submission.workspaceId,
     })
   }
-}
-
-/**
- * #1832 (option a, team-lead's recommendation pending the founder's answer):
- * chat `sessionId` was deleted in this tab, so the messages queued for it can
- * never be sent. They leave the queue (no longer taking queue slots) and are
- * listed in Unsent as "Deleted chat" items, the list's existing deleted-origin
- * shape (spec 4.9: Copy, Discard, Move text here), so the text is not lost and
- * the person is told once, in the list.
- */
-export function releaseQueuedForDeletedChat(sessionId: string): number {
-  const state = useChatStore.getState()
-  const { kept, removed } = splitQueuesForChat(state, sessionId, (item) => (item.submission ? keyOfOrigin(item.submission.origin) : null))
-  if (removed.length === 0) return 0
-  useChatStore.setState(kept)
-  for (const item of removed) {
-    const sub = item.submission
-    addUnsentItem({
-      kind: 'deleted', key: sessionId, text: sub?.text ?? item.content, files: sub ? [...sub.files] : [], libraryPicks: sub ? [...sub.libraryPicks] : [],
-      reason: SEND_TEXT.upload404, agentId: sub?.agentId ?? null, workspaceId: sub?.workspaceId ?? null,
-    })
-  }
-  return removed.length
 }
 
 function reconcileTarget(sessionId: string, activeTurn: string | null): void {
