@@ -200,28 +200,57 @@ func readDoc(path, username string) (doc recipientDoc, bad error, err error) {
 }
 
 // quarantine renames a bad entries file to <file>.corrupt-<unixnano> so it no
-// longer blocks the recipient, and logs one ERROR (§15.2, §8.5).
-func quarantine(path, username string, reason error) {
+// longer blocks the recipient, and logs one ERROR (§15.2, §8.5). It reports
+// whether the file was moved aside.
+func quarantine(path, username string, reason error) bool {
 	target := fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
 	if err := os.Rename(path, target); err != nil {
 		logger.ErrorCF("notifications", "unreadable notification file could not be quarantined",
 			map[string]any{"recipient": username, "path": path, "reason": reason.Error(), "error": err.Error()})
-		return
+		return false
 	}
 	logger.ErrorCF("notifications", "unreadable notification file quarantined; the recipient starts a fresh list",
 		map[string]any{"recipient": username, "quarantine": filepath.Base(target), "reason": reason.Error()})
+	return true
 }
 
-// loadForWrite reads a recipient's document under the lock, quarantining a
-// bad file. Caller holds withFileLock.
+// recoveryRevision is the revision a recipient's document restarts at when
+// its file could not be read and is replaced: the current Unix time in
+// milliseconds. Revisions otherwise only count writes up from 0, or from an
+// earlier recovery value, so it lies above every revision published from the
+// lost file. Restarting at 0 instead would make every open tab, which applies
+// only strictly newer lists (floor B), ignore the recovered list until the
+// counter caught up.
+func recoveryRevision() int64 {
+	return time.Now().UnixMilli()
+}
+
+// recoverBadDoc quarantines a bad entries file and saves an empty document at
+// the recovery revision in its place, so the next read and every later write
+// continue above everything published from the lost file — even when the
+// caller then changes nothing. If the file could not be moved aside it is left
+// for the next attempt and nothing is saved over it. A failure to save is
+// ErrStoreUnwritable. Caller holds withFileLock.
+func recoverBadDoc(path, username string, reason error) (recipientDoc, error) {
+	doc := recipientDoc{Username: username, Revision: recoveryRevision()}
+	if !quarantine(path, username, reason) {
+		return doc, nil
+	}
+	if err := saveDoc(path, doc); err != nil {
+		return recipientDoc{}, err
+	}
+	return doc, nil
+}
+
+// loadForWrite reads a recipient's document under the lock, recovering a bad
+// file (recoverBadDoc). Caller holds withFileLock.
 func loadForWrite(path, username string) (recipientDoc, error) {
 	doc, bad, err := readDoc(path, username)
 	if err != nil {
 		return doc, err
 	}
 	if bad != nil {
-		quarantine(path, username, bad)
-		return recipientDoc{Username: username}, nil
+		return recoverBadDoc(path, username, bad)
 	}
 	return doc, nil
 }
@@ -244,7 +273,8 @@ func saveDoc(path string, doc recipientDoc) error {
 }
 
 // list reads a recipient's entries (newest first) and the store revision. A
-// bad file is quarantined under the lock and reads as empty.
+// bad file is recovered under the lock (recoverBadDoc) and reads as empty, at
+// a revision above everything published from it.
 func (s *Store) list(username string) ([]Notification, int64, error) {
 	path := s.userFile(username)
 	s.mu.Lock()
@@ -262,8 +292,10 @@ func (s *Store) list(username string) ([]Notification, int64, error) {
 				return rerr
 			}
 			if stillBad != nil {
-				quarantine(path, username, stillBad)
-				again = recipientDoc{Username: username}
+				again, rerr = recoverBadDoc(path, username, stillBad)
+				if rerr != nil {
+					return rerr
+				}
 			}
 			doc = again
 			return nil
