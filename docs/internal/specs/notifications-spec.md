@@ -824,10 +824,10 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 
 ### 8.5 Retention (R-NC-4, R-SEC-2; D23, D80)
 
-- **Age.** Every entry with `created_at_ms` ≥ 30 × 24 h old is deleted — waiting Needs-you entries included (D80; the request keeps waiting). Sweep at start-up, every 6 h, and on every write to that recipient's file; the sweep removes everything due for a recipient in one store change and sends all its ids in one `notification_cleared` frame (§7.2). Quarantined corrupt files (`<file>.corrupt-<unixnano>`, written by `pkg/notifications/store.go`) older than 30 days are deleted by the same sweep.
+- **Age.** Every entry with `created_at_ms` ≥ 30 × 24 h old is deleted — waiting Needs-you entries included (D80; the request keeps waiting). Sweep at start-up, every 6 h, and on every write to that recipient's file; the sweep removes everything due for a recipient in one store change; the sweep is saved and its removal frame is sent (`notification_deleted` for one entry, `notification_cleared` for several, §8.3). Quarantined corrupt files (`<file>.corrupt-<unixnano>`, written by `pkg/notifications/store.go`) older than 30 days are deleted by the same sweep.
 - **Count.** The cap of 50 stays as a safety bound, but eviction removes only handled or informational entries, oldest first; unresolved Needs-you entries are **never** evicted, so a file may hold more than 50 entries when more than 50 requests are waiting (MIN-002). The cap is therefore not a hard bound; the age rule is.
 - **Delete one / Clear all.** Real removal from the file, waiting entries included (D80); no 409. A Clear all is one store change sent as one `notification_cleared` frame (§7.2).
-- **Acting on an entry the sweep removes (2026-12-03, landing 1, matches code).** Deleting, resolving or marking read an entry that the same write's age sweep removes counts as that write: the sweep is saved and its `notification_cleared` frame is sent. Delete and mark read answer 204, not 404; mark read sends no `read` change for the removed entry.
+- **Acting on an entry the sweep removes (2026-12-03, landing 1, matches code).** Deleting, resolving or marking read an entry that the same write's age sweep removes counts as that write: the sweep is saved and its removal frame is sent (`notification_deleted` for one entry, `notification_cleared` for several, §8.3). Delete and mark read answer 204, not 404; mark read sends no `read` change for the removed entry.
 
 ### 8.6 Centre UI and states (R-NC-2, R-NC-6; round-1 MAJ-016, MAJ-017)
 
