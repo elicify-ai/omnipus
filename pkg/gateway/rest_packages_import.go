@@ -207,7 +207,9 @@ func (a *restAPI) planPackageAgent(el omnpkg.ManifestElement, payload map[string
 	if err := refuseExternalUnsupportedFields(raw, el.SourceID); err != nil {
 		return nil, err
 	}
-	mapped, err := omnpkg.MapAgentForImport(raw, el.SourceID, packageImportTarget{a: a})
+	// Landing 1 base S7: the merged rename map of every kind's plan; empty
+	// until the kinds' plans run (base logic), which gives B2's result.
+	mapped, err := omnpkg.MapAgentForImport(raw, el.SourceID, packageImportTarget{a: a}, omnpkg.ImportRenames{})
 	if err != nil {
 		return nil, err
 	}
