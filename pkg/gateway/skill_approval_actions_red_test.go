@@ -446,16 +446,8 @@ func assertNativeSkillAudit(t *testing.T, h *nativeSkillHarness, entry *approval
 	assert.Equal(t, 1, allowance, "exact decision event, not any row with expiry")
 }
 
-// Shared HTTP helper signature intentionally preserved for other RED files.
-func postToolApprovalRaw(t *testing.T, api *restAPI, approvalID, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	r := httptest.NewRequest(http.MethodPost, "/api/v1/tool-approvals/"+approvalID, strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	r = withAdminRole(r)
-	w := httptest.NewRecorder()
-	api.HandleToolApprovals(w, r)
-	return w
-}
+// postToolApprovalRaw moved to the untagged skills_tools_shared_helpers_test.go
+// so both build modes compile (its closure is untagged-safe).
 func trustApprovalsPath(api *restAPI) string {
 	return filepath.Join(api.homePath, "system", "skill-trust-approvals.json")
 }
