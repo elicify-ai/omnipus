@@ -104,14 +104,17 @@ export function SsrfEditor({
         ))}
       </SegmentedControl>
 
+      {/* F60: a link-style disclosure in the accent colour with its caret, so it
+          reads as something to open, not as plain bold text. */}
       <Button
-        variant="ghost"
+        variant="link"
+        size="sm"
         type="button"
         onClick={onAdvancedToggle}
-        className="h-auto w-auto gap-[var(--space-1)] p-0 text-[length:var(--type-caption-size)] text-[var(--color-muted)] hover:bg-transparent hover:text-[var(--color-secondary)]"
+        className="gap-[var(--space-1)] px-0"
         aria-expanded={advancedOpen}
       >
-        {advancedOpen ? <CaretUp size={10} /> : <CaretDown size={10} />}
+        {advancedOpen ? <CaretUp size={12} aria-hidden="true" /> : <CaretDown size={12} aria-hidden="true" />}
         Advanced (custom list)
       </Button>
 

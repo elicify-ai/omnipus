@@ -98,7 +98,7 @@ import type {
   ProviderUpdateRequest,
   EntitlementResponse,
 } from '@/lib/api/generated/openapi-types'
-import { usePrimaryVariant } from './SaveBar'
+import { SettingsSelect, usePrimaryVariant } from './SaveBar'
 import { useSettingsShell } from './SettingsShellContext'
 import { settingsRow } from './settingsSections'
 import { useReturnFocus } from './useReturnFocus'
@@ -511,14 +511,13 @@ function ProviderConfigSheet({
               >
                 AWS region
               </Label>
-              <select
+              <SettingsSelect
                 id={`aws-region-input-${draftKey}`}
-                tabIndex={0}
                 value={awsRegions[draftKey] ?? defaultAwsRegion}
                 onChange={(e) => {
                   setAwsRegions((prev) => ({ ...prev, [draftKey]: e.target.value }))
                 }}
-                className="flex h-9 pointer-coarse:min-h-[var(--target-touch-minimum)] w-full rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-utility-xs-size)]"
+                fullWidth
                 data-testid={`aws-region-input-${providerId}`}
               >
                 {awsRegionOptions.map((r) => (
@@ -526,7 +525,7 @@ function ProviderConfigSheet({
                     {r.id}
                   </option>
                 ))}
-              </select>
+              </SettingsSelect>
             </div>
           )}
 

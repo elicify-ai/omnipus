@@ -13,9 +13,9 @@
 //     useSaveBar. Sections with richer controls use useSaveBar, SettingRow and
 //     SaveBarPanel directly.
 
-import { useId, useState } from 'react'
+import { forwardRef, useId, useState } from 'react'
 import { useBlocker, useRouter } from '@tanstack/react-router'
-import { ArrowClockwise, Lock, Warning } from '@phosphor-icons/react'
+import { ArrowClockwise, CaretDown, Lock, Warning } from '@phosphor-icons/react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
@@ -54,6 +54,39 @@ export function PasswordBadge() {
   )
 }
 
+/**
+ * F60: a Settings drop-down that looks like the catalogued Select's field
+ * trigger (ui/select.tsx, variant "field": same border, fill, padding,
+ * height and caret) but stays a native <select>. Kept native on purpose: the
+ * phone shows its own picker, and the rows that use it are read and changed
+ * as plain selects by many existing checks. Not a new kit component: it is
+ * the catalogued trigger look on the native element, used only by Settings
+ * rows. It takes no className, so callers cannot restyle it; `fullWidth`
+ * drops the max width for a row that spans its panel.
+ */
+export const SettingsSelect = forwardRef<
+  HTMLSelectElement,
+  Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'className'> & { fullWidth?: boolean }
+>(function SettingsSelect({ fullWidth = false, children, ...props }, ref) {
+  return (
+    <div className={fullWidth ? 'relative w-full' : 'relative w-full max-w-xs'}>
+      <select
+        ref={ref}
+        tabIndex={0}
+        className="flex h-9 w-full appearance-none items-center rounded-md border border-[var(--color-border)] bg-[var(--color-surface-1)] py-[var(--space-2)] pl-[var(--space-2-5)] pr-[var(--space-6)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)] pointer-coarse:min-h-[var(--target-touch-minimum)] disabled:cursor-not-allowed disabled:opacity-50 forced-colors:appearance-auto"
+        {...props}
+      >
+        {children}
+      </select>
+      <CaretDown
+        size={14}
+        aria-hidden="true"
+        className="pointer-events-none absolute right-[var(--space-2-5)] top-1/2 -translate-y-1/2 text-[var(--color-secondary)] opacity-50 forced-colors:hidden"
+      />
+    </div>
+  )
+})
+
 interface SettingFieldControl {
   id: string
   'aria-describedby'?: string
@@ -71,6 +104,7 @@ function SettingField({
   password,
   description,
   error,
+  inline = false,
   children,
 }: {
   label: string
@@ -78,6 +112,8 @@ function SettingField({
   password?: boolean
   description?: React.ReactNode
   error?: React.ReactNode
+  /** F60: a switch sits at the right edge of its row, as in every other section. */
+  inline?: boolean
   children: (control: SettingFieldControl) => React.ReactNode
 }) {
   const generatedId = useId()
@@ -85,16 +121,34 @@ function SettingField({
   const descriptionId = `${generatedId}-description`
   const errorId = `${generatedId}-error`
   const describedBy = [description ? descriptionId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
+  const labelRow = (
+    <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+      <Label htmlFor={controlId}>{label}</Label>
+      {restart && <RestartBadge />}
+      {password && <PasswordBadge />}
+    </div>
+  )
+  const control = children({ id: controlId, 'aria-describedby': describedBy, 'aria-invalid': error ? true : undefined })
+  const descriptionLine = description && <div id={descriptionId} className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">{description}</div>
+  const errorLine = error && <div id={errorId} role="alert" className="text-[length:var(--type-body-compact-size)] text-[var(--color-error)]">{error}</div>
+  if (inline) {
+    return (
+      <div className="flex items-start justify-between gap-[var(--space-3)]">
+        <div className="min-w-0 flex-1 space-y-[var(--space-2)]">
+          {labelRow}
+          {descriptionLine}
+          {errorLine}
+        </div>
+        <div className="shrink-0">{control}</div>
+      </div>
+    )
+  }
   return (
     <div className="space-y-[var(--space-2)]">
-      <div className="flex flex-wrap items-center gap-[var(--space-2)]">
-        <Label htmlFor={controlId}>{label}</Label>
-        {restart && <RestartBadge />}
-        {password && <PasswordBadge />}
-      </div>
-      {children({ id: controlId, 'aria-describedby': describedBy, 'aria-invalid': error ? true : undefined })}
-      {description && <div id={descriptionId} className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">{description}</div>}
-      {error && <div id={errorId} role="alert" className="text-[length:var(--type-body-compact-size)] text-[var(--color-error)]">{error}</div>}
+      {labelRow}
+      {control}
+      {descriptionLine}
+      {errorLine}
     </div>
   )
 }
@@ -225,6 +279,7 @@ export function SettingRow({ state, field, testId, children }: SettingRowProps) 
         password={field.password}
         description={field.description}
         error={msg?.tone === 'error' ? msg.text : undefined}
+        inline={!children && field.kind === 'switch'}
       >
         {(cp) => {
           const controlId = cp.id
@@ -246,7 +301,7 @@ export function SettingRow({ state, field, testId, children }: SettingRowProps) 
               )
             case 'select':
               return (
-                <select tabIndex={0}
+                <SettingsSelect
                   id={controlId}
                   data-settings-field={id}
                   data-testid={testId}
@@ -255,14 +310,13 @@ export function SettingRow({ state, field, testId, children }: SettingRowProps) 
                   disabled={disabled}
                   aria-describedby={cp['aria-describedby']}
                   aria-invalid={cp['aria-invalid']}
-                  className="flex h-9 pointer-coarse:min-h-[var(--target-touch-minimum)] w-full max-w-xs rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]"
                 >
                   {(field.options ?? []).map((o) => (
                     <option key={o} value={o}>
                       {o}
                     </option>
                   ))}
-                </select>
+                </SettingsSelect>
               )
             default:
               return (
@@ -360,14 +414,16 @@ export interface FormRowProps { // not-wire-format: React props
   password?: boolean
   /** data-settings-field id, used to move focus to the first invalid value. */
   fieldId: string
+  /** F60: true for a switch, which sits at the right edge of its row. */
+  inline?: boolean
   children: (control: { id: string; describedBy?: string; invalid: boolean; fieldId: string }) => React.ReactNode
 }
 
 /** One labelled setting of a form section (Limits, Third-party agents), with its badges and error. */
-export function FormRow({ label, description, error, restart, password, fieldId, children }: FormRowProps) {
+export function FormRow({ label, description, error, restart, password, fieldId, inline, children }: FormRowProps) {
   return (
     <div className="py-[var(--space-2)]" {...settingsRow(label)}>
-      <SettingField label={label} restart={restart} password={password} description={description} error={error || undefined}>
+      <SettingField label={label} restart={restart} password={password} description={description} error={error || undefined} inline={inline}>
         {(cp) => children({ id: cp.id, describedBy: cp['aria-describedby'], invalid: !!cp['aria-invalid'], fieldId })}
       </SettingField>
     </div>

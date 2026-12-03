@@ -33,7 +33,7 @@ import { isReAuthCancelled } from './useReAuthGate'
 import { useStepUp, type StepUpDescribeChange } from './useStepUp'
 import { useSearchConnectionChecks } from './useSearchConnectionChecks'
 import { WebSearchGroup, orderSearchProviders, KEY_NOT_REACHING_SEARCH_LABEL } from './WebSearchGroup'
-import { FormRow, usePrimaryVariant } from './SaveBar'
+import { FormRow, SettingsSelect, usePrimaryVariant } from './SaveBar'
 import { useSectionSavePart } from './SectionSaveScope'
 import { toWriteResponse, checkFormPart, type PartCheck } from './saveOutcome'
 import type { FormSavePart } from './useFormSaveBar'
@@ -325,14 +325,13 @@ export function IntegrationsSection({ part = 'all' }: { part?: 'all' | 'voice' |
               <>
                 <Button
                   size="sm"
-                  variant="secondary"
-                  className="h-7 px-[var(--space-2-5)] text-[length:var(--type-utility-xs-size)]"
+                  variant="outline"
                   onClick={() => setExpanded(isExpanded ? null : p.id)}
                   disabled={rowBusy}
                   data-testid={`addkey-${p.id}`}
                 >
                   {p.configured ? 'Edit key' : (
-                    <><Plus size={11} /> Add key</>
+                    <><Plus size={12} aria-hidden="true" /> Add key</>
                   )}
                 </Button>
                 <Button
@@ -485,12 +484,11 @@ export function IntegrationsSection({ part = 'all' }: { part?: 'all' | 'voice' |
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 px-[var(--space-2-5)] text-[length:var(--type-utility-xs-size)]"
                 onClick={() => setExpanded(isExpanded ? null : p.id)}
                 data-testid={`addkey-${p.id}`}
               >
                 {p.configured ? 'Edit key' : (
-                  <><Plus size={11} /> Add key</>
+                  <><Plus size={12} aria-hidden="true" /> Add key</>
                 )}
               </Button>
             )}
@@ -587,15 +585,13 @@ export function IntegrationsSection({ part = 'all' }: { part?: 'all' | 'voice' |
                 >
                   {({ id, describedBy, fieldId }) =>
                     data.voice.some((p) => p.configured) ? (
-                      <select
-                        tabIndex={0}
+                      <SettingsSelect
                         id={id}
                         data-settings-field={fieldId}
                         data-testid="active-transcriber"
                         value={shownTranscriber}
                         onChange={(e) => setTranscriberDraft(e.target.value)}
                         aria-describedby={describedBy}
-                        className="flex h-9 pointer-coarse:min-h-[var(--target-touch-minimum)] w-full max-w-xs rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]"
                       >
                         {savedTranscriber === '' && <option value="">None</option>}
                         {data.voice
@@ -605,7 +601,7 @@ export function IntegrationsSection({ part = 'all' }: { part?: 'all' | 'voice' |
                               {p.display_name}
                             </option>
                           ))}
-                      </select>
+                      </SettingsSelect>
                     ) : (
                       <p id={id} className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">
                         Add a key to a voice service below first.
