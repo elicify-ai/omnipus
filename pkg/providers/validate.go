@@ -503,7 +503,7 @@ func (e *UpstreamStatusError) Error() string {
 //
 // This is the only listing entry point with a protocol argument. Its two
 // callers are the entitlement endpoint and the providers GET's local-endpoint
-// listing; onboarding still calls FetchModels directly, and ValidateKey's
+// listing; onboarding reaches the listing only through ValidateKey, whose
 // live-list fallback picks between FetchModels and the Anthropic listing by
 // protocol (fetchProbeModelList).
 func ListModels(

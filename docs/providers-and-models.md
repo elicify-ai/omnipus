@@ -105,15 +105,15 @@ When Omnipus configures a provider with `configure_provider`, it checks the save
 
 ### The key check when you save a key in Settings
 
-Saving an API key in **Settings → Providers**, the **Test** button, and the key step of onboarding (in the web app and in the CLI wizard) check the key with one very small chat request. The request goes to the same address, in the same format, that your chats use: an `anthropic`-protocol provider (Anthropic, MiniMax and other providers whose catalog entry uses that protocol, and a custom endpoint saved with `anthropic`) is asked at `/v1/messages` with the key in the `x-api-key` header; every other provider is asked at `/chat/completions` with a bearer key, as before. A provider saved with one of its other listed protocols is checked over that protocol, also when you only change its key later.
+Saving an API key in **Settings → Providers**, the **Test** button, and the key step of onboarding (in the web app and in the CLI wizard) check the key with a very small chat request (usually one; if the provider says the model is not found, Omnipus tries up to two more models, or first asks the provider for its model list). The request goes to the same address, in the same format, that your chats use: an `anthropic`-protocol provider (Anthropic, MiniMax and other providers whose catalog entry uses that protocol, and a custom endpoint saved with `anthropic`) is asked at `/v1/messages` with the key in the `x-api-key` header; Amazon Bedrock is checked through its own Converse request; every other provider is asked at `/chat/completions` with the key sent as a bearer key (and in the `X-Api-Key` header), as before. A provider saved with one of its other listed protocols is checked over that protocol, also when you only change its key later.
 
-When you add a built-in provider without choosing a model, Omnipus checks the key with, and saves, a real model from that provider's catalog entry (the first recommended chat model). Before, it saved and checked the placeholder model `default`, which no provider offers.
+When you add a built-in provider without choosing a model, Omnipus checks the key with, and saves, a real model from that provider's catalog entry (the first recommended chat model, or the first catalog chat model that supports tools when none is recommended). Before, it saved and checked the placeholder model `default`, which no provider offers.
 
 The main results:
 
 | Result | When | What happens |
 |---|---|---|
-| The key works | The provider accepted the request | Saved, no warning |
+| The key works | The provider accepted the request, or answered a bad request without naming the key as the problem | Saved, no warning |
 | `The API key was rejected by <provider>…` | The provider said the key is wrong or revoked. This now also covers Google's and xAI's way of saying so, which used to be read as a working key | Not saved |
 | `<provider> answered, but the address or model was not found. Check the address and the model name. …` | The provider was reached but answered "not found" (HTTP 404, 405, 410 or 422) — a wrong address or a model the provider does not offer, including a model a local server such as Ollama has not pulled | Saved with this warning |
 | `Couldn't reach <provider> to check the key — check your internet connection. …` | No answer at all (no connection, time-out), the provider was busy or failing (rate limit, server error), or its answer could not be read | Saved with this warning |

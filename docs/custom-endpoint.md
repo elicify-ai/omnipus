@@ -30,7 +30,7 @@ On the wizard's **Select your model provider and default model** screen:
 ## What the check tells you
 
 - **"Key accepted — \<model\> is ready"** — the endpoint answered, the key works for that model, and **Finish** unlocks.
-- **An amber warning** — the endpoint could not be reached, or the account has no credit. You can still finish setup; the warning says what Omnipus could not verify.
+- **An amber warning** — the endpoint could not be reached, it answered but the address or model was not found, or the account has no credit. You can still finish setup; the warning says what Omnipus could not verify.
 - **A red error** — the key was rejected, or the request was refused. **Finish** stays locked until a check passes for the model on screen. Open the error's **Technical details** to see the provider's own answer.
 
 If **Finish** itself reports a problem, the message starts with "Could not complete setup: " and names the field to fix — the name, the base URL, the protocol, the model or the key. Fix it and select **Retry setup**.
@@ -38,7 +38,7 @@ If **Finish** itself reports a problem, the message starts with "Could not compl
 ## Limits and things to watch
 
 - **An internal address is refused when the address guard is on.** If the endpoint's address points at the machine's own network — for example `127.0.0.1` or a `10.x` address — setup refuses it: *"The provider address points at an internal network, which is not reachable from here. Use the provider's public address."* (The connection check shows a shorter version of the same refusal.) On a local install the guard is off unless you enable it (`sandbox.ssrf.enabled` in the config file); with it off, an internal address is not refused. On the hosted edition the guard is always on, even when `sandbox.ssrf.enabled` is off: an internal address is refused unless the operator's allow list names it, and only the operator can change that list. An allowed address that redirects to an internal one is refused the same way. Whenever the guard checks the address, a host name that does not resolve is refused with *"The provider address was not found: its host name did not resolve. Check the address for typos."* A refused setup saves nothing, and onboarding stays open.
-- **The check speaks the OpenAI chat format for both protocols.** Even with the `anthropic` protocol, the connection check sends an OpenAI-format chat request. An Anthropic-protocol service that does not answer that format may show a warning even though the key is fine.
+- **The check speaks the protocol you chose.** With the `anthropic` protocol the connection check sends an Anthropic-format request (`/v1/messages`, key in the `x-api-key` header); with the OpenAI protocol it sends an OpenAI-format chat request. A wrong key is reported as a red error in both cases. If the endpoint answers "not found", you see an amber warning that the address or the model was not found: check the base URL and the model name.
 - **A typo in the base URL surfaces at the check, not in the form.** The form accepts any non-empty address.
 - **Model names afterwards.** Once setup is done, you maintain the endpoint's model names under **Settings → Providers** — see [Providers and models](providers-and-models.md).
 
