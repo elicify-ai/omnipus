@@ -20,15 +20,12 @@ export function SkillQuickExportButton({ skill }: SkillQuickExportButtonProps) {
   const navigate = useNavigate()
   if (currentIdentityMode() !== 'local') return null
   if (skill.source !== 'global') return null
-  // `scope=pick` and `preselect=skill:<slug>` join the /export-import address
-  // validator with FE1's route change in #1094; until then the route type
-  // knows only `agents`, so the search is typed through the route's own type.
-  const search = {
+  const search: ExportImportSearch = {
     wizard: 'export',
     step: 'choose',
     scope: 'pick',
     preselect: `skill:${skill.id}`,
-  } as unknown as ExportImportSearch
+  }
   return (
     <Button
       type="button"

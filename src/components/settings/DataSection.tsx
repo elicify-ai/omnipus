@@ -24,13 +24,10 @@ import { useReturnFocus } from './useReturnFocus'
 import { currentIdentityMode } from '@/lib/api/identityMode'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 
-// The two addresses of B7S-01. `scope=everything` (Export with Everything
-// chosen) and `mode=replace` (Import with Replace pre-chosen, founder Q126 B,
-// a front-end default only per the CA) join the /export-import address
-// validator with FE1's route change in #1094; until then the route type knows
-// neither, so both are typed through the route's own search type here.
-const BACKUP_SEARCH = { wizard: 'export', step: 'choose', scope: 'everything' } as unknown as ExportImportSearch
-const RESTORE_SEARCH = { wizard: 'import', mode: 'replace' } as unknown as ExportImportSearch
+// The two addresses of B7S-01: Export with Everything chosen, and Import
+// with Replace pre-chosen (founder Q126 B, a front-end default only per the CA).
+const BACKUP_SEARCH: ExportImportSearch = { wizard: 'export', step: 'choose', scope: 'everything' }
+const RESTORE_SEARCH: ExportImportSearch = { wizard: 'import', mode: 'replace' }
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
