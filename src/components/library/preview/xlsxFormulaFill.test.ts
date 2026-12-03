@@ -287,10 +287,11 @@ describe('xlsxFormulaFill (piece 1) — nothing reaches the network (X-7, X-B5, 
 })
 
 describe('xlsxFormulaFill (piece 1) — whole-column ranges are bounded by the used range (X-5, X-T07)', () => {
-  it('SUM(B:B) terminates and evaluates over the used range only', () => {
-    const start = Date.now()
+  it('SUM(B:B) evaluates over the used range only (Excel value semantics)', () => {
+    // No stopwatch here (Mac ruling, 3 Dec 2026): the self-failing
+    // 'whole-column SUMs over a sheet used to the row limit finish' row below
+    // pins the used-range clamp; this row pins the value only.
     const r = fill()
-    expect(Date.now() - start, 'a whole-column formula must not iterate the 1,048,576-row space (X-5)').toBeLessThan(2000)
     // Excel semantics: SUM(B:B) includes B11's own computed 179 -> 358
     // (Chief Architect ruling, 3 Dec 2026; the fixture manifest agrees).
     expect(r.values['H10'], 'SUM(B:B) = raw 179 + B11 computed 179 (Excel semantics; see header note)').toBe(358)
@@ -300,9 +301,9 @@ describe('xlsxFormulaFill (piece 1) — whole-column ranges are bounded by the u
 describe('xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11)', () => {
   it('NOW/TODAY produce a plausible preview-time serial; RAND lands in [0,1)', () => {
     const r = fill()
-    // Excel serials: 40000 = 2009-07; 60000 = 2064-05. A preview-time date
-    // must land between them — a bounded-range oracle, not an exact stamp
-    // (the value may differ per preview by ruling 11, and nothing is stored).
+    // Property checks on the real clock and the real random source: Excel
+    // serials 40000 = 2009-07 and 60000 = 2064-05 bound any preview-time
+    // date. The exact serials are pinned below with a faked clock.
     const now = r.values['H12'] as number
     const today = r.values['H13'] as number
     expect(now, 'NOW() calculates to a serial in the plausible window (not empty, not error)').toBeGreaterThan(40000)
@@ -313,6 +314,45 @@ describe('xlsxFormulaFill (piece 1) — volatile functions calculate at preview 
     expect(rand).toBeGreaterThanOrEqual(0)
     expect(rand).toBeLessThan(1)
     expect(r.formulaTextRefs, 'volatile functions are NOT excluded — they calculate (OQ-8 answer)').not.toContain('H12')
+  })
+
+  it('NOW/TODAY give the exact Excel serial of the preview time (1900 date system, the default)', () => {
+    // The TEST controls time (Mac ruling, 3 Dec 2026; no production seam).
+    // Fixed instant: 3 Dec 2026 18:00:00 local time (the local constructor,
+    // because Excel's NOW is the reader's local wall-clock time).
+    // Serial derived by hand, 1900 system (date1904 is unset -> false):
+    //   2000-01-01 = 36526 (Excel's well-known anchor)
+    //   2000..2025 = 26 years x 365 + 7 leap days (2000,04,08,12,16,20,24)
+    //              = 9497 -> 2026-01-01 = 46023
+    //   Jan..Nov 2026 = 31+28+31+30+31+30+31+31+30+31+30 = 334 days,
+    //   + 2 more to 3 Dec -> 2026-12-03 = 46023 + 336 = 46359
+    //   18:00 = 0.75 of a day -> NOW() = 46359.75; TODAY() = 46359
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 11, 3, 18, 0, 0))
+      const wb = salesWorkbook()
+      expect(wb.date1904, 'the fixture uses the default 1900 date system').toBeFalsy()
+      const r = fill(wb)
+      expect(r.values['H12'], 'NOW() = date serial + time fraction of the faked clock').toBe(46359.75)
+      expect(r.values['H13'], 'TODAY() = the whole-day part of NOW()').toBe(46359)
+      expect(r.values['H13']).toBe(Math.floor(r.values['H12'] as number))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('RAND returns the random source draw exactly (the engine draws from Math.random)', () => {
+    // fast-formula-parser 1.0.19, formulas/functions/math.js:471-472:
+    //   RAND: () => { return Math.random(); }
+    // xlsxFormulaFill.ts does not override RAND (only EXCLUDED_FUNCTIONS are
+    // replaced), so a mocked draw must come through unchanged.
+    const spy = vi.spyOn(Math, 'random').mockReturnValue(0.25)
+    try {
+      const r = fill()
+      expect(r.values['H14'], 'RAND() = the Math.random draw').toBe(0.25)
+    } finally {
+      spy.mockRestore()
+    }
   })
 })
 
