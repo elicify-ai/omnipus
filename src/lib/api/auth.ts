@@ -42,7 +42,9 @@ import type {
   // Spec-6 U5 — re-auth + Integrations + transcribe (contract-first #8):
   ReAuthResponse,
 } from '@/lib/api/generated/openapi-types'
-import { duringSignIn } from '../accountEpoch'
+import { accountChanged, duringSignIn, getAccountEpoch, signInsPending } from '../accountEpoch'
+import { isApiError } from '../api-error'
+import { useAuthStore } from '@/store/auth'
 import { rememberIdentityMode } from './identityMode'
 import { request } from './http'
 
@@ -80,13 +82,51 @@ export function completeOnboarding(): Promise<void> {
 
 export async function login(username: string, password: string): Promise<LoginResponse> {
   // #1604 S1-R7-2: the previous user's pending work (a CSRF replay above
-  // all) is invalid before this request can install another user's cookies.
-  return duringSignIn(() =>
-    request<LoginResponse>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ username, password }),
-    }, LoginResponseSchema),
+  // all) is invalid before this request can install another user's cookies,
+  // and the tab settles on the server's answer when the attempt ends.
+  return duringSignIn(
+    () =>
+      request<LoginResponse>('/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ username, password }),
+      }, LoginResponseSchema),
+    settleSignIn,
   )
+}
+
+/**
+ * #1604 S1-R7-2, founder decision 2026-12-03: after any sign-in attempt
+ * ends (success, refusal or failure), ask the server who is signed in
+ * (`/auth/validate`) and settle the tab on that answer, because a failed
+ * answer does not prove the cookies were left alone.
+ *
+ * - The answer is used only when no other sign-in attempt is open and no
+ *   account change happened while it was on its way; otherwise the later
+ *   attempt or change owns the tab (a late answer never overrides a newer
+ *   sign-out or sign-in).
+ * - Same user as on screen: per-user activity resumes.
+ * - Another user: the tab switches fully to them (the account-change path).
+ * - Nobody (401): the session ends.
+ * - No usable answer (network, server error): the signed-in user cannot be
+ *   known, so nothing resumes under the name on screen; the session ends and
+ *   the user signs in again.
+ */
+async function settleSignIn(): Promise<void> {
+  const account = getAccountEpoch()
+  let who: string | null | undefined
+  try {
+    who = (await validateToken()).username
+  } catch (err) {
+    who = isApiError(err) && err.status === 401 ? null : undefined
+  }
+  if (signInsPending() > 0 || getAccountEpoch() !== account) return
+  const auth = useAuthStore.getState()
+  if (who === null || who === undefined) {
+    if (auth.username !== null) auth.clearAuth()
+    return
+  }
+  if (who !== auth.username) auth.setUsername(who)
+  else accountChanged(true)
 }
 
 // ── Auth / omnipus.ai sign-in (desktop, hosted) ──────────────────────────────

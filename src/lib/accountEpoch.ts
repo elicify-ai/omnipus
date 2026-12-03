@@ -36,10 +36,25 @@ export function onAccountChange(listener: AccountListener): () => void {
   }
 }
 
+// Sign-in attempts whose request has been sent and whose end has not been
+// settled yet (#1604 S1-R7-2, founder decision 2026-12-03 "fix both now").
+// A count, not a flag: sign-ins can overlap (the login screen remounts, and
+// an earlier attempt is not cancelled), and any of them can still install
+// credentials while it is open.
+let signInsInFlight = 0
+
+/** The number of sign-in attempts still open; per-user work resumes at 0. */
+export function signInsPending(): number {
+  return signInsInFlight
+}
+
 /** Called by the auth store when the signed-in user changes, and by
- * `duringSignIn` around a sign-in request. */
+ * `duringSignIn` around a sign-in request. While any sign-in attempt is
+ * still open, `signedIn` true is held back: per-user activity resumes only
+ * once the last attempt has ended and the server has said who is signed in. */
 export function accountChanged(signedIn: boolean): void {
   if (!signedIn) epoch += 1
+  else if (signInsInFlight > 0) return
   for (const listener of [...listeners]) listener(signedIn)
 }
 
@@ -51,18 +66,21 @@ export function accountChanged(signedIn: boolean): void {
  * the epoch moves on and per-user state is dropped, exactly as on sign-out,
  * before `send` runs.
  *
- * When the request ends, whatever the outcome, `signedIn` true lets state
- * load again for whoever is signed in now: the new user after a success (the
- * auth store then records them), or the same user after a refused or failed
- * sign-in, whose cookies did not change. The tab is never left half-switched:
- * the previous user's in-flight work stays dropped (it never replays and
- * never reports success), and their lists load fresh from the server.
+ * When the attempt ends, whatever its outcome (success, refusal or failure),
+ * `settle` asks the server who is actually signed in and settles the tab on
+ * that answer (founder decision 2026-12-03): a failed answer does not prove
+ * the cookies were left alone. This attempt stops counting as open just
+ * before `settle` runs, so `settle` of the last attempt sees no attempt open;
+ * one that started meanwhile keeps per-user activity held back
+ * (`accountChanged`). `settle` must not throw.
  */
-export async function duringSignIn<T>(send: () => Promise<T>): Promise<T> {
+export async function duringSignIn<T>(send: () => Promise<T>, settle: () => Promise<void>): Promise<T> {
+  signInsInFlight += 1
   accountChanged(false)
   try {
     return await send()
   } finally {
-    accountChanged(true)
+    signInsInFlight -= 1
+    await settle()
   }
 }
