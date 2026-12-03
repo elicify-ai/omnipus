@@ -10,11 +10,13 @@ package tools
 // LibreOffice and renders with the built-in Chrome instead.
 //
 // RED expectation (baseline f5fa94e1d): the Office branch still requires a
-// registered LibreOffice, so every call below dies today with the
-// OfficeNotSetUpMessage refusal ("Office preview is not set up…") instead of
-// the stage-2 contract. The browser here is faked at the process edge only
-// (executable doubles seeded at the ADR-052 managed layout) — never a mock of
-// pkg/preview or pkg/tools.
+// registered LibreOffice, so every call below dies today with the tool's
+// Office refusal — observed on the red run as "preview_document: Office
+// preview is not installed. Ask the person to re-run the Omnipus installer,
+// or to run \"omnipus office register <folder>\". PDF preview works without
+// it." — instead of the stage-2 contract. The browser here is faked at the
+// process edge only (executable doubles seeded at the ADR-052 managed
+// layout) — never a mock of pkg/preview or pkg/tools.
 //
 // Traces to: R2.1 (Chrome branch), R2.4 + ruling Q1 (text via pkg/docextract),
 // R2.5 + ruling Q3 (no-browser text-only result, reason browser_missing),
