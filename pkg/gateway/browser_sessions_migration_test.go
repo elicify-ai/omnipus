@@ -45,20 +45,24 @@ func bsLegacyDerivedID(storedHash string) string {
 // bsNewLegacyFixture writes a pre-#1096 config.json (single-slot hash + issue
 // time) and builds the fixture whose in-memory account carries the same hash —
 // the state an updated-but-pre-engine gateway presents. No
-// browser_sessions.json exists yet: the migration's input state.
+// browser_sessions.json exists yet: the migration's input state. Returns the
+// fixture and the stored hash (for the derived-id oracle).
 func bsNewLegacyFixture(t *testing.T, token string, issued time.Time) (*bsFixture, string) {
 	t.Helper()
 	hash := bsHashPassword(t, token)
-	bsWriteLegacySessionConfig(t, "", token, issued) // placeholder removed below
-	f := newBSFixtureMut(t, func(cfg *config.Config) {
+	var f *bsFixture
+	// The fixture constructor writes the base config; the mutate hook runs
+	// before the restAPI is built, and the legacy config.json must be on disk
+	// before the session store's first read. startAPI is called by the
+	// constructor, so the disk write happens right after construction and
+	// before any request.
+	f = newBSFixtureMut(t, func(cfg *config.Config) {
 		cfg.Gateway.Users = []config.UserConfig{{
 			Username:         bsUsername,
 			SessionTokenHash: config.BcryptHash(hash),
 			SessionIssuedAt:  middleware.FormatSessionIssuedAt(issued),
 		}}
 	})
-	// bsWriteBaseConfig ran inside the fixture constructor; replace it with the
-	// legacy-shaped config.json on disk (the store migrates from this file).
 	user := bsUserJSON(t)
 	user["session_token_hash"] = hash
 	user["session_issued_at"] = middleware.FormatSessionIssuedAt(issued)

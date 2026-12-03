@@ -79,6 +79,27 @@ func TestListDirTool_InRootViewsFollowReadPolicy(t *testing.T) {
 			read := NewReadFileTool(agentHome, confined, MaxReadFileSize).Execute(ctx, map[string]any{"path": candidate})
 			require.True(t, read.IsError, "instrument: read_file refuses the same candidate: %s", read.ForLLM)
 
+			// FR-100 (#1096): the browser sign-in store's file
+			// ($OMNIPUS_HOME/browser_sessions.json) joins the always-secret
+			// set, so the turn's real read policy refuses it — read, and a
+			// listing-reachable copy — exactly like credentials.json.
+			sessions := filepath.Join(home, "browser_sessions.json")
+			require.NoError(t, os.WriteFile(sessions, []byte(`{"version":1,"users":{}}`), 0o600))
+			require.True(t, fspolicy.IsCarveOut(sessions, policy),
+				"the browser sign-in file is a carve-out for this turn (FR-100)")
+			sessionsLinked := filepath.Join(ws, "browser_sessions.json")
+			require.NoError(t, os.Link(sessions, sessionsLinked))
+			require.True(t, fspolicy.IsCarveOut(sessionsLinked, policy),
+				"the linked copy of the browser sign-in file is refused by identity")
+			sessionsHandle, sessionsErr := ResolvePath(ctx, policy, "list_directory", "", FSOpRead, sessionsLinked)
+			if sessionsHandle != nil {
+				require.NoError(t, sessionsHandle.Close())
+			}
+			require.ErrorIs(t, sessionsErr, ErrCarveOut,
+				"listing the browser sign-in file (or a copy of it) is refused (FR-100)")
+			readSessions := NewReadFileTool(agentHome, confined, MaxReadFileSize).Execute(ctx, map[string]any{"path": sessions})
+			require.True(t, readSessions.IsError, "read_file refuses the browser sign-in file: %s", readSessions.ForLLM)
+
 			out := NewListDirTool(agentHome, confined).Execute(ctx, map[string]any{"path": "Vault"})
 			require.False(t, out.IsError, "an unreadable view does not fail the ordinary listing: %s", out.ForLLM)
 			assert.Contains(t, out.ForLLM, "FILE: note.md\n", "ordinary file rows survive")

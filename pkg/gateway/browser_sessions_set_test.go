@@ -219,29 +219,63 @@ func TestLogin_BearerSurvivesBelowCap(t *testing.T) {
 		list.Code, list.Body.String())
 }
 
-// TestBrowserSessions_LoginWriteFailChangesNothing pins checkpoint 1's rule 3:
-// a sign-in whose browser-set write fails changes NOTHING — the answer is a
-// failed sign-in (500), memory and disk keep the previous state, and the
+// TestLogin_FailedSaveKeepsState pins checkpoint 1's rule (order 20, scenario
+// "A failed save of a new sign-in changes nothing"): a sign-in whose write
+// fails changes NOTHING — the answer is a failed sign-in (500), memory,
+// config.json and browser_sessions.json keep the previous state, and the
 // bearer token the login would have minted is never added (existing app
-// tokens are never lost). The write is made to fail with a directory at
-// browser_sessions.json's path.
-func TestBrowserSessions_LoginWriteFailChangesNothing(t *testing.T) {
+// tokens are never lost). Both caps are reached first (10 sign-ins, 10 bearer
+// tokens), and each of the two writes is made to fail in turn:
+// browser_sessions.json via a directory at its path; config.json via a
+// read-only home folder (the atomic write cannot create its temporary file).
+func TestLogin_FailedSaveKeepsState(t *testing.T) {
 	f := newBSFixture(t)
 
-	first := f.login("")
-	bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, first, "", nil, false), "the first browser")
-	cfgAfterFirst := bsConfigDiskRaw(t, f.home)
+	// Reach both caps: every login stores one bearer token and one sign-in.
+	var first *bsJar
+	for i := 0; i < 10; i++ {
+		rec := f.tryLogin(bsUsername, bsPassword, "cap-filler/1.0")
+		require.Equalf(t, http.StatusOK, rec.Code, "cap login %d failed: %s", i+1, rec.Body.String())
+		if i == 9 {
+			first = &bsJar{}
+			for _, c := range rec.Result().Cookies() {
+				switch c.Name {
+				case bsSessionCookie:
+					first.Session = c.Value
+				case bsHTTPCSRFCookie, "__Host-csrf":
+					first.CSRF = c.Value
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, first.Session, "precondition: the tenth browser's cookie")
+	cfgAtCaps := bsConfigDiskRaw(t, f.home)
 
-	// Fault: the sign-in file cannot be written.
-	require.NoError(t, os.Mkdir(bsSessionsPath(f.home), 0o700))
+	t.Run("browser_sessions.json write fails", func(t *testing.T) {
+		require.NoError(t, os.Mkdir(bsSessionsPath(f.home), 0o700))
+		rec := f.tryLogin(bsUsername, bsPassword, "")
+		require.Equal(t, http.StatusInternalServerError, rec.Code,
+			"a login whose browser-set write fails answers 500 like any failed sign-in (got %d: %s)",
+			rec.Code, rec.Body.String())
+		require.Equal(t, cfgAtCaps, bsConfigDiskRaw(t, f.home),
+			"the failed sign-in must not touch config.json: no bearer token, no change at all")
+		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, first, "", nil, false),
+			"an earlier browser keeps working after the failed sign-in")
+		require.NoError(t, os.Remove(bsSessionsPath(f.home)))
+	})
 
-	rec := f.tryLogin(bsUsername, bsPassword, "")
-	require.Equal(t, http.StatusInternalServerError, rec.Code,
-		"a login whose browser-set write fails answers 500 like any failed sign-in (got %d: %s)",
-		rec.Code, rec.Body.String())
-
-	require.Equal(t, cfgAfterFirst, bsConfigDiskRaw(t, f.home),
-		"the failed sign-in must not touch config.json: no bearer token, no change at all")
-	bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, first, "", nil, false),
-		"the earlier browser keeps working after the failed sign-in")
+	t.Run("config.json write fails", func(t *testing.T) {
+		// A read-only home: reads still work, no temporary file can be created,
+		// so the config write fails. The store's write fails with it — the
+		// previous state stays everywhere.
+		require.NoError(t, os.Chmod(f.home, 0o555))
+		rec := f.tryLogin(bsUsername, bsPassword, "")
+		require.NoError(t, os.Chmod(f.home, 0o755)) // restore for cleanup and probes
+		require.Equal(t, http.StatusInternalServerError, rec.Code,
+			"a login whose config write fails answers 500 (got %d: %s)", rec.Code, rec.Body.String())
+		require.Equal(t, cfgAtCaps, bsConfigDiskRaw(t, f.home),
+			"the failed sign-in must not change config.json at all")
+		bsRequireAuthed(t, f.do(http.MethodGet, bsValidatePath, first, "", nil, false),
+			"an earlier browser keeps working after the failed sign-in")
+	})
 }

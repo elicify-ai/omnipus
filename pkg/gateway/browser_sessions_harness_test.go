@@ -45,6 +45,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
@@ -105,15 +106,16 @@ func resetAuthLimitersForTest(t *testing.T) {
 // route table behind the boot-equivalent middleware chain, and a lazily
 // started live server for the rows that need a real socket or a real client.
 type bsFixture struct {
-	t        *testing.T
-	api      *restAPI
-	home     string
-	mux      *http.ServeMux
-	chain    http.Handler
-	srv      *httptest.Server
-	srvURL   string
-	compares *atomic.Int64 // bcrypt compares since the last resetCompares
-	mutate   func(cfg *config.Config)
+	t           *testing.T
+	api         *restAPI
+	home        string
+	mux         *http.ServeMux
+	chain       http.Handler
+	srv         *httptest.Server
+	srvURL      string
+	compares    *atomic.Int64 // bcrypt compares since the last resetCompares
+	mutate      func(cfg *config.Config)
+	auditLogger *audit.Logger // wired into the restAPI when non-nil
 }
 
 // bsHashPassword hashes pw at bcrypt.MinCost (fixture speed only).
@@ -206,6 +208,7 @@ func (f *bsFixture) startAPI() {
 		allowedOrigin: "http://localhost:3000",
 		onboardingMgr: onboarding.NewManager(f.home),
 		taskStore:     task.New(f.home + "/tasks"),
+		auditor:       f.auditLogger,
 	}
 	f.api = api
 	mux := http.NewServeMux()
@@ -442,20 +445,6 @@ func bsSessionFileMode(t *testing.T, home string) {
 		"browser_sessions.json must be mode 0600 (spec C-1 Storage), got %v", info.Mode().Perm())
 }
 
-// bsWriteLegacySessionConfig writes a config.json whose one user carries a
-// pre-#1096 single-slot session: session_token_hash over token and
-// session_issued_at = issuedAt (RFC 3339, the field's stored form). This is
-// the D-6 row 5 / migration input, crafted by hand — the same shape the
-// current gateway writes at login (session_issued_at via
-// middleware.FormatSessionIssuedAt).
-func bsWriteLegacySessionConfig(t *testing.T, home, sessionToken string, issuedAt time.Time) {
-	t.Helper()
-	user := bsUserJSON(t)
-	user["session_token_hash"] = bsHashPassword(t, sessionToken)
-	user["session_issued_at"] = middleware.FormatSessionIssuedAt(issuedAt)
-	bsWriteBaseConfig(t, home, user)
-}
-
 // bsSessionToken mints a fresh 43-character secret the way
 // middleware.MintSessionToken does (32 random bytes, base64 RawURL) so crafted
 // legacy cookies are indistinguishable in shape from real ones.
@@ -520,7 +509,7 @@ func bsConfigDiskRaw(t *testing.T, home string) []byte {
 
 const (
 	// spec C-1 "Fixed error bodies" (checkpoint-1 revision: no pending-removal
-	// code — a failed save answers a plain 500).
+	// code — a failed save answers an UNCODED plain 500).
 	bsErrNotFoundText = "no signed-in browser with this id"
 	bsErrNotFoundCode = "browser_session_not_found"
 	bsErrCurrentText  = "this is the browser you are using; use sign out instead"
@@ -528,9 +517,27 @@ const (
 	bsErrRequiredText = "only a signed-in browser can sign out other browsers"
 	bsErrRequiredCode = "browser_session_required"
 
+	// Checkpoint 1: the failed-save answer's exact body (uncoded jsonErr).
+	bsErrNotSavedText = "Signed out, but the change could not be saved"
+
 	// spec FR-080 / middleware: the person gate.
 	bsErrPersonCode = "person_session_required"
 )
+
+// bsAssertUncodedError asserts an uncoded plain error body: the given status,
+// exactly {"error": ...}, no code and no details key.
+func bsAssertUncodedError(t *testing.T, rec *httptest.ResponseRecorder, status int, errText string) {
+	t.Helper()
+	require.Equal(t, status, rec.Code, "body: %s", rec.Body.String())
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &m), "error body must be JSON: %s", rec.Body.String())
+	require.Equal(t, errText, m["error"], "exact error text (checkpoint 1)")
+	_, hasCode := m["code"]
+	require.False(t, hasCode, "the failed-save 500 is uncoded (checkpoint 1): %v", m)
+	_, hasDetails := m["details"]
+	require.False(t, hasDetails, "the failed-save 500 carries no details: %v", m)
+	require.Len(t, m, 1, "the failed-save body is exactly {error}")
+}
 
 // route paths (contract /auth/browser-sessions… under the gateway's /api/v1).
 const (
