@@ -21,7 +21,7 @@ const TEXTS: Array<[string, string]> = [
   ['element_type_not_supported', 'This bundle contains nothing this version can import.'],
   // B2 (B2A-10) raises the import cap to 50: the r7 text replaces the B1
   // one-agent sentence.
-  ['too_many_agents', 'This bundle holds more than 50 agents. This version imports up to 50 agents per bundle.'],
+  ['too_many_agents', 'This bundle holds more than 500 agents. This version imports up to 500 agents per bundle.'],
   ['invalid_element', 'The agent in this bundle is not valid.'],
   ['external_worker_not_supported_yet', 'Third-party workers cannot be exported or imported yet.'],
   ['too_many_staged_imports', 'Too many imports are waiting. Each one expires 30 minutes after upload; finish or cancel one, then try again.'],
@@ -38,7 +38,7 @@ const TEXTS: Array<[string, string]> = [
   ['agent_not_found', 'This agent no longer exists.'],
   // B2 (B2A-03) widens the export selection to 1 to 50: the r7 text replaces
   // the B1 "Choose exactly one agent."
-  ['export_selection_invalid', 'Choose between 1 and 50 agents.'],
+  ['export_selection_invalid', 'Choose between 1 and 500 agents.'],
   // B2A-07: the contract gives export_too_large no details.size_bytes (the
   // bundle is refused at the cap and no size travels), so the text never
   // names a measured size — the user doc's sentence
