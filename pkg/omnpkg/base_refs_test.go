@@ -62,6 +62,13 @@ func baseV3Parts(t *testing.T) ([]tarEntry, map[string]any) {
 // baseExtraElement appends one extra element row to a baseV3Parts document.
 func baseExtraElement(doc map[string]any, el map[string]any) {
 	doc["elements"] = append(doc["elements"].([]map[string]any), el)
+	// Keep the counts true: the counts check (manifest_mismatch) is not what
+	// these tests are about (CA ruling 33).
+	if counts, ok := doc["counts"].(map[string]int); ok {
+		if typ, ok := el["type"].(string); ok {
+			counts[typ]++
+		}
+	}
 }
 
 func baseV3Bundle(t *testing.T, patch func(doc map[string]any)) []byte {
@@ -185,13 +192,13 @@ func TestBaseRefRules(t *testing.T) {
 		parts, doc := baseV3Parts(t)
 		baseExtraElement(doc, map[string]any{
 			"type": "gizmo", "schema": 1, "source_id": "aa:bb", "name": "Colon",
-			"files":    []any{"omnipus/gizmos/aa:bb/main.txt"},
+			"files":    []any{"omnipus/gizmos/aa-bb/main.txt"},
 			"ref":      "gizmo:aa:bb",
 			"requires": []any{},
 		})
-		doc["files"].(map[string]any)["omnipus/gizmos/aa:bb/main.txt"] =
+		doc["files"].(map[string]any)["omnipus/gizmos/aa-bb/main.txt"] =
 			map[string]any{"sha256": sha256hex([]byte("gizmo body")), "size": len("gizmo body")}
-		parts = append(parts, tarEntry{Name: "omnipus/gizmos/aa:bb/main.txt", Body: []byte("gizmo body")})
+		parts = append(parts, tarEntry{Name: "omnipus/gizmos/aa-bb/main.txt", Body: []byte("gizmo body")})
 		raw := baseRender(t, parts, doc)
 		m, _, err := omnpkg.ReadPackage(bytes.NewReader(raw))
 		require.NoError(t, err, "a colon inside the source id is not a defect")
