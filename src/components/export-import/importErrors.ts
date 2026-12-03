@@ -2,6 +2,9 @@
 // (fa036745b). FE1 spreads `importErrorText` into `packageErrorText`
 // (src/lib/api/packages.ts), so a code has one text in one table; the codes
 // here are only codes that table does not hold yet (lead Q2 A, 3 Dec 2026).
+// The dependency goes one way only: packages.ts imports this file, never the
+// reverse (a two-way import can crash the page at start). The reauth check is
+// packages.ts::isReauthRequired.
 //
 // Sources: spec-b8-replace-merge-undo.md UI text table, spec-base.md Part 3,
 // spec-large-files-jobs.md UI text table. Codes with no text in the specs
@@ -92,8 +95,3 @@ export function importErrorTextFor(
   }
   return Object.prototype.hasOwnProperty.call(importErrorText, code) ? importErrorText[code] : undefined
 }
-
-// One reauth check for the whole page: FE1's isReauthRequired (packages.ts),
-// re-exported under this file's name (lead, 3 Dec 2026). True only for a 403
-// with the code reauth_required; an uncoded 403 or a CSRF 403 is not one.
-export { isReauthRequired as isReauthRefusal } from '@/lib/api/packages'

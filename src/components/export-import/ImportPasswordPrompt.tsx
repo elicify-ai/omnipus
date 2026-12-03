@@ -1,7 +1,8 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { ReAuthDialog } from '@/components/settings/ReAuthDialog'
 import { currentIdentityMode } from '@/lib/api/identityMode'
-import { importErrorText, isReauthRefusal } from './importErrors'
+import { isReauthRequired } from '@/lib/api/packages'
+import { importErrorText } from './importErrors'
 
 // The Import password step for Replace and Merge (and Undo this import):
 // B8R-05, B8R-26, BASE-S-34, lead Q1 A (3 Dec 2026). It reuses the existing
@@ -44,7 +45,7 @@ export function useImportPassword<T>({ apply, onApplied, onFailed }: ImportPassw
       const result = await apply(token)
       onApplied(result)
     } catch (err) {
-      if (isReauthRefusal(err)) {
+      if (isReauthRequired(err)) {
         setRefused(true)
         setOpen(true)
       } else {
