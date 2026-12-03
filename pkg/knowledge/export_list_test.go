@@ -120,3 +120,25 @@ func TestB6ListWorkspaceKnowledgeBases_ListerErrorFailsAndNilRefused(t *testing.
 		t.Fatal("nil lister accepted")
 	}
 }
+
+// CA ruling 17:30Z: the installed runtimes folder is never searched.
+func TestB6ListWorkspaceKnowledgeBases_RuntimesNotSearched(t *testing.T) {
+	home := t.TempDir()
+	work := workspace.WorkDir(home, "ws1")
+	b6Mk(t, work, ".omnipus", "env", "tool", ObsidianMarkerDirName)
+	b6Mk(t, work, "kb", MarkerDirName)
+	var asked []string
+	inner := b6List(home)
+	got, err := ListWorkspaceKnowledgeBases("ws1", func(rel string) ([]fs.DirEntry, error) {
+		asked = append(asked, rel)
+		return inner(rel)
+	})
+	if err != nil || len(got) != 1 || got[0].Path != "kb" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	for _, rel := range asked {
+		if strings.Contains(rel, ".omnipus/") || strings.HasSuffix(rel, "/.omnipus") {
+			t.Fatalf("runtimes folder searched: %s", rel)
+		}
+	}
+}

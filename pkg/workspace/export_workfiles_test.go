@@ -171,3 +171,43 @@ func TestB6ListWorkFiles_SubBehindLinkRefused(t *testing.T) {
 		t.Fatalf("walked behind a link: %+v", tree)
 	}
 }
+
+// CA ruling 17:30Z: work/.omnipus is never walked; each runtime folder under
+// .omnipus/env is one runtime entry; a sub-folder walk into it is refused.
+func TestB6ListWorkFiles_RuntimesNotWalked(t *testing.T) {
+	home := t.TempDir()
+	work := WorkDir(home, "ws1")
+	b6Write(t, filepath.Join(work, "a.txt"), "a")
+	b6Write(t, filepath.Join(work, ".omnipus", "env", "libreoffice", "program", "soffice"), "x")
+	b6Write(t, filepath.Join(work, ".omnipus", "env.lock"), "x")
+	b6Write(t, filepath.Join(work, "sub", ".omnipus", "keep.txt"), "nested is ordinary")
+	tree, err := ListWorkFiles("ws1", "", (&b6Reader{home: home}).list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var files []string
+	for _, f := range tree.Files {
+		files = append(files, f.Path)
+	}
+	if strings.Join(files, ",") != "a.txt,sub/.omnipus/keep.txt" {
+		t.Fatalf("files = %v", files)
+	}
+	if len(tree.LeftOut) != 1 || tree.LeftOut[0] != (WorkLeftOut{Path: ".omnipus/env/libreoffice", Reason: WorkLeftOutRuntime}) {
+		t.Fatalf("left out = %+v", tree.LeftOut)
+	}
+	if _, err := ListWorkFiles("ws1", ".omnipus/env", (&b6Reader{home: home}).list); !errors.Is(err, ErrWorkTreeUnreadable) {
+		t.Fatalf("walk into runtimes: %v", err)
+	}
+}
+
+func TestB6ListWorkFiles_RuntimesFolderWithoutEnvIsOneRow(t *testing.T) {
+	home := t.TempDir()
+	b6Write(t, filepath.Join(WorkDir(home, "ws1"), ".omnipus", "lock"), "x")
+	tree, err := ListWorkFiles("ws1", "", (&b6Reader{home: home}).list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tree.Files) != 0 || len(tree.LeftOut) != 1 || tree.LeftOut[0].Path != ".omnipus" {
+		t.Fatalf("tree = %+v", tree)
+	}
+}

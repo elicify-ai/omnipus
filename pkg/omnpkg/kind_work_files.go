@@ -197,6 +197,15 @@ func workLeftOutRows(ref string, left []workspace.WorkLeftOut) []LeftOutItem {
 		byReason[l.Reason] = append(byReason[l.Reason], l.Path)
 	}
 	var rows []LeftOutItem
+	// Installed runtimes: one row per runtime, named, reason not_carried
+	// (CA ruling 3 Dec 2026, 17:30Z).
+	for _, p := range byReason[workspace.WorkLeftOutRuntime] {
+		name := path.Base(p)
+		rows = append(rows, LeftOutItem{
+			Type: ElementTypeWorkFiles, Reason: LeftOutReasonNotCarried, Ref: ref, Items: []string{name},
+			Message: "Installed runtime " + name + " is not included; it is reinstalled on the other computer.",
+		})
+	}
 	for _, r := range []struct{ reason, msg string }{
 		{workspace.WorkLeftOutVersionHistory, "File history folders (.git) are not included."},
 		{workspace.WorkLeftOutLink, "Links are not included: "},

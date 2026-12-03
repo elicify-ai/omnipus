@@ -29,7 +29,20 @@ const (
 	WorkLeftOutVersionHistory = "version_history" // a .git folder or file, at any depth
 	WorkLeftOutLink           = "link"            // a link, mount links included
 	WorkLeftOutSpecialFile    = "special_file"    // pipe, socket, device
+	// WorkLeftOutRuntime: a program installed for this computer under
+	// work/.omnipus (CA ruling 3 Dec 2026, 17:30Z); reinstalled on the other
+	// computer. The path is .omnipus/env/<runtime>, or .omnipus when no
+	// runtime folder can be named.
+	WorkLeftOutRuntime = "runtime"
 )
+
+// RuntimesDirName is the reserved folder at the root of work/ that holds the
+// installed runtimes (pkg/environmentsetup: .omnipus/env). It is never
+// exported and never walked: only the names of the runtime folders directly
+// under .omnipus/env are listed, and nothing under them is opened.
+const RuntimesDirName = ".omnipus"
+
+const runtimesEnvName = "env"
 
 // ErrWorkTreeUnreadable: a folder of the work tree cannot be listed. Never
 // skipped quietly: an export that silently missed a folder would look complete.
@@ -82,6 +95,9 @@ func ListWorkFiles(id, sub string, list ListFunc) (WorkTree, error) {
 	if list == nil {
 		return WorkTree{}, errors.New("workspace: ListWorkFiles needs a lister")
 	}
+	if start == RuntimesDirName || strings.HasPrefix(start, RuntimesDirName+"/") {
+		return WorkTree{}, fmt.Errorf("%w: %s holds installed runtimes, which are never exported", ErrWorkTreeUnreadable, start)
+	}
 	if start != "." {
 		if err := checkSubFolder(work, start, list); err != nil {
 			return WorkTree{}, err
@@ -102,6 +118,12 @@ func ListWorkFiles(id, sub string, list ListFunc) (WorkTree, error) {
 		for _, d := range entries {
 			p := path.Join(dir, d.Name())
 			switch {
+			case dir == "." && d.Name() == RuntimesDirName && d.IsDir() && d.Type()&fs.ModeSymlink == 0:
+				rows, err := runtimeRows(work, list)
+				if err != nil {
+					return err
+				}
+				tree.LeftOut = append(tree.LeftOut, rows...)
 			case d.Name() == ".git":
 				tree.LeftOut = append(tree.LeftOut, WorkLeftOut{Path: p, Reason: WorkLeftOutVersionHistory})
 			case d.Type()&fs.ModeSymlink != 0:
@@ -126,6 +148,40 @@ func ListWorkFiles(id, sub string, list ListFunc) (WorkTree, error) {
 		return WorkTree{}, err
 	}
 	return tree, nil
+}
+
+// runtimeRows names the installed runtimes: one row per real folder directly
+// under work/.omnipus/env, found with two listings (.omnipus, then env) and
+// nothing deeper. Without a runtime folder to name, one row names .omnipus.
+func runtimeRows(work string, list ListFunc) ([]WorkLeftOut, error) {
+	meta := path.Join(work, RuntimesDirName)
+	entries, err := list(meta)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkTreeUnreadable, RuntimesDirName, err)
+	}
+	hasEnv := false
+	for _, e := range entries {
+		if e.Name() == runtimesEnvName && e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
+			hasEnv = true
+		}
+	}
+	var rows []WorkLeftOut
+	if hasEnv {
+		envEntries, err := list(path.Join(meta, runtimesEnvName))
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s/%s: %w", ErrWorkTreeUnreadable, RuntimesDirName, runtimesEnvName, err)
+		}
+		sort.Slice(envEntries, func(i, j int) bool { return envEntries[i].Name() < envEntries[j].Name() })
+		for _, e := range envEntries {
+			if e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
+				rows = append(rows, WorkLeftOut{Path: path.Join(RuntimesDirName, runtimesEnvName, e.Name()), Reason: WorkLeftOutRuntime})
+			}
+		}
+	}
+	if len(rows) == 0 {
+		rows = append(rows, WorkLeftOut{Path: RuntimesDirName, Reason: WorkLeftOutRuntime})
+	}
+	return rows, nil
 }
 
 // checkSubFolder confirms that every component of start is a real folder in

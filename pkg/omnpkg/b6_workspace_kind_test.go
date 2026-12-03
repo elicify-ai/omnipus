@@ -433,3 +433,63 @@ func TestB6KnowledgeRootBase_DotIsNeverAPathStep(t *testing.T) {
 		}
 	}
 }
+
+// CA ruling 17:30Z: the installed runtimes folder work/.omnipus is out of
+// every export. Normal work files next to it are carried; each runtime is a
+// not_carried row by name; nothing under a runtime is listed or read.
+func TestB6WorkFilesCollect_InstalledRuntimesLeftOut(t *testing.T) {
+	h := newFakeHost(t)
+	b6Team(t, h.Home())
+	work := workspace.WorkDir(h.Home(), "ws1")
+	for rel, body := range map[string]string{
+		"notes/a.md": "note",
+		"report.txt": "report",
+		".omnipus/env/libreoffice/program/soffice": "CANARY_RUNTIME",
+		".omnipus/env/python/bin/python3":          "CANARY_RUNTIME",
+		".omnipus/env.lock":                        "lock",
+	} {
+		p := filepath.Join(work, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+	c := b6NoFollow(t)
+	var listed, captured []string
+	list, capture := c.ListDir, c.CaptureFile
+	c.ListDir = func(hh omnpkg.Host, rel string) ([]fs.DirEntry, error) {
+		listed = append(listed, rel)
+		return list(hh, rel)
+	}
+	c.CaptureFile = func(hh omnpkg.Host, rel, pkgPath string, mode int64) (omnpkg.BundleFile, error) {
+		captured = append(captured, rel)
+		return capture(hh, rel, pkgPath, mode)
+	}
+	omnpkg.SetB6CaptureForTest(t, c)
+
+	wf, _ := omnpkg.KindOf(omnpkg.ElementTypeWorkFiles)
+	capt, err := wf.Collect(context.Background(), h, []omnpkg.ElementRef{{Type: omnpkg.ElementTypeWorkFiles, ID: "ws1/work"}})
+	require.NoError(t, err)
+	require.Len(t, capt.Elements, 1)
+	assert.Equal(t, []string{"omnipus/workspaces/ws1/work/notes/a.md", "omnipus/workspaces/ws1/work/report.txt"}, capt.Elements[0].Element.Files)
+
+	var runtimes []string
+	for _, row := range capt.LeftOut {
+		if row.Reason == omnpkg.LeftOutReasonNotCarried {
+			runtimes = append(runtimes, row.Items...)
+			assert.Contains(t, row.Message, "reinstalled on the other computer")
+		}
+	}
+	assert.Equal(t, []string{"libreoffice", "python"}, runtimes)
+
+	for _, rel := range captured {
+		assert.NotContains(t, rel, "/.omnipus", "a file under the runtimes folder was read: %s", rel)
+	}
+	for _, rel := range listed {
+		if strings.Contains(rel, "/.omnipus") {
+			assert.Contains(t, []string{"workspaces/ws1/work/.omnipus", "workspaces/ws1/work/.omnipus/env"}, rel,
+				"only the runtimes folder and env are listed, never inside a runtime")
+		}
+	}
+	for _, row := range capt.LeftOut {
+		assert.NotContains(t, row.Message, "CANARY_RUNTIME")
+	}
+}

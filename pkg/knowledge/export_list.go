@@ -74,6 +74,9 @@ func ListWorkspaceKnowledgeBases(workspaceID string, list workspace.ListFunc) ([
 			if !e.IsDir() || e.Type()&fs.ModeSymlink != 0 || e.Name() == ".git" {
 				continue
 			}
+			if dir == "." && e.Name() == workspace.RuntimesDirName {
+				continue // installed runtimes: never searched (CA ruling 17:30Z)
+			}
 			if err := walk(path.Join(dir, e.Name())); err != nil {
 				return err
 			}
