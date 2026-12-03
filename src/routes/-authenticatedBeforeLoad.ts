@@ -24,6 +24,12 @@ export async function authenticatedBeforeLoad(routeContext: AuthenticatedRouteCo
   if (state && !state.onboarding_complete) throw redirect({ to: '/onboarding' })
   if (state?.identity) {
     if (!state.identity.signed_in) {
+      // FR-097: this browser was signed in and its sign-in has ended (ended
+      // from another browser, or its 24 hours ran out). The sign-in screen
+      // gets the forced notice with the unsent counts, as for a refused
+      // request. A browser that never signed in just goes to the screen.
+      if (hasStoredSession()) forceLogout('expired')
+      // After forceLogout, so the place this navigation was going to wins.
       rememberCurrentLocation()
       throw redirect({ to: '/login' })
     }
