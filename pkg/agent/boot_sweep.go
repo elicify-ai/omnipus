@@ -996,9 +996,14 @@ func (pe *PlanEngine) runBootSweep(ctx context.Context) BootSweepResult {
 // prunes it (LifecycleStore.PruneTerminal). Mirrors the 90-day default this
 // codebase already uses for day-partitioned session retention (CLAUDE.md
 // "Storage" section) — a non-terminal record is NEVER pruned regardless of
-// age (see PruneTerminal's own doc comment), so this bound only ever affects
-// records the boot sweep (or a normal task/delegate completion) has already
-// resolved.
+// age (see PruneTerminal's own doc comment). Every terminal record is in
+// scope: task and delegate records, and also ordinary root chat records,
+// which settleOrdinaryRoot stores completed/failed after each turn. An
+// ordinary chat idle for longer than this therefore loses its lifecycle
+// record; its session row (metadata, including stats.message_count)
+// survives, and the session list then omits lifecycle_state for it exactly
+// as for a chat that never ran a turn (Session.yaml: "absent for a session
+// with no lifecycle record").
 const DefaultLifecycleRetentionDays = 90
 
 // standingRootExemptFromSweep keeps standing conversations out of the plan
