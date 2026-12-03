@@ -1426,6 +1426,7 @@ Expected values below come from this spec, the cited contract schemas, the wiref
 - **Given** a signed-in person
 - **When** they open `/settings?tab=signin`, `/settings?tab=devices`, and search "browsers"
 - **Then** the first two open Providers with no error, the section list has no Sign-in, and search says "Signed-in browsers are not in Settings yet."
+- *Superseded 2026-12-03: when lane C lands in #1519, Sign-in is shown and this scenario is rewritten (`settingsRoute.legacyTabs.test`, `settingsSearch.test` D-13 row 10, `settingsMap.test`). See `docs/internal/specs/signed-in-browsers-spec.md`, section "Changes to the Settings package (same #1519 landing)".*
 
 ### Feature: States and accessibility (User Story 9)
 
@@ -1914,12 +1915,15 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 ### Structure, links and search (User Story 1)
 
 - **FR-001**: The Settings screen MUST show 12 sections in three groups, in this order: AI & agents (Providers, Memory & recaps, System agents, Third-party agents, Limits); Security (Protection, Sandbox & network, Keys & secrets, Programs); System (Gateway, Data & retention, About). With no section named in the address it MUST open Providers. Sign-in is hidden in this package (moved to `signed-in-browsers-spec.md`). Programs (S1) is placed by the Chief Architect's ruling `omnipus-coordination/decisions/2026-12-01-ca-2033-programs-in-settings.md`; `?tab=programs` opens it. The old tabs Models, Performance, Integrations, Security, Context, Credential vault, Devices, Chat and Backup MUST NOT appear.
+  - *Superseded in part 2026-12-03 (Signed-in browsers #1096 returns to #1519 as lane C, one landing): 13 sections; the Security group is Protection, Sandbox & network, Keys & secrets, Programs, Sign-in. See `docs/internal/specs/signed-in-browsers-spec.md`, section "Changes to the Settings package (same #1519 landing)".*
 - **FR-002**: The open section MUST be named in the address as `tab=<id>` with the ids of D-3 row 2; a reload MUST reopen it, and each section switch MUST add one browser history entry so Back and Forward move between sections (#1154).
 - **FR-003**: Every old `tab=` value MUST open the section listed in Dataset D-3; an unknown or differently cased value, and the hidden section's `signin` and `devices`, MUST open Providers without an error; `backup`, `backups` and `restore` MUST show the notice "Backup and restore were removed." in Data & retention; `chat` MUST open Profile at Chat display.
+  - *Superseded in part 2026-12-03: `?tab=signin` and `?tab=devices` open Sign-in, not Providers (D-3 rows 9 and 17); a differently cased value keeps the unknown-value rule. See `docs/internal/specs/signed-in-browsers-spec.md`, section "Changes to the Settings package (same #1519 landing)".*
 - **FR-004**: `provider=<p>&model=<m>`, with or without `tab=models` or `tab=limits`, MUST open Limits with Model overrides expanded and one new unsaved row filled with that provider and model (today's pre-fill rule in `src/routes/_app/settings.tsx::SettingsRoute`, kept).
 - **FR-005**: `focus=god-mode` with any `tab` MUST open Protection and move keyboard focus to the God Mode button, then remove `focus` from the address without a new history entry.
 - **FR-006**: Search settings MUST match the typed text case-insensitively as a plain substring over each setting's label and description (no new dependency), list results with their section, announce the count in a polite live region, show the kit Empty state "No settings match" with the typed text when nothing matches, and treat typed markup as text.
 - **FR-007**: Search MUST also answer for moved, removed and hidden items: web search, tool permissions and skill trust → "moved to Skills & Tools" with a link; backup and restore → "Backup and restore were removed."; device pairing → "Device pairing is not available in Settings at the moment."; signed-in browsers → "Signed-in browsers are not in Settings yet."
+  - *Superseded in part 2026-12-03: the signed-in browsers answer becomes the search entries "Signed-in browsers" and "Sign out other browsers", which open Sign-in (D-13 row 10); the device-pairing answer stays. See `docs/internal/specs/signed-in-browsers-spec.md`, section "Changes to the Settings package (same #1519 landing)".*
 - **FR-008**: Below 768 px wide, the list MUST show first; choosing a section MUST show only that section with a "Settings" back button that returns to the list.
 - **FR-009**: Every in-app link into Settings MUST land per the table in "Links from other screens keep working": Omnipus chat gear → System agents; third-party agent profile → Third-party agents; Skills permissions link → Skills & Tools (Settings no longer holds the grid); default model card "No context length" → Limits per FR-004; `/app/policies` → Settings.
 
@@ -1984,6 +1988,7 @@ Numbers are grouped by area; gaps are left on purpose. Numbers never move: requi
 - **FR-053**: Providers MUST hold a Voice input group: Active transcriber (a Save-batch value, Password badge) and one key row per voice service; a key row MUST open a side panel with the key field and show/hide only.
 - **FR-054**: Verbose chat MUST move to Profile → Chat display, reading and writing the same per-browser preference it uses today; Settings MUST have no Chat section.
 - **FR-055**: No device pairing control and no Sign-in section MUST appear in Settings in this package, even when `sandbox.experimental.device_pairing_enabled` is true (#1916; Sign-in moved).
+  - *Superseded in part 2026-12-03: the Sign-in part is removed; no device-pairing control appears (epic #2055). See `docs/internal/specs/signed-in-browsers-spec.md`, section "Changes to the Settings package (same #1519 landing)".*
 - **FR-056**: `DELETE /credentials/{key}` MUST no longer call `requireReAuth` (S-Q11 B, C-5); it keeps `withAuth`, the existing admin and bypass guards and the audit entry. `POST /credentials` and `POST /credentials/rotate` MUST keep requiring the token. The screen MUST ask one confirm before deleting.
 - **FR-057**: Rotate (gateway token) MUST ask a confirm saying every app and program using the token is signed out; Cancel keeps the token.
 - **FR-058**: Limits MUST hold three collapsible groups: Context and tool results, Model overrides, Agents and goals.
