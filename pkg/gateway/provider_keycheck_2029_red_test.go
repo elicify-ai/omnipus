@@ -235,6 +235,32 @@ func kc2029OllamaStub(t *testing.T) (string, *kc2029Recorder) {
 	return srv.URL, rec
 }
 
+// kc2029NoEnumerationStub behaves like a private Anthropic-protocol
+// deployment that offers NO model list: GET /v1/models — and every other
+// address except the one real completion — answers 404, and POST /v1/
+// messages succeeds only with the good key AND the deployment's own model
+// id. A probe can therefore only pass by firing the row's STORED model at
+// /v1/messages; there is nothing to enumerate a candidate from. Unlike
+// kc2029AnthropicStub, which always offers a model list, this stub can see
+// the /test gap where the stored model is never passed to the key check.
+func kc2029NoEnumerationStub(t *testing.T, goodKey, goodModel string) (string, *kc2029Recorder) {
+	t.Helper()
+	rec := &kc2029Recorder{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		m := kc2029Observe(rec, req)
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == http.MethodPost && req.URL.Path == "/v1/messages" &&
+			req.Header.Get("X-Api-Key") == goodKey && m == goodModel {
+			_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"`+goodModel+`","content":[{"type":"text","text":"h"}],"stop_reason":"max_tokens","usage":{"input_tokens":1,"output_tokens":1}}`)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = io.WriteString(w, `{"type":"error","error":{"type":"not_found_error","message":"this deployment offers no model list"}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL, rec
+}
+
 // kc2029RequireSeen fails the test when the stub saw no request at all.
 func kc2029RequireSeen(t *testing.T, rec *kc2029Recorder) {
 	t.Helper()
@@ -337,6 +363,61 @@ func TestProviderTest_CustomAnthropicRow(t *testing.T) {
 	assert.True(t, result.Success, "a valid key must test successfully; body=%s", w.Body.String())
 	assert.Nil(t, result.Validation,
 		"a VALID key must return no validation warning object; body=%s", w.Body.String())
+}
+
+// TestProviderTest_CustomAnthropicRow_StoredModelWithoutEnumeration is
+// finding C1 (CHECK, BLOCK): /test on a SAVED custom anthropic row whose
+// host offers no model enumeration must pass the row's STORED model to the
+// key check — report "Smallest fix" step 1 says /test passes the stored
+// protocol AND model — and so probe POST /v1/messages with it, coming back
+// valid with no warning. Today /test passes the stored protocol but not the
+// stored model: with no GET /v1/models list to resolve a candidate from it
+// fires no POST at all and answers with the false "not running" advice
+// (report §3, "custom row, protocol anthropic, /test button — always
+// unreachable"). Every existing stub in this file offers model enumeration,
+// so no earlier row could see this.
+func TestProviderTest_CustomAnthropicRow_StoredModelWithoutEnumeration(t *testing.T) {
+	api := newKeyCheck2029API(t)
+	srvURL, rec := kc2029NoEnumerationStub(t, "good", "known-deployment")
+
+	require.NoError(t, api.credStore.Set("my-proxy_API_KEY", "good"))
+	cfgJSON := map[string]any{
+		"version": 1,
+		"agents":  map[string]any{"defaults": map[string]any{}, "list": []any{}},
+		"providers": []any{map[string]any{
+			"model_name":  "my-proxy",
+			"provider":    "my-proxy",
+			"model":       "known-deployment",
+			"api_base":    srvURL,
+			"protocol":    "anthropic",
+			"custom":      true,
+			"api_key_ref": "my-proxy_API_KEY",
+		}},
+	}
+	b, err := json.Marshal(cfgJSON)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(api.homePath+"/config.json", b, 0o600))
+
+	w := doProviderTest(t, api, "my-proxy")
+	require.Equal(t, http.StatusOK, w.Code, "provider test must return 200; body=%s", w.Body.String())
+
+	kc2029RequireSeen(t, rec)
+	posts := rec.postsTo("/v1/messages")
+	if len(posts) != 1 {
+		t.Fatalf("the /test key check never probed POST /v1/messages using the row's stored model on a host without model enumeration; upstream saw: %+v", rec.list())
+	}
+	if posts[0].Model != "known-deployment" {
+		t.Errorf("probe body model: want the row's stored model known-deployment, got %q", posts[0].Model)
+	}
+	if !posts[0].XAPIKey {
+		t.Errorf("POST /v1/messages must carry the key in x-api-key; saw Authorization=%q", posts[0].Authorization)
+	}
+
+	var result gen.OperationResult
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	assert.True(t, result.Success, "the stored valid key and model must test successfully without any model list; body=%s", w.Body.String())
+	assert.Nil(t, result.Validation,
+		"a successful inference probe must return no unreachable warning; body=%s", w.Body.String())
 }
 
 // TestPutProvider_NewCatalogRowWithoutModel_ProbesCatalogModel is report
