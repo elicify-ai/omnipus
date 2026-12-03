@@ -46,6 +46,7 @@ import { useUiStore } from '@/store/ui'
 import { SkillBrowser } from '@/components/skills/SkillBrowser'
 import { SkillCopyDialog } from '@/components/skills/SkillCopyDialog'
 import { McpServerModal } from '@/components/skills/McpServerModal'
+import { SkillQuickExportButton } from '@/components/skills/SkillQuickExportButton'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
 import { CATEGORY_LABELS } from '@/lib/toolCategories'
 import { formatDateTime } from '@/lib/dateFormat'
@@ -284,6 +285,7 @@ export function SkillsScreen() {
                     </div>
                   </div>
                   <div className="flex items-center gap-[var(--space-1)] shrink-0">
+                    <SkillQuickExportButton skill={skill} />
                     {/* r15 §8.6: every row can be copied; a built-in is read-only,
                         so its copy is how a person gets an editable version. */}
                     <Button
