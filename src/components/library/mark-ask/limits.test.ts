@@ -9,19 +9,24 @@
 //     40,000-cell selection (AS-M7) is refused under EVERY legal constant.
 //   • Word: "the selection may not exceed 5,000 characters" — the number is
 //     pinned by the spec, so the boundary rows are exact.
-//   • Enforcement is pre-capture (M-B8): these are pure limit decisions; no
-//     capture/upload row belongs here.
-//   • The picture caps (2,000 px long edge, 2 MB) are NOT tested: the Chief
-//     Architect ruled the marked-area picture OUT until the founder answers,
-//     so this pack writes no picture rows (ruling relayed by team-lead).
+//   • Enforcement is pre-send (M-B8): these are pure limit decisions; no
+//     upload row belongs here (and since founder Q136, 3 Dec 10:54Z, there is
+//     no upload or picture at all — the pass-1 note "picture OUT until the
+//     founder answers" is resolved: the answer is NO, so the 2,000 px / 2 MB
+//     picture caps are permanent non-requirements, not withheld rows).
+//   • NEW second pass (Chief Architect ruling 3 Dec 10:59Z): the marked
+//     CONTENT itself travels as text and is cut at 8,000 characters — the
+//     number the ruling pins, so the exported constant is exact.
 //
 // Assumed module: ./limits.ts (RED — does not exist yet; assumption listed
-// in the lane C report). `countRangeCells` counts cells of an inclusive
-// A1-style range (the viewer-reported selection shape, M-3/M-B1).
+// in the lane C report, extended in the second pass). `countRangeCells`
+// counts cells of an inclusive A1-style range (the viewer-reported selection
+// shape, M-3/M-B1).
 
 import { describe, it, expect } from 'vitest'
 import {
   EXCEL_CELL_LIMIT,
+  MARKED_CONTENT_CHAR_LIMIT,
   WORD_SELECTION_CHAR_LIMIT,
   countRangeCells,
   isExcelSelectionTooLarge,
@@ -110,5 +115,11 @@ describe('limits — Word character cap (M-10: exactly 5,000 characters)', () =>
 
   it('a selection of 5,001 characters is too long (max+1)', () => {
     expect(isWordSelectionTooLong('x'.repeat(5001))).toBe(true)
+  })
+})
+
+describe('limits — marked-content cap (ruling 3 Dec 10:59Z: content is cut at 8,000 characters)', () => {
+  it('the exported content cap is exactly 8,000 — the number the ruling pins', () => {
+    expect(MARKED_CONTENT_CHAR_LIMIT).toBe(8000)
   })
 })

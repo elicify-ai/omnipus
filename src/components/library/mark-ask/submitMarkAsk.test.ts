@@ -1,33 +1,45 @@
 // submitMarkAsk.test.ts — the mark-and-ask submit orchestration (epic #2054,
-// part-stage4.md M-7 / M-11 / M-12, M-B5 / M-B7, US-M3; test-plan rows
-// M-T10/T11/T13's unit core and the M-T09 through-line).
+// part-stage4.md M-7 / M-11 / M-12, M-B4 / M-B5 / M-B7, US-M3; test-plan rows
+// M-T10/T11/T13's unit core and the M-T09 through-line) — SECOND PASS,
+// text-only.
+//
+// Rewritten per founder Q136 (3 Dec 10:54Z) and the Chief Architect's ruling
+// (3 Dec 10:59Z): NO picture in stage 4. The upload → media://ref → media
+// array ride of M-7 as first written is gone; the submit composes the ask
+// TEXT (path, place, marked content, request — see composeAskMessage.test.ts)
+// and hands it to the EXISTING pinned send pipeline. Every upload/mediaRefs/
+// PNG row of pass 1 is replaced by its text-only counterpart; the refusal,
+// drift, abort and pinning rows survive reshaped (they were written to hold
+// under either outcome — see the lane C first-pass report).
 //
 // Harness mirrors src/lib/browserAnnotate.test.ts — the precedent M-7 names:
-// api.ts (uploadFiles, fetchLibraryEntries) is mocked at the network edge and
-// the stores are real; the captured PNG File is supplied directly (jsdom
-// cannot rasterise, and per the Chief Architect's ruling the picture itself
-// is OUT until the founder answers — so NO row asserts capture, crop maths or
-// picture shape; the file parameter only exists because M-7 as currently
-// specced uploads the PNG. If the founder rules the picture out, the happy-
-// path rows' upload/ref assertions are the ones to reshape; every refusal,
-// drift and abort row below survives either outcome — see the lane C report).
+// the network edge is mocked (fetchLibraryEntries — the M-11 drift listing;
+// uploadFiles as a LOUD tripwire that rejects, so a leftover upload fails the
+// row instead of hitting the network) and the stores are real; the store-level
+// sendMessage spy observes what the REAL sendToChat pipeline hands the store
+// (browserAnnotate.test.ts asserts on the same boundary). The wire-level half
+// of the PM condition — the composed text UNCHANGED on the socket frame, no
+// media field, no extra wire field — is chatSendPath.test.ts.
 //
-// Oracle: M-7's ordered pipeline — freeze-then-refuse BEFORE uploading (busy,
-// no chat open, foreign workspace; "Each refusal is one honest sentence; nothing
-// is uploaded"), M-11's send-time drift re-read of the file's directory listing
+// Oracle: M-7's ordered pipeline as amended — freeze-then-refuse BEFORE
+// sending (busy, no chat open, foreign workspace; one honest sentence, nothing
+// sent), M-11's send-time drift re-read of the file's directory listing
 // (modified_at + size, entry missing = deleted/renamed), M-B4's pinned send
-// (captured session, one upload, one media ref), M-12's abort ("its message
-// never lands without its picture: abort the upload too").
+// (captured session, text-only — no media refs), M-12's abort (nothing is
+// half-sent: an aborted submit never lands a message).
 //
-// Assumed module: ./submitMarkAsk.ts (RED — does not exist yet; assumption
-// listed in the lane C report):
-//   submitMarkAsk({ entry, place, request, file, sessionId, agentId,
+// Assumed module: ./submitMarkAsk.ts (RED — does not exist yet; second-pass
+// assumption, listed in the lane C report):
+//   submitMarkAsk({ entry, place, content, request, sessionId, agentId,
 //                   workspaceId, signal? }) → Promise<void>
+//     content: string[] — the marked content's lines (markedContent.test.ts);
+//     file/PNG parameter REMOVED (Q136).
 //   MarkAskBusyError — thrown for the busy refusal (annotate precedent);
 //   other refusals throw Error subclasses whose messages name the cause.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { submitMarkAsk, MarkAskBusyError } from './submitMarkAsk'
+import { composeAskMessage } from './composeAskMessage'
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -37,11 +49,16 @@ import type { LibraryEntry } from '@/lib/api'
 // uploadFiles rides the api barrel (@/lib/api); fetchLibraryEntries lives in
 // its own module (@/lib/api/library) — mocked at each one's real home so the
 // implementation can import either the way the rest of the SPA does.
+// uploadFiles is a TRIPWIRE: stage 4 sends text only (Q136), so it must never
+// be called — if it is, its rejection fails the row loudly and no network is
+// touched.
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
   return {
     ...actual,
-    uploadFiles: vi.fn(),
+    uploadFiles: vi.fn(async () => {
+      throw new Error('uploadFiles must never be called — stage 4 sends text only (founder Q136, 3 Dec 10:54Z)')
+    }),
   }
 })
 vi.mock('@/lib/api/library', async () => {
@@ -72,21 +89,26 @@ function makeEntry(overrides: Partial<LibraryEntry> = {}): LibraryEntry {
   }
 }
 
-function makeFile(): File {
-  return new File([new Uint8Array([1, 2, 3])], 'markask.png', { type: 'image/png' })
-}
+const PATH = 'reports/q4/plan.xlsx'
+const PLACE = 'Sheet "Sales", cells B2:F11'
+const CONTENT = ['Q1 | Q2 | Q3', '12 | 47 | 83']
+const REQUEST = 'Move the totals row under the December column'
 
 function baseParams(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     entry: makeEntry(),
-    place: 'Sheet "Sales", cells B2:F11',
-    request: 'Move the totals row under the December column',
-    file: makeFile(),
+    place: PLACE,
+    content: CONTENT,
+    request: REQUEST,
     sessionId: 'sess-1',
     agentId: 'agent-1',
     workspaceId: 'ws-1',
     ...overrides,
   }
+}
+
+function composedText(): string {
+  return composeAskMessage({ path: PATH, place: PLACE, content: CONTENT, request: REQUEST })
 }
 
 describe('submitMarkAsk', () => {
@@ -99,21 +121,16 @@ describe('submitMarkAsk', () => {
     useConnectionStore.setState({ isConnected: true, connection: { send: () => true } as never })
     useWorkspacesStore.setState({ activeWorkspaceId: null })
     mockFetchLibraryEntries.mockResolvedValue([makeEntry()]) // unchanged listing by default
-    mockUploadFiles.mockResolvedValue({
-      files: [
-        { name: 'markask_abc.png', path: 'uploads/sess-1/markask_abc.png', size: 3, content_type: 'image/png', ref: 'media://ref-1' },
-      ],
-    })
   })
 
-  describe('refusals happen before the upload (M-B5, M-7)', () => {
+  describe('refusals happen before anything is sent (M-B5, M-7)', () => {
     it('refuses when no chat is open (empty session) and never uploads or sends', async () => {
       await expect(submitMarkAsk(baseParams({ sessionId: '' }) as never)).rejects.toThrow(/no (active )?chat/i)
       expect(mockUploadFiles).not.toHaveBeenCalled()
       expect(sendMessageSpy).not.toHaveBeenCalled()
     })
 
-    it('refuses with MarkAskBusyError when the target session already has a turn streaming, before uploading', async () => {
+    it('refuses with MarkAskBusyError when the target session already has a turn streaming, before sending', async () => {
       // The session-bucket branch of the annotate flow's busy guard
       // (browserAnnotate.ts::panelSessionBusy): the target chat is mid-turn
       // while another chat is in the foreground.
@@ -131,7 +148,7 @@ describe('submitMarkAsk', () => {
       expect(mockUploadFiles).not.toHaveBeenCalled()
     })
 
-    it('refuses when the open chat belongs to a different workspace than the file, before uploading', async () => {
+    it('refuses when the open chat belongs to a different workspace than the file, before sending', async () => {
       useChatStore.setState({ sessionsById: { 'sess-1': { id: 'sess-1', workspace_id: 'ws-9' } as never } })
 
       await expect(submitMarkAsk(baseParams() as never)).rejects.toThrow(/different workspace|another workspace/i)
@@ -141,12 +158,12 @@ describe('submitMarkAsk', () => {
   })
 
   describe('drift guard at send time (M-B7, M-11)', () => {
-    it('re-reads the file directory listing before uploading (the light listing check, not the bytes)', async () => {
+    it('re-reads the file directory listing before sending (the light listing check, not the bytes)', async () => {
       await submitMarkAsk(baseParams() as never)
       expect(mockFetchLibraryEntries).toHaveBeenCalledWith('ws-1', 'reports/q4')
     })
 
-    it('blocks when the file size changed since the preview opened, naming what happened, with no upload', async () => {
+    it('blocks when the file size changed since the preview opened, naming what happened, with no send', async () => {
       mockFetchLibraryEntries.mockResolvedValue([makeEntry({ size: 99999 })])
 
       await expect(submitMarkAsk(baseParams() as never)).rejects.toThrow(/changed since/i)
@@ -159,9 +176,10 @@ describe('submitMarkAsk', () => {
 
       await expect(submitMarkAsk(baseParams() as never)).rejects.toThrow(/changed since/i)
       expect(mockUploadFiles).not.toHaveBeenCalled()
+      expect(sendMessageSpy).not.toHaveBeenCalled()
     })
 
-    it('blocks when the entry is gone (deleted or renamed away), and never uploads', async () => {
+    it('blocks when the entry is gone (deleted or renamed away), and never sends', async () => {
       mockFetchLibraryEntries.mockResolvedValue([])
 
       await expect(submitMarkAsk(baseParams() as never)).rejects.toThrow(/no longer|deleted|renamed/i)
@@ -170,37 +188,42 @@ describe('submitMarkAsk', () => {
     })
   })
 
-  describe('one upload, one media ref, pinned target (M-B4 — picture-coupled rows, see header)', () => {
-    it('uploads exactly once to the frozen workspace and sends the composed ask pinned to the captured session', async () => {
+  describe('text-only pinned send (M-B4 / M-T09 through-line; PM condition, store half)', () => {
+    it('sends exactly the composed ask text to the captured session, with no media refs anywhere', async () => {
       await submitMarkAsk(baseParams() as never)
 
-      expect(mockUploadFiles).toHaveBeenCalledTimes(1)
-      expect(mockUploadFiles).toHaveBeenCalledWith('sess-1', [expect.any(File)], 'ws-1')
       expect(sendMessageSpy).toHaveBeenCalledTimes(1)
-      const [text, opts] = sendMessageSpy.mock.calls[0] as [string, { submission: { target: string; origin: { kind: string; session_id: string } }; mediaRefs: string[] }]
-      // The message text carries file, place, request (M-9 through-line):
-      expect(text).toContain('reports/q4/plan.xlsx')
-      expect(text).toContain('Sheet "Sales", cells B2:F11')
-      expect(text).toContain('Move the totals row under the December column')
-      // Pinned to the session captured before the upload (M-B4):
+      const [text, opts] = sendMessageSpy.mock.calls[0] as [
+        string,
+        { submission: { target: string; files: unknown[]; origin: { kind: string; session_id: string } }; mediaRefs?: string[]; attachments?: unknown[] },
+      ]
+      // UNCHANGED: what reaches sendMessage is byte-for-byte the composed ask
+      // text (file line, place line, quoted content lines, request — M-9).
+      expect(text, 'the composed ask text must reach the send path unmodified').toBe(composedText())
+      // Legibility of the same claim (distinct failures): every block present.
+      expect(text).toContain(PATH)
+      expect(text).toContain(PLACE)
+      expect(text).toContain(`> ${CONTENT[0]}`)
+      expect(text).toContain(REQUEST)
+      // Pinned to the session captured before the send (M-B4):
       expect(opts.submission.target).toBe('sess-1')
       expect(opts.submission.origin).toEqual({ kind: 'chat', session_id: 'sess-1' })
-      // Exactly one uploaded ref rides the send (M-B4 "exactly that one"):
-      expect(opts.mediaRefs).toEqual(['media://ref-1'])
+      // Text-only (Q136): no media refs ride the send — the submission's file
+      // list is empty and the store opts carry no mediaRefs/attachments key.
+      expect(opts.submission.files).toEqual([])
+      expect(opts.mediaRefs, 'no media refs may ride a stage-4 ask').toBeUndefined()
+      expect(opts.attachments).toBeUndefined()
     })
 
-    it('a chat switch mid-upload never retargets the send (M-B4 pinning), nor pulls the screen over', async () => {
-      mockUploadFiles.mockImplementation(async () => {
+    it('a chat switch during the drift re-read never retargets the send (M-B4 pinning), nor pulls the screen over', async () => {
+      mockFetchLibraryEntries.mockImplementation(async () => {
         useSessionStore.setState({ activeSessionId: 'sess-OTHER' })
-        return {
-          files: [
-            { name: 'markask_abc.png', path: 'uploads/sess-1/markask_abc.png', size: 3, content_type: 'image/png', ref: 'media://ref-1' },
-          ],
-        }
+        return [makeEntry()]
       })
 
       await submitMarkAsk(baseParams() as never)
 
+      expect(sendMessageSpy).toHaveBeenCalledTimes(1)
       const [, opts] = sendMessageSpy.mock.calls[0] as [string, { submission: { target: string } }]
       expect(opts.submission.target, 'M-B4: the captured session, not the chat open now').toBe('sess-1')
       expect(useSessionStore.getState().activeSessionId).toBe('sess-OTHER')
@@ -216,19 +239,21 @@ describe('submitMarkAsk', () => {
       expect(sendMessageSpy).not.toHaveBeenCalled()
     })
 
-    it('aborting mid-upload rejects the send and leaves no message behind', async () => {
+    it('aborting while the drift re-read is in flight rejects and leaves no message behind', async () => {
       const controller = new AbortController()
-      mockUploadFiles.mockImplementation(
-        (_sessionId, _files, _workspaceId, signal?: AbortSignal) =>
-          new Promise((_resolve, reject) => {
-            signal?.addEventListener('abort', () => reject(new DOMException('The upload was aborted.', 'AbortError')))
+      let resolveListing!: (entries: LibraryEntry[]) => void
+      mockFetchLibraryEntries.mockImplementation(
+        () =>
+          new Promise<LibraryEntry[]>((resolve) => {
+            resolveListing = resolve
           }),
       )
 
       const pending = submitMarkAsk(baseParams({ signal: controller.signal }) as never)
       controller.abort()
+      resolveListing([makeEntry()])
 
-      await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(pending).rejects.toThrow()
       expect(sendMessageSpy).not.toHaveBeenCalled()
     })
   })

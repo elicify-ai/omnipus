@@ -11,8 +11,15 @@
 // when the send was blocked by file drift. Retry after failure is the
 // boundary table's "Upload fails … retry by pressing Send again" (M-7).
 //
-// NOT tested here (Chief Architect ruling): a picture/thumbnail row — the
-// marked-area picture is OUT until the founder answers.
+// NOT tested here: a picture/thumbnail row — founder Q136 (3 Dec 10:54Z)
+// removed the picture from stage 4 entirely (second pass; the pass-1 note
+// "OUT until the founder answers" is resolved: the answer is NO).
+//
+// NEW in the second pass (Chief Architect ruling 3 Dec 10:59Z, relayed in
+// office-spec/dev/tc-logs/msg-content.txt): the composer shows the marked
+// content itself, READ-ONLY; content beyond the 8,000-character cap is cut
+// with a VISIBLE note (the ruling's words; the note's wording stays the
+// implementer's under omnipus-voice — asserted with a noun-level regex).
 //
 // Assumed component: ./MarkAskComposer.tsx (RED — does not exist yet;
 // assumption listed in the lane C report):
@@ -20,7 +27,9 @@
 // Accessible names assumed (the design system requires them): "Place",
 // "Request", "Send", "Cancel", "Refresh"; the Send button carries
 // aria-busy="true" while sending (the "shows progress" contract the test can
-// see — flagged as an assumption in the lane C report).
+// see — flagged as an assumption in the lane C report). The content is shown
+// as element text or as a read-only/disabled field — both accepted (the
+// read-only property is what the ruling pins, not the element kind).
 
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
@@ -28,6 +37,7 @@ import { MarkAskComposer } from './MarkAskComposer'
 
 interface ComposerProps {
   place: string
+  content: string[]
   sending: boolean
   error?: string | null
   onCancel: () => void
@@ -41,6 +51,7 @@ const REQUEST = 'Move the totals row under the December column'
 function renderComposer(overrides: Partial<ComposerProps> = {}) {
   const props: ComposerProps = {
     place: PLACE,
+    content: [],
     sending: false,
     error: null,
     onCancel: vi.fn(),
@@ -133,7 +144,7 @@ describe('MarkAskComposer — M-6', () => {
   it('a drift refusal shows the inline Refresh action, and pressing it refreshes (M-11)', () => {
     const onRefresh = vi.fn()
     const { rerender } = renderComposer()
-    rerender(<MarkAskComposer place={PLACE} sending={false} error='The file changed since you opened it.' onCancel={vi.fn()} onSubmit={vi.fn()} onRefresh={onRefresh} />)
+    rerender(<MarkAskComposer place={PLACE} content={[]} sending={false} error='The file changed since you opened it.' onCancel={vi.fn()} onSubmit={vi.fn()} onRefresh={onRefresh} />)
     fireEvent.click(screen.getByRole('button', { name: /refresh/i }))
     expect(onRefresh).toHaveBeenCalledTimes(1)
   })
@@ -141,5 +152,36 @@ describe('MarkAskComposer — M-6', () => {
   it('without a refresh handler there is no Refresh control (it is drift-specific)', () => {
     renderComposer({ error: null })
     expect(screen.queryByRole('button', { name: /refresh/i })).toBeNull()
+  })
+
+  it('shows the marked content, read-only (ruling 3 Dec 10:59Z: the composer shows it read-only)', () => {
+    renderComposer({ content: ['Q1 | Q2 | Q3', '12 | 47 | 83'] })
+    // The content is on screen — as element text (its own node or a block
+    // holding all lines) or as a field value.
+    const boxes = screen.getAllByRole('textbox') as HTMLTextAreaElement[]
+    const asText = screen.queryByText(/Q1 \| Q2 \| Q3/)
+    const asValue = boxes.find((b) => b.value?.includes('Q1 | Q2 | Q3'))
+    expect(asText ?? asValue, 'the marked content is shown in the composer').toBeTruthy()
+    // …and nothing EDITABLE carries it: any field holding a content line must
+    // be read-only or disabled (the place and request fields are the only
+    // editable ones the composer has).
+    for (const box of boxes) {
+      if (box.value?.includes('Q1 | Q2 | Q3')) {
+        expect(box.hasAttribute('readonly') || box.hasAttribute('disabled')).toBe(true)
+      }
+    }
+  })
+
+  it('content beyond the 8,000-character cap shows a visible cut note (ruling: "cut at 8,000 characters with a visible note")', () => {
+    renderComposer({ content: ['x'.repeat(9000)] })
+    // Noun-level regex on purpose: the note's exact wording is the
+    // implementer's under omnipus-voice; what the ruling pins is that the cut
+    // is VISIBLE, not silent.
+    expect(screen.getByText(/cut|truncat|8,?000|too long/i)).toBeInTheDocument()
+  })
+
+  it('content within the cap shows no cut note', () => {
+    renderComposer({ content: ['Q1 | Q2 | Q3', '12 | 47 | 83'] })
+    expect(screen.queryByText(/cut|truncat|8,?000|too long/i)).toBeNull()
   })
 })
