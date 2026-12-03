@@ -19,6 +19,7 @@
 
 import { login, logout } from '@/lib/api'
 import { isApiError } from '@/lib/api-error'
+import type { QueryClient } from '@tanstack/react-query'
 import { queryClient } from '@/lib/queryClient'
 import { logError } from '@/lib/telemetry'
 import { useAuthStore } from '@/store/auth'
@@ -36,30 +37,19 @@ export class SignInBusyError extends Error {
 }
 
 /**
- * The startup identity check could not get an answer (network or server
- * error). Nothing account-specific starts until Retry gets one; the page
- * never reloads by itself (Chief Architect condition 1, 2026-12-03).
- */
-export class IdentityCheckError extends Error {
-  constructor() {
-    super('Could not confirm who is signed in, so nothing for this account has loaded.')
-    this.name = 'IdentityCheckError'
-  }
-}
-
-/**
  * The account menu's Sign out: revoke the session on the server first, then
  * clear this tab's account state and cached data even when the revoke failed
- * (the user is never stuck). A failed revoke is logged, not hidden.
+ * (the user is never stuck). A failed revoke is logged, not hidden. `client`
+ * is the query cache the caller renders under (the app's one by default).
  */
-export async function signOutHere(): Promise<void> {
+export async function signOutHere(client: QueryClient = queryClient): Promise<void> {
   try {
     await logout()
   } catch (err) {
     logError({ event: 'logoutRevokeFailed', error: String(err) })
   }
   useAuthStore.getState().clearAuth()
-  queryClient.clear()
+  client.clear()
 }
 
 /**

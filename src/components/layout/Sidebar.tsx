@@ -144,10 +144,10 @@ export function Sidebar() {
     // failed, which is logged. One shared path (src/lib/signIn.ts), also
     // used when a sign-in starts while someone is signed in (#1604 S1-R7-2).
     // The deliberate Sign out never shows the involuntary-logout banner.
-    void signOutHere().finally(() => {
+    void signOutHere(queryClient).finally(() => {
       navigate({ to: '/login' })
     })
-  }, [navigate])
+  }, [navigate, queryClient])
 
   // Workspaces query — refetch every 30s
   const {

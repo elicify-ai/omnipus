@@ -43,3 +43,18 @@ export function accountChanged(signedIn: boolean): void {
   if (!signedIn) epoch += 1
   for (const listener of [...listeners]) listener(signedIn)
 }
+
+/**
+ * #1604 S1-R7-2: the startup check of who is signed in
+ * (src/routes/-authenticatedBeforeLoad.ts) got no answer (network or server
+ * error). Nothing account-specific starts until Retry gets one; the page
+ * never reloads by itself (Chief Architect condition 1, 2026-12-03). It lives
+ * here, a module with no imports, so the route guard and the error page can
+ * name it without loading the API layer.
+ */
+export class IdentityCheckError extends Error {
+  constructor() {
+    super('Could not confirm who is signed in, so nothing for this account has loaded.')
+    this.name = 'IdentityCheckError'
+  }
+}

@@ -7,7 +7,7 @@
 import { useRouter, type ErrorComponentProps } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { QueryErrorState } from '@/components/ui/query-error-state'
-import { IdentityCheckError } from '@/lib/signIn'
+import { IdentityCheckError } from '@/lib/accountEpoch'
 
 // Both props are optional: RootErrorBoundary (src/main.tsx) renders this
 // outside the router with neither; the router passes both for a route error.

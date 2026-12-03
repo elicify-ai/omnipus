@@ -1,7 +1,7 @@
 import { redirect } from '@tanstack/react-router'
 import type { AppState } from '@/lib/api/generated/openapi-types'
 import { forceLogout } from '@/lib/authLogout'
-import { IdentityCheckError } from '@/lib/signIn'
+import { IdentityCheckError } from '@/lib/accountEpoch'
 import { hasStoredSession, useAuthStore } from '@/store/auth'
 import { checkTokenValidity, resetTokenValidationCache } from './authValidation'
 import { captureLoginReturn } from './-loginReturn'
