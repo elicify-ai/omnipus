@@ -1,16 +1,17 @@
 Status: Draft
 
-ADR: none — no open design decision. The founder answered #1096 Q1 to Q4 (all A), S-Q9 A, S-Q14 A, and on 2026-12-03 Q112 A (was FQ-3) and Q113 B (was FQ-4) (`omnipus-coordination/decisions/2026-12-03-founder-answers-q100-q120.md`). The shapes below are architect decisions. No founder question is open; FQ-5 is moot (Chief Architect 12:31Z). No exception: Q4 A and Q112 A both hold; a sign-in without a recorded time is over 3 weeks old (cookie max age 24 h since 4 May, 2e94faabf), so no real browser still holds it.
+ADR: none — no open design decision. The founder answered #1096 Q1 to Q4 (all A), S-Q9 A, S-Q14 A, and on 2026-12-03 Q112 A (was FQ-3) and Q113 B (was FQ-4) (`omnipus-coordination/decisions/2026-12-03-founder-answers-q100-q120.md`). The shapes below are architect decisions. One founder question is pending: FQ-5, built on A (C-1 Migration).
 
 # Feature Specification: Signed-in browsers (#1096)
 
 **Created**: 2026-11-20 (moved out of `settings-redesign-spec.md` in its round-1 fix)
-**Revised**: 2026-12-03, grill round 1 correction (`/workspace/logs/epic-1519/signin-1096/grill-r1-report.md`); fix log at the end ("Grill round-1 correction log"). Revised again 2026-12-03, grill round 2 correction (`/workspace/logs/epic-1519/signin-1096/grill-r2-report.md`) and the Chief Architect's storage ruling of 11:03Z (`omnipus-coordination/decisions/2026-12-03-ca-1096-signins-own-file.md`, `d2b0df8`: sign-ins move out of `config.json` into their own file); fix log at the end ("Grill round-2 correction log"). Revised a third time 2026-12-03, grill round 3 correction (`/workspace/logs/epic-1519/signin-1096/grill-r3-report.md`); fix log "Grill round-3 correction log".
+**Revised**: 2026-12-03, grill round 1 correction (`/workspace/logs/epic-1519/signin-1096/grill-r1-report.md`); fix log at the end ("Grill round-1 correction log"). Revised again 2026-12-03, grill round 2 correction (`/workspace/logs/epic-1519/signin-1096/grill-r2-report.md`) and the Chief Architect's storage ruling of 11:03Z (`omnipus-coordination/decisions/2026-12-03-ca-1096-signins-own-file.md`, `d2b0df8`: sign-ins move out of `config.json` into their own file); fix log at the end ("Grill round-2 correction log"). Revised a third time 2026-12-03, grill round 3 correction (`/workspace/logs/epic-1519/signin-1096/grill-r3-report.md`); fix log "Grill round-3 correction log". Revised a fourth time 2026-12-03 for the Chief Architect's checkpoint 1 ("fits, with these changes"; `omnipus-coordination/decisions/2026-12-03-ca-1096-checkpoint1.md`, `54dcdb7`) and grill round 4 (`/workspace/logs/epic-1519/signin-1096/grill-r4-report.md`); log "Chief Architect checkpoint-1 log".
+**CA checkpoint 1 applied**: `50fffc0ee` (Chief Architect checkpoint 1, "fits, with these changes"; log at the end).
 **Input**: the [#1096] block of `docs/internal/specs/settings-redesign-spec.md` at `1d8e31042c`; its round-1 review (Git `9ba8b3bcdb`, findings CRIT-001, MAJ-011, MAJ-015, MAJ-016, MAJ-017, MAJ-018, MIN-002 and review questions Q3, Q4); founder answers #1096 Q1 to Q4 A, S-Q9 A, S-Q14 A (`/workspace/omnipus-coordination/handoffs/founder-questions-20261119/team-b-open-questions.md`), Q112 A and Q113 B (above); the wireframe's Sign-in section (`/workspace/omnipus-coordination/handoffs/ui-redesign/settings-wireframe/app.js::signin`); the backend sizing `/workspace/logs/settings-1519/sizing.md`; the parallel map `/workspace/logs/epic-1519/signin-1096/parallel-map.md`.
 **Code baseline**: release `f5fa94e1d7` (grill round 1 cut). Every `file::symbol` below was read at that commit; the round-2 rows were re-read at `144df6a35` (same code: that branch changes only specs).
 **Epic**: #1096, carried inside the Settings package #1519 (Team B, one landing with #1519; target Fri 11 Dec). There is no separate #1096 landing.
 **Scope decision**: on 2026-12-03 the work came back into #1519 as its lane C (parallel map above). This spec owns the Sign-in section, the session set and its endpoints, and the changes to the Settings section list, search and old links that showing Sign-in needs ("Changes to the Settings package" below). The Settings section list gains Sign-in (Security group, after Programs); `?tab=signin` and the old `?tab=devices` link open it. Device pairing stays hidden (epic #2055, founder Q114 to Q117).
-**Numbering**: user stories, requirements, datasets and hands-on rows keep their Settings-spec numbers (US-7, US-8, FR-074, FR-076 to FR-091, D-5 to D-7, G-19 to G-24) so earlier references stay valid. New items start at FR-092, D-14 and G-27; the grill-round-1 correction adds FR-099 to FR-104, D-16, D-17, G-28 and G-29.
+**Numbering**: user stories, requirements, datasets and hands-on rows keep their Settings-spec numbers (US-7, US-8, FR-074, FR-076 to FR-091, D-5 to D-7, G-19 to G-24) so earlier references stay valid. New items start at FR-092, D-14 and G-27; the grill-round-1 correction adds FR-099 to FR-104, D-16, D-17 and G-28 (its G-29 was removed at Chief Architect checkpoint 1).
 **Riders**: #689 (closed by this work), #1595, #1146, #598. Owners per lane in "Riders" below. The Chief Architect confirmed on 2026-12-03 at 09:54Z the riders #689, #1595 and #1146 (lane C frontend for #1146) and #598 as test-fixture isolation only, together with the parallel map; both lane C backend and frontend start now, and the contract commit is due 18:00Z on 2026-12-03 (R2-MIN-004).
 **Agent tool field table**: no agent-managed object changes. The browser sign-in is server-owned credential state, not something an agent may set: `id`, `hash`, `issued_at`, `legacy` and `label`/`device_kind` are derived by the server, and last use exists only in memory; the sign-ins are not in `config.json` at all, so `set_config` cannot reach them, and agent file tools cannot reach their own file (`fspolicy.SecretEntriesAlways`, FR-100); `set_config` also keeps refusing `gateway.users` (`pkg/sysagent/tools/config.go::validateConfigKey`, pinned by `pkg/sysagent/tools/config_blocklist_test.go::TestValidateConfigKey_NamedEscalationsRefused`). No tool reads the list. The field-by-field table is in the grill report ("Agent-tool field table") and holds unchanged.
 
@@ -88,10 +89,10 @@ Every new or changed shape goes into `contracts/` before any Go or TypeScript; b
 | `BrowserSession` | new | `contracts/components/schemas/BrowserSession.yaml` | One signed-in browser. Never the secret or its hash |
 | `BrowserSessionList` | new | `contracts/components/schemas/BrowserSessionList.yaml` | Response of `GET /auth/browser-sessions` |
 | `BrowserSessionsSignOutOthersResponse` | new | `contracts/components/schemas/BrowserSessionsSignOutOthersResponse.yaml` | Response of `POST /auth/browser-sessions/sign-out-others` |
-| `ErrorResponse.code` description | changed (text only) | `contracts/components/schemas/ErrorResponse.yaml` | Names the four new codes: `browser_session_not_found`, `browser_session_is_current`, `browser_session_required`, `browser_session_end_not_saved` (and `details.count` for the last) |
-| `/auth/logout` | changed | `contracts/openapi.yaml` | Ends this browser's sign-in and its preview links only (Q2 A); adds the 500 `browser_session_end_not_saved` answer (below) |
+| `ErrorResponse.code` description | changed (text only) | `contracts/components/schemas/ErrorResponse.yaml` | Names the three new codes: `browser_session_not_found`, `browser_session_is_current`, `browser_session_required` |
+| `/auth/logout` | changed | `contracts/openapi.yaml` | Ends this browser's sign-in and its preview links only (Q2 A); adds an uncoded 500 answer for a removal that could not be saved (below) |
 | `/auth/change-password` description | changed | `contracts/openapi.yaml` | States today's behaviour: every browser sign-in and every app token ends (local mode only; the route exists only there) |
-| `info.description` and `channels.browser.description` | changed (text only) | `contracts/asyncapi.yaml` | Today's texts say the SPA authenticates with an auth frame, and the browser channel says its first message must authenticate. Corrected in both places: a browser authenticates both sockets (`/api/v1/chat/ws` and the live-browser socket) with its session cookie at upgrade, an auth frame is the fallback for non-cookie clients; a sign-in refused at upgrade gets an `error` frame followed by close code 1008 (policy violation); when the sign-in of an open socket ends, the server closes the socket within 5 s, sending the `error` frame and 1008 when the connection still carries data (a broken connection may only drop); the SPA goes to the sign-in screen on 1008. No new frame (R2-MIN-003) |
+| `info.description` and `channels.browser.description` | changed (text only) | `contracts/asyncapi.yaml` | Today's texts say the SPA authenticates with an auth frame, and the browser channel says its first message must authenticate. Corrected in both places: a browser authenticates both sockets (`/api/v1/chat/ws` and the live-browser socket) with its session cookie at upgrade, an auth frame is the fallback for non-cookie clients; a sign-in refused at upgrade gets an `error` frame followed by close code 1008 (policy violation); when the sign-in of an open socket ends, the server closes the socket within 15 s, sending the `error` frame and 1008 when the connection still carries data (a broken connection may only drop); the SPA goes to the sign-in screen on 1008. No new frame (R2-MIN-003) |
 
 Proposed `BrowserSession.yaml`:
 
@@ -105,7 +106,7 @@ description: >
   User-Agent header and are informational only — a client can send any
   User-Agent.
 additionalProperties: false
-required: [id, label, device_kind, signed_in_at, expires_at, current, end_not_saved]
+required: [id, label, device_kind, signed_in_at, expires_at, current]
 properties:
   id:
     type: string
@@ -141,15 +142,6 @@ properties:
   current:
     type: boolean
     description: True only for the browser sign-in the request itself was authenticated with. Always false for a bearer-authenticated request.
-  end_not_saved:
-    type: boolean
-    description: >
-      True when this sign-in was ended and is refused, but saving its
-      removal failed. A gateway restart before the removal is saved would
-      make it work again. Ending it again retries the save; any later
-      successful save of the sign-in set also removes it (C-1 "Ending is
-      ordered"). Always false for the current sign-in. Once the sign-in's
-      24 hours have passed it is no longer listed at all.
 ```
 
 Proposed `BrowserSessionList.yaml`:
@@ -165,10 +157,9 @@ properties:
     maxItems: 10
     items: { $ref: './BrowserSession.yaml' }
     description: >
-      Every unexpired sign-in still stored: live ones and ended ones whose
-      removal is not saved (end_not_saved true). Expired
-      ones are never listed. Order: the current sign-in first; then
-      end_not_saved rows; then the rest by last_used_at, newest first, rows
+      Every live sign-in. Ended and expired ones are never listed, also
+      when the removal of an ended one could not be saved yet. Order: the
+      current sign-in first; then the rest by last_used_at, newest first, rows
       without last_used_at after rows with it; ties by signed_in_at, newest
       first; full ties by id.
   max_sessions:
@@ -218,7 +209,7 @@ Proposed `openapi.yaml` paths (`security: [BearerAuth: []]` like the other authe
       '403': { $ref: '#/components/responses/403Forbidden' }      # person_session_required, or today's CSRF refusal (missing or mismatched X-CSRF-Token)
       '404': { $ref: '#/components/responses/404NotFound' }       # code browser_session_not_found; one fixed body for unknown, malformed, removed or expired ids
       '409': { $ref: '#/components/responses/409Conflict' }       # code browser_session_is_current; use POST /auth/logout
-      '500': { $ref: '#/components/responses/500InternalServerError' }  # code browser_session_end_not_saved (details.count = 1), or an uncoded internal error
+      '500': { $ref: '#/components/responses/500InternalServerError' }  # uncoded; when the removal could not be saved the sign-in is still ended and refused (body below)
 /auth/browser-sessions/sign-out-others:
   post:
     operationId: signOutOtherBrowsers
@@ -228,11 +219,11 @@ Proposed `openapi.yaml` paths (`security: [BearerAuth: []]` like the other authe
       '401': { $ref: '#/components/responses/401Unauthorized' }
       '403': { $ref: '#/components/responses/403Forbidden' }      # person_session_required, or today's CSRF refusal
       '409': { $ref: '#/components/responses/409Conflict' }       # code browser_session_required: not authenticated by a browser sign-in (e.g. a bearer token)
-      '500': { $ref: '#/components/responses/500InternalServerError' }  # code browser_session_end_not_saved (details.count = how many were ended but not saved)
+      '500': { $ref: '#/components/responses/500InternalServerError' }  # uncoded; when the removals could not be saved the sign-ins are still ended and refused (body below)
 /auth/logout:   # existing path; new answer only
   post:
     responses:
-      '500': { $ref: '#/components/responses/500InternalServerError' }  # code browser_session_end_not_saved (details.count = 1): this browser is signed out (cookies cleared, sign-in refused) but its removal is not saved
+      '500': { $ref: '#/components/responses/500InternalServerError' }  # uncoded: this browser is signed out (cookies cleared, sign-in refused) but its removal could not be saved (body below)
 ```
 
 Fixed error bodies (exact, so tests can compare whole bodies):
@@ -242,8 +233,9 @@ Fixed error bodies (exact, so tests can compare whole bodies):
 | `browser_session_not_found` | 404 | `no signed-in browser with this id` | none |
 | `browser_session_is_current` | 409 | `this is the browser you are using; use sign out instead` | none |
 | `browser_session_required` | 409 | `only a signed-in browser can sign out other browsers` | none |
-| `browser_session_end_not_saved` | 500 | `signed out, but the change could not be saved; a restart would undo it until it is saved` | `{ "count": <n> }` |
 | `person_session_required` | 403 | today's text (`middleware.writePersonSessionRefusal`) | none |
+
+A removal that could not be saved (End, sign-out-others, logout) answers today's uncoded 500 (`jsonErr`), body exactly `{"error":"Signed out, but the change could not be saved"}`, with no `code` and no `details` (Chief Architect checkpoint 1).
 
 No rate limiter is added to these routes; none answers 429 today, so none is listed. A network timeout or lost response is a client-side "result unknown", never an HTTP answer (UI table, FR-099).
 
@@ -273,21 +265,21 @@ Last use is not stored (founder Q113 B). The cookie value becomes `<id>.<secret>
 
 **One browser identity.** The sign-in `id` is the single identity that binds the cookie, the live-connection registry, every preview grant the browser mints, and the audit entries. The server never stores the plaintext cookie. A preview grant minted by a cookie-authenticated request is keyed by `browser:<id>`, not by a digest of the raw cookie (`PreviewSessionKey` changes for cookie requests; bearer requests keep today's key). The key comes from the credential that actually authenticated the request: on a request authenticated by a bearer token, an accompanying cookie never chooses the key (FR-081). Ending a sign-in revokes everything keyed by that identity (FR-092).
 
-**Ending is ordered.** The session registry (in memory, one lock) is the authority on whether an id may be used. Lock order is always: session registry lock, then `configMu` (only inside local sign-in and password change, for their `config.json` write), then a grant store's or socket registry's own lock. No code that holds `configMu` takes the registry lock, and no socket is written while the registry lock is held. Authentication does not wait for the lock: it reads the set the lock last published (an immutable copy, replaced under the lock at every change) and runs its bcrypt compare outside any lock; last use is recorded per entry without the lock.
+**Ending is ordered.** The session registry (in memory, one lock) is the authority on whether an id may be used. Lock order is always: session registry lock, then `configMu` (only inside local sign-in and password change, for their `config.json` write), then a grant store's or socket registry's own lock. No code that holds `configMu` takes the registry lock, and no socket is written while the registry lock is held. Authentication does not wait for the lock: it reads the set the lock last published (an immutable copy, replaced under the lock at every change) and runs its bcrypt compare outside any lock. Last use is a per-entry atomic value held in memory only: a request stores it without the registry lock, it is never written to the file, and an eviction reads a snapshot of it while holding the lock (FR-091).
 
 1. *End, sign-out-others, Sign out and password change* do, under the registry lock: mark the ids ended (publish the set; refused from now on — this is the moment of ending), revoke their preview grants in all three stores, take their socket handles out of the socket registry and *close* each (item 5; non-blocking, no socket I/O); then write the file without the ids; then release the lock.
    - Write saved → done: 204 / 200 / logout's 204.
-   - Write failed → the ids stay ended in memory and become **pending removal**: listed with `end_not_saved: true`, answered 500 `browser_session_end_not_saved`. They are never answered 404 while pending and unexpired. A retry (End of that id, or sign-out-others) attempts the save again: 204 / 200 when saved, the same 500 when not. Every successful write of the file, by any cause, also removes every pending id; and the session store retries pending removals by itself once a minute until saved (FR-099).
-   - **Expiry comes first.** A pending id that reaches its 24-hour expiry is refused as an expired one is, is no longer listed, and End of it answers the one 404 body. It no longer counts as unsaved: after any restart it is refused by its `issued_at`, so it can never come back. Its leftover in the file is pruned by the next write (R2-MIN-001).
-   - A gateway restart before the removal of an unexpired id is saved makes the entry work again (it is still in the file). The screen and docs say so (FR-099, DOC-009); nothing promises crash-safe revocation when no write succeeded.
-2. *Password change and sign-in share the registry lock* (R3-CRIT-001). Local sign-in (`HandleLogin`) holds the registry lock for its whole operation: check the password, then write the bearer token to `config.json` (taking `configMu` inside), then write the new sign-in to the file and publish it. A password change holds it for its whole operation: check the current password (wrong → 403 as today, nothing changed), then end every sign-in of the account as in item 1, then write the new password hash and the cleared app tokens to `config.json`. So a sign-in that started before the change is finished and in the set when the change ends every sign-in; one that starts after waits for the lock and checks the new password. If the file write fails, the ended sign-ins are pending removals (item 1) and the password still changes. If the `config.json` write fails, the answer is 500 as today, the password and app tokens are unchanged, and every browser is signed out; the person signs in with the old password.
+   - Write failed → End, sign-out-others and Sign out answer today's uncoded 500 `{"error":"Signed out, but the change could not be saved"}` (Sign out still clears this browser's cookies), an ERROR is logged (account and ids only; no hash, no cookie), and the ids stay ended and refused in memory (a password change goes on as item 2 says). They are not listed, and End of one answers the one 404 body. Every write of the file starts from the in-memory set, which no longer holds them, so the next successful write of any cause saves the removal; there is no separate retry.
+   - **Accepted risk** (Chief Architect checkpoint 1): a failing disk plus a gateway restart before any successful write brings an unexpired ended sign-in back (it is still in the file) until its 24 hours end. The docs say so (FR-099, DOC-009); nothing promises crash-safe revocation when no write succeeded. An entry past its 24 hours is refused by its `issued_at` after any restart, and its leftover is pruned by the next write.
+2. *Password change and sign-in share the registry lock* (R3-CRIT-001). Local sign-in (`HandleLogin`) holds the registry lock for its whole operation: check the password, then write the bearer token to `config.json` (taking `configMu` inside), then write the new sign-in to the file and publish it. A password change holds it for its whole operation: check the current password (wrong → 401 "current password is incorrect" as today, nothing changed), then end every sign-in of the account as in item 1, then write the new password hash and the cleared app tokens to `config.json`. So a sign-in that started before the change is finished and in the set when the change ends every sign-in; one that starts after waits for the lock and checks the new password. If the file write fails, the ended sign-ins stay refused in memory as in item 1 (ERROR logged, accepted risk) and the password still changes. If the `config.json` write fails, the answer is 500 as today, the password and app tokens are unchanged, and every browser is signed out; the person signs in with the old password.
+   - **A failed write of a sign-in leaves no half state** (grill R4-MAJ-003). When the `config.json` write or the sign-in file write of a sign-in fails, memory, `config.json` and `browser_sessions.json` all keep their previous state, the answer is 500 as a failed sign-in is today, and no existing app token is lost (the bearer-token cap may evict an old token only as part of a sign-in that is saved). The backend developer picks the write order that guarantees this.
 3. *Eviction by an 11th sign-in* writes first: the new sign-in and the removal of the evicted one are one write of the file, inside the sign-in's locked operation. Only when it is saved is the evicted id marked ended, its grants revoked and its sockets closed. A failed write changes nothing: the sign-in answers 500 as a failed sign-in does today.
-4. *Expiry* needs no write: an entry is refused from `issued_at + 24 h` whatever the file says. The next write prunes it. Open sockets of an expired sign-in are found by a check at least once a second and closed as in item 5, so they are closed within 5 s of `issued_at + 24 h` (detection and closing together).
+4. *Expiry* needs no write: an entry is refused from `issued_at + 24 h` whatever the file says. The next write prunes it. Open sockets of an expired sign-in are found by a check at least once a second. The check reads the published set (never the registry lock) and closes each socket through the socket registry's own lock as in item 5, so it never waits behind a file write; the sockets are closed within 15 s of `issued_at + 24 h` (detection and closing together).
 5. *Closing a socket.* Refusal at the handshake and closing an established socket are two paths.
    - **Handshake.** A socket of an ended or expired sign-in that is not yet registered (a reconnect, or a registration refused by item 6) is upgraded and refused through `websocket.go::refuseWSAuth`: the generated `ErrorFrame` (`type: error`, `message`) and close 1008, written directly, because no writer goroutine runs yet. That is the only use of the direct writers.
-   - **Established socket.** *Close* does two things, neither of which blocks or writes: it puts a one-time terminal request into a one-slot channel that the socket's own writer goroutine reads with priority over queued frames (the pattern `wsConn.closeCatchUp` already uses for 4008 through `closeReq`), and it sets a write deadline of 3 s from now on the underlying network connection (`websocket.Conn.NetConn().SetWriteDeadline`, safe to call while another goroutine writes). The writer, seeing the request, writes the same generated `ErrorFrame` shape as the handshake (`type: error`, `message` "This browser's sign-in has ended.") and close 1008 (reason "sign-in ended"), using that same deadline, then closes the network connection and exits. A write already in progress on a stalled connection fails at the deadline, so the writer reaches the request in time. No timer is involved; the deadline is the bound.
+   - **Established socket.** *Close* only puts a one-time terminal request, carrying the moment of ending, into a one-slot channel that the socket's own writer goroutine reads with priority over queued frames (the pattern `wsConn.closeCatchUp` already uses for 4008 through `closeReq`). It neither blocks nor writes, and it sets no deadline from outside the writer. A write already in progress ends within the writer's existing per-write deadline, `websocket.go::wsWriteWait` (10 s), so the writer reaches the request in time. The writer then writes the same generated `ErrorFrame` shape as the handshake (`type: error`, `message` "This browser's sign-in has ended.") and close 1008 (reason "sign-in ended"), with its usual per-write deadline but never later than 15 s after the moment of ending, then closes the network connection and exits. No timer is involved.
    - The chat socket uses `WSHandler.writePump` (its terminal request goes beside `closeReq`; the nil ping sentinel on `sendCh` is not reused; on exit it closes the network connection, which today's `wsConn.close` does not do). The live-browser socket uses `BrowserWSHandler.writePump` (a terminal request of its own, not a frame on the 64-slot `sendCh`); `browserWSConn.close` closes the connection, which ends `readLoop` and detaches the WebRTC viewer as today.
-   - **Promise.** Within 5 s of the moment of ending (item 1), the server has closed every socket of that sign-in, however slow the file write is. The `ErrorFrame` and 1008 reach the browser when the connection still carries data; on a stalled or broken connection the browser sees only a dropped connection (1006), reconnects, is refused at the handshake with 1008, and goes to the sign-in screen. Delivery of 1008 on the first connection is best effort; closing is not.
+   - **Promise.** Within 15 s of the moment of ending (item 1; the 10-second write wait plus the expiry check's 1 s, with margin), the server has closed every socket of that sign-in, however slow the file write is. The `ErrorFrame` and 1008 reach the browser when the connection still carries data; on a stalled or broken connection the browser sees only a dropped connection (1006), reconnects, is refused at the handshake with 1008, and goes to the sign-in screen. Delivery of 1008 on the first connection is best effort; closing is not.
    - An agent's running turn does not depend on the socket and continues (ADR-082).
 6. *Requests in flight.* An ordinary REST request is checked once, at authentication: one that authenticated before the end may finish (as any in-flight request does today); one that authenticates after is refused. A socket registration or preview mint that authenticated before the end checks the published set again while holding the socket registry's or grant store's own lock, before it registers or publishes anything, and is refused if the id is ended (FR-095). Because the end publishes the set before it takes that lock, a socket is either registered before the end (and then among the closed ones) or refused; there is no third case.
 
@@ -300,9 +292,9 @@ At gateway start, when `browser_sessions.json` does not exist, the session store
 
 Once `browser_sessions.json` exists, the store never reads the old fields again. It does not remove them: it never writes `config.json`. They hold the hash of a cookie that expires within 24 hours; whoever next reworks the user configuration type may delete them (no cross-lane work now).
 
-If the write of the new file fails, the gateway logs a sanitised error (no hash, no cookie), keeps serving with the computed entry in memory, and retries the write with the pending-removal retry (each successful write of the file, and once a minute). Nobody is signed out by the update. From the first successful write on, the entry is an ordinary stored entry with its marker, so later starts never repeat the migration or renew its issue time.
+If the write of the new file fails, the gateway logs a sanitised error (no hash, no cookie), keeps serving with the computed entry in memory, and saves it with the next successful write of the set, by any cause (every write starts from the in-memory set); there is no separate retry. If the gateway restarts before any successful write, the file is still missing and the migration runs again with the same derived id and issue time. Nobody is signed out by the update. From the first successful write on, the entry is an ordinary stored entry with its marker, so later starts never repeat the migration or renew its issue time.
 
-No exception: Q4 A and Q112 A both hold; a sign-in without a recorded time is over 3 weeks old (cookie max age 24 h since 4 May, 2e94faabf), so no real browser still holds it.
+**FQ-5: founder question pending, built on A** (Chief Architect 12:35Z; the PM asks). A: an old sign-in without a recorded time is refused, so the small group updating straight from a build older than 11 November 2026 signs in once more. B: keep it working with the rare, unbounded extension of the 24 hours; B brings back one rule (the missing time taken from the `config.json` modification time) and its test.
 
 The legacy entry ends like any other: by End, eviction, Sign out, password change, or 24 hours after its `issued_at`.
 
@@ -312,7 +304,7 @@ Realistic risks get a requirement; exotic ones are parked.
 
 | # | Risk | Realistic? | Requirement |
 |---|---|---|---|
-| T1 | A stolen or forgotten sign-in keeps working after the person ends it, through an open live connection | Yes | FR-084: every end cause makes the server close the sign-in's sockets within 5 s of the moment of ending, through each socket's own writer, bounded by a write deadline set at that moment, before the file write (C-1 "Ending is ordered" item 5); FR-095: no new socket is admitted after the end |
+| T1 | A stolen or forgotten sign-in keeps working after the person ends it, through an open live connection | Yes | FR-084: every end cause makes the server close the sign-in's sockets within 15 s of the moment of ending, through a priority terminal request to each socket's own writer, before the file write (C-1 "Ending is ordered" item 5); FR-095: no new socket is admitted after the end |
 | T1b | An ended browser keeps reading through preview links it opened before (Library documents, mail, attachments) | Yes (review CRIT-001) | FR-092: every end cause revokes that browser's preview grants; mints racing the end are refused |
 | T2 | A replayed cookie works after 24 h because only the browser drops it | Yes | FR-079: the server refuses a sign-in 24 hours old or older |
 | T3 | A planted duplicate cookie (ADR-094 FR-015) defeats recovery or gets re-sent | Yes | FR-086 and FR-093: recovery verifies candidates by secret within its own budget; the id is never trusted |
@@ -320,7 +312,7 @@ Realistic risks get a requirement; exotic ones are parked.
 | T5 | A cross-site request ends sign-ins | Yes | FR-081: cookie-authenticated mutations need the double-submit CSRF header; a bearer request never acts as a browser sign-in |
 | T5b | A framed cross-site preview reads with the new cookie format | Yes (review MAJ-018) | FR-094: the Fetch Metadata cross-site subresource refusal stays in front of every new and legacy cookie path |
 | T6 | An attacker holding one stolen sign-in ends the owner's other browsers | Accepted | The owner signs in again and chooses Sign out other browsers, which ends the stolen sign-in (FR-082). Local mode: the owner then changes the password, which ends every sign-in and app token (FR-083) and stops the attacker signing in again. Platform mode (desktop, hosted): there is no password in the gateway; the owner secures the omnipus.ai account with the provider. Whether an omnipus.ai password change ends gateway sign-ins is **Unknown** (provider code is outside this repository), so the docs do not promise it (FR-101, DOC-009). Every end is audited (FR-088) |
-| T11 | A failed save makes an ended sign-in come back after a restart | Yes | C-1 "Ending is ordered": the id is refused at once, stays pending until saved, the UI shows "not saved", retries are automatic; nothing claims crash-safety without a saved write (FR-099) |
+| T11 | A failed save makes an ended sign-in come back after a restart | Accepted (Chief Architect checkpoint 1) | C-1 "Ending is ordered": the id is refused at once in memory, the answer is a 500 and an ERROR log, and the next successful write of any cause saves the removal; a failing disk plus a restart before any save brings it back until its 24 hours end, and the docs say so (FR-099) |
 | T11b | Another writer brings a removed sign-in back (grill R2-CRIT-001: a `config.json` writer working from an earlier read) | Yes | C-1 Storage: the sign-ins live in their own file with one reader and writer; no `config.json` writer can touch them (FR-100) |
 | T12 | An agent tool reads the sign-in hashes or writes a sign-in of its own into the file | Yes | FR-100: `browser_sessions.json` is in `fspolicy.SecretEntriesAlways`; no agent tool reaches it |
 | T7 | Probing ids to learn which sign-ins exist | Yes, low | FR-082: one indistinguishable 404 |
@@ -340,7 +332,7 @@ Parked (exotic): timing differences between "unknown id" and "known id, wrong se
 | `DELETE /auth/browser-sessions/{id}` | new | 204 / 401 / 403 / 404 / 409 / 500 (C-1 response matrix) |
 | `POST /auth/browser-sessions/sign-out-others` | new | `BrowserSessionsSignOutOthersResponse`; 401 / 403 / 409 / 500 |
 | `POST /auth/login`, `/onboarding/complete`, platform sign-in callback | behaviour | add a sign-in to the set instead of overwriting the slot. `POST /auth/login` keeps minting a bearer token too (capped at 10, FR-087) |
-| `POST /auth/logout` | behaviour | ends the caller's own browser sign-in and its preview grants, and revokes the presented bearer token as today; new 500 `browser_session_end_not_saved` |
+| `POST /auth/logout` | behaviour | ends the caller's own browser sign-in and its preview grants, and revokes the presented bearer token as today; new uncoded 500 when this browser's removal could not be saved |
 | `POST /auth/change-password` (local mode only) | behaviour (stated) | ends every browser sign-in and every app token (today's `HandleChangePassword`) |
 | Library, mail and attachment preview mint routes | behaviour | grants minted by a browser sign-in are keyed by its id |
 | Stored: `$OMNIPUS_HOME/browser_sessions.json` | new | its own file, not `config.json`; five required properties plus optional `legacy` per entry (C-1 Storage); never served by any route (FR-089) |
@@ -364,11 +356,11 @@ A person wants to use Omnipus on a laptop and a phone at the same time. Today si
 4. **Given** a local-mode install, browsers A and B are signed in and a script holds an app token, **When** the person changes the password on A, **Then** A, B and the script are all signed out.
 5. **Given** a person signed in before the update, **When** the update is installed and they continue working, **Then** they stay signed in.
 6. **Given** a sign-in made 24 hours ago or earlier, **When** a request is made with it, **Then** it is refused.
-7. **Given** browser B has a chat open with a live connection, **When** its sign-in is ended from browser A, **Then** B's live connection closes within 5 seconds and its next action leads to the sign-in screen.
+7. **Given** browser B has a chat open with a live connection, **When** its sign-in is ended from browser A, **Then** B's live connection closes within 15 seconds and its next action leads to the sign-in screen.
 8. **Given** a page planted a second cookie with the sign-in cookie's name, **When** the next request arrives, **Then** the sign-in protection still answers as it does today (clears the planted cookie, re-sends the genuine one, refuses changes).
 9. **Given** browser B opened a document, mail or attachment preview, **When** B's sign-in ends in any way, **Then** that preview link stops working, while other browsers' previews keep working.
 10. **Given** 10 browsers are signed in and the gateway restarted, browser A (signed in at 09:00) was not used since the restart and browser B (signed in at 08:00) was used after the restart, **When** an 11th browser signs in, **Then** A is signed out, because a browser not used since the restart goes first, earliest sign-in first (Q113 B).
-11. **Given** End of browser B could not be saved, **When** the person looks at the list, **Then** B's row says it is signed out but not saved, and ending it again retries the save; B stays refused meanwhile.
+11. **Given** End of browser B could not be saved, **When** the person looks at the list and B makes a request, **Then** the End showed an error, B is not listed and is refused, and the next successful save removes B for good; only a restart before any save could let B in again (the accepted risk).
 
 ### User Story 8 — See and end signed-in browsers (Priority: P1)
 
@@ -394,7 +386,7 @@ A person who lost a phone, or used a shared computer, wants to see where they ar
 
 - **The browser marked "This browser" is ended by another browser.** Its next request is refused and the page goes to the sign-in screen with no error page in between. Unsent messages are not kept and the notice says how many; a message whose delivery is unknown is named as such; after signing in again the person is back on the same chat (#1146, FR-097).
 - **The gateway restarts.** Every live sign-in stays valid. Last use starts empty; rows show "Not used since the server restarted" until used, and those go first on eviction, earliest sign-in first (FR-091, Q113 B).
-- **A save of an ended sign-in fails.** The sign-in is refused at once; its row says not saved; a restart before a successful save would let it work again, unless its 24 hours have passed (FR-099).
+- **A save of an ended sign-in fails.** The action answers with an error; the sign-in is refused at once and no longer listed; the next successful save removes it; a restart before any successful save would let it work again, unless its 24 hours have passed (accepted risk, FR-099).
 - **The sign-in file is unreadable at start.** Every browser has to sign in again; the old single-slot sign-in is never revived (FR-100).
 - **Two sign-ins arrive at the same moment with 10 already live.** One sign-in is ended per new sign-in, and the set never holds more than 10.
 - **The desktop app's claim step** gives the app the same sign-in as the system browser that completed it; the list shows it once.
@@ -407,7 +399,7 @@ A person who lost a phone, or used a shared computer, wants to see where they ar
 2. The section loads the list. This browser is first and marked "This browser"; the others show their browser, system, sign-in time and last use.
 3. The person picks a row by its label and presses End, or presses "Sign out other browsers…".
 4. A confirmation names what ends and that this browser stays signed in. Confirming acts **at once**: End and Sign out other browsers are immediate actions, not Settings drafts; the Save bar never shows them and Discard never undoes them.
-5. The result shows inline in the section (UI tables below): done, already gone, done but not saved, or could not tell. The list reloads after every action, success or not.
+5. The result shows inline in the section (UI tables below): done, already gone, an error answer, or could not tell. The list reloads after every action, success or not.
 6. The ended browser's next request or live connection leads it to the sign-in screen with a neutral notice; after signing in again it returns to the place it was on (FR-097).
 
 ## UI Screens and States
@@ -417,10 +409,10 @@ The section is one card list. All copy below is exact; `<label>` is the row's la
 | State | What shows | Actions available | Moves to |
 |---|---|---|---|
 | S1 Initial load | Spinner "Loading Sign-in…" and three Skeleton rows; `aria-busy` on the list | none | S2, S3 |
-| S2 Loaded | Rows (current first); the limit line "Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. After the server restarts, browsers not used since then are ended first, earliest sign-in first."; "Sign out other browsers…" when at least one other row exists | End per other row; Sign out other browsers…; Try again on not-saved rows | S4, S5, S6 |
+| S2 Loaded | Rows (current first); the limit line "Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. After the server restarts, browsers not used since then are ended first, earliest sign-in first."; "Sign out other browsers…" when at least one other row exists | End per other row; Sign out other browsers… | S4, S5, S6 |
 | S2a Only this browser | This browser's row, then Empty "No other browsers are signed in"; no bulk button | none | S5 (reload) |
 | S3 Initial load failed | Callout (error): "Signed-in browsers could not be loaded: <reason>." | Retry | S1 |
-| S4 Action pending (single or bulk) | The confirmation's button shows its pending state (`ConfirmDialog` pending) with "Ending…" or "Signing out…"; every other End, Try again and the bulk button are disabled; the target is held by id, so rows re-ordering cannot change it | none: Escape and Cancel do nothing while pending. The request has a 15-second limit (FR-106); at the limit it counts as "no answer", the dialog closes and the section reconciles | S5 |
+| S4 Action pending (single or bulk) | The confirmation's button shows its pending state (`ConfirmDialog` pending) with "Ending…" or "Signing out…"; every other End and the bulk button are disabled; the target is held by id, so rows re-ordering cannot change it | none: Escape and Cancel do nothing while pending. The request has a 15-second limit (FR-106); at the limit it counts as "no answer", the dialog closes and the section reconciles | S5 |
 | S5 Reload after action, or Retry | Rows stay visible while reloading; after an action with no answer, Spinner "Checking the list…" above the rows | as S2 | S6, S5a |
 | S5a Reload failed, stale rows kept | Callout (warning) above the rows: "The list could not be refreshed: <reason>. It may be out of date." | Retry; End and bulk stay enabled (the server decides; a gone row answers 404) | S5 |
 | S6 Outcome (inline, polite live region, one announcement after the reload finished, no toast) | see the outcome table below | as S2 | S2 |
@@ -429,29 +421,26 @@ The section is one card list. All copy below is exact; `<label>` is the row's la
 |---|---|---|
 | End: 204 | "<label> is signed out." | row gone after reload |
 | End: 404 | "That browser was already signed out." | row gone after reload |
-| End: 500 `browser_session_end_not_saved` | "<label> is signed out, but the change could not be saved yet. The server tries again every minute; if it restarts before then, that browser is signed in again. Try again to save the change now." | row stays, shown as not saved |
-| End: other 500, or another error answer | "<label> could not be signed out: the server answered with an error." | row unchanged |
+| End: 500 (also the uncoded "Signed out, but the change could not be saved"), or another error answer | "Ending <label> answered with an error. The list below shows the current state." | whatever the reload shows |
 | End: no answer, list refreshed | "No answer was received for ending <label>. The list below has been refreshed." | whatever the reload shows |
 | End: no answer, refresh failed | "No answer was received for ending <label>, and the list could not be refreshed. It may be out of date." | rows kept; the S5a warning shows without a second announcement |
 | Bulk: 200 `{ended: n}` | n = 1: "1 other browser is signed out."; n > 1: "<n> other browsers are signed out."; n = 0: "No other browsers were signed in." | only this row after reload |
-| Bulk: 500 `browser_session_end_not_saved` | "<n> other browsers are signed out, but the change could not be saved yet. The server tries again every minute; if it restarts before then, they are signed in again. Try again to save the change now." (n = `details.count`; for 1: "1 other browser is signed out, but the change could not be saved yet. The server tries again every minute; if it restarts before then, it is signed in again. Try again to save the change now.") | rows stay, shown as not saved; one "Try again" next to the message re-sends sign-out-others |
-| Bulk: other error | "Other browsers could not be signed out: the server answered with an error." | unchanged |
+| Bulk: 500 (also the uncoded "Signed out, but the change could not be saved"), or another error answer | "Signing out other browsers answered with an error. The list below shows the current state." | whatever the reload shows |
 | Bulk: no answer, list refreshed | "No answer was received for signing out other browsers. The list below has been refreshed." | per reload |
 | Bulk: no answer, refresh failed | "No answer was received for signing out other browsers, and the list could not be refreshed. It may be out of date." | rows kept; S5a without a second announcement |
 | Any action: 401 (this browser's own sign-in ended meanwhile) | none here; the app goes to the sign-in screen (FR-097) | — |
 
-Row anatomy: device icon (from `device_kind`), label, "Signed in <relative time>", and either "Last used <relative time>" or, when `last_used_at` is absent, "Not used since the server restarted". The current row adds the "This browser" badge (icon and word) and has no End button. A row with `end_not_saved: true` shows the warning Badge "Signed out, not saved", the line "If the server restarts before this is saved, this browser is signed in again.", and a "Try again" button (accessible name "Try again signing out <label>") that sends the same DELETE; it has no End button.
+Row anatomy: device icon (from `device_kind`), label, "Signed in <relative time>", and either "Last used <relative time>" or, when `last_used_at` is absent, "Not used since the server restarted". The current row adds the "This browser" badge (icon and word) and has no End button.
 
 Manual Sign out (account menu, `Sidebar.tsx::handleLogout`; FR-105). It waits for the logout answer for at most 15 seconds (FR-106), then always clears local state and goes to the sign-in screen, as today. The sign-in screen shows one notice (Callout, polite) for the result:
 
 | Logout result | Notice on the sign-in screen |
 |---|---|
 | 204 | none (today's behaviour) |
-| 500 `browser_session_end_not_saved` | "You are signed out of this browser, but the change could not be saved yet. The server tries again every minute; if it restarts before then, this browser's old sign-in works again. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in." |
-| another error answer | "The server answered with an error, so this browser's sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in." |
+| 500 (also the uncoded "Signed out, but the change could not be saved") or another error answer | "The server answered with an error, so this browser's sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in." |
 | no answer (network failure or the 15-second limit) | "No answer was received from the server, so this browser's sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in." |
 
-The recovery never needs the ended sign-in: signing in again makes a new sign-in, and Sign out other browsers ends the old one, including a pending one (it retries its save). While the manual sign-out waits for its answer, a 1008 close or a 401 on this browser does not start `forceLogout`'s own notice; the manual result decides the notice. The notice is carried across the redirect as a result code only (no text, no message content), in memory and, where available, in session storage (FR-104).
+The recovery never needs the ended sign-in: signing in again makes a new sign-in, and Sign out other browsers ends the old one. While the manual sign-out waits for its answer, a 1008 close or a 401 on this browser does not start `forceLogout`'s own notice; the manual result decides the notice. The notice is carried across the redirect as a result code only (no text, no message content), in memory and, where available, in session storage (FR-104).
 
 Confirmations use the existing `ConfirmDialog` (destructive variant):
 - End: title "End this browser's sign-in?", body "<label> will be signed out. You stay signed in here.", buttons "Cancel" and "End sign-in".
@@ -462,7 +451,7 @@ The wireframe's sample row "Last used 3 days ago" (`app.js:286`) cannot occur wh
 ## Accessibility and Keyboard
 
 The Settings spec's rules apply (one focus ring, dialog stacking, 44 × 44 px targets, narrow-screen reflow, reduced motion). In addition:
-- Each End button's accessible name is "End <label>" ("End Safari on iPadOS"); each Try again button's is "Try again signing out <label>". "This browser" carries an icon and the word, not colour only.
+- Each End button's accessible name is "End <label>" ("End Safari on iPadOS"); "This browser" carries an icon and the word, not colour only.
 - When no request is pending, Cancel or Escape closes a confirmation and returns focus to the button that opened it. While a request is pending, Escape and Cancel do nothing: Cancel is disabled by `ConfirmDialog`, and the Sign-in section ignores `onOpenChange(false)` while its request is pending (the shared component is not changed). The wait ends after at most 15 seconds (FR-106); the dialog then closes and focus follows the completed-action rule below.
 - Each outcome in the outcome table is announced once through the section's polite live region (`role="status"`); a Callout that needs action uses its own alert semantics. No toast.
 - After a completed End, focus moves to the End button of the row that now sits where the removed row was, else the previous row's End, else "Sign out other browsers…" if shown, else the section heading (focusable with `tabIndex={-1}`). After a bulk sign-out, or when the target row is gone after a 404, focus goes to the section heading. A disabled control never receives focus.
@@ -502,10 +491,10 @@ Code that carries it (lane C-FE): `settingsSections.ts::SETTINGS_SECTIONS` gains
 Primary flows:
 - When a person signs in, the system keeps their other browser sign-ins, up to 10 in total.
 - When an 11th browser signs in, the system ends the sign-in used longest ago.
-- When a sign-in is ended, the system refuses that browser's next request, closes its live connections within 5 seconds (the closing message itself may not arrive on a broken connection), and stops its preview links.
+- When a sign-in is ended, the system refuses that browser's next request, closes its live connections within 15 seconds (the closing message itself may not arrive on a broken connection), and stops its preview links.
 - When the person chooses Sign out, the system ends this browser only.
 - When the password changes (local mode), the system ends every browser sign-in and every app token.
-- When the removal of an ended sign-in cannot be saved, the system keeps refusing it, shows it as not saved, and retries the save.
+- When the removal of an ended sign-in cannot be saved, the system keeps refusing it, answers with an error, and saves the removal with its next successful write.
 
 Error flows:
 - When a sign-in id is unknown, malformed, already ended or expired, the system gives one "not found" answer.
@@ -529,7 +518,7 @@ Boundary conditions:
 - The system must not store the plaintext cookie anywhere, including as a preview-grant key.
 - The system must not stop an agent's running turn because a browser's socket closed (ADR-082).
 - The UI must say "browser" and "sign-in", never "session" alone (FR-074), because "Clear all sessions" in Data & retention means chat sessions.
-- The system must not answer an ended-but-unsaved sign-in as "already signed out" (404), and the UI must not say a sign-out is done when its removal was not saved (FR-099).
+- The system must not answer 204 or 200 when the removal of an ended sign-in was not saved, and the UI must not say a sign-out is done when the server answered with an error (FR-099).
 - The forced sign-in notice must not guess a cause ("possibly because you signed in elsewhere", "expired") and must not say "Please" (FR-097).
 - The UI must not label a message whose delivery is unknown as "not sent" (FR-097).
 - The UI must not say an action happened, or did not happen, when no answer was received, and must not say "the server could not be reached" for a request that only got no answer in time (FR-106, R2-MIN-002).
@@ -541,20 +530,20 @@ Boundary conditions:
 
 **Error Codes / Messages**:
 - The full response matrix and fixed error bodies are in C-1. Summary: `GET /auth/browser-sessions` → 200 `BrowserSessionList`; CLI token, dev bypass or legacy env token → 403 `person_session_required`; none → 401.
-- `DELETE /auth/browser-sessions/{id}` → 204 for another live or pending sign-in whose removal is saved; 404 `browser_session_not_found` (one fixed body) for unknown, malformed, removed or expired; 409 `browser_session_is_current` for the caller's own; 500 `browser_session_end_not_saved` when the removal could not be saved.
-- `POST /auth/browser-sessions/sign-out-others` → 200 `{ended: n}`; 409 `browser_session_required` when the request is not authenticated by a browser sign-in; 500 `browser_session_end_not_saved`.
-- `POST /auth/logout` → 204 as today; 500 `browser_session_end_not_saved` when this browser's removal could not be saved (cookies still cleared).
+- `DELETE /auth/browser-sessions/{id}` → 204 for another live sign-in whose removal is saved; 404 `browser_session_not_found` (one fixed body) for unknown, malformed, removed or expired; 409 `browser_session_is_current` for the caller's own; uncoded 500 `{"error":"Signed out, but the change could not be saved"}` when the removal could not be saved (the sign-in is still ended).
+- `POST /auth/browser-sessions/sign-out-others` → 200 `{ended: n}`; 409 `browser_session_required` when the request is not authenticated by a browser sign-in; the same uncoded 500 when the removals could not be saved.
+- `POST /auth/logout` → 204 as today; the same uncoded 500 when this browser's removal could not be saved (cookies still cleared).
 - A request whose sign-in was issued 24 h ago or earlier → 401 on authenticated routes; anonymous on optional-auth routes.
 - A preview, mail or attachment link minted by an ended sign-in → the same refusal an unknown preview token gets today.
 
 **Performance Bounds**:
 - An ordinary request with one session cookie MUST cost at most 1 bcrypt comparison, for new and legacy cookies.
 - The duplicate-cookie recovery path MUST cost at most `plantedResendMaxComparisons` (4) comparisons per request.
-- After a sign-in ends, the server MUST have closed its WebSocket connections within 5 s of the moment of ending (for expiry: of `issued_at + 24 h`), whatever the file write does; the 1008 frame is best effort on a broken connection.
-- No WebSocket write MAY happen while the session registry lock is held, and none outside the socket's own writer goroutine after registration.
+- After a sign-in ends, the server MUST have closed its WebSocket connections within 15 s of the moment of ending (for expiry: of `issued_at + 24 h`), whatever the file write does; the 1008 frame is best effort on a broken connection.
+- No WebSocket write MAY happen while the session registry lock is held, and none outside the socket's own writer goroutine after registration. A socket's writer and reader goroutines MUST NOT hold or acquire the session registry lock; the expiry check MUST NOT hold it while closing sockets.
 - Every Sign-in section request and the manual logout request MUST give up after 15 s on the client (FR-106); the validity recheck after a 401 after 5 s (FR-097).
-- Last use MUST NOT cause any file write (Q113 B); it lives in memory only.
-- The pending-removal retry MUST NOT write more than once a minute, and only while a removal or the migration is unsaved.
+- Last use MUST NOT cause any file write (Q113 B) and MUST NOT take the registry lock on the request path; it is a per-entry atomic value in memory only.
+- A failed write of a sign-in MUST leave memory, `config.json`, `browser_sessions.json` and every existing app token as they were (C-1 item 2).
 
 **Scope Boundaries**:
 - The system MUST NOT change the sign-in lifetime of 24 hours (founder Q112 A).
@@ -569,7 +558,7 @@ Boundary conditions:
 - **On failure**: the Sign-in section's states S3, S5a and the outcome table (UI Screens and States).
 
 ### Gateway WebSockets (chat, live browser)
-- **Data in / out**: no new frames. When the sign-in of an open socket ends, the socket's own writer sends the generated `ErrorFrame` (`type`, `message`) and close code 1008 (policy violation), bounded by a 3-second write deadline set at the moment of ending (C-1 "Ending is ordered" item 5), on the chat socket and the live-browser socket alike; registration re-checks the sign-in under the registry lock. A socket that is not yet registered, and every reconnect of an ended sign-in, is upgraded and refused through `websocket.go::refuseWSAuth` (1008), never with an HTTP 401 before the upgrade.
+- **Data in / out**: no new frames. When the sign-in of an open socket ends, the socket's own writer sends the generated `ErrorFrame` (`type`, `message`) and close code 1008 (policy violation), within 15 s of the moment of ending (the writer's existing 10-second write wait, `wsWriteWait`, bounds a write in progress; C-1 "Ending is ordered" item 5), on the chat socket and the live-browser socket alike; registration re-checks the sign-in under the registry lock. A socket that is not yet registered, and every reconnect of an ended sign-in, is upgraded and refused through `websocket.go::refuseWSAuth` (1008), never with an HTTP 401 before the upgrade.
 - **Contract**: `contracts/asyncapi.yaml` `info.description` and `channels.browser.description` corrected (C-1 table); no frame or channel change.
 - **On failure**: the chat client already routes 1008 to `forceLogout` (`src/lib/ws.ts::WsConnection._handleClose`). The live-browser client does not today: lane C frontend changes `src/lib/browserLiveWs.ts::BrowserLiveWsConnection._createSocket` so that 1008 calls `forceLogout` and the preceding `error` frame paints no error message (R2-MAJ-002). An ordinary transport close (for example 1006) keeps reconnecting in both clients and never signs the person out; after an end, that reconnect is refused with 1008 and so reaches the sign-in screen (FR-084, FR-097).
 
@@ -585,8 +574,8 @@ Boundary conditions:
 | 2 | Which credential wins when a request has both a cookie and a bearer header | The cookie | The bearer: CSRF already skips such requests, so they must not act as a browser sign-in |
 | 3 | Whether last use survives a restart | Flush it to disk | No: memory only (founder Q113 B); after a restart unused sign-ins go first, earliest sign-in first (FR-091) |
 | 6 | Where sign-ins are stored | Under `gateway.users[]` in `config.json`, as the round-1 text said | Their own file `browser_sessions.json` (FR-100, Chief Architect ruling 11:03Z) |
-| 7 | How to close an ended socket | Call `refuseWSAuth` from the revocation path | Only through the socket's own writer, with a write deadline set at the moment of ending as the bound (FR-084, C-1 item 5) |
-| 5 | What a failed save of an end means | Answer 404 on retry, or roll the end back | Neither: pending removal, refused at once, 500 `browser_session_end_not_saved`, retry saves (C-1, FR-099) |
+| 7 | How to close an ended socket | Call `refuseWSAuth` from the revocation path | Only through the socket's own writer, by a priority terminal request; the existing 10-second write wait is the bound, so closed within 15 s (FR-084, C-1 item 5) |
+| 5 | What a failed save of an end means | Answer 404 on retry, or roll the end back | Neither: refused at once in memory, plain 500 and an ERROR log, saved by the next successful write; a restart before that is an accepted risk (C-1, FR-099) |
 | 4 | Exact error and notice text | Invent wording | Use this spec's text; frontend-lead applies omnipus-voice |
 
 ---
@@ -626,7 +615,7 @@ Expected values come from this spec, the contract and the founder answers — ne
 - **Given** a local-mode install, browsers A and B signed in, and a script holding an app token from `POST /auth/login`
 - **When** A changes the password
 - **Then** authenticated requests from A, B and the script all answer 401
-- **And** when instead the write of the sign-in file fails, the password still changes, A, B and the script answer 401, and A's and B's entries are pending removals; when the `config.json` write fails, the answer is 500, A and B answer 401, and the script and the old password still work; with a wrong current password nothing changes and all three still answer 200 (C-1 "Ending is ordered" item 2)
+- **And** when instead the write of the sign-in file fails, the password still changes, A, B and the script answer 401, and A's and B's entries stay in the file until the next successful write (C-1 item 1, accepted risk); when the `config.json` write fails, the answer is 500, A and B answer 401, and the script and the old password still work; with a wrong current password nothing changes and all three still answer 200 (C-1 "Ending is ordered" item 2)
 
 #### Scenario Outline: A sign-in racing a password change never survives it
 **Traces to**: User Story 7, Acceptance Scenario 4
@@ -663,7 +652,7 @@ Expected values come from this spec, the contract and the founder answers — ne
 **Category**: Happy Path
 - **Given** browser B with an open chat WebSocket authenticated by its cookie, driven by the real client (`WsConnection`)
 - **When** browser A ends B's sign-in
-- **Then** within 5 s B's socket receives an `error` frame and close code 1008, B's client calls `forceLogout` and shows the sign-in screen, and B's reconnect is upgraded and refused with 1008 again
+- **Then** within 15 s B's socket receives an `error` frame and close code 1008, B's client calls `forceLogout` and shows the sign-in screen, and B's reconnect is upgraded and refused with 1008 again
 - **And** (control) when instead B's socket is dropped by the network with no close frame (1006) while B's sign-in is live, B reconnects and stays signed in
 
 #### Scenario: The live-browser client alone goes to sign-in on 1008
@@ -674,30 +663,30 @@ Expected values come from this spec, the contract and the founder answers — ne
 - **Then** the client calls `forceLogout`, B shows the sign-in screen, and the text "Authentication failed for the live browser view" never renders
 - **And** (control) a close with 1006 leaves B signed in and the client reconnecting as today (R2-MAJ-002)
 
-#### Scenario Outline: An established socket is closed through its own writer, within 5 s
+#### Scenario Outline: An established socket is closed through its own writer, within 15 s
 **Traces to**: User Story 7, Acceptance Scenario 7
 **Category**: Edge Case
 - **Given** browser B with `<socket state>`
 - **When** A ends B (time zero is the moment B's id is marked ended)
-- **Then** `<result>`, no write to B's connection happened outside its writer goroutine (race detector on, `-race -count=3`), and the session registry lock was free while any socket was written (a test that takes the registry lock during the write does not wait)
+- **Then** `<result>`, no write to B's connection happened outside its writer goroutine (race detector on, `-race -count=3`), and the socket-I/O goroutine does not hold or acquire the session registry lock (lock hooks record every registry-lock acquisition with its goroutine)
 
 **Examples**:
 
 | socket state | result |
 |---|---|
-| a chat socket streaming an agent reply | the `error` frame and 1008 arrive after the frame being written; the connection is closed by 5 s; the agent's turn finishes |
-| a chat socket whose peer stopped reading (writer blocked on a full connection) | the blocked write fails at the 3-second deadline and the writer closes the connection by 5 s; the client sees 1006, reconnects, and is refused with 1008 at the handshake |
-| a chat socket, with the file write held at a test barrier for 30 s (FR-099 seam) | the connection is closed by 5 s while the write is still held; the End answers only after the write |
-| a chat socket with a ping in progress | the ping completes or fails, then the terminal frames follow; closed by 5 s |
-| three chat sockets and two live-browser sockets of B | all five closed by 5 s; a socket of browser A stays open |
-| a live-browser socket with a full 64-frame send buffer | the terminal request is not a buffer frame and still goes first; closed by 5 s; the WebRTC viewer is detached |
+| a chat socket streaming an agent reply | the `error` frame and 1008 arrive after the frame being written; the connection is closed by 15 s; the agent's turn finishes |
+| a chat socket whose peer stopped reading (writer blocked on a full connection) | the blocked write fails at its existing 10-second write deadline (`wsWriteWait`) and the writer closes the connection by 15 s; the client sees 1006, reconnects, and is refused with 1008 at the handshake |
+| a chat socket, with the file write held at a test barrier for 30 s (FR-099 seam) | the connection is closed by 15 s while the write is still held; the End answers only after the write |
+| a chat socket with a ping in progress | the ping completes or fails, then the terminal frames follow; closed by 15 s |
+| three chat sockets and two live-browser sockets of B | all five closed by 15 s; a socket of browser A stays open |
+| a live-browser socket with a full 64-frame send buffer | the terminal request is not a buffer frame and still goes first; closed by 15 s; the WebRTC viewer is detached |
 
 #### Scenario Outline: Every way a sign-in ends closes its live connections
 **Traces to**: User Story 7, Acceptance Scenario 7
 **Category**: Edge Case
 - **Given** browser B with an open chat WebSocket and an open live-browser WebSocket
 - **When** B's sign-in ends by `<cause>`
-- **Then** the server closes both sockets within 5 s, each with the `error` frame and close code 1008 sent by its own writer, and the live-browser viewer is detached
+- **Then** the server closes both sockets within 15 s, each with the `error` frame and close code 1008 sent by its own writer, and the live-browser viewer is detached
 
 **Examples**:
 
@@ -731,12 +720,13 @@ Expected values come from this spec, the contract and the founder answers — ne
 - **When** 5 sign-ins N1 to N5 arrive at the same time (released together from a test barrier), and no cookie request is made with any of them
 - **Then** all 5 answer 200, the set in memory and in `browser_sessions.json` holds exactly N1 to N5 and S6 to S10, and S1 to S5 are refused, because each new sign-in counts as used when it is made (FR-091, R2-MAJ-008)
 
-#### Scenario: A use racing an eviction is ordered by the registry lock
+#### Scenario: A use racing an eviction is ordered by the eviction snapshot
 **Traces to**: User Story 7, Acceptance Scenario 2
 **Category**: Edge Case
-- **Given** 10 live sign-ins where S1 is the one used longest ago, and S1's request is paused at a test barrier just before it records its use
+- **Given** 10 live sign-ins where S1 is the one used longest ago, and S1's request is paused at a test barrier just before it stores its last use
 - **When** an 11th sign-in runs to completion, and then S1's request resumes
-- **Then** S1 was evicted, S1's request records no use and answers 401 if it had not authenticated yet; in the reverse order (S1's use recorded first) S2 is evicted instead
+- **Then** S1 was evicted (the eviction's snapshot did not see the use), S1's late store changes nothing, and S1's next request answers 401; in the reverse order (S1's use stored before the 11th sign-in takes its snapshot under the registry lock) S2 is evicted instead
+- **And** storing the use never takes the registry lock (lock hooks record no acquisition on the request path)
 
 #### Scenario: A platform-mode sign-in joins the set
 **Traces to**: User Story 7, Acceptance Scenario 1
@@ -815,40 +805,33 @@ Expected values come from this spec, the contract and the founder answers — ne
 - **When** the person ends Safari
 - **Then** the server answered 404 `browser_session_not_found`, the list reloads without Safari, the section says "That browser was already signed out.", and focus is on the section heading
 
-#### Scenario: An End whose save fails stays visibly unfinished, and a retry finishes it
+#### Scenario: An End whose save fails is refused at once and saved by the next write
 **Traces to**: User Story 7, Acceptance Scenario 11
 **Category**: Error Path
-- **Given** browsers A and B signed in, and the sign-in file write made to fail through the write-failure seam (FR-102)
+- **Given** browsers A and B signed in, and the sign-in file write made to fail through the write-failure seam (FR-099)
 - **When** A ends B
-- **Then** the answer is 500 `browser_session_end_not_saved` with `details.count` 1; B's next request answers 401; B's socket closes and B's previews are refused; `browser_sessions.json` still holds B's entry; the list shows B with `end_not_saved: true`; the section shows the not-saved text
+- **Then** the answer is 500 with body exactly `{"error":"Signed out, but the change could not be saved"}` (no `code`); one ERROR is logged naming the failed save, with no hash and no cookie; B's next request answers 401; B's socket closes and B's previews are refused; `browser_sessions.json` still holds B's entry; the list does not show B; the section shows the error-answer text
 - **When** A ends B again while the write still fails
-- **Then** the answer is again 500 `browser_session_end_not_saved`, never 404
-- **When** the write is allowed again and A ends B a third time
-- **Then** the answer is 204, `browser_sessions.json` no longer holds B, and after a gateway restart B's old cookie answers 401
-
-#### Scenario Outline: A pending removal is saved by the next write and never brought back
-**Traces to**: User Story 7, Acceptance Scenario 11
-**Category**: Edge Case
-- **Given** A ended B and the save failed, then the write seam is cleared
-- **When** `<next step>` happens, and then the gateway restarts
-- **Then** `<disk after>` before the restart, and after it B's old cookie answers `<status after restart>`
-
-**Examples**:
-
-| next step | disk after | status after restart |
-|---|---|---|
-| a new browser C signs in | B removed, C added | 401 |
-| the one-minute retry runs (controlled clock) | B removed | 401 |
-| an unrelated Settings save (`PUT /config` of `gateway.log_level`), no retry yet | B still in `browser_sessions.json` (a Settings save does not write it); the list still shows B not saved | 200 (the documented limit) |
-| no write, gateway restarts | B on disk | 200 (the documented limit; nothing claimed otherwise) |
+- **Then** the answer is the one 404 body (B is no longer in the set)
+- **When** the seam is cleared and a new browser C signs in
+- **Then** `browser_sessions.json` holds A and C and no longer holds B, and after a gateway restart B's old cookie answers 401
+- **And** (the accepted risk, stated honestly) when instead the gateway restarts while the write still fails and before any successful write, B's old cookie answers 200 until its 24 hours end; after its 24 hours it answers 401
 
 #### Scenario: Sign out other browsers and Sign out with a failed save
 **Traces to**: User Story 7, Acceptance Scenarios 3 and 11
 **Category**: Error Path
 - **Given** browsers A, B and C signed in and the write seam failing
-- **When** A signs out other browsers, then the seam is cleared and A signs out other browsers again
-- **Then** the first answer is 500 `browser_session_end_not_saved` with `details.count` 2 and B and C are refused at once; the second answer is 200 `{ended: 2}` and neither entry is on disk
-- **And** when A then signs out with the seam failing, the answer is 500 `browser_session_end_not_saved` with `details.count` 1, both cookies are cleared in the response, A's old cookie answers 401, and A's entry is removed by the next successful write of the set
+- **When** A signs out other browsers
+- **Then** the answer is the uncoded 500 body above, one ERROR is logged, B and C are refused at once and are not listed, and a second sign-out-others answers 200 `{ended: 0}`
+- **And** when A then signs out with the seam failing, the answer is the same 500, both cookies are cleared in the response, A's old cookie answers 401, and the sign-in screen shows the error-answer notice
+- **And** when the seam is cleared and a browser D signs in, `browser_sessions.json` holds only D
+
+#### Scenario: A failed save of a new sign-in changes nothing
+**Traces to**: User Story 7, Acceptance Scenarios 1 and 4
+**Category**: Error Path
+- **Given** a local-mode install with 10 browser sign-ins and 10 app tokens from `POST /auth/login` (both caps reached), and in turn each of the two writes of a sign-in made to fail (the sign-in file through the write-failure seam; `config.json` through a read-only test home)
+- **When** an 11th browser signs in with the right password
+- **Then** the answer is 500 as a failed sign-in is today; all 10 browser sign-ins and all 10 app tokens still answer 200; `config.json` and `browser_sessions.json` are byte-for-byte unchanged; no new sign-in or token works (grill R4-MAJ-003)
 
 #### Scenario Outline: No config.json writer can bring a removed sign-in back
 **Traces to**: User Story 7, Acceptance Scenario 11
@@ -882,21 +865,6 @@ Expected values come from this spec, the contract and the founder answers — ne
 - **Then** both answer 401, one error is logged naming the unreadable sign-in file and holding no file content, and no legacy entry exists
 - **And** after A signs in again, `browser_sessions.json` is valid and holds only A's new entry
 - **And** (R3-MAJ-003, stated honestly) when instead the file is deleted after the legacy sign-in was ended and its removal saved, and the gateway restarts within 24 hours of the old `session_issued_at`, the migration runs again and the old browser's cookie answers 200 — the documented reason deletion is not a way to sign out; after those 24 hours it answers 401
-
-#### Scenario: An expired pending removal is gone, not pending
-**Traces to**: User Story 7, Acceptance Scenario 11
-**Category**: Edge Case
-- **Given** B ended at 23 h after its sign-in with the write seam failing (pending removal), controlled clock
-- **When** the clock is at `<time>` and A lists, ends B again, and the gateway restarts
-- **Then** the results are `<results>`
-
-**Examples**:
-
-| time | results |
-|---|---|
-| 23 h 59 m 59 s after B's sign-in | listed with `end_not_saved: true`; End answers 500 `browser_session_end_not_saved`; after a restart B's cookie answers 200 (the documented limit) |
-| exactly 24 h | not listed; End answers the one 404 body; after a restart B's cookie answers 401 |
-| 25 h, seam cleared, any write of the file | not listed; End 404; B's entry pruned from the file; 401 after a restart |
 
 #### Scenario: The list cannot be loaded
 **Traces to**: User Story 8, Acceptance Scenario 6
@@ -942,11 +910,10 @@ Expected values come from this spec, the contract and the founder answers — ne
 |---|---|
 | logout answers 204, then the socket closes with 1008 | none |
 | the socket closes with 1008 first, then logout answers 204 | none |
-| logout answers 500 `browser_session_end_not_saved`, then the socket closes with 1008 | the not-saved notice |
-| the socket closes with 1008 first, then logout answers 500 `browser_session_end_not_saved` | the not-saved notice |
-| logout answers 500 without a code | the error-answer notice |
+| logout answers the uncoded 500 "Signed out, but the change could not be saved", then the socket closes with 1008 | the error-answer notice |
+| the socket closes with 1008 first, then logout answers that 500 | the error-answer notice |
 | no logout answer within 15 seconds (the socket stays open) | the no-answer notice |
-| logout answers 500 `browser_session_end_not_saved` with browser storage unavailable | the not-saved notice (kept in memory across the hash redirect) |
+| logout answers that 500 with browser storage unavailable | the error-answer notice (kept in memory across the hash redirect) |
 
 #### Scenario: A 401 under recheck paints no error before sign-in
 **Traces to**: User Story 7, Acceptance Scenario 7
@@ -1049,8 +1016,8 @@ Expected values come from this spec, the contract and the founder answers — ne
 **Category**: Edge Case
 - **Given** B's sign-in issued 23 h 59 m 58 s ago (controlled clock) and B's chat socket open and idle
 - **When** the clock passes 24 h 0 m 0 s and B sends nothing
-- **Then** the socket is closed within 5 s of the 24-hour mark (detection and closing together)
-- **And** the same holds when the 24-hour mark falls just after an expiry check, and when B's writer is blocked on a peer that stopped reading
+- **Then** the socket is closed within 15 s of the 24-hour mark (detection and closing together)
+- **And** the same holds when the 24-hour mark falls just after an expiry check, when B's writer is blocked on a peer that stopped reading, and when a sign-in file write is held at a test barrier while the check runs (the check never waits for the registry lock)
 
 #### Scenario: An agent's running turn continues when its viewer is ended
 **Traces to**: User Story 7, Acceptance Scenario 7
@@ -1102,10 +1069,10 @@ Expected values come from this spec, the contract and the founder answers — ne
 #### Scenario: A failed migration write signs nobody out
 **Traces to**: User Story 7, Acceptance Scenario 5
 **Category**: Error Path
-- **Given** a legacy `config.json` with `session_issued_at` 2 h ago, and the write seam (FR-102) set to fail
+- **Given** a legacy `config.json` with `session_issued_at` 2 h ago, and the write seam (FR-099) set to fail
 - **When** the gateway starts and the old browser makes a request
 - **Then** the seam recorded one attempted write of `browser_sessions.json` that failed (the instrument saw the failure); no `browser_sessions.json` exists; `config.json` is byte-for-byte unchanged; the request answers 200; one error is logged naming the failed migration save, holding no hash and no cookie
-- **And** after the seam is cleared, the one-minute retry (controlled clock) writes `browser_sessions.json` with the legacy entry, the original `issued_at` and the derived `id`; `config.json` is still unchanged
+- **And** after the seam is cleared, the next successful write of the set (a new browser B signs in) writes `browser_sessions.json` with the legacy entry and B's entry, the legacy entry with the original `issued_at` and the derived `id`; `config.json` is still unchanged
 - **And** (control) with the seam not set, the first start writes the file at once
 
 #### Scenario: Ending the legacy sign-in
@@ -1181,8 +1148,8 @@ Expected values come from this spec, the contract and the founder answers — ne
 
 | Level | Scope | Purpose |
 |---|---|---|
-| Unit (Go) | session set (add, cap, eviction by the FR-091 key, expiry, migration with derived id and time, legacy marker, pending removal, one-minute retry), label rules (D-16), recovery budget | rules in isolation, with a controlled clock and the bcrypt compare counter (`config.SetCompareHashAndPasswordForTest`; it is package-global, so tests using it never run in parallel and restore it in `t.Cleanup`) |
-| Integration (Go, `httptest` against the gateway's real route table) | the three routes and their full response matrix; login, logout, change-password, onboarding, the platform seam; preview, mail and attachment grant revocation; WebSocket close (1008) and admission; planted-cookie and cross-site guards; `GET /config`; failed saves through the write-failure seam (FR-102) and restarts (a new gateway on the same home folder) | the server contract end to end, with test barriers for the race cases (no sleeps as the only oracle) |
+| Unit (Go) | session set (add, cap, eviction by the FR-091 key, expiry, migration with derived id and time, legacy marker, failed writes keeping the previous state, last use as an atomic value read by an eviction snapshot), label rules (D-16), recovery budget | rules in isolation, with a controlled clock and the bcrypt compare counter (`config.SetCompareHashAndPasswordForTest`; it is package-global, so tests using it never run in parallel and restore it in `t.Cleanup`) |
+| Integration (Go, `httptest` against the gateway's real route table) | the three routes and their full response matrix; login, logout, change-password, onboarding, the platform seam; preview, mail and attachment grant revocation; WebSocket close (1008) and admission; planted-cookie and cross-site guards; `GET /config`; failed saves through the write-failure seam (FR-099) and restarts (a new gateway on the same home folder) | the server contract end to end, with test barriers for the race cases (no sleeps as the only oracle) |
 | Unit (Vitest + Testing Library) | Sign-in section states and outcomes (D-17); Settings list, search and old links; forced sign-out notice and return place; 1008 versus 1006 in both socket clients | screen states with a mocked API |
 | E2E (Playwright, one targeted spec file) | rows marked "stable" | the whole journey in real browsers against a real gateway, including B reaching the sign-in screen after A ends it |
 | Gates before hand-back | `heavy npm run typecheck`, `heavy npm run lint:design-system-locks`, `scripts/gen-contracts.sh` then `git diff --exit-code` on the generated folders | type, design-system and contract-drift evidence, saved with exit codes |
@@ -1196,12 +1163,11 @@ The hands-on test runs on the exact #1519 cut commit (it touches gateway WebSock
 | G-19 | US-7 AS1–AS3 | Sign in on browsers A and B (separate profiles); sign out on A. Then the #1595 setup: a REST driver signs in and keeps its cookie jar; sign in on a browser; the driver signs in again | A and B both work; after Sign out only B works; the driver and the browser both stay signed in after each step | sign-in | A + B | stable |
 | G-20 | US-7 AS2 | Sign in 10 times (separate cookie jars J1 to J10, one minute apart), then use J1, J2, J4 to J10 once each in that order; sign in an 11th time | J3 (the one used longest ago) is signed out; the other 10 remain | eviction | 11 jars by script | stable (scripted jars) |
 | G-21 | US-7 AS5 | Sign in on the old release; update the binary to the cut; sign in on a second browser; save a Gateway setting; restart twice; continue on the old browser | still signed in after every step; list shows the old browser once | migration | same | reason not yet: needs two builds; keep manual |
-| G-22 | US-7 AS7, FR-097, FR-105 | B on a chat with typed text, one queued message and one message just sent, and the live-browser panel open; end B from A. Then on A choose Sign out from the account menu | B's socket closes ≤ 5 s; no error page shows; B lands on sign-in with the D-17-style notice naming what was not kept and what may not have been sent; after signing in, B is on the same chat; the agent's running turn in that chat finishes; no "Authentication failed for the live browser view" shows; A's manual Sign out shows no notice (saved) | live connections | same | stable |
+| G-22 | US-7 AS7, FR-097, FR-105 | B on a chat with typed text, one queued message and one message just sent, and the live-browser panel open; end B from A. Then on A choose Sign out from the account menu | B's socket closes ≤ 15 s; no error page shows; B lands on sign-in with the D-17-style notice naming what was not kept and what may not have been sent; after signing in, B is on the same chat; the agent's running turn in that chat finishes; no "Authentication failed for the live browser view" shows; A's manual Sign out shows no notice (saved) | live connections | same | stable |
 | G-23 | US-8 AS1–AS8 | Three browsers; reach Sign-in from the account menu, from search ("browsers") and from `?tab=devices`; End one; Sign out others; End an already-ended row (stale tab); keyboard only and at phone width | per scenarios and the outcome table; focus lands as the Accessibility rules say | Sign-in section | End + Sign out others | stable |
 | G-24 | US-7 AS4 | Local mode: two browsers and a script with an app token; change password on A | both browsers and the script are signed out | password change | same | stable |
 | G-27 | US-7 AS9 | B opens a Library document preview, a mail preview and a mail attachment preview; copy the links; end B from A; open the links in B and in a private window | all refused; A's own preview still opens | preview revocation | same | stable |
 | G-28 | US-7 AS1, FR-101 | Desktop build of the cut with the real omnipus.ai provider: sign in on browser A, then complete the desktop sign-in and claim | A and the desktop app both stay signed in; the list shows the desktop sign-in once | platform sign-in | same | reason not yet: needs the provider build. If no desktop build of the cut exists, the row is reported "not run" and the platform claim stays Unverified in the landing evidence |
-| G-29 | US-7 AS11, FR-099 | As a non-root user: replace `browser_sessions.json` by a read-only copy and make the folder holding it read-only; end B from A; restart; make both writable; end B again; restart | after the first End: B refused, row "Signed out, not saved"; after the first restart B works again (the documented limit); after the second End: "B is signed out."; after the second restart B stays refused | persistence failure | same | reason not yet: needs file permissions on a real install; covered automatically by the seam tests |
 
 ### Test Implementation Order
 
@@ -1215,31 +1181,30 @@ The hands-on test runs on the exact #1519 cut commit (it touches gateway WebSock
 | 6 | TestPlantedCookieGuard_WithSessionSet | Integration (Go) | Duplicate-cookie recovery verifies by secret | D-14, ADR-094 FR-015 |
 | 7 | TestSessionCookie_CrossSiteSubresourceRefused | Integration (Go) | The cross-site read defense covers new and legacy cookies | D-15 |
 | 8 | TestBrowserSessions_LegacyMigration (subtests: keeps sign-in, survives saves and restarts, no issue time not carried over, write failure, end legacy) | Integration (Go) | legacy scenarios | Q4 A, FR-085, FR-096; write-failure seam |
-| 9 | TestBrowserSessions_ListEndSignOutOthers | Integration (Go) | list / End / sign-out-others scenarios, D-7 | three routes, exact error bodies |
-| 10 | TestBrowserSessions_EndNotSaved | Integration (Go) | An End whose save fails stays visibly unfinished; A pending removal is saved by the next write; Sign out other browsers and Sign out with a failed save; An expired pending removal is gone, not pending | CRIT-001, FR-099, R2-MIN-001 |
-| 11 | TestBrowserSessions_ConfigWritersCannotRestore | Integration (Go) | No config.json writer can bring a removed sign-in back; An unreadable sign-in file signs everybody out | FR-100, R2-CRIT-001: real loader and repair paths with barriers, both orders, restart |
-| 12 | TestBrowserSessions_PersonOnly | Integration (Go) | Only a signed-in person may use the browser list | matrix over all three endpoints |
-| 13 | TestBrowserSessions_BearerNeverActsAsBrowser | Integration (Go) | A request with a bearer token never acts as a browser sign-in | FR-081, including preview-grant ownership |
-| 14 | TestBrowserSessions_EndClosesWebSockets | Integration (Go, `-race -count=3`) | Every way a sign-in ends closes its live connections; An established socket is closed through its own writer; Expiry closes an idle socket; An agent's running turn continues | six causes; `ErrorFrame` shape (`type`, `message`) and 1008 through the writer; blocked writer and write deadline; file write held at a barrier; worst-phase expiry with a blocked writer; full live-browser buffer; five sockets; no socket I/O under the registry lock; actual server-side close asserted; viewer cleanup |
-| 15 | TestBrowserSessions_AdmissionAfterEndRefused | Integration (Go) | A socket registration racing the end is refused | barrier |
-| 16 | TestBrowserSessions_EndRevokesPreviewGrants | Integration (Go) | Every way a sign-in ends revokes its preview links; A preview mint racing the end is refused | three stores, six causes |
-| 17 | TestLogout_EndsOnlyThisBrowser / TestChangePassword_EndsAllBrowsersAndTokens | Integration (Go) | Sign out / password change scenarios | Q2 A; local mode |
-| 18 | TestBrowserSessions_PlatformSeam | Integration (Go) | A platform-mode sign-in joins the set | test provider through `Host`; engine side only |
-| 19 | TestGetConfig_NeverServesSessions | Integration (Go) | The configuration read never shows sign-ins | T8, with stored bearer tokens |
-| 20 | TestBrowserSessions_Audit | Integration (Go) | Sign-in events are audited | FR-088, every event, auditor absent |
-| 21 | TestLogin_REST1595CookieJars / TestLogin_BearerSurvivesBelowCap | Integration (Go) | A REST driver's cookie sign-in survives…; An app token survives a browser sign-in below the token cap | #1595 |
-| 22 | TestAuthLimiters_IsolatedPerTest | Unit (Go) | Eleven sign-ins in one test do not trip a shared limiter | #598 |
-| 23 | TestBrowserSessions_UserAgentLabels | Unit (Go) | The list shows every signed-in browser | D-16 |
-| 24 | TestBrowserSessions_RouteTable | Integration (Go) | Only a signed-in person may use the browser list | the three routes are registered with `withAuth` + `RequirePersonSession` in local and platform mode |
-| 25 | TestSecretSet_BrowserSessionsFile (in `pkg/fspolicy`) and the existing agent file-tool denial tests (extended) | Unit + Integration (Go) | Agent tools cannot reach the sign-in file | FR-100: read, write and listing refused like `credentials.json` |
-| 26 | signInSection.test (through the real `http.ts` request wrapper, fetch mocked) | Unit (Vitest, fake timers) | list scenarios; Each action shows its outcome inline; A pending action cannot be sent twice; End buttons are named | D-17, focus and live-region rules, the 15-second limit over the whole operation (CSRF 403 then a stalled `/state`), no retry after the limit, late answers, one reconciliation reload only, Escape while pending and idle |
-| 27 | settingsRoute.legacyTabs.test, settingsSearch.test, settingsMap.test (changed) | Unit (Vitest) | Changes to the Settings package | FR-103 |
-| 28 | forcedSignOut.test | Unit (Vitest) | An ended browser goes straight to sign-in and says what was not sent; The live-browser client alone goes to sign-in on 1008 | FR-097, FR-104; `ws.ts` and `browserLiveWs.ts` each alone, 1008 versus 1006; storage denied crossed with each unsent state |
-| 29 | signed-in-browsers.spec.ts | E2E (Playwright) | rows marked stable | targeted file only |
-| 30 | manualSignOut.test (through the real `http.ts` request wrapper) | Unit (Vitest, fake timers) | Manual Sign out tells the person what happened | FR-105, FR-106; the seven orderings; storage denied; CSRF 403 then a stalled `/state` |
-| 31 | authRecheck.test (with `queryClient.handleAuthError` and `QueryErrorState`) | Unit (Vitest) | A 401 under recheck paints no error before sign-in | FR-097; held, unauthorized, valid, transient and 5-second outcomes |
-| 32 | TestBrowserSessions_MintCountsAsUse | Unit (Go) | Simultaneous sign-ins never exceed the cap; A use racing an eviction is ordered by the registry lock | FR-091, D-5 rows 12, 13; barrier |
-| 33 | TestChangePassword_RacesSignIn | Integration (Go) | A password change ends every sign-in (failure variants); A sign-in racing a password change never survives it | C-1 item 2: both orders with barriers; wrong current password; file write fails; `config.json` write fails |
+| 9 | TestBrowserSessions_ListEndSignOutOthers | Integration (Go) | list / End / sign-out-others scenarios, D-7; An End whose save fails is refused at once and saved by the next write; Sign out other browsers and Sign out with a failed save | three routes, exact error bodies; failed saves through the seam (D-7 rows 12–14), ERROR log, restart with the write still failing (the accepted risk) |
+| 10 | TestBrowserSessions_ConfigWritersCannotRestore | Integration (Go) | No config.json writer can bring a removed sign-in back; An unreadable sign-in file signs everybody out | FR-100, R2-CRIT-001: real loader and repair paths with barriers, both orders, restart |
+| 11 | TestBrowserSessions_PersonOnly | Integration (Go) | Only a signed-in person may use the browser list | matrix over all three endpoints |
+| 12 | TestBrowserSessions_BearerNeverActsAsBrowser | Integration (Go) | A request with a bearer token never acts as a browser sign-in | FR-081, including preview-grant ownership |
+| 13 | TestBrowserSessions_EndClosesWebSockets | Integration (Go, `-race -count=3`) | Every way a sign-in ends closes its live connections; An established socket is closed through its own writer; Expiry closes an idle socket; An agent's running turn continues | six causes; `ErrorFrame` shape (`type`, `message`) and 1008 through the writer; blocked writer released by its existing 10-second write wait; file write held at a barrier, also during an expiry check; worst-phase expiry with a blocked writer; lock hooks: no registry-lock acquisition on socket-I/O goroutines or the request path; full live-browser buffer; five sockets; no socket I/O under the registry lock; actual server-side close asserted; viewer cleanup |
+| 14 | TestBrowserSessions_AdmissionAfterEndRefused | Integration (Go) | A socket registration racing the end is refused | barrier |
+| 15 | TestBrowserSessions_EndRevokesPreviewGrants | Integration (Go) | Every way a sign-in ends revokes its preview links; A preview mint racing the end is refused | three stores, six causes |
+| 16 | TestLogout_EndsOnlyThisBrowser / TestChangePassword_EndsAllBrowsersAndTokens | Integration (Go) | Sign out / password change scenarios | Q2 A; local mode |
+| 17 | TestBrowserSessions_PlatformSeam | Integration (Go) | A platform-mode sign-in joins the set | test provider through `Host`; engine side only |
+| 18 | TestGetConfig_NeverServesSessions | Integration (Go) | The configuration read never shows sign-ins | T8, with stored bearer tokens |
+| 19 | TestBrowserSessions_Audit | Integration (Go) | Sign-in events are audited | FR-088, every event, auditor absent |
+| 20 | TestLogin_REST1595CookieJars / TestLogin_BearerSurvivesBelowCap / TestLogin_FailedSaveKeepsState | Integration (Go) | A REST driver's cookie sign-in survives…; An app token survives a browser sign-in below the token cap; A failed save of a new sign-in changes nothing | #1595; R4-MAJ-003: each of the two writes failing, both caps reached |
+| 21 | TestAuthLimiters_IsolatedPerTest | Unit (Go) | Eleven sign-ins in one test do not trip a shared limiter | #598 |
+| 22 | TestBrowserSessions_UserAgentLabels | Unit (Go) | The list shows every signed-in browser | D-16 |
+| 23 | TestBrowserSessions_RouteTable | Integration (Go) | Only a signed-in person may use the browser list | the three routes are registered with `withAuth` + `RequirePersonSession` in local and platform mode |
+| 24 | TestSecretSet_BrowserSessionsFile (in `pkg/fspolicy`) and the existing agent file-tool denial tests (extended) | Unit + Integration (Go) | Agent tools cannot reach the sign-in file | FR-100: read, write and listing refused like `credentials.json` |
+| 25 | signInSection.test (through the real `http.ts` request wrapper, fetch mocked) | Unit (Vitest, fake timers) | list scenarios; Each action shows its outcome inline; A pending action cannot be sent twice; End buttons are named | D-17, focus and live-region rules, the 15-second limit over the whole operation (CSRF 403 then a stalled `/state`), no retry after the limit, late answers, one reconciliation reload only, Escape while pending and idle |
+| 26 | settingsRoute.legacyTabs.test, settingsSearch.test, settingsMap.test (changed) | Unit (Vitest) | Changes to the Settings package | FR-103 |
+| 27 | forcedSignOut.test | Unit (Vitest) | An ended browser goes straight to sign-in and says what was not sent; The live-browser client alone goes to sign-in on 1008 | FR-097, FR-104; `ws.ts` and `browserLiveWs.ts` each alone, 1008 versus 1006; storage denied crossed with each unsent state |
+| 28 | signed-in-browsers.spec.ts | E2E (Playwright) | rows marked stable | targeted file only |
+| 29 | manualSignOut.test (through the real `http.ts` request wrapper) | Unit (Vitest, fake timers) | Manual Sign out tells the person what happened | FR-105, FR-106; the six orderings; storage denied; CSRF 403 then a stalled `/state` |
+| 30 | authRecheck.test (with `queryClient.handleAuthError` and `QueryErrorState`) | Unit (Vitest) | A 401 under recheck paints no error before sign-in | FR-097; held, unauthorized, valid, transient and 5-second outcomes |
+| 31 | TestBrowserSessions_MintCountsAsUse | Unit (Go) | Simultaneous sign-ins never exceed the cap; A use racing an eviction is ordered by the eviction snapshot | FR-091, D-5 rows 12, 13; barrier |
+| 32 | TestChangePassword_RacesSignIn | Integration (Go) | A password change ends every sign-in (failure variants); A sign-in racing a password change never survives it | C-1 item 2: both orders with barriers; wrong current password; file write fails; `config.json` write fails |
 
 ### Test Datasets
 
@@ -1294,10 +1259,9 @@ The hands-on test runs on the exact #1519 cut commit (it touches gateway WebSock
 | 9 | cookie caller, no `X-CSRF-Token` | Missing CSRF | today's CSRF 403; sign-in still live | BDD Scenario Outline: Ending a sign-in without the CSRF header is refused | |
 | 10 | cookie caller, mismatched `X-CSRF-Token` | Wrong CSRF | today's CSRF 403; sign-in still live | same | |
 | 11 | cookie + bearer of the same account, no CSRF | Mixed | 204 for another id (treated as bearer); 409 never, since no current browser | BDD Scenario: A request with a bearer token never acts as a browser sign-in | |
-| 12 | id of another live sign-in, write seam failing | Save fails | 500 `browser_session_end_not_saved`, `details.count` 1; sign-in refused; entry on disk; listed with `end_not_saved: true` | BDD Scenario: An End whose save fails stays visibly unfinished | CRIT-001 |
-| 13 | id from row 12, seam still failing | Retry, still failing | 500 `browser_session_end_not_saved` again, never 404 | same | |
-| 14 | id from row 12, seam cleared | Retry, saved | 204; entry gone from disk | same | |
-| 15 | id of a pending removal whose sign-in passed 24 h | Expired while pending | 404, same body as row 3; not listed | BDD Scenario Outline: An expired pending removal is gone, not pending | R2-MIN-001; the round-1 "refresh failed" row is gone: the sign-in file has no separate refresh step |
+| 12 | id of another live sign-in, write seam failing | Save fails | 500, body exactly `{"error":"Signed out, but the change could not be saved"}`; sign-in refused at once; not listed; entry still on disk; one ERROR logged | BDD Scenario: An End whose save fails is refused at once and saved by the next write | CRIT-001; Chief Architect checkpoint 1 |
+| 13 | id from row 12, seam still failing | Ended again | 404, same body as row 3 (no longer in the set) | same | |
+| 14 | row 12, then the seam cleared and a new sign-in made | Next write | the ended entry is gone from disk; 401 after a restart | same | no separate retry |
 
 #### Dataset D-14: Duplicate-cookie recovery (`genuineSessionResend` over the set)
 
@@ -1366,20 +1330,18 @@ Rules, in order; the first match wins. Only the first 512 bytes of `User-Agent` 
 |---|---|---|---|---|
 | 1 | End Safari on iPadOS | 204 | "Safari on iPadOS is signed out." | reloaded, Safari gone |
 | 2 | End Safari on iPadOS | 404 `browser_session_not_found` | "That browser was already signed out." | reloaded, Safari gone |
-| 3 | End Safari on iPadOS | 500 `browser_session_end_not_saved` | "Safari on iPadOS is signed out, but the change could not be saved yet. The server tries again every minute; if it restarts before then, that browser is signed in again. Try again to save the change now." | Safari shown "Signed out, not saved" |
-| 4 | End Safari on iPadOS | 500 without code | "Safari on iPadOS could not be signed out: the server answered with an error." | reloaded, unchanged |
+| 3 | End Safari on iPadOS | 500 without code, `Signed out, but the change could not be saved` | "Ending Safari on iPadOS answered with an error. The list below shows the current state." | reloaded, Safari gone (refused in memory) |
+| 4 | End Safari on iPadOS | 500 without code, another error | same text as row 3 | reloaded, unchanged |
 | 5 | End Safari on iPadOS | network failure; reload works | "No answer was received for ending Safari on iPadOS. The list below has been refreshed." | reloaded |
 | 5a | End Safari on iPadOS | no answer within 15 s; reload works | same text as row 5 | reloaded |
 | 5b | End Safari on iPadOS | network failure; reload fails too | "No answer was received for ending Safari on iPadOS, and the list could not be refreshed. It may be out of date." | rows kept; S5a warning, not announced again |
 | 6 | Sign out other browsers | 200 `{ended: 2}` | "2 other browsers are signed out." | only Chrome |
 | 7 | Sign out other browsers | 200 `{ended: 1}` | "1 other browser is signed out." | only Chrome |
 | 8 | Sign out other browsers | 200 `{ended: 0}` | "No other browsers were signed in." | only Chrome |
-| 9 | Sign out other browsers | 500 `browser_session_end_not_saved`, count 2 | "2 other browsers are signed out, but the change could not be saved yet. The server tries again every minute; if it restarts before then, they are signed in again. Try again to save the change now." | both shown "Signed out, not saved" |
-| 9a | Sign out other browsers | 500 `browser_session_end_not_saved`, count 1 | "1 other browser is signed out, but the change could not be saved yet. The server tries again every minute; if it restarts before then, it is signed in again. Try again to save the change now." | one shown "Signed out, not saved" |
+| 9 | Sign out other browsers | 500 without code, `Signed out, but the change could not be saved` | "Signing out other browsers answered with an error. The list below shows the current state." | reloaded, only Chrome |
+| 9a | Sign out other browsers | 500 without code, another error | same text as row 9 | reloaded, unchanged |
 | 10 | Sign out other browsers | network failure; reload works | "No answer was received for signing out other browsers. The list below has been refreshed." | reloaded |
 | 10a | Sign out other browsers | network failure; reload fails | "No answer was received for signing out other browsers, and the list could not be refreshed. It may be out of date." | rows kept; S5a warning |
-| 11 | Try again on a not-saved row | 204 | "Safari on iPadOS is signed out." | Safari gone |
-| 11a | Try again on a not-saved row | 500 `browser_session_end_not_saved` again | the row 3 text again | Safari still "Signed out, not saved" |
 | 12 | any action | 401 | nothing here; the app goes to the sign-in screen | — |
 
 ### Regression Test Requirements
@@ -1387,18 +1349,18 @@ Rules, in order; the first match wins. Only the first 512 bytes of `User-Agent` 
 | Existing Behaviour | Existing Test | New Regression Test Needed | Notes |
 |---|---|---|---|
 | Login rate limit 5 failures / 15 min | existing `rest_auth` limiter tests | No — must stay green with per-test limiters | #598 |
-| Bearer tokens capped at 10; logout revokes the presented one | existing SEC-1 tests | No | the cap boundary is also pinned by order 21 |
+| Bearer tokens capped at 10; logout revokes the presented one | existing SEC-1 tests | No | the cap boundary is also pinned by order 20 |
 | Password change clears `tokens` and `token_hash` | existing change-password tests | Yes — also asserts every browser sign-in ends | local mode |
 | Logout revokes the caller's Library, mail and attachment grants | existing logout preview tests (ADR-067 FR-003d) | Yes — re-keyed by sign-in id; still green | |
 | Onboarding issues a session cookie | `pkg/gateway/rest_onboarding_cookie_test.go` | Yes — assert an entry in `browser_sessions.json` instead of `session_token_hash` in `config.json` | oracle changes by design; platform-mode onboarding keeps its existing sign-in and adds none |
-| Platform sign-in seam | `pkg/gateway/signin_provider_test.go`, `pkg/gateway/auth_mode_test.go` | Yes — order 18; the real provider flow is G-28 | the old `rest_platform_auth` tests are no longer in this repository |
+| Platform sign-in seam | `pkg/gateway/signin_provider_test.go`, `pkg/gateway/auth_mode_test.go` | Yes — order 17; the real provider flow is G-28 | the old `rest_platform_auth` tests are no longer in this repository |
 | Planted-cookie guard | ADR-094 FR-015 tests in `pkg/gateway/middleware/planted_cookie_resend_test.go`, `planted_cookie_fix3_test.go`, `planted_cookie_fix6_test.go` | Yes — D-14, D-15 row 6 | HIGH |
 | Cross-site subresource refusal | `pkg/gateway/middleware/session_cookie_test.go` | Yes — D-15 | HIGH |
-| Live-browser socket close detaches the WebRTC viewer | `browser_ws` tests | No — new end path must reach `readLoop` cleanup; covered by order 14 | |
-| The chat client routes 1008 to `forceLogout` and reconnects on other closes | existing `ws` client tests | Yes — order 28; the live-browser client gains the 1008 route (it has none today) | R2-MAJ-002 |
+| Live-browser socket close detaches the WebRTC viewer | `browser_ws` tests | No — new end path must reach `readLoop` cleanup; covered by order 13 | |
+| The chat client routes 1008 to `forceLogout` and reconnects on other closes | existing `ws` client tests | Yes — order 27; the live-browser client gains the 1008 route (it has none today) | R2-MAJ-002 |
 | Catch-up close 4008 through `closeReq` | existing `websocket_pump` tests | No — must stay green beside the new terminal request | |
-| `config.json` writers and the config watcher | existing config and reload tests | No — they no longer see sign-ins; order 11 proves they cannot restore one | R2-CRIT-001 |
-| Settings hides Sign-in | `settingsRoute.legacyTabs.test`, `settingsSearch.test` D-13 row 10, `settingsMap.test` | Changed — order 27 | FR-103 |
+| `config.json` writers and the config watcher | existing config and reload tests | No — they no longer see sign-ins; order 10 proves they cannot restore one | R2-CRIT-001 |
+| Settings hides Sign-in | `settingsRoute.legacyTabs.test`, `settingsSearch.test` D-13 row 10, `settingsMap.test` | Changed — order 26 | FR-103 |
 
 ---
 
@@ -1407,35 +1369,35 @@ Rules, in order; the first match wins. Only the first 512 bytes of `User-Agent` 
 - **FR-074**: The Sign-in section and its dialogs MUST say "browser" and "sign-in", never "session" alone: the End confirm button reads "End sign-in", its title "End this browser's sign-in?", and the bulk confirm "Sign out other browsers" (review MIN-002). Both confirmations use `ConfirmDialog`.
 - **FR-076**: Each sign-in MUST store only the C-1 Storage properties (five required, `legacy` optional). `label` and `device_kind` come from the D-16 rules, set at sign-in; for the legacy entry they are derived at its first request after migration, held in memory, and stored with the next write of the set. No IP address, no raw User-Agent and no last use may be stored; the raw User-Agent is never logged or served.
 - **FR-077**: The cookie value MUST be `<id>.<secret>`, `id` matching `^[A-Za-z0-9_-]{16}$`. An ordinary request with one session cookie MUST cost at most one bcrypt comparison (lookup by id, then compare the secret); a legacy cookie (no id prefix) is compared only with the entry marked `legacy: true`; a cookie of neither form, an unknown id, or an empty part costs no comparison (D-6 rows 8, 10–13).
-- **FR-078**: At most 10 sign-ins per account. A new sign-in MUST first prune expired entries and remove pending removals, then, if 10 remain, end the one that comes first in the FR-091 eviction order, all under the registry lock inside one write of the sign-in file, so concurrent sign-ins never exceed 10 (D-5).
+- **FR-078**: At most 10 sign-ins per account. A new sign-in MUST first prune expired entries, then, if 10 remain, end the one that comes first in the FR-091 eviction order, all under the registry lock inside one write of the sign-in file, so concurrent sign-ins never exceed 10 (D-5). A failed write of a sign-in MUST leave no half state: memory, `config.json`, `browser_sessions.json` and every existing app token stay as they were, and the answer is 500 (C-1 item 2, R4-MAJ-003).
 - **FR-079**: The server MUST refuse a sign-in whose age is 24 hours or more, whatever the browser sends (D-6): 401 on authenticated routes, anonymous on optional-auth routes.
 - **FR-080**: The three endpoints MUST exist as in C-1, registered in the route table in local and platform mode behind `withAuth` and `middleware.RequirePersonSession` (CLI token, dev bypass, legacy env token → 403 `person_session_required`; none → 401), with the C-1 response matrix and fixed bodies. The list order is the one in `BrowserSessionList`; `current` is true only for the caller's own browser sign-in.
 - **FR-081**: The CSRF rule follows the credential that authenticated the request. A cookie-authenticated DELETE or POST MUST carry the matching double-submit `X-CSRF-Token` (missing or mismatched → today's 403, nothing ended). A request with `Authorization: Bearer` is a bearer request (CSRF-exempt, as `CSRFMiddleware` does today) and MUST NOT be treated as any browser sign-in, even when it also carries a cookie: `current` is false everywhere, `sign-out-others` answers 409 `browser_session_required`, and a preview grant it mints is keyed by the bearer credential, never by the accompanying cookie. An invalid bearer token is refused (401) on mandatory-auth routes and never falls back to the cookie. The cookie stays `HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS.
-- **FR-082**: `DELETE /auth/browser-sessions/{id}` MUST answer the one fixed 404 body for unknown, malformed, removed and expired ids; 409 `browser_session_is_current` for the caller's own sign-in; 204 when the removal is saved; 500 `browser_session_end_not_saved` when it is not (FR-099). An id whose removal is pending is never answered 404. `sign-out-others` answers 409 `browser_session_required` when the request is not authenticated by a browser sign-in, 200 `{ended: n}` when saved, else 500 `browser_session_end_not_saved` with `details.count`.
+- **FR-082**: `DELETE /auth/browser-sessions/{id}` MUST answer the one fixed 404 body for unknown, malformed, removed and expired ids; 409 `browser_session_is_current` for the caller's own sign-in; 204 when the removal is saved; the uncoded 500 of FR-099 when it is not. `sign-out-others` answers 409 `browser_session_required` when the request is not authenticated by a browser sign-in, 200 `{ended: n}` when saved, else the same uncoded 500.
 - **FR-083**: In local mode, a password change MUST end every browser sign-in of the account, the changing browser included, and keep clearing every app token as `HandleChangePassword` does today. It holds the session registry lock for its whole operation, as local sign-in does (C-1 "Ending is ordered", item 2): a wrong current password changes nothing; then every sign-in is ended in memory (item 1), the file is written, and the new password and cleared app tokens are written to `config.json`. After a successful password change no browser sign-in made with the old password works, whichever of a concurrent sign-in and the change started first (R3-CRIT-001).
-- **FR-084**: Every end cause (End, sign-out-others, Sign out, password change, eviction, expiry) MUST make the server close that sign-in's chat and live-browser WebSockets within 5 seconds of the moment of ending, as C-1 "Ending is ordered" item 5 sets out: under the registry lock, *close* puts a terminal request to the socket's own writer and sets a 3-second write deadline on its network connection (no socket I/O, no timer); the writer sends the generated `ErrorFrame` (`type`, `message`) and close 1008 and closes the connection. The file write comes after and cannot delay it. For expiry the 5 seconds count from `issued_at + 24 h` (a check at least once a second, then the same close). Delivery of the 1008 frame is best effort on a stalled or broken connection; closing is not. `websocket.go::refuseWSAuth` stays the handshake-only refusal: a socket not yet registered and every reconnect of an ended sign-in are upgraded and refused with 1008, never with an HTTP 401 before the upgrade. Closing the live-browser connection ends `browser_ws.go::readLoop`, which detaches the WebRTC viewer. An agent's running turn is not stopped (ADR-082). Both SPA clients MUST send 1008 to `forceLogout`: the chat client does today; lane C frontend adds it to `browserLiveWs.ts::BrowserLiveWsConnection._createSocket`, without painting the preceding error frame (R2-MAJ-002).
-- **FR-085**: At the first gateway start after the update, when `browser_sessions.json` does not exist, an existing `session_token_hash` in `config.json` MUST become one entry with `legacy: true`, the derived `id` and its recorded `session_issued_at` (C-1 Migration), written to the new file; an old hash without `session_issued_at` is not migrated and is refused like an expired sign-in; `config.json` is not changed; nobody is signed out by the update (Q4 A).
+- **FR-084**: Every end cause (End, sign-out-others, Sign out, password change, eviction, expiry) MUST make the server close that sign-in's chat and live-browser WebSockets within 15 seconds of the moment of ending, as C-1 "Ending is ordered" item 5 sets out: *close* only puts a priority terminal request to the socket's own writer (no socket I/O, no deadline set from outside, no timer); a write in progress ends within the existing 10-second write wait (`wsWriteWait`); the writer sends the generated `ErrorFrame` (`type`, `message`) and close 1008, never later than 15 s after the moment of ending, and closes the connection. The file write comes after and cannot delay it. For expiry the 15 seconds count from `issued_at + 24 h`: a check at least once a second reads the published set and closes through the socket registry's own lock, never under the session registry lock. The socket-I/O goroutines never hold or acquire the session registry lock. Delivery of the 1008 frame is best effort on a stalled or broken connection; closing is not. `websocket.go::refuseWSAuth` stays the handshake-only refusal: a socket not yet registered and every reconnect of an ended sign-in are upgraded and refused with 1008, never with an HTTP 401 before the upgrade. Closing the live-browser connection ends `browser_ws.go::readLoop`, which detaches the WebRTC viewer. An agent's running turn is not stopped (ADR-082). Both SPA clients MUST send 1008 to `forceLogout`: the chat client does today; lane C frontend adds it to `browserLiveWs.ts::BrowserLiveWsConnection._createSocket`, without painting the preceding error frame (R2-MAJ-002).
+- **FR-085**: At the first gateway start after the update, when `browser_sessions.json` does not exist, an existing `session_token_hash` in `config.json` MUST become one entry with `legacy: true`, the derived `id` and its recorded `session_issued_at` (C-1 Migration), written to the new file; an old hash without `session_issued_at` is not migrated and is refused like an expired sign-in (founder question FQ-5 pending, built on A); `config.json` is not changed; nobody is signed out by the update (Q4 A).
 - **FR-086**: The planted-cookie guard (`middleware/planted_cookie.go::genuineSessionResend`, ADR-094 FR-015) MUST keep its behaviour over the set: verify distinct candidates by their secrets, never by the id; treat a candidate whose sign-in has expired at the decision point as not valid; re-send only the single verified genuine cookie with its own original expiry; send the clear set only (no re-send) when none or more than one verifies (D-14). It stays within `plantedResendMaxComparisons` (4) comparisons per request, separate from the one-comparison budget of FR-077; on budget exhaustion it sends the clear set only, and refusing before any comparison is allowed (was FR-093).
-- **FR-087**: `POST /auth/logout` MUST end only the caller's browser sign-in and its preview grants, and keep revoking the presented bearer token as today. Ending browsers MUST NOT touch app (bearer) tokens. `POST /auth/login` keeps minting a bearer token, capped at `MaxUserTokens` (10) with the oldest evicted, unchanged; so an app token survives browser sign-ins only while fewer than 10 newer bearer tokens are minted (the token-cap rows of the #1595 scenarios). A platform-mode sign-in joins the set like a local one through `Host.IssueSession`; the desktop claim step re-sends the same sign-in through `Host.WriteSessionToken` and adds no entry. Recovery promises follow the auth mode (was FR-101): local mode — changing the password ends every sign-in and app token; platform mode (desktop, hosted) — the person signs in again, uses Sign out other browsers and secures the omnipus.ai account with the provider; the docs MUST NOT promise that an omnipus.ai password change ends gateway sign-ins. The engine side is proven by order 18; the real provider and desktop claim by G-28 or reported as not run.
+- **FR-087**: `POST /auth/logout` MUST end only the caller's browser sign-in and its preview grants, and keep revoking the presented bearer token as today. Ending browsers MUST NOT touch app (bearer) tokens. `POST /auth/login` keeps minting a bearer token, capped at `MaxUserTokens` (10) with the oldest evicted, unchanged; so an app token survives browser sign-ins only while fewer than 10 newer bearer tokens are minted (the token-cap rows of the #1595 scenarios). A platform-mode sign-in joins the set like a local one through `Host.IssueSession`; the desktop claim step re-sends the same sign-in through `Host.WriteSessionToken` and adds no entry. Recovery promises follow the auth mode (was FR-101): local mode — changing the password ends every sign-in and app token; platform mode (desktop, hosted) — the person signs in again, uses Sign out other browsers and secures the omnipus.ai account with the provider; the docs MUST NOT promise that an omnipus.ai password change ends gateway sign-ins. The engine side is proven by order 17; the real provider and desktop claim by G-28 or reported as not run.
 - **FR-088**: Through the existing auditor (`a.auditor`; when none is configured nothing is written and nothing fails; a failed audit write is logged, never returned), the gateway MUST write `browser_sign_in.created` at every sign-in and `browser_sign_in.ended` once per ended sign-in id with its cause (`end`, `sign_out_others`, `sign_out`, `password_change`, `eviction`, `expiry`) and `saved` (true or false). Each entry names the account and the sign-in id; none contains a cookie value, hash or raw User-Agent.
 - **FR-089**: merged into FR-100 (2026-12-03, round-3 simplification: the own file makes it part of the storage rule).
-- **FR-090**: The Sign-in section MUST implement the states, outcome texts, row anatomy and confirmations of "UI Screens and States" exactly, including the not-saved row, the stale-list warning, the pending state that blocks a second send, the no-other-browsers state with no bulk button, and the limit line with its restart sentence.
-- **FR-091**: Last use MUST be kept in memory only, never written to any file (founder Q113 B). It is set when a sign-in is created (issuance counts as use) and updated on every authenticated request of that sign-in, under the registry lock, so a use and an eviction are strictly ordered. After a gateway start every sign-in made before the start has no last use until its first request. Eviction order (first ended first): sign-ins with no last use since the start, by `issued_at` ascending; then sign-ins with a last use, by last use ascending; ties by `issued_at` ascending, then by id. The limit line and DOC-009 say: "After the server restarts, browsers not used since then are ended first, earliest sign-in first."
+- **FR-090**: The Sign-in section MUST implement the states, outcome texts, row anatomy and confirmations of "UI Screens and States" exactly, including the stale-list warning, the pending state that blocks a second send, the no-other-browsers state with no bulk button, and the limit line with its restart sentence.
+- **FR-091**: Last use MUST be kept in memory only, never written to any file (founder Q113 B). It is set when a sign-in is created (issuance counts as use) and updated on every authenticated request of that sign-in, as a per-entry atomic value stored without the registry lock; an eviction reads a snapshot of these values while holding the registry lock, so a use stored before the snapshot counts and one stored after it does not. After a gateway start every sign-in made before the start has no last use until its first request. Eviction order (first ended first): sign-ins with no last use since the start, by `issued_at` ascending; then sign-ins with a last use, by last use ascending; ties by `issued_at` ascending, then by id. The limit line and DOC-009 say: "After the server restarts, browsers not used since then are ended first, earliest sign-in first."
 - **FR-092**: Every preview, mail-preview and attachment grant minted by a cookie-authenticated request MUST be keyed by that sign-in's id (`browser:<id>`); every end cause MUST revoke all three kinds for that id and none for other ids; a fresh request with a revoked grant MUST be refused as an unknown grant is today.
 - **FR-093**: merged into FR-086 (2026-12-03, round-3 simplification).
 - **FR-094**: The Fetch Metadata cross-site subresource refusal (`IsCrossSiteSubresourceRequest`, unchanged) MUST run before any cookie verification for new and legacy cookies, on mandatory- and optional-auth routes and in recovery; a refused request is answered as having no cookie (401 on mandatory, anonymous on optional), causes no mutation, no bcrypt comparison and no cookie re-send (D-15).
 - **FR-095**: Ending a sign-in MUST follow C-1 "Ending is ordered": lock order registry, then `configMu` (sign-in and password change only), then a grant store's or socket registry's own lock; local sign-in and password change hold the registry lock for their whole operation (item 2); a socket registration or preview mint that authenticated before the end checks the published set again under the socket registry's or grant store's own lock before it registers or publishes, and is refused if the id is ended (item 6); an ordinary request is checked once, at authentication, without waiting for the registry lock.
-- **FR-096**: The legacy entry MUST be marked with `legacy: true`, keep its derived id and its recorded `issued_at` across saves, failed starts and restarts, accept only the unprefixed cookie, and end like any entry; a failed migration write MUST NOT sign anybody out and is retried as in C-1 Migration. An old hash without `session_issued_at` is never migrated (FR-085).
+- **FR-096**: The legacy entry MUST be marked with `legacy: true`, keep its derived id and its recorded `issued_at` across saves, failed starts and restarts, accept only the unprefixed cookie, and end like any entry; a failed migration write MUST NOT sign anybody out, and the entry is saved by the next successful write of the set, as in C-1 Migration. An old hash without `session_issued_at` is never migrated (FR-085).
 - **FR-097**: When a browser's sign-in has ended, its next refused request (401) or refused socket (1008) MUST take it straight to the sign-in screen through `forceLogout`, with no error page, "Something went wrong loading this page" or "Failed to load workspace" rendered in between. Two windows are covered: (a) once `forceLogout` runs, `RouteErrorFallback`, `WorkspaceTabContainer`, `AgentProfile` and `QueryErrorState` check `isForceLoggingOut()` before painting an error; (b) while `queryClient.ts::handleAuthError` waits for its validity recheck, the app is in a bounded "checking sign-in" state (a second flag beside `isForceLoggingOut`, set before the recheck starts and cleared when it ends), and the same components show their loading presentation instead of an error. The recheck gets a 5-second limit; at the limit it counts as `transient`. Only an `unauthorized` verdict signs out; `ok` and `transient` leave the query's own error to show, as today (resource-specific 401s and recoverable planted-cookie refusals never sign out). Unsent text, queued and failed messages are not kept (the ended browser may be the lost one); the notice counts them. A message sent but not yet confirmed is named "may not have been sent", never "not sent". Notice text: "You were signed out of this browser." followed by the count sentences of the #1146 scenario and "Sign in to continue." The old texts "You've been signed out — this session ended, possibly because you signed in elsewhere." and "Your session expired. Please sign in again." are removed; both forced-logout reasons use the neutral text. Only counts, never message text, are kept across the redirect.
 - **FR-098**: Each Go test that exercises auth routes MUST get fresh rate limiters through a test fixture that resets every package-level limiter (`globalLoginLimiter` and its siblings) before the test's first request and again in `t.Cleanup`; tests using the fixture or the compare hook do not run in parallel; production limiters stay as they are (#598, fixture isolation chosen over moving the limiters).
-- **FR-099**: An ended sign-in whose removal could not be saved MUST stay refused, be listed with `end_not_saved: true`, be answered 500 `browser_session_end_not_saved` (never 404) until saved or expired, and be removed by any later successful write of the sign-in file or by the session store's own retry, which runs once a minute while anything unexpired is unsaved. Expiry comes first: once its 24 hours have passed, a pending sign-in is not listed, End answers the one 404 body, and it no longer counts as unsaved (C-1 "Ending is ordered", R2-MIN-001). A write that reached disk counts as done. The UI and DOC-009 state that a restart before the save lets that browser sign in again. Test seam (was FR-102): a test-only hook, following the existing `Set…ForTest` pattern (`rest_channels_outbound_guard.go::SetOutboundGuardTransformForTest`), makes the write of `browser_sessions.json` fail and records each attempted write, leaving `config.json` writes alone; a second hook holds a write at a barrier (order 14). No production path sets them.
+- **FR-099**: When the removal of an ended sign-in cannot be saved (End, sign-out-others, Sign out, password change), the sign-in MUST stay refused in memory and not be listed, an ERROR MUST be logged (account and ids; no hash, no cookie), and End, sign-out-others and Sign out MUST answer today's uncoded 500 `{"error":"Signed out, but the change could not be saved"}` (Chief Architect checkpoint 1). End of that id afterwards answers the one 404 body. Every write of the sign-in file starts from the in-memory set, so the next successful write of any cause saves the removal; there is no separate retry. Accepted risk: a failing disk plus a gateway restart before any successful write brings that sign-in back until its 24 hours end; DOC-009 says so. A write that reached disk counts as done. Test seam (was FR-102): a test-only hook, following the existing `Set…ForTest` pattern (`rest_channels_outbound_guard.go::SetOutboundGuardTransformForTest`), makes the write of `browser_sessions.json` fail and records each attempted write, leaving `config.json` writes alone; a second hook holds a write at a barrier (order 13). No production path sets them.
 - **FR-100**: The sign-ins MUST live in their own file, `$OMNIPUS_HOME/browser_sessions.json` (mode 0600, whole-file `fileutil.WriteFileAtomic`, every write under the one session registry lock and built from the store's current in-memory set), never in `config.json` (Chief Architect ruling 2026-12-03 11:03Z). The session store is its only reader and writer and never writes `config.json`. A missing file means "not migrated yet"; an unreadable or invalid one is logged and treated as an empty set, and never re-runs the migration. The file joins `pkg/fspolicy/secretset.go::SecretEntriesAlways`, so no agent file or shell tool can read, write or list it. No `config.json` writer, the config watcher, `GET /config`, `PUT /config`, Settings export or import, or `set_config` reads or writes it. `GET /config` never serves `session_token_hash` or any bcrypt hash (bearer-token hashes included) under any user; `gateway.users` stays in `blockedPaths` for writes and `set_config` keeps refusing it (was FR-089). Owner: lane C backend alone; lane A changes nothing.
 - **FR-101**: merged into FR-087 (2026-12-03, round-3 simplification).
 - **FR-102**: merged into FR-099 (2026-12-03, round-3 simplification).
 - **FR-103**: The Settings section list, search and old links MUST show Sign-in as in "Changes to the Settings package", in the same #1519 landing; device pairing stays hidden.
 - **FR-104**: `forceLogout` MUST remember the current in-app location through the existing `src/routes/-loginReturn.ts::captureLoginReturn` (same-origin app paths only, `safeAppPath` rules), and the sign-in screen returns there through `::consumeLoginReturn`, which `src/routes/login.tsx` already uses (R2-OBS-001); no second mechanism. The counts of FR-097 and the manual Sign-out result of FR-105 are kept as numbers and a result code only, in a module-level memory slot that survives the hash redirect (no page load happens) and, where available, in session storage. When session storage is unavailable, the location and counts still come from memory; only a page reload by hand before signing in loses them, and then the sign-in screen shows no notice and returns to the home page (documented in DOC-009).
-- **FR-105**: Manual Sign out (`Sidebar.tsx::handleLogout`) MUST wait for the logout answer (at most the FR-106 limit), then clear local state and go to the sign-in screen as today, and show the notice of the "Manual Sign out" table in "UI Screens and States" for its result: none on 204; the not-saved notice on 500 `browser_session_end_not_saved`; the error notice on another error answer; the no-answer notice when no answer came. While it waits, a 1008 close or a 401 on this browser does not start `forceLogout`'s own notice. The recovery it names never needs the ended sign-in (R2-MAJ-003).
-- **FR-106**: Each operation the Sign-in section starts (list, End, Try again, Sign out other browsers) and the manual logout MUST end on the client within 15 seconds, counting everything the operation does: the request, the existing CSRF recovery (`http.ts::withCsrfRetry`: its `/state` fetch and the retried request) and any retry. One `AbortSignal` with a 15-second limit is passed to the request, and `withCsrfRetry` forwards it to its recovery fetch and to the retry (today it takes none); after the limit nothing is retried or replayed. Giving up counts as "no answer": the screen never says the action happened or did not happen. After an action with no answer, the section reloads the list once; that reload has the same limit, and if it fails the section shows S5a and does not reload again on its own. A failed first load shows S3. An answer that arrives after the limit is ignored. While a confirmation's request is pending, Escape and Cancel do nothing; the pending state ends at the answer or at the limit (R2-MAJ-006, R3-MAJ-002).
+- **FR-105**: Manual Sign out (`Sidebar.tsx::handleLogout`) MUST wait for the logout answer (at most the FR-106 limit), then clear local state and go to the sign-in screen as today, and show the notice of the "Manual Sign out" table in "UI Screens and States" for its result: none on 204; the error notice on any error answer (including the uncoded 500 of a removal that could not be saved); the no-answer notice when no answer came. While it waits, a 1008 close or a 401 on this browser does not start `forceLogout`'s own notice. The recovery it names never needs the ended sign-in (R2-MAJ-003).
+- **FR-106**: Each operation the Sign-in section starts (list, End, Sign out other browsers) and the manual logout MUST end on the client within 15 seconds, counting everything the operation does: the request, the existing CSRF recovery (`http.ts::withCsrfRetry`: its `/state` fetch and the retried request) and any retry. One `AbortSignal` with a 15-second limit is passed to the request, and `withCsrfRetry` forwards it to its recovery fetch and to the retry (today it takes none); after the limit nothing is retried or replayed. Giving up counts as "no answer": the screen never says the action happened or did not happen. After an action with no answer, the section reloads the list once; that reload has the same limit, and if it fails the section shows S5a and does not reload again on its own. A failed first load shows S3. An answer that arrives after the limit is ignored. While a confirmation's request is pending, Escape and Cancel do nothing; the pending state ends at the answer or at the limit (R2-MAJ-006, R3-MAJ-002).
 
 ---
 
@@ -1443,10 +1405,10 @@ Rules, in order; the first match wins. Only the first 512 bytes of `User-Agent` 
 
 | Issue | Title (short) | How this package handles it | Acceptance | Test (owner) | Build owner | Docs |
 |---|---|---|---|---|---|---|
-| #689 | Web login is single-slot | Closed by this package | FR-076 to FR-096, FR-099, FR-100, FR-105, FR-106 | orders 1–20 (test author) | lane C-BE (backend Opus) | DOC-009 |
-| #1595 | Browser sign-in seems to end an API session | Closed: the cookie-jar reproduction and the bearer cap rows | both #1595 scenarios | order 21 (test author); G-19 | lane C-BE | DOC-009 |
-| #1146 | Ended sign-in loses the unsent message | Closed: straight to sign-in, no error flash, counts of what was not kept or may not have been sent, return to the same place | FR-097, FR-104 | order 28 (test author); G-22 | lane C-FE (frontend Opus) | DOC-009 |
-| #598 | Auth rate limiters are package globals | Carried, fixture isolation only | FR-098 | order 22 (test author) | test author (the fixture is test code) | — (no user-visible effect) |
+| #689 | Web login is single-slot | Closed by this package | FR-076 to FR-096, FR-099, FR-100, FR-105, FR-106 | orders 1–19 (test author) | lane C-BE (backend Opus) | DOC-009 |
+| #1595 | Browser sign-in seems to end an API session | Closed: the cookie-jar reproduction and the bearer cap rows | both #1595 scenarios | order 20 (test author); G-19 | lane C-BE | DOC-009 |
+| #1146 | Ended sign-in loses the unsent message | Closed: straight to sign-in, no error flash, counts of what was not kept or may not have been sent, return to the same place | FR-097, FR-104 | order 27 (test author); G-22 | lane C-FE (frontend Opus) | DOC-009 |
+| #598 | Auth rate limiters are package globals | Carried, fixture isolation only | FR-098 | order 21 (test author) | test author (the fixture is test code) | — (no user-visible effect) |
 
 Confirmation (R2-MIN-004): the Chief Architect confirmed this rider list and the parallel map on 2026-12-03 at 09:54Z — #689, #1595 and #1146 (lane C frontend for #1146), and #598 as test-fixture isolation only. One gate applies: lane C backend and frontend both start now; the contract commit is due 18:00Z on 2026-12-03. File owners inside lane C (R3-MIN-001): `contracts/` — lane C backend, written first (contract commit), the frontend only reads it; `pkg/` (the session store, the auth handlers, both writer pumps, `pkg/fspolicy/secretset.go`) — lane C backend; `src/` and the pages of DOC-009 and DOC-014 — lane C frontend. The parallel map (`/workspace/logs/epic-1519/signin-1096/parallel-map.md`) predates the 11:03Z storage move: its "merge-later" shared-file rows and its `UserConfig` hook line are out of date; the Chief Architect, its owner, updates it.
 
@@ -1454,11 +1416,11 @@ Confirmation (R2-MIN-004): the Chief Architect confirmed this rider list and the
 
 ## Success Criteria
 
-- **SC-007**: With 10 browsers signed in, all 10 answer 200; the 11th sign-in ends exactly the D-5 target (rows 1–13); 1 bcrypt comparison per ordinary request; in 6 of 6 end causes and 5 of 5 socket states the server has closed every socket of the ended sign-in within 5 s, with 1008 delivered on every connection that still carries data.
+- **SC-007**: With 10 browsers signed in, all 10 answer 200; the 11th sign-in ends exactly the D-5 target (rows 1–13); 1 bcrypt comparison per ordinary request; in 6 of 6 end causes and 5 of 5 socket states the server has closed every socket of the ended sign-in within 15 s, with 1008 delivered on every connection that still carries data.
 - **SC-008**: 0 people signed out by the update in the migration test (G-21) and in the failed-migration sequence.
 - **SC-010**: 0 preview, mail or attachment grants of an ended sign-in still serve, across 6 end causes and 3 grant kinds (18 cases); other browsers' grants keep serving (except after a password change).
 - **SC-011**: 0 sockets admitted after an end in the barrier tests; 0 cross-site subresource requests verified (D-15 rows 1–6).
-- **SC-012**: 0 answers of 404 or "already signed out" for an unexpired sign-in whose removal is unsaved; 0 removed sign-ins brought back by any `config.json` writer, in both orders and after a restart (orders 10–11).
+- **SC-012**: 0 answers of 204 or 200 for an end whose removal was not saved; 0 removed sign-ins brought back by any `config.json` writer, in both orders and after a restart (order 10).
 
 ---
 
@@ -1466,11 +1428,11 @@ Confirmation (R2-MIN-004): the Chief Architect confirmed this rider list and the
 
 | Deliverable | How a person or agent reaches it | Check |
 |---|---|---|
-| Sign-in section | Account menu → Settings → Sign-in; Settings search ("browsers", "signed in", "sign out other browsers"); `?tab=signin`; old `?tab=devices` | Playwright opens it all four ways, also at phone width; order 27 |
-| Three endpoints | Called by the Sign-in section; registered with their middleware | order 24 (route table, both modes) |
-| Multi-browser sign-in | Every sign-in path (login, onboarding, platform callback and claim) | orders 1, 17, 18 and the regression rows; G-28 |
-| Ended browser reaches sign-in | Refused request (401) or socket (1008) → `forceLogout` | order 28; Playwright; G-22 |
-| Agent tools | None; no tool or policy change | `grep -rl 'browser-sessions' pkg/sysagent/ pkg/tools/` returns 0 by design; order 25 |
+| Sign-in section | Account menu → Settings → Sign-in; Settings search ("browsers", "signed in", "sign out other browsers"); `?tab=signin`; old `?tab=devices` | Playwright opens it all four ways, also at phone width; order 26 |
+| Three endpoints | Called by the Sign-in section; registered with their middleware | order 23 (route table, both modes) |
+| Multi-browser sign-in | Every sign-in path (login, onboarding, platform callback and claim) | orders 1, 16, 17 and the regression rows; G-28 |
+| Ended browser reaches sign-in | Refused request (401) or socket (1008) → `forceLogout` | order 27; Playwright; G-22 |
+| Agent tools | None; no tool or policy change | `grep -rl 'browser-sessions' pkg/sysagent/ pkg/tools/` returns 0 by design; order 24 |
 
 Where tests run: RED (test author) in `pkg/gateway`, `pkg/gateway/middleware`, `pkg/config`, `pkg/sysagent/tools`; Vitest next to the Sign-in section, the Settings screens and `src/lib`; one Playwright spec file. GREEN runs only these targeted tests through `heavy` under the own-tests rule. CHECK is a different instance. Hands-on UAT on the exact #1519 cut commit is required (gateway WebSocket handlers).
 
@@ -1480,8 +1442,8 @@ Where tests run: RED (test author) in `pkg/gateway`, `pkg/gateway/middleware`, `
 
 | ID | Page | TODO |
 |---|---|---|
-| DOC-009 | `docs/security.md` | Signing in on several browsers: up to 10; the 11th ends the one used longest ago; last use is not kept across a restart, so after a restart browsers not used since then are ended first, earliest sign-in first; 24-hour sign-in; Sign out ends this browser only; how to end a lost device's sign-in; ending a browser also stops its preview links but cannot take back what it downloaded; when the server cannot save an end, the row says "Signed out, not saved", the browser is refused meanwhile, the server tries again every minute, a restart before the save would let it sign in again, and Try again tries to save it now; once that browser's 24 hours have passed it cannot come back at all. Manual Sign out: what the sign-in screen says when the sign-out could not be saved or no answer came, and how to make sure (sign in, then Sign out other browsers). When no answer is received, the screen does not know whether the action happened and says so. Sign-ins are kept in their own file, `browser_sessions.json` in the Omnipus home folder, not in `config.json`; agents cannot read it; do not delete it to sign browsers out (deleting it can bring back the sign-in from before the update; use Sign out other browsers or change the password). Lane C frontend adds this text: "A sign-in lasts 24 hours. Sign-ins made by a version from before 11 November 2026 are not carried over (they had expired weeks ago anyway); if one was still open, sign in again." An ended browser whose page is reloaded by hand without browser storage forgets the counts and its place. Recovery from a stolen sign-in by mode: local — sign in, Sign out other browsers, change the password (ends every sign-in and app token); desktop and hosted — sign in, Sign out other browsers, and secure the omnipus.ai account (no promise that an omnipus.ai password change ends sign-ins here). App tokens from `POST /auth/login` are capped at 10, oldest dropped. What an ended browser sees: the sign-in screen, a count of messages not kept or possibly not sent, and the same place after signing in |
-| DOC-014 | `docs/settings.md` | Add Sign-in to the section list (Security group, after Programs; 13 sections), with its immediate actions (not saved through the Save bar) and their outcomes, including the not-saved row and the stale-list warning; change the old-tab map rows for `signin` and `devices` to Sign-in; replace "Device pairing and signed-in browsers are not in Settings at the moment." with a sentence about device pairing only; add the search terms |
+| DOC-009 | `docs/security.md` | Signing in on several browsers: up to 10; the 11th ends the one used longest ago; last use is not kept across a restart, so after a restart browsers not used since then are ended first, earliest sign-in first; 24-hour sign-in; Sign out ends this browser only; how to end a lost device's sign-in; ending a browser also stops its preview links but cannot take back what it downloaded; when the server cannot save an end, it answers with an error, the ended browser is refused at once and no longer listed, and the server's next successful save removes it for good; if saving keeps failing and the server restarts before any save, that browser can sign in again until its 24 hours have passed. Manual Sign out: what the sign-in screen says when the server answered with an error or no answer came, and how to make sure (sign in, then Sign out other browsers). When no answer is received, the screen does not know whether the action happened and says so. Sign-ins are kept in their own file, `browser_sessions.json` in the Omnipus home folder, not in `config.json`; agents cannot read it; do not delete it to sign browsers out (deleting it can bring back the sign-in from before the update; use Sign out other browsers or change the password). Lane C frontend adds this text: "A sign-in lasts 24 hours. Sign-ins made by a version from before 11 November 2026 are not carried over (they had expired weeks ago anyway); if one was still open, sign in again." An ended browser whose page is reloaded by hand without browser storage forgets the counts and its place. Recovery from a stolen sign-in by mode: local — sign in, Sign out other browsers, change the password (ends every sign-in and app token); desktop and hosted — sign in, Sign out other browsers, and secure the omnipus.ai account (no promise that an omnipus.ai password change ends sign-ins here). App tokens from `POST /auth/login` are capped at 10, oldest dropped. What an ended browser sees: the sign-in screen, a count of messages not kept or possibly not sent, and the same place after signing in |
+| DOC-014 | `docs/settings.md` | Add Sign-in to the section list (Security group, after Programs; 13 sections), with its immediate actions (not saved through the Save bar) and their outcomes, including the stale-list warning; change the old-tab map rows for `signin` and `devices` to Sign-in; replace "Device pairing and signed-in browsers are not in Settings at the moment." with a sentence about device pairing only; add the search terms |
 | DOC-015 | `docs/tools.md` | No change: no tool can read or change sign-ins, and `set_config` keeps refusing `gateway.users`. Recorded so the reviewer does not look for an update |
 
 ---
@@ -1493,11 +1455,11 @@ Where tests run: RED (test author) in `pkg/gateway`, `pkg/gateway/middleware`, `
 | FR-074 | US-8 | Ending another browser; End buttons are named for their browser | signInSection.test | DOC-009 |
 | FR-076 | US-7 | The configuration read never shows sign-ins; The list shows every signed-in browser | TestBrowserSessions_UserAgentLabels (D-16); TestBrowserSessions_ListEndSignOutOthers | DOC-009 |
 | FR-077 | US-7 | One password-strength check per request | TestBrowserSessions_OneBcryptPerRequest (D-6) | — (no user-visible change) |
-| FR-078 | US-7 | The 11th sign-in ends the one used longest ago; Simultaneous sign-ins never exceed the cap | TestBrowserSessions_EvictsLeastRecentlyUsed (D-5) | DOC-009 |
+| FR-078 | US-7 | The 11th sign-in ends the one used longest ago; Simultaneous sign-ins never exceed the cap; A failed save of a new sign-in changes nothing | TestBrowserSessions_EvictsLeastRecentlyUsed (D-5); TestLogin_FailedSaveKeepsState | DOC-009 |
 | FR-079 | US-7 | A sign-in older than its lifetime is refused | TestBrowserSessions_ExpiryEnforcedServerSide (D-6) | DOC-009 |
 | FR-080 | US-8 | Only a signed-in person may use the browser list; The list shows every signed-in browser | TestBrowserSessions_PersonOnly; TestBrowserSessions_RouteTable; TestBrowserSessions_ListEndSignOutOthers | DOC-009 |
 | FR-081 | US-8 | Ending a sign-in without the CSRF header is refused; A request with a bearer token never acts as a browser sign-in | TestBrowserSessions_ListEndSignOutOthers (D-7 rows 9–11); TestBrowserSessions_BearerNeverActsAsBrowser | — (no user-visible change) |
-| FR-082 | US-8 | Ending one sign-in by id; Sign out other browsers needs a browser sign-in; An End whose save fails | TestBrowserSessions_ListEndSignOutOthers (D-7); TestBrowserSessions_EndNotSaved | DOC-009 |
+| FR-082 | US-8 | Ending one sign-in by id; Sign out other browsers needs a browser sign-in; An End whose save fails is refused at once and saved by the next write | TestBrowserSessions_ListEndSignOutOthers (D-7) | DOC-009 |
 | FR-083 | US-7 | A password change ends every sign-in | TestChangePassword_EndsAllBrowsersAndTokens; TestChangePassword_RacesSignIn; G-24 | DOC-009 |
 | FR-084 | US-7 | Ending a sign-in closes its live connection; Every way a sign-in ends closes its live connections; An established socket is closed through its own writer; The live-browser client alone goes to sign-in on 1008; Expiry closes an idle socket; An agent's running turn continues | TestBrowserSessions_EndClosesWebSockets; forcedSignOut.test; G-22 | DOC-009 |
 | FR-085 | US-7 | The sign-in from before the update keeps working | TestBrowserSessions_LegacyMigration; G-21 | DOC-009 |
@@ -1505,14 +1467,14 @@ Where tests run: RED (test author) in `pkg/gateway`, `pkg/gateway/middleware`, `
 | FR-087 (with former FR-101) | US-7 | Sign out ends only this browser; App tokens are not touched; A platform-mode sign-in joins the set; both #1595 scenarios | TestLogout_EndsOnlyThisBrowser; TestBrowserSessions_PlatformSeam; TestLogin_REST1595CookieJars; TestLogin_BearerSurvivesBelowCap; G-28 | DOC-009 |
 | FR-088 | US-7 | Sign-in events are audited | TestBrowserSessions_Audit | — (audit log only) |
 | FR-090 | US-8 | list, End, Sign out other browsers, only-this-browser, already-gone, cannot-load, outcomes, pending scenarios | signInSection.test (D-17); G-23 | DOC-014 |
-| FR-091 | US-7 | After a restart, unused sign-ins go first; A gateway restart keeps every sign-in; Simultaneous sign-ins never exceed the cap; A use racing an eviction is ordered by the registry lock | TestBrowserSessions_RestartEvictionOrder (D-5 rows 8, 10, 11); TestBrowserSessions_MintCountsAsUse (D-5 rows 12, 13) | DOC-009, DOC-014 |
+| FR-091 | US-7 | After a restart, unused sign-ins go first; A gateway restart keeps every sign-in; Simultaneous sign-ins never exceed the cap; A use racing an eviction is ordered by the eviction snapshot | TestBrowserSessions_RestartEvictionOrder (D-5 rows 8, 10, 11); TestBrowserSessions_MintCountsAsUse (D-5 rows 12, 13) | DOC-009, DOC-014 |
 | FR-092 | US-7 | Every way a sign-in ends revokes its preview links; A preview mint racing the end is refused | TestBrowserSessions_EndRevokesPreviewGrants; G-27 | DOC-009 |
 | FR-094 | US-7 | The cross-site read defense covers new and legacy cookies | TestSessionCookie_CrossSiteSubresourceRefused (D-15) | — (no user-visible change) |
 | FR-095 | US-7 | A socket registration racing the end is refused; A preview mint racing the end is refused | TestBrowserSessions_AdmissionAfterEndRefused; TestBrowserSessions_EndRevokesPreviewGrants | — (no user-visible change) |
 | FR-096 | US-7 | The legacy sign-in survives saves and restarts; A legacy entry with no issue time is not carried over; A failed migration write signs nobody out; Ending the legacy sign-in | TestBrowserSessions_LegacyMigration | DOC-009 |
 | FR-097 | US-7 | An ended browser goes straight to sign-in and says what was not sent; A 401 under recheck paints no error before sign-in | forcedSignOut.test; authRecheck.test; G-22 | DOC-009 |
 | FR-098 | US-7 | Eleven sign-ins in one test do not trip a shared limiter | TestAuthLimiters_IsolatedPerTest | — (test-only) |
-| FR-099 (with former FR-102) | US-7 | An End whose save fails…; A pending removal is saved by the next write; Sign out other browsers and Sign out with a failed save; An expired pending removal is gone, not pending; A failed migration write signs nobody out | TestBrowserSessions_EndNotSaved; TestBrowserSessions_LegacyMigration; G-29 | DOC-009, DOC-014 |
+| FR-099 (with former FR-102) | US-7 | An End whose save fails is refused at once and saved by the next write; Sign out other browsers and Sign out with a failed save; A failed migration write signs nobody out | TestBrowserSessions_ListEndSignOutOthers (D-7 rows 12–14); TestBrowserSessions_LegacyMigration | DOC-009 |
 | FR-100 (with former FR-089) | US-7 | No config.json writer can bring a removed sign-in back; Agent tools cannot reach the sign-in file; An unreadable sign-in file signs everybody out; The configuration read never shows sign-ins | TestBrowserSessions_ConfigWritersCannotRestore; TestSecretSet_BrowserSessionsFile; TestGetConfig_NeverServesSessions | DOC-009 |
 | FR-103 | US-8 | Changes to the Settings package | settingsRoute.legacyTabs.test; settingsSearch.test; settingsMap.test | DOC-014 |
 | FR-104 | US-7 | An ended browser goes straight to sign-in and says what was not sent | forcedSignOut.test; G-22 | DOC-009 |
@@ -1526,7 +1488,7 @@ Check: 28 FRs (FR-074, FR-076 to FR-106 without FR-089, FR-093, FR-101 and FR-10
 ## Assumptions
 
 - GitNexus was not connected; the three HIGH rows are **Inferred**. backend-lead runs `impact` on `ResolveUserFromCookie`, `genuineSessionResend`, `PreviewSessionKey`, `WSHandler.writePump` and `BrowserWSHandler.writePump` before editing.
-- The terminal-request design for established sockets follows the existing `wsConn.closeCatchUp` / `closeReq` path (read, not run); that it meets 5 s under a blocked writer is proven only by order 14.
+- The terminal-request design for established sockets follows the existing `wsConn.closeCatchUp` / `closeReq` path (read, not run); that it meets 15 s under a blocked writer (10-second write wait plus the 1-second check) is proven only by order 13.
 - The product holds at most one human account (`GatewayConfig.Users` comment); the set is per account anyway.
 - Socket close reaches the existing WebRTC cleanup (`browser_ws.go::readLoop` calls `detachWebRTCViewer`); verified by reading, not run.
 - A failed `fileutil.WriteFileAtomic` leaves the target file and its modification time unchanged (it writes a temporary file in the same folder and renames it); read in `pkg/fileutil/file.go`, not run.
@@ -1547,17 +1509,17 @@ Check: 28 FRs (FR-074, FR-076 to FR-106 without FR-089, FR-093, FR-101 and FR-10
 - Q: Is #1096 in the Settings package? → A: yes again, as lane C of #1519, one landing (parallel map).
 - Q: How long does a sign-in last? → A: 24 hours; the wireframe sample row is corrected (founder Q112 A).
 - Q: Is last use kept across a restart? → A: no, memory only; after a restart unused sign-ins go first, earliest sign-in first, and the screen and docs say so (founder Q113 B).
-- Q: What does a failed save of an end mean? → A: pending removal: refused at once, shown as not saved, retried; never "already signed out" (C-1, FR-099).
+- Q: What does a failed save of an end mean? → A: refused at once in memory, a plain 500 and an ERROR log, saved by the next successful write; a restart before any save is an accepted risk (Chief Architect checkpoint 1; C-1, FR-099).
 - Q: What happens to unsent chat messages when a browser is ended? → A: not kept, counted in the notice; possibly-sent messages named as such (FR-097). Architect decision within #1146's "kept, or the user is told it could not be kept": keeping text on a browser that may be the lost one is the riskier choice.
 - Q: Where are sign-ins stored? → A: in their own file `browser_sessions.json`, not in `config.json` (Chief Architect ruling 11:03Z, after grill R2-CRIT-001).
 - Q: Is the rider list confirmed? → A: yes, by the Chief Architect at 09:54Z with the parallel map; both lane C sides start now; contract commit due 18:00Z.
-- Q: How does an ended socket get closed? → A: under the registry lock, before the file write: a terminal request to its own writer plus a 3-second write deadline on its connection; closed within 5 s of the end; never written from the revocation path (FR-084).
+- Q: How does an ended socket get closed? → A: under the registry lock, before the file write: a priority terminal request to its own writer; the existing 10-second write wait bounds a write in progress; closed within 15 s of the end; never written from the revocation path (FR-084, Chief Architect checkpoint 1).
+- Q: What does a wrong current password answer? → A: 401 "current password is incorrect", as `HandleChangePassword` does today (Chief Architect checkpoint 1: keep today's answer).
 - Q: Can a sign-in made with the old password survive a password change? → A: no; sign-in and password change hold the same registry lock for their whole operation (C-1 item 2).
-- Q: What if a pending removal expires? → A: expiry wins: not listed, 404, cannot come back (FR-099).
 
 ## Questions for the founder
 
-None open. FQ-5 is moot (Chief Architect 12:31Z; Q142 withdrawn by the PM 12:32Z). No exception: Q4 A and Q112 A both hold; a sign-in without a recorded time is over 3 weeks old (cookie max age 24 h since 4 May, 2e94faabf), so no real browser still holds it. FQ-3 was answered as Q112 A and FQ-4 as Q113 B on 2026-12-03 (`omnipus-coordination/decisions/2026-12-03-founder-answers-q100-q120.md`).
+**FQ-5: founder question pending, built on A** (Chief Architect 12:35Z; the PM asks). A: an old sign-in without a recorded time is refused, so the small group updating straight from a build older than 11 November 2026 signs in once more. B: keep it working with the rare, unbounded extension of the 24 hours; B brings back one rule (the missing time taken from the `config.json` modification time) and its test. FQ-3 was answered as Q112 A and FQ-4 as Q113 B on 2026-12-03 (`omnipus-coordination/decisions/2026-12-03-founder-answers-q100-q120.md`).
 
 ---
 
@@ -1585,9 +1547,9 @@ Review: `/workspace/logs/epic-1519/signin-1096/grill-r1-report.md` (spec blob `6
 
 | Finding | What changed | Section |
 |---|---|---|
-| CRIT-001 Retry can claim an unsaved sign-out | Pending removal state; 500 `browser_session_end_not_saved`, never 404 while pending; retry saves; drain by any write of the set and a one-minute retry; saved-but-not-refreshed counts as done; password change and eviction write first; restart limit stated; fault tests incl. restart | C-1 "Ending is ordered", contract, Storage; FR-082, FR-099, FR-100, FR-102; D-7 rows 12–15; four new scenarios; G-29; T11; SC-012 |
+| CRIT-001 Retry can claim an unsaved sign-out | A state for unsaved ends with its own coded 500 and a timed retry (removed at Chief Architect checkpoint 1: now a plain 500, saved by the next write); saved-but-not-refreshed counts as done; password change and eviction write first; restart limit stated; fault tests incl. restart | C-1 "Ending is ordered", contract, Storage; FR-082, FR-099, FR-100, FR-102; D-7 rows 12–15; four new scenarios; G-29; T11; SC-012 |
 | MAJ-001 Failed migration cannot keep a missing issue time | Derived `id` from the hash; missing `issued_at` = file modification time; same values over failed starts; residual stated | C-1 Migration; FR-085, FR-096; D-6 row 5; dated-once scenario |
-| MAJ-002 WebSocket contract named an HTTP 401 | 1008 close through the existing refusal path for both sockets; reconnect refused after upgrade; asyncapi description corrected; real-client and 1006 control tests | Integration Boundaries; C-1 table; FR-084; live-connection scenario; order 28 |
+| MAJ-002 WebSocket contract named an HTTP 401 | 1008 close through the existing refusal path for both sockets; reconnect refused after upgrade; asyncapi description corrected; real-client and 1006 control tests | Integration Boundaries; C-1 table; FR-084; live-connection scenario; order 27 |
 | MAJ-003 Platform recovery assumed local mode | Mode-specific recovery; no omnipus.ai password promise; seam test plus G-28 | T6; FR-083, FR-101; platform scenario; DOC-009 |
 | MAJ-004 #1146 narrowed to a draft | Queued, failed, unconfirmed and typed messages; no error flash; neutral notice; return to the same place | FR-097, FR-104; #1146 scenario outline; G-22; Riders |
 | MAJ-005 D-15 lacked Sec-Fetch-Dest | Header tuples per destination; 401 / anonymous stated; document and fetch controls | D-15; FR-094; contract GET 401 |
@@ -1612,22 +1574,22 @@ Review: `/workspace/logs/epic-1519/signin-1096/grill-r2-report.md` (spec at `667
 
 | Finding | What changed | Section |
 |---|---|---|
-| R2-CRIT-001 Config writers can restore a removed sign-in | Sign-ins move to their own file `browser_sessions.json` (one reader and writer, 0600, atomic, one lock); the session store never writes `config.json`; round-1 FR-100 (SaveConfig copies sessions), "other writers keep the subtree" and `configMu` in the lock order deleted; barrier test over the real loader, repair, migration, struct save and Settings save, both orders, restart; agent tools denied the file; an unreadable file signs everybody out and never revives the old slot | C-1 Storage, "Ending is ordered"; FR-078, FR-089, FR-100, FR-102; T11b, T12; orders 11, 25; scenarios |
-| R2-CRIT-002 Handshake helpers used on established sockets | Two paths: handshake refusal keeps `refuseWSAuth`; an established socket gets a non-blocking terminal request read first by its own writer (like `closeCatchUp`), plus a forced close at 4 s; no socket I/O under the registry lock; server-side termination within 5 s, 1008 delivery best effort; tests for streaming, blocked writer, ping, five sockets, full live-browser buffer, race detector | C-1 "Ending is ordered" item 5; FR-084; Integration Boundaries; order 14; SC-007 |
+| R2-CRIT-001 Config writers can restore a removed sign-in | Sign-ins move to their own file `browser_sessions.json` (one reader and writer, 0600, atomic, one lock); the session store never writes `config.json`; round-1 FR-100 (SaveConfig copies sessions), "other writers keep the subtree" and `configMu` in the lock order deleted; barrier test over the real loader, repair, migration, struct save and Settings save, both orders, restart; agent tools denied the file; an unreadable file signs everybody out and never revives the old slot | C-1 Storage, "Ending is ordered"; FR-078, FR-089, FR-100, FR-102; T11b, T12; orders 10, 24; scenarios |
+| R2-CRIT-002 Handshake helpers used on established sockets | Two paths: handshake refusal keeps `refuseWSAuth`; an established socket gets a non-blocking terminal request read first by its own writer (like `closeCatchUp`), plus a forced close at 4 s; no socket I/O under the registry lock; server-side termination within a fixed bound (15 s since checkpoint 1), 1008 delivery best effort; tests for streaming, blocked writer, ping, five sockets, full live-browser buffer, race detector | C-1 "Ending is ordered" item 5; FR-084; Integration Boundaries; order 13; SC-007 |
 | R2-MAJ-001 Unrelated save moves the legacy anchor | Old fields stay untouched in `config.json`; the derivation runs only while the new file is missing; a saved new file fixes the value for good; the one remaining case (new file unwritable, `config.json` rewritten, restart) is founder question FQ-5, recommended option A, stated in DOC-009; restart tests for both cases | C-1 Migration; FR-085, FR-096; D-6 row 5; dated-once scenario |
-| R2-MAJ-002 Live-browser client ignores 1008 | Lane C frontend changes `BrowserLiveWsConnection._createSocket` to call `forceLogout` without painting the error frame; client-alone test with a 1006 control; the false round-1 claim corrected | Existing Codebase Context; Integration Boundaries; FR-084; new scenario; order 28 |
-| R2-MAJ-003 Manual Sign out has no unsaved journey | Result-specific notices on the sign-in screen; recovery without the ended sign-in; ordering rule against `forceLogout`; seven orderings tested | UI "Manual Sign out" table; FR-105; US-8 AS9; scenario; order 30; DOC-009 |
-| R2-MAJ-004 Error flash during the auth recheck | Bounded "checking sign-in" state with a 5-second limit; error components show loading during it; existing safeguards kept | FR-097; scenario; order 31 |
-| R2-MAJ-005 Storage denial loses disclosure | Counts and place kept in a memory slot across the hash redirect; storage denial crossed with the unsent states; only a manual reload loses them, documented | FR-104; #1146 rows; order 28; DOC-009 |
-| R2-MAJ-006 Pending dialog has no exit | 15-second client limit, then "no answer" and reconciliation; Escape and Cancel inert while pending, Escape works when idle; late answers ignored | S4; Accessibility; FR-106; pending scenario; order 26 |
+| R2-MAJ-002 Live-browser client ignores 1008 | Lane C frontend changes `BrowserLiveWsConnection._createSocket` to call `forceLogout` without painting the error frame; client-alone test with a 1006 control; the false round-1 claim corrected | Existing Codebase Context; Integration Boundaries; FR-084; new scenario; order 27 |
+| R2-MAJ-003 Manual Sign out has no unsaved journey | Result-specific notices on the sign-in screen; recovery without the ended sign-in; ordering rule against `forceLogout`; seven orderings tested | UI "Manual Sign out" table; FR-105; US-8 AS9; scenario; order 29; DOC-009 |
+| R2-MAJ-004 Error flash during the auth recheck | Bounded "checking sign-in" state with a 5-second limit; error components show loading during it; existing safeguards kept | FR-097; scenario; order 30 |
+| R2-MAJ-005 Storage denial loses disclosure | Counts and place kept in a memory slot across the hash redirect; storage denial crossed with the unsent states; only a manual reload loses them, documented | FR-104; #1146 rows; order 27; DOC-009 |
+| R2-MAJ-006 Pending dialog has no exit | 15-second client limit, then "no answer" and reconciliation; Escape and Cancel inert while pending, Escape works when idle; late answers ignored | S4; Accessibility; FR-106; pending scenario; order 25 |
 | R2-MAJ-007 D-15 row 6 wrong | Row 6 states today's clear-only, zero compares, no re-send through the real guard and route | D-15 row 6; regression table |
-| R2-MAJ-008 Mint-time last use undefined | Issuance counts as use; `last_used_at` description aligned; barrier for use against eviction; D-5 rows 12, 13 | FR-091; `BrowserSession.last_used_at`; scenarios; order 32 |
-| R2-MIN-001 Expired pending removal | Expiry first: not listed, 404, cannot come back; SC-012 qualified | C-1 item 1; FR-099; D-7 row 15; scenario; SC-012 |
-| R2-MIN-002 Wording overclaims | "Try again to save the change now"; "no answer was received"; the text depends on whether the reload worked | UI tables; D-17; S3; non-behaviors |
+| R2-MAJ-008 Mint-time last use undefined | Issuance counts as use; `last_used_at` description aligned; barrier for use against eviction; D-5 rows 12, 13 | FR-091; `BrowserSession.last_used_at`; scenarios; order 31 |
+| R2-MIN-001 Expired unsaved end | Expiry first: not listed, 404, cannot come back; SC-012 qualified (the unsaved-end state was removed at checkpoint 1) | C-1 item 1; FR-099; D-7 row 15; scenario; SC-012 |
+| R2-MIN-002 Wording overclaims | save-again wording (removed at checkpoint 1); "no answer was received"; the text depends on whether the reload worked | UI tables; D-17; S3; non-behaviors |
 | R2-MIN-003 Stale files and channel text | Real planted-cookie test files; asyncapi `channels.browser.description` added to the contract change | Existing Codebase Context; C-1 table; regression table |
 | R2-MIN-004 Rider confirmation | Chief Architect confirmation 09:54Z recorded; one gate: both sides start now, contract commit due 18:00Z | Header; Riders |
 | R2-OBS-001 Return routing | Reuse `captureLoginReturn` / `consumeLoginReturn`; no pairing machinery added | FR-104 |
-| Grill notes | `password_change` in the audit scenario; D-14 ids are live candidates; D-16 512-byte boundary rows; D-17 no-answer-plus-failed-refresh, repeated not-saved and timeout rows; password change order with two files | scenarios; D-14, D-16, D-17; C-1 item 2; order 33 |
+| Grill notes | `password_change` in the audit scenario; D-14 ids are live candidates; D-16 512-byte boundary rows; D-17 no-answer-plus-failed-refresh, repeated unsaved-end rows (removed at checkpoint 1) and timeout rows; password change order with two files | scenarios; D-14, D-16, D-17; C-1 item 2; order 32 |
 
 ## Grill round-3 correction log (2026-12-03)
 
@@ -1635,13 +1597,29 @@ Review: `/workspace/logs/epic-1519/signin-1096/grill-r3-report.md` (head `1862f4
 
 | Finding | What changed | Section |
 |---|---|---|
-| R3-CRIT-001 Password change races sign-in | Local sign-in and password change hold the session registry lock for their whole operation (password check and every write); lock order registry → `configMu`; wrong current password changes nothing; password change now ends sign-ins in memory first like End (pending on a failed file write); both interleavings tested | C-1 item 2; FR-083, FR-095; scenario outline; order 33 |
-| R3-CRIT-002 Forced close armed after the file write | Close happens under the registry lock at the moment of ending, before the file write: terminal request to the socket's own writer plus a 3-second write deadline on its network connection (no I/O, no timer; the round-2 4-second timer is deleted); expiry: check once a second, 5 s counted from `issued_at + 24 h`; tests with the file write held and worst-phase expiry with a blocked writer; authentication reads the published set and never waits for the lock | C-1 items 1, 4, 5, 6; FR-084; order 14; scenarios |
+| R3-CRIT-001 Password change races sign-in | Local sign-in and password change hold the session registry lock for their whole operation (password check and every write); lock order registry → `configMu`; wrong current password changes nothing; password change now ends sign-ins in memory first like End (refused in memory on a failed file write); both interleavings tested | C-1 item 2; FR-083, FR-095; scenario outline; order 32 |
+| R3-CRIT-002 Forced close armed after the file write | Close happens under the registry lock at the moment of ending, before the file write: terminal request to the socket's own writer plus a write deadline on its network connection (no I/O, no timer; the round-2 4-second timer is deleted; that deadline was removed at checkpoint 1); expiry: check once a second, the bound counted from `issued_at + 24 h` (15 s since checkpoint 1); tests with the file write held and worst-phase expiry with a blocked writer; authentication reads the published set and never waits for the lock | C-1 items 1, 4, 5, 6; FR-084; order 13; scenarios |
 | R3-MAJ-001 Wrong FQ-5 bound | Real rule: refused from the newly derived time + 24 h; extension = new minus previous derived time; no overall cap while failed write, settings save and restart repeat; boundary and repeated cases; founder answer A recorded; lifetime clause qualified; plain-words docs line for lane C frontend | C-1 Migration; FR-096; dated-once scenario; scope boundary; header; DOC-009 |
-| R3-MAJ-002 CSRF recovery not bounded | 15 seconds is operation-wide: one signal forwarded through `withCsrfRetry` to its `/state` fetch and the retry; no replay after the limit; one reconciliation reload only, then S5a | FR-106; pending scenario; orders 26, 30 |
+| R3-MAJ-002 CSRF recovery not bounded | 15 seconds is operation-wide: one signal forwarded through `withCsrfRetry` to its `/state` fetch and the retry; no replay after the limit; one reconciliation reload only, then S5a | FR-106; pending scenario; orders 25, 29 |
 | R3-MAJ-003 Deletion documented as sign-out | Deletion is not a sign-out (it re-runs the migration); docs say so; honest test | C-1 Storage; DOC-009; unreadable-file scenario |
-| R3-MAJ-004 Invented `code` on the error frame | Generated `ErrorFrame` (`type`, `message`) plus close 1008, the same shape as the handshake; no contract change | C-1 item 5; FR-084; Integration Boundaries; order 14 |
+| R3-MAJ-004 Invented `code` on the error frame | Generated `ErrorFrame` (`type`, `message`) plus close 1008, the same shape as the handshake; no contract change | C-1 item 5; FR-084; Integration Boundaries; order 13 |
 | R3-MIN-001 Parallel map not reconciled | Lane C file owners stated in the spec; the map's out-of-date rows named for its owner (Chief Architect) | Riders |
 | R3-MIN-002 Wrong class name | `BrowserLiveWsConnection._createSocket` everywhere | Existing Codebase Context; Integration Boundaries; scenario; FR-084 |
 | Simplicity | FR-089 → FR-100, FR-093 → FR-086, FR-101 → FR-087, FR-102 → FR-099; the round-2 forced-close timer removed | Functional Requirements; Traceability |
-| Chief Architect 12:31Z (after round 3) | The FQ-5 extension is designed out: an old hash without `session_issued_at` is not migrated and is refused like an expired sign-in; the file-time rule, its residual, the `os.Chtimes` case and the FQ-5 docs line are deleted; FQ-5 is moot | C-1 Migration; FR-085, FR-096; D-6 row 5; scenario "A legacy entry with no issue time is not carried over"; DOC-009; header; Questions for the founder |
+| Chief Architect 12:31Z (after round 3) | The FQ-5 extension is designed out: an old hash without `session_issued_at` is not migrated and is refused like an expired sign-in; the file-time rule, its residual, the `os.Chtimes` case and the FQ-5 docs line are deleted; Chief Architect 12:35Z: FQ-5 goes to the founder, built on A (B = that rule and its test back) | C-1 Migration; FR-085, FR-096; D-6 row 5; scenario "A legacy entry with no issue time is not carried over"; DOC-009; header; Questions for the founder |
+
+## Chief Architect checkpoint-1 log (2026-12-03)
+
+Record: `omnipus-coordination/decisions/2026-12-03-ca-1096-checkpoint1.md` (`54dcdb7`), verdict "fits, with these changes"; grill round 4 (`/workspace/logs/epic-1519/signin-1096/grill-r4-report.md`) is settled by it. Applied as one edit; the requirement count stays 28 (FR-099 rewritten, none added or removed).
+
+| Finding | What changed | Section |
+|---|---|---|
+| R4-CRIT-001 A normal write replaces the extra close deadline | The extra deadline step is deleted; close is only the priority terminal request the writer already reads; the bound is the existing 10-second write wait plus the 1-second check, so "within 15 s" everywhere | C-1 item 5, Promise; asyncapi text (C-1 table); T1; FR-084; Integration Boundaries; AS7; scenarios; G-22; SC-007; order 13 |
+| R4-CRIT-002 Expiry waits behind a file write | The expiry check reads the published set and closes through the socket registry's own lock, never under the session registry lock | C-1 item 4; FR-084; expiry scenario; constraints |
+| R4-MAJ-001 Lock-free assertion | Oracle is now "the socket-I/O goroutine does not hold or acquire the session registry lock" (lock hooks); the global lock-availability assertion is removed | socket scenario outline; constraints; order 13 |
+| R4-MAJ-002 Lock-free auth against last use | Last use is a per-entry atomic value in memory only, never under the registry lock, never written; eviction reads a snapshot under the lock | C-1 "Ending is ordered" lead; FR-091; eviction race scenario; constraints |
+| R4-MAJ-003 A failed browser write evicts an app token | A failed write of a sign-in leaves no half state: memory and both files keep the previous state, 500, no app token lost; the developer picks the write order | C-1 item 2; FR-078; new scenario; order 20; constraints |
+| Simplicity (Chief Architect) | The whole unsaved-end machinery is removed: the `BrowserSession` flag, its coded 500 with a count, the never-404 rule, the timed retry (also for the migration), the not-saved row and its save-again button, notices, D-7 row 15, D-17 rows 11 and 11a, test order 10 (later orders renumbered), G-29 and the expired-unsaved scenario. A failed save of an end answers today's uncoded 500 "Signed out, but the change could not be saved", logs an ERROR and keeps the id refused in memory; the next successful write saves it. Accepted risk stated: failing disk plus restart | C-1 contract, paths, bodies, items 1–2, Migration; T11; US-7 AS11; UI; FR-078, FR-082, FR-090, FR-096, FR-099, FR-105, FR-106; D-7, D-17; SC-012; DOC-009, DOC-014; traceability |
+| R4-MIN-001 Wrong-password status | Keep today's answer. The handler answers 401 "current password is incorrect" (`rest_auth.go::HandleChangePassword`, pinned by `rest_auth_test.go::TestHandleChangePassword_WrongCurrentPassword`, declared 401 in `contracts/openapi.yaml`), so the spec now says 401; no behaviour change | C-1 item 2; Clarifications |
+| R3-MIN-001 (carried) Parallel map | Already fixed on main; nothing to change here | — |
+| UI wording that follows | The error texts for End and Sign out other browsers no longer say "could not be signed out" (a failed save does sign the browser out): "Ending <label> answered with an error. The list below shows the current state." and "Signing out other browsers answered with an error. The list below shows the current state."; the list is reloaded | UI outcome table; D-17 rows 3, 4, 9, 9a |
