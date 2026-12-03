@@ -10,6 +10,8 @@
 // fetched (ruling 2). Over the limit the pane says so and offers the original
 // as a download.
 
+import { Suspense, lazy } from 'react'
+import { SpinnerGap } from '@phosphor-icons/react'
 import type { LibraryEntry } from '@/lib/api'
 import { LibraryPdfPreview } from './LibraryPdfPreview'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
@@ -18,15 +20,19 @@ import { OFFICE_PREVIEW_MAX_BYTES, OFFICE_TOO_LARGE_MESSAGE } from './OfficeRend
 import { WordPreview } from './WordPreview'
 import { PptxPreview } from './PptxPreview'
 
+// The Excel viewer draws in the page (ruling 4), so its libraries (reader,
+// viewer, formula parser) load only when a workbook opens.
+const XlsxPreview = lazy(() => import('./XlsxPreview'))
+
 export type OfficeFormat = 'docx' | 'xlsx' | 'pptx'
 export type OfficeViewer = 'renderer' | 'libreoffice'
 
-/** The per-format code switch. Excel stays on LibreOffice until its viewer
- *  (XlsxPreview, lane A2) is wired in here. */
+/** The per-format code switch. Setting a format back to 'libreoffice' returns
+ *  it to today's path (the per-format rollback). */
 export const OFFICE_VIEWER: Readonly<Record<OfficeFormat, OfficeViewer>> = {
   docx: 'renderer',
   pptx: 'renderer',
-  xlsx: 'libreoffice',
+  xlsx: 'renderer',
 }
 
 export function officeFormatOf(name: string): OfficeFormat | null {
@@ -64,7 +70,20 @@ export function OfficePreview({ workspaceId, entry, onDownload }: OfficePreviewP
     case 'pptx':
       return <PptxPreview workspaceId={workspaceId} entry={entry} onDownload={onDownload} />
     case 'xlsx':
-      // Unreachable while OFFICE_VIEWER.xlsx is 'libreoffice' (handled above).
-      return <LibraryPdfPreview workspaceId={workspaceId} entry={entry} source="office-pdf" />
+      return (
+        <Suspense
+          fallback={
+            <div
+              className="flex flex-1 items-center justify-center gap-[var(--space-2)] text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]"
+              data-testid="xlsx-preview-loading"
+            >
+              <SpinnerGap className="h-4 w-4 animate-spin" aria-hidden />
+              <span>Opening {entry.name}…</span>
+            </div>
+          }
+        >
+          <XlsxPreview workspaceId={workspaceId} entry={entry} onDownload={onDownload} />
+        </Suspense>
+      )
   }
 }
