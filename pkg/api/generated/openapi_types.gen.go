@@ -24229,7 +24229,7 @@ type PackageItemRow struct {
 	// NewId Result only. The item's ID on this install.
 	NewId *string `json:"new_id,omitempty"`
 
-	// OpenTarget Result only. Where the "Open" action goes; absent means no action.
+	// OpenTarget Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
 	OpenTarget *PackageItemRowOpenTarget `json:"open_target,omitempty"`
 
 	// Owner Ref of the owning row (owned parts such as an agent's memory); the row is shown nested under it.
@@ -24281,7 +24281,7 @@ type PackageItemRowAction string
 // PackageItemRowAgentKind Agent rows only.
 type PackageItemRowAgentKind string
 
-// PackageItemRowOpenTarget Result only. Where the "Open" action goes; absent means no action.
+// PackageItemRowOpenTarget Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
 type PackageItemRowOpenTarget string
 
 // PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).

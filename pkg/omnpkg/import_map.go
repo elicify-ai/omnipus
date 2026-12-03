@@ -98,12 +98,11 @@ func (im *importMapper) warn(code, msg string, items []string) {
 // filtered/tightened, legacy fields dropped with warnings, provider and
 // max_tool_iterations checks against the target).
 //
-// renames is the merged rename map of every kind's plan (base S7); at most
-// one is passed. It is variadic only so the landed B1/B2 callers compile
-// unchanged; a caller with a map passes exactly one. Interface commit: the
-// map is accepted and not applied yet, which equals the result for empty
-// maps (base logic applies it).
-func MapAgentForImport(record []byte, sourceID string, target ImportTarget, renames ...ImportRenames) (*AgentPlan, error) {
+// renames is the merged rename map of every kind's plan (base S7); callers
+// with no renames pass ImportRenames{} (CA answer 1, 3 Dec). Interface
+// commit: the map is accepted and not applied yet, which equals the result
+// for empty maps (base logic applies it).
+func MapAgentForImport(record []byte, sourceID string, target ImportTarget, renames ImportRenames) (*AgentPlan, error) {
 	var probe map[string]any
 	if err := json.Unmarshal(record, &probe); err != nil || probe == nil {
 		return nil, newErr(CodeInvalidElement, "element", sourceID, "reason", "agent.json is not a JSON object")

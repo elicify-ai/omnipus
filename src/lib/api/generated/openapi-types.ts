@@ -15610,7 +15610,7 @@ export interface components {
             /** @description Review and result. The MCP server address-check disclosure applies to this item. */
             address_check?: boolean;
             /**
-             * @description Result only. Where the "Open" action goes; absent means no action.
+             * @description Preview and result. Where the item lives on this install: on a result row, where the "Open" action goes; on a preview row, the place the outcome-unknown text names (base GB-14, B6 RQ5). Absent means no action and no place.
              * @example skills
              * @enum {string}
              */
@@ -25426,7 +25426,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid). */
+            /** @description The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -25505,7 +25505,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageExportPlan"];
                 };
             };
-            /** @description agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents. */
+            /** @description The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots), the body is not valid JSON, or it has an unknown property. */
             400: {
                 headers: {
                     [name: string]: unknown;

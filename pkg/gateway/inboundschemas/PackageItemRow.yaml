@@ -183,7 +183,11 @@ properties:
       - workspace
       - skills
       - mcp_servers
-    description: Result only. Where the "Open" action goes; absent means no action.
+    description: >
+      Preview and result. Where the item lives on this install: on a result
+      row, where the "Open" action goes; on a preview row, the place the
+      outcome-unknown text names (base GB-14, B6 RQ5). Absent means no
+      action and no place.
     example: skills
   exclude_effect:
     type: string
