@@ -403,8 +403,14 @@ function consumeNewChatEntryHold(workspaceId: string, linked: string | null | un
   const hold = newChatEntryHold
   if (!hold || hold.workspaceId !== workspaceId) return false
   newChatEntryHold = null
+  if (linked) return false
   const { activeSessionId, newChatKey } = useSessionStore.getState()
-  return !linked && activeSessionId === null && newChatKey === hold.key
+  // K is still the open new chat: not sent yet (null), or its first message
+  // is on its way under the '__pending' placeholder (Open and send, #1930
+  // review), or its receipt already arrived and the open chat is the one
+  // saved from K (the K->S alias).
+  if (activeSessionId === null || activeSessionId === '__pending') return newChatKey === hold.key
+  return useDraftStore.getState().keyBySession[activeSessionId] === hold.key
 }
 
 async function execute(workspaceId: string, linkedSessionId?: string): Promise<void> {
