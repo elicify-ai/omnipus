@@ -49,6 +49,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { XlsxPreview, xlsxErrorMessage } from './XlsxPreview'
 import { OFFICE_VIEWER } from './OfficePreview'
+import { LibraryDownloadCard } from './LibraryDownloadCard'
+import { buildXlsxBytes } from './testdata/xlsxTestBytes'
 import type { LibraryEntry } from '@/lib/api'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -364,14 +366,33 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
     const d1 = painted.closest('[role="gridcell"]') as HTMLElement | null
     expect(d1, 'the computed cell draws inside a gridcell').not.toBeNull()
     expect(showsFill(d1!, 'C6EFCE'), 'Scores!D1 shows the final C6EFCE fill').toBe(true)
-    const c1 = screen.getAllByRole('gridcell').find((el) => showsFill(el, 'FFC7CE'))
-    expect(c1, 'a C-range cell carries the FFC7CE fill').not.toBeUndefined()
+    // BY POSITION (round 2): Scores!C1 is the gridcell at data-r=0, data-c=2
+    // (the viewer numbers both from 0) — not "some cell somewhere with this
+    // fill", which would pass with the fill on any cell of the sheet.
+    const c1 = document.querySelector<HTMLElement>('[data-r="0"][data-c="2"]')
+    expect(c1, 'Scores!C1 draws as the gridcell at row 0, column C').not.toBeNull()
+    expect(showsFill(c1!, 'FFC7CE'), 'Scores!C1 shows the FFC7CE fill at its own position').toBe(true)
+    // The viewer draws the font colour inline on the cell or a child run
+    // element; jsdom normalizes to rgb().
+    const fontEl = [c1!, ...Array.from(c1!.querySelectorAll<HTMLElement>('[style*="color"]'))].find((el) =>
+      /rgb\(156,\s*0,\s*6\)|#9c0006|9c0006/i.test(el.style.color),
+    )
+    expect(fontEl, `Scores!C1 shows the 9C0006 font colour at its position (cell or child), got "${c1!.style.color}"`).not.toBeUndefined()
     expect(c1!.textContent, 'the painted cell still shows its own value, not blanks').not.toBe('')
   })
 
-  it('switching files re-reads: the new workbook draws and the old sheet is gone', async () => {
+  it('switching files re-reads: a DIFFERENT workbook draws and the old sheet is gone (round 2)', async () => {
+    // Two DIFFERENT workbooks: the old version returned the same fixture for
+    // every path, so the row passed even if the component never re-read and
+    // simply re-rendered the first sheet. The new workbook is built here with
+    // a value (777) that exists in neither committed fixture, so the only way
+    // it can display is a real second read.
+    const alt = await buildXlsxBytes({ sheets: [{ name: 'Other', rows: [[777]] }] })
     const spy = await downloadSpy()
-    spy.mockImplementation(async () => ({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' }))
+    spy.mockImplementation(((wsId: string, path: string) => {
+      if (path === 'books/two.xlsx') return Promise.resolve({ data: alt.buffer.slice(0) as ArrayBuffer, version: 'v1:etag' })
+      return Promise.resolve({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' })
+    }) as typeof import('@/lib/api').downloadLibraryFileVersioned)
     const { view } = renderXlsx({ ...XLSX_ENTRY, name: 'one.xlsx', path: 'books/one.xlsx' })
     await screen.findByText('1360', undefined, { timeout: 10_000 })
     view.rerender(
@@ -383,10 +404,12 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
         />
       </QueryClientProvider>,
     )
+    const drawn = await screen.findAllByText('777', undefined, { timeout: 10_000 })
     expect(
-      await screen.findByText('179', undefined, { timeout: 10_000 }),
-      'the workbook re-draws for the new entry',
-    ).toBeInTheDocument()
+      drawn.some((el) => el.closest('[role="gridcell"]')),
+      'the workbook re-draws for the new entry — 777 exists only in the second file (the formula bar shows it too)',
+    ).toBe(true)
+    expect(screen.queryByText('1360'), 'the first sheet is gone, not stacked under the new one').toBeNull()
     expect(screen.queryByTestId('office-preview-error')).toBeNull()
   })
 
@@ -395,6 +418,7 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
     const gateA = new Promise<{ data: ArrayBuffer; version: string }>((res) => {
       releaseA = res
     })
+    const alt = await buildXlsxBytes({ sheets: [{ name: 'Late', rows: [[888]] }] })
     const spy = await downloadSpy()
     spy.mockImplementation(((_ws: string, path: string) => {
       if (path === 'books/slow.xlsx') return gateA
@@ -412,12 +436,37 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
       </QueryClientProvider>,
     )
     expect(await screen.findByText('1360', undefined, { timeout: 10_000 })).toBeInTheDocument()
-    // The old read's bytes arrive after the abort; the component must drop
-    // them (signal.aborted) — the new sheet stays, no error card, no crash.
-    releaseA({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' })
+    // The old read's bytes arrive after the abort — DIFFERENT bytes (round 2:
+    // the old version released the same fixture, so a wrong draw of the old
+    // file was indistinguishable from the kept sheet). The component must
+    // drop them (signal.aborted): the late workbook's 888 never appears.
+    releaseA({ data: alt.buffer.slice(0) as ArrayBuffer, version: 'v1:etag' })
     await new Promise((r) => setTimeout(r, 30))
     expect(screen.queryByTestId('office-preview-error'), 'no error from a dropped late read').toBeNull()
+    expect(screen.queryByText('888'), 'the late workbook never draws').toBeNull()
     expect(screen.getAllByText('1360'), 'the new sheet is the only content').toHaveLength(1)
+  })
+
+  it('a network failure names the neutral preview_failed sentence, never the unsupported one (F7)', async () => {
+    const spy = await downloadSpy()
+    spy.mockImplementation(() => Promise.reject(new Error('Network unavailable. Check your connection.')))
+    renderXlsx({ ...XLSX_ENTRY, name: 'gone.xlsx', path: 'books/gone.xlsx' })
+    const card = await screen.findByTestId('office-preview-error')
+    expect(card.textContent, 'the error itself is stated honestly').toContain('Network unavailable')
+    // The neutral sentence lives on the download card the pane shows beside
+    // the error — reason preview_failed (F7), never the unsupported one.
+    expect(screen.getByTestId('library-download-card').textContent).toContain(
+      'Download the original file to open it in another application.',
+    )
+    expect(screen.getByTestId('library-download-card').textContent).not.toContain('no inline preview for this file type')
+  })
+
+  it('the download card itself renders the neutral preview_failed sentence (F7)', () => {
+    render(<LibraryDownloadCard entry={XLSX_ENTRY} reason="preview_failed" onDownload={vi.fn()} />)
+    expect(screen.getByTestId('library-download-card').textContent).toContain(
+      'Download the original file to open it in another application.',
+    )
+    expect(screen.getByTestId('library-download-card').textContent).not.toContain('no inline preview for this file type')
   })
 
   it('a fetch failure keeps Try again; pressing it re-reads and the sheet appears', async () => {

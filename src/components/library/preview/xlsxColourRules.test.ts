@@ -387,4 +387,40 @@ describe('applyColourRules — kinds that are not drawn stay undrawn (X-9, X-B8,
     expect(r2['C2']).toBeUndefined()
     expect(onSkipped2).toHaveBeenCalledWith(rule, 'unavailable-operand')
   })
+
+  it('a style-only cellIs rule is reported (style-only) and its stopIfTrue still applies (round 2, F-sfh)', () => {
+    // Priority 1 matches but its dxf has no fill/font this preview draws
+    // (bold, borders, ...); it still MATCHES, so the red rule below it must
+    // stay stopped — A1 looks unchanged and the notice names the rule.
+    const styleOnly: ColourRule = { kind: 'cellIs', priority: 1, stopIfTrue: true, sqref: 'A1', operator: 'greaterThan', formulae: ['0'] }
+    const red: ColourRule = { kind: 'cellIs', priority: 2, sqref: 'A1', operator: 'greaterThan', formulae: ['0'], fill: 'FF0000' }
+    const onSkipped = vi.fn()
+    const r = applyColourRules(rules(styleOnly, red), cells(['A1', 7]), { onSkipped })
+    expect(r['A1'], 'nothing paints: the style-only rule matched and stopped the red one').toBeUndefined()
+    expect(onSkipped, 'the style-only rule is reported so the notice can name it').toHaveBeenCalledWith(styleOnly, 'style-only')
+  })
+
+  it('the colour budget: rule 1 draws in full, rule 2 does not, one budget skip (round 2, CA ruling 4.3)', () => {
+    // Two 10,000-cell rules. The landed tick counts every VISITED cell (the
+    // cell loop ticks before the in-area check) and reads the clock every
+    // 4,096 visits: rule 1's pass alone visits all 20,000 cells (checks at
+    // 4,096 / 8,192 / 12,288 / 16,384 — all in time), so the stop must land
+    // on rule 2's first check at 24,576. Discrepancy noted to the lead: the
+    // scenario's "out on the 3rd check" would stop DURING rule 1 under these
+    // tick semantics, not between the rules. What the ruling pins — one
+    // clean stop, earlier rules' colours kept, one notice — is asserted.
+    const bigCells: CellIn[] = []
+    for (let n = 1; n <= 10_000; n++) bigCells.push({ ref: `A${n}`, value: 7 })
+    for (let n = 1; n <= 10_000; n++) bigCells.push({ ref: `B${n}`, value: 7 })
+    const first: ColourRule = { kind: 'cellIs', priority: 1, sqref: 'A1:A10000', operator: 'greaterThan', formulae: ['0'], fill: '00B050' }
+    const second: ColourRule = { kind: 'cellIs', priority: 2, sqref: 'B1:B10000', operator: 'greaterThan', formulae: ['0'], fill: 'FF0000' }
+    let checks = 0
+    const onSkipped = vi.fn()
+    const r = applyColourRules(rules(first, second), bigCells, { outOfTime: () => ++checks >= 6, onSkipped })
+    expect(r['A1'], 'rule 1 drew in full before the budget said out').toEqual({ fill: '00B050' })
+    expect(r['A10000']).toEqual({ fill: '00B050' })
+    expect(r['B1'], 'rule 2 is not drawn after the stop').toBeUndefined()
+    expect(onSkipped, 'one budget skip, naming the rule that was being drawn').toHaveBeenCalledTimes(1)
+    expect(onSkipped).toHaveBeenCalledWith(second, 'budget')
+  })
 })

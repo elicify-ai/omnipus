@@ -468,4 +468,63 @@ describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () =>
       expect.any(Number),
     )
   })
+
+  it('N1: a too-deep chain met from another sheet is not cached as failed — Data fills, and Summary refills to 200 (sfh r1)', () => {
+    // The round-1 bug: Summary!A1 = Data!D200 walked the 199-deep running
+    // balance, hit the depth limit, and the cascade CACHED D136..D200 as
+    // failed, so the Data sheet then showed them as formula text for good.
+    // The fix: a too-deep failure is not cached; Data calculates every cell
+    // (D200 = 200), and a Summary refill sees the same 200.
+    const dataCells: Cell[] = [cell('D1', 1)]
+    for (let n = 2; n <= 200; n++) dataCells.push(fcell(`D${n}`, `D${n - 1}+1`))
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        { name: 'Summary', usedRows: 1, usedCols: 1, cells: [fcell('A1', 'Data!D200')] },
+        { name: 'Data', usedRows: 200, usedCols: 4, cells: dataCells },
+      ],
+    }
+    const calc = createWorkbookCalculation(wb)
+    calc.fillSheet('Summary')
+    const data = calc.fillSheet('Data')
+    expect(data.values['D200'], 'the deepest cell of the running balance calculates').toBe(200)
+    for (let n = 2; n <= 200; n += 41) {
+      expect(data.values[`D${n}`], `D${n} was not left cached as failed from the Summary pass`).toBeDefined()
+    }
+    const summary = calc.fillSheet('Summary')
+    expect(summary.values['A1'], 'the refilled Summary shows the same 200').toBe(200)
+  })
+
+  it('a 200-cell loop ENDS: every cell falls to formula text with reason cycle or dependency (X-B3)', () => {
+    const loopCells: Cell[] = [fcell('A1', 'A200+1')]
+    for (let n = 2; n <= 200; n++) loopCells.push(fcell(`A${n}`, `A${n - 1}+1`))
+    const wb: XlsxWorkbookInput = { sheets: [{ name: 'Loop', usedRows: 200, usedCols: 1, cells: loopCells }] }
+    const r = fillMissingFormulaResults(wb, 'Loop')
+    expect(r.formulaTextRefs, 'every loop cell shows its formula text — the pass ended, not hung').toHaveLength(200)
+    for (const ref of r.formulaTextRefs) {
+      expect(['cycle', 'dependency'], `${ref} names a cycle-shaped reason, got ${String(r.reasons[ref])}`).toContain(
+        r.reasons[ref],
+      )
+    }
+    expect(Object.keys(r.values), 'no loop cell produced a value').toHaveLength(0)
+  })
+
+  it('a 1,000-deep chain calculates to A1 = 1000 (calculateDeep goes deepest-first, X-B1)', () => {
+    const chainCells: Cell[] = [cell('A1000', 1)]
+    for (let n = 1; n <= 999; n++) chainCells.push(fcell(`A${n}`, `A${n + 1}+1`))
+    const wb: XlsxWorkbookInput = { sheets: [{ name: 'Deep', usedRows: 1000, usedCols: 1, cells: chainCells }] }
+    const r = fillMissingFormulaResults(wb, 'Deep')
+    expect(r.values['A1'], 'the 999 additions resolve to 1000').toBe(1000)
+    expect(r.formulaTextRefs, 'nothing fell to formula text').toHaveLength(0)
+  })
+
+  it('SUM(A2:XFD1000) is a range-too-large read (the whole-width clamp passes 4,000,000 cells)', () => {
+    // 249 used rows (A2..A250 of the clamp) x 16,384 columns = 4,079,616
+    // cells — over the cap the CA kept at 4,000,000 (ruling section 4).
+    const wb: XlsxWorkbookInput = {
+      sheets: [{ name: 'Wide', usedRows: 250, usedCols: 16_384, cells: [fcell('A1', 'SUM(A2:XFD1000)')] }],
+    }
+    const r = fillMissingFormulaResults(wb, 'Wide')
+    expect(r.reasons['A1'], 'the whole-width range is refused, not read').toBe('range-too-large')
+    expect(r.values['A1']).toBeUndefined()
+  })
 })
