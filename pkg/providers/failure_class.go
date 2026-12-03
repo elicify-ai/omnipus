@@ -107,6 +107,13 @@ func networkFailureReason(err error) string {
 		return FailureReasonTimedOut
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
 		return FailureReasonConnectionDropped
+	case errors.Is(err, io.EOF):
+		// §14.1: a connection the server closed (FIN) before the response
+		// headers, or during a 200 stream, is a dropped connection like a
+		// reset one; net/http reports it as io.EOF ("failed to read from
+		// server: EOF"). A failed attempt never carries a clean end of
+		// stream: that is a success, never classified.
+		return FailureReasonConnectionDropped
 	}
 	return networkReasonFromText(strings.ToLower(err.Error()))
 }
@@ -127,7 +134,8 @@ func networkReasonFromText(msg string) string {
 		strings.Contains(msg, "client.timeout exceeded"), strings.Contains(msg, "deadline exceeded"):
 		return FailureReasonTimedOut
 	case strings.Contains(msg, "connection reset by peer"), strings.Contains(msg, "broken pipe"),
-		strings.Contains(msg, "unexpected eof"), strings.Contains(msg, "goaway"), strings.Contains(msg, "stream error:"):
+		strings.Contains(msg, "unexpected eof"), strings.Contains(msg, "goaway"), strings.Contains(msg, "stream error:"),
+		msg == "eof", strings.HasSuffix(msg, ": eof"):
 		return FailureReasonConnectionDropped
 	}
 	return ""
