@@ -78,4 +78,20 @@ describe('prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling sectio
     // blanks, not the rule).
     expect(prepared.workbook.sheets[0].rows[0]?.[0]?.style?.fill, 'A1 (1 > 0) still paints').toBe('FFEB9C')
   })
+
+  it('the colour budget surfaces its notice line through prepareXlsx (CA ruling 4.3, round 2 item e)', async () => {
+    // One shared budget for formulas and colours. The fake clock runs out at
+    // the first check after the start: piece 1's only formula (B1 = 1/0)
+    // burns the budget, and piece 2 then draws no rules at all — the notice
+    // says colour rules are not shown from that point on.
+    let calls = 0
+    const clock = (): number => (calls++ === 0 ? 0 : 1000)
+    const prepared = await prepareXlsx(await buildXlsxBytes(sparseRuleSpec()), { budgetMs: 50, clock })
+    expect(prepared.formulas.stoppedAt, 'piece 1 stopped on the exhausted budget').not.toBeNull()
+    expect(
+      prepared.notShown,
+      `the budget notice must be present; got: ${JSON.stringify(prepared.notShown)}`,
+    ).toContain('The preview ran out of time while colouring cells, so colour rules are not shown from that point on.')
+    expect(prepared.workbook.sheets[0].rows[5]?.[0]?.style?.fill, 'A6 gets no colour once time is out').toBeUndefined()
+  })
 })
