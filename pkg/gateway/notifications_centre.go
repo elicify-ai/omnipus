@@ -262,9 +262,13 @@ func (a *restAPI) HandleNotificationPreferences(w http.ResponseWriter, r *http.R
 }
 
 func (a *restAPI) patchNotificationPreferences(w http.ResponseWriter, r *http.Request, username string) {
+	// Always schema-validated, whatever gateway.validate_inbound says: the
+	// required base_revision is the update's lost-update guard (§9.2), and a
+	// plain decode would read a missing one as 0 — a fresh file's revision —
+	// and apply the update. Unknown members are refused the same way.
 	var body gen.NotificationPreferencesUpdate
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body); err != nil {
-		jsonErr(w, http.StatusBadRequest, "invalid request body")
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if !decodeAndValidate(w, r, "NotificationPreferencesUpdate", &body, true) {
 		return
 	}
 	upd := preferencesUpdateFromWire(body)
