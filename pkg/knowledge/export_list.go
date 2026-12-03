@@ -30,8 +30,8 @@ type WorkspaceKnowledgeBase struct {
 // folder with a marker FOLDER (never a link or a file of that name) at its
 // root. A knowledge base is one folder, so it is not searched further (a
 // nested marker is not a second base, FR-026). Links are never followed, so a
-// mounted folder is never listed (mounts are out of this landing, Q-B6-1),
-// and .git folders are not searched. No depth or count limit: an export must
+// folder linked into work/ (a mounted folder) is never listed, and .git
+// folders are not searched. No depth or count limit: an export must
 // see the whole tree. A folder that cannot be listed is an error, not a quiet
 // "no". A workspace whose work tree was never made has none.
 func ListWorkspaceKnowledgeBases(home, workspaceID string) ([]WorkspaceKnowledgeBase, error) {
