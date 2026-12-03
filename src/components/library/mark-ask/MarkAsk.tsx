@@ -14,8 +14,11 @@
 // an in-flight send is aborted (M-12). There is no preview token in this
 // design (static host page, Chief Architect ruling), so no expiry case.
 //
-// The picture of the marked area is out until the founder decides (Chief
-// Architect ruling): the ask carries the file, the place and the request.
+// No picture (founder, Q136, 3 Dec 10:54Z): the ask is text only — file,
+// place, a context line where it helps (Word: text around the selection;
+// PowerPoint: the shape's name), the marked content as text (Excel: the cell
+// values; PowerPoint: the shape's text; Word: the place line quotes it) and
+// the request (Chief Architect, 3 Dec 10:59Z).
 //
 // Renders into the nearest positioned ancestor (the composer is anchored to
 // its bottom, like the annotate popover).
@@ -29,7 +32,7 @@ import { useSessionStore } from '@/store/session'
 import { PreviewHeaderPortal } from '../preview/previewHeaderSlot'
 import { useMarkAskEnabled } from './markAskGate'
 import { MARK_BRIDGE_SOURCE, parseHostMarkMessage, type ParentMarkMessage } from './markBridge'
-import { formatExcelPlace, formatPptxPlace, formatWordPlace } from './place'
+import { capMarkedContent, formatExcelContent, formatExcelPlace, formatPptxContext, formatPptxPlace, formatWordContext, formatWordPlace } from './place'
 import { EXCEL_TOO_LARGE_MESSAGE, WORD_TOO_LONG_MESSAGE, isExcelSelectionTooLarge, isWordSelectionTooLong } from './limits'
 import { MarkAskComposer } from './MarkAskComposer'
 import { MarkAskDriftError, submitMarkAsk } from './submitMarkAsk'
@@ -43,8 +46,10 @@ export interface MarkAskProps {
   /** Word / PowerPoint: the render frame's window once the document is
    *  drawn; null while it is not. */
   frameWindow?: Window | null
-  /** Excel: the viewer's current selection (onSelectionChange). */
-  excelSelection?: { sheet: string; range: string } | null
+  /** Excel: the viewer's current selection (onSelectionChange) and the
+   *  displayed values of its cells, row by row (the marked content sent as
+   *  text; Chief Architect, Q136). Keep `values` stable per selection. */
+  excelSelection?: { sheet: string; range: string; values?: ReadonlyArray<ReadonlyArray<string>> } | null
 }
 
 export const MARK_ASK_HINT: Record<MarkAskFormat, string> = {
@@ -56,6 +61,10 @@ export const NO_SHAPE_HINT = 'There is no shape there. Click a shape to mark it.
 
 interface Mark {
   place: string
+  /** Context line sent with the place ('' = none). */
+  context: string
+  /** The marked content as text ('' = none). */
+  content: string
   /** Set when the mark is over a limit (M-10): shown, never sent. */
   limit: string | null
 }
@@ -92,8 +101,8 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
     [frameWindow],
   )
 
-  const takeMark = useCallback((place: string, limit: string | null) => {
-    setMark({ place, limit })
+  const takeMark = useCallback((place: string, context: string, content: string, limit: string | null) => {
+    setMark({ place, context, content, limit })
     setHint(null)
     setSend({ phase: 'idle' })
     setAnnouncement(limit ? `${limit}` : `Marked: ${place}`)
@@ -136,10 +145,10 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
       if (message.type === 'no-shape') {
         setHint(NO_SHAPE_HINT)
       } else if (message.type === 'marked-shape') {
-        takeMark(formatPptxPlace(message.slide, message.shapeId), null)
+        takeMark(formatPptxPlace(message.slide, message.shapeId), formatPptxContext(message.name), capMarkedContent(message.text), null)
       } else {
         const tooLong = isWordSelectionTooLong(message.length)
-        takeMark(formatWordPlace(message.text), tooLong ? WORD_TOO_LONG_MESSAGE : null)
+        takeMark(formatWordPlace(message.text), formatWordContext(message.before, message.text, message.after), '', tooLong ? WORD_TOO_LONG_MESSAGE : null)
       }
     }
     window.addEventListener('message', onMessage)
@@ -149,10 +158,12 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
   // Excel: the viewer's selection is the mark; a new selection replaces it.
   const sheet = excelSelection?.sheet
   const range = excelSelection?.range
+  const values = excelSelection?.values
   useEffect(() => {
     if (!marking || format !== 'xlsx' || sheet === undefined || range === undefined) return
-    takeMark(formatExcelPlace(sheet, range), isExcelSelectionTooLarge(range) ? EXCEL_TOO_LARGE_MESSAGE : null)
-  }, [marking, format, sheet, range, takeMark])
+    const tooLarge = isExcelSelectionTooLarge(range)
+    takeMark(formatExcelPlace(sheet, range), '', !tooLarge && values ? formatExcelContent(values) : '', tooLarge ? EXCEL_TOO_LARGE_MESSAGE : null)
+  }, [marking, format, sheet, range, values, takeMark])
 
   // The frame went away (reload, Try again): marking cannot continue there.
   useEffect(() => {
@@ -181,7 +192,7 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
     abortRef.current = controller
     setSend({ phase: 'sending' })
     try {
-      await submitMarkAsk({ entry, place, request, sessionId, agentId: activeAgentId ?? '', workspaceId, signal: controller.signal })
+      await submitMarkAsk({ entry, place, context: mark.context || undefined, content: mark.content || undefined, request, sessionId, agentId: activeAgentId ?? '', workspaceId, signal: controller.signal })
       if (controller.signal.aborted) return
       abortRef.current = null
       const sentTo = `Sent to ${sessionTitle(queryClient, sessionId)}.`
@@ -242,6 +253,8 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
       {marking && mark && (
         <MarkAskComposer
           place={mark.place}
+          context={mark.context}
+          content={mark.content}
           sending={send.phase === 'sending'}
           blocked={mark.limit !== null}
           error={mark.limit ?? failed?.message ?? null}

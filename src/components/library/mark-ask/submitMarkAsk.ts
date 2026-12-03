@@ -1,7 +1,7 @@
 // submitMarkAsk — sends a mark-and-ask request to the chat (#2054 stage 4,
 // part-stage4.md M-7 / M-11 / M-12). The working precedent is the browser
 // annotate flow (src/lib/browserAnnotate.ts::submitAnnotation): freeze the
-// target, refuse before anything is uploaded, then hand one message to the
+// target, refuse before anything is sent, then hand one message to the
 // send pipeline pinned to the frozen chat (src/lib/bound-send.ts::sendToChat).
 //
 // Order, each step refusing with one honest sentence:
@@ -11,27 +11,22 @@
 //   4. not connected                -> refuse
 //   5. the file changed, or is gone, since the preview opened (the light
 //      directory-listing check, M-11) -> MarkAskDriftError
-//   6. upload the attachment, when there is one (one upload, one media ref)
-//   7. send, pinned to the session captured in step 1
+//   6. send the text, pinned to the session captured in step 1
 //
-// The picture of the marked area is out of stage 4 until the founder decides
-// (Chief Architect ruling): the preview passes no `file`, so step 6 is skipped
-// and the ask is text only. The optional `file` keeps M-7's one-upload path
-// for the day a picture is added; nothing in this module makes one.
+// No picture and no upload (founder, Q136, 3 Dec 10:54Z: no picture in
+// stage 4; the text carries enough for the agent). The ask is one text
+// message: file, place, context, marked content, request
+// (composeAskMessage.ts).
 //
 // Aborting `signal` (pane closed, file switched) rejects with an AbortError at
-// any step and aborts an in-flight upload, so no message ever lands without
-// what it was meant to carry.
+// any step, so nothing is sent after the person left the file.
 
-import { uploadFiles } from '@/lib/api'
 import { fetchLibraryEntries } from '@/lib/api/library'
 import type { LibraryEntry } from '@/lib/api'
-import { mediaRefURL } from '@/lib/library-attachment'
 import { modelChoiceNow, sendToChat, SEND_TEXT } from '@/lib/bound-send'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { useDraftStore } from '@/store/chat/drafts'
-import type { DraftFile } from '@/store/chat/drafts'
 import { loadedSessionWorkspaceId } from '@/store/chat/slices/outbound-lifecycle'
 import { useSessionStore } from '@/store/session'
 import { composeAskMessage } from './composeAskMessage'
@@ -43,7 +38,6 @@ export const MARK_ASK_TEXT = {
   notConnected: SEND_TEXT.notConnected,
   changed: 'This file changed since you opened it. Refresh the preview and mark it again.',
   gone: 'This file is no longer here. It was deleted or renamed since you opened it.',
-  uploadFailed: 'Upload failed, so nothing was sent. Try again.',
 } as const
 
 /** The target chat already has a turn running: sendMessage would silently
@@ -60,8 +54,11 @@ export interface SubmitMarkAskParams { // not-wire-format: local params of the s
   entry: LibraryEntry
   place: string
   request: string
-  /** Optional attachment; the stage-4 preview passes none (see header). */
-  file?: File
+  /** Extra text that pins the place down (Word: the text around the
+   *  selection; PowerPoint: the shape's name). Optional. */
+  context?: string
+  /** The marked content as text (cell values, the shape's text). Optional. */
+  content?: string
   /** The chat that receives the ask, captured when Send is pressed. */
   sessionId: string
   agentId: string
@@ -111,22 +108,7 @@ async function checkNotChanged(entry: LibraryEntry, workspaceId: string): Promis
   }
 }
 
-async function uploadOne(file: File, sessionId: string, workspaceId: string, signal?: AbortSignal): Promise<DraftFile> {
-  let ref: string | undefined
-  let contentType: string | undefined
-  try {
-    const result = await uploadFiles(sessionId, [file], workspaceId, signal)
-    ref = result.files[0]?.ref
-    contentType = result.files[0]?.content_type
-  } catch (err) {
-    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err
-    throw new Error(MARK_ASK_TEXT.uploadFailed, { cause: err })
-  }
-  if (!ref) throw new Error(MARK_ASK_TEXT.uploadFailed)
-  return { kind: 'uploaded', id: ref, ref, workspaceId, name: file.name, mime: contentType ?? file.type, previewUrl: mediaRefURL(ref) }
-}
-
-export async function submitMarkAsk({ entry, place, request, file, sessionId, agentId, workspaceId, signal }: SubmitMarkAskParams): Promise<void> {
+export async function submitMarkAsk({ entry, place, request, context, content, sessionId, agentId, workspaceId, signal }: SubmitMarkAskParams): Promise<void> {
   throwIfAborted(signal)
   if (!sessionId || !agentId) throw new Error(MARK_ASK_TEXT.noChat)
   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT.busy)
@@ -141,15 +123,12 @@ export async function submitMarkAsk({ entry, place, request, file, sessionId, ag
   // A turn may have started while the listing was read.
   if (sessionBusy(sessionId)) throw new MarkAskBusyError(MARK_ASK_TEXT.busy)
 
-  const files = file ? [await uploadOne(file, sessionId, workspaceId, signal)] : []
-  throwIfAborted(signal)
-
   await sendToChat('Library mark and ask', {
-    text: composeAskMessage({ path: entry.path, place, request }),
+    text: composeAskMessage({ path: entry.path, place, context, content, request }),
     sessionId,
     agentId,
     workspaceId,
-    files,
+    files: [],
     ...(model ? { model } : {}),
   })
 }

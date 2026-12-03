@@ -2,8 +2,10 @@
 // part-stage4.md M-6 / M-11 / M-13). Shaped like the annotate flow's popover
 // (src/components/browser/BrowserLiveAnnotatePopover.tsx): anchored to the
 // bottom of the preview, the auto-filled place line (editable), a required
-// request, Cancel and Send. No picture row: the picture of the marked area is
-// out until the founder decides (Chief Architect ruling).
+// request, Cancel and Send. No picture (founder, Q136): the context line and
+// the marked content that travel with the place (Word: text around the
+// selection; PowerPoint: the shape's name and text; Excel: the cell values)
+// are shown read-only, shortened, so the person sees what is sent.
 //
 // - Send is disabled until the request has content, and while sending.
 // - While sending every control is disabled and Send shows progress
@@ -22,6 +24,10 @@ import { Textarea } from '@/components/ui/textarea'
 export interface MarkAskComposerProps {
   /** The auto-filled place line; a new mark replaces it. */
   place: string
+  /** Read-only context line sent with the place; omitted when empty. */
+  context?: string
+  /** Read-only marked content sent with the place; omitted when empty. */
+  content?: string
   sending: boolean
   /** The reason the last send failed, or why the mark cannot be sent. */
   error?: string | null
@@ -35,7 +41,7 @@ export interface MarkAskComposerProps {
 
 const FOCUSABLE = 'input:not([disabled]), textarea:not([disabled]), button:not([disabled])'
 
-export function MarkAskComposer({ place, sending, error, blocked = false, onCancel, onSubmit, onRefresh }: MarkAskComposerProps) {
+export function MarkAskComposer({ place, context, content, sending, error, blocked = false, onCancel, onSubmit, onRefresh }: MarkAskComposerProps) {
   const [placeText, setPlaceText] = useState(place)
   const [request, setRequest] = useState('')
   const rootRef = useRef<HTMLFormElement>(null)
@@ -93,6 +99,16 @@ export function MarkAskComposer({ place, sending, error, blocked = false, onCanc
         data-testid="mark-ask-place"
         className="mt-[var(--space-1)] h-8 text-[length:var(--type-utility-xs-size)]"
       />
+      {context && (
+        <p data-testid="mark-ask-context" className="mt-[var(--space-1)] line-clamp-2 break-words text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+          Context: {context}
+        </p>
+      )}
+      {content && (
+        <p data-testid="mark-ask-content" className="mt-[var(--space-1)] line-clamp-2 whitespace-pre-line break-words text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+          Content: {content}
+        </p>
+      )}
       <label htmlFor={requestId} className="mt-[var(--space-2)] block text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
         Request
       </label>

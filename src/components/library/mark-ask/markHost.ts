@@ -13,6 +13,8 @@
 // - Word: the browser's own text selection inside the document is the mark,
 //   taken when the pointer or a key is released (keyboard selection works);
 //   a selection that already exists when marking starts is taken at once.
+//   The text just around it travels too, so the agent finds the right place
+//   without a picture (founder, Q136).
 // - PowerPoint: a click is hit-tested against the slide's shapes; the
 //   smallest shape containing the point wins (hitTest.ts). The click does not
 //   reach the deck (no link is followed while marking).
@@ -22,17 +24,47 @@
 
 import './markHost.css'
 import { pickShapeAtPoint, type MarkAskShapeRect } from './hitTest'
-import { MARK_BRIDGE_SOURCE, MARK_TEXT_MAX, parseParentMarkMessage, type HostMarkMessage } from './markBridge'
-import { formatPptxPlace, formatWordPlace } from './place'
+import { MARK_BRIDGE_SOURCE, MARK_CONTEXT_MAX, MARK_TEXT_MAX, SHAPE_NAME_MAX, parseParentMarkMessage, type HostMarkMessage } from './markBridge'
+import { MARK_CONTENT_MAX, formatPptxPlace, formatWordPlace } from './place'
 
 /** The parts of the PowerPoint renderer's parsed deck this module reads
  *  (structurally the renderer's PresentationData). */
 export interface MarkHostPresentation {
   width: number
   height: number
-  slides: ReadonlyArray<{
-    nodes: ReadonlyArray<{ id: string; hidden?: boolean; position: { x: number; y: number }; size: { w: number; h: number } }>
-  }>
+  slides: ReadonlyArray<{ nodes: ReadonlyArray<MarkHostNode> }>
+}
+
+interface MarkHostTextBody {
+  paragraphs: ReadonlyArray<{ runs: ReadonlyArray<{ text: string }> }>
+}
+
+/** A slide node as the renderer parses it: a shape carries `textBody`, a
+ *  table carries `rows` of cells with their own `textBody`. */
+export interface MarkHostNode {
+  id: string
+  name?: string
+  hidden?: boolean
+  position: { x: number; y: number }
+  size: { w: number; h: number }
+  textBody?: MarkHostTextBody
+  rows?: ReadonlyArray<{ cells: ReadonlyArray<{ textBody?: MarkHostTextBody }> }>
+}
+
+function bodyText(body: MarkHostTextBody | undefined): string {
+  if (!body) return ''
+  return body.paragraphs.map((paragraph) => paragraph.runs.map((run) => run.text).join('')).join('\n')
+}
+
+/** The shape's own text as the file holds it (Chief Architect, Q136: the
+ *  marked content travels as text). A table gives one line per row, cells
+ *  separated by " | ". Cut to MARK_CONTENT_MAX + 1 so the parent can mark
+ *  the cut. Empty for a picture, chart or group. */
+export function shapeText(node: MarkHostNode): string {
+  const text = node.rows
+    ? node.rows.map((row) => row.cells.map((cell) => bodyText(cell.textBody).replace(/\n/g, ' ')).join(' | ')).join('\n')
+    : bodyText(node.textBody)
+  return text.slice(0, MARK_CONTENT_MAX + 1)
 }
 
 export type MarkHostOptions =
@@ -44,7 +76,8 @@ const MARKING_CLASS = 'omnipus-marking'
 
 function post(message: HostMarkMessage): void {
   // The parent's origin cannot be named from an opaque-origin frame; '*' is
-  // the stage-1 host's posture. Only the marked text or the shape id crosses.
+  // the stage-1 host's posture. Only the marked text, the text around it, or
+  // the shape's id, name and text cross.
   window.parent.postMessage(message, '*')
 }
 
@@ -66,12 +99,34 @@ function makeBox(label: string): HTMLElement {
 }
 
 /** Shapes of one slide in slide coordinates; hidden shapes cannot be marked. */
-export function slideShapes(presentation: MarkHostPresentation, index: number): Array<MarkAskShapeRect & { id: string }> {
+export function slideShapes(presentation: MarkHostPresentation, index: number): Array<MarkAskShapeRect & { id: string; node: MarkHostNode }> {
   const slide = presentation.slides[index]
   if (!slide) return []
   return slide.nodes
     .filter((node) => !node.hidden)
-    .map((node) => ({ id: node.id, x: node.position.x, y: node.position.y, w: node.size.w, h: node.size.h }))
+    .map((node) => ({ id: node.id, node, x: node.position.x, y: node.position.y, w: node.size.w, h: node.size.h }))
+}
+
+const BLOCK = 'p, li, td, th, h1, h2, h3, h4, h5, h6'
+
+/** The text just before and after a Word selection, within the paragraph
+ *  (or table cell, list item, heading) that holds each end, so the agent can
+ *  find a phrase that occurs more than once (no picture, founder Q136). */
+export function selectionContext(range: Range, root: HTMLElement): { before: string; after: string } {
+  const blockOf = (node: Node): Node => {
+    const el = node instanceof Element ? node : node.parentElement
+    const block = el?.closest(BLOCK)
+    return block && root.contains(block) ? block : root
+  }
+  const beforeRange = document.createRange()
+  beforeRange.selectNodeContents(blockOf(range.startContainer))
+  beforeRange.setEnd(range.startContainer, range.startOffset)
+  const afterRange = document.createRange()
+  afterRange.selectNodeContents(blockOf(range.endContainer))
+  afterRange.setStart(range.endContainer, range.endOffset)
+  const before = beforeRange.toString()
+  const after = afterRange.toString()
+  return { before: before.slice(Math.max(0, before.length - MARK_CONTEXT_MAX)), after: after.slice(0, MARK_CONTEXT_MAX) }
 }
 
 /** Installs marking for one drawn document; returns the uninstall. */
@@ -93,12 +148,13 @@ export function installMarkHost(options: MarkHostOptions): () => void {
     const full = selection.toString()
     if (full.trim().length === 0) return
     const text = full.slice(0, MARK_TEXT_MAX)
+    const { before, after } = selectionContext(range, root)
     const rect = range.getBoundingClientRect()
     clearBox()
     box = makeBox(formatWordPlace(text.length < full.length ? `${text}…` : text))
     placeBox(box, rect.left + window.scrollX, rect.top + window.scrollY, rect.width, rect.height)
     document.body.appendChild(box)
-    post({ source: MARK_BRIDGE_SOURCE, type: 'marked-text', text, length: full.length })
+    post({ source: MARK_BRIDGE_SOURCE, type: 'marked-text', text, length: full.length, before, after })
   }
 
   const onShapeClick = (event: MouseEvent) => {
@@ -125,7 +181,7 @@ export function installMarkHost(options: MarkHostOptions): () => void {
     box = makeBox(formatPptxPlace(index + 1, shape.id))
     placeBox(box, shape.x * scale, shape.y * scale, shape.w * scale, shape.h * scale)
     wrapper.appendChild(box)
-    post({ source: MARK_BRIDGE_SOURCE, type: 'marked-shape', slide: index + 1, shapeId: shape.id })
+    post({ source: MARK_BRIDGE_SOURCE, type: 'marked-shape', slide: index + 1, shapeId: shape.id, name: (shape.node.name ?? '').slice(0, SHAPE_NAME_MAX), text: shapeText(shape.node) })
   }
 
   const onRelease = () => {
