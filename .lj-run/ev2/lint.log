@@ -1,0 +1,29 @@
+level=warning msg="The linter 'gomodguard' is deprecated (since v2.12.0) due to: new major version. Replaced by gomodguard_v2."
+level=warning msg="Suggested new configuration:\nlinters:\n  enable:\n    - gomodguard_v2\n"
+pkg/omnpkg/stable_read.go:85:6: the error type name `linkErr` should conform to the `xxxError` format (errname)
+type linkErr struct{ name string }
+     ^
+pkg/omnpkg/large_stable_open_test.go:214:5: shadow: declaration of "err" shadows declaration at line 210 (govet)
+	if err := os.WriteFile(filepath.Join(dir, "notes", "day", "file.md"), []byte("edited"), 0o600); err != nil {
+	   ^
+pkg/omnpkg/large_stable_open_test.go:223:5: shadow: declaration of "err" shadows declaration at line 210 (govet)
+	if err := os.Remove(leaf); err != nil {
+	   ^
+pkg/omnpkg/stable_read.go:62:8: shadow: declaration of "err" shadows declaration at line 61 (govet)
+	if _, err := splitRel(rel); err != nil {
+	      ^
+pkg/omnpkg/host.go:19:11: the interface has more than 10 methods: 15 (interfacebloat)
+type Host interface {
+          ^
+pkg/omnpkg/kinds.go:56:15: the interface has more than 10 methods: 11 (interfacebloat)
+type ItemKind interface {
+              ^
+pkg/omnpkg/stable_open_unix.go:67:10: S1016: should convert le (type linkErr) to linkInfo instead of using struct literal (staticcheck)
+		return linkInfo{name: le.name}, nil
+		       ^
+7 issues:
+* errname: 1
+* govet: 3
+* interfacebloat: 2
+* staticcheck: 1
+exit=1

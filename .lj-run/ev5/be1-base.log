@@ -1,0 +1,119 @@
+=== RUN   TestBaseInterfaceShape
+=== RUN   TestBaseInterfaceShape/ItemKind_S3
+=== RUN   TestBaseInterfaceShape/KindInfo_KindPlan_KindCapture_S3
+=== RUN   TestBaseInterfaceShape/Host_S4_and_WorkspaceAccess
+=== RUN   TestBaseInterfaceShape/Selection_S5
+=== RUN   TestBaseInterfaceShape/Journal_S8
+=== RUN   TestBaseInterfaceShape/Renames_S7
+=== RUN   TestBaseInterfaceShape/Streaming_S6
+=== RUN   TestBaseInterfaceShape/Manifest_fields_S2
+=== RUN   TestBaseInterfaceShape/ItemRow_S10_mirrors_PackageItemRow
+=== RUN   TestBaseInterfaceShape/Registry_S3
+=== RUN   TestBaseInterfaceShape/Kind_order_owned_after_owner
+=== RUN   TestBaseInterfaceShape/Error_codes_2_4
+=== RUN   TestBaseInterfaceShape/No_mounted_folders_Q124
+=== RUN   TestBaseInterfaceShape/Generated_Go_carries_Part2
+=== RUN   TestBaseInterfaceShape/Generated_TS_carries_Part2
+=== RUN   TestBaseInterfaceShape/DBASE7_examples_decode_strictly
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/memory_plan_maps_another_agent_through_TargetOf
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/workspace_collect_leaves_out_an_excluded_member
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/work_files_item_carries_owner_target_and_owner_qualified_id
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/skill_plan_reads_a_replace_decision
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_connector_writes_once_and_checkpoints_each
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_persistence_none_is_refused_unknown_stays_applying
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/owned_cleaner_runs_for_an_agent_without_memory
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/L_U_check_then_mark_then_remove
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/bundle_file_sha256_matches_its_capture
+--- PASS: TestBaseInterfaceShape (0.31s)
+    --- PASS: TestBaseInterfaceShape/ItemKind_S3 (0.00s)
+    --- PASS: TestBaseInterfaceShape/KindInfo_KindPlan_KindCapture_S3 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Host_S4_and_WorkspaceAccess (0.00s)
+    --- PASS: TestBaseInterfaceShape/Selection_S5 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Journal_S8 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Renames_S7 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Streaming_S6 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Manifest_fields_S2 (0.00s)
+    --- PASS: TestBaseInterfaceShape/ItemRow_S10_mirrors_PackageItemRow (0.00s)
+    --- PASS: TestBaseInterfaceShape/Registry_S3 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Kind_order_owned_after_owner (0.00s)
+    --- PASS: TestBaseInterfaceShape/Error_codes_2_4 (0.00s)
+    --- PASS: TestBaseInterfaceShape/No_mounted_folders_Q124 (0.01s)
+    --- PASS: TestBaseInterfaceShape/Generated_Go_carries_Part2 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Generated_TS_carries_Part2 (0.30s)
+    --- PASS: TestBaseInterfaceShape/DBASE7_examples_decode_strictly (0.00s)
+    --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/memory_plan_maps_another_agent_through_TargetOf (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/workspace_collect_leaves_out_an_excluded_member (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/work_files_item_carries_owner_target_and_owner_qualified_id (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/skill_plan_reads_a_replace_decision (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_connector_writes_once_and_checkpoints_each (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_persistence_none_is_refused_unknown_stays_applying (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/owned_cleaner_runs_for_an_agent_without_memory (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/L_U_check_then_mark_then_remove (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/bundle_file_sha256_matches_its_capture (0.00s)
+=== RUN   TestBaseSafeFileName
+--- PASS: TestBaseSafeFileName (0.00s)
+=== RUN   TestBaseSafePackagePath
+--- PASS: TestBaseSafePackagePath (0.00s)
+=== RUN   TestBaseReceiptLog
+=== RUN   TestBaseReceiptLog/entries_are_opaque_and_round_trip
+=== RUN   TestBaseReceiptLog/plan_is_written_once
+=== RUN   TestBaseReceiptLog/no_plan_is_nil
+=== RUN   TestBaseReceiptLog/done_chunks_hold_1_to_20
+=== RUN   TestBaseReceiptLog/chunks_come_back_in_order_past_nine_and_without_checkpoints
+=== RUN   TestBaseReceiptLog/two_items_never_see_each_other
+=== RUN   TestBaseReceiptLog/damaged_chunk_is_reported_never_counted_as_done
+=== RUN   TestBaseReceiptLog/refusals_are_errors
+--- PASS: TestBaseReceiptLog (0.00s)
+    --- PASS: TestBaseReceiptLog/entries_are_opaque_and_round_trip (0.00s)
+    --- PASS: TestBaseReceiptLog/plan_is_written_once (0.00s)
+    --- PASS: TestBaseReceiptLog/no_plan_is_nil (0.00s)
+    --- PASS: TestBaseReceiptLog/done_chunks_hold_1_to_20 (0.00s)
+    --- PASS: TestBaseReceiptLog/chunks_come_back_in_order_past_nine_and_without_checkpoints (0.00s)
+    --- PASS: TestBaseReceiptLog/two_items_never_see_each_other (0.00s)
+    --- PASS: TestBaseReceiptLog/damaged_chunk_is_reported_never_counted_as_done (0.00s)
+    --- PASS: TestBaseReceiptLog/refusals_are_errors (0.00s)
+=== RUN   TestBaseCheckUndoParts
+=== RUN   TestBaseCheckUndoParts/unchanged_two_file_merge_removes_p_then_q
+=== RUN   TestBaseCheckUndoParts/marked_part_not_yet_removed_is_accepted
+=== RUN   TestBaseCheckUndoParts/outside_removal_before_the_mark_is_a_change
+=== RUN   TestBaseCheckUndoParts/outside_edit_of_an_unmarked_part_is_a_change
+=== RUN   TestBaseCheckUndoParts/marked_part_with_a_foreign_hash_is_a_change
+=== RUN   TestBaseCheckUndoParts/a_note_written_after_decide_makes_the_cleaner_refuse
+=== RUN   TestBaseCheckUndoParts/owner_accepts_marked_absences_of_its_children
+=== RUN   TestBaseCheckUndoParts/restore_chain_C_to_B_to_A
+=== RUN   TestBaseCheckUndoParts/scope_limits_the_comparison
+=== RUN   TestBaseCheckUndoParts/first_offending_part_in_sorted_order
+--- PASS: TestBaseCheckUndoParts (0.00s)
+    --- PASS: TestBaseCheckUndoParts/unchanged_two_file_merge_removes_p_then_q (0.00s)
+    --- PASS: TestBaseCheckUndoParts/marked_part_not_yet_removed_is_accepted (0.00s)
+    --- PASS: TestBaseCheckUndoParts/outside_removal_before_the_mark_is_a_change (0.00s)
+    --- PASS: TestBaseCheckUndoParts/outside_edit_of_an_unmarked_part_is_a_change (0.00s)
+    --- PASS: TestBaseCheckUndoParts/marked_part_with_a_foreign_hash_is_a_change (0.00s)
+    --- PASS: TestBaseCheckUndoParts/a_note_written_after_decide_makes_the_cleaner_refuse (0.00s)
+    --- PASS: TestBaseCheckUndoParts/owner_accepts_marked_absences_of_its_children (0.00s)
+    --- PASS: TestBaseCheckUndoParts/restore_chain_C_to_B_to_A (0.00s)
+    --- PASS: TestBaseCheckUndoParts/scope_limits_the_comparison (0.00s)
+    --- PASS: TestBaseCheckUndoParts/first_offending_part_in_sorted_order (0.00s)
+=== RUN   TestBaseRowTargetName
+=== RUN   TestBaseRowTargetName/replace_with_target_and_name
+=== RUN   TestBaseRowTargetName/replace_with_target_no_name
+=== RUN   TestBaseRowTargetName/merge_with_target_blank_name
+=== RUN   TestBaseRowTargetName/merge_one_choice_no_name
+=== RUN   TestBaseRowTargetName/merge_one_choice_named
+=== RUN   TestBaseRowTargetName/replace_two_choices_none_chosen
+=== RUN   TestBaseRowTargetName/replace_two_choices_one_chosen_no_name
+=== RUN   TestBaseRowTargetName/add_needs_no_target_name
+--- PASS: TestBaseRowTargetName (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_with_target_and_name (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_with_target_no_name (0.00s)
+    --- PASS: TestBaseRowTargetName/merge_with_target_blank_name (0.00s)
+    --- PASS: TestBaseRowTargetName/merge_one_choice_no_name (0.00s)
+    --- PASS: TestBaseRowTargetName/merge_one_choice_named (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_two_choices_none_chosen (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_two_choices_one_chosen_no_name (0.00s)
+    --- PASS: TestBaseRowTargetName/add_needs_no_target_name (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	0.318s
+exit=0

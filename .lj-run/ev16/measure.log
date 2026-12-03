@@ -1,0 +1,7 @@
+=== RUN   TestLJMeasureSlotWorstCase
+    zz_lj_measure_internal_test.go:295: MEASURE slot worst case: export with check + apply at once (apply raw manifest in base): heap peak=671.2 MiB above base 65.8 MiB; live peak=319.3 MiB above live base 65.8 MiB; 11.138745685s
+    zz_lj_measure_internal_test.go:296: MEASURE slot worst case: upload + apply at once (apply raw manifest in base): heap peak=469.4 MiB above base 65.8 MiB; live peak=225.9 MiB above live base 65.8 MiB; 20.866300231s
+--- PASS: TestLJMeasureSlotWorstCase (61.39s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	61.410s
+exit=0

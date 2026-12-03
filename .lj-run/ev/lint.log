@@ -1,0 +1,52 @@
+level=warning msg="The linter 'gomodguard' is deprecated (since v2.12.0) due to: new major version. Replaced by gomodguard_v2."
+level=warning msg="Suggested new configuration:\nlinters:\n  enable:\n    - gomodguard_v2\n"
+pkg/omnpkg/capture.go:60:11: type assertion must be checked (forcetypeassert)
+			return v.(*captureRun), nil
+			       ^
+pkg/omnpkg/large_capture_internal_test.go:55:6: shadow: declaration of "err" shadows declaration at line 30 (govet)
+		if err := consume(bytes.NewReader(make([]byte, 1000))); err != nil {
+		   ^
+pkg/omnpkg/large_capture_internal_test.go:84:6: shadow: declaration of "err" shadows declaration at line 71 (govet)
+		if err := consume(bytes.NewReader(make([]byte, 400))); err != nil {
+		   ^
+pkg/omnpkg/large_capture_test.go:145:5: shadow: declaration of "err" shadows declaration at line 130 (govet)
+	if err := os.Remove(filepath.Join(dir, "over.bin")); err != nil {
+	   ^
+pkg/omnpkg/large_capture_test.go:247:5: shadow: declaration of "err" shadows declaration at line 233 (govet)
+	if err := os.WriteFile(src, ljBody("big", ljMiB+1), 0o600); err != nil {
+	   ^
+pkg/omnpkg/large_capture_test.go:323:8: shadow: declaration of "err" shadows declaration at line 319 (govet)
+	if _, err := omnpkg.CaptureFile(h, "/abs/x", src, 0o644); omnpkg.CodeOf(err) != omnpkg.CodeUnsafePath {
+	      ^
+pkg/omnpkg/large_capture_test.go:371:8: shadow: declaration of "err" shadows declaration at line 367 (govet)
+	if _, err := omnpkg.CaptureFile(h, "omnipus/lj_capcap/a/ten.txt", ten, 0o644); err != nil {
+	      ^
+pkg/omnpkg/large_capture_test.go:383:6: shadow: declaration of "err" shadows declaration at line 367 (govet)
+		if err := os.Symlink(ten, link); err != nil {
+		   ^
+pkg/omnpkg/large_private_store_test.go:46:7: shadow: declaration of "err" shadows declaration at line 36 (govet)
+		fi, err := os.Stat(dir)
+		    ^
+pkg/omnpkg/large_private_store_test.go:57:8: shadow: declaration of "err" shadows declaration at line 36 (govet)
+	if _, err := s.Create("capture-1"); !errors.Is(err, fs.ErrExist) {
+	      ^
+pkg/omnpkg/large_private_store_test.go:79:5: shadow: declaration of "err" shadows declaration at line 36 (govet)
+	if err := s.Remove("capture-1"); err != nil {
+	   ^
+pkg/omnpkg/large_private_store_test.go:82:5: shadow: declaration of "err" shadows declaration at line 36 (govet)
+	if err := s.Remove("capture-1"); err != nil {
+	   ^
+pkg/omnpkg/large_private_store_test.go:85:8: shadow: declaration of "err" shadows declaration at line 36 (govet)
+	if _, err := s.Open("capture-1"); !errors.Is(err, fs.ErrNotExist) {
+	      ^
+pkg/omnpkg/host.go:19:11: the interface has more than 10 methods: 15 (interfacebloat)
+type Host interface {
+          ^
+pkg/omnpkg/kinds.go:56:15: the interface has more than 10 methods: 11 (interfacebloat)
+type ItemKind interface {
+              ^
+15 issues:
+* forcetypeassert: 1
+* govet: 12
+* interfacebloat: 2
+exit=1

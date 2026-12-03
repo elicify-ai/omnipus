@@ -1,0 +1,25 @@
+package omnpkg
+
+import (
+	"context"
+	"errors"
+	"io"
+)
+
+// RED stubs for payload_disk.go (removed by the implementation step).
+
+type DiskPayloadSource struct{}
+
+func OpenDiskPayload(dir string, m *Manifest) (*DiskPayloadSource, error) {
+	return &DiskPayloadSource{}, nil
+}
+func (d *DiskPayloadSource) Close() error                   { return nil }
+func (d *DiskPayloadSource) Paths() []string                { return nil }
+func (d *DiskPayloadSource) Size(path string) (int64, bool) { return 0, false }
+func (d *DiskPayloadSource) IntegrityErr() error            { return nil }
+func (d *DiskPayloadSource) Open(path string) (io.ReadCloser, error) {
+	return nil, errors.New("not_built")
+}
+func (d *DiskPayloadSource) VerifyAll(ctx context.Context) error { return errors.New("not_built") }
+
+func checkKindsOnDisk(m *Manifest, payloadDir string) error { return errors.New("not_built") }

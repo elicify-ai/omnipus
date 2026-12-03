@@ -1,0 +1,80 @@
+=== RUN   TestLJMeasureManifestSizes
+    zz_lj_measure_internal_test.go:142: MEASURE size pathLen=60 files=249999 manifest=61339022 bytes (58.5 MiB) bytes/file=245 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 136757, 128 MiB: 547030
+    zz_lj_measure_internal_test.go:142: MEASURE size pathLen=90 files=249999 manifest=68296994 bytes (65.1 MiB) bytes/file=273 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 122824, 128 MiB: 491299
+    zz_lj_measure_internal_test.go:142: MEASURE size pathLen=120 files=249999 manifest=83206934 bytes (79.4 MiB) bytes/file=333 over 32 MiB: true over 128 MiB: false; files that fit 32 MiB: 100815, 128 MiB: 403263
+--- PASS: TestLJMeasureManifestSizes (55.76s)
+=== RUN   TestLJMeasurePipeline250k
+    zz_lj_measure_internal_test.go:171: MEASURE export (captured element list in the base): heap peak=313.0 MiB above base 40.8 MiB; live peak=167.3 MiB above live base 40.8 MiB; 37.282678783s
+    zz_lj_measure_internal_test.go:187: MEASURE pipeline entries=250000 bundle=1489964 bytes (1.4 MiB)
+    zz_lj_measure_internal_test.go:192: MEASURE verify (VerifyFile, nothing held): heap peak=366.8 MiB above base 0.7 MiB; live peak=205.1 MiB above live base 0.7 MiB; 17m56.003595768s
+    zz_lj_measure_internal_test.go:196: MEASURE verify-extract-only (hash and discard, nothing held): heap peak=460.1 MiB above base 0.7 MiB; live peak=253.9 MiB above live base 0.7 MiB; 2m36.479652787s
+    zz_lj_measure_internal_test.go:201: MEASURE upload (nothing held; returns the manifest): heap peak=379.5 MiB above base 0.7 MiB; live peak=208.8 MiB above live base 0.7 MiB; 13m29.998377468s
+    zz_lj_measure_internal_test.go:214: MEASURE verify-extract-only WITH the upload manifest held (run4 setup): heap peak=527.1 MiB above base 74.5 MiB; live peak=239.2 MiB above live base 74.5 MiB; 2m16.478919086s
+panic: test timed out after 40m0s
+	running tests:
+		TestLJMeasurePipeline250k (39m4s)
+
+goroutine 11 [running]:
+testing.(*M).startAlarm.func1()
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2961 +0x34a
+created by time.goFunc
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/time/sleep.go:182 +0x2d
+
+goroutine 1 [chan receive, 39 minutes]:
+testing.(*T).Run(0x1f53e4a33688, {0xbcda90?, 0x1f53e4a9faa0?}, 0x13e78c8)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2268 +0x4f2
+testing.runTests.func1(0x1f53e4a33688)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2744 +0x37
+testing.tRunner(0x1f53e4a33688, 0x1f53e4a9fbc8)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0xea
+testing.runTests({0xbd2dd3, 0x1d}, {0xbe1ce0, 0x28}, 0x1f53e485e648, {0x147bd28, 0x88, 0x88}, {0xc2bc96e7848b6551, 0x22ecff2a5f9, ...})
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2742 +0x510
+testing.(*M).Run(0x1f53e4b3e640)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2602 +0x6af
+main.main()
+	_testmain.go:318 +0x9b
+
+goroutine 9 [runnable]:
+syscall.Syscall(0x0, 0x8, 0x1f540517e000, 0x2000)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/syscall/syscall_linux.go:74 +0x25
+syscall.read(0x1f53ec18cea0?, {0x1f540517e000?, 0x28000?, 0x12d51a8?})
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/syscall/zsyscall_linux_amd64.go:736 +0x38
+syscall.Read(...)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/syscall/syscall_unix.go:183
+internal/poll.ignoringEINTRIO(...)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/internal/poll/fd_unix.go:743
+internal/poll.(*FD).Read(0x1f53ec18cea0, {0x1f540517e000, 0x2000, 0x2000})
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/internal/poll/fd_unix.go:166 +0x214
+os.(*File).read(...)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/os/file_posix.go:30
+os.(*File).Read(0x1f53ebf64450, {0x1f540517e000?, 0x13df010?, 0x14615e0?})
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/os/file.go:144 +0x4f
+github.com/elicify-ai/omnipus/pkg/omnpkg.(*checkedReader).Read(0x1f53ec18b180, {0x1f540517e000, 0x48ebc5?, 0x2000})
+	/workspace/wt/a-1094-be2/pkg/omnpkg/payload_disk.go:155 +0x65
+io.discard.ReadFrom({}, {0x7fc34620f290, 0x1f53ec18b180})
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/io/io.go:666 +0x6d
+io.copyBuffer({0x13df3b0, 0x14a55c0}, {0x7fc34620f290, 0x1f53ec18b180}, {0x0, 0x0, 0x0})
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/io/io.go:415 +0x151
+io.Copy(...)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/io/io.go:388
+github.com/elicify-ai/omnipus/pkg/omnpkg.(*DiskPayloadSource).VerifyAll(0x1f53e49fe8c0, {0x13e47e8, 0x14a55c0})
+	/workspace/wt/a-1094-be2/pkg/omnpkg/payload_disk.go:125 +0x11e
+github.com/elicify-ai/omnipus/pkg/omnpkg.TestLJMeasurePipeline250k.func6()
+	/workspace/wt/a-1094-be2/pkg/omnpkg/zz_lj_measure_internal_test.go:223 +0x94
+github.com/elicify-ai/omnipus/pkg/omnpkg.peakHeap(0x1f53e4a33b08, 0x1f53e5329e38)
+	/workspace/wt/a-1094-be2/pkg/omnpkg/zz_lj_measure_internal_test.go:74 +0x2d2
+github.com/elicify-ai/omnipus/pkg/omnpkg.TestLJMeasurePipeline250k(0x1f53e4a33b08)
+	/workspace/wt/a-1094-be2/pkg/omnpkg/zz_lj_measure_internal_test.go:217 +0x8fa
+testing.tRunner(0x1f53e4a33b08, 0x13e78c8)
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2195 +0xea
+created by testing.(*T).Run in goroutine 1
+	/workspace/.cache/go-mod/golang.org/toolchain@v0.0.1-go1.27.4.linux-amd64/src/testing/testing.go:2260 +0x4d4
+
+goroutine 37 [select]:
+github.com/elicify-ai/omnipus/pkg/omnpkg.peakHeap.func3()
+	/workspace/wt/a-1094-be2/pkg/omnpkg/zz_lj_measure_internal_test.go:65 +0xef
+created by github.com/elicify-ai/omnipus/pkg/omnpkg.peakHeap in goroutine 9
+	/workspace/wt/a-1094-be2/pkg/omnpkg/zz_lj_measure_internal_test.go:60 +0x2ab
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	2400.388s
+FAIL
+exit=1

@@ -1,0 +1,14 @@
+R01 TestLJRootedSwapNeverOpensTarget pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R02 TestLJRootedFolderLinkRefused pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R03 TestLJRootedFIFOSwappedBeforeOpen pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R05 TestLJRootedBadNames pkg/omnpkg/stable_read.go: exit=1 KILLED
+R06 TestLJRootedFolderLinkRefused pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R07 TestLJRootedFolderLinkRefused pkg/omnpkg/stable_read.go: exit=1 KILLED
+R08 TestLJCaptureFileIn pkg/omnpkg/capture.go: exit=1 KILLED
+R09 TestLJRootedSwapBeforeOpen pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+L01 TestLJListDirInFolderLinkRefused pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+L02 TestLJListDirInLinkEntryDescribedAsItself pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+L03 TestLJListDirInPlain pkg/omnpkg/stable_read.go: exit=1 KILLED
+R10 TestLJRootedFolderLinkRefused pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+mutations: 12 run, 12 killed, 0 not killed: []
+exit=0

@@ -1,0 +1,7 @@
+NOT RED TestB2ManifestVersionRules/v4_is_too_new
+RED TestB2WriterFormatAndOrder
+NOT RED TestManifest_VersionRules/format_version_2_refused_by_inspect
+NOT RED TestManifest_VersionRules/format_version_2_refused_by_verify
+NOT RED TestManifest_VersionRules/format_version_2_refused_by_upload_reader
+NOT RED TestInspect_ManifestOnly/BDD_newer_package_refused_offline_by_inspect
+exit=1

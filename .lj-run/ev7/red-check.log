@@ -1,0 +1,9 @@
+RED TestLJDiskPayloadReadsListedFiles
+RED TestLJDiskPayloadVerifyAllCatchesChange
+RED TestLJDiskPayloadSameSizeChange
+RED TestLJDiskPayloadGrownFileFailsEarly
+RED TestLJDiskPayloadPrefixReaderCannotPass
+RED TestLJDiskPayloadMissingOrReplaced
+RED TestLJDiskPayloadVerifyAllCancelled
+RED TestLJVerifyChecksKindsOnDisk
+exit=0

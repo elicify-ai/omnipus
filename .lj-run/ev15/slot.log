@@ -1,0 +1,39 @@
+=== RUN   TestLJOpSlot
+=== RUN   TestLJOpSlot/second_operation_waits,_then_completes
+=== RUN   TestLJOpSlot/a_waiter_whose_context_ends_takes_nothing
+=== RUN   TestLJOpSlot/an_ended_context_is_refused_before_waiting
+=== RUN   TestLJOpSlot/release_twice_frees_once
+=== RUN   TestLJOpSlot/the_process_slot_is_one_slot
+--- PASS: TestLJOpSlot (0.50s)
+    --- PASS: TestLJOpSlot/second_operation_waits,_then_completes (0.10s)
+    --- PASS: TestLJOpSlot/a_waiter_whose_context_ends_takes_nothing (0.20s)
+    --- PASS: TestLJOpSlot/an_ended_context_is_refused_before_waiting (0.00s)
+    --- PASS: TestLJOpSlot/release_twice_frees_once (0.10s)
+    --- PASS: TestLJOpSlot/the_process_slot_is_one_slot (0.10s)
+=== RUN   TestLJOpSlot
+=== RUN   TestLJOpSlot/second_operation_waits,_then_completes
+=== RUN   TestLJOpSlot/a_waiter_whose_context_ends_takes_nothing
+=== RUN   TestLJOpSlot/an_ended_context_is_refused_before_waiting
+=== RUN   TestLJOpSlot/release_twice_frees_once
+=== RUN   TestLJOpSlot/the_process_slot_is_one_slot
+--- PASS: TestLJOpSlot (0.50s)
+    --- PASS: TestLJOpSlot/second_operation_waits,_then_completes (0.10s)
+    --- PASS: TestLJOpSlot/a_waiter_whose_context_ends_takes_nothing (0.20s)
+    --- PASS: TestLJOpSlot/an_ended_context_is_refused_before_waiting (0.00s)
+    --- PASS: TestLJOpSlot/release_twice_frees_once (0.10s)
+    --- PASS: TestLJOpSlot/the_process_slot_is_one_slot (0.10s)
+=== RUN   TestLJOpSlot
+=== RUN   TestLJOpSlot/second_operation_waits,_then_completes
+=== RUN   TestLJOpSlot/a_waiter_whose_context_ends_takes_nothing
+=== RUN   TestLJOpSlot/an_ended_context_is_refused_before_waiting
+=== RUN   TestLJOpSlot/release_twice_frees_once
+=== RUN   TestLJOpSlot/the_process_slot_is_one_slot
+--- PASS: TestLJOpSlot (0.50s)
+    --- PASS: TestLJOpSlot/second_operation_waits,_then_completes (0.10s)
+    --- PASS: TestLJOpSlot/a_waiter_whose_context_ends_takes_nothing (0.20s)
+    --- PASS: TestLJOpSlot/an_ended_context_is_refused_before_waiting (0.00s)
+    --- PASS: TestLJOpSlot/release_twice_frees_once (0.10s)
+    --- PASS: TestLJOpSlot/the_process_slot_is_one_slot (0.10s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	1.513s
+exit=0

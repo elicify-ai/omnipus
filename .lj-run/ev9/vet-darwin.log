@@ -1,0 +1,2 @@
+pkg/omnpkg/be2_format3_internal_test.go:221:19: (*testing.common).Fatalf format %o has arg mode of wrong type map[string]int64
+exit=1

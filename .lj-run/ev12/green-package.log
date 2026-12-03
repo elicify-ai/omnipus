@@ -1,0 +1,63 @@
+--- FAIL: TestBE2WriterFormat3 (0.00s)
+    be2_format3_internal_test.go:239: requires of r = <nil>, want present and empty
+--- FAIL: TestB2WriterFormatAndOrder (0.00s)
+    b2_manifest_v2_test.go:126: 
+        	Error Trace:	/workspace/wt/a-1094-be2/pkg/omnpkg/b2_manifest_v2_test.go:126
+        	Error:      	map[string]interface {}{"bytes":562, "files":[]interface {}{"omnipus/agents/a/agent.json", "omnipus/agents/a/SOUL.md", "omnipus/agents/a/AGENT.md"}, "name":"alpha", "ref":"agent:a", "schema":1, "source_id":"a", "type":"agent"} does not contain "requires"
+        	Test:       	TestB2WriterFormatAndOrder
+--- FAIL: TestS1bExternalExport_StripsRuntimeAndListsSecretNames (0.01s)
+    --- FAIL: TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_absent (0.00s)
+        s1b_external_test.go:94: 
+            	Error Trace:	/workspace/wt/a-1094-be2/pkg/omnpkg/s1b_external_test.go:94
+            	Error:      	Not equal: 
+            	            	expected: []omnpkg.ManifestElement{omnpkg.ManifestElement{Type:"agent", Schema:1, SourceID:"5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Name:"Coder", Files:[]string{"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/agent.json"}, Bytes:305, Ref:"agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Owner:"", Requires:[]string{}, Executable:[]string(nil)}}
+            	            	actual  : []omnpkg.ManifestElement{omnpkg.ManifestElement{Type:"agent", Schema:1, SourceID:"5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Name:"Coder", Files:[]string{"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/agent.json"}, Bytes:305, Ref:"agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Owner:"", Requires:[]string(nil), Executable:[]string(nil)}}
+            	            	
+            	            	Diff:
+            	            	--- Expected
+            	            	+++ Actual
+            	            	@@ -12,4 +12,3 @@
+            	            	   Owner: (string) "",
+            	            	-  Requires: ([]string) {
+            	            	-  },
+            	            	+  Requires: ([]string) <nil>,
+            	            	   Executable: ([]string) <nil>
+            	Test:       	TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_absent
+    --- FAIL: TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_empty (0.00s)
+        s1b_external_test.go:94: 
+            	Error Trace:	/workspace/wt/a-1094-be2/pkg/omnpkg/s1b_external_test.go:94
+            	Error:      	Not equal: 
+            	            	expected: []omnpkg.ManifestElement{omnpkg.ManifestElement{Type:"agent", Schema:1, SourceID:"5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Name:"Coder", Files:[]string{"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/agent.json", "omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/AGENT.md"}, Bytes:327, Ref:"agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Owner:"", Requires:[]string{}, Executable:[]string(nil)}}
+            	            	actual  : []omnpkg.ManifestElement{omnpkg.ManifestElement{Type:"agent", Schema:1, SourceID:"5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Name:"Coder", Files:[]string{"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/agent.json", "omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/AGENT.md"}, Bytes:327, Ref:"agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Owner:"", Requires:[]string(nil), Executable:[]string(nil)}}
+            	            	
+            	            	Diff:
+            	            	--- Expected
+            	            	+++ Actual
+            	            	@@ -13,4 +13,3 @@
+            	            	   Owner: (string) "",
+            	            	-  Requires: ([]string) {
+            	            	-  },
+            	            	+  Requires: ([]string) <nil>,
+            	            	   Executable: ([]string) <nil>
+            	Test:       	TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_empty
+    --- FAIL: TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_values_and_every_env_name_removed (0.00s)
+        s1b_external_test.go:94: 
+            	Error Trace:	/workspace/wt/a-1094-be2/pkg/omnpkg/s1b_external_test.go:94
+            	Error:      	Not equal: 
+            	            	expected: []omnpkg.ManifestElement{omnpkg.ManifestElement{Type:"agent", Schema:1, SourceID:"5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Name:"Coder", Files:[]string{"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/agent.json", "omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/AGENT.md"}, Bytes:327, Ref:"agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Owner:"", Requires:[]string{}, Executable:[]string(nil)}}
+            	            	actual  : []omnpkg.ManifestElement{omnpkg.ManifestElement{Type:"agent", Schema:1, SourceID:"5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Name:"Coder", Files:[]string{"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/agent.json", "omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/AGENT.md"}, Bytes:327, Ref:"agent:5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c", Owner:"", Requires:[]string(nil), Executable:[]string(nil)}}
+            	            	
+            	            	Diff:
+            	            	--- Expected
+            	            	+++ Actual
+            	            	@@ -13,4 +13,3 @@
+            	            	   Owner: (string) "",
+            	            	-  Requires: ([]string) {
+            	            	-  },
+            	            	+  Requires: ([]string) <nil>,
+            	            	   Executable: ([]string) <nil>
+            	Test:       	TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_values_and_every_env_name_removed
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	20.713s
+FAIL
+exit=1

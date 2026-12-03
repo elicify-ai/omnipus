@@ -1,0 +1,61 @@
+=== RUN   TestLJCapForPackagePath
+--- PASS: TestLJCapForPackagePath (0.00s)
+=== RUN   TestLJCapForElementKindInfo
+--- PASS: TestLJCapForElementKindInfo (0.00s)
+=== RUN   TestArchive_SizeCaps
+=== RUN   TestArchive_SizeCaps/D1-16_manifest_32_MiB_+_1_byte_refused_as_too_large
+=== RUN   TestArchive_SizeCaps/manifest_of_exactly_32_MiB_accepted
+=== RUN   TestArchive_SizeCaps/D1-15_agent.json_1_MiB_+_1_byte_refused_as_too_large
+=== RUN   TestArchive_SizeCaps/SOUL.md_of_exactly_1_MiB_accepted_at_upload
+=== RUN   TestArchive_SizeCaps/SOUL.md_1_MiB_+_1_byte_refused_at_upload
+=== RUN   TestArchive_SizeCaps/50,000_entries_are_not_over_the_entry_cap
+=== RUN   TestArchive_SizeCaps/D1-14_50,001_entries_refused_as_too_large
+--- PASS: TestArchive_SizeCaps (1.84s)
+    --- PASS: TestArchive_SizeCaps/D1-16_manifest_32_MiB_+_1_byte_refused_as_too_large (0.32s)
+    --- PASS: TestArchive_SizeCaps/manifest_of_exactly_32_MiB_accepted (0.32s)
+    --- PASS: TestArchive_SizeCaps/D1-15_agent.json_1_MiB_+_1_byte_refused_as_too_large (0.01s)
+    --- PASS: TestArchive_SizeCaps/SOUL.md_of_exactly_1_MiB_accepted_at_upload (0.01s)
+    --- PASS: TestArchive_SizeCaps/SOUL.md_1_MiB_+_1_byte_refused_at_upload (0.01s)
+    --- PASS: TestArchive_SizeCaps/50,000_entries_are_not_over_the_entry_cap (0.64s)
+    --- PASS: TestArchive_SizeCaps/D1-14_50,001_entries_refused_as_too_large (0.54s)
+=== RUN   TestB2ReaderCaps
+=== RUN   TestB2ReaderCaps/agents_0_1_2_499_500_501
+=== RUN   TestB2ReaderCaps/agent_file_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/malformed_body_is_not_a_package
+=== RUN   TestB2ReaderCaps/manifest_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/entries_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/decoded_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/window_8MiB_and_16MiB
+--- PASS: TestB2ReaderCaps (3.64s)
+    --- PASS: TestB2ReaderCaps/agents_0_1_2_499_500_501 (0.12s)
+    --- PASS: TestB2ReaderCaps/agent_file_at_limit_and_one_over (0.02s)
+    --- PASS: TestB2ReaderCaps/malformed_body_is_not_a_package (0.00s)
+    --- PASS: TestB2ReaderCaps/manifest_at_limit_and_one_over (0.57s)
+    --- PASS: TestB2ReaderCaps/entries_at_limit_and_one_over (1.19s)
+    --- PASS: TestB2ReaderCaps/decoded_at_limit_and_one_over (1.73s)
+    --- PASS: TestB2ReaderCaps/window_8MiB_and_16MiB (0.00s)
+=== RUN   TestLJCapsEntryLookup
+--- PASS: TestLJCapsEntryLookup (0.00s)
+=== RUN   TestLJCaptureFileKindCodeAndCap
+--- PASS: TestLJCaptureFileKindCodeAndCap (0.00s)
+=== RUN   TestLJExtractEntryTypeAndCap
+--- PASS: TestLJExtractEntryTypeAndCap (0.00s)
+=== RUN   TestLJCapForElement
+--- PASS: TestLJCapForElement (0.00s)
+=== RUN   TestLJExtractCapByListingElement
+--- PASS: TestLJExtractCapByListingElement (0.01s)
+=== RUN   TestLJExtractCapFromTestKind
+--- PASS: TestLJExtractCapFromTestKind (0.00s)
+=== RUN   TestLJExtractListedTwice
+--- PASS: TestLJExtractListedTwice (0.00s)
+=== RUN   TestLJExtractRefusalOrder
+--- PASS: TestLJExtractRefusalOrder (0.00s)
+=== RUN   TestLJVerifyFile
+--- PASS: TestLJVerifyFile (0.00s)
+=== RUN   TestLJVerifyFileDeferredChecks
+--- PASS: TestLJVerifyFileDeferredChecks (0.00s)
+=== RUN   TestLJVerifyFileRefusesBusyWorkFolder
+--- PASS: TestLJVerifyFileRefusesBusyWorkFolder (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	5.590s
+exit=0

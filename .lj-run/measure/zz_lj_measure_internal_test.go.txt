@@ -1,0 +1,313 @@
+package omnpkg
+
+// Measurement only (BE2 #1094, CA rulings 18:33Z, 36 and 37 on founder Q3 A):
+// never committed. The job copies it in, runs it and removes it. It records,
+// for a real bundle of 250,000 entries (manifest + 249,999 one-byte files)
+// with realistic paths, the manifest bytes and, per step, two heap figures:
+// the heap the runtime holds for objects (live plus dead-not-yet-swept; what
+// the process occupies at default GOGC) and the heap marked live by the
+// latest GC (the retained working set).
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/metrics"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type heapFig struct {
+	peak, base, live, liveBase uint64
+	took                       time.Duration
+}
+
+// peakHeap runs fn while sampling both heap figures every millisecond and
+// returns their peaks above their values at the start (taken after two GCs).
+func peakHeap(t *testing.T, fn func() error) heapFig {
+	t.Helper()
+	sample := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/gc/heap/live:bytes"}}
+	read := func() (uint64, uint64) {
+		metrics.Read(sample)
+		return sample[0].Value.Uint64(), sample[1].Value.Uint64()
+	}
+	runtime.GC()
+	runtime.GC()
+	var h heapFig
+	h.base, h.liveBase = read()
+	var maxHeap, maxLive atomic.Uint64
+	maxHeap.Store(h.base)
+	maxLive.Store(h.liveBase)
+	note := func() {
+		v, l := read()
+		if v > maxHeap.Load() {
+			maxHeap.Store(v)
+		}
+		if l > maxLive.Load() {
+			maxLive.Store(l)
+		}
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tick.C:
+				note()
+			}
+		}
+	}()
+	start := time.Now()
+	err := fn()
+	h.took = time.Since(start)
+	note()
+	close(stop)
+	<-done
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.peak = maxHeap.Load() - h.base
+	h.live = maxLive.Load() - h.liveBase
+	return h
+}
+
+func mib(n uint64) string { return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20)) }
+
+func report(t *testing.T, step string, h heapFig) {
+	t.Helper()
+	t.Logf("MEASURE %s: heap peak=%s above base %s; live peak=%s above live base %s; %s",
+		step, mib(h.peak), mib(h.base), mib(h.live), mib(h.liveBase), h.took)
+}
+
+// measureElements: 500 agents (3 files each) and work-files elements of 2,500
+// files each holding the rest; work-file paths padded to about pathLen bytes.
+func measureElements(total, pathLen int) []BundleElement {
+	sum := sha256.Sum256([]byte("x"))
+	h := hex.EncodeToString(sum[:])
+	file := func(p string) BundleFile {
+		return BundleFile{Path: p, Mode: 0o644, Size: 1, SHA256: h,
+			Open: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("x")), nil }}
+	}
+	var els []BundleElement
+	n := 0
+	for a := 0; a < 500; a++ {
+		id := fmt.Sprintf("agent-%04d-0000-0000-0000-000000000000", a)
+		els = append(els, BundleElement{Element: ManifestElement{Type: ElementTypeAgent, Schema: 1, SourceID: id, Name: id},
+			Files: []BundleFile{file(agentRecordPath(id)), file(agentSoulPath(id)), file(agentInstructionsPath(id))}})
+		n += 3
+	}
+	for w := 0; n < total; w++ {
+		ws := fmt.Sprintf("ws-%04d-0000-0000-0000-000000000000", w)
+		el := BundleElement{Element: ManifestElement{Type: "work_files", Schema: 1, SourceID: ws, Name: ws}}
+		for i := 0; i < 2500 && n < total; i++ {
+			p := fmt.Sprintf("omnipus/workspaces/%s/files/projects/%06d", ws, n)
+			if pad := pathLen - len(p) - 4; pad > 0 {
+				p += "/" + strings.Repeat("n", pad) + ".md"
+			}
+			el.Files = append(el.Files, file(p))
+			n++
+		}
+		els = append(els, el)
+	}
+	return els
+}
+
+const measureFiles = 250000 - 1 // + manifest.json = 250,000 entries
+
+// TestLJMeasureManifestSizes: manifest bytes per path length (writer only).
+func TestLJMeasureManifestSizes(t *testing.T) {
+	for _, pathLen := range []int{60, 90, 120} {
+		m, err := bundleManifest(be2Header(), measureElements(measureFiles, pathLen))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		per := float64(len(raw)) / measureFiles
+		t.Logf("MEASURE size pathLen=%d files=%d manifest=%d bytes (%s) bytes/file=%.0f over 32 MiB: %v over 128 MiB: %v; files that fit 32 MiB: %d, 128 MiB: %d",
+			pathLen, measureFiles, len(raw), mib(uint64(len(raw))), per, len(raw) > 32<<20, len(raw) > 128<<20,
+			int(float64(32<<20)/per), int(float64(128<<20)/per))
+	}
+}
+
+func extractOnly(ctx context.Context, bundle string) error {
+	f, err := os.Open(bundle)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = ExtractPackage(ctx, f, ExtractOptions{})
+	return err
+}
+
+// TestLJMeasurePipeline250k: on one real 250,000-entry bundle with 90-byte
+// work-file paths: export; Verify as the product runs it (VerifyFile: unpack
+// to a work folder, then the on-disk checks); Verify's extraction alone
+// (hash and discard) with nothing held; upload (ExtractPackage writing
+// payload/); the extraction alone again WITH the upload's manifest held
+// (run4's setup, to show the effect of a held manifest); apply
+// (OpenDiskPayload + VerifyAll, holding the upload's manifest as the
+// product does).
+func TestLJMeasurePipeline250k(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "bundle.omnpkg")
+	els := measureElements(measureFiles, 90)
+	report(t, "export (captured element list in the base)", peakHeap(t, func() error {
+		f, err := os.Create(bundle)
+		if err != nil {
+			return err
+		}
+		if err = writeBundle(f, be2Header(), els); err != nil {
+			return err
+		}
+		return f.Close()
+	}))
+	runtime.KeepAlive(els)
+	els = nil
+	st, err := os.Stat(bundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("MEASURE pipeline entries=250000 bundle=%d bytes (%s)", st.Size(), mib(uint64(st.Size())))
+	work := filepath.Join(dir, "verify-work")
+	if err = os.Mkdir(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	report(t, "verify (VerifyFile, nothing held)", peakHeap(t, func() error {
+		_, err := VerifyFile(ctx, bundle, work)
+		return err
+	}))
+	report(t, "verify-extract-only (hash and discard, nothing held)", peakHeap(t, func() error {
+		return extractOnly(ctx, bundle)
+	}))
+	var m *Manifest
+	payload := filepath.Join(dir, "payload")
+	report(t, "upload (nothing held; returns the manifest)", peakHeap(t, func() error {
+		f, err := os.Open(bundle)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		rep, err := ExtractPackage(ctx, f, ExtractOptions{PayloadDir: payload})
+		if err != nil {
+			return err
+		}
+		m = rep.Manifest
+		return nil
+	}))
+	report(t, "verify-extract-only WITH the upload manifest held (run4 setup)", peakHeap(t, func() error {
+		return extractOnly(ctx, bundle)
+	}))
+	report(t, "apply (held manifest in the base)", peakHeap(t, func() error {
+		src, err := OpenDiskPayload(payload, m)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		return src.VerifyAll(ctx)
+	}))
+	runtime.KeepAlive(m)
+}
+
+// TestLJMeasureSlotWorstCase (CA ruling 38 with its correction): export
+// (with its check) and upload checking share ONE slot; apply stays outside
+// it. The worst case is then one slot holder running beside one apply. Each
+// pair starts at once inside one heap measurement: the export builds its
+// element list, writes the bundle and runs the check extraction; the upload
+// unpacks into its own folder; the apply parses its manifest, opens the
+// payload of an earlier upload and verifies every file. The apply's raw
+// manifest bytes are read before the baseline (they are in the base).
+func TestLJMeasureSlotWorstCase(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "bundle.omnpkg")
+	if err := writeMeasureBundle(bundle); err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(dir, "payload")
+	var raw []byte
+	func() {
+		f, err := os.Open(bundle)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		rep, err := ExtractPackage(ctx, f, ExtractOptions{PayloadDir: payload})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if raw, err = json.Marshal(rep.Manifest); err != nil {
+			t.Fatal(err)
+		}
+	}()
+	apply := func() error {
+		m, err := parseManifest(raw)
+		if err != nil {
+			return err
+		}
+		src, err := OpenDiskPayload(payload, m)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		return src.VerifyAll(ctx)
+	}
+	both := func(a, b func() error) func() error {
+		return func() error {
+			errs := make(chan error, 2)
+			go func() { errs <- a() }()
+			go func() { errs <- b() }()
+			return errors.Join(<-errs, <-errs)
+		}
+	}
+	exportWithCheck := func() error {
+		out := filepath.Join(dir, "export2.omnpkg")
+		if err := writeMeasureBundle(out); err != nil {
+			return err
+		}
+		return extractOnly(ctx, out)
+	}
+	upload := func() error {
+		f, err := os.Open(bundle)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		_, err = ExtractPackage(ctx, f, ExtractOptions{PayloadDir: filepath.Join(dir, "payload2")})
+		return err
+	}
+	report(t, "slot worst case: export with check + apply at once (apply raw manifest in base)", peakHeap(t, both(exportWithCheck, apply)))
+	report(t, "slot worst case: upload + apply at once (apply raw manifest in base)", peakHeap(t, both(upload, apply)))
+	runtime.KeepAlive(raw)
+}
+
+// writeMeasureBundle builds the 250,000-entry element list (90-byte paths)
+// and writes the bundle to path.
+func writeMeasureBundle(path string) error {
+	els := measureElements(measureFiles, 90)
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	if err = writeBundle(f, be2Header(), els); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}

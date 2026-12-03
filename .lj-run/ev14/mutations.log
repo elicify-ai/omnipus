@@ -1,0 +1,24 @@
+M01 TestBE2RefRules pkg/omnpkg/reader.go: exit=1 KILLED
+M02 TestBE2RefRules pkg/omnpkg/manifest_refs.go: exit=1 KILLED
+M03 TestBE2RefRules pkg/omnpkg/manifest_refs.go: exit=1 KILLED
+M04 TestBE2RefRules pkg/omnpkg/manifest_refs.go: exit=1 KILLED
+M05 TestBE2RefRules pkg/omnpkg/manifest_refs.go: exit=1 KILLED
+M06 TestBE2RefRules pkg/omnpkg/manifest_refs.go: exit=1 KILLED
+M07 TestBE2RefRules pkg/omnpkg/manifest_refs.go: exit=1 KILLED
+M08 TestBE2RefRules pkg/omnpkg/manifest_refs.go: exit=1 KILLED
+M10 TestBE2WriterFormat3 pkg/omnpkg/export.go: exit=1 KILLED
+M11 TestBE2WriterRefusals pkg/omnpkg/export.go: exit=1 KILLED
+M12 TestBE2WriterRefusals pkg/omnpkg/export.go: exit=1 KILLED
+M14 TestBE2WriterRefusals pkg/omnpkg/export.go: exit=1 KILLED
+M15 TestBE2WriterFormat3 pkg/omnpkg/export.go: exit=1 KILLED
+M16 TestBE2WriterFormat3 pkg/omnpkg/export.go: exit=1 KILLED
+M17 TestBE2WriterFormat3 pkg/omnpkg/export.go: exit=1 KILLED
+C02 TestLJExportCheck pkg/omnpkg/export_check.go: exit=1 KILLED
+C03 TestLJExportCheck pkg/omnpkg/export_check.go: exit=1 KILLED
+C04 TestLJExportCheck pkg/omnpkg/export_check.go: exit=1 KILLED
+C05 TestLJExportCheck pkg/omnpkg/export_check.go: exit=1 KILLED
+C06 TestLJExportRefusalMapping pkg/omnpkg/export_check.go: exit=1 KILLED
+W01 TestLJWipeExports pkg/omnpkg/exports_dir.go: exit=1 KILLED
+W02 TestLJWipeExports pkg/omnpkg/exports_dir.go: exit=1 KILLED
+not killed: 0
+exit=0

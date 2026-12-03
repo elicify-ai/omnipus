@@ -1,0 +1,59 @@
+=== RUN   TestB2ManifestVersionRules
+=== RUN   TestB2ManifestVersionRules/v2_three_agents_accepted
+=== RUN   TestB2ManifestVersionRules/v1_custom_scope_maps_to_agents
+=== RUN   TestB2ManifestVersionRules/v4_is_too_new
+=== RUN   TestB2ManifestVersionRules/frozen_B1_refuses_v2
+--- PASS: TestB2ManifestVersionRules (0.01s)
+    --- PASS: TestB2ManifestVersionRules/v2_three_agents_accepted (0.00s)
+    --- PASS: TestB2ManifestVersionRules/v1_custom_scope_maps_to_agents (0.00s)
+    --- PASS: TestB2ManifestVersionRules/v4_is_too_new (0.00s)
+    --- PASS: TestB2ManifestVersionRules/frozen_B1_refuses_v2 (0.00s)
+=== RUN   TestB2WriterFormatAndOrder
+    b2_manifest_v2_test.go:107: 
+        	Error Trace:	/workspace/wt/a-1094-be2/pkg/omnpkg/b2_manifest_v2_test.go:107
+        	Error:      	Not equal: 
+        	            	expected: 3
+        	            	actual  : 2
+        	Test:       	TestB2WriterFormatAndOrder
+        	Messages:   	BASE-01: this build writes format 3 (re-pointed at the switch)
+--- FAIL: TestB2WriterFormatAndOrder (0.00s)
+=== RUN   TestBE2ReaderAcceptsFormat3
+    be2_format3_test.go:32: 
+        	Error Trace:	/workspace/wt/a-1094-be2/pkg/omnpkg/be2_format3_test.go:32
+        	Error:      	Received unexpected error:
+        	            	omnpkg: package_too_new format_version=3
+        	Test:       	TestBE2ReaderAcceptsFormat3
+        	Messages:   	BASE-01: readers accept format 3
+--- FAIL: TestBE2ReaderAcceptsFormat3 (0.00s)
+=== RUN   TestInspect_ManifestOnly
+=== RUN   TestInspect_ManifestOnly/BDD_corrupt_payload,_intact_manifest:_inspect_still_succeeds
+=== RUN   TestInspect_ManifestOnly/BDD_newer_package_refused_offline_by_inspect
+=== RUN   TestInspect_ManifestOnly/inspect_reports_manifest-only_details_with_empty_home_untouched
+--- PASS: TestInspect_ManifestOnly (0.00s)
+    --- PASS: TestInspect_ManifestOnly/BDD_corrupt_payload,_intact_manifest:_inspect_still_succeeds (0.00s)
+    --- PASS: TestInspect_ManifestOnly/BDD_newer_package_refused_offline_by_inspect (0.00s)
+    --- PASS: TestInspect_ManifestOnly/inspect_reports_manifest-only_details_with_empty_home_untouched (0.00s)
+=== RUN   TestManifest_VersionRules
+=== RUN   TestManifest_VersionRules/format_version_1_accepted_by_upload_reader
+=== RUN   TestManifest_VersionRules/format_version_2_refused_by_inspect
+=== RUN   TestManifest_VersionRules/format_version_2_refused_by_verify
+=== RUN   TestManifest_VersionRules/format_version_2_refused_by_upload_reader
+=== RUN   TestManifest_VersionRules/format_version_0_refused_as_not_a_package
+=== RUN   TestManifest_VersionRules/missing_format_version_refused_as_not_a_package
+=== RUN   TestManifest_VersionRules/unknown_manifest_field_ignored_(forward_compatible)
+=== RUN   TestManifest_VersionRules/agent_schema_2_refused_as_element_schema_too_new
+=== RUN   TestManifest_VersionRules/agent_schema_1_accepted
+--- PASS: TestManifest_VersionRules (0.01s)
+    --- PASS: TestManifest_VersionRules/format_version_1_accepted_by_upload_reader (0.00s)
+    --- PASS: TestManifest_VersionRules/format_version_2_refused_by_inspect (0.00s)
+    --- PASS: TestManifest_VersionRules/format_version_2_refused_by_verify (0.00s)
+    --- PASS: TestManifest_VersionRules/format_version_2_refused_by_upload_reader (0.00s)
+    --- PASS: TestManifest_VersionRules/format_version_0_refused_as_not_a_package (0.00s)
+    --- PASS: TestManifest_VersionRules/missing_format_version_refused_as_not_a_package (0.00s)
+    --- PASS: TestManifest_VersionRules/unknown_manifest_field_ignored_(forward_compatible) (0.00s)
+    --- PASS: TestManifest_VersionRules/agent_schema_2_refused_as_element_schema_too_new (0.00s)
+    --- PASS: TestManifest_VersionRules/agent_schema_1_accepted (0.00s)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.031s
+FAIL
+exit=1

@@ -1,0 +1,30 @@
+level=warning msg="The linter 'gomodguard' is deprecated (since v2.12.0) due to: new major version. Replaced by gomodguard_v2."
+level=warning msg="Suggested new configuration:\nlinters:\n  enable:\n    - gomodguard_v2\n"
+pkg/omnpkg/large_export_check_internal_test.go:156:5: comparing with != will fail on wrapped errors. Use errors.Is to check for a specific error (errorlint)
+	if asExportRefusal(other) != error(other) {
+	   ^
+pkg/omnpkg/be2_format3_internal_test.go:230:2: type assertion must be checked (forcetypeassert)
+	els := doc["elements"].([]any)
+	^
+pkg/omnpkg/be2_format3_internal_test.go:231:2: right hand must be only type assertion (forcetypeassert)
+	r, s := els[0].(map[string]any), els[1].(map[string]any)
+	^
+pkg/omnpkg/be2_format3_internal_test.go:247:5: type assertion must be checked (forcetypeassert)
+	if c := doc["counts"].(map[string]any); c["be2_root"] != float64(2) || len(c) != 1 {
+	   ^
+pkg/omnpkg/be2_format3_internal_test.go:250:2: type assertion must be checked (forcetypeassert)
+	files := doc["files"].(map[string]any)
+	^
+pkg/omnpkg/be2_format3_internal_test.go:252:5: type assertion must be checked (forcetypeassert)
+	if f := files["omnipus/be2_root/r/run.sh"].(map[string]any); f["sha256"] != hex.EncodeToString(sum[:]) || f["size"] != float64(len(run)) {
+	   ^
+pkg/omnpkg/be2_format3_test.go:16:2: type assertion must be checked (forcetypeassert)
+	els := doc["elements"].([]map[string]any)
+	^
+pkg/omnpkg/be2_format3_test.go:18:3: type assertion must be checked (forcetypeassert)
+		el["ref"] = "agent:" + el["source_id"].(string)
+		^
+8 issues:
+* errorlint: 1
+* forcetypeassert: 7
+exit=1

@@ -1,0 +1,157 @@
+=== RUN   TestB2ExportCLIMultiAgentSelection
+=== RUN   TestB2ExportCLIMultiAgentSelection/no_agent_is_a_usage_refusal_before_any_request
+=== RUN   TestB2ExportCLIMultiAgentSelection/same_agent_twice_by_id_is_refused_before_any_request
+=== RUN   TestB2ExportCLIMultiAgentSelection/same_agent_by_name_then_id_is_refused_before_any_request
+=== RUN   TestB2ExportCLIMultiAgentSelection/five_hundred_and_one_agents_are_refused_before_any_request
+=== RUN   TestB2ExportCLIMultiAgentSelection/three_agents_sent_as_one_request_in_flag_order
+=== RUN   TestB2ExportCLIMultiAgentSelection/five_hundred_agents_the_upper_boundary_sent_as_one_request
+--- PASS: TestB2ExportCLIMultiAgentSelection (0.32s)
+    --- PASS: TestB2ExportCLIMultiAgentSelection/no_agent_is_a_usage_refusal_before_any_request (0.00s)
+    --- PASS: TestB2ExportCLIMultiAgentSelection/same_agent_twice_by_id_is_refused_before_any_request (0.00s)
+    --- PASS: TestB2ExportCLIMultiAgentSelection/same_agent_by_name_then_id_is_refused_before_any_request (0.00s)
+    --- PASS: TestB2ExportCLIMultiAgentSelection/five_hundred_and_one_agents_are_refused_before_any_request (0.00s)
+    --- PASS: TestB2ExportCLIMultiAgentSelection/three_agents_sent_as_one_request_in_flag_order (0.15s)
+    --- PASS: TestB2ExportCLIMultiAgentSelection/five_hundred_agents_the_upper_boundary_sent_as_one_request (0.16s)
+=== RUN   TestB2CLILossWarning
+=== RUN   TestB2CLILossWarning/1_agents_yes_flag
+=== RUN   TestB2CLILossWarning/1_agents_answered_y
+=== RUN   TestB2CLILossWarning/2_agents_yes_flag
+=== RUN   TestB2CLILossWarning/2_agents_answered_y
+=== RUN   TestB2CLILossWarning/3_agents_yes_flag
+=== RUN   TestB2CLILossWarning/3_agents_answered_y
+--- PASS: TestB2CLILossWarning (0.32s)
+    --- PASS: TestB2CLILossWarning/1_agents_yes_flag (0.08s)
+    --- PASS: TestB2CLILossWarning/1_agents_answered_y (0.08s)
+    --- PASS: TestB2CLILossWarning/2_agents_yes_flag (0.08s)
+    --- PASS: TestB2CLILossWarning/2_agents_answered_y (0.00s)
+    --- PASS: TestB2CLILossWarning/3_agents_yes_flag (0.00s)
+    --- PASS: TestB2CLILossWarning/3_agents_answered_y (0.07s)
+=== RUN   TestB2CLIUndoneOutput
+=== RUN   TestB2CLIUndoneOutput/undone_names_each_removed_agent_with_its_work
+=== RUN   TestB2CLIUndoneOutput/undone_with_nothing_removed_says_nothing_was_imported
+=== RUN   TestB2CLIUndoneOutput/incomplete_names_staging_and_what_is_left
+=== RUN   TestB2CLIUndoneOutput/incomplete_with_an_agent_that_was_never_visible_says_so
+--- PASS: TestB2CLIUndoneOutput (0.16s)
+    --- PASS: TestB2CLIUndoneOutput/undone_names_each_removed_agent_with_its_work (0.00s)
+    --- PASS: TestB2CLIUndoneOutput/undone_with_nothing_removed_says_nothing_was_imported (0.08s)
+    --- PASS: TestB2CLIUndoneOutput/incomplete_names_staging_and_what_is_left (0.00s)
+    --- PASS: TestB2CLIUndoneOutput/incomplete_with_an_agent_that_was_never_visible_says_so (0.07s)
+=== RUN   TestPkgCmd_NonTerminalCharDeviceCancelsWithoutYes
+--- PASS: TestPkgCmd_NonTerminalCharDeviceCancelsWithoutYes (0.09s)
+=== RUN   TestPkgCmd_NonTerminalAffirmativeCancelsWithoutYes
+--- PASS: TestPkgCmd_NonTerminalAffirmativeCancelsWithoutYes (0.07s)
+=== RUN   TestPkgCmd_UsageLookupsExitCodes
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_1:_export_without_--agent_exits_2,_no_output_file
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_2:_export_without_-o_exits_2
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_3:_unknown_agent_exits_1,_names_it,_sends_no_export,_leaves_no_file
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_4:_ambiguous_name_exits_1_listing_both_IDs,_sends_no_export
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_5:_existing_output_refused_without_--force,_old_bytes_kept
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/US-1_AS-6:_--force_replaces_the_existing_file_with_the_served_bytes
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/FR-050_--force_partial_body_keeps_the_old_bytes_and_no_temp_file
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/FR-050_--force_failed_rename_keeps_the_old_path_and_no_temp_file
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_6:_unwritable_output_path_exits_1,_file_absent
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_7:_blank-prompt_agent_surfaces_agent_prompt_missing,_no_file
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D4_row_1_via_CLI:_built-in_agent_surfaces_core_agent_not_exportable,_no_file
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D11_row_2_via_CLI:_agent_file_unreadable_surfaces,_no_file
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_8:_import_without_a_file_exits_2
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_9:_import_of_a_missing_file_exits_2,_uploads_nothing
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_10:_package_inspect_on_a_directory_exits_2
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_15:_unknown_package_subcommand_exits_2
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/FR-053:_unknown_flag_exits_2
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_12:_ambiguous_workspace_name_exits_1_listing_both_IDs,_uploads_nothing
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_13:_unknown_workspace_name_exits_1_naming_it,_uploads_nothing
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/workspace_removed_after_CLI_lookup_surfaces_the_gateway_404_workspace_not_found
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/D10_row_14:_--mode_replace_is_refused_with_import_mode_not_available
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/damaged_package_surfaces_checksum_mismatch_at_upload,_nothing_applied
+=== RUN   TestPkgCmd_UsageLookupsExitCodes/FR-035:_no_default_workspace_surfaces_409_default_workspace_missing
+--- PASS: TestPkgCmd_UsageLookupsExitCodes (0.56s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_1:_export_without_--agent_exits_2,_no_output_file (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_2:_export_without_-o_exits_2 (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_3:_unknown_agent_exits_1,_names_it,_sends_no_export,_leaves_no_file (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_4:_ambiguous_name_exits_1_listing_both_IDs,_sends_no_export (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_5:_existing_output_refused_without_--force,_old_bytes_kept (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/US-1_AS-6:_--force_replaces_the_existing_file_with_the_served_bytes (0.07s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/FR-050_--force_partial_body_keeps_the_old_bytes_and_no_temp_file (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/FR-050_--force_failed_rename_keeps_the_old_path_and_no_temp_file (0.08s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_6:_unwritable_output_path_exits_1,_file_absent (0.08s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_7:_blank-prompt_agent_surfaces_agent_prompt_missing,_no_file (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D4_row_1_via_CLI:_built-in_agent_surfaces_core_agent_not_exportable,_no_file (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D11_row_2_via_CLI:_agent_file_unreadable_surfaces,_no_file (0.08s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_8:_import_without_a_file_exits_2 (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_9:_import_of_a_missing_file_exits_2,_uploads_nothing (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_10:_package_inspect_on_a_directory_exits_2 (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_15:_unknown_package_subcommand_exits_2 (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/FR-053:_unknown_flag_exits_2 (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_12:_ambiguous_workspace_name_exits_1_listing_both_IDs,_uploads_nothing (0.08s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_13:_unknown_workspace_name_exits_1_naming_it,_uploads_nothing (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/workspace_removed_after_CLI_lookup_surfaces_the_gateway_404_workspace_not_found (0.08s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/D10_row_14:_--mode_replace_is_refused_with_import_mode_not_available (0.08s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/damaged_package_surfaces_checksum_mismatch_at_upload,_nothing_applied (0.00s)
+    --- PASS: TestPkgCmd_UsageLookupsExitCodes/FR-035:_no_default_workspace_surfaces_409_default_workspace_missing (0.00s)
+=== RUN   TestPkgCmd_PromptAndLostConnection
+=== RUN   TestPkgCmd_PromptAndLostConnection/BDD_Interactive_confirm:_preview_before_prompt,_apply_sent,_result_line,_exit_0
+=== RUN   TestPkgCmd_PromptAndLostConnection/BDD_Declined:_typing_n_cancels,_exit_1,_nothing_applied
+=== RUN   TestPkgCmd_PromptAndLostConnection/BDD_Declined:_bare_Enter_cancels,_exit_1,_nothing_applied
+=== RUN   TestPkgCmd_PromptAndLostConnection/BDD_Declined:_non-interactive_stdin_without_--yes_cancels,_exit_1
+=== RUN   TestPkgCmd_PromptAndLostConnection/FR-051:_--yes_skips_the_prompt_and_applies
+=== RUN   TestPkgCmd_PromptAndLostConnection/BDD_Lost_connection_during_apply:_may-or-may-not-have-completed_message,_exit_1
+=== RUN   TestPkgCmd_PromptAndLostConnection/FR-051_apply_200_with_a_truncated_body_is_ambiguous,_exit_1
+=== RUN   TestPkgCmd_PromptAndLostConnection/FR-051_apply_200_that_is_not_JSON_is_ambiguous,_exit_1
+--- PASS: TestPkgCmd_PromptAndLostConnection (0.08s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/BDD_Interactive_confirm:_preview_before_prompt,_apply_sent,_result_line,_exit_0 (0.00s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/BDD_Declined:_typing_n_cancels,_exit_1,_nothing_applied (0.00s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/BDD_Declined:_bare_Enter_cancels,_exit_1,_nothing_applied (0.00s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/BDD_Declined:_non-interactive_stdin_without_--yes_cancels,_exit_1 (0.00s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/FR-051:_--yes_skips_the_prompt_and_applies (0.07s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/BDD_Lost_connection_during_apply:_may-or-may-not-have-completed_message,_exit_1 (0.00s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/FR-051_apply_200_with_a_truncated_body_is_ambiguous,_exit_1 (0.00s)
+    --- PASS: TestPkgCmd_PromptAndLostConnection/FR-051_apply_200_that_is_not_JSON_is_ambiguous,_exit_1 (0.00s)
+=== RUN   TestPkgCmd_ExportSuccessNoticeAtomic
+--- PASS: TestPkgCmd_ExportSuccessNoticeAtomic (0.00s)
+=== RUN   TestPkgCmd_ImportOutcomeLines
+=== RUN   TestPkgCmd_ImportOutcomeLines/FR-036b:_a_worker_package_adds_the_reached-by-delegation_line
+=== RUN   TestPkgCmd_ImportOutcomeLines/FR-036:_activation_pending_prints_the_restart_guidance_and_exits_0
+=== RUN   TestPkgCmd_ImportOutcomeLines/FR-037:_import_rolled_back_prints_that_nothing_was_imported
+=== RUN   TestPkgCmd_ImportOutcomeLines/[r7]_FR-037:_incomplete_rollback_prints_the_never-visible_guidance_with_IDs
+=== RUN   TestPkgCmd_ImportOutcomeLines/FR-044:_unfinished_import_found_is_shown_in_the_preview_with_IDs
+--- PASS: TestPkgCmd_ImportOutcomeLines (0.08s)
+    --- PASS: TestPkgCmd_ImportOutcomeLines/FR-036b:_a_worker_package_adds_the_reached-by-delegation_line (0.00s)
+    --- PASS: TestPkgCmd_ImportOutcomeLines/FR-036:_activation_pending_prints_the_restart_guidance_and_exits_0 (0.07s)
+    --- PASS: TestPkgCmd_ImportOutcomeLines/FR-037:_import_rolled_back_prints_that_nothing_was_imported (0.00s)
+    --- PASS: TestPkgCmd_ImportOutcomeLines/[r7]_FR-037:_incomplete_rollback_prints_the_never-visible_guidance_with_IDs (0.00s)
+    --- PASS: TestPkgCmd_ImportOutcomeLines/FR-044:_unfinished_import_found_is_shown_in_the_preview_with_IDs (0.00s)
+=== RUN   TestPkgCmd_PackageInspectOffline
+=== RUN   TestPkgCmd_PackageInspectOffline/BDD_Inspect_reads_only_the_manifest:_details,_no_claim,_no_writes
+=== RUN   TestPkgCmd_PackageInspectOffline/BDD_Inspect_reads_only_the_manifest:_corrupted_payload_still_inspects
+=== RUN   TestPkgCmd_PackageInspectOffline/BDD_Newer_package_refused_offline:_format_version_4_exits_1
+=== RUN   TestPkgCmd_PackageInspectOffline/BDD_Oversized_decoder_window_refused_offline:_512_MiB_window_exits_1
+=== RUN   TestPkgCmd_PackageInspectOffline/FR-008_declared_window_at_the_8_MiB_cap_is_accepted_offline
+=== RUN   TestPkgCmd_PackageInspectOffline/FR-008_next_representable_window_above_the_cap_(9_MiB)_is_refused_offline
+=== RUN   TestPkgCmd_PackageInspectOffline/D10_row_10:_inspect_on_a_folder_exits_2
+=== RUN   TestPkgCmd_PackageInspectOffline/FR-053:_inspect_on_a_missing_file_exits_2
+--- PASS: TestPkgCmd_PackageInspectOffline (0.07s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/BDD_Inspect_reads_only_the_manifest:_details,_no_claim,_no_writes (0.00s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/BDD_Inspect_reads_only_the_manifest:_corrupted_payload_still_inspects (0.00s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/BDD_Newer_package_refused_offline:_format_version_4_exits_1 (0.00s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/BDD_Oversized_decoder_window_refused_offline:_512_MiB_window_exits_1 (0.00s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/FR-008_declared_window_at_the_8_MiB_cap_is_accepted_offline (0.06s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/FR-008_next_representable_window_above_the_cap_(9_MiB)_is_refused_offline (0.00s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/D10_row_10:_inspect_on_a_folder_exits_2 (0.00s)
+    --- PASS: TestPkgCmd_PackageInspectOffline/FR-053:_inspect_on_a_missing_file_exits_2 (0.00s)
+=== RUN   TestPkgCmd_PackageVerifyOffline
+=== RUN   TestPkgCmd_PackageVerifyOffline/BDD_Verify_an_unchanged_package:_OK:_3_files_verified,_exit_0
+=== RUN   TestPkgCmd_PackageVerifyOffline/BDD_Verify_a_changed_package:_FAILED_naming_the_file,_exit_1
+=== RUN   TestPkgCmd_PackageVerifyOffline/SC-003:_verify_refuses_format_version_4
+=== RUN   TestPkgCmd_PackageVerifyOffline/FR-053:_verify_on_a_missing_file_exits_2
+--- PASS: TestPkgCmd_PackageVerifyOffline (0.01s)
+    --- PASS: TestPkgCmd_PackageVerifyOffline/BDD_Verify_an_unchanged_package:_OK:_3_files_verified,_exit_0 (0.00s)
+    --- PASS: TestPkgCmd_PackageVerifyOffline/BDD_Verify_a_changed_package:_FAILED_naming_the_file,_exit_1 (0.00s)
+    --- PASS: TestPkgCmd_PackageVerifyOffline/SC-003:_verify_refuses_format_version_4 (0.00s)
+    --- PASS: TestPkgCmd_PackageVerifyOffline/FR-053:_verify_on_a_missing_file_exits_2 (0.00s)
+=== RUN   TestPkgCmd_AutoStartSeam
+--- PASS: TestPkgCmd_AutoStartSeam (0.00s)
+=== RUN   TestPkgCmd_AutoStartRetryCompletesImport
+--- PASS: TestPkgCmd_AutoStartRetryCompletesImport (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/app/internal/pkgcmd	1.851s
+exit=0

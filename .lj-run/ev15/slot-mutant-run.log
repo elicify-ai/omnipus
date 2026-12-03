@@ -1,0 +1,12 @@
+--- FAIL: TestLJOpSlot (0.00s)
+    --- FAIL: TestLJOpSlot/second_operation_waits,_then_completes (0.00s)
+        large_op_slot_test.go:65: second: returned while the slot is taken (err <nil>)
+    --- FAIL: TestLJOpSlot/a_waiter_whose_context_ends_takes_nothing (0.00s)
+        large_op_slot_test.go:78: waiter: returned while the slot is taken (err <nil>)
+    --- FAIL: TestLJOpSlot/release_twice_frees_once (0.00s)
+        large_op_slot_test.go:118: third while second holds the slot: returned while the slot is taken (err <nil>)
+    --- FAIL: TestLJOpSlot/the_process_slot_is_one_slot (0.00s)
+        large_op_slot_test.go:133: second process-slot caller: returned while the slot is taken (err <nil>)
+FAIL
+FAIL	github.com/elicify-ai/omnipus/pkg/omnpkg	0.007s
+FAIL

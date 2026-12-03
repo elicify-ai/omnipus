@@ -1,0 +1,25 @@
+=== RUN   TestLJVerifyChecksKindsOnDisk
+--- PASS: TestLJVerifyChecksKindsOnDisk (0.00s)
+=== RUN   TestLJDiskPayloadReadsListedFiles
+--- PASS: TestLJDiskPayloadReadsListedFiles (0.00s)
+=== RUN   TestLJDiskPayloadVerifyAllCatchesChange
+--- PASS: TestLJDiskPayloadVerifyAllCatchesChange (0.00s)
+=== RUN   TestLJDiskPayloadSameSizeChange
+--- PASS: TestLJDiskPayloadSameSizeChange (0.00s)
+=== RUN   TestLJDiskPayloadGrownFileFailsEarly
+--- PASS: TestLJDiskPayloadGrownFileFailsEarly (0.00s)
+=== RUN   TestLJDiskPayloadPrefixReaderCannotPass
+--- PASS: TestLJDiskPayloadPrefixReaderCannotPass (0.00s)
+=== RUN   TestLJDiskPayloadMissingOrReplaced
+--- PASS: TestLJDiskPayloadMissingOrReplaced (0.00s)
+=== RUN   TestLJDiskPayloadVerifyAllCancelled
+--- PASS: TestLJDiskPayloadVerifyAllCancelled (0.00s)
+=== RUN   TestLJVerifyFile
+--- PASS: TestLJVerifyFile (0.00s)
+=== RUN   TestLJVerifyFileDeferredChecks
+--- PASS: TestLJVerifyFileDeferredChecks (0.00s)
+=== RUN   TestLJVerifyFileRefusesBusyWorkFolder
+--- PASS: TestLJVerifyFileRefusesBusyWorkFolder (0.00s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	0.028s
+exit=0

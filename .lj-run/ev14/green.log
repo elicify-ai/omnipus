@@ -1,0 +1,579 @@
+=== RUN   TestBaseSupportedElementZeroAgents
+=== RUN   TestBaseSupportedElementZeroAgents/registered_kind_only_passes
+=== RUN   TestBaseSupportedElementZeroAgents/unknown_type_only_refused
+--- PASS: TestBaseSupportedElementZeroAgents (0.00s)
+    --- PASS: TestBaseSupportedElementZeroAgents/registered_kind_only_passes (0.00s)
+    --- PASS: TestBaseSupportedElementZeroAgents/unknown_type_only_refused (0.00s)
+=== RUN   TestBE2RefRules
+=== RUN   TestBE2RefRules/clean_two_agents
+=== RUN   TestBE2RefRules/ref_of_another_id
+=== RUN   TestBE2RefRules/ref_of_another_type
+=== RUN   TestBE2RefRules/missing_ref
+=== RUN   TestBE2RefRules/same_ref_twice
+=== RUN   TestBE2RefRules/owner_not_in_bundle
+=== RUN   TestBE2RefRules/owned_kind_without_owner
+=== RUN   TestBE2RefRules/owner_type_not_allowed
+=== RUN   TestBE2RefRules/root_kind_with_an_owner
+=== RUN   TestBE2RefRules/allowed_owner
+=== RUN   TestBE2RefRules/requires_not_in_bundle
+=== RUN   TestBE2RefRules/requires_in_bundle
+=== RUN   TestBE2RefRules/unregistered_type:_dangling_owner_still_checked
+=== RUN   TestBE2RefRules/unregistered_type:_owner_type_not_judged
+=== RUN   TestBE2RefRules/source_id_with_a_colon_splits_at_the_first_colon
+=== RUN   TestBE2RefRules/format_2_stray_refs_not_checked
+=== RUN   TestBE2RefRules/format_1_stray_refs_not_checked
+=== RUN   TestBE2RefRules/format_4_is_package_too_new
+--- PASS: TestBE2RefRules (0.00s)
+    --- PASS: TestBE2RefRules/clean_two_agents (0.00s)
+    --- PASS: TestBE2RefRules/ref_of_another_id (0.00s)
+    --- PASS: TestBE2RefRules/ref_of_another_type (0.00s)
+    --- PASS: TestBE2RefRules/missing_ref (0.00s)
+    --- PASS: TestBE2RefRules/same_ref_twice (0.00s)
+    --- PASS: TestBE2RefRules/owner_not_in_bundle (0.00s)
+    --- PASS: TestBE2RefRules/owned_kind_without_owner (0.00s)
+    --- PASS: TestBE2RefRules/owner_type_not_allowed (0.00s)
+    --- PASS: TestBE2RefRules/root_kind_with_an_owner (0.00s)
+    --- PASS: TestBE2RefRules/allowed_owner (0.00s)
+    --- PASS: TestBE2RefRules/requires_not_in_bundle (0.00s)
+    --- PASS: TestBE2RefRules/requires_in_bundle (0.00s)
+    --- PASS: TestBE2RefRules/unregistered_type:_dangling_owner_still_checked (0.00s)
+    --- PASS: TestBE2RefRules/unregistered_type:_owner_type_not_judged (0.00s)
+    --- PASS: TestBE2RefRules/source_id_with_a_colon_splits_at_the_first_colon (0.00s)
+    --- PASS: TestBE2RefRules/format_2_stray_refs_not_checked (0.00s)
+    --- PASS: TestBE2RefRules/format_1_stray_refs_not_checked (0.00s)
+    --- PASS: TestBE2RefRules/format_4_is_package_too_new (0.00s)
+=== RUN   TestBE2WriterFormat3
+--- PASS: TestBE2WriterFormat3 (0.07s)
+=== RUN   TestBE2WriterRefusals
+=== RUN   TestBE2WriterRefusals/file_shorter_than_captured
+=== RUN   TestBE2WriterRefusals/file_longer_than_captured
+=== RUN   TestBE2WriterRefusals/same_size,_different_bytes
+=== RUN   TestBE2WriterRefusals/open_fails
+=== RUN   TestBE2WriterRefusals/preset_ref_that_does_not_match
+=== RUN   TestBE2WriterRefusals/one_path_written_twice
+=== RUN   TestBE2WriterRefusals/requires_an_element_not_in_the_bundle
+=== RUN   TestBE2WriterRefusals/owned_element_without_its_owner
+--- PASS: TestBE2WriterRefusals (0.32s)
+    --- PASS: TestBE2WriterRefusals/file_shorter_than_captured (0.00s)
+    --- PASS: TestBE2WriterRefusals/file_longer_than_captured (0.23s)
+    --- PASS: TestBE2WriterRefusals/same_size,_different_bytes (0.08s)
+    --- PASS: TestBE2WriterRefusals/open_fails (0.00s)
+    --- PASS: TestBE2WriterRefusals/preset_ref_that_does_not_match (0.00s)
+    --- PASS: TestBE2WriterRefusals/one_path_written_twice (0.00s)
+    --- PASS: TestBE2WriterRefusals/requires_an_element_not_in_the_bundle (0.00s)
+    --- PASS: TestBE2WriterRefusals/owned_element_without_its_owner (0.00s)
+=== RUN   TestLJCapForPackagePath
+--- PASS: TestLJCapForPackagePath (0.00s)
+=== RUN   TestLJCapForElementKindInfo
+--- PASS: TestLJCapForElementKindInfo (0.00s)
+=== RUN   TestLJCaptureRetryKeepsOnlySecondCopy
+--- PASS: TestLJCaptureRetryKeepsOnlySecondCopy (0.32s)
+=== RUN   TestLJCaptureFailureLeavesNothing
+--- PASS: TestLJCaptureFailureLeavesNothing (0.24s)
+=== RUN   TestLJExportCheck
+=== RUN   TestLJExportCheck/clean_bundle_passes
+=== RUN   TestLJExportCheck/kind_Check_reads_the_captures_and_refuses_with_its_own_code
+=== RUN   TestLJExportCheck/per-file_cap_of_the_listing_kind_is_export_too_large
+=== RUN   TestLJExportCheck/file_at_the_per-file_cap_passes
+=== RUN   TestLJExportCheck/case_clash_across_the_archive
+=== RUN   TestLJExportCheck/agent_record_identity
+=== RUN   TestLJExportCheck/a_packed_file_without_its_capture_is_a_write_failure
+=== RUN   TestLJExportCheck/missing_bundle_file_is_a_write_failure
+--- PASS: TestLJExportCheck (1.04s)
+    --- PASS: TestLJExportCheck/clean_bundle_passes (0.00s)
+    --- PASS: TestLJExportCheck/kind_Check_reads_the_captures_and_refuses_with_its_own_code (0.08s)
+    --- PASS: TestLJExportCheck/per-file_cap_of_the_listing_kind_is_export_too_large (0.08s)
+    --- PASS: TestLJExportCheck/file_at_the_per-file_cap_passes (0.32s)
+    --- PASS: TestLJExportCheck/case_clash_across_the_archive (0.25s)
+    --- PASS: TestLJExportCheck/agent_record_identity (0.16s)
+    --- PASS: TestLJExportCheck/a_packed_file_without_its_capture_is_a_write_failure (0.08s)
+    --- PASS: TestLJExportCheck/missing_bundle_file_is_a_write_failure (0.00s)
+=== RUN   TestLJExportRefusalMapping
+--- PASS: TestLJExportRefusalMapping (0.00s)
+=== RUN   TestLJWipeExports
+--- PASS: TestLJWipeExports (0.00s)
+=== RUN   TestLJNamesRefusedWithReason
+=== RUN   TestLJNamesRefusedWithReason/1_absolute
+=== RUN   TestLJNamesRefusedWithReason/2_dot-dot
+=== RUN   TestLJNamesRefusedWithReason/3_dot_folder
+=== RUN   TestLJNamesRefusedWithReason/4_empty_segment
+=== RUN   TestLJNamesRefusedWithReason/5_file_with_trailing_slash
+=== RUN   TestLJNamesRefusedWithReason/6_backslash
+=== RUN   TestLJNamesRefusedWithReason/7_NUL
+=== RUN   TestLJNamesRefusedWithReason/8_escape_U+001B
+=== RUN   TestLJNamesRefusedWithReason/8b_DEL_U+007F
+=== RUN   TestLJNamesRefusedWithReason/9_colon
+=== RUN   TestLJNamesRefusedWithReason/10_CON
+=== RUN   TestLJNamesRefusedWithReason/11_com1.txt
+=== RUN   TestLJNamesRefusedWithReason/11b_lpt9_lower_case_with_two_extensions
+=== RUN   TestLJNamesRefusedWithReason/11c_aux_folder
+=== RUN   TestLJNamesRefusedWithReason/12_trailing_dot
+=== RUN   TestLJNamesRefusedWithReason/13_trailing_space
+=== RUN   TestLJNamesRefusedWithReason/14_drive_letter
+=== RUN   TestLJNamesRefusedWithReason/empty_name
+=== RUN   TestLJNamesRefusedWithReason/base_colon
+=== RUN   TestLJNamesRefusedWithReason/base_reserved
+=== RUN   TestLJNamesRefusedWithReason/base_trailing_dot
+=== RUN   TestLJNamesRefusedWithReason/base_dot_segment
+--- PASS: TestLJNamesRefusedWithReason (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/1_absolute (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/2_dot-dot (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/3_dot_folder (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/4_empty_segment (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/5_file_with_trailing_slash (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/6_backslash (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/7_NUL (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/8_escape_U+001B (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/8b_DEL_U+007F (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/9_colon (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/10_CON (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/11_com1.txt (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/11b_lpt9_lower_case_with_two_extensions (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/11c_aux_folder (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/12_trailing_dot (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/13_trailing_space (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/14_drive_letter (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/empty_name (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/base_colon (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/base_reserved (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/base_trailing_dot (0.00s)
+    --- PASS: TestLJNamesRefusedWithReason/base_dot_segment (0.00s)
+=== RUN   TestLJNamesAcceptedControls
+--- PASS: TestLJNamesAcceptedControls (0.00s)
+=== RUN   TestLJVerifyChecksKindsOnDisk
+--- PASS: TestLJVerifyChecksKindsOnDisk (0.00s)
+=== RUN   TestArchive_SizeCaps
+=== RUN   TestArchive_SizeCaps/D1-16_manifest_128_MiB_+_1_byte_refused_as_too_large
+=== RUN   TestArchive_SizeCaps/manifest_of_exactly_128_MiB_accepted
+=== RUN   TestArchive_SizeCaps/D1-15_agent.json_1_MiB_+_1_byte_refused_as_too_large
+=== RUN   TestArchive_SizeCaps/SOUL.md_of_exactly_1_MiB_accepted_at_upload
+=== RUN   TestArchive_SizeCaps/SOUL.md_1_MiB_+_1_byte_refused_at_upload
+=== RUN   TestArchive_SizeCaps/250,000_entries_are_not_over_the_entry_cap
+=== RUN   TestArchive_SizeCaps/D1-14_250,001_entries_refused_as_too_large
+--- PASS: TestArchive_SizeCaps (122.40s)
+    --- PASS: TestArchive_SizeCaps/D1-16_manifest_128_MiB_+_1_byte_refused_as_too_large (19.20s)
+    --- PASS: TestArchive_SizeCaps/manifest_of_exactly_128_MiB_accepted (12.47s)
+    --- PASS: TestArchive_SizeCaps/D1-15_agent.json_1_MiB_+_1_byte_refused_as_too_large (0.08s)
+    --- PASS: TestArchive_SizeCaps/SOUL.md_of_exactly_1_MiB_accepted_at_upload (0.08s)
+    --- PASS: TestArchive_SizeCaps/SOUL.md_1_MiB_+_1_byte_refused_at_upload (0.16s)
+    --- PASS: TestArchive_SizeCaps/250,000_entries_are_not_over_the_entry_cap (45.28s)
+    --- PASS: TestArchive_SizeCaps/D1-14_250,001_entries_refused_as_too_large (45.12s)
+=== RUN   TestB2GoldenV1Imports
+--- PASS: TestB2GoldenV1Imports (0.00s)
+=== RUN   TestB2GoldenV2Imports
+--- PASS: TestB2GoldenV2Imports (0.07s)
+=== RUN   TestB2ManifestVersionRules
+=== RUN   TestB2ManifestVersionRules/v2_three_agents_accepted
+=== RUN   TestB2ManifestVersionRules/v1_custom_scope_maps_to_agents
+=== RUN   TestB2ManifestVersionRules/v4_is_too_new
+=== RUN   TestB2ManifestVersionRules/frozen_B1_refuses_v2
+--- PASS: TestB2ManifestVersionRules (0.40s)
+    --- PASS: TestB2ManifestVersionRules/v2_three_agents_accepted (0.16s)
+    --- PASS: TestB2ManifestVersionRules/v1_custom_scope_maps_to_agents (0.08s)
+    --- PASS: TestB2ManifestVersionRules/v4_is_too_new (0.08s)
+    --- PASS: TestB2ManifestVersionRules/frozen_B1_refuses_v2 (0.08s)
+=== RUN   TestB2WriterFormatAndOrder
+--- PASS: TestB2WriterFormatAndOrder (0.08s)
+=== RUN   TestB2ReaderCaps
+=== RUN   TestB2ReaderCaps/agents_0_1_2_499_500_501
+=== RUN   TestB2ReaderCaps/agent_file_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/malformed_body_is_not_a_package
+=== RUN   TestB2ReaderCaps/manifest_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/entries_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/decoded_at_limit_and_one_over
+=== RUN   TestB2ReaderCaps/window_8MiB_and_16MiB
+--- PASS: TestB2ReaderCaps (174.17s)
+    --- PASS: TestB2ReaderCaps/agents_0_1_2_499_500_501 (2.48s)
+    --- PASS: TestB2ReaderCaps/agent_file_at_limit_and_one_over (1.12s)
+    --- PASS: TestB2ReaderCaps/malformed_body_is_not_a_package (0.00s)
+    --- PASS: TestB2ReaderCaps/manifest_at_limit_and_one_over (49.36s)
+    --- PASS: TestB2ReaderCaps/entries_at_limit_and_one_over (94.01s)
+    --- PASS: TestB2ReaderCaps/decoded_at_limit_and_one_over (27.13s)
+    --- PASS: TestB2ReaderCaps/window_8MiB_and_16MiB (0.00s)
+=== RUN   TestBaseInterfaceShape
+=== RUN   TestBaseInterfaceShape/ItemKind_S3
+=== RUN   TestBaseInterfaceShape/KindInfo_KindPlan_KindCapture_S3
+=== RUN   TestBaseInterfaceShape/Host_S4_and_WorkspaceAccess
+=== RUN   TestBaseInterfaceShape/Selection_S5
+=== RUN   TestBaseInterfaceShape/Journal_S8
+=== RUN   TestBaseInterfaceShape/Renames_S7
+=== RUN   TestBaseInterfaceShape/Streaming_S6
+=== RUN   TestBaseInterfaceShape/Manifest_fields_S2
+=== RUN   TestBaseInterfaceShape/ItemRow_S10_mirrors_PackageItemRow
+=== RUN   TestBaseInterfaceShape/Registry_S3
+=== RUN   TestBaseInterfaceShape/Kind_order_owned_after_owner
+=== RUN   TestBaseInterfaceShape/Error_codes_2_4
+=== RUN   TestBaseInterfaceShape/No_mounted_folders_Q124
+=== RUN   TestBaseInterfaceShape/Generated_Go_carries_Part2
+=== RUN   TestBaseInterfaceShape/Generated_TS_carries_Part2
+=== RUN   TestBaseInterfaceShape/DBASE7_examples_decode_strictly
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/memory_plan_maps_another_agent_through_TargetOf
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/workspace_collect_leaves_out_an_excluded_member
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/work_files_item_carries_owner_target_and_owner_qualified_id
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/skill_plan_reads_a_replace_decision
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_connector_writes_once_and_checkpoints_each
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_persistence_none_is_refused_unknown_stays_applying
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/owned_cleaner_runs_for_an_agent_without_memory
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/L_U_check_then_mark_then_remove
+=== RUN   TestBaseInterfaceShape/DBASE8_consumer_examples/bundle_file_sha256_matches_its_capture
+--- PASS: TestBaseInterfaceShape (3.35s)
+    --- PASS: TestBaseInterfaceShape/ItemKind_S3 (0.00s)
+    --- PASS: TestBaseInterfaceShape/KindInfo_KindPlan_KindCapture_S3 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Host_S4_and_WorkspaceAccess (0.00s)
+    --- PASS: TestBaseInterfaceShape/Selection_S5 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Journal_S8 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Renames_S7 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Streaming_S6 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Manifest_fields_S2 (0.00s)
+    --- PASS: TestBaseInterfaceShape/ItemRow_S10_mirrors_PackageItemRow (0.00s)
+    --- PASS: TestBaseInterfaceShape/Registry_S3 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Kind_order_owned_after_owner (0.00s)
+    --- PASS: TestBaseInterfaceShape/Error_codes_2_4 (0.00s)
+    --- PASS: TestBaseInterfaceShape/No_mounted_folders_Q124 (0.23s)
+    --- PASS: TestBaseInterfaceShape/Generated_Go_carries_Part2 (0.00s)
+    --- PASS: TestBaseInterfaceShape/Generated_TS_carries_Part2 (3.04s)
+    --- PASS: TestBaseInterfaceShape/DBASE7_examples_decode_strictly (0.00s)
+    --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples (0.08s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/memory_plan_maps_another_agent_through_TargetOf (0.07s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/workspace_collect_leaves_out_an_excluded_member (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/work_files_item_carries_owner_target_and_owner_qualified_id (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/skill_plan_reads_a_replace_decision (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_connector_writes_once_and_checkpoints_each (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/batch_writer_persistence_none_is_refused_unknown_stays_applying (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/owned_cleaner_runs_for_an_agent_without_memory (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/L_U_check_then_mark_then_remove (0.00s)
+        --- PASS: TestBaseInterfaceShape/DBASE8_consumer_examples/bundle_file_sha256_matches_its_capture (0.00s)
+=== RUN   TestBaseManifestRequiresJSON
+=== RUN   TestBaseManifestRequiresJSON/format3_empty_requires_written_as_empty_list
+=== RUN   TestBaseManifestRequiresJSON/format3_requires_kept
+=== RUN   TestBaseManifestRequiresJSON/format2_element_has_no_requires
+=== RUN   TestBaseManifestRequiresJSON/round_trip
+--- PASS: TestBaseManifestRequiresJSON (0.00s)
+    --- PASS: TestBaseManifestRequiresJSON/format3_empty_requires_written_as_empty_list (0.00s)
+    --- PASS: TestBaseManifestRequiresJSON/format3_requires_kept (0.00s)
+    --- PASS: TestBaseManifestRequiresJSON/format2_element_has_no_requires (0.00s)
+    --- PASS: TestBaseManifestRequiresJSON/round_trip (0.00s)
+=== RUN   TestBaseSafeFileName
+--- PASS: TestBaseSafeFileName (0.00s)
+=== RUN   TestBaseSafePackagePath
+--- PASS: TestBaseSafePackagePath (0.00s)
+=== RUN   TestBaseReceiptLog
+=== RUN   TestBaseReceiptLog/entries_are_opaque_and_round_trip
+=== RUN   TestBaseReceiptLog/plan_is_written_once
+=== RUN   TestBaseReceiptLog/no_plan_is_nil
+=== RUN   TestBaseReceiptLog/done_chunks_hold_1_to_20
+=== RUN   TestBaseReceiptLog/chunks_come_back_in_order_past_nine_and_without_checkpoints
+=== RUN   TestBaseReceiptLog/two_items_never_see_each_other
+=== RUN   TestBaseReceiptLog/damaged_chunk_is_reported_never_counted_as_done
+=== RUN   TestBaseReceiptLog/refusals_are_errors
+--- PASS: TestBaseReceiptLog (0.00s)
+    --- PASS: TestBaseReceiptLog/entries_are_opaque_and_round_trip (0.00s)
+    --- PASS: TestBaseReceiptLog/plan_is_written_once (0.00s)
+    --- PASS: TestBaseReceiptLog/no_plan_is_nil (0.00s)
+    --- PASS: TestBaseReceiptLog/done_chunks_hold_1_to_20 (0.00s)
+    --- PASS: TestBaseReceiptLog/chunks_come_back_in_order_past_nine_and_without_checkpoints (0.00s)
+    --- PASS: TestBaseReceiptLog/two_items_never_see_each_other (0.00s)
+    --- PASS: TestBaseReceiptLog/damaged_chunk_is_reported_never_counted_as_done (0.00s)
+    --- PASS: TestBaseReceiptLog/refusals_are_errors (0.00s)
+=== RUN   TestBaseCheckUndoParts
+=== RUN   TestBaseCheckUndoParts/unchanged_two_file_merge_removes_p_then_q
+=== RUN   TestBaseCheckUndoParts/marked_part_not_yet_removed_is_accepted
+=== RUN   TestBaseCheckUndoParts/outside_removal_before_the_mark_is_a_change
+=== RUN   TestBaseCheckUndoParts/outside_edit_of_an_unmarked_part_is_a_change
+=== RUN   TestBaseCheckUndoParts/marked_part_with_a_foreign_hash_is_a_change
+=== RUN   TestBaseCheckUndoParts/a_note_written_after_decide_makes_the_cleaner_refuse
+=== RUN   TestBaseCheckUndoParts/owner_accepts_marked_absences_of_its_children
+=== RUN   TestBaseCheckUndoParts/restore_chain_C_to_B_to_A
+=== RUN   TestBaseCheckUndoParts/scope_limits_the_comparison
+=== RUN   TestBaseCheckUndoParts/first_offending_part_in_sorted_order
+--- PASS: TestBaseCheckUndoParts (0.00s)
+    --- PASS: TestBaseCheckUndoParts/unchanged_two_file_merge_removes_p_then_q (0.00s)
+    --- PASS: TestBaseCheckUndoParts/marked_part_not_yet_removed_is_accepted (0.00s)
+    --- PASS: TestBaseCheckUndoParts/outside_removal_before_the_mark_is_a_change (0.00s)
+    --- PASS: TestBaseCheckUndoParts/outside_edit_of_an_unmarked_part_is_a_change (0.00s)
+    --- PASS: TestBaseCheckUndoParts/marked_part_with_a_foreign_hash_is_a_change (0.00s)
+    --- PASS: TestBaseCheckUndoParts/a_note_written_after_decide_makes_the_cleaner_refuse (0.00s)
+    --- PASS: TestBaseCheckUndoParts/owner_accepts_marked_absences_of_its_children (0.00s)
+    --- PASS: TestBaseCheckUndoParts/restore_chain_C_to_B_to_A (0.00s)
+    --- PASS: TestBaseCheckUndoParts/scope_limits_the_comparison (0.00s)
+    --- PASS: TestBaseCheckUndoParts/first_offending_part_in_sorted_order (0.00s)
+=== RUN   TestBaseRowTargetName
+=== RUN   TestBaseRowTargetName/replace_with_target_and_name
+=== RUN   TestBaseRowTargetName/replace_with_target_no_name
+=== RUN   TestBaseRowTargetName/merge_with_target_blank_name
+=== RUN   TestBaseRowTargetName/merge_one_choice_no_name
+=== RUN   TestBaseRowTargetName/merge_one_choice_named
+=== RUN   TestBaseRowTargetName/replace_two_choices_none_chosen
+=== RUN   TestBaseRowTargetName/replace_two_choices_one_chosen_no_name
+=== RUN   TestBaseRowTargetName/add_needs_no_target_name
+--- PASS: TestBaseRowTargetName (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_with_target_and_name (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_with_target_no_name (0.00s)
+    --- PASS: TestBaseRowTargetName/merge_with_target_blank_name (0.00s)
+    --- PASS: TestBaseRowTargetName/merge_one_choice_no_name (0.00s)
+    --- PASS: TestBaseRowTargetName/merge_one_choice_named (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_two_choices_none_chosen (0.00s)
+    --- PASS: TestBaseRowTargetName/replace_two_choices_one_chosen_no_name (0.00s)
+    --- PASS: TestBaseRowTargetName/add_needs_no_target_name (0.00s)
+=== RUN   TestBE2ReaderAcceptsFormat3
+--- PASS: TestBE2ReaderAcceptsFormat3 (0.08s)
+=== RUN   TestFieldMapping_Export
+=== RUN   TestFieldMapping_Export/BDD_package_layout:_manifest_first,_agent_files_under_omnipus/agents/<id>
+=== RUN   TestFieldMapping_Export/BDD_manifest_fields:_format,_version,_scope,_schema,_counts,_per-file_SHA-256
+=== RUN   TestFieldMapping_Export/D3-5_removed_rows_are_absent_from_the_packaged_record
+=== RUN   TestFieldMapping_Export/D3_kept_rows_are_present_with_their_stored_values
+=== RUN   TestFieldMapping_Export/D3-1/D3-2_SOUL.md_and_AGENT.md_byte-identical
+=== RUN   TestFieldMapping_Export/FR-017_export_writes_nothing_but_the_caller's_bytes
+--- PASS: TestFieldMapping_Export (0.24s)
+    --- PASS: TestFieldMapping_Export/BDD_package_layout:_manifest_first,_agent_files_under_omnipus/agents/<id> (0.08s)
+    --- PASS: TestFieldMapping_Export/BDD_manifest_fields:_format,_version,_scope,_schema,_counts,_per-file_SHA-256 (0.00s)
+    --- PASS: TestFieldMapping_Export/D3-5_removed_rows_are_absent_from_the_packaged_record (0.08s)
+    --- PASS: TestFieldMapping_Export/D3_kept_rows_are_present_with_their_stored_values (0.00s)
+    --- PASS: TestFieldMapping_Export/D3-1/D3-2_SOUL.md_and_AGENT.md_byte-identical (0.07s)
+    --- PASS: TestFieldMapping_Export/FR-017_export_writes_nothing_but_the_caller's_bytes (0.00s)
+=== RUN   TestInspect_ManifestOnly
+=== RUN   TestInspect_ManifestOnly/BDD_corrupt_payload,_intact_manifest:_inspect_still_succeeds
+=== RUN   TestInspect_ManifestOnly/BDD_newer_package_refused_offline_by_inspect
+=== RUN   TestInspect_ManifestOnly/inspect_reports_manifest-only_details_with_empty_home_untouched
+--- PASS: TestInspect_ManifestOnly (0.08s)
+    --- PASS: TestInspect_ManifestOnly/BDD_corrupt_payload,_intact_manifest:_inspect_still_succeeds (0.08s)
+    --- PASS: TestInspect_ManifestOnly/BDD_newer_package_refused_offline_by_inspect (0.00s)
+    --- PASS: TestInspect_ManifestOnly/inspect_reports_manifest-only_details_with_empty_home_untouched (0.00s)
+=== RUN   TestLJCanonicalKeyPairs
+--- PASS: TestLJCanonicalKeyPairs (0.00s)
+=== RUN   TestLJCanonicalClashSet
+=== RUN   TestLJCanonicalClashSet/15_case_clash
+=== RUN   TestLJCanonicalClashSet/16_NFC/NFD
+=== RUN   TestLJCanonicalClashSet/16_sharp_s
+=== RUN   TestLJCanonicalClashSet/16_Kelvin
+=== RUN   TestLJCanonicalClashSet/17_file_then_file_under_it
+=== RUN   TestLJCanonicalClashSet/17_file_under,_then_the_file
+=== RUN   TestLJCanonicalClashSet/17_case-folded_folder_vs_file
+=== RUN   TestLJCanonicalClashSet/18_folder_then_file
+=== RUN   TestLJCanonicalClashSet/18_file_then_folder
+=== RUN   TestLJCanonicalClashSet/folders_differing_by_case
+=== RUN   TestLJCanonicalClashSet/explicit_folders_differing_by_case
+=== RUN   TestLJCanonicalClashSet/exact_duplicate_file
+=== RUN   TestLJCanonicalClashSet/exact_duplicate_folder
+--- PASS: TestLJCanonicalClashSet (0.00s)
+    --- PASS: TestLJCanonicalClashSet/15_case_clash (0.00s)
+    --- PASS: TestLJCanonicalClashSet/16_NFC/NFD (0.00s)
+    --- PASS: TestLJCanonicalClashSet/16_sharp_s (0.00s)
+    --- PASS: TestLJCanonicalClashSet/16_Kelvin (0.00s)
+    --- PASS: TestLJCanonicalClashSet/17_file_then_file_under_it (0.00s)
+    --- PASS: TestLJCanonicalClashSet/17_file_under,_then_the_file (0.00s)
+    --- PASS: TestLJCanonicalClashSet/17_case-folded_folder_vs_file (0.00s)
+    --- PASS: TestLJCanonicalClashSet/18_folder_then_file (0.00s)
+    --- PASS: TestLJCanonicalClashSet/18_file_then_folder (0.00s)
+    --- PASS: TestLJCanonicalClashSet/folders_differing_by_case (0.00s)
+    --- PASS: TestLJCanonicalClashSet/explicit_folders_differing_by_case (0.00s)
+    --- PASS: TestLJCanonicalClashSet/exact_duplicate_file (0.00s)
+    --- PASS: TestLJCanonicalClashSet/exact_duplicate_folder (0.00s)
+=== RUN   TestLJCapsBundleWide
+--- PASS: TestLJCapsBundleWide (0.00s)
+=== RUN   TestLJCapsEntryLookup
+--- PASS: TestLJCapsEntryLookup (0.00s)
+=== RUN   TestLJCaptureFileSmallStaysInMemory
+--- PASS: TestLJCaptureFileSmallStaysInMemory (0.00s)
+=== RUN   TestLJCaptureFileOverOneMiBSpills
+--- PASS: TestLJCaptureFileOverOneMiBSpills (0.48s)
+=== RUN   TestLJCaptureMemoryBudget
+--- PASS: TestLJCaptureMemoryBudget (0.74s)
+=== RUN   TestLJCaptureBudgetPerRun
+--- PASS: TestLJCaptureBudgetPerRun (0.23s)
+=== RUN   TestLJCaptureRunPrivateAndEnd
+--- PASS: TestLJCaptureRunPrivateAndEnd (0.39s)
+=== RUN   TestLJCaptureBytesImmutable
+--- PASS: TestLJCaptureBytesImmutable (0.00s)
+=== RUN   TestLJCaptureStoreRefuses
+--- PASS: TestLJCaptureStoreRefuses (0.16s)
+=== RUN   TestLJCaptureStoreWriteFails
+--- PASS: TestLJCaptureStoreWriteFails (0.00s)
+=== RUN   TestLJCaptureRefusals
+--- PASS: TestLJCaptureRefusals (0.00s)
+=== RUN   TestLJCaptureFileKindCodeAndCap
+--- PASS: TestLJCaptureFileKindCodeAndCap (0.00s)
+=== RUN   TestLJShapeDigestPinnedCanonicalForm
+--- PASS: TestLJShapeDigestPinnedCanonicalForm (0.00s)
+=== RUN   TestLJShapeDigestSensitivity
+--- PASS: TestLJShapeDigestSensitivity (0.00s)
+=== RUN   TestLJExtractWritesListedFiles
+--- PASS: TestLJExtractWritesListedFiles (0.07s)
+=== RUN   TestLJExtractVerifyModeWritesNothing
+--- PASS: TestLJExtractVerifyModeWritesNothing (0.00s)
+=== RUN   TestLJNamesThroughExtract
+=== RUN   TestLJNamesThroughExtract/absolute_"/etc/x"
+=== RUN   TestLJNamesThroughExtract/dot_segment_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/../../x"
+=== RUN   TestLJNamesThroughExtract/dot_segment_"./"
+=== RUN   TestLJNamesThroughExtract/empty_segment_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a//b"
+=== RUN   TestLJNamesThroughExtract/backslash_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a\\b"
+=== RUN   TestLJNamesThroughExtract/control_char_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a\x1bb"
+=== RUN   TestLJNamesThroughExtract/colon_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a:b"
+=== RUN   TestLJNamesThroughExtract/reserved_name_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/CON"
+=== RUN   TestLJNamesThroughExtract/reserved_name_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/com1.txt"
+=== RUN   TestLJNamesThroughExtract/trailing_dot_or_space_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/x."
+=== RUN   TestLJNamesThroughExtract/trailing_dot_or_space_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/x_"
+=== RUN   TestLJNamesThroughExtract/drive_letter_"C:x"
+--- PASS: TestLJNamesThroughExtract (1.21s)
+    --- PASS: TestLJNamesThroughExtract/absolute_"/etc/x" (0.00s)
+    --- PASS: TestLJNamesThroughExtract/dot_segment_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/../../x" (0.08s)
+    --- PASS: TestLJNamesThroughExtract/dot_segment_"./" (0.00s)
+    --- PASS: TestLJNamesThroughExtract/empty_segment_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a//b" (0.24s)
+    --- PASS: TestLJNamesThroughExtract/backslash_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a\\b" (0.08s)
+    --- PASS: TestLJNamesThroughExtract/control_char_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a\x1bb" (0.00s)
+    --- PASS: TestLJNamesThroughExtract/colon_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/a:b" (0.08s)
+    --- PASS: TestLJNamesThroughExtract/reserved_name_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/CON" (0.33s)
+    --- PASS: TestLJNamesThroughExtract/reserved_name_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/com1.txt" (0.08s)
+    --- PASS: TestLJNamesThroughExtract/trailing_dot_or_space_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/x." (0.08s)
+    --- PASS: TestLJNamesThroughExtract/trailing_dot_or_space_"omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/x_" (0.09s)
+    --- PASS: TestLJNamesThroughExtract/drive_letter_"C:x" (0.08s)
+=== RUN   TestLJNamesThroughExtractTrailingSlash
+--- PASS: TestLJNamesThroughExtractTrailingSlash (0.07s)
+=== RUN   TestLJExtractClashBeforeListing
+=== RUN   TestLJExtractClashBeforeListing/15
+=== RUN   TestLJExtractClashBeforeListing/16b
+=== RUN   TestLJExtractClashBeforeListing/17
+=== RUN   TestLJExtractClashBeforeListing/18
+=== RUN   TestLJExtractClashBeforeListing/listed_vs_unlisted
+--- PASS: TestLJExtractClashBeforeListing (0.32s)
+    --- PASS: TestLJExtractClashBeforeListing/15 (0.08s)
+    --- PASS: TestLJExtractClashBeforeListing/16b (0.08s)
+    --- PASS: TestLJExtractClashBeforeListing/17 (0.00s)
+    --- PASS: TestLJExtractClashBeforeListing/18 (0.00s)
+    --- PASS: TestLJExtractClashBeforeListing/listed_vs_unlisted (0.16s)
+=== RUN   TestLJExtractUnlistedDeferred
+--- PASS: TestLJExtractUnlistedDeferred (0.16s)
+=== RUN   TestLJExtractHashAndSkip
+--- PASS: TestLJExtractHashAndSkip (0.09s)
+=== RUN   TestLJExtractEntryTypeAndCap
+--- PASS: TestLJExtractEntryTypeAndCap (0.07s)
+=== RUN   TestLJExtractReservesManifestTotal
+--- PASS: TestLJExtractReservesManifestTotal (0.00s)
+=== RUN   TestLJExtractManifestTotalChecked
+--- PASS: TestLJExtractManifestTotalChecked (0.08s)
+=== RUN   TestLJExtractCancelled
+--- PASS: TestLJExtractCancelled (0.00s)
+=== RUN   TestLJExclusiveCreate
+--- PASS: TestLJExclusiveCreate (0.00s)
+=== RUN   TestLJFreeBytesReal
+--- PASS: TestLJFreeBytesReal (0.00s)
+=== RUN   TestLJFreeBytesSeam
+--- PASS: TestLJFreeBytesSeam (0.00s)
+=== RUN   TestLJLedgerAdmissionBoundary
+--- PASS: TestLJLedgerAdmissionBoundary (0.00s)
+=== RUN   TestLJLedgerTwoAdmissionsSameFreeSpace
+--- PASS: TestLJLedgerTwoAdmissionsSameFreeSpace (0.00s)
+=== RUN   TestLJLedgerConcurrentAdmissions
+--- PASS: TestLJLedgerConcurrentAdmissions (0.00s)
+=== RUN   TestLJLedgerGrow
+--- PASS: TestLJLedgerGrow (0.07s)
+=== RUN   TestLJLedgerRetainedRowAndSweep
+--- PASS: TestLJLedgerRetainedRowAndSweep (0.00s)
+=== RUN   TestLJLedgerOverflowAndErrors
+--- PASS: TestLJLedgerOverflowAndErrors (0.00s)
+=== RUN   TestLJListDirInPlain
+--- PASS: TestLJListDirInPlain (0.00s)
+=== RUN   TestLJListDirInLinkEntryDescribedAsItself
+--- PASS: TestLJListDirInLinkEntryDescribedAsItself (0.00s)
+=== RUN   TestLJListDirInFolderLinkRefused
+--- PASS: TestLJListDirInFolderLinkRefused (0.00s)
+=== RUN   TestLJDiskPayloadReadsListedFiles
+--- PASS: TestLJDiskPayloadReadsListedFiles (0.00s)
+=== RUN   TestLJDiskPayloadVerifyAllCatchesChange
+--- PASS: TestLJDiskPayloadVerifyAllCatchesChange (0.00s)
+=== RUN   TestLJDiskPayloadSameSizeChange
+--- PASS: TestLJDiskPayloadSameSizeChange (0.07s)
+=== RUN   TestLJDiskPayloadGrownFileFailsEarly
+--- PASS: TestLJDiskPayloadGrownFileFailsEarly (0.00s)
+=== RUN   TestLJDiskPayloadPrefixReaderCannotPass
+--- PASS: TestLJDiskPayloadPrefixReaderCannotPass (0.07s)
+=== RUN   TestLJDiskPayloadMissingOrReplaced
+--- PASS: TestLJDiskPayloadMissingOrReplaced (0.00s)
+=== RUN   TestLJDiskPayloadVerifyAllCancelled
+--- PASS: TestLJDiskPayloadVerifyAllCancelled (0.00s)
+=== RUN   TestLJPrivateStoreWriteReopenRemove
+--- PASS: TestLJPrivateStoreWriteReopenRemove (0.00s)
+=== RUN   TestLJPrivateStoreNames
+--- PASS: TestLJPrivateStoreNames (0.07s)
+=== RUN   TestLJPrivateStoreFolderGone
+--- PASS: TestLJPrivateStoreFolderGone (0.00s)
+=== RUN   TestLJCapForElement
+--- PASS: TestLJCapForElement (0.00s)
+=== RUN   TestLJExtractCapByListingElement
+--- PASS: TestLJExtractCapByListingElement (0.40s)
+=== RUN   TestLJExtractCapFromTestKind
+--- PASS: TestLJExtractCapFromTestKind (0.00s)
+=== RUN   TestLJExtractListedTwice
+--- PASS: TestLJExtractListedTwice (0.00s)
+=== RUN   TestLJExtractRefusalOrder
+--- PASS: TestLJExtractRefusalOrder (0.08s)
+=== RUN   TestLJVerifyFile
+--- PASS: TestLJVerifyFile (0.00s)
+=== RUN   TestLJVerifyFileDeferredChecks
+--- PASS: TestLJVerifyFileDeferredChecks (0.00s)
+=== RUN   TestLJVerifyFileRefusesBusyWorkFolder
+--- PASS: TestLJVerifyFileRefusesBusyWorkFolder (0.00s)
+=== RUN   TestLJRootedSwapNeverOpensTarget
+--- PASS: TestLJRootedSwapNeverOpensTarget (0.15s)
+=== RUN   TestLJRootedReadsNestedFile
+--- PASS: TestLJRootedReadsNestedFile (0.00s)
+=== RUN   TestLJRootedBadNames
+--- PASS: TestLJRootedBadNames (0.00s)
+=== RUN   TestLJRootedLeafLinkRefused
+--- PASS: TestLJRootedLeafLinkRefused (0.00s)
+=== RUN   TestLJRootedFolderLinkRefused
+--- PASS: TestLJRootedFolderLinkRefused (0.00s)
+=== RUN   TestLJRootedSwapBeforeOpen
+--- PASS: TestLJRootedSwapBeforeOpen (0.00s)
+=== RUN   TestLJCaptureFileIn
+--- PASS: TestLJCaptureFileIn (0.07s)
+=== RUN   TestLJRootedFIFORefused
+--- PASS: TestLJRootedFIFORefused (0.00s)
+=== RUN   TestLJRootedFIFOSwappedBeforeOpen
+--- PASS: TestLJRootedFIFOSwappedBeforeOpen (0.00s)
+=== RUN   TestLJStableReadUnchanged
+--- PASS: TestLJStableReadUnchanged (0.00s)
+=== RUN   TestLJStableReadChangedOnceThenCopiedAgain
+--- PASS: TestLJStableReadChangedOnceThenCopiedAgain (0.00s)
+=== RUN   TestLJStableReadChangedTwiceRefused
+--- PASS: TestLJStableReadChangedTwiceRefused (0.00s)
+=== RUN   TestLJStableReadSameSizeEditSeenByModTime
+--- PASS: TestLJStableReadSameSizeEditSeenByModTime (0.00s)
+=== RUN   TestLJStableReadOwnCodeAndRules
+--- PASS: TestLJStableReadOwnCodeAndRules (0.00s)
+=== RUN   TestLJStableReadGrowsPastCapDuringCopy
+--- PASS: TestLJStableReadGrowsPastCapDuringCopy (0.00s)
+=== RUN   TestLJStableReadInRoot
+--- PASS: TestLJStableReadInRoot (0.00s)
+=== RUN   TestManifest_VersionRules
+=== RUN   TestManifest_VersionRules/format_version_1_accepted_by_upload_reader
+=== RUN   TestManifest_VersionRules/format_version_2_refused_by_inspect
+=== RUN   TestManifest_VersionRules/format_version_2_refused_by_verify
+=== RUN   TestManifest_VersionRules/format_version_2_refused_by_upload_reader
+=== RUN   TestManifest_VersionRules/format_version_0_refused_as_not_a_package
+=== RUN   TestManifest_VersionRules/missing_format_version_refused_as_not_a_package
+=== RUN   TestManifest_VersionRules/unknown_manifest_field_ignored_(forward_compatible)
+=== RUN   TestManifest_VersionRules/agent_schema_2_refused_as_element_schema_too_new
+=== RUN   TestManifest_VersionRules/agent_schema_1_accepted
+--- PASS: TestManifest_VersionRules (0.40s)
+    --- PASS: TestManifest_VersionRules/format_version_1_accepted_by_upload_reader (0.00s)
+    --- PASS: TestManifest_VersionRules/format_version_2_refused_by_inspect (0.07s)
+    --- PASS: TestManifest_VersionRules/format_version_2_refused_by_verify (0.00s)
+    --- PASS: TestManifest_VersionRules/format_version_2_refused_by_upload_reader (0.00s)
+    --- PASS: TestManifest_VersionRules/format_version_0_refused_as_not_a_package (0.00s)
+    --- PASS: TestManifest_VersionRules/missing_format_version_refused_as_not_a_package (0.08s)
+    --- PASS: TestManifest_VersionRules/unknown_manifest_field_ignored_(forward_compatible) (0.07s)
+    --- PASS: TestManifest_VersionRules/agent_schema_2_refused_as_element_schema_too_new (0.16s)
+    --- PASS: TestManifest_VersionRules/agent_schema_1_accepted (0.00s)
+=== RUN   TestS1bExternalExport_StripsRuntimeAndListsSecretNames
+=== RUN   TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_absent
+=== RUN   TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_empty
+=== RUN   TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_values_and_every_env_name_removed
+--- PASS: TestS1bExternalExport_StripsRuntimeAndListsSecretNames (0.40s)
+    --- PASS: TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_absent (0.17s)
+    --- PASS: TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_empty (0.07s)
+    --- PASS: TestS1bExternalExport_StripsRuntimeAndListsSecretNames/runtime_values_and_every_env_name_removed (0.08s)
+PASS
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	309.839s
+exit=0
