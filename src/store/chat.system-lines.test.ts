@@ -198,6 +198,28 @@ describe('§7.5 SystemLineFrame store path', () => {
     expect(lines.map((l) => l.line_id)).toStrictEqual(['sl-stop-1', 'sl-stop-2'])
   })
 
+  it('details received at Normal are KEPT in the store — raising the level later shows them, never discards (§11.1, §12.1)', () => {
+    act(() => useChatStore.getState().handleFrame({
+      type: 'error',
+      session_id: SID,
+      message: 'x',
+      payload: {
+        llm_error: {
+          code: 'provider_auth_failed',
+          message: 'OpenRouter rejected the API key.',
+          retryable: false,
+          message_assembled: true,
+          detail: 'http_status=401 request_id=req-retention-1',
+        },
+      },
+    }))
+    // The live-only detail travels on the frame and must survive in the
+    // bucket whatever the current level (the store never discards it at
+    // Normal — visibility is decided at render by src/lib/detail-level.ts).
+    const bucket = useChatStore.getState().sessionsById[SID]
+    expect(JSON.stringify(bucket)).toContain('http_status=401 request_id=req-retention-1')
+  })
+
   it('client-only lines (browser↔server loss) never enter the persisted system-line list (§7.5, R-SL-6)', () => {
     act(() => useChatStore.getState().handleFrame(liveFrame(STOP_LINE, 41)))
     const before = getSystemLines(SID)

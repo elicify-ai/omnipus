@@ -123,9 +123,14 @@ describe('§7.4 R2-MAJ-006 — the rendered retry line and its announcements', (
     )
     const region = container.querySelector('[aria-live]')
     expect(region).not.toBeNull()
-    expect(region!.textContent).toContain("I can't reach OpenRouter: connection refused.")
-    // The countdown itself is never announced: the live region must not tick.
-    expect(region!.textContent).not.toMatch(/0:0[0-9]/)
+    // The full line — frame text AND the clause with its at-start countdown —
+    // is announced ONCE per attempt start (MAJ-016, kept by §11.1). The
+    // per-second ticking sits OUTSIDE the live region: a tick must not change
+    // this text (the rerender-stability of announcements is pinned on the
+    // SystemLine renderer; here the at-start announcement content is pinned).
+    expect(region!.textContent).toBe(
+      "I can't reach OpenRouter: connection refused. Retrying in 0:08 (attempt 2 of 5)…",
+    )
   })
 
   it('renders no self-composed error_code wording — the server text IS the line (§11.4: the browser never composes wording from facts)', () => {
