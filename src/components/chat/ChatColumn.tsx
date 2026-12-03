@@ -35,16 +35,23 @@ export type ChatColumnSpacing = 'none' | 'notice' | 'stack' | 'banner'
 
 type ChatColumnProps = Omit<React.HTMLAttributes<HTMLDivElement>, 'className' | 'style'> & {
   spacing?: ChatColumnSpacing
+  /**
+   * `false` for children that already carry the 16 px event-line inset
+   * (fallback note, helper lines): the column box stays the composer's, and
+   * the child's own inset puts its text on the composer card's edge.
+   */
+  inset?: boolean
 }
 
 export const ChatColumn = React.forwardRef<HTMLDivElement, ChatColumnProps>(
-  function ChatColumn({ spacing = 'none', ...props }, ref) {
+  function ChatColumn({ spacing = 'none', inset = true, ...props }, ref) {
     return (
       <div
         ref={ref}
         data-chat-column=""
         className={cn(
-          'mx-auto w-full max-w-3xl px-[var(--space-3)]',
+          'mx-auto w-full max-w-3xl',
+          inset && 'px-[var(--space-3)]',
           spacing === 'notice' && 'pb-[var(--space-2)]',
           spacing === 'stack' && 'space-y-[var(--space-2)] pb-[var(--space-2)]',
           spacing === 'banner' && 'pt-[var(--space-2)]',

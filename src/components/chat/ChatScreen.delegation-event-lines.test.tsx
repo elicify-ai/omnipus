@@ -420,3 +420,134 @@ describe('ChatScreen delegation event lines', () => {
     expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
+
+// ── #2059 (visual audit F07), review round 1 ──────────────────────────────────
+// Helper (delegation) lines and the still-working line are chat notices: they
+// sit in the composer's centred column (ChatColumn: mx-auto, w-full,
+// max-w-3xl), never the wider message column, on the plain list and on the
+// live (virtualized) list alike. Their text keeps the composer card's 16 px
+// edge: the inset is applied once between the column edge and the text.
+// jsdom has no layout, so the oracle is the class contract (ChatColumn is the
+// one place that width rule lives).
+const NOTICE_INSET = 'px-[var(--space-3)]'
+
+function expectInComposerColumn(row: HTMLElement, insets: number) {
+  const column = row.closest<HTMLElement>('[data-chat-column]')
+  expect(column, 'the notice sits in the chat column, not the message column').not.toBeNull()
+  expect(column!.className.split(/\s+/)).toEqual(expect.arrayContaining(['mx-auto', 'w-full', 'max-w-3xl']))
+  let found = 0
+  for (let el: HTMLElement | null = row; el; el = el.parentElement) {
+    if (el.className.split(/\s+/).includes(NOTICE_INSET)) found++
+    if (el === column) break
+  }
+  expect(found, 'the 16 px text inset is applied exactly once').toBe(insets)
+  expect(row.closest('[data-testid="assistant-message"], article'), 'a notice, not part of the reply').toBeNull()
+}
+
+function stillWorkingOn(messageId: string) {
+  act(() => {
+    useConnectionStore.setState({
+      isConnected: false,
+      reconnectPhase: 'gave_up',
+      disconnectedAssistantMessageId: messageId,
+    } as never)
+  })
+}
+
+describe('#2059 — helper lines and the still-working line sit in the composer column', () => {
+  afterEach(() => {
+    useConnectionStore.setState({ disconnectedAssistantMessageId: null, isConnected: true, reconnectPhase: null } as never)
+  })
+
+  it('plain list: lines after a reply, lines at the end, and the still-working line', async () => {
+    seed([message('m1', 'First answer'), message('m2', 'Second answer')])
+    eventBox.current = [
+      { id: 'after-m1', kind: 'delegated', sessionId: SID, at: 10, anchorMessageId: 'm1', agentName: 'Mia', title: 'Earlier', childSessionId: 'c-early' },
+      { id: 'tail', kind: 'bash_launched', sessionId: SID, at: 5, command: 'npm test' },
+    ]
+    stillWorkingOn('m2')
+    await renderScreen()
+
+    const lines = screen.getAllByTestId('delegation-event-line')
+    expect(lines, 'instrument: both lines rendered').toHaveLength(2)
+    for (const line of lines) expectInComposerColumn(line, 1)
+    const status = screen.getByTestId('assistant-connection-status')
+    expect(status).toHaveTextContent('still working')
+    expectInComposerColumn(status, 1)
+  })
+
+  it('live list: lines after the streaming reply', async () => {
+    class StubResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = StubResizeObserver
+    const live = message('msg_streaming', 'Working on it.')
+    live.isStreaming = true
+    live.status = 'streaming'
+    const bucket = makeBucketMessages([live])
+    act(() => {
+      useChatStore.setState((s) => ({
+        ...s,
+        sessionsById: {
+          [SID]: {
+            ...((s.sessionsById ?? {})[SID] ?? {}),
+            ...bucket,
+            isStreaming: true,
+            isReplaying: false,
+            replayCompletedForSession: SID,
+            toolCalls: {},
+            toolCallOrder: [],
+            textAtToolCallStart: {},
+            sessionTokens: 0,
+            sessionCost: 0,
+            rateLimitEvent: null,
+            lastUserMessageAt: null,
+            cancelStage: null,
+            lastReceivedEventTime: null,
+            trimmedCount: 0,
+          },
+        },
+        messages: [live],
+        isStreaming: true,
+        isReplaying: false,
+        replayCompletedForSession: SID,
+      }))
+    })
+    eventBox.current = [
+      { id: 'live-line', kind: 'delegated', sessionId: SID, at: 1, anchorMessageId: 'msg_streaming', agentName: 'Ray', title: 'Ship it', childSessionId: 'child-ray' },
+    ]
+    await renderScreen()
+
+    expect(screen.getByTestId('streaming-message-anchor'), 'instrument: the live list rendered the streaming reply').toBeInTheDocument()
+    const line = screen.getByText('Delegated to Ray · Ship it').closest<HTMLElement>('[data-testid="delegation-event-line"]')
+    expect(line).not.toBeNull()
+    expectInComposerColumn(line!, 1)
+  })
+
+  it('live reply: the still-working line follows the reply, in the composer column', async () => {
+    // The AssistantUI mock's ThreadPrimitive.Messages renders nothing, so the
+    // live reply (AssistantMessage, the component ThreadPrimitive.Messages
+    // draws for the streaming message) is rendered directly here.
+    const live = message('msg_streaming', 'Working on it.')
+    live.isStreaming = true
+    live.status = 'streaming'
+    seed([live])
+    stillWorkingOn('msg_streaming')
+    const { AssistantMessage } = await import('./ChatScreen')
+    await act(async () => {
+      render(<AssistantMessage />)
+    })
+
+    // Instrument: the live reply rendered its still-working line at all (the
+    // mock's MessagePrimitive.Root keeps only className, so the reply root is
+    // found by the row class it carries, not by its test id).
+    const status = screen.getByTestId('assistant-connection-status')
+    expect(status).toHaveTextContent('still working')
+    expectInComposerColumn(status, 1)
+    const replyRoot = document.querySelector('.group.flex')
+    expect(replyRoot, 'instrument: the reply root rendered').not.toBeNull()
+    expect(replyRoot!.contains(status), 'the still-working line follows the reply, not inside it').toBe(false)
+  })
+})

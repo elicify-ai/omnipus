@@ -61,7 +61,7 @@ import {
   splitAnchoredDelegationEvents,
   type DelegationPlacementMessage,
 } from '@/lib/delegationEventPlacement'
-import { DelegationEventLineList, DelegationInlineProvider, DelegationLiveTail, DelegationToolGroup, useClaimedCallIds } from './DelegationEventLine'
+import { DelegationEventLineColumn, DelegationInlineProvider, DelegationLiveTail, DelegationToolGroup, useClaimedCallIds } from './DelegationEventLine'
 import { isGoalRecordEmpty } from '@/lib/goalSetupState'
 import { messageSetsGoal } from '@/lib/goalCommandMessage'
 import { getMessageStatusSuffix } from '@/lib/truncation'
@@ -1316,14 +1316,17 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
             AssistantUI render. */}
         {message.role === 'assistant' && <TurnEffortNote effort={message.effort} />}
         {message.role === 'assistant' && <ModelFooter model={message.model} effort={message.effort} turnReasoningTokens={message.turnReasoningTokens} />}
-        {liveRow && <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />}
       </div>
     </article>
   )
+  // #2059 F07: the still-working line and the helper lines after the reply
+  // are notices — they sit in the composer's column after the row, not in
+  // the reply's own (wider) column.
   return (
     <>
       {row}
-      <DelegationEventLineList events={delegationSplit.trailing} />
+      {liveRow && <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />}
+      <DelegationEventLineColumn events={delegationSplit.trailing} />
     </>
   )
 })
@@ -1537,85 +1540,89 @@ export function AssistantMessage() {
   const isTerminalEmpty = !isRunning && isEmptyContent && !isInterrupted && storeMsg?.status !== 'error'
 
   return (
-    <MessagePrimitive.Root
-      data-testid="assistant-message"
-      data-message-id={message.id}
-      {...assistantRowCorrelationAttributes(storeMsg)}
-      data-status={message.status?.type ?? 'complete'}
-      className="group flex gap-[var(--space-2-5)] px-[var(--space-3)] py-[var(--space-2-5)]"
-    >
-      <div className="flex flex-col gap-[var(--space-1)] max-w-[85%] min-w-0 flex-1">
-        {agentDisplayName && (
-          // Founder UI feedback 2026-10-11: same label as the settled rows —
-          // small agent mark beside the name, no status word.
-          <AgentReplyLabel agent={agent} name={agentDisplayName} header={null} />
-        )}
-        <div className="text-[length:var(--type-body-compact-size)] leading-relaxed text-[var(--color-secondary)]">
-          {!showEmptyPlaceholder && !isTerminalEmpty && (
-            <>
-              {/* Media (screenshots, files) renders BEFORE the parts so the image
-                  shows directly under the tool-call pill that produced it, with
-                  streamed assistant text appearing below the image. Without this
-                  order the image gets pinned to the bottom of the bubble while
-                  new text streams above it — visually disconnecting the
-                  screenshot from the "Here's your screenshot…" caption. */}
-              <InlineMedia />
-              {/* Use components prop so AssistantUI can inject registered tool UIs
-                  (from makeAssistantToolUI) automatically by tool name. Unregistered
-                  tools fall through to FallbackToolUI (generic JSON badge). */}
-              <MessagePrimitive.Parts
-                components={{
-                  Text: AssistantTextPart,
-                  ToolGroup: DelegationToolGroup,
-                  tools: {
-                    Fallback: FallbackToolUI as unknown as import('@assistant-ui/react').ToolCallMessagePartComponent,
-                  },
-                }}
-              />
-            </>
+    <>
+      <MessagePrimitive.Root
+        data-testid="assistant-message"
+        data-message-id={message.id}
+        {...assistantRowCorrelationAttributes(storeMsg)}
+        data-status={message.status?.type ?? 'complete'}
+        className="group flex gap-[var(--space-2-5)] px-[var(--space-3)] py-[var(--space-2-5)]"
+      >
+        <div className="flex flex-col gap-[var(--space-1)] max-w-[85%] min-w-0 flex-1">
+          {agentDisplayName && (
+            // Founder UI feedback 2026-10-11: same label as the settled rows —
+            // small agent mark beside the name, no status word.
+            <AgentReplyLabel agent={agent} name={agentDisplayName} header={null} />
           )}
-          {/* One mount point before and after the first visible token/tool.
-              Text can appear above it without reselecting the fixed phrase
-              or restarting the synchronized icon/text animation clocks. */}
-          {!isTerminalEmpty && <InlineThinkingIndicator agentId={messageAgentId ?? null} />}
-        </div>
+          <div className="text-[length:var(--type-body-compact-size)] leading-relaxed text-[var(--color-secondary)]">
+            {!showEmptyPlaceholder && !isTerminalEmpty && (
+              <>
+                {/* Media (screenshots, files) renders BEFORE the parts so the image
+                    shows directly under the tool-call pill that produced it, with
+                    streamed assistant text appearing below the image. Without this
+                    order the image gets pinned to the bottom of the bubble while
+                    new text streams above it — visually disconnecting the
+                    screenshot from the "Here's your screenshot…" caption. */}
+                <InlineMedia />
+                {/* Use components prop so AssistantUI can inject registered tool UIs
+                    (from makeAssistantToolUI) automatically by tool name. Unregistered
+                    tools fall through to FallbackToolUI (generic JSON badge). */}
+                <MessagePrimitive.Parts
+                  components={{
+                    Text: AssistantTextPart,
+                    ToolGroup: DelegationToolGroup,
+                    tools: {
+                      Fallback: FallbackToolUI as unknown as import('@assistant-ui/react').ToolCallMessagePartComponent,
+                    },
+                  }}
+                />
+              </>
+            )}
+            {/* One mount point before and after the first visible token/tool.
+                Text can appear above it without reselecting the fixed phrase
+                or restarting the synchronized icon/text animation clocks. */}
+            {!isTerminalEmpty && <InlineThinkingIndicator agentId={messageAgentId ?? null} />}
+          </div>
 
-        {/* Action bar — Copy + Retry buttons, always visible at reduced opacity.
-            Suppressed while showEmptyPlaceholder (D-fix): nothing has streamed
-            in yet, so there is nothing to copy or retry. Also suppressed for
-            the terminal-empty variant (isTerminalEmpty): the turn is over
-            and there is still nothing to copy or retry. */}
-        {!showEmptyPlaceholder && !isTerminalEmpty && (
-          <ActionBarPrimitive.Root className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
-            <ActionBarPrimitive.Copy asChild>
-              <Button
-                variant="ghost"
-                aria-label="Copy message"
-                className="h-auto gap-[var(--space-1)] px-[var(--space-2)] py-[var(--space-1)] rounded font-[var(--font-weight-regular)] text-[length:var(--type-caption-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] hover:bg-[var(--color-surface-2)]"
-                title="Copy message"
-              >
-                <AuiIf condition={(s) => s.message.isCopied}>
-                  <Check size={11} weight="bold" className="text-[var(--color-success)]" />
-                  <span>Copied!</span>
-                </AuiIf>
-                <AuiIf condition={(s) => !s.message.isCopied}>
-                  <Copy size={11} />
-                  <span>Copy</span>
-                </AuiIf>
-              </Button>
-            </ActionBarPrimitive.Copy>
-            <AssistantMessageRetryButton />
-          </ActionBarPrimitive.Root>
-        )}
-        {/* FR-21 / ADR-087 D1: status suffix — shown when the turn was
-            cancelled ("(interrupted)") or cut off at the provider's
-            output-token limit ("(cut off at the output limit)"). */}
-        {statusSuffix && (
-          <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
-        )}
-        <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />
-      </div>
-    </MessagePrimitive.Root>
+          {/* Action bar — Copy + Retry buttons, always visible at reduced opacity.
+              Suppressed while showEmptyPlaceholder (D-fix): nothing has streamed
+              in yet, so there is nothing to copy or retry. Also suppressed for
+              the terminal-empty variant (isTerminalEmpty): the turn is over
+              and there is still nothing to copy or retry. */}
+          {!showEmptyPlaceholder && !isTerminalEmpty && (
+            <ActionBarPrimitive.Root className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
+              <ActionBarPrimitive.Copy asChild>
+                <Button
+                  variant="ghost"
+                  aria-label="Copy message"
+                  className="h-auto gap-[var(--space-1)] px-[var(--space-2)] py-[var(--space-1)] rounded font-[var(--font-weight-regular)] text-[length:var(--type-caption-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] hover:bg-[var(--color-surface-2)]"
+                  title="Copy message"
+                >
+                  <AuiIf condition={(s) => s.message.isCopied}>
+                    <Check size={11} weight="bold" className="text-[var(--color-success)]" />
+                    <span>Copied!</span>
+                  </AuiIf>
+                  <AuiIf condition={(s) => !s.message.isCopied}>
+                    <Copy size={11} />
+                    <span>Copy</span>
+                  </AuiIf>
+                </Button>
+              </ActionBarPrimitive.Copy>
+              <AssistantMessageRetryButton />
+            </ActionBarPrimitive.Root>
+          )}
+          {/* FR-21 / ADR-087 D1: status suffix — shown when the turn was
+              cancelled ("(interrupted)") or cut off at the provider's
+              output-token limit ("(cut off at the output limit)"). */}
+          {statusSuffix && (
+            <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
+          )}
+        </div>
+      </MessagePrimitive.Root>
+      {/* #2059 F07: the still-working line is a notice in the composer's
+          column, after the reply rather than inside it. */}
+      <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />
+    </>
   )
 }
 

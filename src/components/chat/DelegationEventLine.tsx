@@ -6,6 +6,7 @@
  */
 import { Children, Fragment, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Check, Prohibit, Warning } from '@phosphor-icons/react'
+import { ChatColumn } from './ChatColumn'
 import { useNavigate } from '@tanstack/react-router'
 import { useMessage } from '@assistant-ui/react'
 import { Button } from '@/components/ui/button'
@@ -71,6 +72,21 @@ export function DelegationEventLineList({ events }: { events: readonly Delegatio
         <DelegationEventLine key={event.id} event={event} />
       ))}
     </>
+  )
+}
+
+/**
+ * #2059 F07: helper lines that stand on their own between messages (after a
+ * row, or at the end of the thread) sit in the composer's centred column,
+ * like every other chat notice. Lines slotted INSIDE a reply, under the
+ * tool call they belong to, stay in the reply (DelegationEventLineList).
+ */
+export function DelegationEventLineColumn({ events }: { events: readonly DelegationEvent[] }) {
+  if (events.length === 0) return null
+  return (
+    <ChatColumn inset={false}>
+      <DelegationEventLineList events={events} />
+    </ChatColumn>
   )
 }
 
@@ -221,5 +237,6 @@ export function DelegationLiveTail({
   trailing: readonly DelegationEvent[]
   claimed: ReadonlySet<string>
 }) {
-  return <DelegationEventLineList events={appendUnclaimedCalls(trailing, byCall, claimed)} />
+  // After the live bubble, not inside it: a notice in the composer's column (#2059).
+  return <DelegationEventLineColumn events={appendUnclaimedCalls(trailing, byCall, claimed)} />
 }
