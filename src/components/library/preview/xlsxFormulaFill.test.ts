@@ -330,9 +330,14 @@ describe('xlsxFormulaFill (piece 1) — the calculation budget stops at a row bo
     }
     const r = fill(salesWorkbook(), { budgetMs: 100, clock })
     const boundary = r.stoppedAtRow
-    expect(boundary, 'the stop must be reported as a row boundary (one clear note feeds off it)').toBe(
+    // A number, not any exact row: the budget traversal order is the
+    // implementation's own (toBe(expect.any(Number)) here could never pass —
+    // toBe compares by Object.is, and a matcher is not a row). The workbook's
+    // first formula row is 2, so no correct boundary can sit below it.
+    expect(boundary, 'the stop must be reported as a row boundary (one clear note feeds off it)').toEqual(
       expect.any(Number),
     )
+    expect(boundary, 'the workbook has no formula above row 2 — the stop cannot precede it').toBeGreaterThanOrEqual(2)
     const computedRefs = Object.keys(r.values)
     const computedRows = computedRefs.map((ref: string) => Number(ref.slice(1)))
     const textRows = (r.formulaTextRefs as string[]).map((ref: string) => Number(ref.slice(1)))

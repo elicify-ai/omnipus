@@ -179,16 +179,18 @@ describe('OfficePreview seam — the office case dispatches by extension (W-1, P
     expect(vi.mocked(apiMod.fetchLibraryOfficePdf), 'A1: no office-pdf request is made').not.toHaveBeenCalled()
   })
 
-  it('a .xlsx stays on TODAY\'S path while the switch holds it there (X-1: the gate has not passed)', async () => {
+  it('a .xlsx opens in the in-page Excel viewer (X-1: the gate passed, A2 landed)', async () => {
     renderPane(makeEntry({ name: 'book.xlsx', path: 'books/book.xlsx' }))
-    const pdf = await screen.findByTestId('library-pdf-preview')
-    expect(pdf, 'OFFICE_VIEWER.xlsx is "libreoffice" -> exactly today\'s surface (X-B14, ruling 10: .xlsx only)')
+    const xlsx = await screen.findByTestId('office-preview-xlsx')
+    expect(xlsx, 'OFFICE_VIEWER.xlsx is "renderer" -> the Excel viewer draws in the page (ruling 4, A2)')
       .toBeInTheDocument()
+    expect(screen.queryByTestId('library-pdf-preview'), 'the office-pdf surface is gone for .xlsx')
+      .toBeNull()
     const apiMod = await api()
     expect(
       vi.mocked(apiMod.fetchLibraryOfficePdf),
-      'today\'s behaviour: the office-pdf route IS called for .xlsx while the switch sits at libreoffice',
-    ).toHaveBeenCalled()
+      'the office-pdf route is no longer called for .xlsx (X-T16, ruling 1)',
+    ).not.toHaveBeenCalled()
   })
 
   it('legacy .ppt is NOT widened into the office preview — it stays a download card (P-1)', () => {
@@ -230,7 +232,7 @@ describe('OfficePreview seam — the fallback switch is plain code, per format (
     expect(mod.OFFICE_VIEWER.pptx, 'PowerPoint is on the renderer path (the landed stage-1 position)').toBe('renderer')
     expect(
       mod.OFFICE_VIEWER.xlsx,
-      'Excel stays on today\'s path until A2 lands the viewer (X-1: it opens in the Excel viewer WHEN the gate passes). This row flips to "renderer" together with XlsxPreview.test.tsx\'s gate-wiring row when A2 lands — same test author reconciles both.',
-    ).toBe('libreoffice')
+      'Excel is on the renderer path (X-1: the gate passed; A2 landed XlsxPreview and flipped the switch — reconciled from the stage-1 "libreoffice" position by the test author)',
+    ).toBe('renderer')
   })
 })

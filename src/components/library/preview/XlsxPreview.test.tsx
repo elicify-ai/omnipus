@@ -66,7 +66,12 @@ vi.mock('@/lib/api', async (importOriginal) => {
 
 const root = resolve(process.cwd())
 function fixtureBytes(name: string): ArrayBuffer {
-  return readFileSync(`${root}/src/components/library/preview/testdata/${name}`).buffer as ArrayBuffer
+  const buf = readFileSync(`${root}/src/components/library/preview/testdata/${name}`)
+  // Node pools small read buffers: .buffer is a shared 8 KiB/64 KiB slab and
+  // the file's bytes start at byteOffset. Slice out exactly the file — a
+  // reader handed the raw slab would parse slab garbage, which is why the
+  // empty and not-a-zip rows passed only by accident before this slice.
+  return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer
 }
 
 // The spec's number, restated: 50 MiB = 50 * 1024 * 1024 (X-12, ruling 2).
@@ -101,6 +106,11 @@ async function downloadSpy() {
 }
 
 beforeEach(async () => {
+  // downloadLibraryFileVersioned is ONE module-level vi.fn shared by every
+  // row; vi.restoreAllMocks (afterEach) restores spies but leaves plain
+  // vi.fn mocks' call history alone, so calls carry over between rows and
+  // ".not.toHaveBeenCalled" counts a previous row's traffic. Clear them.
+  vi.clearAllMocks()
   const spy = await downloadSpy()
   spy.mockImplementation(async () => ({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' }))
 })
