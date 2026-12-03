@@ -25,7 +25,7 @@ func TestBaseSafeFileName(t *testing.T) {
 		{"a\nb", "control_character"},
 		{"a\x7fb", "control_character"},
 		{"C:x", "drive_letter"},
-		{"a:b", "colon"},
+		{"ab:c", "colon"}, // one letter then a colon is the drive form
 		{"notes.", "trailing_dot_or_space"},
 		{"notes ", "trailing_dot_or_space"},
 		{"CON", "reserved_name"},
@@ -54,7 +54,7 @@ func TestBaseSafePackagePath(t *testing.T) {
 		{"C:x/a", "drive_letter"},
 		{"omnipus/../a", "dot_segment"},
 		{"omnipus/./a", "dot_segment"},
-		{"omnipus/a:b", "colon"},
+		{"omnipus/ab:c", "colon"},
 		{"omnipus/NUL.txt", "reserved_name"},
 		{"omnipus/a.", "trailing_dot_or_space"},
 		{"omnipus/a\x00", "nul"},

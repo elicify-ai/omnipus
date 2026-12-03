@@ -1954,6 +1954,8 @@ components:
       $ref: ./components/schemas/PackageImportPlanRequest.yaml
     PackageImportUndoResult:
       $ref: ./components/schemas/PackageImportUndoResult.yaml
+    PackageImportState:
+      $ref: ./components/schemas/PackageImportState.yaml
     OnboardingStatusResponse:
       $ref: ./components/schemas/OnboardingStatusResponse.yaml
     OperationResult:
@@ -7480,6 +7482,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: Developer bypass mode is on.
           content:
@@ -7536,6 +7544,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
           description: An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
           content:
             application/json:
               schema:
@@ -7705,6 +7719,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
           description: Developer bypass mode is on.
           content:
@@ -7712,6 +7732,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
   /packages/import/{staging_id}:
+    get:
+      operationId: getPackageImport
+      summary: Read the state of one import
+      description: >
+        Returns the state of one import from its journal (I33), so a reload
+        or a lost answer can show the result and whether "Undo this import"
+        is still offered (undo_until, 7 days after the import, founder Q139).
+        Never sends or repeats an apply. Writes nothing. Local mode only;
+        refused while developer bypass mode is on.
+      tags:
+      - Settings
+      parameters:
+      - name: staging_id
+        in: path
+        required: true
+        description: The staging_id of the upload or import.
+        schema:
+          type: string
+      responses:
+        '200':
+          description: The import's state.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportState'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          description: Unknown upload or import (staging_not_found).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          description: Method not allowed (GET and DELETE on this path).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
     delete:
       operationId: cancelPackageImport
       summary: Cancel an unused upload
@@ -7739,7 +7810,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '405':
-          description: Method not allowed (only DELETE on this path; POST on /apply).
+          description: Method not allowed (GET and DELETE on this path; POST on /apply).
           content:
             application/json:
               schema:
@@ -7795,6 +7866,12 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '403':
+          description: The password confirmation (X-Reauth-Token) for replace or merge was refused (reauth_required). Nothing was written; the staged upload stays ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Staging unknown, expired or used (staging_not_found), or the workspace is unknown (workspace_not_found).
           content:
@@ -7820,7 +7897,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
-          description: The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).
+          description: The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id; deferred true when the journal could not be written when the undo had to start, so the import is undone at the next start).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '507':
+          description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
           content:
             application/json:
               schema:
@@ -7864,7 +7947,11 @@ paths:
         '401':
           $ref: '#/components/responses/401Unauthorized'
         '403':
-          $ref: '#/components/responses/403Forbidden'
+          description: The password confirmation (X-Reauth-Token) was refused (reauth_required). Nothing was changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: The import is unknown, or older than 7 days (import_not_found).
           content:
@@ -7884,7 +7971,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
-          description: The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref). It is finished at the next gateway start.
+          description: The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start.
           content:
             application/json:
               schema:

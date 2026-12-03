@@ -1,0 +1,30 @@
+title: PackageImportState
+description: >
+  Response of GET /api/v1/packages/import/{staging_id} (epic #1094 landing 1,
+  I33): the state of one import, read from its journal, so a reload or a lost
+  answer can show the result and whether "Undo this import" is still
+  offered. Reading it never sends or repeats an apply.
+type: object
+required:
+  - state
+additionalProperties: false
+properties:
+  state:
+    type: string
+    enum:
+      - staging
+      - applying
+      - committed
+      - undone
+      - expired
+    description: >
+      staging: uploaded, not applied. applying: an apply or undo is running.
+      committed: the import is done. undone: "Undo this import" finished.
+      expired: committed, but older than the 7 days Undo is offered.
+  result:
+    $ref: './PackageImportResult.yaml'
+    x-go-type: PackageImportResult
+  undo_until:
+    type: string
+    format: date-time
+    description: Until when "Undo this import" is offered (committed imports only).

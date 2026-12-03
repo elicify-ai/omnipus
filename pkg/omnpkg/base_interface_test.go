@@ -553,8 +553,25 @@ func checkGeneratedGo(t *testing.T) {
 	requireMembers(t, "PackageImportPreview.needs_secrets", member(t, pv, "needs_secrets"), "used_by_ref")
 
 	requireMembers(t, "PackageImportApplyRequest", reflect.TypeOf(gen.PackageImportApplyRequest{}), "mode", "workspace_id", "plan_digest", "decisions")
-	requireMembers(t, "PackageImportResult", reflect.TypeOf(gen.PackageImportResult{}), "items", "disclosures")
-	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "removed_items", "failed_ref", "reason")
+	requireMembers(t, "PackageImportResult", reflect.TypeOf(gen.PackageImportResult{}), "items", "disclosures",
+		"undo_until") // I33, Q139
+	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "removed_items", "failed_ref", "reason",
+		"deferred") // I34, L-R
+	requireMembers(t, "PackageImportState", reflect.TypeOf(gen.PackageImportState{}), "state", "result", "undo_until") // I33 readback
+	for _, st := range []string{"staging", "applying", "committed", "undone", "expired"} {
+		require.True(t, gen.PackageImportStateState(st).Valid(), "I33 readback state %s", st)
+	}
+	requireMembers(t, "PackageImportUndoResult.kept_items", member(t, undo, "kept_items"), "holds")
+	for _, r := range []string{
+		omnpkg.UndoKeptChangedSinceImport, omnpkg.UndoKeptChangedDuringUndo, omnpkg.UndoKeptHoldsChangedItem,
+		omnpkg.UndoKeptFinalStateMissing, omnpkg.UndoKeptRemovalInterrupted, omnpkg.UndoKeptTooManyParts,
+		omnpkg.UndoKeptNoChangeChecker, omnpkg.UndoKeptUnverifiedItem,
+	} {
+		require.True(t, gen.PackageImportUndoResultKeptItemsReason(r).Valid(), "kept reason %s is in the contract (U2e, L-V)", r)
+	}
+	requireMembers(t, "PackageCatalog.scopes", member(t, cat, "scopes"), "default_types")                 // I32
+	requireMembers(t, "PackageCatalog.kinds", member(t, cat, "kinds"), "root_eligible", "include_option") // I32
+	requireMembers(t, "PackageCatalog.options", member(t, cat, "options"), "default_on")                  // I32
 	requireMembers(t, "McpServer", reflect.TypeOf(gen.McpServer{}), "missing_secrets")
 
 	man := reflect.TypeOf(gen.PackageManifest{})
@@ -631,7 +648,15 @@ func checkGeneratedTS(t *testing.T) {
 	require.NotContains(t, src, "downloadPackageExportPlanFile", "base r5 K27 renamed it")
 	require.Contains(t, src, `"/packages/import/{staging_id}/undo"`, "TS paths carry Undo this import (founder Q128)")
 	require.Contains(t, src, "undoPackageImport", "founder Q128 operationId")
-	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "staging_id", "removed_items", "kept_items")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "staging_id", "removed_items", "kept_items", "holds")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportState"), "PackageImportState", "state", "result", "undo_until")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportResult"), "PackageImportResult", "undo_until")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoneDetails"), "PackageImportUndoneDetails", "deferred")
+	requireTSMembers(t, tsBlock(t, src, "PackageCatalog"), "PackageCatalog", "default_types", "root_eligible", "include_option", "default_on")
+	require.Contains(t, src, "getPackageImport", "I33 readback operationId")
+	require.Contains(t, src, "insufficient_disk", "I34 code in the error text")
+	require.Contains(t, src, "reauth_required", "I27 code in the error text")
+	require.Contains(t, strings.ToLower(src), "may now be the imported version", "Q-BASE-E result line")
 }
 
 // decodeStrict decodes raw into dst refusing unknown members.
