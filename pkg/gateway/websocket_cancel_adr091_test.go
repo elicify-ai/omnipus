@@ -6,15 +6,30 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
 func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
-	// The cancel-stage facts stay on the session hub. Operational text goes
-	// to the requesting user's notification center, not a terminal chat error.
+	// Reconciled to landing 2's D68 (brief 18 item 2): stop_notice is
+	// removed from the centre (§6, §16, C3/N13), and the PARTIAL Stop
+	// outcome — one of the §13.2 Stop outcome classes — becomes a Warning
+	// system line in the chat where Stop was pressed (§11.2's row: text is
+	// the §13.2 Stop-line sentence; "the line exists only in the chat where
+	// Stop was pressed"). ADR-091 WP-D's "exactly one line on the
+	// originating channel: 'stopped 3 of 5; 2 unreachable'" is superseded:
+	// the originating chat now gets the frozen §13.2 partial sentence, and
+	// the old centre summary text survives only in the REST delete guard
+	// (cancelIncompleteSubtreeSummary, pinned below by
+	// TestCancelIncompleteSubtreeSummary_CoversStillRunningNodes).
+	// The cancel-stage facts stay on the session hub, and the notice must
+	// never replay as a terminal chat error.
 	f := newStopHelperApprovalFixture(t)
 	h, wc := f.h, f.wc
+	// I-b hub binding (the real browser connection that opened the Stop
+	// chat): under D68 the line goes through the chat's session hub only,
+	// so the fixture's connection must be bound to it to receive the line —
+	// an unbound tab correctly receives nothing.
+	bindTestConnToSession(h, "root", "root", wc)
 	report := steer.CancelReport{
 		Reached:                []string{"root", "a", "c"},
 		Unreachable:            []steer.UnreachableSession{{ID: "b", Reason: "unreadable"}, {ID: "d", Reason: "missing edge"}},
@@ -37,13 +52,15 @@ func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
 	if got := len(journalFramesOfType(t, hub, "error")); got != 0 {
 		t.Fatalf("terminal chat errors for an operational notice = %d, want 0", got)
 	}
+	// D68: the centre stores nothing for a Stop outcome — the own-action
+	// rule (D31) made visible; stop_notice left the centre in landing 2.
 	stored, err := h.notifStore.ListForUser(wc.userID)
-	if err != nil || len(stored) != 1 || stored[0].Body != "stopped 3 of 5; 2 unreachable" {
-		t.Fatalf("persisted partial notice = %+v, error = %v", stored, err)
+	if err != nil || len(stored) != 0 {
+		t.Fatalf("centre entries for the partial Stop outcome = %+v, error = %v; §6/§16/D68: stop_notice is removed from the centre", stored, err)
 	}
 
 	if len(wc.sendCh) != 2 {
-		t.Fatalf("frames sent = %d, want report + exactly one channel line", len(wc.sendCh))
+		t.Fatalf("frames sent = %d, want report + exactly one system line", len(wc.sendCh))
 	}
 	// Unreachable is decoded into an inline id/reason-tagged struct, not
 	// steer.UnreachableSession directly: that internal domain type is never
@@ -78,24 +95,29 @@ func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
 		t.Fatalf("unreachable = %+v", frame.Unreachable)
 	}
 
-	var notice generated.NotificationCreatedFrame
-	if err := json.Unmarshal(<-wc.sendCh, &notice); err != nil {
-		t.Fatalf("decode partial notice: %v", err)
+	// The second frame is the D68 system line: the §11.2 shape (warning,
+	// min_level normal, no action) targeted at the chat where Stop was
+	// pressed, carrying the frozen §13.2 `partial` sentence — the exact
+	// wording is fixed by the spec, not read off the producer.
+	line := <-wc.sendCh
+	assertStopSystemLine(t, line, "root", "cascade partial")
+	var frameLine struct {
+		Line struct {
+			Text string `json:"text"`
+		} `json:"line"`
 	}
-	if notice.Type != "notification_created" || notice.Notification.Type != "stop_notice" || notice.Notification.Target.SessionId == nil || *notice.Notification.Target.SessionId != "root" || notice.Notification.Body == nil {
-		t.Fatalf("partial notice envelope = %+v", notice)
+	if err := json.Unmarshal(line, &frameLine); err != nil {
+		t.Fatalf("decode partial system line: %v", err)
 	}
-	// The exact wording is fixed by the spec, not read off the producer:
-	// adr-091-wp-d-cancel-cascade-spec.md's "Partial reported" row requires
-	// "exactly one line on the originating channel: 'stopped 3 of 5; 2
-	// unreachable'" — which is why this fixture reaches 3 and loses 2. The
-	// notice names the partial FAILURE only; "revived" sits in
+	// The fixture reaches 3 and loses 2, so the partial class fires. The
+	// line names the partial FAILURE only; "revived" sits in
 	// skipped_newer_generation on the frame above (asserted there) and is
-	// deliberately absent from this line, because a revival that landed
+	// deliberately absent from the sentence, because a revival that landed
 	// after the Stop is a correct outcome, not something the cascade failed
-	// to do (ADR-091 D8, "the later instruction wins").
-	if *notice.Notification.Body != "stopped 3 of 5; 2 unreachable" {
-		t.Fatalf("partial notice = %q", *notice.Notification.Body)
+	// to do (ADR-091 D8, "the later instruction wins"). The superseded
+	// centre summary text must not come back on this surface.
+	if frameLine.Line.Text != stopLinePartial {
+		t.Fatalf("partial system line = %q, want the frozen §13.2 partial sentence %q", frameLine.Line.Text, stopLinePartial)
 	}
 }
 
