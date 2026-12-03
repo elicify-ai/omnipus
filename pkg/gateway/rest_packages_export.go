@@ -8,15 +8,18 @@
 package gateway
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -26,9 +29,12 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 )
 
-// handlePackageExport is POST /api/v1/packages/export (FR-010). The package is
-// built in memory, audited, and only then sent: an export that cannot be
-// audited sends no bytes (FR-016).
+// handlePackageExport is POST /api/v1/packages/export (FR-010; slice B2
+// B2A-03, B2A-05, B2A-07). The bundle of 1 to 50 agents is written in full to
+// a temporary file under the data folder, bounded to
+// omnpkg.MaxExportBundleBytes (export_too_large before the audit entry),
+// audited, and only then sent: an export that cannot be audited, or is over
+// the limit, sends no bytes (FR-016).
 func (a *restAPI) handlePackageExport(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -43,45 +49,77 @@ func (a *restAPI) handlePackageExport(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	if len(req.AgentIds) != 1 {
-		writePackageError(w, packageErr(omnpkg.CodeExportSelectionInvalid, "reason", "exactly one agent must be selected"), nil)
+	src := &packageExportSource{a: a}
+	tmp, err := os.CreateTemp(a.homePath, ".package-export-*.omnpkg")
+	if err != nil {
+		writePackageErr(w, "export", fmt.Errorf("create the temporary bundle file: %w", err))
 		return
 	}
-	id := req.AgentIds[0]
-	src := &packageExportSource{a: a}
-	var buf bytes.Buffer
-	if err := omnpkg.Export(r.Context(), src, omnpkg.Selection{AgentIDs: req.AgentIds}, &buf); err != nil {
+	defer func() {
+		if cerr := tmp.Close(); cerr != nil && !errors.Is(cerr, os.ErrClosed) {
+			slog.Warn("packages: close the temporary bundle file failed", "error", cerr)
+		}
+		if rerr := os.Remove(tmp.Name()); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			slog.Warn("packages: remove the temporary bundle file failed", "error", rerr)
+		}
+	}()
+	hash := sha256.New()
+	capped := &packageCappedWriter{w: io.MultiWriter(tmp, hash), limit: omnpkg.MaxExportBundleBytes}
+	if err := omnpkg.Export(r.Context(), src, omnpkg.Selection{AgentIDs: req.AgentIds}, capped); err != nil {
+		if errors.Is(err, errPackageExportTooLarge) {
+			writePackageError(w, packageErr(omnpkg.CodeExportTooLarge, "limit", strconv.Itoa(omnpkg.MaxExportBundleBytes)), nil)
+			return
+		}
 		writePackageErr(w, "export", err)
 		return
 	}
-	sum := sha256.Sum256(buf.Bytes())
-	digest := hex.EncodeToString(sum[:])
-	if err := a.packageAudit("export", a.packageActor(r), id, map[string]string{"package_sha256": digest}); err != nil {
-		slog.Error("packages: export refused because the audit write failed", "agent_id", id, "error", err)
+	digest := hex.EncodeToString(hash.Sum(nil))
+	if err := a.packageAudit("export", a.packageActor(r), strings.Join(req.AgentIds, ","),
+		map[string]string{"package_sha256": digest}); err != nil {
+		slog.Error("packages: export refused because the audit write failed", "agent_ids", req.AgentIds, "error", err)
 		writePackageError(w, packageErr(packageCodeAuditFailed), nil)
 		return
 	}
-	applyPackageDownloadHeaders(w, packageFileName(src.name))
-	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		writePackageErr(w, "export", fmt.Errorf("rewind the temporary bundle file: %w", err))
+		return
+	}
+	applyPackageDownloadHeaders(w, omnpkg.BundleFileName(src.names, packageNow()))
+	w.Header().Set("Content-Length", strconv.FormatInt(capped.n, 10))
 	w.WriteHeader(http.StatusOK)
-	if _, err := w.Write(buf.Bytes()); err != nil {
-		slog.Debug("packages: write export body failed", "agent_id", id, "error", err)
+	if _, err := io.Copy(w, tmp); err != nil {
+		slog.Debug("packages: write export body failed", "agent_ids", req.AgentIds, "error", err)
 	}
 }
 
-// packageFileName is a safe download name for an agent (FR-010). The rule
-// lives in omnpkg.DownloadFileName so the export and the B1 review's
-// file_name can never disagree.
-func packageFileName(name string) string {
-	return omnpkg.DownloadFileName(name)
+// errPackageExportTooLarge is returned by packageCappedWriter once a write
+// would pass its limit.
+var errPackageExportTooLarge = errors.New("packages: the bundle is over the export limit")
+
+// packageCappedWriter passes writes to w until limit bytes; a write that
+// would pass the limit is refused whole with errPackageExportTooLarge, so the
+// temporary file never holds more than the limit (B2A-07).
+type packageCappedWriter struct {
+	w     io.Writer
+	limit int64
+	n     int64
+}
+
+func (c *packageCappedWriter) Write(p []byte) (int, error) {
+	if c.n+int64(len(p)) > c.limit {
+		return 0, errPackageExportTooLarge
+	}
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
 }
 
 // packageExportSource is the engine's store edge for export: the stored
 // record from the agent store and the agent's home folder. It never opens
 // config.json, credentials or keys (FR-013).
 type packageExportSource struct {
-	a    *restAPI
-	name string // the exported agent's name, for the download file name
+	a     *restAPI
+	names []string // the exported agents' names, for the download file name
 }
 
 func (s *packageExportSource) AgentRecord(id string) ([]byte, error) {
@@ -95,7 +133,7 @@ func (s *packageExportSource) AgentRecord(id string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.name = agent.Name
+	s.names = append(s.names, agent.Name)
 	return json.Marshal(agent)
 }
 

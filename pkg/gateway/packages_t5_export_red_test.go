@@ -325,8 +325,10 @@ func TestPackagesExport_Route(t *testing.T) {
 		require.Contains(t, disp, `filename="Writer.omnpkg"`)
 		man, files := decodePackageBytes(t, got.Body)
 		require.Equal(t, "omnpkg", man["format"])
-		require.EqualValues(t, 1, man["format_version"])
-		require.Equal(t, "custom", man["scope"])
+		// B2A-06: the writer writes format 2 with scope agents for every
+		// bundle, one agent included.
+		require.EqualValues(t, 2, man["format_version"])
+		require.Equal(t, "agents", man["scope"])
 		require.Equal(t, false, man["includes_sessions"])
 		counts, _ := man["counts"].(map[string]any)
 		require.EqualValues(t, 1, counts["agent"])
@@ -367,13 +369,17 @@ func TestPackagesExport_Route(t *testing.T) {
 		require.Contains(t, string(files[agentSoulPath(id)]), "sk-PASTED-789")
 	})
 
-	// BDD "Export via REST with wrong selection size".
-	t.Run("agent_ids empty or two ids is 400 export_selection_invalid", func(t *testing.T) {
+	// BDD "Export via REST with wrong selection size". B2A-03 keeps 0 IDs (and
+	// over 50, or duplicates) a 400 export_selection_invalid; two DISTINCT ids
+	// are a legal selection size now, so ["a","b"] fails at the first lookup
+	// instead: 404 agent_not_found naming the unknown agent.
+	t.Run("agent_ids empty is 400 export_selection_invalid; two unknown ids name the agent", func(t *testing.T) {
 		api := packageAPI(t)
-		for _, body := range []string{`{"agent_ids":[]}`, `{"agent_ids":["a","b"]}`} {
-			got := callPackageExport(t, api, body)
-			requirePackageStatus(t, got, http.StatusBadRequest, omnpkg.CodeExportSelectionInvalid)
-		}
+		got := callPackageExport(t, api, `{"agent_ids":[]}`)
+		requirePackageStatus(t, got, http.StatusBadRequest, omnpkg.CodeExportSelectionInvalid)
+		er := requirePackageStatus(t, callPackageExport(t, api, `{"agent_ids":["a","b"]}`),
+			http.StatusNotFound, packageCodeAgentNotFound)
+		require.Equal(t, "a", packageDetail(er, "agent_id"), "B2A-03: the refusal names the unknown agent")
 	})
 
 	// Dataset D4 rows 1–8, FR-011 [r7]: the message says built-in agents cannot

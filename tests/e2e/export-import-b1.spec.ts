@@ -155,10 +155,16 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       await expectA11yClean(page);
 
       // ── US-2: export the seeded agent. ──
+      // B2A-01 (B2): the Choose step is a checkbox group of the person's own
+      // agents ("Agents to export", the 50-agent note, the "<n> chosen"
+      // count) — the B1 single radio is retired. The wizard opens with no
+      // preselect here, so ticking exactly this run's seeded agent (run-unique
+      // name, W03) must show "1 chosen".
       await page.getByRole('button', { name: 'Start export' }).click();
-      await expect(page.getByText('A bundle holds one agent in this version.')).toBeVisible();
+      await expect(page.getByText('A bundle can hold up to 50 agents.')).toBeVisible();
       await expectA11yClean(page);
-      await page.getByRole('radio', { name: new RegExp(AGENT_NAME) }).check();
+      await page.getByRole('checkbox', { name: new RegExp(AGENT_NAME) }).check();
+      await expect(page.getByText('1 chosen', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Review' }).click();
       await expect(page.getByText('Left out')).toBeVisible({ timeout: 20_000 });
       await expectA11yClean(page);
@@ -267,8 +273,9 @@ test('B1 end to end: export a custom agent, import it back, and reach it from th
       await writerSheet.getByRole('button', { name: 'Export' }).click();
       await expect(page).toHaveURL(/export-import/);
       // The Choose step landed with THE IMPORTED agent ticked — the preselect
-      // carries the id the apply response returned.
-      await expect(page.getByRole('radio', { name: IMPORTED_NAME })).toBeChecked();
+      // carries the id the apply response returned. B2A-01 (B2): the choice
+      // is a checkbox now, not the B1 radio.
+      await expect(page.getByRole('checkbox', { name: IMPORTED_NAME })).toBeChecked();
     } catch (e) {
       // The finally block below runs on this path too; keep the primary error
       // so cleanup can never mask or replace it (CHECK 3 W03).

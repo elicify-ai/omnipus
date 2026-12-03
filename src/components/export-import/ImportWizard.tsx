@@ -22,12 +22,12 @@ import {
   PACKAGE_TEXT,
   refreshSession,
   type PackageImportPreview,
+  type PackageImportRemovedAgent,
   type PackageImportResult,
 } from '@/lib/api/packages'
 import { mainSessionIdOfMember } from '@/lib/nav/sessionCoreSeam'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { Stepper } from '@/components/ui/stepper'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 import {
   clearImportRecord,
@@ -45,13 +45,15 @@ import {
   StepHeading,
   useAddressView,
   useOpenTeam,
+  WizardStepper,
 } from './shared'
 import { ImportFileStep } from './ImportFileStep'
 import { ImportPreviewStep } from './ImportPreviewStep'
 import { ImportConfirmStep } from './ImportConfirmStep'
-import { ImportResultStep } from './ImportResultStep'
+import { ImportResultStep, ImportUndoneResult } from './ImportResultStep'
 
 export const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
+export const RESULT_ADDRESS_NOTICE = 'This link shows an import result only in the tab where the import ran.'
 
 type ImportView =
   | { kind: 'file'; notices: string[] }
@@ -59,10 +61,11 @@ type ImportView =
   | { kind: 'preview'; preview: PackageImportPreview }
   | { kind: 'confirm'; preview: PackageImportPreview }
   | { kind: 'result'; result: PackageImportResult; workspaceName: string }
+  | { kind: 'undone'; removed: PackageImportRemovedAgent[] }
   | { kind: 'finished'; summary: ImportRecordResult; workspaceId?: string }
   | { kind: 'uncertain'; workspaceId?: string }
   | { kind: 'unknown'; workspaceId?: string }
-  | { kind: 'landing' }
+  | { kind: 'landing'; notice?: string }
 
 type CancelAnswer = 'cancelled' | 'cleanup_failed' | 'session' | 'uncertain'
 
@@ -101,7 +104,11 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
       if (record?.phase === 'done' && record.result) {
         return { kind: 'finished', summary: record.result, workspaceId: record.workspace_id }
       }
-      return { kind: 'landing' }
+      // No finished record in this tab: the landing, with a notice saying why
+      // no result is shown (claims nothing, sends nothing). The notice rides
+      // this view only, never the shared handoff slot, so it cannot reach a
+      // later normal landing.
+      return { kind: 'landing', notice: RESULT_ADDRESS_NOTICE }
     }
     if ((s.step === 'preview' || s.step === 'confirm') && s.staging_id) {
       // The tab record outranks the held preview: once Import was sent for
@@ -228,7 +235,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
     })
   }
 
-  if (view.kind === 'landing') return <ExportImportLanding />
+  if (view.kind === 'landing') return <ExportImportLanding notice={view.notice} />
 
   const stepIndex =
     view.kind === 'file'
@@ -237,7 +244,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
         ? 1
         : view.kind === 'confirm'
           ? 2
-          : view.kind === 'result' || view.kind === 'finished'
+          : view.kind === 'result' || view.kind === 'finished' || view.kind === 'undone'
             ? 3
             : search.step === 'confirm'
               ? 2
@@ -245,7 +252,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
 
   return (
     <>
-      <Stepper steps={IMPORT_STEPS} current={stepIndex} label="Import steps" />
+      <WizardStepper steps={IMPORT_STEPS} current={stepIndex} label="Import steps" />
       {view.kind === 'file' && (
         <ImportFileStep
           notices={view.notices}
@@ -297,6 +304,12 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             held.current = null
             show({ kind: 'file', notices: notice ? [notice] : [] }, FILE_ADDRESS)
           }}
+          onUndone={(removed) => {
+            // The record is already cleared: a reload of this Result address
+            // finds no finished import and shows the landing.
+            held.current = null
+            go({ kind: 'undone', removed }, { wizard: 'import', step: 'result', staging_id: view.preview.staging_id })
+          }}
           onApplied={(result, workspaceName) => {
             const created = result.created[0]
             const record = readImportRecord()
@@ -310,6 +323,7 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
                 new_id: created?.new_id ?? '',
                 workspace_name: workspaceName,
                 activation: result.activation,
+                count: result.created.length,
               },
             })
             held.current = null
@@ -335,11 +349,14 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
           }}
         />
       )}
+      {view.kind === 'undone' && <ImportUndoneResult removed={view.removed} onStartOver={startOver} />}
       {view.kind === 'finished' && (
         <section className="flex flex-col gap-[var(--space-3)]">
           <StepHeading>Import finished</StepHeading>
           <p className="text-[length:var(--type-body-size)] text-[var(--color-secondary)]">
-            {`${view.summary.name} was added to ${view.summary.workspace_name}.`}
+            {(view.summary.count ?? 1) > 1
+              ? `${view.summary.count} agents were added to ${view.summary.workspace_name}.`
+              : `${view.summary.name} was added to ${view.summary.workspace_name}.`}
           </p>
           <div className="flex flex-wrap gap-[var(--space-2)]">
             {view.workspaceId && (

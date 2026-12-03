@@ -136,8 +136,8 @@ func packageNow() time.Time {
 type packageState struct {
 	mu       sync.Mutex
 	registry *omnpkg.StagingRegistry
-	previews map[string]packagePreviewSnapshot // staging ID -> what the preview showed
-	plans    packagePlanStore                  // B1 export reviews (in memory only)
+	previews map[string]map[string]packagePreviewSnapshot // staging ID -> source ID -> what the preview showed
+	plans    packagePlanStore                             // B1 export reviews (in memory only)
 }
 
 // packagePreviewSnapshot is what a preview showed that apply re-checks: the
@@ -173,21 +173,23 @@ func (a *restAPI) packageRegistry() *omnpkg.StagingRegistry {
 	defer a.packages.mu.Unlock()
 	if a.packages.registry == nil {
 		a.packages.registry = omnpkg.NewStagingRegistry(a.packageStagingBase(), packageNow)
-		a.packages.previews = map[string]packagePreviewSnapshot{}
+		a.packages.previews = map[string]map[string]packagePreviewSnapshot{}
 	}
 	return a.packages.registry
 }
 
-func (a *restAPI) rememberPreview(stagingID string, snap packagePreviewSnapshot) {
+func (a *restAPI) rememberPreview(stagingID string, snaps map[string]packagePreviewSnapshot) {
 	a.packages.mu.Lock()
 	defer a.packages.mu.Unlock()
-	a.packages.previews[stagingID] = snap
+	a.packages.previews[stagingID] = snaps
 }
 
-func (a *restAPI) previewSnapshot(stagingID string) (packagePreviewSnapshot, bool) {
+// previewSnapshot is what the preview of stagingID showed for the agent with
+// sourceID.
+func (a *restAPI) previewSnapshot(stagingID, sourceID string) (packagePreviewSnapshot, bool) {
 	a.packages.mu.Lock()
 	defer a.packages.mu.Unlock()
-	snap, ok := a.packages.previews[stagingID]
+	snap, ok := a.packages.previews[stagingID][sourceID]
 	return snap, ok
 }
 
@@ -225,7 +227,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeUnsafePath:                 "the package contains an unsafe path",
 	omnpkg.CodeUnsafeEntryType:            "the package contains an entry that is not a regular file or folder",
 	omnpkg.CodeNoSupportedElement:         "the package contains no element this install can import",
-	omnpkg.CodeTooManyAgents:              "the package contains more than one agent",
+	omnpkg.CodeTooManyAgents:              "the package contains more than 50 agents",
 	omnpkg.CodeElementTypeNotSupported:    "the package contains an element type this install does not import",
 	omnpkg.CodeInvalidElement:             "an element in the package is not valid",
 	omnpkg.CodeElementNotCreatable:        "the agent in the package breaks a create rule",
@@ -233,7 +235,8 @@ var packageMessages = map[string]string{
 	omnpkg.CodeCoreAgentNotExportable:     "built-in agents cannot be exported",
 	omnpkg.CodeAgentFileUnreadable:        "an agent file could not be read safely",
 	omnpkg.CodeAgentPromptMissing:         "the agent has no prompt",
-	omnpkg.CodeExportSelectionInvalid:     "select exactly one agent to export",
+	omnpkg.CodeExportSelectionInvalid:     "select 1 to 50 different agents to export",
+	omnpkg.CodeExportTooLarge:             "the bundle would be larger than 64 MB; export fewer agents at a time",
 	omnpkg.CodeStagingNotFound:            "the staged import was not found or has expired; upload the package again",
 	omnpkg.CodeTooManyStagedImports:       "too many staged imports; apply or wait for one to expire",
 	omnpkg.CodeImportInProgress:           "another import is being applied; try again when it has finished",

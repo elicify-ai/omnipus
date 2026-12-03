@@ -48,7 +48,13 @@ func TestManifest_Relationships(t *testing.T) {
 			omnpkg.CodeNoSupportedElement)
 	})
 
-	t.Run("D12-3 two agent elements refused as too_many_agents", func(t *testing.T) {
+	// B2A-09/10 supersede the landed one-agent ceiling: formats 1 and 2 carry
+	// 1 to 50 agents, so two agent elements now verify and read, in manifest
+	// order. The cap itself — 51 refused with too_many_agents and
+	// details.count/details.limit — is TestB2ReaderCaps's 0/1/2/49/50/51
+	// boundary; zero elements and duplicate source IDs stay refused in D12-1
+	// and D12-4/D12-5 below.
+	t.Run("D12-3 two agent elements are one bundle of two", func(t *testing.T) {
 		m, files := validManifest(testSourceID, true)
 		second, secondFiles := validManifest(testSourceID2, false)
 		m.Elements = append(m.Elements, second.Elements[0])
@@ -59,9 +65,12 @@ func TestManifest_Relationships(t *testing.T) {
 		}
 		pkg := buildPackage(t, m, files)
 		_, err := omnpkg.Verify(bytes.NewReader(pkg))
-		wantCode(t, err, omnpkg.CodeTooManyAgents)
-		_, _, err = omnpkg.ReadPackage(bytes.NewReader(pkg))
-		wantCode(t, err, omnpkg.CodeTooManyAgents)
+		require.NoError(t, err, "B2A-10: two agents are inside the 1-to-50 window")
+		got, _, err := omnpkg.ReadPackage(bytes.NewReader(pkg))
+		require.NoError(t, err)
+		require.Len(t, got.Elements, 2, "both agent elements are read")
+		require.Equal(t, testSourceID, got.Elements[0].SourceID, "manifest order kept")
+		require.Equal(t, testSourceID2, got.Elements[1].SourceID, "manifest order kept")
 	})
 
 	t.Run("D12-4 two elements with the same source_id refused as manifest_mismatch", func(t *testing.T) {

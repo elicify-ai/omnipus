@@ -93,8 +93,10 @@ func TestPkgCmd_PackageInspectOffline(t *testing.T) {
 		requireOffline(t, f, home)
 	})
 
-	t.Run("BDD Newer package refused offline: format_version 2 exits 1", func(t *testing.T) {
-		pkg := buildPackage(t, pkgFixture{FormatVersion: 2})
+	t.Run("BDD Newer package refused offline: format_version 3 exits 1", func(t *testing.T) {
+		// B2 writes format 2 (B2A-06), so a newer package is format 3 or above;
+		// format 2 itself inspects like any current package (B2A-09).
+		pkg := buildPackage(t, pkgFixture{FormatVersion: 3})
 		path := writeFixtureFile(t, dir, "newer.omnpkg", pkg)
 
 		f := newFakeGateway(t)
@@ -218,8 +220,9 @@ func TestPkgCmd_PackageVerifyOffline(t *testing.T) {
 		requireOffline(t, f, home)
 	})
 
-	t.Run("SC-003: verify refuses format_version 2", func(t *testing.T) {
-		path := writeFixtureFile(t, dir, "verify-newer.omnpkg", buildPackage(t, pkgFixture{FormatVersion: 2}))
+	t.Run("SC-003: verify refuses format_version 3", func(t *testing.T) {
+		// B2 writes format 2 (B2A-06); a newer package is format 3 or above.
+		path := writeFixtureFile(t, dir, "verify-newer.omnpkg", buildPackage(t, pkgFixture{FormatVersion: 3}))
 
 		f := newFakeGateway(t)
 		home := emptyHome(t)

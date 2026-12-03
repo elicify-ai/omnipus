@@ -36,8 +36,23 @@ function saveBundle(download: PackageDownload): void {
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }
 
+/**
+ * The agents to export: every agent the review lists, in the order they were
+ * chosen when that order names exactly the reviewed agents, otherwise in the
+ * review's own order (a reload keeps only the review, not the chosen order).
+ */
+function exportIds(reviewed: string[], chosenIds: string[] | undefined): string[] {
+  if (!chosenIds || chosenIds.length !== reviewed.length || new Set(chosenIds).size !== chosenIds.length) {
+    return reviewed
+  }
+  const reviewedSet = new Set(reviewed)
+  return chosenIds.every((id) => reviewedSet.has(id)) ? chosenIds : reviewed
+}
+
 interface ExportDownloadStepProps {
   planId: string
+  /** The agents chosen on Choose, in chosen order (absent after a reload). */
+  chosenIds?: string[]
   onBackToReview: () => void
   onExpired: () => void
   onExportAnother: () => void
@@ -46,7 +61,7 @@ interface ExportDownloadStepProps {
 
 type Phase = 'checking' | 'creating' | 'saved' | 'failed'
 
-export function ExportDownloadStep({ planId, onBackToReview, onExpired, onExportAnother, onDone }: ExportDownloadStepProps) {
+export function ExportDownloadStep({ planId, chosenIds, onBackToReview, onExpired, onExportAnother, onDone }: ExportDownloadStepProps) {
   const [phase, setPhase] = useState<Phase>('checking')
   const [errorText, setErrorText] = useState<string | null>(null)
   const started = useRef(false)
@@ -85,13 +100,13 @@ export function ExportDownloadStep({ planId, onBackToReview, onExpired, onExport
     getPackageExportPlan(planId).then(
       (plan) => {
         if (!mounted.current) return
-        const agentId = plan.elements[0]?.source_id
-        if (!agentId) {
+        const reviewed = plan.elements.map((element) => element.source_id)
+        if (reviewed.length === 0) {
           onExpired()
           return
         }
         setPhase('creating')
-        mutate([agentId])
+        mutate(exportIds(reviewed, chosenIds))
       },
       (err: unknown) => {
         if (!mounted.current) return

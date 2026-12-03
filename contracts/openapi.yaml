@@ -1938,6 +1938,10 @@ components:
       $ref: ./components/schemas/PackageImportApplyRequest.yaml
     PackageImportResult:
       $ref: ./components/schemas/PackageImportResult.yaml
+    PackageImportRemovedAgent:
+      $ref: ./components/schemas/PackageImportRemovedAgent.yaml
+    PackageImportUndoneDetails:
+      $ref: ./components/schemas/PackageImportUndoneDetails.yaml
     OnboardingStatusResponse:
       $ref: ./components/schemas/OnboardingStatusResponse.yaml
     OperationResult:
@@ -7407,8 +7411,8 @@ paths:
   /packages/export:
     post:
       operationId: exportPackage
-      summary: Export one custom agent as an .omnpkg package
-      description: 'Packs exactly one user-created agent (its cleaned record, SOUL.md and, when present, AGENT.md) into a zstd-compressed tar whose first entry is manifest.json. Built-in agents are refused, and so are external workers until S1b. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+      summary: Export 1 to 50 custom agents as one .omnpkg package
+      description: 'Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
 
         '
       tags:
@@ -7424,7 +7428,7 @@ paths:
           description: The package bytes.
           headers:
             Content-Disposition:
-              description: attachment; filename="<safe-name>.omnpkg"
+              description: attachment; filename="<safe-name>.omnpkg" for one agent, filename="omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg" (UTC date) for several.
               schema:
                 type: string
           content:
@@ -7433,7 +7437,7 @@ paths:
                 type: string
                 format: binary
         '400':
-          description: agent_ids does not hold exactly one ID (export_selection_invalid).
+          description: agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid).
           content:
             application/json:
               schema:
@@ -7453,7 +7457,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: The agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).
+          description: An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large).
           content:
             application/json:
               schema:
@@ -7473,8 +7477,8 @@ paths:
   /packages/export/plan:
     post:
       operationId: createPackageExportPlan
-      summary: Review what a bundle of one agent would contain (export review)
-      description: 'Runs the same capture, cleaning and refusals as POST /packages/export for exactly one agent, builds the bundle in memory only to measure it, discards the bytes and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+      summary: Review what a bundle of 1 to 50 agents would contain (export review)
+      description: 'Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
 
         '
       tags:
@@ -7493,7 +7497,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/PackageExportPlan'
         '400':
-          description: agent_ids does not hold exactly one ID (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.
+          description: agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.
           content:
             application/json:
               schema:
@@ -7519,7 +7523,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: The agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).
+          description: An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it).
           content:
             application/json:
               schema:
@@ -7611,7 +7615,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '422':
-          description: The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).
+          description: The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).
           content:
             application/json:
               schema:
@@ -7677,7 +7681,7 @@ paths:
     post:
       operationId: applyPackageImport
       summary: Apply a staged package import
-      description: 'Re-runs the preview checks on the current state, then imports in the requested mode (S1: new only). The new agent stays invisible until the commit point; a failure before it is rolled back (import_rolled_back), and a rollback that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+      description: 'Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
 
         '
       tags:
@@ -7731,7 +7735,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
-          description: The import failed before the commit point and was rolled back (import_rolled_back), or the rollback could not finish (import_rollback_incomplete).
+          description: The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).
           content:
             application/json:
               schema:

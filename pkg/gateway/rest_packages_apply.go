@@ -12,8 +12,10 @@
 package gateway
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -29,6 +32,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/entity"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/thirdpartycli"
@@ -106,7 +110,7 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 		writePackageError(w, packageErr(packageCodeModeNotAvailable, "mode", string(req.Mode)), nil)
 		return
 	}
-	run := &packageApplyRun{a: a, stagingID: stagingID, actor: a.packageActor(r)}
+	run := &packageApplyRun{a: a, stagingID: stagingID, actor: a.packageActor(r), ctx: r.Context()}
 	if err := run.prepare(req.WorkspaceId); err != nil {
 		a.abortPackageApply(stagingID)
 		writePackageErr(w, "apply", err)
@@ -139,22 +143,32 @@ func (a *restAPI) abortPackageApply(stagingID string) {
 	}
 }
 
-// packageApplyRun is one New-mode apply.
+// packageApplyRun is one New-mode apply of 1 to 50 agents (slice B2).
 type packageApplyRun struct {
 	a           *restAPI
 	stagingID   string
 	stagingDir  string
 	actor       string
+	ctx         context.Context
 	workspaceID string
-	sourceID    string
 	packageSHA  string // hex SHA-256 of the staged package (the success audit)
-	plan        *packageAgentPlan
-	warnings    []packageWarning
-	// needsSecrets are the manifest's needs_secrets rows of the agent element
+	// agents are the bundle's agents in manifest order (B2A-11, B2A-12).
+	agents   []*packageApplyAgent
+	warnings []packageWarning
+}
+
+// packageApplyAgent is one agent of an apply and how far the apply got with it.
+type packageApplyAgent struct {
+	sourceID string
+	plan     *packageAgentPlan
+	// needsSecrets are the manifest's needs_secrets rows of this element
 	// (used_by = source ID); the result rewrites used_by to the new ID.
 	needsSecrets []omnpkg.NeedsSecret
+	published    bool // its commit rename happened (it is visible on disk)
 	notDurable   bool
 }
+
+func (g *packageApplyAgent) id() string { return g.plan.Create.Agent.ID }
 
 // importedProgramWarning is FR-043: an imported external worker whose CLI has
 // no program path set in this install's Settings → Third-party agents gets
@@ -172,11 +186,20 @@ func (a *restAPI) importedProgramWarning(agent config.AgentConfig, sourceID stri
 		Message: thirdpartycli.NoPathText(cli)}, true
 }
 
-func (p *packageApplyRun) agentID() string { return p.plan.Create.Agent.ID }
+// ids are the new agent IDs in manifest order (the journal's list, B2A-15).
+func (p *packageApplyRun) ids() []string {
+	out := make([]string, 0, len(p.agents))
+	for _, g := range p.agents {
+		out = append(out, g.id())
+	}
+	return out
+}
 
 // prepare re-runs every check on the current state before the first write
-// (provisional preview, FR-030): the package, the workspace, the name and the
-// create rules. It writes nothing; any error leaves the staging ready.
+// (provisional preview, FR-030): the package, the workspace, every agent's
+// name and create rules (B2A-11: names allocated against the live names and
+// the earlier names in the bundle, name_suffix_exhausted before any write)
+// and fresh new IDs. It writes nothing; any error leaves the staging ready.
 func (p *packageApplyRun) prepare(workspaceID *string) error {
 	dir, err := p.a.packageRegistry().Dir(p.stagingID)
 	if err != nil {
@@ -184,7 +207,7 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 	}
 	p.stagingDir = dir
 	path := filepath.Join(dir, packageFileInStaging)
-	m, el, payload, err := readStagedPackage(path)
+	m, els, payload, err := readStagedPackage(path)
 	if err != nil {
 		return err
 	}
@@ -194,33 +217,43 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 	if p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID); err != nil {
 		return err
 	}
-	p.sourceID = el.SourceID
-	if p.plan, err = p.a.planPackageAgent(el, payload, p.a.liveAgentNames(), false); err != nil {
-		return err
-	}
-	for _, s := range m.NeedsSecrets {
-		// The result names the created element (FR-041); a row about an
-		// element that is not created (a skipped one) has no such ID.
-		if s.UsedBy == el.SourceID {
-			p.needsSecrets = append(p.needsSecrets, s)
-		}
-	}
-	p.warnings = append(p.warnings, p.plan.Warnings...)
-	if w, ok := p.a.importedProgramWarning(p.plan.Create.Agent, el.SourceID); ok {
-		p.warnings = append(p.warnings, w)
-	}
-	if snap, ok := p.a.previewSnapshot(p.stagingID); ok {
-		p.warnings = append(p.warnings, changedSincePreview(el.SourceID, snap, previewSnapshotOf(p.plan))...)
-	}
-	taken := map[string]bool{el.SourceID: true}
-	for _, ac := range p.a.agentLoop.GetConfig().Agents.List {
-		taken[ac.ID] = true
-	}
-	id, err := omnpkg.FreshAgentID(taken)
+	plans, err := p.a.planPackageAgents(els, payload, false)
 	if err != nil {
 		return err
 	}
-	p.plan.Create.Agent.ID = id
+	// A new ID is never a live ID, a source ID of the bundle or an ID given
+	// to an earlier agent of the same apply.
+	taken := map[string]bool{}
+	for _, el := range els {
+		taken[el.SourceID] = true
+	}
+	for _, ac := range p.a.agentLoop.GetConfig().Agents.List {
+		taken[ac.ID] = true
+	}
+	for i, el := range els {
+		g := &packageApplyAgent{sourceID: el.SourceID, plan: plans[i]}
+		for _, s := range m.NeedsSecrets {
+			// The result names the created element (FR-041); a row about an
+			// element that is not created (a skipped one) has no such ID.
+			if s.UsedBy == el.SourceID {
+				g.needsSecrets = append(g.needsSecrets, s)
+			}
+		}
+		p.warnings = append(p.warnings, g.plan.Warnings...)
+		if w, ok := p.a.importedProgramWarning(g.plan.Create.Agent, el.SourceID); ok {
+			p.warnings = append(p.warnings, w)
+		}
+		if snap, ok := p.a.previewSnapshot(p.stagingID, el.SourceID); ok {
+			p.warnings = append(p.warnings, changedSincePreview(el.SourceID, snap, previewSnapshotOf(g.plan))...)
+		}
+		id, err := omnpkg.FreshAgentID(taken)
+		if err != nil {
+			return err
+		}
+		taken[id] = true
+		g.plan.Create.Agent.ID = id
+		p.agents = append(p.agents, g)
+	}
 	return nil
 }
 
@@ -287,13 +320,17 @@ func onlyIn(a, b []string) []string {
 	return out
 }
 
+// journal writes the import journal: the ordered list of new agent IDs and
+// the workspace, no secret and no file content (B2A-15).
 func (p *packageApplyRun) journal(state omnpkg.JournalState) error {
-	return omnpkg.WriteJournal(p.stagingDir, omnpkg.JournalFile{
-		State: state, AgentID: p.agentID(), StagingID: p.stagingID, WorkspaceID: p.workspaceID,
-	})
+	return omnpkg.WriteJournal(p.stagingDir, omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids()))
 }
 
-// execute runs E1 … P4 and writes the answer.
+// execute runs the apply and writes the answer (B2A-12): the journal before
+// the first write, every pending agent, then each agent joined and published
+// one at a time with the journal written again before each publication; the
+// last publication is the commit point. A failure before it undoes the whole
+// import (B2A-18).
 func (p *packageApplyRun) execute(w http.ResponseWriter) {
 	if err := p.journal(omnpkg.JournalStarted); err != nil { // E1
 		_ = os.Remove(filepath.Join(p.stagingDir, omnpkg.JournalName))
@@ -304,34 +341,45 @@ func (p *packageApplyRun) execute(w http.ResponseWriter) {
 	if p.crashAt(w, "E1") {
 		return
 	}
-	if err := p.createPending(); err != nil { // E2 + E4
+	for i, g := range p.agents { // E2 + E4 for every agent
+		err := p.createPending(g)
+		if err == nil {
+			continue
+		}
 		var refusal *requestRefusalError
 		var gaps *toolPolicyCoverageGapError
-		if errors.As(err, &refusal) || errors.As(err, &gaps) {
-			// Refused before any write: the staging stays usable.
+		if i == 0 && (errors.As(err, &refusal) || errors.As(err, &gaps)) {
+			// B2A-13: the first agent refused before any write: nothing is
+			// kept, no journal either, and the staging stays usable.
 			_ = os.Remove(filepath.Join(p.stagingDir, omnpkg.JournalName))
 			p.a.abortPackageApply(p.stagingID)
 			writePackageError(w, notCreatable(refusalField(refusal), err.Error()), nil)
 			return
 		}
-		p.rollback(w, err, nil)
+		p.undo(w, err, i, nil)
 		return
 	}
 	if p.crashAt(w, "E4") {
 		return
 	}
 	if packageT5.CrashAt == "membership" {
-		p.rollback(w, errors.New("fault before the join (crash seam)"), nil) // D7 rows 2, 6, 18
+		p.undo(w, errors.New("fault before the join (crash seam)"), 0, nil) // D7 rows 2, 6, 18
 		return
 	}
-	leave, crashed, err := p.joinAndPublish() // E8, E9, commit rename
-	if crashed != "" {
-		p.stopAtCrash(w, crashed)
-		return
-	}
-	if err != nil {
-		p.rollback(w, err, &leave)
-		return
+	for i, g := range p.agents {
+		if err := p.journal(omnpkg.JournalStarted); err != nil { // B2A-15: again before each publication
+			p.undo(w, fmt.Errorf("write import journal before publication %d: %w", i+1, err), i, nil)
+			return
+		}
+		leave, crashed, err := p.joinAndPublish(g) // E8, E9, commit rename
+		if crashed != "" {
+			p.stopAtCrash(w, crashed)
+			return
+		}
+		if err != nil {
+			p.undo(w, err, i, &leave)
+			return
+		}
 	}
 	p.afterCommit(w)
 }
@@ -373,10 +421,11 @@ func crashInsideHelper(step string) {
 	}
 }
 
-// createPending is E2 + E4: the coverage check and the D10 re-check under
-// configMu, then CreatePendingState. config.json is never written (FR-034).
-func (p *packageApplyRun) createPending() error {
-	c := &p.plan.Create
+// createPending is E2 + E4 for one agent: the coverage check and the D10
+// re-check under configMu, then CreatePendingState. config.json is never
+// written (FR-034).
+func (p *packageApplyRun) createPending(g *packageApplyAgent) error {
+	c := &g.plan.Create
 	err := p.a.withToolPolicyCoverageCheck(
 		func(cfg *config.Config) { cfg.Agents.List = append(cfg.Agents.List, c.Agent) },
 		func() error {
@@ -384,7 +433,7 @@ func (p *packageApplyRun) createPending() error {
 				return err
 			}
 			agent := c.Agent
-			if _, err := agentstore.New(p.a.homePath).CreatePendingState(agent.ID, &agent, c.Soul, p.plan.AgentMD); err != nil {
+			if _, err := agentstore.New(p.a.homePath).CreatePendingState(agent.ID, &agent, c.Soul, g.plan.AgentMD); err != nil {
 				return fmt.Errorf("create pending agent: %w", err)
 			}
 			return nil
@@ -401,12 +450,12 @@ func (p *packageApplyRun) createPending() error {
 	return nil
 }
 
-// joinAndPublish is the one lock hold of mechanism step 2: join W, seed the
-// self-row, sync the workspace and delegation directories, then publish (the
-// commit point). On failure the helper has already run C1 under the same hold.
+// joinAndPublish is the one lock hold of mechanism step 2 for one agent: join
+// W, seed the self-row, sync the workspace and delegation directories, then
+// publish. On failure the helper has already run C1 under the same hold.
 // crashed names the crash seam step that stopped it (no C1 ran); it is empty
 // in production.
-func (p *packageApplyRun) joinAndPublish() (leave systools.LeaveResult, crashed string, err error) {
+func (p *packageApplyRun) joinAndPublish(g *packageApplyAgent) (leave systools.LeaveResult, crashed string, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			c, ok := r.(packageCrash)
@@ -430,7 +479,7 @@ func (p *packageApplyRun) joinAndPublish() (leave systools.LeaveResult, crashed 
 			crashInsideHelper("after-membership")
 		},
 	}
-	id := p.agentID()
+	id := g.id()
 	leave, err = systools.JoinWorkspaceTeamAndPublish(opts, p.workspaceID, id, func() error {
 		crashInsideHelper("self-row") // the helper seeds the self-row before publish
 		delegationPath, pathErr := workspace.DelegationStorePath(p.a.homePath, p.workspaceID)
@@ -439,7 +488,7 @@ func (p *packageApplyRun) joinAndPublish() (leave systools.LeaveResult, crashed 
 		}
 		// The prompt folder (SOUL.md, AGENT.md) and its entry in agents/ are
 		// made durable before the commit rename: a failure here is an import
-		// failure and rolls back, never a published agent without its prompt.
+		// failure and is undone, never a published agent without its prompt.
 		agentsDir := filepath.Join(p.a.homePath, "agents")
 		for _, dir := range []string{
 			filepath.Join(agentsDir, id), agentsDir,
@@ -458,35 +507,97 @@ func (p *packageApplyRun) joinAndPublish() (leave systools.LeaveResult, crashed 
 		}
 		pubErr := store.PublishPending(id)
 		if errors.Is(pubErr, agentstore.ErrPublishNotDurable) {
-			// Chief ruling 1: the rename happened, so the agent is committed and
-			// visible. Never roll it back; report it as a warning.
-			p.notDurable = true
+			// Chief ruling 1: the rename happened, so the agent is visible.
+			// Report it as a warning; an undo removes it like any published agent.
+			g.notDurable = true
 			slog.Warn("packages: imported agent published, but the directory sync failed", "agent_id", id, "error", pubErr)
 			pubErr = nil
 		}
 		if pubErr == nil {
-			crashInsideHelper("rename") // committed; the journal still says started
+			g.published = true
+			crashInsideHelper("rename") // published; the journal still says started
 		}
 		return pubErr
 	})
 	return leave, "", err
 }
 
-// discardPending is C2 (or the DiscardPending seam).
-func (p *packageApplyRun) discardPending() error {
+// discardPending is S1a's C2 for one agent (or the DiscardPending seam).
+func (p *packageApplyRun) discardPending(id string) error {
 	if packageT5.DiscardPending != nil {
-		return packageT5.DiscardPending(p.agentID())
+		return packageT5.DiscardPending(id)
 	}
-	return agentstore.New(p.a.homePath).DiscardPending(p.agentID())
+	return agentstore.New(p.a.homePath).DiscardPending(id)
 }
 
-// rollback answers a failure before the commit point. C1 already ran inside
-// the helper (leave is its outcome, nil when the join was not reached); C2
-// always runs here (revision 7).
-func (p *packageApplyRun) rollback(w http.ResponseWriter, cause error, leave *systools.LeaveResult) {
-	slog.Error("packages: import failed before the commit point; rolling back",
-		"staging_id", p.stagingID, "agent_id", p.agentID(), "error", cause)
-	plan := omnpkg.RollbackPlan{DiscardPendingRecord: p.discardPending}
+// packageUndoStepRemove is details.failed_step when removing an agent the
+// import had already published failed (C1 and C2 are S1a's steps).
+const packageUndoStepRemove = "remove"
+
+// packageUndo is the outcome of undoing an import.
+type packageUndo struct {
+	removed    []gen.PackageImportRemovedAgent // published agents removed, manifest order
+	leftovers  []string
+	failedStep string
+	agentID    string // the agent of the first failed step
+	errs       []error
+}
+
+func (u *packageUndo) fail(step, agentID string, err error, leftovers ...string) {
+	if u.failedStep == "" {
+		u.failedStep, u.agentID = step, agentID
+	}
+	u.leftovers = append(u.leftovers, leftovers...)
+	u.errs = append(u.errs, err)
+}
+
+// undo answers a failure before the commit point by undoing the whole import
+// (B2A-18), in reverse manifest order and continuing past failures: the
+// failing agent (index failed) through S1a's compensation (C1 already ran
+// inside the join helper and leave is its outcome, nil when the join was not
+// reached; C2 always), every other agent not published through S1a's discard,
+// and every published agent through the landed delete cascade with its
+// current revision. It answers 500 import_rolled_back or
+// import_rollback_incomplete (B2A-19) naming the agents removed with their
+// work (B2A-21) and writes one package_import audit entry with the same IDs
+// and counts.
+func (p *packageApplyRun) undo(w http.ResponseWriter, cause error, failed int, leave *systools.LeaveResult) {
+	slog.Error("packages: import failed before the commit point; undoing it",
+		"staging_id", p.stagingID, "agent_ids", p.ids(), "error", cause)
+	u := &packageUndo{}
+	removed := make([]*gen.PackageImportRemovedAgent, len(p.agents))
+	for i := len(p.agents) - 1; i >= 0; i-- {
+		g := p.agents[i]
+		switch {
+		case g.published:
+			row, ok, err := p.removePublished(g)
+			if ok {
+				removed[i] = &row
+			}
+			if err != nil {
+				u.fail(packageUndoStepRemove, g.id(), fmt.Errorf("remove agent %s: %w", g.id(), err), omnpkg.LeftoverAgentRecord)
+			}
+		case i == failed:
+			p.compensate(u, g, leave)
+		default:
+			if err := p.discardPending(g.id()); err != nil {
+				u.fail(omnpkg.StepC2, g.id(), fmt.Errorf("discard pending agent %s: %w", g.id(), err),
+					omnpkg.LeftoverPendingRecord, omnpkg.LeftoverAgentFolder)
+			}
+		}
+	}
+	for _, row := range removed {
+		if row != nil {
+			u.removed = append(u.removed, *row)
+		}
+	}
+	p.answerUndo(w, u)
+}
+
+// compensate is S1a's rollback of the agent whose step failed: C1 from the
+// join helper's outcome, then C2 (revision 7).
+func (p *packageApplyRun) compensate(u *packageUndo, g *packageApplyAgent, leave *systools.LeaveResult) {
+	plan := omnpkg.RollbackPlan{DiscardPendingRecord: func() error { return p.discardPending(g.id()) }}
 	if leave != nil {
 		plan.MembershipAttempted = leave.MembershipRemoved || leave.FailedStage != ""
 		c1Err := fmt.Errorf("leave failed at %s", leave.FailedStage)
@@ -498,15 +609,63 @@ func (p *packageApplyRun) rollback(w http.ResponseWriter, cause error, leave *sy
 		}
 	}
 	res := omnpkg.RunRollback(plan)
-	reg := p.a.packageRegistry()
-	fields := map[string]string{"outcome": "rolled_back", "staging_id": p.stagingID, "workspace_id": p.workspaceID}
 	if !res.Complete {
-		fields["outcome"], fields["failed_step"] = "rollback_incomplete", res.FailedStep
+		u.fail(res.FailedStep, g.id(), errors.Join(res.Errors...), res.Leftovers...)
 	}
-	if err := p.a.packageAudit("import", p.actor, p.agentID(), fields); err != nil {
-		slog.Error("packages: audit of a rolled-back import failed", "agent_id", p.agentID(), "error", err)
+}
+
+// removePublished removes one agent this import had already published
+// through the landed cascade (B2A-18) and reports the cascade's counts. When
+// the removal fails after the cascade already did work (for example a cleanup
+// failure after its chats were deleted, FR-037: the record stays), the row
+// still comes back with the error, so the answer and the audit entry name the
+// work that is gone (B2A-21); ok is false when there is no such work to name.
+func (p *packageApplyRun) removePublished(g *packageApplyAgent) (row gen.PackageImportRemovedAgent, ok bool, err error) {
+	ctx := p.ctx
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	if res.Complete {
+	res, err := removeImportedAgent(p.a.homePath, g.id(), p.a.deleteCascadeStore(), func(sessionID string) string {
+		return p.a.stopBeforeDeleteFor(ctx, sessionID, p.actor)
+	})
+	row = gen.PackageImportRemovedAgent{
+		NewId: g.id(), Name: g.plan.Name,
+		SessionsDeleted: res.SessionsDeleted, SessionsKeptShared: res.SessionsPreservedShared,
+		TasksUnassigned: res.TasksUnassigned, WorkspacesUpdated: res.WorkspacesUpdated,
+		DelegationLinesRemoved: res.EdgesRemoved,
+	}
+	if err != nil {
+		didWork := res.SessionsDeleted+res.SessionsPreservedShared+res.TasksUnassigned+
+			res.WorkspacesUpdated+res.EdgesRemoved > 0
+		return row, didWork, err
+	}
+	return row, true, nil
+}
+
+// answerUndo writes the undo's audit entry, journal and answer.
+func (p *packageApplyRun) answerUndo(w http.ResponseWriter, u *packageUndo) {
+	complete := len(u.errs) == 0
+	fields := map[string]string{"outcome": "rolled_back", "staging_id": p.stagingID, "workspace_id": p.workspaceID,
+		"agent_count": strconv.Itoa(len(p.agents))}
+	if !complete {
+		fields["outcome"], fields["failed_step"] = "rollback_incomplete", u.failedStep
+	}
+	work, err := packageAuditWork(u.removed)
+	if err != nil {
+		slog.Error("packages: encode the removed agents for the audit entry", "staging_id", p.stagingID, "error", err)
+	} else {
+		fields["removed_with_work"] = work
+	}
+	if err := p.a.packageAudit("import", p.actor, strings.Join(p.ids(), ","), fields); err != nil {
+		slog.Error("packages: audit of an undone import failed", "staging_id", p.stagingID, "error", err)
+	}
+	removed := u.removed
+	if removed == nil {
+		removed = []gen.PackageImportRemovedAgent{}
+	}
+	details := gen.PackageImportUndoneDetails{StagingId: p.stagingID, RemovedWithWork: &removed}
+	reg := p.a.packageRegistry()
+	if complete {
 		if err := p.journal(omnpkg.JournalRolledBack); err != nil {
 			slog.Warn("packages: write rolled_back journal", "staging_id", p.stagingID, "error", err)
 		}
@@ -514,21 +673,124 @@ func (p *packageApplyRun) rollback(w http.ResponseWriter, cause error, leave *sy
 			slog.Warn("packages: retire rolled-back staging", "staging_id", p.stagingID, "error", err)
 		}
 		p.a.forgetPreview(p.stagingID)
-		writePackageError(w, packageErr(omnpkg.CodeImportRolledBack), nil)
+		writePackageError(w, packageErr(omnpkg.CodeImportRolledBack), packageUndoneDetails(details))
 		return
 	}
-	slog.Error("packages: import rollback incomplete", "staging_id", p.stagingID, "agent_id", p.agentID(),
-		"failed_step", res.FailedStep, "leftovers", res.Leftovers, "errors", errors.Join(res.Errors...))
+	slog.Error("packages: import undo incomplete", "staging_id", p.stagingID, "agent_id", u.agentID,
+		"failed_step", u.failedStep, "leftovers", u.leftovers, "errors", errors.Join(u.errs...))
 	if err := p.journal(omnpkg.JournalRollbackIncomplete); err != nil {
 		slog.Warn("packages: write rollback_incomplete journal", "staging_id", p.stagingID, "error", err)
 	}
 	if err := reg.NeedsCleanup(p.stagingID); err != nil {
 		slog.Warn("packages: mark staging needs-cleanup", "staging_id", p.stagingID, "error", err)
 	}
-	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), map[string]any{
-		"failed_step": res.FailedStep,
-		"leftovers":   res.Leftovers,
-		"agent_id":    p.agentID(),
-		"staging_id":  p.stagingID,
-	})
+	leftovers, step, agentID := u.leftovers, u.failedStep, u.agentID
+	details.Leftovers, details.FailedStep, details.AgentId = &leftovers, &step, &agentID
+	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), packageUndoneDetails(details))
+}
+
+// packageUndoneDetails is the generated undone details as the generic details
+// map writePackageError merges (B2A-19, B2A-21; contract
+// PackageImportUndoneDetails).
+func packageUndoneDetails(d gen.PackageImportUndoneDetails) map[string]any {
+	out := map[string]any{"staging_id": d.StagingId}
+	if d.RemovedWithWork != nil {
+		out["removed_with_work"] = *d.RemovedWithWork
+	}
+	if d.Leftovers != nil {
+		out["leftovers"] = *d.Leftovers
+	}
+	if d.FailedStep != nil {
+		out["failed_step"] = *d.FailedStep
+	}
+	if d.AgentId != nil {
+		out["agent_id"] = *d.AgentId
+	}
+	return out
+}
+
+// packageAuditWork is the removed_with_work audit field: the removed agents'
+// IDs and the cascade's counts as a JSON array, no name and no content
+// (B2A-21).
+func packageAuditWork(rows []gen.PackageImportRemovedAgent) (string, error) {
+	type auditRow struct { // not-wire-format: one audit log detail field, written to the audit file and never sent to the SPA
+		NewID                  string `json:"new_id"`
+		SessionsDeleted        int    `json:"sessions_deleted"`
+		SessionsKeptShared     int    `json:"sessions_kept_shared"`
+		TasksUnassigned        int    `json:"tasks_unassigned"`
+		WorkspacesUpdated      int    `json:"workspaces_updated"`
+		DelegationLinesRemoved int    `json:"delegation_lines_removed"`
+	}
+	out := make([]auditRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, auditRow{NewID: r.NewId, SessionsDeleted: r.SessionsDeleted,
+			SessionsKeptShared: r.SessionsKeptShared, TasksUnassigned: r.TasksUnassigned,
+			WorkspacesUpdated: r.WorkspacesUpdated, DelegationLinesRemoved: r.DelegationLinesRemoved})
+	}
+	raw, err := json.Marshal(out)
+	return string(raw), err
+}
+
+// removeImportedAgent removes an agent an import published, through the
+// landed RunAgentDeleteCascade unchanged with the agent's current revision
+// (B2A-18: a changed or used agent is removed anyway, with its work; a
+// revision that moves while it runs is read again). A record a person already
+// deleted counts as removed: the cascade still clears what refers to the
+// agent. Then the import's own files go (AGENT.md; SOUL.md if the record
+// delete left it) and the folder when it is empty: files a person put there
+// stay with the folder (the normal delete keeps them).
+func removeImportedAgent(home, id string, sessions systools.AgentSessionStore, stop func(string) string) (systools.AgentDeleteCascadeResult, error) {
+	store := agentstore.New(home)
+	var res systools.AgentDeleteCascadeResult
+	const attempts = 3
+	for attempt := 1; ; attempt++ {
+		rev, err := store.PeekRevision(id)
+		missing := errors.Is(err, entity.ErrNotFound)
+		if err != nil && !missing {
+			return res, fmt.Errorf("read the agent revision: %w", err)
+		}
+		res = systools.RunAgentDeleteCascade(home, id, rev, sessions, stop)
+		if res.CleanupFailed {
+			return res, fmt.Errorf("delete cascade cleanup failed: %s", strings.Join(res.Warnings, "; "))
+		}
+		if res.DeletionErr == nil {
+			break
+		}
+		if errors.Is(res.DeletionErr, agentstore.ErrRevisionConflict) && attempt < attempts {
+			continue
+		}
+		if _, statErr := os.Stat(filepath.Join(store.Dir(), id+".json")); errors.Is(statErr, os.ErrNotExist) {
+			break // the record is gone: removed
+		}
+		return res, fmt.Errorf("delete the agent record: %w", res.DeletionErr)
+	}
+	return res, removeImportedFiles(home, id)
+}
+
+// removeImportedFiles removes the import's own files of a removed agent and
+// its folder when nothing else is left in it.
+func removeImportedFiles(home, id string) error {
+	if err := agentstore.ValidateAgentID(id); err != nil {
+		return err
+	}
+	dir := filepath.Join(home, "agents", id)
+	for _, name := range []string{omnpkg.AgentInstructionsNm, omnpkg.AgentSoulName} {
+		if err := os.Remove(filepath.Join(dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", name, err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the agent folder: %w", err)
+	}
+	if len(entries) > 0 {
+		return nil
+	}
+	if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the empty agent folder: %w", err)
+	}
+	return nil
 }

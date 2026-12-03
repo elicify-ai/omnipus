@@ -114,7 +114,8 @@ export function writerPlan(): PackageExportPlan {
         message: 'Text you wrote (prompts and instructions) is copied exactly as it is. If you pasted a password or key into it, it goes with the bundle.',
       },
     ],
-    size_bytes: 3700,
+    // B2A-02: the review carries no size_bytes — the sized quantity is per
+    // element (bytes and per-file sizes, above).
     file_name: 'Writer.omnpkg',
   }
 }
@@ -169,7 +170,8 @@ function goTo(search: Record<string, string | undefined>) {
 
 async function reviewWriter() {
   renderPage()
-  fireEvent.click(await screen.findByRole('radio', { name: /Writer/ }))
+  // B2A-01: the Choose step is a checkbox list.
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Writer/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Review' }))
   await waitFor(() => expect(navigateSpy).toHaveBeenCalled())
   const navArg = navigateSpy.mock.calls[0][0] as { search?: Record<string, string> }
@@ -262,12 +264,12 @@ describe('Export Review — reload and expiry (US-2.7, US-2.8)', () => {
     mockSearch = { wizard: 'export', step: 'review', plan_id: 'P1', preselect: 'agent:a-writer' }
     renderPage()
     await screen.findByText('The review expired. Check your choice and review again.')
-    expect(screen.getByRole('radio', { name: /Writer/ })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Writer/ })).toBeChecked()
 
     mockSearch = { wizard: 'export', step: 'review', plan_id: 'P1' }
     renderPage()
     await screen.findByText('The review expired. Check your choice and review again.')
-    expect(screen.getByRole('radio', { name: /Writer/ })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Writer/ })).not.toBeChecked()
   })
 
   it('a plan whose expires_at has passed locally returns to Choose with the notice before Download', async () => {

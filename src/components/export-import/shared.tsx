@@ -6,10 +6,26 @@ import { useNavigate } from '@tanstack/react-router'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
+import { Stepper } from '@/components/ui/stepper'
+import { SidebarShowButton } from '@/components/layout/SidebarShowButton'
 import { PACKAGE_TEXT } from '@/lib/api/packages'
 
-export const EXPORT_STEPS = ['Choose agent', 'Review', 'Download']
+export const EXPORT_STEPS = ['Choose agents', 'Review', 'Download']
 export const IMPORT_STEPS = ['Choose file', 'Preview', 'Confirm', 'Result']
+
+/**
+ * A wizard's top row: the sidebar menu button (shown only while the sidebar
+ * is off screen) in the spot the landing's PageHeader gives it as `leading`,
+ * then the step list. The wizard steps have no PageHeader of their own.
+ */
+export function WizardStepper({ steps, current, label }: { steps: string[]; current: number; label: string }) {
+  return (
+    <div className="flex items-center gap-[var(--space-3)]">
+      <SidebarShowButton />
+      <Stepper steps={steps} current={current} label={label} className="min-w-0 flex-1" />
+    </div>
+  )
+}
 
 /** The address of the Export & Import page; every wizard step lives in its search. */
 export const EXPORT_IMPORT_PATH = '/export-import'

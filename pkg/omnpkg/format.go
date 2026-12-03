@@ -5,7 +5,7 @@ import "time"
 // Spec-fixed format identity and limits (FR-002, FR-008).
 const (
 	FormatName          = "omnpkg"
-	FormatVersion       = 1
+	FormatVersion       = 2 // B2 writes 2; readers accept 1 and 2 (B2A-06, B2A-09)
 	AgentSchemaVersion  = 1
 	MaxDecodedBytes     = 256 << 20 // 256 MiB decoded stream (headers and padding included)
 	MaxEntries          = 10000
@@ -21,12 +21,20 @@ const (
 	AgentRecordName     = "agent.json"
 	AgentSoulName       = "SOUL.md"
 	AgentInstructionsNm = "AGENT.md"
+	// MaxBundleAgents is the most agents one bundle carries: the export
+	// selection and the reader share it (B2A-03, B2A-10).
+	MaxBundleAgents = 50
+	// MaxExportBundleBytes is the largest bundle the synchronous export sends
+	// (B2A-07): the upload body cap, so every exported file can be imported.
+	MaxExportBundleBytes = 64 << 20
 )
 
-// Element types and scopes written by S1.
+// Element types and scopes. Format 1 wrote scope custom, which readers read as
+// agents; format 2 writes agents (B2A-06, B2A-09).
 const (
 	ElementTypeAgent = "agent"
 	ScopeCustom      = "custom"
+	ScopeAgents      = "agents"
 )
 
 // Manifest mirrors contracts/components/schemas/PackageManifest.yaml as written
@@ -45,6 +53,17 @@ type Manifest struct {
 	CreatedAt        time.Time           `json:"created_at"`
 	IncludesSessions bool                `json:"includes_sessions"`
 	NeedsSecrets     []NeedsSecret       `json:"needs_secrets"`
+	// LeftOut and Selection are written by format 2 (B2A-06): what the bundle
+	// does not carry (names only) and what was selected. Readers ignore them.
+	LeftOut   []LeftOutItem      `json:"left_out,omitempty"`
+	Selection *ManifestSelection `json:"selection,omitempty"`
+}
+
+// ManifestSelection is the format 2 record of what was selected for export:
+// the scope and the source IDs in element order.
+type ManifestSelection struct {
+	Scope    string   `json:"scope"`
+	AgentIDs []string `json:"agent_ids"`
 }
 
 // ManifestElement is one elements[] row.
@@ -54,6 +73,8 @@ type ManifestElement struct {
 	SourceID string   `json:"source_id"`
 	Name     string   `json:"name"`
 	Files    []string `json:"files"`
+	// Bytes is the sum of the element's file sizes (format 2, B2A-06).
+	Bytes int64 `json:"bytes,omitempty"`
 }
 
 // FileInfo is the per-file SHA-256 and size (FR-003).
