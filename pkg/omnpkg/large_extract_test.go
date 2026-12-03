@@ -164,7 +164,7 @@ func TestLJNamesThroughExtract(t *testing.T) {
 		{"/etc/x", tar.TypeReg, "absolute"},
 		{p + "../../x", tar.TypeReg, "dot_segment"},
 		{"./", tar.TypeDir, "dot_segment"},
-		{p + "a//b", tar.TypeReg, "dot_segment"},
+		{p + "a//b", tar.TypeReg, "empty_segment"}, // CA ruling 3 Dec 17:25Z (spec DS-04 slip)
 		{p + `a\b`, tar.TypeReg, "backslash"},
 		{p + "a\x1bb", tar.TypeReg, "control_char"},
 		{p + "a:b", tar.TypeReg, "colon"},

@@ -122,3 +122,6 @@ func (s *DirStore) List(prefix string) ([]string, error) {
 // Close releases the folder handle. The folder and its files stay; the
 // export or review loop deletes the run folder.
 func (s *DirStore) Close() error { return s.root.Close() }
+
+// DirStore implements the base PrivateStore (I23).
+var _ PrivateStore = (*DirStore)(nil)

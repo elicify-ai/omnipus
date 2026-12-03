@@ -38,7 +38,8 @@ func ljCaptureHost(t *testing.T) (*fakeHost, *omnpkg.DirStore) {
 		t.Fatalf("OpenDirStore: %v", err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	t.Cleanup(omnpkg.BindRunPrivate(h.RunCtx, store))
+	h.RunCtx.Private = store
+	t.Cleanup(func() { omnpkg.EndRunCaptures(h.RunCtx) })
 	return h, store
 }
 
@@ -212,6 +213,38 @@ func TestLJCaptureBudgetPerRun(t *testing.T) {
 	}
 }
 
+// TestLJCaptureRunPrivateAndEnd: the store is the run's RunContext.Private
+// (base I23); a run without one refuses export_write_failed, and
+// EndRunCaptures ends the run's memory budget.
+func TestLJCaptureRunPrivateAndEnd(t *testing.T) {
+	bare := newFakeHost(t)
+	bare.RunCtx.Private = nil
+	if _, err := omnpkg.CaptureBytes(bare, "omnipus/lj_blob/x/f", []byte("x"), 0o644); omnpkg.CodeOf(err) != "export_write_failed" {
+		t.Fatalf("run without a private store: err=%v, want export_write_failed", err)
+	}
+
+	h, store := ljCaptureHost(t)
+	for i := 0; i < 8; i++ {
+		if _, err := omnpkg.CaptureBytes(h, "omnipus/lj_blob/x/f", ljBody("a", ljMiB), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := omnpkg.CaptureBytes(h, "omnipus/lj_blob/x/g", []byte("small"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	spilled := len(ljStoreNames(t, store))
+	if spilled != 1 {
+		t.Fatalf("after the budget is used a small capture must spill; store has %d files", spilled)
+	}
+	omnpkg.EndRunCaptures(h.RunCtx)
+	if _, err := omnpkg.CaptureBytes(h, "omnipus/lj_blob/x/h", []byte("small"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(ljStoreNames(t, store)); n != spilled {
+		t.Fatalf("after EndRunCaptures a small capture spilled (store %d files, want %d): the budget did not restart", n, spilled)
+	}
+}
+
 func TestLJCaptureBytesImmutable(t *testing.T) {
 	h, _ := ljCaptureHost(t)
 	data := []byte(`{"name":"before"}`)
@@ -235,9 +268,9 @@ func TestLJCaptureStoreRefuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = store.Close() })
-	t.Cleanup(omnpkg.BindRunPrivate(h.RunCtx, store))
 	refusing := &ljRefusingStore{DirStore: store, err: errors.New("disk full")}
-	t.Cleanup(omnpkg.BindRunPrivate(h.RunCtx, refusing))
+	h.RunCtx.Private = refusing
+	t.Cleanup(func() { omnpkg.EndRunCaptures(h.RunCtx) })
 
 	_, err = omnpkg.CaptureBytes(h, "omnipus/lj_blob/x/big", ljBody("big", ljMiB+1), 0o644)
 	if omnpkg.CodeOf(err) != "export_write_failed" || !errors.Is(err, refusing.err) {
@@ -291,7 +324,8 @@ func TestLJCaptureStoreWriteFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	failing := &ljFailingWriteStore{DirStore: store, err: errors.New("no space left")}
-	t.Cleanup(omnpkg.BindRunPrivate(h.RunCtx, failing))
+	h.RunCtx.Private = failing
+	t.Cleanup(func() { omnpkg.EndRunCaptures(h.RunCtx) })
 	_, err = omnpkg.CaptureBytes(h, "omnipus/lj_blob/x/big", ljBody("w", ljMiB+1), 0o644)
 	if omnpkg.CodeOf(err) != "export_write_failed" || !errors.Is(err, failing.err) {
 		t.Fatalf("write failure: err=%v, want export_write_failed wrapping the cause", err)
@@ -328,8 +362,9 @@ func TestLJCaptureRefusals(t *testing.T) {
 	if !ljRefusedWith(err, omnpkg.CodeAgentFileUnreadable, "omnipus/lj_blob/x/gone.txt", omnpkg.CheckUnreadable) {
 		t.Fatalf("missing source: err=%v", err)
 	}
-	// A run without a private store fails loudly.
+	// A run without a private store (RunContext.Private nil) fails loudly.
 	bare := newFakeHost(t)
+	bare.RunCtx.Private = nil
 	if _, err := omnpkg.CaptureBytes(bare, "omnipus/lj_blob/x/a", []byte("a"), 0o644); err == nil {
 		t.Fatal("capture without a private store succeeded")
 	}

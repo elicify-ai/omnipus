@@ -10,9 +10,9 @@ package omnpkg
 // CaptureMemoryBudget; every other capture is written once into the run's
 // private store and Open reads that file (no second copy).
 //
-// Until BE1's follow-up adds RunContext.Private (base I23), the export or
-// review loop binds a run's store with BindRunPrivate; captureRunOf is the
-// one place that changes when the field lands.
+// The store is the run's RunContext.Private (base I23). The memory budget
+// is per run: the first capture of a run starts it, and the export or review
+// loop ends it with EndRunCaptures when the request ends.
 
 import (
 	"bytes"
@@ -32,38 +32,29 @@ import (
 // contract commit has it.
 const codeExportWriteFailed = "export_write_failed"
 
-// privateStore is the method set of base S4's PrivateStore. It is replaced by
-// that type once host.go has it (BE1 follow-up).
-type privateStore interface {
-	Create(name string) (io.WriteCloser, error)
-	Open(name string) (io.ReadCloser, error)
-	Remove(name string) error
-	List(prefix string) ([]string, error)
-}
-
 // runCaptures maps a run (*RunContext) to its *captureRun.
 var runCaptures sync.Map
 
-// BindRunPrivate binds the private store of the run rc, with a fresh memory
-// budget, and returns the function that unbinds it. The export and review
-// loops call it when the run starts and unbind when the request ends.
-// Temporary: replaced by RunContext.Private (base I23).
-func BindRunPrivate(rc *RunContext, store privateStore) (unbind func()) {
-	c := newCaptureRun(store)
-	runCaptures.Store(rc, c)
-	return func() { runCaptures.CompareAndDelete(rc, c) }
-}
+// EndRunCaptures drops the capture state (memory budget and spill names) of
+// the run rc. The export and review loops call it when the request ends,
+// after the bundle is written; the run's private folder itself is removed by
+// its owner.
+func EndRunCaptures(rc *RunContext) { runCaptures.Delete(rc) }
 
-// captureRunOf returns the capture state of h's run.
+// captureRunOf returns the capture state of h's run, starting it on the
+// run's first capture. A run without a private store cannot capture: the
+// refusal is export_write_failed.
 func captureRunOf(h Host) (*captureRun, error) {
-	if rc := h.Run(); rc != nil {
-		if v, ok := runCaptures.Load(rc); ok {
-			if c, ok := v.(*captureRun); ok {
-				return c, nil
-			}
-		}
+	rc := h.Run()
+	if rc == nil || rc.Private == nil {
+		return nil, fmt.Errorf("%w: omnpkg: the run has no private store", newErr(codeExportWriteFailed))
 	}
-	return nil, fmt.Errorf("%w: omnpkg: the run has no private store", newErr(codeExportWriteFailed))
+	v, _ := runCaptures.LoadOrStore(rc, newCaptureRun(rc.Private))
+	c, ok := v.(*captureRun)
+	if !ok {
+		return nil, fmt.Errorf("%w: omnpkg: capture state of unexpected type %T", newErr(codeExportWriteFailed), v)
+	}
+	return c, nil
 }
 
 // storeErr marks a private store failure: export_write_failed, with the
@@ -162,13 +153,13 @@ func CaptureBytes(h Host, pkgPath string, data []byte, mode int64) (BundleFile, 
 // captureRun is one run's capture state: its private store and the bytes its
 // in-memory captures hold.
 type captureRun struct {
-	store privateStore
+	store PrivateStore
 	mu    sync.Mutex
 	used  int64
 	seq   int64
 }
 
-func newCaptureRun(s privateStore) *captureRun { return &captureRun{store: s} }
+func newCaptureRun(s PrivateStore) *captureRun { return &captureRun{store: s} }
 
 func (c *captureRun) memUsed() int64 {
 	c.mu.Lock()

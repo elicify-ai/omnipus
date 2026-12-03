@@ -313,6 +313,8 @@ var safeFileName = localSafeFileName
 // the LJ-15 refused-name list with its reasons.
 func localSafePackagePath(p string) (bool, string) {
 	switch {
+	case p == "":
+		return false, "empty"
 	case strings.HasPrefix(p, "/"):
 		return false, "absolute"
 	case hasDriveLetter(p):
@@ -328,7 +330,10 @@ func localSafePackagePath(p string) (bool, string) {
 
 // localSafeFileName checks one path segment (see localSafePackagePath).
 func localSafeFileName(seg string) (bool, string) {
-	if seg == "" || seg == "." || seg == ".." {
+	if seg == "" {
+		return false, "empty_segment" // CA ruling 3 Dec 17:25Z
+	}
+	if seg == "." || seg == ".." {
 		return false, "dot_segment"
 	}
 	for _, r := range seg {

@@ -19,7 +19,7 @@ func TestLJNamesRefusedWithReason(t *testing.T) {
 		{"1 absolute", "/etc/x", false, "absolute"},
 		{"2 dot-dot", "a/../../x", false, "dot_segment"},
 		{"3 dot folder", "./", true, "dot_segment"},
-		{"4 empty segment", "a//b", false, "dot_segment"},
+		{"4 empty segment", "a//b", false, "empty_segment"}, // CA ruling 3 Dec 17:25Z
 		{"5 file with trailing slash", "omnipus/agents/a/x/", false, "trailing_slash"},
 		{"6 backslash", `omnipus\agents\a`, false, "backslash"},
 		{"7 NUL", "omnipus/a\x00b", false, "control_char"},
@@ -33,7 +33,7 @@ func TestLJNamesRefusedWithReason(t *testing.T) {
 		{"12 trailing dot", "omnipus/x.", false, "trailing_dot_or_space"},
 		{"13 trailing space", "omnipus/x ", false, "trailing_dot_or_space"},
 		{"14 drive letter", "C:x", false, "drive_letter"},
-		{"empty name", "", false, "dot_segment"},
+		{"empty name", "", false, "empty"}, // as BE1 SafePackagePath (NameReasonEmpty)
 		// BASE-S-19 rows.
 		{"base colon", "omnipus/skills/a/b:c.md", false, "colon"},
 		{"base reserved", "omnipus/skills/a/CON.md", false, "reserved_name"},
