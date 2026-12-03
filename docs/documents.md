@@ -152,10 +152,11 @@ request carries a PDF again: the agent's model gets page images or the text.
 
 ### What previews need
 
-Most installs already have both components. The Library's view of Word
-and PowerPoint files needs only LibreOffice; Excel files open in the Library
-without either component, because your browser draws them (see
-[Excel workbooks](library.md#excel-workbooks)). For Office files, agents need LibreOffice to
+Most installs already have both components. Word, PowerPoint and Excel
+files open in the Library without either component, because your browser
+draws them (see [Office documents](library.md#office-documents) and
+[Excel workbooks](library.md#excel-workbooks)); the Library needs LibreOffice
+only for a format a release switches back to the older converted view. For Office files, agents need LibreOffice to
 preview them; the PDF renderer is only needed for page images, and without it
 the agent still gets the PDF or its text.
 

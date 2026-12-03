@@ -109,7 +109,7 @@ The preview pane picks its surface by file type.
 | Video (MP4, WebM, MOV, and more) | Plays inline | Download |
 | Audio (MP3, M4A, WAV, FLAC, and more) | Plays inline | Download |
 | PDF | The rendered document | Fill fields, sign, save into the file |
-| Word, PowerPoint (`.docx`, `.pptx`) | The document's pages, converted to PDF | View pages and zoom; download the original from the row menu |
+| Word, PowerPoint (`.docx`, `.pptx`) | The document's pages or slides, drawn in your browser | Scroll; download the original from the row menu |
 | Excel (`.xlsx`) | The workbook as a sheet grid, with sheet tabs and a formula bar | Scroll, switch sheets, select cells; download the original from the row menu |
 | HTML page | The page running live, in a sandbox | Edit shows the markup source |
 | Text and code | Highlighted text | Edit and save in place |
@@ -118,12 +118,29 @@ The preview pane picks its surface by file type.
 
 ### Office documents
 
-A `.docx` or `.pptx` file opens as pages. Omnipus converts it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and draws the pages in the same viewer as a PDF. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu still gives you the original document, not the PDF.
+A `.docx` or `.pptx` file is drawn in your browser, inside a sealed-off frame: no conversion and no LibreOffice. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original document.
+
+- **Word** shows the document as it reads, page after page, breaking pages only where the file itself stores a break. Comments and tracked changes are not shown. On a narrow window the pages are scaled down to fit the width; they are never scaled up.
+- **PowerPoint** shows the slides one below the other, each fitted to the preview. Slides are drawn as you scroll to them.
+
+**What is not shown.** Anything the preview cannot draw gets a visible **Not shown in preview** mark in its place, never an empty gap:
+
+- in Word, charts, SmartArt, shape groups and web content stored inside the file;
+- in PowerPoint, pictures and media the file only links to (they are never fetched), formats the viewer does not support, parts that fail to draw, and pictures stored only as EMF or WMF drawings. A slide that cannot be drawn at all says so, for example **Slide 3: not shown in preview**.
+
+**When the file cannot be shown.**
+
+- **Too large.** Files over 50 MB are not previewed. The size is checked before anything is downloaded, and again on what arrives. The preview says so and offers the original as a download.
+- Otherwise a card reads **This document could not be displayed.**, gives the reason, and offers **Try again** and **Download**. The reasons are: the file may be damaged or password-protected; the file could not be downloaded; or opening it, download and drawing together, took longer than 120 seconds.
+
+[Mark & ask](#mark-an-area-and-ask-the-agent) works in these previews too.
+
+**The older converted view.** Omnipus can also show a Word, PowerPoint or Excel file by converting it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and drawing the pages in the same viewer as a PDF. The Library uses it only for a format that a release switches back to it; in this version no format is switched back. When it is used, **Download** still gives you the original document, not the PDF, and the following applies.
 
 Converted PDFs share a 64 MiB cache in memory. Opening an unchanged file again can reuse its conversion while it is still in the cache and the Office preview component is available, which is quick. Older conversions are removed to make room for new ones, and a converted PDF larger than 64 MiB is not kept. A changed file is always converted again. When the file cannot be shown, the preview shows one card with the reason and **Try again**:
 
 - **Office preview is not set up.** Re-run the Omnipus installer, or register LibreOffice with `omnipus office register <folder>`. On Linux in confined mode, stop and start Omnipus after changing the setup. Most installs include the component already.
-- **Not a supported file.** Only `.docx` and `.pptx` open this way; a file with one of those extensions whose content is not really such a document, including a password-protected one, shows this card. Older `.doc`, `.xls` and `.ppt` files do not open this way; they show the download card instead.
+- **Not a supported file.** Only `.docx`, `.xlsx` and `.pptx` open this way; a file with one of those extensions whose content is not really such a document, including a password-protected one, shows this card. Older `.doc`, `.xls` and `.ppt` files do not open this way; they show the download card instead.
 - **Too large.** Files over 50 MiB are not converted.
 - **Timed out.** A conversion, including any wait while another conversion runs, may take at most 120 seconds.
 - **Conversion failed.** The conversion could not be completed. The card gives a short reason, for example that Omnipus could not prepare the conversion or that it used too much memory; when no specific reason is known, it says LibreOffice could not convert the file.
