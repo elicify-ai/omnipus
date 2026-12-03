@@ -196,13 +196,16 @@ func stringPtr(s string) *string {
 
 // scrubDetailText is the one masking function of notifications spec §15.1:
 // every registered credential (the log replacer, logger.ScrubSensitiveValues),
-// then rules M1–M6 (logger.MaskSecretText). It runs before persistence and
-// before the wire on provider_says, technical details, the fallback note and
-// the retry frame text. When masking itself fails the text is dropped (""),
-// never shown unmasked (§15.1, failure path).
+// then rules M1–M6 (logger.MaskSecretTextOrFailure). It runs before
+// persistence and before the wire on provider_says, technical details, the
+// fallback note and the retry frame text. When masking itself fails the text
+// is dropped (""), never shown unmasked (§15.1, failure path), and one ERROR
+// names why (the panic type and stack, never the text).
 func scrubDetailText(s string) string {
-	masked, ok := logger.MaskSecretText(logger.ScrubSensitiveValues(s))
-	if !ok {
+	masked, failure := logger.MaskSecretTextOrFailure(logger.ScrubSensitiveValues(s))
+	if failure != nil {
+		logger.ErrorCF("agent", "provider text could not be masked and was dropped",
+			map[string]any{"panic_type": failure.PanicType, "stack": failure.Stack})
 		return ""
 	}
 	return masked

@@ -52,14 +52,17 @@ func walkErrorTree(err error, depth int, visit func(error)) {
 	}
 }
 
-// maskedOrDropped is MaskSecretText's result, or "" when masking failed.
+// maskedOrDropped is the masked text, or "" when masking failed. The one
+// ERROR names why (the panic type and stack, never the text) so a masking
+// failure is diagnosable.
 func maskedOrDropped(s string) string {
 	if s == "" {
 		return s
 	}
-	masked, ok := logger.MaskSecretText(s)
-	if !ok {
-		logger.ErrorCF("agent", "provider error text could not be masked and was dropped", nil)
+	masked, failure := logger.MaskSecretTextOrFailure(s)
+	if failure != nil {
+		logger.ErrorCF("agent", "provider error text could not be masked and was dropped",
+			map[string]any{"panic_type": failure.PanicType, "stack": failure.Stack})
 		return ""
 	}
 	return masked
