@@ -120,8 +120,15 @@ func collectBundle(ctx context.Context, src ExportSource, sel Selection) ([]bund
 	if err := checkSelection(sel); err != nil {
 		return nil, err
 	}
-	agents := make([]bundleAgent, 0, len(sel.AgentIDs))
-	for _, id := range sel.AgentIDs {
+	return collectAgents(ctx, src, sel.AgentIDs)
+}
+
+// collectAgents captures the agents ids in that order (a core agent is
+// refused with core_agent_not_exportable at its place) and returns them in
+// bundle order: name, then ID.
+func collectAgents(ctx context.Context, src ExportSource, ids []string) ([]bundleAgent, error) {
+	agents := make([]bundleAgent, 0, len(ids))
+	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
