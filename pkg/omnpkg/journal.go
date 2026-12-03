@@ -47,7 +47,54 @@ type JournalFile struct {
 	AgentID     string       `json:"new_agent_id,omitempty"`
 	StagingID   string       `json:"staging_id,omitempty"`
 	WorkspaceID string       `json:"workspace_id,omitempty"`
+
+	// Landing 1 base (S8): a version 2 journal also lists every item of every
+	// other kind; agents stay in new_agent_ids. Version is 2 for such a
+	// journal (absent on B2 journals); Mode is the import mode.
+	Version int           `json:"version,omitempty"`
+	Mode    string        `json:"mode,omitempty"`
+	Items   []JournalItem `json:"items,omitempty"`
 }
+
+// JournalVersionItems is the journal version that carries items (S8).
+const JournalVersionItems = 2
+
+// JournalItem is one planned or done item of an import (base S8). It holds
+// no secret and no file content.
+type JournalItem struct {
+	Ref         string `json:"ref"`                   // bundle ref "<type>:<source_id>"
+	Kind        string `json:"kind"`                  // element type
+	Target      string `json:"target"`                // final slug / server name / new ID here
+	Action      string `json:"action"`                // add | replace | merge
+	Fingerprint string `json:"fingerprint,omitempty"` // r3 I3: only the pre-minted fingerprint of the content the import will write (never post-write)
+	Before      string `json:"before,omitempty"`      // replace/merge: before-image file name inside the staging folder; a merge whose added paths exceed the 2,000 of Added names a synced staging file holding that list (B6 r4 RQ4)
+	State       string `json:"state"`                 // planned | written | published | undone
+	// r3 I3 (S8 ownership and write-ahead):
+	Identity           string   `json:"identity,omitempty"`            // O1 marker that proves the import owns the item (skill generation, minted ID); "" when the store has none
+	WrittenFingerprint string   `json:"written_fingerprint,omitempty"` // the content right after the write (B8, undo by the person)
+	TargetRevision     string   `json:"target_revision,omitempty"`     // replace/merge: the expected revision of the target (in the plan_digest)
+	Added              []string `json:"added,omitempty"`               // merge: the planned additions (paths or keys), at most 2,000
+	// Phase is the apply phase this item is written in (B6 R2: a kind that
+	// writes in several phases has one item per phase with the same Ref).
+	Phase int `json:"phase,omitempty"`
+	// Owner is the bundle ref of the owning element, for owned kinds.
+	Owner string `json:"owner,omitempty"`
+	// OwnerTarget is the owner's planned Target (its new ID here), filled by
+	// the loop before Write (B6 R4).
+	OwnerTarget string `json:"owner_target,omitempty"`
+}
+
+// Journal item actions and states (S8).
+const (
+	ItemActionAdd     = "add"
+	ItemActionReplace = "replace"
+	ItemActionMerge   = "merge"
+
+	ItemStatePlanned   = "planned"
+	ItemStateWritten   = "written"
+	ItemStatePublished = "published"
+	ItemStateUndone    = "undone"
+)
 
 // NewImportJournal is the B2 journal of an import of ids (manifest order) into
 // workspace wsID.

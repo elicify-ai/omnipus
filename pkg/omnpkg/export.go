@@ -23,12 +23,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
-// Selection names what to export: 1 to MaxBundleAgents distinct agent IDs
-// (B2A-03).
-type Selection struct {
-	AgentIDs []string
-}
-
 // ExportSource is the store edge the gateway fills (ADR D1): the engine never
 // reads the data folder around the stores. An error the source returns as a
 // *PackageError (for example agent_not_found) is passed through unchanged.
