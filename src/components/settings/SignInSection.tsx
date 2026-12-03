@@ -17,7 +17,7 @@ import {
   endBrowserSession,
   listBrowserSessions,
   signOutOtherBrowsers,
-} from '@/lib/api/browserSessions'
+} from '@/lib/api'
 import { runWithClientLimit, type LimitedOutcome } from '@/lib/api/clientLimit'
 import { isApiError } from '@/lib/api-error'
 import { handleAuthError } from '@/lib/queryClient'
@@ -405,7 +405,9 @@ export function SignInSection() {
       </ul>
 
       {others.length === 0 ? (
-        <Empty data-testid="signin-no-others">
+        // With no other browser there is nothing to sign out; a search for
+        // "Sign out other browsers" lands on this line, which says so (FR-075).
+        <Empty data-testid="signin-no-others" {...settingsRow('Sign out other browsers')}>
           <EmptyTitle>{SIGN_IN_TEXT.noOthers}</EmptyTitle>
         </Empty>
       ) : (
