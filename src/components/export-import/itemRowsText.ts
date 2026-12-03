@@ -185,6 +185,21 @@ export function outcomeUnknownText(places: OutcomePlace[] | undefined): string {
   return `${OUTCOME_UNKNOWN_LEAD} Check ${joinPlaces(named.map(placeLabel))} to see whether the items arrived.`
 }
 
+/** RED stub (lead task 3): "You can undo this import until {date}." */
+export function undoUntilText(_iso: string): string {
+  return ''
+}
+
+/** RED stub (lead task 3): the Undo confirm text naming the number of items. */
+export function undoConfirmText(_count: number): string {
+  return ''
+}
+
+/** RED stub (lead task 3): the Undo outcome line. */
+export function undoOutcomeText(_putBack: number, _kept: string[]): string {
+  return ''
+}
+
 /** Fixed group headings and state texts. */
 export const ITEM_ROWS_TEXT = {
   leftOut: 'Left out',

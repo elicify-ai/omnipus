@@ -17,6 +17,7 @@ import {
   PACKAGE_TEXT,
   type PackageImportRemovedAgent,
   type PackageImportResult,
+  type PackageImportUndoResult,
 } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
@@ -30,6 +31,8 @@ interface ImportResultStepProps {
   onOpenTeam: () => void
   onImportAnother: () => void
   onOpenChat: (agentId: string) => void
+  /** Starts "Undo this import" (the wizard asks for the password). */
+  onUndo?: () => void
 }
 
 type Lookup = 'loading' | 'main' | 'other' | 'failed'
@@ -186,4 +189,9 @@ export function ImportUndoneResult({ removed, onStartOver }: ImportUndoneResultP
       </div>
     </section>
   )
+}
+
+/** RED stub (lead task 3): the Undo result. */
+export function ImportUndoOutcome(_props: { result: PackageImportUndoResult; onStartOver: () => void }) {
+  return null
 }
