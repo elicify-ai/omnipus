@@ -63,6 +63,38 @@ const SEARCHABLE_THRESHOLD = 5
 // the other sides keep `--space-2`. Radix takes collision padding in pixels.
 const FIELD_POPUP_COLLISION_PADDING = { top: 52, right: 8, bottom: 8, left: 8 }
 
+// F72 round 3 ('field' only): SmartSelect ranks the matches itself instead of
+// cmdk's fuzzy scorer. cmdk re-sorts by moving DOM nodes and breaks ties by
+// the order left over from earlier searches, so the top row after a key
+// depended on what had been typed before (validator VA-08). Here a match is a
+// label containing the typed text (case-insensitive, "_" read as a space).
+// Rank 0: the label or its last "/" part starts with it (the city of a zone);
+// rank 1: any "/" part or word starts with it; rank 2: it appears anywhere.
+// Ties keep the caller's item order, so the ranking is the same every time.
+function normaliseForSearch(text: string): string {
+  return text.toLowerCase().replace(/_/g, ' ').trim()
+}
+
+function rankFieldMatches(items: SmartSelectItem[], search: string): SmartSelectItem[] {
+  const query = normaliseForSearch(search)
+  if (query === '') return items
+  const ranked: Array<{ item: SmartSelectItem; rank: number; index: number }> = []
+  items.forEach((item, index) => {
+    const label = normaliseForSearch(item.label)
+    if (!label.includes(query)) return
+    const parts = label.split('/')
+    const words = parts.flatMap((part) => part.split(' '))
+    const rank = label.startsWith(query) || parts[parts.length - 1].startsWith(query)
+      ? 0
+      : parts.some((part) => part.startsWith(query)) || words.some((word) => word.startsWith(query))
+        ? 1
+        : 2
+    ranked.push({ item, rank, index })
+  })
+  ranked.sort((a, b) => a.rank - b.rank || a.index - b.index)
+  return ranked.map((entry) => entry.item)
+}
+
 export function SmartSelect({
   value,
   onValueChange,
@@ -147,13 +179,16 @@ function SearchableSelect({
   const [search, setSearch] = React.useState('')
   const listRef = React.useRef<HTMLDivElement>(null)
 
-  // F72 round 2 ('field' only): cmdk re-sorts matches by moving DOM nodes but
-  // keeps the list's scroll position, so typing a search one key at a time can
-  // leave the best match (first row) scrolled out of view above. Bring the
-  // list back to the top on every search change. This child-first effect runs
-  // after cmdk's own input effect has applied the search and re-sorted.
+  // F72 rounds 2-3 ('field' only): after every search key the best match
+  // (first row) must be at the top of the list. Two cmdk behaviours broke
+  // that: it keeps the list's scroll position while the rows change, and on
+  // a search change it scrolls the row it highlighted BEFORE the key into
+  // view (its highlight update has not reached the page yet). So in 'field'
+  // mode the highlighted row is controlled here and moved to the first match
+  // in the same update as the search, and the list is put back at the top.
   // The default ('content') mode has the same cmdk behaviour; it is left
   // unchanged here and reported separately.
+  const [highlighted, setHighlighted] = React.useState('')
   React.useEffect(() => {
     if (popupFit === 'field' && listRef.current) listRef.current.scrollTop = 0
   }, [search, popupFit])
@@ -163,6 +198,17 @@ function SearchableSelect({
     [items, value]
   )
   const selectedLabel = selectedItem?.label ?? null
+
+  const fieldFit = popupFit === 'field'
+  const shownItems = React.useMemo(
+    () => (fieldFit ? rankFieldMatches(items, search) : items),
+    [fieldFit, items, search],
+  )
+
+  function handleSearchChange(next: string) {
+    setSearch(next)
+    if (fieldFit) setHighlighted(rankFieldMatches(items, next)[0]?.label ?? '')
+  }
 
   function handleSelect(itemValue: string) {
     onValueChange(itemValue)
@@ -221,16 +267,20 @@ function SearchableSelect({
         sideOffset={4}
         collisionPadding={popupFit === 'field' ? FIELD_POPUP_COLLISION_PADDING : undefined}
       >
-        <Command>
+        <Command
+          shouldFilter={!fieldFit}
+          value={fieldFit ? highlighted : undefined}
+          onValueChange={fieldFit ? setHighlighted : undefined}
+        >
           <CommandInput
             placeholder="Search..."
             value={search}
-            onValueChange={setSearch}
+            onValueChange={handleSearchChange}
           />
           <CommandList ref={listRef}>
             <CommandEmpty>No results found.</CommandEmpty>
             <CommandGroup>
-              {items.map((item) => (
+              {shownItems.map((item) => (
                 <CommandItem
                   key={item.value}
                   value={item.label}

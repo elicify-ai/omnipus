@@ -16,7 +16,7 @@
  * on the side it opens. The physical placement stays a browser check.
  */
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -103,6 +103,90 @@ describe('F72: the Profile timezone list', () => {
     }
     const first = list.querySelector('[cmdk-item]')
     expect(first).toHaveTextContent('Africa/Cairo')
+  })
+
+  it('round 3 (VA-08): after EACH key the best match is the first row, and the order does not depend on earlier searches', () => {
+    // Oracle (validator, ce3264e4c): after the single key "C" the top row was
+    // America/Cuiaba with UTC mid-list; after "To" it was Africa/Sao_Tome
+    // with Asia/Tokyo lower; and a single "C" ranked differently depending on
+    // what had been typed before. A best match is a zone whose city (the part
+    // after the last "/") starts with the typed text; ties keep the list's own
+    // order, which is alphabetical after UTC.
+    openTimezoneList()
+    const list = document.querySelector('[cmdk-list]') as HTMLElement
+    const input = document.querySelector('[cmdk-input]') as HTMLInputElement
+    const rows = () => Array.from(list.querySelectorAll('[cmdk-item]')).map((el) => el.textContent ?? '')
+    const type = (text: string) => {
+      let typed = ''
+      const firstRows: string[] = []
+      for (const key of text) {
+        typed += key
+        fireEvent.change(input, { target: { value: typed } })
+        expect(list.scrollTop, `scroll after "${typed}"`).toBe(0)
+        firstRows.push(rows()[0])
+      }
+      return firstRows
+    }
+
+    expect(type('Cairo')).toEqual(['Africa/Cairo', 'Africa/Cairo', 'Africa/Cairo', 'Africa/Cairo', 'Africa/Cairo'])
+    fireEvent.change(input, { target: { value: '' } })
+    expect(type('Tokyo')).toEqual(['Africa/Tripoli', 'America/Toronto', 'Asia/Tokyo', 'Asia/Tokyo', 'Asia/Tokyo'])
+
+    // History must not change the ranking: a fresh "C" after other searches
+    // gives the same rows in the same order as the first "C" did.
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.change(input, { target: { value: 'C' } })
+    const afterHistory = rows()
+    fireEvent.change(input, { target: { value: '' } })
+    fireEvent.change(input, { target: { value: 'Ca' } })
+    fireEvent.change(input, { target: { value: 'C' } })
+    expect(rows()).toEqual(afterHistory)
+    expect(afterHistory[0]).toBe('Africa/Cairo')
+    // Every row offered for "C" contains a "c"; the city matches come first.
+    expect(afterHistory.every((r) => r.toLowerCase().includes('c'))).toBe(true)
+  })
+
+  it('round 3 (VA-08): a key never scrolls the list to the row that was highlighted before it (the old row is not brought back into view)', async () => {
+    // Browser receipt (fe3 harness, round 3): on the first key after an empty
+    // search the list jumped ~900px down to UTC, the row cmdk had highlighted
+    // before the key, because cmdk scrolled its stale highlight into view.
+    // jsdom has no scrolling, so the probe records every scrollIntoView call
+    // and its target row.
+    const targets: string[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) {
+      if (this.hasAttribute('cmdk-item')) targets.push(this.textContent ?? '')
+    }
+    try {
+      openTimezoneList()
+      const list = document.querySelector('[cmdk-list]') as HTMLElement
+      const input = document.querySelector('[cmdk-input]') as HTMLInputElement
+      const firstRow = () => list.querySelector('[cmdk-item]')?.textContent ?? ''
+      for (const text of ['', 'C', 'Ca', '', 'T', 'To']) {
+        targets.length = 0
+        fireEvent.change(input, { target: { value: text } })
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+        for (const target of targets) expect(target, `scrolled to after "${text}"`).toBe(firstRow())
+      }
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+  })
+
+  it('keyboard still works with the search: Arrow Down then Enter picks the second match and saves it', async () => {
+    openTimezoneList()
+    const input = document.querySelector('[cmdk-input]') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'Tok' } })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    const rows = Array.from(document.querySelectorAll('[cmdk-item]')).map((el) => el.textContent)
+    expect(rows[0]).toBe('Asia/Tokyo')
+    expect(document.querySelector('[cmdk-item][aria-selected="true"]')).toHaveTextContent(/^Asia\/Tokyo$/)
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(document.querySelector('[cmdk-item][aria-selected="true"]')).toHaveTextContent(rows[1] ?? '')
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+    expect(screen.getByRole('combobox', { name: 'Timezone' })).toHaveTextContent(rows[1] ?? '')
   })
 
   it('the list is as wide as its field and no taller than the room on the side it opens', () => {
