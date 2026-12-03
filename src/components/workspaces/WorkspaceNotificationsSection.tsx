@@ -46,7 +46,17 @@ function FieldControl({ label, value, locked, onChange }: { label: string; value
   )
 }
 
+/**
+ * Review gate U1: the section's state (unsaved edits, save status, failure
+ * placement) belongs to one workspace. Keying the body by workspace starts a
+ * fresh state when the tab switches to another workspace, so an edit made for
+ * one workspace is never shown for, or sent to, another.
+ */
 export function WorkspaceNotificationsSection({ workspaceId }: { workspaceId: string }) {
+  return <WorkspaceNotificationsBody key={workspaceId} workspaceId={workspaceId} />
+}
+
+function WorkspaceNotificationsBody({ workspaceId }: { workspaceId: string }) {
   const headingId = useId()
   const toUpdate = useCallback(
     (edits: WorkspaceEdits, saved: NotificationPreferences) => {
@@ -62,6 +72,7 @@ export function WorkspaceNotificationsSection({ workspaceId }: { workspaceId: st
   const placement = useFailurePlacement(
     <PreferencesSaveFailure saver={saver} />,
     prefs?.catalogue.filter((row) => row.workspace_overridable).map((row) => row.kind) ?? [],
+    saver.failedKinds,
   )
 
   const value = (kind: string, field: Field): Tri =>
