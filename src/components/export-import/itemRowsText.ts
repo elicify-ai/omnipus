@@ -185,19 +185,30 @@ export function outcomeUnknownText(places: OutcomePlace[] | undefined): string {
   return `${OUTCOME_UNKNOWN_LEAD} Check ${joinPlaces(named.map(placeLabel))} to see whether the items arrived.`
 }
 
-/** RED stub (lead task 3): "You can undo this import until {date}." */
-export function undoUntilText(_iso: string): string {
-  return ''
+function itemsWere(n: number): string {
+  return n === 1 ? '1 item was' : `${n} items were`
 }
 
-/** RED stub (lead task 3): the Undo confirm text naming the number of items. */
-export function undoConfirmText(_count: number): string {
-  return ''
+/** spec-b8 "Undo window": the date in the person's local form (never the wire string). */
+export function undoUntilText(iso: string): string {
+  const date = new Date(iso)
+  return `You can undo this import until ${Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString()}.`
 }
 
-/** RED stub (lead task 3): the Undo outcome line. */
-export function undoOutcomeText(_putBack: number, _kept: string[]): string {
-  return ''
+/** spec-b8 "Undo button / confirm", naming the number of items (B8R-27). */
+export function undoConfirmText(count: number): string {
+  return `This takes back the ${items(count)} this import added or changed. Items you changed since are kept.`
+}
+
+/** spec-b8 "Undo, partly"; with nothing kept only the first sentence. */
+export function undoOutcomeText(putBack: number, kept: string[]): string {
+  const lead = `${itemsWere(putBack)} put back.`
+  if (kept.length === 0) return lead
+  const why =
+    kept.length === 1
+      ? 'it changed after the import or holds something that did'
+      : 'they changed after the import or hold something that did'
+  return `${lead} ${itemsWere(kept.length)} kept because ${why}: ${kept.join(', ')}.`
 }
 
 /** Fixed group headings and state texts. */
