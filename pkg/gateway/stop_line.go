@@ -46,7 +46,7 @@ func stopLineText(class string, n int) string {
 // chat's transcript, then published through the chat's session hub only: every
 // copy is sequenced, so it satisfies the SystemLineFrame rule (seq or
 // history_origin). A tab not bound to that chat sees the line when it opens
-// the chat (team-lead ruling pending the CA, I-b).
+// the chat (Chief Architect ruling 2026-12-02 18:42Z, I-b: hub only).
 // Every Stop appends its own line (no coalescing, CA ruling 12:33Z). A line
 // that cannot be saved is still sent live, with one ERROR naming the chat,
 // the line and the outcome class (T-57); nothing is retried.

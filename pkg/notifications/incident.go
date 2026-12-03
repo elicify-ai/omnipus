@@ -277,9 +277,11 @@ func (t *IncidentTracker) failLocked(kind, key, providerID, reason, chatID strin
 		inc.chats[chatID] = struct{}{}
 	}
 	t.incidents[key] = inc
-	logger.WarnCF("notifications", incidentLogLine(kind, true), map[string]any{
-		"kind": kind, "provider": providerID, "reason": reason, "episode": string(op),
-	})
+	fields := map[string]any{"kind": kind, "provider": providerID, "reason": reason, "episode": string(op)}
+	if res := resourceOfKey(key); res != "" {
+		fields = map[string]any{"kind": kind, "resource": res}
+	}
+	logger.WarnCF("notifications", incidentLogLine(kind, true), fields)
 	return []IncidentAction{t.actionLocked(op, inc)}
 }
 
@@ -288,10 +290,14 @@ func (t *IncidentTracker) resolveLocked(inc *incident) time.Duration {
 	now := t.now()
 	d := now.Sub(inc.opened)
 	inc.open, inc.resolvedAt = false, now
-	logger.WarnCF("notifications", incidentLogLine(inc.kind, false), map[string]any{
+	fields := map[string]any{
 		"kind": inc.kind, "provider": inc.provider, "duration_ms": d.Milliseconds(),
 		"attempts": inc.attempts, "affected_chat_count": len(inc.chats),
-	})
+	}
+	if res := resourceOfKey(inc.key); res != "" {
+		fields = map[string]any{"kind": inc.kind, "resource": res, "duration_ms": d.Milliseconds()}
+	}
+	logger.WarnCF("notifications", incidentLogLine(inc.kind, false), fields)
 	return d
 }
 
@@ -367,6 +373,19 @@ func (t *IncidentTracker) sortedKeysLocked() []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// resourceOfKey returns the resource whose incident has coalesce key key, or
+// "" for a provider incident. A resource incident's start and end WARN lines
+// carry kind and resource (plus the duration at the end) in place of the
+// provider fields (D73/D74, Chief Architect 2026-12-02 21:40Z).
+func resourceOfKey(key string) string {
+	for _, res := range []string{ResourceMemory, ResourceDisk, ResourceConcurrency} {
+		if _, k := resourceKindKey(res); k == key {
+			return res
+		}
+	}
+	return ""
 }
 
 // incidentLogLine is the WARN message of an incident's start or end: the

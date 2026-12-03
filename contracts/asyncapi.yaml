@@ -8281,6 +8281,7 @@ components:
             properties:
               provider:
                 type: string
+                description: The failing provider's display name, like the entry's top-level provider.
               reason:
                 type: string
                 description: FailureReason (§14.1).

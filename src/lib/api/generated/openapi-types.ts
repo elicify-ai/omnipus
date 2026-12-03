@@ -20265,6 +20265,7 @@ export interface components {
             affected_chat_count?: number;
             /** @description Only for `provider_connections_failing`: the observed causes (D64), ordered by when each provider's incident opened (earliest first, then provider id). At most 10; the rest are counted in `causes_omitted`, never silently truncated. */
             causes?: {
+                /** @description The failing provider's display name, like the entry's top-level provider. */
                 provider: string;
                 reason: components["schemas"]["FailureReason"];
             }[];
