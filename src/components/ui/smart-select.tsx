@@ -145,6 +145,18 @@ function SearchableSelect({
 }: SmartSelectProps) {
   const [open, setOpen] = React.useState(false)
   const [search, setSearch] = React.useState('')
+  const listRef = React.useRef<HTMLDivElement>(null)
+
+  // F72 round 2 ('field' only): cmdk re-sorts matches by moving DOM nodes but
+  // keeps the list's scroll position, so typing a search one key at a time can
+  // leave the best match (first row) scrolled out of view above. Bring the
+  // list back to the top on every search change. This child-first effect runs
+  // after cmdk's own input effect has applied the search and re-sorted.
+  // The default ('content') mode has the same cmdk behaviour; it is left
+  // unchanged here and reported separately.
+  React.useEffect(() => {
+    if (popupFit === 'field' && listRef.current) listRef.current.scrollTop = 0
+  }, [search, popupFit])
 
   const selectedItem = React.useMemo(
     () => items.find((item) => item.value === value) ?? null,
@@ -215,7 +227,7 @@ function SearchableSelect({
             value={search}
             onValueChange={setSearch}
           />
-          <CommandList>
+          <CommandList ref={listRef}>
             <CommandEmpty>No results found.</CommandEmpty>
             <CommandGroup>
               {items.map((item) => (

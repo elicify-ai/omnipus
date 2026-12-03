@@ -86,6 +86,25 @@ describe('F72: the Profile timezone list', () => {
     expect(screen.getByRole('combobox', { name: 'Timezone' })).toHaveTextContent('Asia/Kolkata')
   })
 
+  it('typing a search key by key brings the list back to the top each time, so the best match is in view', () => {
+    // Round 2 (validator VA-08): typing "Cairo" one key at a time left the
+    // list scrolled about 181 px down, with Africa/Cairo hidden above. jsdom
+    // has no layout, so the check is the list's own scroll position after
+    // each key; the real geometry is checked in a browser.
+    openTimezoneList()
+    const list = document.querySelector('[cmdk-list]') as HTMLElement
+    const input = document.querySelector('[cmdk-input]') as HTMLInputElement
+    let typed = ''
+    for (const key of 'Cairo') {
+      list.scrollTop = 181 // where cmdk's re-sort left the list in the browser
+      typed += key
+      fireEvent.change(input, { target: { value: typed } })
+      expect(list.scrollTop, `after typing "${typed}"`).toBe(0)
+    }
+    const first = list.querySelector('[cmdk-item]')
+    expect(first).toHaveTextContent('Africa/Cairo')
+  })
+
   it('the list is as wide as its field and no taller than the room on the side it opens', () => {
     const { popup } = openTimezoneList()
     const classes = popup.className.split(/\s+/)
