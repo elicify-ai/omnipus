@@ -315,66 +315,11 @@ func checkEntryName(name string, isDir bool) (ok bool, reason string) {
 	return safePackagePath(name)
 }
 
-// safePackagePath is the ONE seam to the safe-file-name function. CA F6:
-// the function lives in the base (BE1, omnpkg.SafePackagePath in paths.go).
-// Until the INTERFACE commit has it, this points at localSafePackagePath;
-// at the rebase the seam is set to SafePackagePath and the local copy is
-// deleted (no second name function survives the landing, LJT-31).
-var safePackagePath = localSafePackagePath
+// safePackagePath is the ONE seam to the safe-file-name function (CA F6,
+// ruling 32): BE1's SafePackagePath in paths.go. No second name function
+// exists (LJT-31).
+var safePackagePath = SafePackagePath
 
-// safeFileName is the one-segment name check (the private store's names); it
-// points at BE1's SafeFileName once paths.go has it (CA F6).
-var safeFileName = localSafeFileName
-
-// localSafePackagePath is the temporary stand-in for BE1's SafePackagePath:
-// the LJ-15 refused-name list with its reasons.
-func localSafePackagePath(p string) (bool, string) {
-	switch {
-	case p == "":
-		return false, "empty"
-	case strings.HasPrefix(p, "/"):
-		return false, "absolute"
-	case hasDriveLetter(p):
-		return false, "drive_letter"
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if ok, reason := localSafeFileName(seg); !ok {
-			return false, reason
-		}
-	}
-	return true, ""
-}
-
-// localSafeFileName checks one path segment (see localSafePackagePath).
-func localSafeFileName(seg string) (bool, string) {
-	if seg == "" {
-		return false, "empty_segment" // CA ruling 3 Dec 17:25Z
-	}
-	if seg == "." || seg == ".." {
-		return false, "dot_segment"
-	}
-	for _, r := range seg {
-		switch {
-		case r < 0x20 || r == 0x7f:
-			return false, "control_char"
-		case r == '\\':
-			return false, "backslash"
-		case r == ':':
-			return false, "colon"
-		}
-	}
-	stem := strings.ToUpper(seg)
-	if i := strings.IndexByte(stem, '.'); i >= 0 {
-		stem = stem[:i]
-	}
-	switch stem {
-	case "CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
-		return false, "reserved_name"
-	}
-	if last := seg[len(seg)-1]; last == '.' || last == ' ' {
-		return false, "trailing_dot_or_space"
-	}
-	return true, ""
-}
+// safeFileName is the one-segment name check (the private store's names):
+// BE1's SafeFileName in paths.go (CA F6, ruling 32).
+var safeFileName = SafeFileName
