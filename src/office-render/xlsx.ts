@@ -67,10 +67,11 @@ function measure(page: HTMLElement, rowsTotal: number, colsTotal: number): { row
   return { rowsShown: Math.min(rowsShown, rowsTotal), colsShown: Math.min(colsShown, colsTotal), rowsTotal, colsTotal }
 }
 
-/** The lines written under one sheet's grid: the workbook's notices on the
- *  first page, and this sheet's charts and calculation stop on its own. */
-function captionLines(prepared: PreparedWorkbook, sheetName: string, first: boolean): string[] {
-  const lines: string[] = first ? [...prepared.notShown] : []
+/** The lines written under one sheet's grid: the workbook's notices on every
+ *  page (a picture may be seen on its own, so each one says what the preview
+ *  leaves out), and this sheet's charts and calculation stop on its own. */
+function captionLines(prepared: PreparedWorkbook, sheetName: string): string[] {
+  const lines: string[] = [...prepared.notShown]
   for (const chart of prepared.charts) {
     if (chart.sheet !== sheetName || chart.kind === 'chartsheet') continue
     lines.push(chart.count === 1 ? 'This sheet has a chart, not drawn in this preview.' : `This sheet has ${chart.count} charts, not drawn in this preview.`)
@@ -108,7 +109,6 @@ export async function renderXlsxPages(bytes: ArrayBuffer, target: HTMLElement): 
   window.addEventListener('pagehide', () => roots.forEach((root) => root.unmount()), { once: true })
 
   const sheets = prepared.workbook.sheets
-  let first = true
   for (let index = 0; index < sheets.length; index++) {
     const sheet = sheets[index]
     if ((sheet.state ?? 'visible') !== 'visible') continue
@@ -151,9 +151,8 @@ export async function renderXlsxPages(bytes: ArrayBuffer, target: HTMLElement): 
     page.dataset.rowsTotal = String(size.rowsTotal)
     page.dataset.colsTotal = String(size.colsTotal)
 
-    const lines = captionLines(prepared, sheet.name, first)
+    const lines = captionLines(prepared, sheet.name)
     if (lines.length > 0) page.append(caption(lines))
-    first = false
   }
 
   const chartCount = prepared.charts.reduce((n, c) => n + (c.kind === 'chartsheet' ? 1 : c.count), 0)

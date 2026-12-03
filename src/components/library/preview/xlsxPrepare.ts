@@ -463,15 +463,28 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
       // One time budget for formulas and colours (CA ruling 4.3): once it has
       // run out, this sheet and the ones after it get no colours.
       if (skipped.has('budget')) return
+      const outOfTime = () => calculation.outOfTime()
+      // The one deadline is read before each pass that colours (the cells,
+      // then the rules), not only every CELLS_PER_BUDGET_CHECK cells inside
+      // a pass: a sheet smaller than that would otherwise never see a budget
+      // that has already run out. Only sheets with a rule to draw read it,
+      // so a workbook with nothing to colour never says colouring stopped.
+      const drawsColours = rules.some(isDrawnRule)
+      const late = () => {
+        if (!drawsColours || !outOfTime()) return false
+        skipped.add('budget')
+        return true
+      }
+      if (late()) return
       // Otherwise called for every sheet, rules or not, so the order read →
       // piece 1 → piece 2 holds for each; the cells are only gathered when
       // needed.
-      const outOfTime = () => calculation.outOfTime()
       const given = rules.length > 0 ? colourInput(filledBook.sheets[si].rows, rules, formulaTextBySheet[si], outOfTime) : undefined
       if (given === null) {
         skipped.add('budget')
         return
       }
+      if (late()) return
       if (given?.blanksLeftOut) skipped.add('blanks')
       const colours: CellColours = applyColourRules(rules, given?.cells ?? [], {
         valueAt: given?.valueAt,
