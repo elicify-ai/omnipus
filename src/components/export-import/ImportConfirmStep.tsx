@@ -16,6 +16,13 @@
 //   - rollback incomplete → record cleared, the restart text;
 //   - anything else → the Outcome-unknown screen; the record stays
 //     `apply_sent` and the apply is never sent again.
+//
+// Landing 1 (#1094): the mode choice (Add as new, Replace, Merge) on the
+// RadioGroup. Replace and Merge re-plan the upload (POST …/preview) and show
+// "Checking…" until that plan answers; Import sends the mode, the workspace and
+// the plan's digest, and for Replace and Merge the password token from FE2's
+// password step. A changed plan (plan_digest_mismatch, the replan codes) is
+// refused before any write: the text, a fresh plan, and Import again on purpose.
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -30,6 +37,7 @@ import {
   packageUndoneDetails,
   PACKAGE_TEXT,
   refreshSession,
+  replanPackageImport,
   type PackageImportPreview,
   type PackageImportRemovedAgent,
   type PackageImportResult,
@@ -43,6 +51,10 @@ import { Spinner } from '@/components/ui/spinner'
 import { clearImportRecord, readImportRecord, updateImportRecord, writeImportRecord } from './importRecord'
 import { BusyNotice, InlineError, EXPORT_IMPORT_PATH, ImportOutcomeUnknown, StepHeading } from './shared'
 import { SeveralAgentsNotice } from './ImportPreviewStep'
+import { ItemRows } from './ItemRows'
+import { toItemMessages, toItemRows, toSkippedData } from './itemRowsAdapter'
+import { ModeChoice, overwriteWarningText, type ImportMode } from './ModeChoice'
+import { useImportPassword } from './ImportPasswordPrompt'
 
 interface ImportConfirmStepProps {
   stagingId: string
@@ -63,9 +75,17 @@ interface ImportConfirmStepProps {
   onCancel?: () => void
   cancelError?: string | null
   cancelling?: boolean
-  /** RED stub (lead task 3): the mode chosen when the step opens (Restore: replace, Q126 B). */
+  /** The mode chosen when the step opens (Restore: replace, Q126 B). */
   initialMode?: 'replace'
 }
+
+/** Refused before any write because the plan changed or must be made again (GBR2-09). */
+const PLAN_AGAIN_CODES: readonly string[] = [
+  'plan_digest_mismatch',
+  'plan_digest_required',
+  'target_ambiguous',
+  'target_not_allowed',
+]
 
 type Outcome =
   | { kind: 'refused'; text: string; tryAgain?: boolean }
@@ -83,8 +103,21 @@ export function ImportConfirmStep({
   onCancel,
   cancelError,
   cancelling,
+  initialMode,
 }: ImportConfirmStepProps) {
   const navigate = useNavigate()
+  const [mode, setMode] = useState<ImportMode>(initialMode ?? 'new')
+  // The plan for the chosen mode: the upload's own preview for Add as new,
+  // a re-plan for Replace and Merge; refetched after a changed-plan refusal.
+  const planQuery = useQuery({
+    queryKey: ['package-import-plan', stagingId, mode],
+    queryFn: () => replanPackageImport(stagingId, { mode }),
+    initialData: mode === 'new' ? preview : undefined,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  })
+  const plan = planQuery.data
   const workspacesQuery = useQuery(activeWorkspacesQueryOptions)
   const workspaces = useMemo(() => workspacesQuery.data ?? [], [workspacesQuery.data])
   const [chosen, setChosen] = useState<string | null>(null)
@@ -107,8 +140,12 @@ export function ImportConfirmStep({
   }
 
   const apply = useMutation({
-    mutationFn: ({ wsId }: { wsId: string; wsName: string }) =>
-      applyPackageImport(stagingId, { mode: 'new', workspace_id: wsId }),
+    mutationFn: ({ wsId, token }: { wsId: string; wsName: string; token?: string }) =>
+      applyPackageImport(
+        stagingId,
+        { mode, workspace_id: wsId, ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}) },
+        token,
+      ),
     retry: false,
     onMutate: ({ wsId, wsName }) => {
       setOutcome(null)
@@ -133,7 +170,7 @@ export function ImportConfirmStep({
         goToFile(packageErrorText.staging_not_found)
         return
       }
-      if (code === 'import_rolled_back') {
+      if (code === 'import_rolled_back' || code === 'target_changed') {
         clearImportRecord()
         if (onUndone) {
           onUndone(packageUndoneDetails(err)?.removed_with_work ?? [])
@@ -154,12 +191,21 @@ export function ImportConfirmStep({
         return
       }
       if (code === 'workspace_not_found') void workspacesQuery.refetch()
+      // The plan changed or must be made again: a fresh plan, never a resend.
+      if (code !== undefined && PLAN_AGAIN_CODES.includes(code)) void planQuery.refetch()
       setOutcome({
         kind: 'refused',
         text: packageErrorMessage(err, 'import'),
         tryAgain: code === 'import_in_progress',
       })
     },
+  })
+
+  // Replace and Merge ask for the password (B8R-26); the mutation reads every answer.
+  const password = useImportPassword<PackageImportResult>({
+    apply: (token) => apply.mutateAsync({ wsId: workspaceId, wsName: workspaceName, token }),
+    onApplied: () => {},
+    onFailed: () => {},
   })
 
   // The one Import: never sent while one is in flight, nor again once the tab
@@ -171,7 +217,17 @@ export function ImportConfirmStep({
       setOutcome({ kind: 'unknown' })
       return
     }
-    apply.mutate({ wsId: workspaceId, wsName: workspaceName })
+    if (mode === 'new') {
+      apply.mutate({ wsId: workspaceId, wsName: workspaceName })
+      return
+    }
+    password.start()
+  }
+
+  function chooseMode(next: ImportMode) {
+    if (next === mode) return
+    setOutcome(null)
+    setMode(next)
   }
 
   function chooseWorkspace(id: string) {
@@ -216,25 +272,54 @@ export function ImportConfirmStep({
   const willAdd = preview.will_add
   const several = willAdd.length > 1
   const busy = apply.isPending || !!cancelling
+  const checking = planQuery.isFetching
+  const items = plan?.items && plan.items.length > 0 ? plan.items : undefined
+  const changing = (plan?.items ?? []).filter((row) => row.action === 'replace' || row.action === 'merge').length
+  // An answer without items (an older build) keeps the landed agents-only lines for Add as new.
+  const legacy = mode === 'new' && !items
 
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
       <StepHeading>Confirm</StepHeading>
-      {willAdd.length === 1 && (
+      <ModeChoice value={mode} onChange={chooseMode} disabled={busy} />
+      {planQuery.isError && (
+        <QueryErrorState
+          layout="fill"
+          message="The preview for this choice could not be loaded."
+          onRetry={() => void planQuery.refetch()}
+        />
+      )}
+      {items && plan && (
+        <ItemRows
+          status="ready"
+          tense="planned"
+          rows={toItemRows(items, 'planned')}
+          warnings={toItemMessages(plan.warnings)}
+          skipped={toSkippedData(plan.skipped_elements)}
+        />
+      )}
+      {mode !== 'new' && planQuery.isSuccess && changing > 0 && (
+        <Callout variant="warning">
+          <CalloutDescription>{overwriteWarningText(changing)}</CalloutDescription>
+        </Callout>
+      )}
+      {legacy && willAdd.length === 1 && (
         <p className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">
           {willAdd[0].proposed_name}
         </p>
       )}
-      {several && (
+      {legacy && several && (
         <ul className="flex list-disc flex-col gap-[var(--space-1)] pl-[var(--space-4)] text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">
           {willAdd.map((item) => (
             <li key={item.source_id}>{item.proposed_name}</li>
           ))}
         </ul>
       )}
-      <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
-        Added as new. Existing agents are never changed.
-      </p>
+      {mode === 'new' && (
+        <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+          Added as new. Existing agents are never changed.
+        </p>
+      )}
       <SeveralAgentsNotice count={willAdd.length} />
 
       {workspacesQuery.isPending && (
@@ -293,15 +378,16 @@ export function ImportConfirmStep({
             Cancel
           </Button>
         )}
-        {workspacesQuery.isSuccess && workspaces.length > 0 && (
+        {workspacesQuery.isSuccess && workspaces.length > 0 && !planQuery.isError && (
           <Button
-            disabled={!workspaceId || busy}
+            disabled={!workspaceId || busy || checking || !planQuery.isSuccess}
             onClick={sendImport}
           >
-            {outcome?.kind === 'refused' && outcome.tryAgain ? 'Try again' : 'Import'}
+            {checking ? 'Checking…' : outcome?.kind === 'refused' && outcome.tryAgain ? 'Try again' : 'Import'}
           </Button>
         )}
       </div>
+      {password.prompt}
     </section>
   )
 }
