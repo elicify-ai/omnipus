@@ -2,7 +2,9 @@ package logger
 
 import (
 	"encoding/base64"
+	"fmt"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -125,14 +127,36 @@ var (
 //
 // ok is false when masking itself failed (a panic in a rule); the caller must
 // then drop the text rather than show it (§15.1, last paragraph). Invalid UTF-8
-// is repaired before masking, never passed through.
+// is repaired before masking, never passed through. A caller that logs the
+// failure uses MaskSecretTextOrFailure to learn why.
 func MaskSecretText(s string) (masked string, ok bool) {
+	masked, failure := MaskSecretTextOrFailure(s)
+	return masked, failure == nil
+}
+
+// MaskError says why masking failed without carrying the text: the type of
+// the panic a rule raised and the stack where it was raised. The panic value
+// itself is not kept, because a rule's panic message may quote the text.
+type MaskError struct {
+	PanicType string
+	Stack     string
+}
+
+// Error names the panic type only.
+func (f *MaskError) Error() string {
+	return "masking failed: a rule panicked with a " + f.PanicType
+}
+
+// MaskSecretTextOrFailure is MaskSecretText that reports a failure as a
+// MaskError (nil on success) instead of ok, so the caller's one ERROR can
+// carry the panic type and stack (never the text). On failure masked is "".
+func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 	if s == "" {
-		return "", true
+		return "", nil
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			masked, ok = "", false
+			masked, failure = "", &MaskError{PanicType: fmt.Sprintf("%T", r), Stack: string(debug.Stack())}
 		}
 	}()
 	if !utf8.ValidString(s) {
@@ -160,7 +184,7 @@ func MaskSecretText(s string) (masked string, ok bool) {
 		}
 		return run
 	})
-	return s, true
+	return s, nil
 }
 
 // maskBasicToken masks the base64 word after "Basic" unless it reads as

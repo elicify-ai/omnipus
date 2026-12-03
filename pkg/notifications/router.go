@@ -212,18 +212,18 @@ func uniqueNonEmpty(in []string) []string {
 // dropped and one ERROR is logged without it: the title falls back to the
 // kind's centre label, the body is left out.
 func maskEventText(info KindInfo, title, body, id string) (string, string) {
-	maskedTitle, ok := logger.MaskSecretText(title)
-	if !ok || maskedTitle == "" {
-		if !ok {
+	maskedTitle, failure := logger.MaskSecretTextOrFailure(title)
+	if failure != nil || maskedTitle == "" {
+		if failure != nil {
 			logger.ErrorCF("notifications", "notification title could not be masked; the catalogue label is shown instead",
-				map[string]any{"kind": info.Kind, "id": id})
+				map[string]any{"kind": info.Kind, "id": id, "panic_type": failure.PanicType, "stack": failure.Stack})
 		}
 		maskedTitle = info.Label
 	}
-	maskedBody, ok := logger.MaskSecretText(body)
-	if !ok {
+	maskedBody, failure := logger.MaskSecretTextOrFailure(body)
+	if failure != nil {
 		logger.ErrorCF("notifications", "notification body could not be masked and was dropped",
-			map[string]any{"kind": info.Kind, "id": id})
+			map[string]any{"kind": info.Kind, "id": id, "panic_type": failure.PanicType, "stack": failure.Stack})
 		maskedBody = ""
 	}
 	return maskedTitle, maskedBody
