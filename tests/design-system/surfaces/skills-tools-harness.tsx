@@ -124,8 +124,11 @@ export async function openTab(name: RegExp) {
 
 // The disclosure button of a group on the visible tab: it is the button that has
 // aria-expanded and is not a menu trigger (a menu trigger carries aria-haspopup).
+// Scoped to the visible tab panel (exactly one is mounted at a time) so the
+// page chrome outside the tabs — the PageHeader hamburger, which carries
+// aria-expanded for the sidebar overlay — is never counted as a group header.
 export function groupDisclosures(): HTMLElement[] {
-  return screen
+  return within(screen.getByRole('tabpanel'))
     .queryAllByRole('button')
     .filter((button) => button.hasAttribute('aria-expanded') && !button.hasAttribute('aria-haspopup'))
 }

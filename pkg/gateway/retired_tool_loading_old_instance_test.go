@@ -47,12 +47,13 @@ var alwaysRefusedConfigSections = []string{
 func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 	manifestSection := `{"manifest":{"compressed":false}}`
 	cases := []struct {
-		name      string
-		toolsSeed string
+		name       string
+		toolsSeed  string
+		wantLeaves []string
 	}{
-		{"lower-case tools", `"tools":` + manifestSection},
-		{"Tools case variant", `"Tools":` + manifestSection},
-		{"tools and TOOLS both", `"tools":` + manifestSection + `,"TOOLS":` + manifestSection},
+		{"lower-case tools", `"tools":` + manifestSection, []string{"tools.manifest.compressed"}},
+		{"Tools case variant", `"Tools":` + manifestSection, []string{"Tools.manifest.compressed"}},
+		{"tools and TOOLS both", `"tools":` + manifestSection + `,"TOOLS":` + manifestSection, []string{"tools.manifest.compressed", "TOOLS.manifest.compressed"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,16 +63,23 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 				tc.toolsSeed + `}`
 			require.NoError(t, os.WriteFile(path, []byte(minimal), 0o600))
 
-			// The old instance's file loads: the retired key is dropped on
-			// load (the writer strips the stored document — spec lines 206
-			// and 209 — and every load passes through that writer), never
-			// into the running config.
+			// The old instance's file loads, and the stored retired key
+			// STAYS in the file: no start removes it (founder Q39 A, spec
+			// line 228; the shared config.json writer, the load included,
+			// never removes — line 413 narrowed by CA ruling A). The load
+			// re-aims here in r32: the round-28 oracle asserted the load
+			// DROPS the key, which was the pre-ruling writer behavior; a
+			// case-variant tools section rides detectUnknownConfigFields
+			// back into every marshal, which is storage, not a read — the
+			// typed config has no field any retired key could land in, and
+			// the levels a start derives are the fresh-install starting
+			// levels (spec line 229), not anything the key could move.
 			loaded, loadErr := config.LoadConfig(path)
 			require.NoError(t, loadErr)
-			raw, err := json.Marshal(loaded)
-			require.NoError(t, err)
-			require.NotContains(t, string(raw), "manifest",
-				"the load of an old instance must drop tools.manifest.compressed, not carry it into the running config")
+			leaves := q41RetiredLeaves(t, path)
+			require.ElementsMatch(t, tc.wantLeaves, leaves,
+				"no start removes a stored retired tool-loading key from config.json (founder Q39 A, spec line 228); found: %v", leaves)
+			var err error
 
 			// The API serves that loaded config, with its home at the same dir.
 			msgBus := bus.NewMessageBus()

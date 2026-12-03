@@ -102,13 +102,15 @@ test('(c) D8: Settings navigated to via the profile menu is clickable on the FIR
   await settingsItem.click();
   await expect(page).toHaveURL(/settings/, { timeout: 10_000 });
 
-  // FR-001: Integrations is now the Voice input and web search group IN
-  // Providers, not a second section. Keep the regression's essential change
-  // of destination: Gateway is non-default, and exactly ONE click must open it.
+  // FR-001: Integrations is now the Voice input group IN Providers, not a
+  // second section (spec line 513, C-22 row 5: the group title becomes
+  // "Voice input" once web search moves to Skills & Tools). Keep the
+  // regression's essential change of destination: Gateway is non-default,
+  // and exactly ONE click must open it.
   const sections = page.getByRole('navigation', { name: 'Settings sections' });
   const providersLink = sections.getByRole('link', { name: 'Providers', exact: true });
   await expect(providersLink).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('heading', { name: 'Voice input and web search', exact: true, level: 3 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Voice input', exact: true, level: 3 })).toBeVisible();
   const gatewayLink = sections.getByRole('link', { name: 'Gateway', exact: true });
   await expect(gatewayLink).toBeVisible({ timeout: 10_000 });
   await gatewayLink.click();
