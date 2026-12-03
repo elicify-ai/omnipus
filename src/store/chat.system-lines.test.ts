@@ -37,8 +37,10 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { act } from 'react'
 import { useChatStore, getSystemLines } from './chat'
 import { useSessionStore } from './session'
+import { useConnectionStore } from './connection'
 import { emptyHistoryFixture } from '../../tests/chat-history-paging/empty-history'
-import { makeBucketMessages, type ChatMessage } from './chat/messages'
+import { makeBucketMessages } from './chat/messages'
+import type { ChatMessage } from './chat/types'
 import type { SystemLineFrame } from '@/lib/api/generated/asyncapi-types'
 
 const SID = 'system-line-sid'
@@ -66,8 +68,9 @@ const HISTORY_ORIGIN = {
 
 function seedBucket(sid: string, seedMessages: ChatMessage[] = []): void {
   act(() => {
-    useChatStore.setState(() => ({
+    useChatStore.setState((state) => ({
       sessionsById: {
+        ...state.sessionsById,
         [sid]: {
           ...emptyHistoryFixture(),
           ...makeBucketMessages(seedMessages),
@@ -198,10 +201,12 @@ describe('§7.5 SystemLineFrame store path', () => {
   it('client-only lines (browser↔server loss) never enter the persisted system-line list (§7.5, R-SL-6)', () => {
     act(() => useChatStore.getState().handleFrame(liveFrame(STOP_LINE, 41)))
     const before = getSystemLines(SID)
-    // A connection drop is client state, not a system_line frame — the list
-    // must be unchanged by it (the chat connection line renders from
-    // connection state and is never persisted).
-    act(() => useChatStore.setState({ sessionsById: { ...useChatStore.getState().sessionsById } }))
+    // A connection drop is client state, not a system_line frame: dropping
+    // the connection renders the client-only connection line and must NOT
+    // add to (or remove from) the persisted system-line list.
+    act(() => {
+      useConnectionStore.setState({ isConnected: false, connectionError: 'socket closed' })
+    })
     expect(getSystemLines(SID)).toStrictEqual(before)
   })
 })

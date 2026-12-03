@@ -43,8 +43,20 @@ import { SystemLine, type SystemLineProps } from './SystemLine'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
+import { emptyHistoryFixture } from '../../../tests/chat-history-paging/empty-history'
 
 const SID = 'system-line-render-sid'
+
+function seedReply(turn: string | null) {
+  act(() => {
+    useChatStore.setState((state) => ({
+      sessionsById: {
+        ...state.sessionsById,
+        [SID]: { ...emptyHistoryFixture(), activeTurnId: turn },
+      },
+    }))
+  })
+}
 
 function line(overrides: Partial<SystemLineProps['line']> = {}): SystemLineProps['line'] {
   return {
@@ -205,15 +217,8 @@ describe('§11.1 action on the line', () => {
     const resend = vi.fn()
     act(() => {
       useChatStore.setState({ resendMessage: resend as unknown as typeof useChatStore.getState().resendMessage })
-      useChatStore.setState({
-        sessionsById: {
-          [SID]: {
-            ...useChatStore.getState().sessionsById[SID],
-            activeTurnId: 'turn-latest',
-          },
-        },
-      })
     })
+    seedReply('turn-latest')
     const { container } = renderLine({
       line: line({ action: { kind: 'retry_reply', label: 'Retry reply', session_id: SID, turn_id: 'turn-latest' } }),
     })
@@ -227,15 +232,8 @@ describe('§11.1 action on the line', () => {
     const resend = vi.fn()
     act(() => {
       useChatStore.setState({ resendMessage: resend as unknown as typeof useChatStore.getState().resendMessage })
-      useChatStore.setState({
-        sessionsById: {
-          [SID]: {
-            ...useChatStore.getState().sessionsById[SID],
-            activeTurnId: 'turn-newer',
-          },
-        },
-      })
     })
+    seedReply('turn-newer')
     renderLine({
       line: line({ action: { kind: 'retry_reply', label: 'Retry reply', session_id: SID, turn_id: 'turn-older' } }),
     })
