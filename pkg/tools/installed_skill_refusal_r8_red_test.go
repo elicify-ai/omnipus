@@ -24,6 +24,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
@@ -40,17 +41,33 @@ const (
 	r8AskSentence  = "`demo` is a skill this agent may not use yet. Approve it when it is loaded, or change its permission in Skills & Tools."
 )
 
+// r8PatchSkillGate patches the persisted config of an existing read-boundary
+// fixture with a global skill permission for `demo` (trust Allow, so the
+// permission value alone decides, as writeD14Permission does). The document
+// is patched, never replaced: the fixture's agents list stays exactly as the
+// pack persisted it.
+func r8PatchSkillGate(t *testing.T, home, permission string) {
+	t.Helper()
+	path := filepath.Join(home, "config.json")
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var document map[string]any
+	require.NoError(t, json.Unmarshal(raw, &document))
+	sb, hasSandbox := document["sandbox"].(map[string]any)
+	require.True(t, hasSandbox, "the persisted config carries a sandbox object: %s", raw)
+	sb["skill_policies"] = map[string]string{"demo": permission}
+	sb["skill_trust"] = "allow" // isolate the raw permission; demo stays unverified
+	raw, err = json.Marshal(document)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+}
+
 // r8SeedInstalledGate seeds the granted installed `demo` skill of the
-// read-boundary pack and stores a global skill permission for it (trust
-// Allow, so the permission value alone decides, as writeD14Permission does).
+// read-boundary pack with a global skill permission.
 func r8SeedInstalledGate(t *testing.T, permission string) *rbFixture {
 	t.Helper()
 	f, _, _ := newRBSkillsFixture(t, true, false) // granted, non-editor (edit_skill deny)
-	raw := []byte(`{"version":1,"sandbox":{"skill_policies":{"demo":"` + permission + `"},"skill_trust":"allow"}}`)
-	// Hand-stored permission: the same raw-persisted input the D14 gate
-	// fixture feeds the turn authority (fixture inputs are stored policies,
-	// not the resolver's desired result).
-	rbWrite(t, filepath.Join(f.home, "config.json"), string(raw))
+	r8PatchSkillGate(t, f.home, permission)
 	return f
 }
 
@@ -58,7 +75,7 @@ func r8SeedInstalledGate(t *testing.T, permission string) *rbFixture {
 // reason and message of the PermissionDenied refusal it must produce.
 func r8RefusalFields(t *testing.T, f *rbFixture, path string) []string {
 	t.Helper()
-	reader := NewReadFileTool(filepath.Join(f.home, "agents", rbAgentID), true, 1<<20)
+	reader := NewReadFileTool(filepath.Join(f.home, "agents", rbAgentID), true, MaxReadFileSize)
 	result := reader.Execute(f.ctx, map[string]any{"path": path})
 	require.True(t, result.IsError, "the gated installed skill folder is refused: %s", result.ForLLM)
 	var refusal gen.PermissionDenied
@@ -94,8 +111,9 @@ func TestInstalledSkillRefusal_NamesTheSetting(t *testing.T) {
 		require.NoError(t, ctx.Err(), "fixture deadline is not a permission result")
 		require.NoError(t, err, "fixture helper is runnable: %s", output)
 
-		result := NewExecTool(filepath.Join(f.home, "agents", rbAgentID), true).
-			Execute(f.ctx, map[string]any{"command": "/bin/sh " + d14Quote(helper), "timeout_seconds": float64(5)})
+		execTool, err := NewExecTool(filepath.Join(f.home, "agents", rbAgentID), true)
+		require.NoError(t, err)
+		result := execTool.Execute(f.ctx, map[string]any{"command": "/bin/sh " + d14Quote(helper), "timeout_seconds": float64(5)})
 		require.True(t, result.IsError, "the helper run is refused: %s", result.ForLLM)
 		assert.Contains(t, result.ForLLM, r8DenySentence, "the helper-run refusal names the setting too")
 		assert.NotContains(t, result.ForLLM, "R8-HELPER-RAN")
@@ -103,9 +121,8 @@ func TestInstalledSkillRefusal_NamesTheSetting(t *testing.T) {
 
 	t.Run("control: the editor exception keeps the folder readable", func(t *testing.T) {
 		f, _, demo := newRBSkillsFixture(t, true, true) // granted editor (edit_skill ask)
-		rbWrite(t, filepath.Join(f.home, "config.json"),
-			`{"version":1,"sandbox":{"skill_policies":{"demo":"deny"},"skill_trust":"allow"}}`)
-		reader := NewReadFileTool(filepath.Join(f.home, "agents", rbAgentID), true, 1<<20)
+		r8PatchSkillGate(t, f.home, "deny")
+		reader := NewReadFileTool(filepath.Join(f.home, "agents", rbAgentID), true, MaxReadFileSize)
 		result := reader.Execute(f.ctx, map[string]any{"path": filepath.Join(demo, "SKILL.md")})
 		assert.False(t, result.IsError, "C-11 editor exception: an agent that may edit_skill reads a denied skill's files: %s", result.ForLLM)
 	})
