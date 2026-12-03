@@ -451,7 +451,7 @@ beyond the 7 already covered by `TestWebRTCFrameSchemasRoundTrip` (e.g.
 `wsFrameSchemaName`'s derived-schema path rather than a hardcoded one) —
 flagged to team-lead as a test-coverage gap, not fixed here.
 
-### 8. Correction — endpoints whose correctness depends on a required field validate always [addendum, 2026-12-03]
+### 8. Correction — some endpoints validate always (required fields, credentials) [addendum, 2026-12-03]
 
 **Correction:** the Decision and Rationale say "Single config flag, not
 per-endpoint", and Alternative C rejects per-handler validation. The code
@@ -461,7 +461,9 @@ has not matched that since before 2026-12-03: three REST handlers call
 
 - `pkg/gateway/rest_integrations_roles.go` — `IntegrationProviderUpdateRequest`
   (credential changes);
-- `pkg/gateway/rest_integrations_check.go` — `SearchProviderCheckRequest`;
+- `pkg/gateway/rest_integrations_check.go` — `SearchProviderCheckRequest`
+  (connection check of the stored key; the contract requires an empty body,
+  so a key sent in it is refused, never ignored while the stored key is tested);
 - `pkg/gateway/notifications_centre.go::patchNotificationPreferences` —
   `NotificationPreferencesUpdate` (notifications spec §9.2, #1604 gate
   finding B2).
@@ -480,9 +482,11 @@ when one of these holds:
    integer read as `0` — and that field guards correctness, such as a
    lost-update revision (`base_revision`, where a missing value equals a
    fresh record's revision 0 and would be applied).
-2. The handler changes **credentials or other security-relevant settings**,
-   where an unknown or misspelled member silently ignored is a security
-   defect, not a rollout risk.
+2. The handler changes or acts on **credentials or other security-relevant
+   settings** — saving a credential, or testing the stored one — where an
+   unknown or misspelled member silently ignored is a security defect, not a
+   rollout risk: the change is applied without it, or the answer describes a
+   different credential than the caller sent.
 
 Each such call site carries a one-line comment naming which condition
 applies. Forced validation uses the same pipeline, embedded schema mirror and
