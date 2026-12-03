@@ -41,6 +41,8 @@ export interface TestSheet {
   name: string
   /** Row arrays indexed by column; null / holes are skipped cells. */
   rows: Array<Array<string | number | boolean | null | undefined>>
+  /** Rules injected into THIS sheet's XML (sqref is sheet-local). */
+  rules?: TestCellIsRule[]
 }
 
 export interface TestWorkbook {
@@ -121,6 +123,17 @@ export async function buildXlsxBytes(spec: TestWorkbook): Promise<Uint8Array> {
 
   if (spec.rules?.length) sheetXml = sheetXml.replace('</sheetData>', `</sheetData>${spec.rules.map(ruleXml).join('')}`)
   zip.file(sheetPath, sheetXml)
+  // Per-sheet rules: every OTHER sheet with its own rules gets the same
+  // treatment on its own worksheet part.
+  for (let si = 1; si < spec.sheets.length; si++) {
+    const sheetRules = spec.sheets[si].rules
+    if (!sheetRules?.length) continue
+    const partPath = `xl/worksheets/sheet${si + 1}.xml`
+    const partEntry = zip.file(partPath)
+    if (!partEntry) throw new Error(`xlsxTestBytes: the writer wrote no ${partPath}`)
+    const partXml = await partEntry.async('string')
+    zip.file(partPath, partXml.replace('</sheetData>', `</sheetData>${sheetRules.map(ruleXml).join('')}`))
+  }
 
   if (spec.dxfs?.length) {
     const stylesPath = 'xl/styles.xml'

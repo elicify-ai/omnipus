@@ -104,6 +104,33 @@ describe('prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling sectio
 })
 
 describe('prepareXlsx — data loss, pictures and unreadable packages (round 2)', () => {
+  it('RED (r3 BLOCKING): an expired budget is honoured on SMALL sheets too — notice, no colouring', async () => {
+    // The bypass: colourInput resets its visit counter per sheet and only
+    // reads the clock every 4,096 visits, and prepareXlsx never checks the
+    // budget between sheets — so ~2,000-cell sheets never see an ALREADY
+    // expired budget and colouring goes ahead on every sheet. The correct
+    // behaviour: once the budget is out, no sheet is coloured and the one
+    // notice says colour rules are not shown from that point on.
+    const sheets = Array.from({ length: 4 }, (_, si) => ({
+      name: `S${si}`,
+      rows: Array.from({ length: 2_000 }, () => [7] as Array<string | number | null>),
+      rules: [{ sqref: 'A1:A2000', operator: 'greaterThan', formulae: ['0'], priority: 1, dxfId: 0 }],
+    }))
+    const bytes = await buildXlsxBytes({
+      sheets,
+      dxfs: [{ bgColour: 'FFC6EFCE' }],
+    })
+    let calls = 0
+    const clock = (): number => (calls++ === 0 ? 0 : 1000)
+    const prepared = await prepareXlsx(bytes, { budgetMs: 50, clock })
+    expect(
+      prepared.notShown,
+      `the budget notice must be present on small sheets too; got: ${JSON.stringify(prepared.notShown)}`,
+    ).toContain('The preview ran out of time while colouring cells, so colour rules are not shown from that point on.')
+    expect(prepared.workbook.sheets[0].rows[0]?.[0]?.style?.fill, 'no sheet is coloured once the budget is out').toBeUndefined()
+    expect(prepared.workbook.sheets[3].rows[1_999]?.[0]?.style?.fill, 'the LAST sheet is not coloured either').toBeUndefined()
+  })
+
   it('a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx)', async () => {
     // Manifest pin: Sheet1!A3 points at shared string 99, which does not
     // exist (INVALID_SHARED_STRING, noticeWords "text"); A2 keeps "North".
