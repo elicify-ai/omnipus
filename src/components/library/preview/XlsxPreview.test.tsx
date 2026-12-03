@@ -49,6 +49,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { XlsxPreview, xlsxErrorMessage } from './XlsxPreview'
+import { MAX_RANGE_CELLS } from './xlsxFormulaFill'
 import { OFFICE_VIEWER } from './OfficePreview'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
 import { buildXlsxBytes, buildXlsxBytesWithChart, patchXlsxPart } from './testdata/xlsxTestBytes'
@@ -353,6 +354,11 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
     // Sales!H4 = I4 and Sales!I4 = H4 (a cycle), Sales!H7 = [1]Sheet1!A1 (an
     // external reference). A person must see each formula's text in its grid
     // cell, never an empty cell or a made-up value.
+    // Instrument check (PM, round 5): the fixture must reach these cells by
+    // their OWN reasons, not through the range cap or a calculation stop,
+    // which would also show formula text and hide a broken reason path.
+    const prepMod = await import('./xlsxPrepare')
+    const prepareSpy = vi.spyOn(prepMod, 'prepareXlsx')
     renderXlsx()
     await screen.findByTestId('office-preview-xlsx')
     const expected = ['=XLOOKUP("North",A2:A10,F2:F10)', '=I4', '=H4', '=[1]Sheet1!A1']
@@ -360,6 +366,14 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
       const shown = await screen.findAllByText(text, undefined, { timeout: 10_000 })
       expect(shown.some((el) => el.closest('[role="gridcell"]') !== null), `${text} is drawn inside a grid cell`).toBe(true)
     }
+    expect(prepareSpy, 'the real prepare ran').toHaveBeenCalled()
+    const prepared = await prepareSpy.mock.results[0]?.value
+    expect(prepared.formulas.stoppedAt, 'no calculation stop on the fixture').toBeNull()
+    expect(prepared.formulas.formulaText['range-too-large'], 'no range-cap refusal on the fixture').toBeUndefined()
+    expect(prepared.formulas.formulaText['budget'], 'no budget fallback on the fixture').toBeUndefined()
+    expect(prepared.formulas.formulaText['cycle'], 'the loop cells fall by their own reason').toBeGreaterThanOrEqual(1)
+    expect(prepared.formulas.formulaText['unsupported-function'], 'XLOOKUP falls by its own reason').toBeGreaterThanOrEqual(1)
+    expect(prepared.formulas.formulaText['external-reference'], 'the external reference falls by its own reason').toBeGreaterThanOrEqual(1)
   })
 
   it('final colours from the rules engine are visible on the drawn cells', async () => {
@@ -668,7 +682,7 @@ describe('XlsxPreview — a reader data-loss warning comes first and is visible 
 // shows its formula text. Same shape as the unit row "SUM(A2:XFD1000) is a
 // range-too-large read".
 describe('XlsxPreview — the 4,000,000-cell range cap is named on screen (pta3-cap-notice)', () => {
-  it('RED (pta3-cap-notice): the pane names the 4,000,000-cell limit when a range is refused', async () => {
+  it('pta3-cap-notice: the pane shows the exact range-cap notice when a range is refused', async () => {
     const bytes = await buildXlsxBytes({
       sheets: [{ name: 'Wide', rows: [[null], [1]] }],
       extraCells: { A1: '<f>SUM(A2:XFD1000)</f>', XFD250: '<v>1</v>' },
@@ -683,9 +697,16 @@ describe('XlsxPreview — the 4,000,000-cell range cap is named on screen (pta3-
     const shown = await screen.findAllByText('=SUM(A2:XFD1000)', undefined, { timeout: 10_000 })
     expect(shown.some((el) => el.closest('[role="gridcell"]') !== null), 'A1 shows its formula text in its grid cell').toBe(true)
     const pane = screen.getByTestId('office-preview-xlsx')
-    // RED: no notice names the cap today.
-    expect(pane.textContent ?? '', 'a visible notice must name the 4,000,000-cell range limit').toMatch(
-      /4,000,000|4 000 000|4 million|four million/i,
+    // Pinned EXACTLY after XD's fix (c33b71cbb): one visible notice line
+    // carries the whole sentence, built from MAX_RANGE_CELLS and checked once
+    // against the literal.
+    const rangeCapLine = `Formulas that read a range of more than ${MAX_RANGE_CELLS.toLocaleString('en-US')} cells are not calculated in this preview, so they show their formula text; Excel shows their results.`
+    expect(rangeCapLine, 'the constant-built sentence is the ruled literal').toBe(
+      'Formulas that read a range of more than 4,000,000 cells are not calculated in this preview, so they show their formula text; Excel shows their results.',
     )
+    const notice = screen.getByTestId('xlsx-preview-not-shown')
+    const lines = Array.from(notice.querySelectorAll('li')).map((li) => li.textContent)
+    expect(lines, `the visible notice lists the exact range-cap sentence; got: ${JSON.stringify(lines)}`).toContain(rangeCapLine)
+    expect(pane.contains(notice), 'the notice is inside the Excel pane').toBe(true)
   })
 })

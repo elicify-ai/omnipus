@@ -22,6 +22,7 @@ import { describe, it, expect, beforeAll } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { MAX_COLOURED_BLANKS, prepareXlsx } from './xlsxPrepare'
+import { MAX_RANGE_CELLS } from './xlsxFormulaFill'
 import { buildXlsxBytes, buildXlsxBytesWithChart, manyBlanksSpec, patchXlsxPart, sparseRuleSpec } from './testdata/xlsxTestBytes'
 
 /** The committed fixtures, read as bytes (same shape as the component suite's helper). */
@@ -298,10 +299,12 @@ describe('prepareXlsx — round-3 notice wording (N4)', () => {
 // 4,079,616 cells -> refused as range-too-large (xlsxFormulaFill.ts), and A1
 // shows its formula text. Same shape as the unit row "SUM(A2:XFD1000) is a
 // range-too-large read".
-const FOUR_MILLION = /4,000,000|4 000 000|4 million|four million/i
+// Pinned EXACTLY after XD's fix (c33b71cbb): built from MAX_RANGE_CELLS so
+// it cannot drift from the cap, and checked once against the literal.
+const RANGE_CAP_LINE = `Formulas that read a range of more than ${MAX_RANGE_CELLS.toLocaleString('en-US')} cells are not calculated in this preview, so they show their formula text; Excel shows their results.`
 
 describe('prepareXlsx — the 4,000,000-cell range cap has a notice (pta3-cap-notice)', () => {
-  it('RED (pta3-cap-notice): a range over 4,000,000 cells shows a notice naming the limit', async () => {
+  it('pta3-cap-notice: a range over 4,000,000 cells shows the exact range-cap notice', async () => {
     const bytes = await buildXlsxBytes({
       sheets: [{ name: 'Wide', rows: [[null], [1]] }],
       extraCells: { A1: '<f>SUM(A2:XFD1000)</f>', XFD250: '<v>1</v>' },
@@ -310,10 +313,12 @@ describe('prepareXlsx — the 4,000,000-cell range cap has a notice (pta3-cap-no
     // Preconditions: the refusal really happened.
     expect(prepared.workbook.sheets[0].rows[0]?.[0]?.value, 'A1 shows its formula text').toBe('=SUM(A2:XFD1000)')
     expect(prepared.formulas.formulaText['range-too-large'], 'the summary records the refusal').toBe(1)
-    // RED: no notice line names the cap today.
+    expect(RANGE_CAP_LINE, 'the constant-built sentence is the ruled literal').toBe(
+      'Formulas that read a range of more than 4,000,000 cells are not calculated in this preview, so they show their formula text; Excel shows their results.',
+    )
     expect(
-      prepared.notShown.some((line) => FOUR_MILLION.test(line)),
-      `a notice must name the 4,000,000-cell range limit; got: ${JSON.stringify(prepared.notShown)}`,
-    ).toBe(true)
+      prepared.notShown,
+      `the range-cap notice must be present with its exact wording; got: ${JSON.stringify(prepared.notShown)}`,
+    ).toContain(RANGE_CAP_LINE)
   })
 })
