@@ -25,6 +25,8 @@ import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useSelectSession } from '@/components/chat/useSelectSession'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
+import { dropQueuedForDeletedChat, droppedQueuedMessagesText } from '@/lib/bound-send'
 import { AgentHeader, WorkspaceHeader } from '@/components/sessions/SessionGroupHeaders'
 import { SessionOverviewList, visibleOverviewIds } from '@/components/sessions/SessionOverviewList'
 import { buildSessionOverview, sessionActivation } from '@/components/sessions/sessionOverview'
@@ -82,6 +84,8 @@ export function SearchModal() {
   const searchInputRef = useRef<HTMLInputElement>(null)
 
   const [searchText, setSearchText] = useState('')
+  // #1832: told once, here, when a deleted chat still had queued messages.
+  const [droppedNotice, setDroppedNotice] = useState<string | null>(null)
   const [showDateFilter, setShowDateFilter] = useState(false)
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
@@ -228,6 +232,8 @@ export function SearchModal() {
     onSuccess: (_data, deletedId) => {
       queryClient.invalidateQueries({ queryKey: ['sessions'] })
       useSessionStore.getState().pruneSessionDescriptor(deletedId)
+      const dropped = dropQueuedForDeletedChat(deletedId)
+      setDroppedNotice(dropped > 0 ? droppedQueuedMessagesText(dropped) : null)
     },
     onError: (error) => addToast({ message: getErrorMessage(error, 'Delete failed'), variant: 'error' }),
   })
@@ -494,6 +500,11 @@ export function SearchModal() {
                 Retry
               </Button>
             </div>
+          )}
+          {droppedNotice && (
+            <Callout variant="info" icon={false} data-testid="deleted-chat-queue-notice" className="mx-[var(--space-3)] mb-[var(--space-2)]">
+              <CalloutDescription>{droppedNotice}</CalloutDescription>
+            </Callout>
           )}
           {sessionsError || workspacesError ? (
             <ErrorState

@@ -449,6 +449,8 @@ From any other chat, the **Unsent list** above the message box shows **N not sen
 
 **Open** on a saved chat first asks the server for that chat; the button reads **Loading…** meanwhile. If the chat cannot be opened, you stay where you are and the item shows why under its buttons: **This chat no longer exists. Copy the text, or discard it.**, or **This chat could not be opened:** followed by the reason (the server could not be reached, it answered with an error, or you are not connected) and **Try again**. Open on a new chat that was not created yet takes you to its workspace and that same new chat.
 
+When you delete a chat that still has queued messages waiting to be sent, they are not sent and are removed from the queue. The search window, where you deleted the chat, says so once: **The deleted chat had 1 queued message. It was not sent.** (or the number of messages). Copy anything you still need before you delete the chat.
+
 A chat counts as deleted only when the server confirms it; a failed request alone never marks it. A file that could not be uploaded stays in the draft with the reason (for example **File too large** or **Upload failed. Try again.**).
 
 **How long drafts last.** Drafts and unsent items are kept only while this page stays open and you stay signed in. They are **lost when you reload or close the page**, and signing out removes them. While any exist, the browser normally warns you before a reload or close, but browsers do not always show that warning.

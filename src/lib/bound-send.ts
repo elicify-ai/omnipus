@@ -35,12 +35,13 @@ import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useUiStore } from '@/store/ui'
 import { useChatStore } from '@/store/chat/store'
-import type { MediaAttachment } from '@/store/chat/types'
+import type { MediaAttachment, QueuedOutboundMessage } from '@/store/chat/types'
 import { isImageAttachment } from '@/components/chat/AttachmentCard'
 import { mediaRefURL } from '@/lib/library-attachment'
 import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
 import { createForNewChat, resetNewChatCreations } from '@/lib/new-chat-creation'
 import { runningTurnId } from '@/lib/running-turn-id'
+import { withoutQueuedForChat } from '@/store/chat/queue-target'
 import {
   NO_CHAT_KEY,
   addUnsentItem,
@@ -660,6 +661,27 @@ function onConfirmedNotFound(sessionId: string): void {
       reason: SEND_TEXT.upload404, agentId: sent.submission.agentId, workspaceId: sent.submission.workspaceId,
     })
   }
+}
+
+/**
+ * #1832 (founder Q132 A, 2026-12-03): chat `sessionId` was deleted in this
+ * tab, so its queued messages can never be sent. They are dropped from the
+ * queue (no longer taking queue slots). Returns how many were dropped, so the
+ * place where the chat was deleted tells the person once
+ * (droppedQueuedMessagesText).
+ */
+export function dropQueuedForDeletedChat(sessionId: string): number {
+  const originKeyOf = (item: QueuedOutboundMessage) => (item.submission ? keyOfOrigin(item.submission.origin) : null)
+  const { kept, removed } = withoutQueuedForChat(useChatStore.getState(), sessionId, originKeyOf)
+  if (removed > 0) useChatStore.setState(kept)
+  return removed
+}
+
+/** #1832: the one notice after deleting a chat that still had queued messages. */
+export function droppedQueuedMessagesText(count: number): string {
+  return count === 1
+    ? 'The deleted chat had 1 queued message. It was not sent.'
+    : `The deleted chat had ${count} queued messages. They were not sent.`
 }
 
 function reconcileTarget(sessionId: string, activeTurn: string | null): void {
