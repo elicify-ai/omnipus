@@ -216,7 +216,7 @@ describe('§11.1 action on the line', () => {
     const user = userEvent.setup()
     const resend = vi.fn()
     act(() => {
-      useChatStore.setState({ resendMessage: resend as unknown as typeof useChatStore.getState().resendMessage })
+      useChatStore.setState({ resendMessage: resend as unknown as ReturnType<typeof useChatStore.getState>['resendMessage'] })
     })
     seedReply('turn-latest')
     const { container } = renderLine({
@@ -231,7 +231,7 @@ describe('§11.1 action on the line', () => {
     const user = userEvent.setup()
     const resend = vi.fn()
     act(() => {
-      useChatStore.setState({ resendMessage: resend as unknown as typeof useChatStore.getState().resendMessage })
+      useChatStore.setState({ resendMessage: resend as unknown as ReturnType<typeof useChatStore.getState>['resendMessage'] })
     })
     seedReply('turn-newer')
     renderLine({
