@@ -30,6 +30,7 @@ import type { ZodType } from 'zod'
 import { request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
 import { REAUTH_HEADER } from './auth'
+import { importErrorText } from '@/components/export-import/importErrors'
 
 export type {
   PackageImportPreview,
@@ -72,7 +73,7 @@ const DAMAGED = 'This bundle is damaged: a file does not match its record. Expor
 const UNSAFE = 'This bundle contains something unsafe and was refused.'
 const NOTHING_IMPORTABLE = 'This bundle contains nothing this version can import.'
 
-export const packageErrorText: Record<string, string> = {
+export const packageBaseErrorText: Record<string, string> = {
   not_a_package: 'This file is not an Omnipus bundle.',
   package_too_new: 'This bundle was made by a newer Omnipus. Update this install to import it.',
   element_schema_too_new: 'Part of this bundle was made by a newer Omnipus. Update this install to import it.',
@@ -103,6 +104,11 @@ export const packageErrorText: Record<string, string> = {
   plan_not_found: 'The review expired. Check your choice and review again.',
   audit_failed: 'The export was stopped because the audit log could not be written. Nothing was downloaded.',
 }
+
+// One table per code (lead, 3 Dec): the landing 1 import texts live in
+// importErrors.ts (FE2) and are spread in here; the base table and those
+// texts share no code. importErrors.ts never imports this file.
+export const packageErrorText: Record<string, string> = { ...packageBaseErrorText, ...importErrorText }
 
 /** Texts the wizard shows for answers that carry no package code (spec "UI text for codes"). */
 export const PACKAGE_TEXT = {

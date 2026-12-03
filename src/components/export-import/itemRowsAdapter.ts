@@ -1,5 +1,6 @@
 // itemRowsAdapter — generated wire rows to the ItemRows view data (FE1, epic
-// #1094 landing 1, base 2.2 and Part 3). RED stubs.
+// #1094 landing 1, base 2.2 and Part 3). The only place the screens touch
+// the generated PackageItemRow; ItemRows itself takes plain view props.
 import type { components } from '@/lib/api/generated/openapi-types'
 import type { ItemMessage, ItemRowData, SkippedData } from './ItemRows'
 import type { ItemTense, PlaceRow } from './itemRowsText'
@@ -9,22 +10,49 @@ type PreviewWarning = components['schemas']['PackageImportPreview']['warnings'][
 type ResultWarning = components['schemas']['PackageImportResult']['warnings'][number]
 type SkippedElement = components['schemas']['PackageImportPreview']['skipped_elements'][number]
 
-export function toItemRowData(_row: PackageItemRow, _tense: ItemTense): ItemRowData {
-  throw new Error('not implemented')
+/**
+ * One row. Absent wire fields stay absent. The new name shows only for a
+ * renamed row: the planned name before the import, the final name after it
+ * (falling back to the planned one when the result has no final name).
+ */
+export function toItemRowData(row: PackageItemRow, tense: ItemTense): ItemRowData {
+  const out: ItemRowData = { ref: row.ref, kindLabel: row.kind_label, name: row.name, action: row.action }
+  if (row.owner !== undefined) out.owner = row.owner
+  if (row.agent_kind !== undefined) out.agentKind = row.agent_kind
+  if (row.renamed === true) {
+    const renamedTo = tense === 'done' ? (row.final_name ?? row.proposed_name) : row.proposed_name
+    if (renamedTo !== undefined) out.renamedTo = renamedTo
+  }
+  if (row.target_name !== undefined) out.targetName = row.target_name
+  if (row.bytes !== undefined) out.bytes = row.bytes
+  if (row.details !== undefined) out.details = row.details
+  if (row.secret_names !== undefined) out.secretNames = row.secret_names
+  if (row.required_by !== undefined) out.requiredBy = row.required_by
+  return out
 }
 
-export function toItemRows(_rows: PackageItemRow[] | undefined, _tense: ItemTense): ItemRowData[] {
-  throw new Error('not implemented')
+export function toItemRows(rows: PackageItemRow[] | undefined, tense: ItemTense): ItemRowData[] {
+  return (rows ?? []).map((row) => toItemRowData(row, tense))
 }
 
-export function toItemMessages(_warnings: Array<PreviewWarning | ResultWarning> | undefined): ItemMessage[] {
-  throw new Error('not implemented')
+/** A warning with a ref goes under its row; without one (or with an empty ref) it is bundle-wide (GB-12). */
+export function toItemMessages(warnings: Array<PreviewWarning | ResultWarning> | undefined): ItemMessage[] {
+  return (warnings ?? []).map((w) => {
+    const ref = 'ref' in w ? w.ref : undefined
+    return ref ? { ref, text: w.message } : { text: w.message }
+  })
 }
 
-export function toSkippedData(_skipped: SkippedElement[] | undefined): SkippedData[] {
-  throw new Error('not implemented')
+export function toSkippedData(skipped: SkippedElement[] | undefined): SkippedData[] {
+  return (skipped ?? []).map((s) => ({ key: s.ref ?? `${s.type}:${s.source_id}`, name: s.name ?? s.source_id }))
 }
 
-export function toPlaceRows(_rows: PackageItemRow[] | undefined): PlaceRow[] {
-  throw new Error('not implemented')
+/** The preview rows the lost-answer places are built from (base Part 3). */
+export function toPlaceRows(rows: PackageItemRow[] | undefined): PlaceRow[] {
+  return (rows ?? []).map((row) => {
+    const out: PlaceRow = { ref: row.ref }
+    if (row.open_target !== undefined) out.openTarget = row.open_target
+    if (row.requires !== undefined) out.requires = row.requires
+    return out
+  })
 }
