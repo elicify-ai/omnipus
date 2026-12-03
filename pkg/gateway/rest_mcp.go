@@ -400,41 +400,7 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 		// installs). PATCH/delete deliberately do NOT touch this flag: turning
 		// MCP off globally is a separate, explicit action.
 		mcp["enabled"] = true
-		entry := map[string]any{
-			"enabled": true,
-			"type":    transport,
-		}
-		// Write the correct config field for each transport so the MCP manager
-		// (pkg/mcp/manager.go ConnectServer) can connect: stdio uses cfg.Command,
-		// sse/http use cfg.URL.
-		switch transport {
-		case "stdio":
-			entry["command"] = *req.Command
-		case "sse", "http":
-			entry["url"] = *req.Url
-		}
-		if req.Args != nil && len(*req.Args) > 0 {
-			entry["args"] = *req.Args
-		}
-		// Env is deliberately never persisted here — envRefs (credential-store
-		// references, resolved to real values only in memory at connect time by
-		// pkg/mcp.ResolveServerEnvRefs) is the only place a value from this
-		// request's env lands. This keeps addMCPServer's on-disk shape
-		// identical to add_mcp_server's (the tool).
-		if len(envRefs) > 0 {
-			entry["env_refs"] = envRefs
-		}
-		if req.EnvFile != nil && *req.EnvFile != "" {
-			entry["env_file"] = *req.EnvFile
-		}
-		// Issue #638: only the ref NAMES are persisted; the values live in
-		// the encrypted credential store (written above the closure). The
-		// literal `entry["headers"] = *req.Headers` write is deleted — that
-		// plaintext persistence was the leak the issue closes.
-		if len(headerRefs) > 0 {
-			entry["header_refs"] = headerRefs
-		}
-		servers[req.Name] = entry
+		servers[req.Name] = mcpServerCreateEntry(req, transport, envRefs, headerRefs)
 		coverNewMCPServiceJSON(m, loadedPolicies, req.Name)
 		return nil
 	}, storeCredentials); err != nil {
@@ -480,26 +446,67 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("rest: add mcp server: live reconcile failed", "server", req.Name, "error", err)
 	}
 	cancel()
-	// Map the transport string to the generated enum value for the response.
-	var respTransport gen.McpServerTransport
-	switch transport {
-	case "sse":
-		respTransport = gen.McpServerTransportSse
-	case "http":
-		respTransport = gen.McpServerTransportHttp
-	default:
-		respTransport = gen.McpServerTransportStdio
-	}
 	status, toolCount, reason := a.mcpLiveStatus(req.Name)
 	resp := gen.McpServer{
 		Id:           req.Name,
 		Name:         req.Name,
-		Transport:    respTransport,
+		Transport:    mcpResponseTransport(transport),
 		Status:       status,
 		StatusReason: mcpStatusReason(status, reason),
 		ToolCount:    toolCount,
 	}
 	jsonCreated(w, resp)
+}
+
+// mcpServerCreateEntry builds the config.json entry of a new server.
+func mcpServerCreateEntry(req gen.McpServerCreate, transport string, envRefs, headerRefs map[string]string) map[string]any {
+	entry := map[string]any{
+		"enabled": true,
+		"type":    transport,
+	}
+	// Write the correct config field for each transport so the MCP manager
+	// (pkg/mcp/manager.go ConnectServer) can connect: stdio uses cfg.Command,
+	// sse/http use cfg.URL.
+	switch transport {
+	case "stdio":
+		entry["command"] = *req.Command
+	case "sse", "http":
+		entry["url"] = *req.Url
+	}
+	if req.Args != nil && len(*req.Args) > 0 {
+		entry["args"] = *req.Args
+	}
+	// Env is deliberately never persisted here — envRefs (credential-store
+	// references, resolved to real values only in memory at connect time by
+	// pkg/mcp.ResolveServerEnvRefs) is the only place a value from this
+	// request's env lands. This keeps addMCPServer's on-disk shape
+	// identical to add_mcp_server's (the tool).
+	if len(envRefs) > 0 {
+		entry["env_refs"] = envRefs
+	}
+	if req.EnvFile != nil && *req.EnvFile != "" {
+		entry["env_file"] = *req.EnvFile
+	}
+	// Issue #638: only the ref NAMES are persisted; the values live in
+	// the encrypted credential store (written by the BeforeRename step).
+	// The literal `entry["headers"] = *req.Headers` write is deleted — that
+	// plaintext persistence was the leak the issue closes.
+	if len(headerRefs) > 0 {
+		entry["header_refs"] = headerRefs
+	}
+	return entry
+}
+
+// mcpResponseTransport maps a stored transport string to the generated enum
+// value of the response; anything but sse and http is stdio.
+func mcpResponseTransport(transport string) gen.McpServerTransport {
+	switch transport {
+	case "sse":
+		return gen.McpServerTransportSse
+	case "http":
+		return gen.McpServerTransportHttp
+	}
+	return gen.McpServerTransportStdio
 }
 
 // validateMCPServerTransportFields enforces the per-transport field rules for a
@@ -990,27 +997,12 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 			return fmt.Errorf("unmarshal existing entry: %w", uerr)
 		}
 
-		// Merge only the fields that the caller provided (non-nil pointer).
 		// req.Env is handled separately, below the transport-consistency
 		// validation, so a validation failure never leaves an orphaned
 		// credential-store write behind (see the Env block's own comment).
-		if req.Enabled != nil {
-			current.Enabled = *req.Enabled
-		}
-		if req.Command != nil {
-			current.Command = *req.Command
-		}
-		if req.Url != nil {
-			current.URL = *req.Url
-		}
-		if req.Args != nil {
-			current.Args = *req.Args
-		}
-		if req.EnvFile != nil {
-			current.EnvFile = *req.EnvFile
-		}
 		// req.Headers is handled in the credential block below (issue #638):
 		// values go to the encrypted store, only names land in config.json.
+		mergeMCPServerUpdate(&current, req)
 
 		// Transport-consistency on the MERGED result (transport itself is immutable
 		// via PATCH): stdio uses command (no url); sse/http use url (no command).
@@ -1137,25 +1129,38 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 	}
 	cancel()
 
-	transport := gen.McpServerTransportStdio
-	switch updatedEntry.Type {
-	case "sse":
-		transport = gen.McpServerTransportSse
-	case "http":
-		transport = gen.McpServerTransportHttp
-	}
 	enabled := updatedEntry.Enabled
 	status, toolCount, reason := a.mcpLiveStatus(id)
 	resp := gen.McpServer{
 		Id:           id,
 		Name:         id,
-		Transport:    transport,
+		Transport:    mcpResponseTransport(updatedEntry.Type),
 		Status:       status,
 		StatusReason: mcpStatusReason(status, reason),
 		ToolCount:    toolCount,
 		Enabled:      &enabled,
 	}
 	jsonOK(w, resp)
+}
+
+// mergeMCPServerUpdate merges into current only the plain fields the PATCH
+// provided (non-nil pointer); env and headers are not merged here.
+func mergeMCPServerUpdate(current *config.MCPServerConfig, req gen.McpServerUpdate) {
+	if req.Enabled != nil {
+		current.Enabled = *req.Enabled
+	}
+	if req.Command != nil {
+		current.Command = *req.Command
+	}
+	if req.Url != nil {
+		current.URL = *req.Url
+	}
+	if req.Args != nil {
+		current.Args = *req.Args
+	}
+	if req.EnvFile != nil {
+		current.EnvFile = *req.EnvFile
+	}
 }
 
 // coverNewMCPServiceJSON writes the global key mcp_<server>_* = ask for a

@@ -416,6 +416,7 @@ function CategoryToolRow({
               // plain anchor, so the editor renders without a RouterProvider.
               <a
                 href={globalHref}
+                tabIndex={0}
                 className="text-[length:var(--type-caption-size)] text-[var(--color-accent)] underline-offset-2 hover:underline"
               >
                 Change the global setting

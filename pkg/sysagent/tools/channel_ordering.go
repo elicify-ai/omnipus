@@ -131,7 +131,8 @@ func (w *channelWrite) withOperation(op func(m map[string]any) error) error {
 		orderSource.CopyChannelOrderFrom(w.deps.GetCfg())
 	}
 	var commit *channels.PairingConfigCommit
-	err := w.deps.WithConfigOperation(func(m map[string]any) error {
+	var written *config.Config
+	err := w.deps.withConfigOperationCarrying(func(m map[string]any) error {
 		before, err := config.DecodeDocument(m)
 		if err != nil {
 			return err
@@ -149,8 +150,11 @@ func (w *channelWrite) withOperation(op func(m map[string]any) error) error {
 		candidate.CopyChannelOrderFrom(orderSource)
 		w.store.CarrySavedConfigOrders(candidate)
 		commit, err = channels.PreparePairingConfig(before, candidate, w.orders, w.reservations)
+		if err == nil {
+			written = candidate
+		}
 		return err
-	})
+	}, func() *config.Config { return written })
 	if err == nil && commit != nil {
 		w.progress = append(w.progress, commit.Commit(true)...)
 	} else if err != nil && w.store != nil {
