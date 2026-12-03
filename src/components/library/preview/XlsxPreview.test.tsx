@@ -50,7 +50,7 @@ import { resolve } from 'node:path'
 import { XlsxPreview, xlsxErrorMessage } from './XlsxPreview'
 import { OFFICE_VIEWER } from './OfficePreview'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
-import { buildXlsxBytes, buildXlsxBytesWithChart } from './testdata/xlsxTestBytes'
+import { buildXlsxBytes, buildXlsxBytesWithChart, patchXlsxPart } from './testdata/xlsxTestBytes'
 import type { LibraryEntry } from '@/lib/api'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -566,5 +566,74 @@ describe('XlsxPreview — round-3 calculation-stop wording (N4b)', () => {
       callout.textContent,
       'N4b: the callout must say the later sheets are affected too (e.g. "later sheets", "other sheets", "remaining sheets")',
     ).toMatch(/(later|other|remaining|following|next|subsequent) sheets/i)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Review item C1 (round 3, test coverage): the reader-data-loss warning is
+// the FIRST thing in the visible notice, ahead of ordinary omissions, and the
+// workbook is still drawn (warn and continue, Chief Architect ruling 4.2).
+// Oracles: the fixture manifest (testdata/fixtures.json "data-loss.xlsx":
+// Sheet1!A3 loses its text, INVALID_SHARED_STRING, noticeWords "text") and
+// the ruling (lost category named, calculated results may be wrong, said
+// first, plainly visible).
+describe('XlsxPreview — a reader data-loss warning comes first and is visible (C1, round 3)', () => {
+  it('data-loss.xlsx plus a data bar: grid drawn; the data-loss line is first, names "text", says results may be wrong, needs no expanding', async () => {
+    // Real bytes: the committed data-loss fixture with one data-bar rule
+    // added on B2:B3 — conditional formatting the preview does not draw, so
+    // the notice also carries an ordinary omission line.
+    const DATA_BAR =
+      '<conditionalFormatting sqref="B2:B3"><cfRule type="dataBar" priority="1"><dataBar>' +
+      '<cfvo type="min"/><cfvo type="max"/><color rgb="FF638EC6"/></dataBar></cfRule></conditionalFormatting>'
+    const bytes = await patchXlsxPart(new Uint8Array(fixtureBytes('data-loss.xlsx')), 'xl/worksheets/sheet1.xml', (xml) => {
+      if (!xml.includes('<pageMargins')) throw new Error('data-loss.xlsx sheet1.xml has no <pageMargins> anchor')
+      return xml.replace('<pageMargins', `${DATA_BAR}<pageMargins`)
+    })
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({
+      data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+      version: 'v1:etag',
+    }))
+    // Preparation reports the lost data on the console on purpose; keep the
+    // output clean and assert that it did.
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    renderXlsx({ ...XLSX_ENTRY, name: 'data-loss.xlsx', path: 'books/data-loss.xlsx' })
+
+    // The grid still renders: A2 keeps "North", and C1 = SUM(B2:B3), stored
+    // empty in the file, is calculated to 15.
+    const north = await screen.findAllByText('North', undefined, { timeout: 10_000 })
+    expect(north.some((el) => el.closest('[role="gridcell"]')), 'the grid is drawn, not refused').toBe(true)
+    const fifteen = await screen.findAllByText('15', undefined, { timeout: 10_000 })
+    expect(fifteen.some((el) => el.closest('[role="gridcell"]')), 'C1 is calculated in the drawn grid').toBe(true)
+    expect(screen.queryByTestId('office-preview-error'), 'no refusal card').toBeNull()
+
+    const notice = await screen.findByTestId('xlsx-preview-not-shown')
+    const lines = Array.from(notice.querySelectorAll('li')).map((li) => li.textContent ?? '')
+    expect(
+      lines.some((l) => l.includes('data bars')),
+      `the ordinary omission line (the undrawn data bar) is in the notice too; got ${JSON.stringify(lines)}`,
+    ).toBe(true)
+
+    const first = notice.querySelector('li') as HTMLElement
+    expect(first.textContent, 'the FIRST line is the data-loss warning, naming the lost category').toMatch(
+      /^Parts of this workbook could not be read \(text\)/,
+    )
+    expect(first.textContent, 'it says calculated results may be wrong').toContain('results calculated in this preview may be wrong')
+    expect(first.textContent).toContain('Open the file in Excel')
+
+    // Visible without expanding anything: shown as rendered, no closed
+    // disclosure around it, no collapsed control in the notice.
+    expect(first).toBeVisible()
+    expect(first.closest('details:not([open])'), 'not inside a closed <details>').toBeNull()
+    expect(notice.querySelector('[aria-expanded="false"]'), 'no collapsed disclosure in the notice').toBeNull()
+    // And no other notice item on the pane comes before it.
+    const pane = screen.getByTestId('office-preview-xlsx')
+    const items = Array.from(pane.querySelectorAll('[data-testid^="xlsx-preview-"] li'))
+    expect(items[0], 'the data-loss line is the first notice item on the pane').toBe(first)
+
+    expect(logged, 'the lost data is reported on the console for a bug report').toHaveBeenCalledWith(
+      'Excel preview: the reader lost data from this workbook',
+      expect.anything(),
+    )
   })
 })
