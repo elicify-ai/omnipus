@@ -238,6 +238,25 @@ describe('applyColourRules — cellIs comparisons, boundaries, priority, stopIfT
     expect(r['D4']?.fill, '101: only greaterThanOrEqual matches').toBe('00AA00')
   })
 
+  it('lessThanOrEqual includes the boundary: the value AT the formula paints (X-B7)', () => {
+    // The inclusive twin of the exclusive lessThan pin above (C2 = 25 matches
+    // NOTHING there): the same value must paint when the operator is the
+    // or-equal variant, and strictly-greater values must not.
+    const r = applyColourRules(
+      rules({
+        kind: 'cellIs', priority: 1, sqref: 'E2:E4', operator: 'lessThanOrEqual', formulae: ['25'],
+        fill: 'FFC7CE', font: '9C0006',
+      }),
+      cells(['E2', 24], ['E3', 25], ['E4', 26]),
+    )
+    expect(r['E2'], '24 < 25 paints').toEqual({ fill: 'FFC7CE', font: '9C0006' })
+    expect(r['E3'], '25 == the formula: lessThanOrEqual is INCLUSIVE — the boundary cell paints').toEqual({
+      fill: 'FFC7CE',
+      font: '9C0006',
+    })
+    expect(r['E4'], '26 > 25 paints nothing (no off-by-one upward)').toBeUndefined()
+  })
+
   it('stopIfTrue stops LOWER-priority rules even when they would add another property (X-B7 oracle)', () => {
     const r = applyColourRules(
       rules(

@@ -43,7 +43,7 @@
 // file fails on the missing module until then.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -314,5 +314,121 @@ describe('XlsxPreview — the pipeline runs read -> piece 1 -> piece 2 -> draw (
     const cellsArg = (colourSpy.mock.calls[0]?.[1] ?? []) as Array<{ ref: string; value?: unknown }>
     const d1 = cellsArg.find((c) => c.ref === 'D1')
     expect(d1?.value, 'D1 arrives at piece 2 already carrying its computed value 250').toBe(250)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// The drawn sheet — the Mac test reviewer's coverage gaps: a component test
+// must assert what a person actually SEES (a grid cell, its final colours, a
+// formula shown as text), the file switch, a late result arriving after the
+// switch, and the Retry affordance. Oracles are the fixture manifest
+// (testdata/fixtures.json) and the viewer's real DOM (div[role=gridcell]
+// with inline styles), never the implementation.
+describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
+  it('a computed formula result is displayed as a grid cell text (piece 1 feeds the sheet)', async () => {
+    // Manifest pins: Sales!B11 = 179, Sales!F11 = 1360 — both UNSTORED in
+    // agent-formulas.xlsx; only a real piece-1 run can display them.
+    renderXlsx()
+    await screen.findByTestId('office-preview-xlsx')
+    expect(await screen.findByText('1360', undefined, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.getByText('179')).toBeInTheDocument()
+  })
+
+  it('a formula that cannot compute shows its formula text in the sheet (X-6)', async () => {
+    // Manifest formulaText pin: Sales!H18 = "=SUM(B2:" (a broken formula) —
+    // the person sees the formula text, never a fabricated value.
+    renderXlsx()
+    await screen.findByTestId('office-preview-xlsx')
+    expect(await screen.findByText('=SUM(B2:', undefined, { timeout: 10_000 })).toBeInTheDocument()
+    expect(screen.queryByText('NaN')).toBeNull()
+  })
+
+  it('final colours from the rules engine are visible on the drawn cells', async () => {
+    // Manifest cellIs pins for colour-rules.xlsx: Scores!D1 (the computed
+    // 250) paints C6EFCE; Scores!C1 paints FFC7CE fill with 9C0006 font.
+    // The viewer renders solid fills as inline backgroundColor on the
+    // gridcell and colour as inline style — assert the real style. jsdom
+    // normalizes the assigned hex to rgb(), so match either spelling.
+    const showsFill = (el: HTMLElement, hex: string): boolean => {
+      const got = el.style.backgroundColor.toLowerCase().replace(/\s+/g, '')
+      const r = parseInt(hex.slice(0, 2), 16)
+      const g = parseInt(hex.slice(2, 4), 16)
+      const b = parseInt(hex.slice(4, 6), 16)
+      return got === `#${hex.toLowerCase()}` || got === hex.toLowerCase() || got === `rgb(${r},${g},${b})`
+    }
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('colour-rules.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'rules.xlsx', path: 'books/rules.xlsx' })
+    await screen.findByTestId('office-preview-xlsx')
+    const painted = await screen.findByText('250', undefined, { timeout: 10_000 })
+    const d1 = painted.closest('[role="gridcell"]') as HTMLElement | null
+    expect(d1, 'the computed cell draws inside a gridcell').not.toBeNull()
+    expect(showsFill(d1!, 'C6EFCE'), 'Scores!D1 shows the final C6EFCE fill').toBe(true)
+    const c1 = screen.getAllByRole('gridcell').find((el) => showsFill(el, 'FFC7CE'))
+    expect(c1, 'a C-range cell carries the FFC7CE fill').not.toBeUndefined()
+    expect(c1!.textContent, 'the painted cell still shows its own value, not blanks').not.toBe('')
+  })
+
+  it('switching files re-reads: the new workbook draws and the old sheet is gone', async () => {
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' }))
+    const { view } = renderXlsx({ ...XLSX_ENTRY, name: 'one.xlsx', path: 'books/one.xlsx' })
+    await screen.findByText('1360', undefined, { timeout: 10_000 })
+    view.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <XlsxPreview
+          workspaceId="ws-1"
+          entry={{ ...XLSX_ENTRY, name: 'two.xlsx', path: 'books/two.xlsx' }}
+          onDownload={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    expect(
+      await screen.findByText('179', undefined, { timeout: 10_000 }),
+      'the workbook re-draws for the new entry',
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('office-preview-error')).toBeNull()
+  })
+
+  it('a late result for the switched-away file never draws and never errors the pane', async () => {
+    let releaseA: (v: { data: ArrayBuffer; version: string }) => void = () => {}
+    const gateA = new Promise<{ data: ArrayBuffer; version: string }>((res) => {
+      releaseA = res
+    })
+    const spy = await downloadSpy()
+    spy.mockImplementation(((ws: string, path: string) => {
+      if (path === 'books/slow.xlsx') return gateA
+      return Promise.resolve({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' })
+    }) as typeof import('@/lib/api').downloadLibraryFileVersioned)
+    const { view } = renderXlsx({ ...XLSX_ENTRY, name: 'slow.xlsx', path: 'books/slow.xlsx' })
+    await screen.findByTestId('xlsx-preview-loading')
+    view.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <XlsxPreview
+          workspaceId="ws-1"
+          entry={{ ...XLSX_ENTRY, name: 'fast.xlsx', path: 'books/fast.xlsx' }}
+          onDownload={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('1360', undefined, { timeout: 10_000 })).toBeInTheDocument()
+    // The old read's bytes arrive after the abort; the component must drop
+    // them (signal.aborted) — the new sheet stays, no error card, no crash.
+    releaseA({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByTestId('office-preview-error'), 'no error from a dropped late read').toBeNull()
+    expect(screen.getAllByText('1360'), 'the new sheet is the only content').toHaveLength(1)
+  })
+
+  it('a fetch failure keeps Try again; pressing it re-reads and the sheet appears', async () => {
+    const spy = await downloadSpy()
+    spy.mockRejectedValueOnce(new TypeError('network gone'))
+    spy.mockImplementation(async () => ({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'retry.xlsx', path: 'books/retry.xlsx' })
+    await screen.findByTestId('office-preview-error')
+    fireEvent.click(screen.getByTestId('xlsx-preview-retry'))
+    expect(await screen.findByText('1360', undefined, { timeout: 10_000 })).toBeInTheDocument()
+    expect(spy, 'the retry re-read the file').toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('office-preview-error')).toBeNull()
   })
 })
