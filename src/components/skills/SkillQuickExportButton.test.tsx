@@ -26,7 +26,8 @@ import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 type Source = 'builtin' | 'global' | 'workspace' | undefined
 
-const notes = (source: Source = 'global') => ({ id: 'notes', name: 'Meeting notes', source })
+// An explicit `undefined` source must stay undefined (no default value here).
+const notes = (source: Source) => ({ id: 'notes', name: 'Meeting notes', source })
 
 beforeEach(() => {
   navigateSpy.mockReset()
@@ -64,7 +65,7 @@ describe('Skill Quick Export visibility (B3S-27, D3-1)', () => {
 
 describe('Skill Quick Export click (B3S-27, B3-S-15)', () => {
   it('navigates once to the EXACT address with scope pick and the skill preselected by its slug', () => {
-    render(<SkillQuickExportButton skill={notes()} />)
+    render(<SkillQuickExportButton skill={notes('global')} />)
     fireEvent.click(screen.getByRole('button', { name: 'Export Meeting notes' }))
     expect(navigateSpy).toHaveBeenCalledTimes(1)
     expect(navigateSpy.mock.calls[0]).toEqual([

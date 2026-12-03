@@ -21,13 +21,14 @@
  *      pressing either button sends no request at all.
  *   3. Back up everything navigates to /export-import with search
  *      {wizard: 'export', step: 'choose', scope: 'everything'}; Restore from
- *      a backup navigates to /export-import with {wizard: 'import',
- *      step: 'file'} (router spy, exact objects).
+ *      a backup navigates to /export-import with {wizard: 'import'}
+ *      (B7 r3 B7S-01, the base Part 3 target; router spy, exact objects).
  *   4. Platform edition and unknown edition: neither button, no group, no
  *      backup request.
- *   5. FR-003 (amended): an old backup link (the `backupRemoved` flag the
- *      route still passes) shows no "Backup and restore were removed."
- *      notice any more.
+ *   5. B7S-07 (grill B7-11): while the storage counts load or fail, the
+ *      group is visible and usable; "Loading storage…" shows inside the
+ *      storage section only. (Old links and search: FR-003 amended, pinned
+ *      in settingsRoute.legacyTabs.test.tsx and settingsSearch.test.tsx.)
  *   6. CONTROLS (unchanged): storage stats, retention fields, Danger zone.
  *
  * Oracle note: every expected value comes from the B7 spec (B7S-01 to
@@ -98,13 +99,13 @@ function backupFetchCalls(): string[] {
   return fetchCalls.filter((u) => backupEndpointPattern.test(u))
 }
 
-async function renderSettled({ backupRemoved = false }: { backupRemoved?: boolean } = {}) {
+async function renderSettled() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   const utils = render(
     <QueryClientProvider client={client}>
-      <DataRetentionSection backupRemoved={backupRemoved} />
+      <DataRetentionSection />
     </QueryClientProvider>,
   )
   await waitFor(() => {
@@ -118,8 +119,10 @@ async function renderSettled({ backupRemoved = false }: { backupRemoved?: boolea
 // ── Fixtures (B7 spec, "Screen text") ────────────────────────────────────────
 
 const GROUP_HEADING = 'Backup and restore'
+// B7 r3 "Screen text" (grill B7-01: the no-keys promise names the stored
+// carriers and states the free-text exception beside it, ADR D-E4).
 const GROUP_TEXT =
-  'Save your agents, workspaces, skills, MCP servers, memory and files to one file, or restore them from one. Keys and passwords are not saved. For a complete copy, including keys, copy the Omnipus data folder.'
+  'Save your agents, workspaces, skills, MCP servers, memory and files to one file, or restore them from one. The file never holds stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key pasted into it goes too. For a complete copy, including keys, copy the Omnipus data folder.'
 const BACKUP_BUTTON = 'Back up everything'
 const RESTORE_BUTTON = 'Restore from a backup'
 
@@ -197,7 +200,7 @@ describe('Data & retention — Backup and restore buttons (B7S-01, FR-061 amende
     fireEvent.click(screen.getByRole('button', { name: RESTORE_BUTTON }))
     expect(navigateSpy).toHaveBeenCalledTimes(1)
     expect(navigateSpy.mock.calls[0]).toEqual([
-      { to: '/export-import', search: { wizard: 'import', step: 'file' } },
+      { to: '/export-import', search: { wizard: 'import' } },
     ])
   })
 
@@ -214,6 +217,52 @@ describe('Data & retention — Backup and restore buttons (B7S-01, FR-061 amende
     })
     expect(fetchCalls).toEqual(before)
     expect(backupFetchCalls()).toEqual([])
+  })
+
+  // ── Storage read not settled (grill B7-11) ────────────────────────────────
+
+  it('local mode: while the storage counts are still loading, the two buttons are already there', async () => {
+    vi.mocked(fetchStorageStats).mockReturnValue(new Promise(() => {}))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <DataRetentionSection />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByRole('button', { name: BACKUP_BUTTON })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: RESTORE_BUTTON })).toBeInTheDocument()
+    // The loading line sits inside the storage section, not instead of the page.
+    const loading = screen.getByText('Loading storage…')
+    expect(loading).toHaveAttribute('role', 'status')
+    expect(loading.closest('section')).toContainElement(screen.getByText('Memory entries'))
+    expect(screen.getByRole('button', { name: /clear all chat history/i })).toBeInTheDocument()
+  })
+
+  it('local mode: when the storage counts fail to load, the two buttons still work', async () => {
+    vi.mocked(fetchStorageStats).mockRejectedValue(new Error('boom'))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <DataRetentionSection />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Failed to load the storage counts')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: RESTORE_BUTTON }))
+    expect(navigateSpy.mock.calls).toEqual([[{ to: '/export-import', search: { wizard: 'import' } }]])
+  })
+
+  it('unknown edition while the storage counts are loading: no group', async () => {
+    rememberIdentityMode(undefined)
+    vi.mocked(fetchStorageStats).mockReturnValue(new Promise(() => {}))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <DataRetentionSection />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Loading storage…')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: BACKUP_BUTTON })).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: GROUP_HEADING })).not.toBeInTheDocument()
   })
 
   // ── Other editions (B7S-02) ───────────────────────────────────────────────
@@ -233,20 +282,6 @@ describe('Data & retention — Backup and restore buttons (B7S-01, FR-061 amende
     })
   }
 
-  // ── Old links (FR-003 amended 2026-12-03) ───────────────────────────────────
-
-  it('an old backup link shows no "removed" notice; the buttons are there instead', async () => {
-    await renderSettled({ backupRemoved: true })
-    expect(screen.queryByText('Backup and restore were removed.')).not.toBeInTheDocument()
-    expect(screen.queryByText('Copy the Omnipus data folder to keep a backup.')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: BACKUP_BUTTON })).toBeInTheDocument()
-  })
-
-  it('without the old-link flag no removal notice shows either', async () => {
-    await renderSettled()
-    expect(screen.queryByText('Backup and restore were removed.')).not.toBeInTheDocument()
-  })
-
   // ── CONTROLS: pass today, must keep passing ────────────────────────────────
 
   it('CONTROL: the neighbouring Data & retention controls still render — storage stats, retention fields, the FR-108 danger zone', async () => {
@@ -260,14 +295,6 @@ describe('Data & retention — Backup and restore buttons (B7S-01, FR-061 amende
     expect(screen.getByText('10')).toBeInTheDocument()
     expect(screen.getByLabelText(/^keep chat history for/i)).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: /keep.*forever/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /clear all chat history/i })).toBeInTheDocument()
-  })
-
-  it('CONTROL: with the old-link flag set the controls still render', async () => {
-    await renderSettled({ backupRemoved: true })
-
-    expect(screen.getByText('Workspace')).toBeInTheDocument()
-    expect(screen.getByLabelText(/keep chat history for/i)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /clear all chat history/i })).toBeInTheDocument()
   })
 })
