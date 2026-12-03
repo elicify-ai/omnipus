@@ -318,6 +318,9 @@ function useCentreMutations() {
       // tab deleted meanwhile stays gone and shows no failure.
       const restored = store.getState().restore(snapshot)
       if (restored.includes(id)) setDeleteFailures((current) => new Set(current).add(id))
+      // CA ruling 3 Dec 2026 (choice B): upserts for the item were dropped
+      // while the delete was in flight; the refetched list brings them in.
+      store.getState().retryList?.()
     }
   }, [store])
 
@@ -332,6 +335,8 @@ function useCentreMutations() {
       if (!sameUser()) return
       store.getState().restore(snapshot)
       setClearFailed(true)
+      // CA ruling 3 Dec 2026 (choice B): see remove() above.
+      store.getState().retryList?.()
     }
   }, [store])
 

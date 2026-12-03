@@ -22,7 +22,11 @@ import type {
 //      revision is the same saved change again (the server bumps the store
 //      revision once per change, §8.4.1), a replay, so it changes nothing:
 //      it must not overwrite local state such as an optimistic read
-//      (review gate U12b).
+//      (review gate U12b). An upsert for an id whose delete is in flight
+//      (`pendingRemovals`) is dropped too: no apply, no pop-up, no
+//      announcement; a failed delete restores the item and refetches the
+//      list, so a change dropped meanwhile is not lost (CA ruling, 3 Dec
+//      2026, choice B).
 //   2. A removal (deleted, each id of cleared) removes the item only when the
 //      removal's revision is newer than the item's, so a late old delete
 //      never removes a re-created item; an absent id is a no-op.
@@ -240,6 +244,10 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
     set((s) => {
       if (s.accepting === false) return s
       const n = frame.notification
+      // CA ruling 3 Dec 2026 (choice B): this tab is deleting the item; an
+      // upsert for it would bring it back (and a replayed created frame
+      // would pop up). Dropped; a failed delete refetches the list.
+      if (s.pendingRemovals?.[n.id] !== undefined) return s
       const existing = wireOf(s, n.id)
       // Rule 1: an upsert applies only when newer than what the tab holds;
       // an older or equal one (a replay) is refused.
