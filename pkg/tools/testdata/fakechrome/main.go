@@ -151,7 +151,7 @@ func handle(payload []byte) {
 	if err := json.Unmarshal(payload, &msg); err != nil {
 		return // not a command we can answer; ignore
 	}
-	logLine(msg.Method)
+	logLine("recv " + msg.Method + " sess=" + msg.SessionID)
 	switch msg.Method {
 	case "Target.getTargets", "Target.getBrowserTargets":
 		replyOn(msg.SessionID, msg.ID, map[string]any{"targetInfos": []any{map[string]any{
@@ -378,6 +378,7 @@ func announceFrame(sessionID, url string) {
 func emit(method string, params any) { emitOn("", method, params) }
 
 func emitOn(sessionID, method string, params any) {
+	logLine("emit " + method + " sess=" + sessionID)
 	m := map[string]any{"method": method, "params": params}
 	if sessionID != "" {
 		m["sessionId"] = sessionID
