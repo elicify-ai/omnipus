@@ -6,13 +6,12 @@ package workspace
 
 import (
 	"errors"
-	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 func b6Write(t *testing.T, path, body string) {
@@ -58,7 +57,7 @@ func TestB6ListWorkFiles_RegularFilesOnlyNoHistoryNoLinks(t *testing.T) {
 	home := t.TempDir()
 	b6WorkTree(t, home, "ws1")
 
-	tree, err := ListWorkFiles(home, "ws1", "")
+	tree, err := ListWorkFiles("ws1", "", (&b6Reader{home: home}).list)
 	if err != nil {
 		t.Fatalf("ListWorkFiles: %v", err)
 	}
@@ -98,7 +97,7 @@ func TestB6ListWorkFiles_SubtreeAndMissing(t *testing.T) {
 	home := t.TempDir()
 	b6WorkTree(t, home, "ws1")
 
-	tree, err := ListWorkFiles(home, "ws1", "kb")
+	tree, err := ListWorkFiles("ws1", "kb", (&b6Reader{home: home}).list)
 	if err != nil {
 		t.Fatalf("ListWorkFiles(kb): %v", err)
 	}
@@ -107,20 +106,20 @@ func TestB6ListWorkFiles_SubtreeAndMissing(t *testing.T) {
 	}
 
 	// A workspace whose work tree was never made has no files, not an error.
-	empty, err := ListWorkFiles(home, "never-made", "")
+	empty, err := ListWorkFiles("never-made", "", (&b6Reader{home: home}).list)
 	if err != nil || len(empty.Files) != 0 {
 		t.Fatalf("no work dir: %+v, %v", empty, err)
 	}
 	for _, bad := range []string{"../x", "/etc", "kb/../../x"} {
-		if _, err := ListWorkFiles(home, "ws1", bad); err == nil {
+		if _, err := ListWorkFiles("ws1", bad, (&b6Reader{home: home}).list); err == nil {
 			t.Errorf("sub %q accepted", bad)
 		}
 	}
-	if _, err := ListWorkFiles(home, "../x", ""); !errors.Is(err, ErrInvalidWorkspaceID) {
+	if _, err := ListWorkFiles("../x", "", (&b6Reader{home: home}).list); !errors.Is(err, ErrInvalidWorkspaceID) {
 		t.Errorf("unsafe id: %v", err)
 	}
 	// A sub that is a link is never walked into.
-	if _, err := ListWorkFiles(home, "ws1", "repo"); err == nil {
+	if _, err := ListWorkFiles("ws1", "repo", (&b6Reader{home: home}).list); err == nil {
 		t.Error("walked into a link sub-folder")
 	}
 }
@@ -136,122 +135,39 @@ func TestB6ListWorkFiles_UnreadableFolderFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-	if _, err := ListWorkFiles(home, "ws1", ""); !errors.Is(err, ErrWorkTreeUnreadable) {
+	if _, err := ListWorkFiles("ws1", "", (&b6Reader{home: home}).list); !errors.Is(err, ErrWorkTreeUnreadable) {
 		t.Fatalf("err = %v, want ErrWorkTreeUnreadable", err)
 	}
 }
 
-func b6Find(t *testing.T, tree WorkTree, p string) WorkFile {
-	t.Helper()
-	for _, f := range tree.Files {
-		if f.Path == p {
-			return f
-		}
-	}
-	t.Fatalf("%s not listed", p)
-	return WorkFile{}
-}
-
-func TestB6OpenWorkFile_ReadsListedFile(t *testing.T) {
+// The listing has no opener of its own: an error from the lister for any
+// folder fails the whole listing (never a quietly shorter export).
+func TestB6ListWorkFiles_ListerErrorFails(t *testing.T) {
 	home := t.TempDir()
 	b6WorkTree(t, home, "ws1")
-	tree, err := ListWorkFiles(home, "ws1", "")
-	if err != nil {
-		t.Fatal(err)
+	r := &b6Reader{home: home}
+	boom := errors.New("boom")
+	list := func(rel string) ([]fs.DirEntry, error) {
+		if rel == "workspaces/ws1/work/sub" {
+			return nil, boom
+		}
+		return r.list(rel)
 	}
-	rc, err := OpenWorkFile(home, "ws1", b6Find(t, tree, "notes/a.md"))
-	if err != nil {
-		t.Fatalf("OpenWorkFile: %v", err)
+	if _, err := ListWorkFiles("ws1", "", list); !errors.Is(err, ErrWorkTreeUnreadable) || !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want ErrWorkTreeUnreadable wrapping the lister error", err)
 	}
-	body, err := io.ReadAll(rc)
-	_ = rc.Close()
-	if err != nil || string(body) != "CANARY_PASTED" {
-		t.Fatalf("read %q, %v", body, err)
-	}
-}
-
-func TestB6OpenWorkFile_ChangedSinceListingIsRefused(t *testing.T) {
-	home := t.TempDir()
-	work, _ := b6WorkTree(t, home, "ws1")
-	tree, err := ListWorkFiles(home, "ws1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := b6Find(t, tree, "notes/a.md")
-	b6Write(t, filepath.Join(work, "notes", "a.md"), "longer body now")
-	if _, err := OpenWorkFile(home, "ws1", f); !errors.Is(err, ErrWorkFileChanged) {
-		t.Fatalf("err = %v, want ErrWorkFileChanged", err)
+	if _, err := ListWorkFiles("ws1", "", nil); err == nil {
+		t.Fatal("nil lister accepted")
 	}
 }
 
-func TestB6OpenWorkFile_SameSizeNewTimeIsRefused(t *testing.T) {
+// A link inside a sub-folder path stops the walk before it starts.
+func TestB6ListWorkFiles_SubBehindLinkRefused(t *testing.T) {
 	home := t.TempDir()
-	work, _ := b6WorkTree(t, home, "ws1")
-	tree, err := ListWorkFiles(home, "ws1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := b6Find(t, tree, "notes/a.md")
-	later := f.ModTime.Add(2 * time.Second)
-	if err := os.Chtimes(filepath.Join(work, "notes", "a.md"), later, later); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := OpenWorkFile(home, "ws1", f); !errors.Is(err, ErrWorkFileChanged) {
-		t.Fatalf("err = %v, want ErrWorkFileChanged", err)
-	}
-}
-
-func TestB6OpenWorkFile_ChangeDuringReadIsRefusedAtEnd(t *testing.T) {
-	home := t.TempDir()
-	work, _ := b6WorkTree(t, home, "ws1")
-	tree, err := ListWorkFiles(home, "ws1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := b6Find(t, tree, "notes/a.md")
-	rc, err := OpenWorkFile(home, "ws1", f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rc.Close()
-	// Appending through another handle while the export reads.
-	app, err := os.OpenFile(filepath.Join(work, "notes", "a.md"), os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, _ = app.WriteString(" more")
-	_ = app.Close()
-	if _, err := io.ReadAll(rc); !errors.Is(err, ErrWorkFileChanged) {
-		t.Fatalf("err = %v, want ErrWorkFileChanged at the end of the read", err)
-	}
-}
-
-func TestB6OpenWorkFile_SwappedForLinkIsRefused(t *testing.T) {
-	home := t.TempDir()
-	work, outside := b6WorkTree(t, home, "ws1")
-	tree, err := ListWorkFiles(home, "ws1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := b6Find(t, tree, "notes/a.md")
-	p := filepath.Join(work, "notes", "a.md")
-	if err = os.Remove(p); err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Symlink(filepath.Join(outside, "m.txt"), p); err != nil {
-		t.Fatal(err)
-	}
-	rc, err := OpenWorkFile(home, "ws1", f)
+	_, outside := b6WorkTree(t, home, "ws1")
+	b6Write(t, filepath.Join(outside, "deep", "x.txt"), "CANARY_MOUNT")
+	tree, err := ListWorkFiles("ws1", "repo/deep", (&b6Reader{home: home}).list)
 	if err == nil {
-		body, _ := io.ReadAll(rc)
-		_ = rc.Close()
-		t.Fatalf("opened a link; read %q", body)
-	}
-	if !errors.Is(err, ErrWorkFileNotRegular) {
-		t.Fatalf("err = %v, want ErrWorkFileNotRegular", err)
-	}
-	// A path that escapes is refused before anything is opened.
-	if _, err := OpenWorkFile(home, "ws1", WorkFile{Path: "../../../etc/hosts"}); err == nil {
-		t.Fatal("escaping path accepted")
+		t.Fatalf("walked behind a link: %+v", tree)
 	}
 }

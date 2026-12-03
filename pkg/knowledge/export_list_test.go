@@ -4,6 +4,8 @@
 package knowledge
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -47,7 +49,7 @@ func TestB6ListWorkspaceKnowledgeBases(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := ListWorkspaceKnowledgeBases(home, "ws1")
+	got, err := ListWorkspaceKnowledgeBases("ws1", b6List(home))
 	if err != nil {
 		t.Fatalf("ListWorkspaceKnowledgeBases: %v", err)
 	}
@@ -65,16 +67,16 @@ func TestB6ListWorkspaceKnowledgeBases(t *testing.T) {
 
 func TestB6ListWorkspaceKnowledgeBases_EdgeCases(t *testing.T) {
 	home := t.TempDir()
-	if got, err := ListWorkspaceKnowledgeBases(home, "none"); err != nil || len(got) != 0 {
+	if got, err := ListWorkspaceKnowledgeBases("none", b6List(home)); err != nil || len(got) != 0 {
 		t.Fatalf("no work dir: %v, %v", got, err)
 	}
-	if _, err := ListWorkspaceKnowledgeBases(home, "../x"); err == nil {
+	if _, err := ListWorkspaceKnowledgeBases("../x", b6List(home)); err == nil {
 		t.Fatal("unsafe id accepted")
 	}
 	// The work tree itself as a knowledge base is one base with path "".
 	b6Mk(t, workspace.WorkDir(home, "root"), MarkerDirName)
 	b6Mk(t, workspace.WorkDir(home, "root"), "sub", ObsidianMarkerDirName)
-	got, err := ListWorkspaceKnowledgeBases(home, "root")
+	got, err := ListWorkspaceKnowledgeBases("root", b6List(home))
 	if err != nil || len(got) != 1 || got[0].Path != "" {
 		t.Fatalf("root base: %+v, %v", got, err)
 	}
@@ -87,7 +89,34 @@ func TestB6ListWorkspaceKnowledgeBases_EdgeCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
-	if _, err := ListWorkspaceKnowledgeBases(home, "lk"); err == nil {
+	if _, err := ListWorkspaceKnowledgeBases("lk", b6List(home)); err == nil {
 		t.Fatal("unreadable folder silently skipped")
+	}
+}
+
+// b6List stands in for the no-follow listing: os.ReadDir reports a link as
+// a link and never resolves it.
+func b6List(home string) workspace.ListFunc {
+	return func(rel string) ([]fs.DirEntry, error) {
+		return os.ReadDir(filepath.Join(home, filepath.FromSlash(rel)))
+	}
+}
+
+func TestB6ListWorkspaceKnowledgeBases_ListerErrorFailsAndNilRefused(t *testing.T) {
+	home := t.TempDir()
+	b6Mk(t, workspace.WorkDir(home, "ws1"), "a", "b")
+	boom := errors.New("boom")
+	inner := b6List(home)
+	list := func(rel string) ([]fs.DirEntry, error) {
+		if rel == "workspaces/ws1/work/a" {
+			return nil, boom
+		}
+		return inner(rel)
+	}
+	if _, err := ListWorkspaceKnowledgeBases("ws1", list); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want the lister error", err)
+	}
+	if _, err := ListWorkspaceKnowledgeBases("ws1", nil); err == nil {
+		t.Fatal("nil lister accepted")
 	}
 }

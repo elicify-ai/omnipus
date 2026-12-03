@@ -6,17 +6,22 @@ package gateway
 
 // rest_packages_host_workspace.go — the gateway's implementation of
 // omnpkg.WorkspaceAccess (epic #1094 landing 1, B6 requests R3 and R8): the
-// two workspace steps a kind of bundle item needs the gateway for.
+// workspace steps a kind of bundle item needs the gateway for.
 //
-// Interface commit (BE1): the type and its method set, answering not_built.
-// From INTERFACE DONE this file belongs to the workspace-kinds lane (BE4,
-// Chief Architect base spec check point 2), which implements exactly the
-// methods omnpkg.WorkspaceAccess declares; a method change is a BE1 base
-// amendment.
+// Owned by the workspace-kinds lane (BE4, Chief Architect base spec check
+// point 2), which implements exactly the methods omnpkg.WorkspaceAccess
+// declares; a method change is a BE1 base amendment. Every check reuses the
+// function the REST workspace handlers use, so an import is judged exactly
+// as the Team tab would judge the same edit.
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -30,20 +35,99 @@ type packageWorkspaceAccess struct {
 
 var _ omnpkg.WorkspaceAccess = (*packageWorkspaceAccess)(nil)
 
-func (w *packageWorkspaceAccess) TeamMemberCheck(agentID string) error { return errPackageNotBuilt }
+// errWorkspaceAccessNoConfig: the gateway has no running configuration yet,
+// so no member or line can be judged. Never answered as "allowed".
+var errWorkspaceAccessNoConfig = errors.New("workspace import: the running configuration is not available")
 
-func (w *packageWorkspaceAccess) IsWorkerAgent(agentID string) bool { return false }
-
-func (w *packageWorkspaceAccess) DelegationDepthCeiling() int { return 0 }
-
-func (w *packageWorkspaceAccess) ValidateDelegation(team map[string]bool, edges []workspace.DelegationEdge) ([]workspace.DelegationEdge, error) {
-	return nil, errPackageNotBuilt
+func (w *packageWorkspaceAccess) config() *config.Config {
+	if w == nil || w.a == nil || w.a.agentLoop == nil {
+		return nil
+	}
+	return w.a.agentLoop.GetConfig()
 }
 
+// TeamMemberCheck applies the Team tab's roster rule (validateCoreTeamMembers)
+// to one agent: registered, not a System Agent, not hidden from teams.
+func (w *packageWorkspaceAccess) TeamMemberCheck(agentID string) error {
+	cfg := w.config()
+	if cfg == nil {
+		return errWorkspaceAccessNoConfig
+	}
+	return validateCoreTeamMembers(cfg, []string{agentID})
+}
+
+// IsWorkerAgent reports a worker agent of the running configuration (false
+// for an unknown ID, as isWorkerAgentID does).
+func (w *packageWorkspaceAccess) IsWorkerAgent(agentID string) bool {
+	return isWorkerAgentID(w.config(), agentID)
+}
+
+// DelegationDepthCeiling is the ceiling the delegation PUT validates against.
+func (w *packageWorkspaceAccess) DelegationDepthCeiling() int {
+	return delegationDepthCeiling(w.config())
+}
+
+// ValidateDelegation judges lines exactly as PUT /workspaces/{id}/delegation
+// does (buildWorkspaceDelegationEdges: per-line Validate against team and the
+// depth ceiling, mode de-duplication, a repeated pair keeps the last line,
+// and a loop over two or more agents is refused). It returns the kept lines,
+// or an error carrying the same message the PUT would answer with 400.
+func (w *packageWorkspaceAccess) ValidateDelegation(team map[string]bool, edges []workspace.DelegationEdge) ([]workspace.DelegationEdge, error) {
+	if w.config() == nil {
+		return nil, errWorkspaceAccessNoConfig
+	}
+	wire := make([]gen.WorkspaceDelegationEdge, 0, len(edges))
+	for _, e := range edges {
+		we := gen.WorkspaceDelegationEdge{FromAgent: e.FromAgent, ToAgent: e.ToAgent}
+		if e.Depth != nil {
+			d := *e.Depth
+			we.Depth = &d
+		}
+		if e.Modes != nil {
+			modes := make([]gen.WorkspaceDelegationEdgeModes, 0, len(e.Modes))
+			for _, m := range e.Modes {
+				modes = append(modes, gen.WorkspaceDelegationEdgeModes(m))
+			}
+			we.Modes = &modes
+		}
+		wire = append(wire, we)
+	}
+	kept, msg := buildWorkspaceDelegationEdges(wire, team, w.DelegationDepthCeiling())
+	if msg != "" {
+		return nil, fmt.Errorf("workspace import: delegation lines refused: %s", msg)
+	}
+	return kept, nil
+}
+
+// DeleteWorkspace is not built yet: B6 r8 D6-12/B6W-19 gives it the cleanup
+// manifest and the person-undo guard (base U2h, I41), whose types the base
+// interface does not declare yet (BE1 amendment requested by BE4).
 func (w *packageWorkspaceAccess) DeleteWorkspace(ctx context.Context, id, expectedRevision string) (omnpkg.WorkspaceDeleteOutcome, error) {
 	return omnpkg.WorkspaceDeleteOutcome{}, errPackageNotBuilt
 }
 
+// WorkspaceCreated runs the after-create steps of POST /workspaces for an
+// imported workspace: the knowledge attach sweep, then one main chat per
+// eligible team member (ensureMainsForTeamFor, best-effort and idempotent).
+// An error is reported to the caller, which turns it into a result warning
+// (B6W-16); the chats are re-attempted when opened, as at create.
 func (w *packageWorkspaceAccess) WorkspaceCreated(ctx context.Context, id string) error {
-	return errPackageNotBuilt
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if w == nil || w.a == nil {
+		return errWorkspaceAccessNoConfig
+	}
+	if strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: empty id", workspace.ErrInvalidWorkspaceID)
+	}
+	st, err := workspace.ReadState(w.a.homePath, id)
+	if err != nil {
+		return fmt.Errorf("workspace import: after-create steps for %s: %w", id, err)
+	}
+	w.a.knowledgeLifecycle().AttachWorkspace(id)
+	if err := w.a.ensureMainsForTeamFor(st.Workspace, w.actor); err != nil {
+		return fmt.Errorf("workspace import: some team main chats of %s were not created (each is re-attempted when its chat is opened): %w", id, err)
+	}
+	return nil
 }
