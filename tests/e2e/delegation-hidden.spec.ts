@@ -379,14 +379,16 @@ test(
     await expect(row).toHaveAttribute('data-status', 'success', { timeout: 15_000 });
     await expect(row.locator('[data-testid="activity-row-open"]')).toBeVisible();
 
-    // When: verbose chat is turned ON via the real user-facing toggle
-    // (Settings -> Chat) — a client-side HashRouter route change, NOT a
-    // page.reload(): the Zustand chat store's in-memory spans for the turn
-    // above are untouched by this navigation (see file header).
-    await page.goto('/#/settings');
-    const chatTab = page.locator('button[role="tab"]', { hasText: 'Chat' });
-    await expect(chatTab).toBeVisible({ timeout: 10_000 });
-    await chatTab.click();
+    // When: verbose chat is turned ON via the real user-facing toggle. The
+    // old Settings "Chat" tab is Profile → Chat display now (Settings
+    // redesign D-3 row 10): the legacy /#/settings?tab=chat link the spec
+    // itself keeps ("also the chat leave-search link") makes the router
+    // redirect to /profile#chat-display (src/routes/_app/settings.tsx::
+    // Route beforeLoad). Still a client-side HashRouter route change, NOT a
+    // page.reload(): the hash-only navigation and the in-app redirect leave
+    // the Zustand chat store's in-memory spans for the turn above untouched
+    // (see file header).
+    await page.goto('/#/settings?tab=chat');
 
     const verboseSwitch = page.getByRole('switch', { name: 'Verbose chat' });
     await expect(verboseSwitch).toBeVisible({ timeout: 10_000 });

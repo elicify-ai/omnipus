@@ -9,13 +9,17 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/#/settings');
 });
 
-test('(a) Providers tab shows a "Connected" badge next to configured provider', async ({
+test('(a) Providers section shows a "Connected" badge next to configured provider', async ({
   page,
 }) => {
-  // Settings uses shadcn Tabs (settings.tsx:31) — TabsTrigger renders button[role="tab"]
-  const providersTab = page.locator('button[role="tab"]', { hasText: 'Providers' });
-  await expect(providersTab).toBeVisible({ timeout: 10_000 });
-  await providersTab.click();
+  // Settings redesign: the old shadcn Tabs are gone. The section list is a
+  // list of links with aria-current on the open one (Settings spec line 545);
+  // `providers` is a section id (D-3 row 2, line 1724) and the open section
+  // is named in the address as tab=<id> (FR-002, line 1917).
+  const providersLink = page.getByTestId('settings-nav-providers');
+  await expect(providersLink).toBeVisible({ timeout: 10_000 });
+  await providersLink.click();
+  await expect(page).toHaveURL(/tab=providers/, { timeout: 10_000 });
 
   // ProvidersSection renders a Badge with text "Connected" when connected=true (ProvidersSection.tsx:98-100)
   // Badge has no testid — match by text content
@@ -25,71 +29,45 @@ test('(a) Providers tab shows a "Connected" badge next to configured provider', 
   await expectA11yClean(page);
 });
 
-test('(b) Security tab loads without console errors', async ({ page }) => {
-  const securityTab = page.locator('button[role="tab"]', { hasText: 'Security' });
-  await expect(securityTab).toBeVisible({ timeout: 10_000 });
-  await securityTab.click();
-
-  // Radix Tabs renders ALL tabpanels in the DOM but marks inactive ones with hidden.
-  // Use [data-state="active"] to target the currently visible panel.
-  const tabPanel = page.locator('[role="tabpanel"][data-state="active"]').first();
-  await expect(tabPanel).toBeVisible({ timeout: 10_000 });
+test('(b) Protection section (the old Security tab) loads without console errors', async ({ page }) => {
+  // The legacy `security` tab opens Protection (Settings spec D-3 row 6,
+  // line 1728); the section list marks the open section with aria-current
+  // (spec line 545) and FR-002 (line 1917) names it in the address.
+  const protectionLink = page.getByTestId('settings-nav-protection');
+  await expect(protectionLink).toBeVisible({ timeout: 10_000 });
+  await protectionLink.click();
+  await expect(protectionLink).toHaveAttribute('aria-current', 'page', { timeout: 10_000 });
+  await expect(page).toHaveURL(/tab=protection/, { timeout: 10_000 });
 });
 
-test('(c) About tab shows build info (version)', async ({ page }) => {
-  const aboutTab = page.locator('button[role="tab"]', { hasText: 'About' });
-  await expect(aboutTab).toBeVisible({ timeout: 10_000 });
-  await aboutTab.click();
+test('(c) About section shows build info (version)', async ({ page }) => {
+  // The old About tab is the About section (D-3 row 2 id `about`); the
+  // section list is the nav (Settings spec line 545) and FR-002 names the
+  // open section in the address.
+  const aboutLink = page.getByTestId('settings-nav-about');
+  await expect(aboutLink).toBeVisible({ timeout: 10_000 });
+  await aboutLink.click();
+  await expect(page).toHaveURL(/tab=about/, { timeout: 10_000 });
 
   // AboutSection (AboutSection.tsx:86) renders InfoRow with label "Version" and mono value.
   // Assert the word "Version" is present and the section renders system info
   await expect(page.locator('body')).toContainText(/version/i, { timeout: 10_000 });
 
   // The version value comes from /api/v1/about — wait for it to load
-  // It renders as a <dd> or span in InfoRow — match a semver-ish pattern in the active panel
-  const tabPanel = page.locator('[role="tabpanel"][data-state="active"]').first();
-  await expect(tabPanel).toContainText(/\d+\.\d+/, { timeout: 15_000 });
+  // It renders as a <dd> or span in InfoRow — match a semver-ish pattern on the page
+  await expect(page.locator('body')).toContainText(/\d+\.\d+/, { timeout: 15_000 });
 });
 
-test('(d) all tabs reachable via keyboard navigation (ArrowKeys)', async ({ page }) => {
-  // ARIA automatic activation: each ArrowRight focuses and selects the next
-  // tab, exposes its associated panel, and wraps from the last tab to the first.
-  const tabList = page.locator('[role="tablist"]').first();
-  await expect(tabList).toBeVisible({ timeout: 10_000 });
-  const tabs = tabList.locator('[role="tab"]');
-  const panelIds = await tabs.evaluateAll((elements) =>
-    elements.map((element) => element.getAttribute('aria-controls')),
-  );
-  expect(panelIds.length).toBeGreaterThan(0);
-  for (const panelId of panelIds) {
-    expect(panelId).toEqual(expect.any(String));
-    expect(panelId).not.toBe('');
-  }
-  expect(new Set(panelIds).size).toBe(panelIds.length);
-
-  const initialActive = tabList.locator('[role="tab"][data-state="active"]').first();
-  await expect(initialActive).toBeVisible({ timeout: 5_000 });
-  await initialActive.focus();
-  await expect(initialActive).toBeFocused();
-  const initialAriaControls = await initialActive.getAttribute('aria-controls');
-  const initialIndex = panelIds.indexOf(initialAriaControls);
-  expect(initialIndex).toBeGreaterThanOrEqual(0);
-  await expect(page.locator(`[role="tabpanel"][id=${JSON.stringify(initialAriaControls)}]`))
-    .toBeVisible({ timeout: 10_000 });
-
-  // Snapshot the ordered identities before pressing any key. Radix defers
-  // focus movement; checking whichever tab is currently focused can succeed
-  // on the OLD tab and let subsequent keypresses overtake that movement.
-  // Require the exact successor at every step, including the final wrap.
-  for (let step = 1; step <= panelIds.length; step++) {
-    const expectedPanelId = panelIds[(initialIndex + step) % panelIds.length];
-    const expectedTab = tabList.locator(`[role="tab"][aria-controls=${JSON.stringify(expectedPanelId)}]`);
-    await page.keyboard.press('ArrowRight');
-    await expect(expectedTab).toBeFocused({ timeout: 5_000 });
-    await expect(expectedTab).toHaveAttribute('data-state', 'active', { timeout: 5_000 });
-    await expect(page.locator(`[role="tabpanel"][id=${JSON.stringify(expectedPanelId)}]`))
-      .toBeVisible({ timeout: 5_000 });
-  }
+test('(d) keyboard-only: the first Tab lands on "Skip to settings content"', async ({ page }) => {
+  // The old shadcn tablist walk is retired with the tabs. The Settings
+  // spec's own keyboard-only oracle (BDD 4, line 443): "Given keyboard only,
+  // When the person presses Tab once on Settings, Then 'Skip to settings
+  // content' is focused" — SettingsScreen.tsx renders that link as the first
+  // Tab stop (positive index 1, AppShell steps its own link aside here).
+  const skipLink = page.getByRole('link', { name: 'Skip to settings content' });
+  await expect(skipLink).toBeAttached({ timeout: 10_000 });
+  await page.keyboard.press('Tab');
+  await expect(skipLink).toBeFocused({ timeout: 5_000 });
 });
 
 // (e) retired: 'tool-policy "Always Allow" toggle persists across page reload'.
