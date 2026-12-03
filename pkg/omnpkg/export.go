@@ -150,6 +150,97 @@ func collectAgents(ctx context.Context, src ExportSource, ids []string) ([]bundl
 	return agents, nil
 }
 
+// AgentLocker is implemented by an ExportSource that can hold one agent's
+// entity lock while the export reads its files (agentstore.Store.
+// CaptureForExport; large files LJ-05, DLJ-3): read runs under the lock, and
+// no store write to that agent happens meanwhile. A source without it is
+// read without a lock (tests, the landed Export).
+type AgentLocker interface {
+	CaptureAgent(id string, read func() error) error
+}
+
+// capturedAgent is one agent of an ExportToFile run: its element with files
+// captured through the run's sink (memory under the budget, else the private
+// store), its own left_out rows and its needs_secrets. No file bytes or
+// stored record are kept here.
+type capturedAgent struct {
+	id, name string
+	element  BundleElement
+	leftOut  []LeftOutItem
+	needs    []NeedsSecret
+}
+
+// captureAgents captures the agents ids for ExportToFile (DLJ-3): each under
+// its own entity lock when src is an AgentLocker, with the landed reads and
+// refusals (collectAgentFiles), then every file through CaptureBytes so the
+// run holds at most the sink's memory budget whatever the agent count. The
+// result is in bundle order: name with letter case ignored, then ID.
+func captureAgents(ctx context.Context, h Host, src ExportSource, ids []string) ([]capturedAgent, error) {
+	locker, _ := src.(AgentLocker)
+	out := make([]capturedAgent, 0, len(ids))
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if src.IsCoreAgent(id) {
+			return nil, newErr(CodeCoreAgentNotExportable, "agent_id", id)
+		}
+		var ca capturedAgent
+		read := func() error {
+			a, err := collectAgentFiles(src, id)
+			if err != nil {
+				return withAgentID(err, id)
+			}
+			ca, err = captureAgent(h, id, a)
+			return err
+		}
+		var err error
+		if locker != nil {
+			err = locker.CaptureAgent(id, read)
+		} else {
+			err = read()
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ca)
+	}
+	slices.SortStableFunc(out, func(a, b capturedAgent) int {
+		if c := strings.Compare(strings.ToLower(a.name), strings.ToLower(b.name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	return out, nil
+}
+
+// captureAgent turns one read agent into its captured form; the bytes a
+// holds are dropped with it.
+func captureAgent(h Host, id string, a *exportedAgent) (capturedAgent, error) {
+	own, err := planLeftOut(a)
+	if err != nil {
+		return capturedAgent{}, fmt.Errorf("omnpkg: agent %s: %w", id, err)
+	}
+	for i := range own {
+		own[i].SourceID = id
+	}
+	files := make([]BundleFile, 0, len(a.files))
+	for _, f := range a.files {
+		bf, err := CaptureBytes(h, f.path, f.body, 0o644)
+		if err != nil {
+			return capturedAgent{}, err
+		}
+		files = append(files, bf)
+	}
+	return capturedAgent{
+		id: id, name: a.name, leftOut: own, needs: a.needsSecrets(id),
+		element: BundleElement{
+			Element: ManifestElement{Type: ElementTypeAgent, Schema: AgentSchemaVersion, SourceID: id, Name: a.name},
+			Files:   files,
+		},
+	}, nil
+}
+
 // withAgentID adds details.agent_id to a coded refusal about one agent that
 // does not name it yet (B2A-03); other errors pass through unchanged.
 func withAgentID(err error, id string) error {

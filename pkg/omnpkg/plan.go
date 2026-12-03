@@ -236,18 +236,7 @@ func ownedTypeRows(option, rowType, label string, types []string) []LeftOutItem 
 // several), then each agent's own rows in bundle order with its source_id.
 // types are the request's effective include options.
 func bundleLeftOut(agents []bundleAgent, types []string) ([]LeftOutItem, error) {
-	session, team := leftOutMsgSession, leftOutMsgTeam
-	if len(agents) > 1 {
-		session, team = leftOutMsgSessionMany, leftOutMsgTeamMany
-	}
-	var rows []LeftOutItem
-	for i, o := range includeOptionRows {
-		rows = append(rows, ownedTypeRows(o.option, o.rowType, o.label, types)...)
-		if i == 0 {
-			rows = append(rows, LeftOutItem{Type: LeftOutTypeSession, Reason: LeftOutReasonTypeNotExport, Message: session})
-		}
-	}
-	rows = append(rows, LeftOutItem{Type: LeftOutTypeTeam, Reason: LeftOutReasonNotCarried, Message: team})
+	rows := bundleWideLeftOut(len(agents), types)
 	for _, a := range agents {
 		own, err := planLeftOut(a.exportedAgent)
 		if err != nil {
@@ -259,6 +248,24 @@ func bundleLeftOut(agents []bundleAgent, types []string) ([]LeftOutItem, error) 
 		rows = append(rows, own...)
 	}
 	return rows, nil
+}
+
+// bundleWideLeftOut builds the bundle-wide left_out rows (no source_id) of a
+// bundle of n agents in bundleLeftOut's order; ExportToFile follows them with
+// the per-agent rows it computed while each agent was captured.
+func bundleWideLeftOut(n int, types []string) []LeftOutItem {
+	session, team := leftOutMsgSession, leftOutMsgTeam
+	if n > 1 {
+		session, team = leftOutMsgSessionMany, leftOutMsgTeamMany
+	}
+	var rows []LeftOutItem
+	for i, o := range includeOptionRows {
+		rows = append(rows, ownedTypeRows(o.option, o.rowType, o.label, types)...)
+		if i == 0 {
+			rows = append(rows, LeftOutItem{Type: LeftOutTypeSession, Reason: LeftOutReasonTypeNotExport, Message: session})
+		}
+	}
+	return append(rows, LeftOutItem{Type: LeftOutTypeTeam, Reason: LeftOutReasonNotCarried, Message: team})
 }
 
 // BundleFileName is the download name of a bundle (B2A-05; the export's
