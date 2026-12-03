@@ -1134,7 +1134,7 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
       }
 
       // Mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
-      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
+      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame, withBucket) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
         syncForeground()
         return
       }
