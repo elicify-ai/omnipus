@@ -156,16 +156,35 @@ var (
 	memoryStateMu       sync.Mutex
 	memoryStateObserver MemoryStateObserver
 	memoryStateLast     *MemoryState
+	// memoryStateGen counts installs, so a release removes only the
+	// observer its own install put in place.
+	memoryStateGen uint64
 )
 
 // SetMemoryStateObserver installs the gateway's resource feed (process-wide:
 // memory is one host-wide measurement); nil removes it. The next measurement
 // is reported even if unchanged, so a seeded open incident can resolve.
-func SetMemoryStateObserver(fn MemoryStateObserver) {
+//
+// release removes this observer only while it is still the installed one: a
+// tracker that stops after a newer tracker installed its own observer must
+// not remove the newer one. Calling release more than once is harmless.
+func SetMemoryStateObserver(fn MemoryStateObserver) (release func()) {
 	memoryStateMu.Lock()
 	defer memoryStateMu.Unlock()
+	memoryStateGen++
+	gen := memoryStateGen
 	memoryStateObserver = fn
 	memoryStateLast = nil
+	return func() {
+		memoryStateMu.Lock()
+		defer memoryStateMu.Unlock()
+		if memoryStateGen != gen {
+			return
+		}
+		memoryStateGen++
+		memoryStateObserver = nil
+		memoryStateLast = nil
+	}
 }
 
 // reportMemoryState reports a change of the measured memory state. Hosts

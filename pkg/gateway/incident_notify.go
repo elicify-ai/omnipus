@@ -81,11 +81,12 @@ func startIncidentTracker(store *notifications.Store, al *agent.AgentLoop,
 	n := newIncidentNotifier(store, al, getCfg, dataDir, al.IncidentTracker())
 	disk, stopDisk := fileutil.StartDiskObserver()
 	al.SetIncidentActionSink(n.enqueueActions)
-	agent.SetMemoryStateObserver(n.enqueueMemory)
+	releaseMemory := agent.SetMemoryStateObserver(n.enqueueMemory)
 	go func() {
 		defer func() {
 			al.SetIncidentActionSink(nil)
-			agent.SetMemoryStateObserver(nil)
+			// Only this tracker's own observer: a newer tracker's stays.
+			releaseMemory()
 			stopDisk()
 		}()
 		n.run(disk, done)
