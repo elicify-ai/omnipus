@@ -113,7 +113,11 @@ func newBSFixtureWithAuditor(t *testing.T) (*bsFixture, string) {
 	t.Cleanup(func() { _ = logger.Close() })
 	f := newBSFixture(t)
 	f.auditLogger = logger
-	f.rebuildAPI()
+	// startAPI builds the restAPI with auditor: f.auditLogger, so the logger
+	// must be set before the API exists: restart once to rebuild it. No
+	// sessions are on disk yet, so the fresh store is exactly the fixture's
+	// empty starting state.
+	f.restartAPI()
 	return f, auditDir
 }
 
