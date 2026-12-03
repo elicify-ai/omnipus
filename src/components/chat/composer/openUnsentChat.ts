@@ -14,7 +14,7 @@ import { useWorkspacesStore } from '@/store/workspacesStore'
 import type { Session } from '@/lib/api'
 import { holdNewChatOnEntry, supersedeNavigationIntent } from '@/store/session/workspaceEntryFlow'
 import { enterNewChat } from '@/store/session/newChatKey'
-import { appNavigate } from '@/lib/appNavigate'
+import { appNavigate, appNavigateToWorkspace } from '@/lib/appNavigate'
 
 /** The saved chat to open: its id, workspace and, when the list knows it, its type and title. */
 export interface SavedChatTarget {
@@ -77,5 +77,5 @@ export function openNewChatItem(target: NewChatTarget): void {
   useSessionStore.setState({ workspaceEntry: null, resolvingSessionForWorkspace: {} })
   enterNewChat(workspaceId, agentId, undefined, key)
   holdNewChatOnEntry(workspaceId, key)
-  appNavigate({ workspaceId })
+  appNavigateToWorkspace(workspaceId)
 }
