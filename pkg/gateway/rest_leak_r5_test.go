@@ -305,6 +305,9 @@ func TestR5_F1_WebSocketStopFailureIsFixedText(t *testing.T) {
 	r5Block(t, filepath.Join(lc.Dir(), sid+".jsonl"))
 	wc := makeTestConn()
 	r5ConnectStopNotices(t, h, wc)
+	// I-b ruling (brief 12 W9): hub-only delivery — the fixture's connection
+	// must open the chat to receive the live Stop line.
+	bindTestConnToSession(h, sid, sid, wc)
 
 	h.handleCancelWithScope(wc, sid, false)
 
@@ -330,6 +333,9 @@ func TestR5_F4_StopSettledFailureNoticeNamesNoSession(t *testing.T) {
 	h := r5NewWSHandler(t)
 	wc := makeTestConn()
 	r5ConnectStopNotices(t, h, wc)
+	// I-b ruling (brief 12 W9): hub-only delivery — open the settled chat on
+	// this connection so its Stop line has a recipient.
+	bindTestConnToSession(h, "session_r5settled0001", "session_r5settled0001", wc)
 	hooks := h.buildCancelHooks(wc)
 	require.NotNil(t, hooks.OnStopSettled)
 	hooks.OnStopSettled("session_r5settled0001", errors.New("boom"))

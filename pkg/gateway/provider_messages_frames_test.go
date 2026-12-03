@@ -284,7 +284,12 @@ func TestHubError_ErrorFrameFacts_C16(t *testing.T) {
 			"provider":   "anthropic",
 			"model":      "claude-x",
 			"request_id": "req-7q4z-1",
-		}, facts, "facts carries exactly the failing attempt's identity + captured request_id — the key set is CLOSED (C-16/OBS-103)")
+			// §7.4: facts gains optional host and http_status — http_status
+			// renders only in technical details at Verbose/Debug, never on the
+			// Normal main line (VS-2). Brief 14 A.
+			"host":        "api.anthropic.com",
+			"http_status": float64(401),
+		}, facts, "facts carries exactly the failing attempt's identity + captured request_id + the §7.4 host/status — the key set is CLOSED (C-16/OBS-103)")
 
 		// OBS-103, structural: no retry facts under facts — retry timing lives
 		// on the provider_retry frame alone (the row-14 retry half pins it).
@@ -361,9 +366,19 @@ func TestSentinel_ProviderBodyAppearsOnlyInDetail_Scan1And3(t *testing.T) {
 
 	require.NotEmpty(t, paths,
 		"positive control (scan 3) FAILED: the sentinel does not appear in detail — the scan could not have seen a leak")
+	// §7.4/§13.3 (amends ADR-051): the provider's own message now rides the
+	// wire as payload.llm_error.provider_says — masked per §15.1 where it
+	// qualifies — and stays in the Verbose-only detail. Every OTHER field
+	// still bans the sentinel (scan 1). Brief 14 A.
+	allowed := map[string]bool{
+		"payload.llm_error.detail":        true,
+		"payload.llm_error.provider_says": true,
+	}
 	for _, path := range paths {
-		require.Equal(t, "payload.llm_error.detail", path,
-			"sentinel appeared outside payload.llm_error.detail at %q (scan 1, C-1/C-2/DG-1)", path)
+		if allowed[path] {
+			continue
+		}
+		t.Fatalf("sentinel appeared outside detail/provider_says at %q (scan 1, C-1/C-2/DG-1)", path)
 	}
 }
 
@@ -442,12 +457,15 @@ func TestHubSyncTap_ProviderFallbackFrame_NamedFieldsOnly(t *testing.T) {
 	require.Equal(t, "model-a", m["unavailable_model"])
 	require.Equal(t, "rate_limited", m["unavailable_code"])
 
+	// §7.4: text is a REQUIRED provider_fallback frame field (the finished
+	// note sentence). Brief 14 A.
+	require.Contains(t, m, "text", "§7.4: the provider_fallback frame carries the required text field")
 	// C-2 named-fields-only: the frame's key set is closed — every key is one
 	// the contract names (seq optional per #823); no `error`, no `reason`, no
-	// raw provider text of any kind.
+	// raw provider text of any kind outside the §7.4 text/provider_says.
 	for k := range m {
 		require.Contains(t, []string{"type", "session_id", "turn_id",
-			"answered_model", "unavailable_model", "unavailable_code", "seq"}, k,
+			"answered_model", "unavailable_model", "unavailable_code", "seq", "text"}, k,
 			"provider_fallback frame carries unexpected field %q — C-2 named-fields-only", k)
 	}
 	require.NotContains(t, string(raw), pmSentinel, "raw error text leaked into the provider_fallback frame (C-2)")

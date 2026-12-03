@@ -27,7 +27,15 @@ func TestRouting1340_ReviewUnknownCompletionSanitized(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, cause := providers.NewFallbackChain(providers.NewCooldownTracker()).Execute(context.Background(), []providers.FallbackCandidate{{Provider: "openrouter", Model: "m"}}, func(context.Context, string, string) (*providers.LLMResponse, error) { return nil, tc.cause })
 			outcome, state, reason := completionDisposition(turnResult{}, cause, "")
-			want := "failed: " + UserMessageForCode(CodeUnknown)
+			// §7.4/§14.1 (traced, brief 14 A: pkg/agent/translate_error.go
+			// ::TranslateTurnError's StreamProviderError branch — an error code
+			// the kind table does not know is StreamErrorOther →
+			// CodeProviderError, a dispatched provider failure; `network` keeps
+			// only network-class failures).
+			want := "failed: " + UserMessageForCode(CodeProviderError)
+			if tc.name == "plain" {
+				want = "failed: " + UserMessageForCode(CodeUnknown)
+			}
 			if outcome != steer.OutcomeFailed || state != session.LifecycleFailed || reason != want || strings.Contains(reason, canary) {
 				t.Errorf("untrusted provider failure persisted raw: outcome=%s state=%s reason=%q, want %q", outcome, state, reason, want)
 			}
@@ -145,7 +153,13 @@ func TestRouting1340_ReviewRealHookFailureIdentity(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("failed hook-modified request did not exit")
 	}
-	const want = "Model hook-model is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+	// §13.2 (landing 2): the quoted bad_model catalogue form; the fixture
+	// body's message has no secret-run, so {provider_says} is verbatim
+	// (§15.1 M6). Brief 14 A.
+	want := strings.ReplaceAll(strings.ReplaceAll(
+		generated.LLMErrorProviderMessagesQuoted["bad_model"],
+		"{provider}", providers.DisplayName("openrouter")), "{model}", "hook-model")
+	want = strings.ReplaceAll(want, "{provider_says}", "model not found")
 	p := f.errorPayload(t)
 	entry := f.errorEntry(t)
 	if p.Message != want || p.ProviderError == nil || p.ProviderError.Model != "hook-model" || entry.Content != want || entry.ErrorCode != "bad_model" {
@@ -163,7 +177,11 @@ func TestRouting1340_ReviewRouteCauseIsLiveOnly(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("route refusal did not end the turn")
 	}
-	const want = "OpenRouter cannot serve model m: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
+	// §13.2 (landing 2): the model_route_unavailable catalogue sentence with
+	// {provider} filled (wording 2026-10-22). Brief 14 A.
+	want := strings.ReplaceAll(
+		generated.LLMErrorProviderMessages["model_route_unavailable"],
+		"{provider}", providers.DisplayName("openrouter"))
 	p, entry := f.errorPayload(t), f.errorEntry(t)
 	wire := WireLLMError(p)
 	if p.Code != "model_route_unavailable" || p.Message != want || p.ProviderError == nil || p.ProviderError.Status != 0 || entry.Content != want || entry.ErrorCode != "model_route_unavailable" || !entry.ProviderMessage {

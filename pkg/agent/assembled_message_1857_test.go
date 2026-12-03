@@ -69,6 +69,13 @@ var am1857Facts = map[string]string{
 	"model":   "test-model-1857",
 	"n":       "7",
 	"minutes": "3",
+	// §13.2 (landing 2): the variant tables for network, provider_stalled and
+	// provider_error add {provider} {host} {reason} {fix} {provider_says}.
+	"provider":      "OpenRouter",
+	"host":          "openrouter.ai",
+	"reason":        "connection refused",
+	"fix":           "retry in a moment",
+	"provider_says": "the model is overloaded",
 }
 
 func am1857Fill(t *testing.T, template string, facts map[string]string) string {

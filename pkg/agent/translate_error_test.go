@@ -455,8 +455,13 @@ func TestUserMessages_SplitCodesAttributedToRealOwners(t *testing.T) {
 		"a credentials failure must say where the operator fixes it")
 	assert.Contains(t, strings.ToLower(UserMessageForCode(CodeAgentNotConfigured)), "workspace",
 		"an unconfigured agent must say what it is missing")
-	assert.Contains(t, strings.ToLower(UserMessageForCode(CodeNetwork)), "internet connection",
-		"an ambiguous failure must name where to look instead of assigning blame")
+	// §13.2 (landing 2): no message claims the internet is down — the
+	// ambiguous-failure copy names the model provider instead. Brief 14 A.
+	networkCopy := strings.ToLower(UserMessageForCode(CodeNetwork))
+	assert.NotContains(t, networkCopy, "internet connection",
+		"§13.2: no message claims the internet is down")
+	assert.Contains(t, networkCopy, "model provider",
+		"an ambiguous failure must name where the failure is instead of assigning blame")
 }
 
 // TestTranslateTurnError_AgentNotWorkspaceMember is the Deliverable-4

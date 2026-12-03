@@ -145,6 +145,15 @@ func reviewPartialApprovalDiscovery(t *testing.T) {
 	f := newStopHelperApprovalFixture(t)
 	parent := f.newChat(t)
 	f.startParent(t, parent)
+	// I-b ruling (brief 12 W9): hub-only delivery — the fixture's connection
+	// joins the chat's hub to receive the §13.2 partial Stop line. The hub
+	// bind alone is the production attach shape (one h.sessions entry under
+	// the user id plus hub membership); bindTestConnToSession would add a
+	// second map entry and broadcastRaw would then double-deliver every
+	// broadcast frame to this conn (the approval-race resolution count).
+	f.h.mu.Lock()
+	f.h.bindConnToSessionHubLocked(f.wc, parent)
+	f.h.mu.Unlock()
 	child := f.launch(t, parent, "ASK:child.txt")
 	good := f.awaitApproval(t, child)
 	grandchild := f.launch(t, child, "ASK:grandchild.txt")
@@ -188,6 +197,13 @@ func reviewApprovalRace(t *testing.T, approveWins bool) {
 	f := newStopHelperApprovalFixture(t)
 	parent := f.newChat(t)
 	f.startParent(t, parent)
+	// I-b ruling (brief 12 W9): hub-only delivery — the hub bind alone is
+	// the production attach shape (one h.sessions entry plus hub
+	// membership), so the settled Stop outcome line reaches the fixture's
+	// connection while every broadcast keeps single delivery.
+	f.h.mu.Lock()
+	f.h.bindConnToSessionHubLocked(f.wc, parent)
+	f.h.mu.Unlock()
 	child := f.launch(t, parent, "ASK:child.txt")
 	entry := f.awaitApproval(t, child)
 	var executions atomic.Int32
