@@ -106,7 +106,11 @@ type Store struct {
 	mu  sync.Mutex
 	// published is, per recipient, the highest store revision this store
 	// has read from or saved to that recipient's file: the floor a
-	// recovered document restarts above (recoveryRevision). Guarded by mu.
+	// recovered document restarts above (recoveryRevision, catchUpLocked).
+	// It lives in memory only, so it covers what this running process has
+	// seen: after a restart it starts empty, and a file restored from an
+	// older copy across a restart is not caught (known limit; a tab that
+	// reconnects then still holds its old floor). Guarded by mu.
 	published map[string]int64
 }
 
@@ -291,6 +295,9 @@ func (s *Store) loadForWrite(path, username string) (recipientDoc, error) {
 // revision means the file was deleted or replaced by an older copy outside
 // the store (the store never removes a recipient file); publishing it would
 // take the counter back, and every open tab would ignore the list (floor B).
+// The guarantee holds within one running process only: published is in
+// memory, so a deletion or restore combined with a restart is not detected
+// (known limit, see Store.published).
 // The document then restarts at the recovery revision, keeps whatever entries
 // it holds, and is saved once, with one ERROR. A failure to save is
 // ErrStoreUnwritable. Caller holds withFileLock.
@@ -661,12 +668,17 @@ func sweptMatch(sweep removal, kind, key string) bool {
 	return false
 }
 
-// markRead marks one entry read. ErrNotFound for an unknown id, an expired
-// one included; an entry that is already read is no change. swept is the
-// age sweep saved with the change.
+// markRead marks one entry read. ErrNotFound for an unknown id; an entry
+// that is already read is no change. swept is the age sweep saved with the
+// change. An entry the age sweep just removed is a write like deleting a
+// swept id (§8.5 "on every write"): the sweep is saved and its removal
+// carries the id, and no read change is returned.
 func (s *Store) markRead(username, id string, nowMs int64) (*Notification, removal, error) {
 	var out *Notification
-	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, _ removal) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, sweep removal) (bool, error) {
+		if sweptID(sweep, id) {
+			return true, nil
+		}
 		for i := range doc.Items {
 			it := &doc.Items[i]
 			if it.ID != id {
