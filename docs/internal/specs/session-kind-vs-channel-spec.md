@@ -4,6 +4,7 @@ Status: Draft
 
 - **Status detail:** Draft for test authoring, revised after grill round 1 (BLOCK; `/workspace/logs/1931/spec/grill-round1.md`; changes in `/workspace/logs/1931/spec/fix-round1-changelog.md`) and grill round 2 (BLOCK; `/workspace/logs/1931/spec/grill-round2.md`; changes in `/workspace/logs/1931/spec/fix-round2-changelog.md`). All founder decisions applied (2026-11-28 06:03Z); no conditional requirements remain.
 - **Date:** 2026-11-28
+- **Amendment 2026-12-03 (#2043):** what a redirected Main turn typed in a connector says and does when it ends (a person's Stop, shutdown, other ends, normal end, unreadable stop record), and a Stop while a redirect waits. New FR-032 to FR-039, Scenarios 24 to 31, T-40 to T-47, HO-12 to HO-14 and A11 to A13, in the section "Amendment 2026-12-03 (#2043): Stop on a redirected turn" before Evidence. No contract change.
 - **Issue:** #1931 (P0, open), "Mid-turn redirect is refused in every Main chat (channel main, no peer id)"
 - **Grounding ADR:** `/workspace/logs/1931/adr-session-kind-vs-channel.md` (see its 2026-11-28 amendment). D1-D4, D6, D7 as written. D5 replaced by the founder's Q1 answer (one-time script, no read-time clean-up). D8 kept, reworded for the script. D3's web-view corner fixed to today's behaviour (Q2); D3 extended for a Main redirect typed in a connector (FR-028). Architect review: `/workspace/logs/1931/architect-review.md`.
 - **Code read:** `origin/release/v0.1.1` at `ef6845a5d` (re-read 2026-11-28 after grill rounds 1 and 2). ⚠️ Correction (round 2, R2-N4): round 1 said only three cited files changed since `d9cfddc19`; that was wrong. `git diff --stat d9cfddc19 ef6845a5d -- <cited files>` lists eight: `.github/workflows/cross-platform.yml`, `.github/workflows/pr.yml`, `pkg/agent/loop.go`, `pkg/agent/turn.go`, `pkg/api/generated/openapi_types.gen.go`, `pkg/gateway/rest_sessions.go`, `src/lib/api/generated/openapi-types.ts`, `src/lib/api/sessions.ts` (plus `pkg/channels/discord/*` inside the cited `pkg/channels/` folder). None of these changes alters a fact this spec relies on; the moved locations are corrected below. Symbols (`file::symbol`) are the citation; line numbers are snapshot locators for `ef6845a5d` only. Read only; nothing built or run.
@@ -212,6 +213,7 @@ Acceptance (existing checks, no new test framework):
   - (a2) **Refused admission.** No turn runs and the not-applied notice (a4) is sent. Refusals under (a), eligibility and size gates come before any write. For a failed transcript append admission keeps its existing best-effort discard (it logs a failed discard, `connector_intake.go::admitBoundConnectorInputCtx` step 5); this spec claims no more than that.
   - (a3) **Captured, but the turn cannot start (grill R2-M1).** If admission succeeded and then `resolveMessageRoute` returns an error or `runRevivedOrdinaryTurn` returns false (shutdown closed intake; nothing ran), the branch MUST withdraw the request before the notice, with the mechanisms admission already uses after a failed append: `AgentLoop.settleRequest(id)` and `RequestLedger().Discard(M, id)`, id = the admitted `TranscriptEntryID`. The instruction's transcript entry stays (history; the notice says it was not applied). After a successful withdrawal, answering that id is refused (`addressing.Ledger.Resolve` returns `ErrDiscarded`) and sends nothing; a re-sent redirect is a new request with a new id. If `Discard` fails, the branch logs an error naming the session and request id, and the notice's cause says the instruction could not be withdrawn and an answer may still arrive in this chat (the request's captured route is this same chat, so no other chat can receive it).
   - (a4) **Notice content (grill R2-N1).** Every not-applied notice of this branch MUST be built from the original continuation (the raw instruction as typed, its channel and chat), never from the admitted copy, whose `Content` is the model envelope. The cause passed to `stop_redirect_root.go::reportUndeliveredOrdinaryRedirect` MUST be curated text only: admission's refusal text, "the instruction could not be started", or that text plus "and could not be withdrawn; an answer may still arrive here". The diagnostic error (paths, pair ids, store errors) is logged separately and never put in the notice, as `loop.go::admitAndDispatch` already does for normal intake. The notice stays a plain outbound to the chat that typed the redirect (today's notice behaviour), never to another sender.
+  - (a5) **Amendment 2026-12-03 (#2043):** (a3) and (a4) cover only an instruction whose turn never started. Once the turn has started, how its end is reported (and that "not applied" is no longer sent) is decided by FR-032 to FR-037 in "Amendment 2026-12-03 (#2043)".
   - (b) The answer reaches the connector only through the existing answer path (`answer_request` / `send_message reply_to` → `AddressRouter.Reply` → `replyViaConnector`, whose `Return` route is checked again at the final send).
   - (c) **Two outcomes, the Main default-send refusal unchanged (grill R2-M3).** (c1) *Successful addressed answer:* when the continued turn calls the real `answer_request` tool (or `send_message reply_to`) with the request id, exactly one outbound goes to the captured chat with `Return.RequestID` = that id; closing text of the same round is not published and raises no refusal, because `loop_publish.go::publishResponseIfNeeded` returns on the message tool's sent marker before the Main check (`tools/message_address.go::MessageTool.executeReplyFormWithMedia` sets it; `answer_request` uses the same `MessageTool`, `loop_wire.go::registerCoreTools`). (c2) *Plain-only answer:* with no successful addressed send in the round, nothing reaches any connector and the existing refusal happens exactly once (error frame + refusal note; `TestMainConnectorDefaultSend_RefusedOnceWithNote` unchanged).
   - (d) No change to `pkg/channels`, to `RequestRedirectByChannelChat`'s signature, or to redirect route selection. Accepted limits of reusing the control's arguments: the capture has no platform message id (the answer is not threaded as a reply) and no display name (the sender label reads "a sender on <instance>").
@@ -742,6 +744,216 @@ Run on a Fly test instance seeded with a copy of legacy-style sessions (Main `ch
 | A6 | Python 3 on the live Mac and the exact home path | ❓ Mac squad checks before HO-10 on live; stop and report if Python is missing |
 | A7 | Per-agent legacy session folders (`<agent home>/sessions`) | Not scanned: they are converted into the shared store at boot (`loop_construct.go:40-75`); the script scans `<home>/sessions` only |
 | A8 | Founder note's premise "old `main` not recognised by the rule" | Does not hold under D2 (rule keys on `type`); order rule kept for API truth and to stop a running build overwriting the change. Shown by T-02 `legacy_main_label`, T-20 (legacy Main) and T-21 (stored `"main"` in the API); no hands-on start before the script (former HO-11 dropped: it contradicted FR-026) |
+
+## Amendment 2026-12-03 (#2043): Stop on a redirected turn
+
+- **Amended:** 2026-12-03 by the Team B architect, from the Chief Architect brief on #2043 (comment "Chief Architect brief: #2043, Stop on a redirected chat turn", founder Q62 B, 1 Dec 2026). Cases 1-6 below are that brief's cases 1-6, in its order, with nothing added. Everything earlier in this spec stays in force; where this block and FR-028 (a3)/(a4) meet, this block decides what happens **after** the redirected turn has started, and (a3)/(a4) keep deciding what happens when it never started.
+- **Code read:** `origin/release/v0.1.1` at `f5fa94e1d`. Symbols (`file::symbol`) are the citation; line numbers are snapshot locators for `f5fa94e1d` only. Read only; nothing built or run.
+- **Contract:** no change. No wire shape, schema, frame, setting, stored field or new store. The lines below are plain outbound chat text (`bus.OutboundMessage.Content`) to the chat that typed the redirect, like today's not-applied notice; they are not new `LLMError` codes. The message catalogue the #1931 CI guard reads (`contracts/components/schemas/LLMError.yaml` `x-user-messages`, read through `translate_error.go::UserMessageForCode`; guard `pkg/gateway/websocket_redirect_main_1931_test.go::require1931OnlyStoppedTurnError`, commit `17ded3354`) is unchanged and is **used**: the error reason in L-3 is that catalogue's text for the turn's error (`translate_error.go::userVisibleTurnError`), and `turn_canceled` stays the only stop error frame. The fixed sentences of table L are Go constants next to `mainRedirectNotWithdrawnTail`.
+- **Plain English.** When a person redirects the agent's main conversation from a connector chat (for example Telegram) and the redirected work then ends, that chat now hears the truth in one line: you stopped it; the server shut down; something else ended it (and why); or nothing at all when it simply finished. A stopped instruction is never answered later. A Stop pressed while the redirect is still waiting for the old turn to end cancels the instruction, in a web chat as well as in a connector chat.
+
+### Where the problem is (code facts this amendment relies on)
+
+| Fact | Evidence (`f5fa94e1d`) | Label |
+|---|---|---|
+| The false "Redirect was not applied … Send it again." after a Stop comes only from the FR-028 path: the admitted instruction's turn runs with an `onFailed` hook that withdraws and reports every error as "not started", a person's Stop included | `stop_redirect_main_connector.go::continueMainConnectorRedirect` (`onFailed`, lines 64-72) → `::withdrawMainConnectorRedirect` (cause `mainRedirectNotStarted`) → `stop_redirect_root.go::reportUndeliveredOrdinaryRedirect` | ✅ read |
+| `onFailed` runs only when the turn returns an error or panics, never on a normal end | `revive_support.go::runRevivedOrdinaryTurnNotifying` (doc comment lines 140-147; error call line 271; panic call line 219) | ✅ read |
+| A web-chat redirect does not use the hook: once its new turn started, an error is an ordinary turn error | `stop_redirect_root.go::continueOrdinaryAfterStop` (non-Main branch calls `runRevivedOrdinaryTurn` with no hook, lines 177-185) | ✅ read |
+| The stored stop record says whether the chat was stopped, by whom and why | `pkg/session/lifecycle_edge.go::LifecycleRecord.Stopped`, `::StopNote` (`By`, `Cause`), `::StopActorFromPrincipal` (`"human:<id>"` / `"agent:<id>"`), `::StopActorSystem` (`"system"`), `::StopActorRestart` (`"restart"`) | ✅ read |
+| `receiverStopped` treats an unreadable record as stopped (right for holding a request, wrong for discarding one) | `request_reminder.go::receiverStopped` (lines 182-190) | ✅ read |
+| The redirect waits for the old turn to end, then starts the new turn with no check for a Stop that arrived during the wait (the brief's case 6 "❓": confirmed by reading) | `stop_redirect_root.go::continueOrdinaryAfterStop` (wait loop lines 142-152, then transcript, FR-028 branch, new turn) | ✅ read; not run (T-46 RED shows it) |
+| A reminder is an owner wake, and owner-wake admission refuses a stopped chat and an in-flight Stop | `request_reminder.go::remindUnansweredRequests`; `ordinary_execution_admission.go::admitOrdinarySessionExecution` lines 175-177 (`inboundStopFenceInFlight`) and 178-185 (F8, `errOwnerWakeRetained` when `State == LifecycleStopped`) | ✅ read |
+| A reminder can only take a request still in the in-memory pending set; settling removes it | `request_reminder.go::takeUnansweredRequests` (ranges `pendingRequests`), `::settleRequest` | ✅ read |
+| The catalogue text of a turn error is available as one sentence | `translate_error.go::userVisibleTurnError` (curated text, else `TranslateTurnError(err).Message`) | ✅ read |
+| Team A's unlanded try (`1dfb15efc`) added a normal-end call of the hook and `mainRedirectTurnEnded`, but decided "stopped" from the error type and by `receiverStopped` | `git show 1dfb15efc:pkg/agent/stop_redirect_main_connector.go` (`mainRedirectTurnEnded`), `:pkg/agent/revive_support.go` (`onFailed(nil)`) | ✅ read |
+
+### Requirements
+
+- **FR-032 (the one rule: decide by the stored stop record, never by the error).** When the turn of an admitted FR-028 instruction ends, in any way, the system MUST read Main M's lifecycle record once and classify it as exactly one of:
+  - **stopped by a person:** the record is stopped (`LifecycleRecord.Stopped()`) and its `StopNote.By` is a person (`"human:<id>"`);
+  - **stopped, not by a person:** the record is stopped and `StopNote` is missing or its `By` is anything else (`"agent:<id>"`, `"system"`, `"restart"`, another value);
+  - **not stopped:** the record is not stopped, or there is none (`session.ErrLifecycleNotFound`);
+  - **unreadable:** any other read error.
+
+  Only a stop accepted after the new turn started counts: the redirect's own stop, already on the record when the turn is started, does not make the record "stopped" for this decision (the build compares with a reading taken when it starts the turn). The error type (`ErrTurnCanceled`, `context.Canceled`, any other) MUST NOT decide any case. `receiverStopped` MUST NOT be used for this decision. The decision lives in one function next to the hook (`mainRedirectTurnEnded`, the name used in `1dfb15efc`), called from the existing hook of `runRevivedOrdinaryTurnNotifying` (today `onFailed`; the build may rename it). That runner MUST also call the hook after a normal end, with no error (as `1dfb15efc` does), and publish nothing of the turn's own when the hook reports it handled the end; a caller without a hook is unchanged. A request that is no longer open when the hook runs (already answered or settled) MUST be left alone, and nothing is sent (unchanged).
+
+- **FR-033 (case 1: a person's Stop, wherever it was pressed).** When the record is **stopped by a person**, whatever the turn returned (an error, a normal end, a normal end with text), the system MUST withdraw the request (FR-035) and send line L-1 to the chat that typed the redirect. Never L-0, never a reminder, never a later answer, and the request is not delivered again when M runs again. The line goes to the typing chat even when the Stop was pressed there too (a person may then see "Stopped" twice); there is no "where was Stop pressed" logic.
+
+- **FR-034 (cases 2, 3, 4 and 5).**
+  - **Case 2, shut down:** record **not stopped**, the turn returned an error, and the loop is shutting down (its run context, `revive_support.go::inboundRunContext`, is cancelled): withdraw (FR-035) and send L-2. Sending is best effort: the outbound may be lost if the bus is already closed. The request is in memory only and would not survive the restart anyway.
+  - **Case 3, ended by something other than a person:** record **stopped, not by a person** (whatever the turn returned): withdraw (FR-035) and send L-3 with reason C-b or C-c. Record **not stopped**, the turn returned an error, and the loop is not shutting down: withdraw and send L-3 with reason C-a.
+  - **Case 4, normal end, not stopped:** record **not stopped** and no error: no new behaviour. The hook does nothing; the request works like every captured request (answered, or the existing one reminder).
+  - **Case 5, record unreadable:** log a WARN naming M, the request id and the read error, then act as case 4 when the turn ended normally, or as case 3 with reason C-a when it returned an error (also during shutdown). Never a silent withdrawal. If M is in fact stopped, a later reminder for the still-open request is refused by owner-wake admission (`ordinary_execution_admission.go` lines 175-185, cited above), so no turn answers it.
+
+- **FR-035 (withdrawal and its order).** Every withdrawal in FR-033/FR-034 MUST, in this order: (1) settle the request in memory (`settleRequest`), so no reminder taken after this point can find it; (2) discard it from M's ledger (`RequestLedger().Discard(M, id)`); (3) send the case's one line. If the ledger is missing or `Discard` fails, the request stays settled in memory, an error is logged naming M, the request id and the error (never log only), and the line gains sentence W from table L. A reminder that took the request in the short window before step (1) produces an owner wake that admission refuses on a stopped M (case 1 and stopped case 3), cited in FR-034; T-45 pins both the order and that refusal.
+
+- **FR-036 (case 6: a second Stop while the redirect waits; both paths).** When a Stop for the redirected chat is accepted after the redirect's own stop and before the new turn starts, the redirect MUST drop the instruction when its wait ends, before any write: no transcript entry (web path), no capture (FR-028 path), no turn. It MUST send L-6 to the chat that typed the redirect (web chat or connector chat), and nothing else. The signal is the accepted Stop itself: the Stop path marks a redirect that is waiting on that chat as dropped, in memory for the length of the wait only (no stored field, no setting, nothing that outlives the wait), and the redirect checks the mark when its wait ends. The redirect's own stop never marks it, and one redirect does not drop another that is already waiting (both run, as today). No timer and no error type decides it. A Stop that lands after the new turn has started is case 1 (FR-028 path) or an ordinary stopped turn (web path).
+
+- **FR-037 ("not applied" only where it is true).** L-0 MUST be sent only when the instruction never started: the wait failed (deadline or shutdown during the wait), the web transcript write failed, admission refused, routing failed, or the turn could not be admitted (FR-028 (a2)/(a3)/(a4), unchanged text and causes). After the new turn has started, L-0 MUST NOT be sent for any end of that turn.
+
+- **FR-038 (unchanged around it).** `redirectProvenance` (S1) and the #2024 origin rule MUST be unchanged; the diff of `redirectProvenance` is empty. No contract file changes (`git diff --stat -- contracts/ pkg/api/generated/ src/lib/api/generated/` empty for this amendment). Web-chat redirects keep their ordinary turn errors after their turn started (only case 6 changes them).
+
+- **FR-039 (user guide).** `docs/using-omnipus-ui.md`, section "Stop and redirect commands" (line 347 on `f5fa94e1d`), paragraph "Where the redirected answer appears", MUST gain a few sentences, checked by the docs verifier against FR-033, FR-034 and FR-036: if you stop a redirected instruction, the connector chat that sent it says "Your instruction was stopped." and the instruction is not answered later; if the server shuts down or something else ends it first, that chat says so and asks you to send it again; pressing Stop again before the redirected instruction has started cancels it, and the chat says "Stopped. Your instruction was not run." (DOC-3)
+
+### L: the exact lines (voice: `.claude/skills/omnipus-voice/SKILL.md`; chat surface)
+
+Each line is sent as one message: its sentences joined by single spaces, in the order shown. W is added only when the withdrawal fails (FR-035), right after the opening sentence(s) and before "Send it again.".
+
+| ID | Case | Line (exact) | With W |
+|---|---|---|---|
+| L-0 | Never started (FR-037) | Unchanged: `Redirect was not applied: <cause>. Your instruction was:\n<instruction>\nSend it again.` | Unchanged (FR-028 (a3), cause plus `mainRedirectNotWithdrawnTail`) |
+| L-1 | 1, a person's Stop | `Your instruction was stopped.` | `Your instruction was stopped. It could not be withdrawn, so an answer may still arrive here.` |
+| L-2 | 2, shut down | `I was shut down before your instruction finished. Send it again.` | `I was shut down before your instruction finished. It could not be withdrawn, so an answer may still arrive here. Send it again.` |
+| L-3 | 3 (and 5 with an error) | `Your instruction did not finish. <reason from table C> Send it again.` | `Your instruction did not finish. <reason> It could not be withdrawn, so an answer may still arrive here. Send it again.` |
+| L-6 | 6, Stop before the start | `Stopped. Your instruction was not run.` | n/a (nothing was captured or written) |
+| W | Withdrawal failed | `It could not be withdrawn, so an answer may still arrive here.` | |
+
+**C: reasons for L-3 (closed list).** Only these appear in a connector chat; diagnostics (raw error text, paths, ids, the raw `StopNote.By`) go to the log only, as FR-028 (a4) rules, because a connector chat may be read by people outside the operator's own screen.
+
+| ID | When | Reason (exact) |
+|---|---|---|
+| C-a | Not stopped (or record unreadable) and the turn returned an error | The catalogue sentence for that error (`translate_error.go::userVisibleTurnError`), with a final period added if it has none; `No reason was given.` when that is empty |
+| C-b | Stopped, `StopNote.By` is an agent (`agent:<id>`) | `An agent stopped it.` |
+| C-c | Stopped, `StopNote` missing or `By` is `system`, `restart` or any other non-person value | `It was stopped automatically.` |
+
+**Wording against the brief, the voice skill and the backend developer.** The backend developer's constants (`/workspace/wt/chat-effort-be/pkg/agent/stop_redirect_turn_end.go`, uncommitted on 2026-12-03 at 09:00Z; `be-report.md` still "pending" then) are the words in table L; this spec uses them unchanged.
+
+| Brief's example | Line here | Why it differs from the brief |
+|---|---|---|
+| "Your instruction was stopped." | L-1, same | none |
+| "Omnipus shut down before your instruction finished. Send it again." | L-2 `I was shut down before your instruction finished. Send it again.` | Voice rule 1: in a chat "Omnipus" never acts, the agent speaks as "I". Matches the agreed `turn_canceled` shutdown variant "This reply stopped because I was shut down." (`notifications-and-chat-system-messages-wording-2026-10-22.md` line 32) |
+| "Your instruction did not finish: <curated cause>. Send it again." | L-3 `Your instruction did not finish. <reason> Send it again.` | The reason for an error is the catalogue's own full sentence (voice rule 3: show what is known, curated), so it stands as its own sentence instead of after a colon |
+| "… add the existing tail `mainRedirectNotWithdrawnTail`" | W as a separate sentence, same meaning | The tail is a clause written for L-0's cause ("the instruction could not be started and could not be withdrawn …"). Appended to L-1, L-2 or L-3 it would attach to the wrong subject ("I was shut down … and could not be withdrawn"). W keeps its two facts in a sentence of its own; L-0 keeps the tail unchanged |
+| "Stopped. Your instruction was not run." | L-6, same | none |
+
+Known wording risk (A13): a catalogue sentence in C-a can carry its own advice (for example "Retry — …"), so L-3 may then hold two ways forward (voice rule 7). Accepted for this hotfix; the catalogue is not changed here.
+
+### Edge cases (added)
+
+| Situation | Expected |
+|---|---|
+| The person presses Stop in the Main's web view while the redirected turn runs | Case 1: L-1 to the connector chat; the web view shows today's `turn_canceled` notice; no reminder, no later answer |
+| The person types `/stop` in the connector chat while the redirected turn runs | Case 1, same as above |
+| The Stop lands while tools run and the turn then ends normally, with or without text | Case 1 (the record decides, not the normal end); the turn's text is not published |
+| Shutdown cancels the redirected turn | Case 2: L-2, best effort |
+| A Stop of M by an agent (another agent's cancel naming M) | Case 3, C-b |
+| A goal-loop or system stop of M | Case 3, C-c |
+| The turn fails with a provider error, M not stopped | Case 3, C-a (the catalogue sentence of that error) |
+| Record unreadable, normal end | Case 4 behaviour plus a WARN log; the request stays open |
+| Record unreadable, error | Case 3, C-a, plus a WARN log |
+| Discard fails in case 1, 2 or 3 | That line with W; error log; settled in memory, so no reminder; a restart can still deliver it from the ledger, which W says |
+| A second Stop while the redirect waits for the old turn | Case 6: L-6, nothing written, no turn (web and connector) |
+| Two redirects in a row on the same chat | Unchanged: the second redirect's own stop does not drop the first (both run) |
+| The request was already answered before the turn ended | Nothing (FR-032 last sentence) |
+
+### BDD scenarios (added)
+
+#### Scenario 24: A person's Stop on a redirected Main turn says it was stopped, never "not applied"
+**Traces to:** US-1, FR-032, FR-033 · **Category:** Error Path (#2043 reproduction)
+- **Given** a bound Main M of pair A on `telegram.a`, and `/stop-redirect check the logs` typed in `tg-chat-42` has started its new turn as a captured request
+- **When** the person presses Stop for M in the web view (subtest `web_stop`) or types `/stop` in `tg-chat-42` (subtest `connector_stop`)
+- **Then** `telegram.a` / `tg-chat-42` receives exactly one line from this redirect, `Your instruction was stopped.`, and no line containing `Redirect was not applied`
+- **And** the request is discarded in M's ledger and answering its id is refused; no reminder for it is admitted as a turn; nothing more reaches `tg-chat-42` when M later runs again
+
+#### Scenario 25: A Stop that lands while tools run, followed by a normal end
+**Traces to:** FR-032, FR-033 · **Category:** Edge Case (round-5 findings 1 and 4)
+- **Given** the redirected turn of Scenario 24 is running a tool
+- **When** the person presses Stop and the turn then ends normally with closing text
+- **Then** the outcome is exactly Scenario 24's (one L-1, request withdrawn, no L-0, no reminder), and the closing text is not published
+
+#### Scenario 26: Shutdown in the middle of the redirected turn
+**Traces to:** FR-034 case 2 · **Category:** Error Path
+- **Given** the redirected turn of Scenario 24 is running and M is not stopped
+- **When** the gateway shuts down (the loop's run context is cancelled, which ends the turn with an error)
+- **Then** the request is withdrawn, and `I was shut down before your instruction finished. Send it again.` is published to `tg-chat-42` (the test asserts the publish on the bus; delivery after shutdown is best effort)
+
+#### Scenario Outline 27: Ended by something other than a person
+**Traces to:** FR-034 case 3, table C · **Category:** Error Path
+- **Given** the redirected turn of Scenario 24 is running
+- **When** it ends by `<end>`
+- **Then** the request is withdrawn and `tg-chat-42` receives exactly `<line>`
+
+| end | line |
+|---|---|
+| a provider error whose catalogue sentence is S, M not stopped | `Your instruction did not finish. S Send it again.` (S taken from `UserMessageForCode` for the error's code, as the test's oracle) |
+| a Stop of M by an agent principal | `Your instruction did not finish. An agent stopped it. Send it again.` |
+| a system stop of M (`StopNote.By` = `system`) | `Your instruction did not finish. It was stopped automatically. Send it again.` |
+
+#### Scenario 28: A normal end stays as today
+**Traces to:** FR-034 case 4 · **Category:** Happy Path (regression)
+- **Given** the redirected turn ends normally without answering, M not stopped
+- **Then** no line from this amendment is sent; the request stays open and gets the existing one reminder
+
+#### Scenario Outline 29: Unreadable stop record
+**Traces to:** FR-034 case 5 · **Category:** Error Path (round-5 finding 2)
+- **Given** M's lifecycle record cannot be read when the redirected turn ends by `<end>`
+- **Then** a WARN log names M and the request id, and `<outcome>`
+
+| end | outcome |
+|---|---|
+| a normal end | the request stays open (no withdrawal, no line) |
+| a provider error with catalogue sentence S | the request is withdrawn and `Your instruction did not finish. S Send it again.` is sent |
+
+#### Scenario 30: The withdrawal fails after a person's Stop
+**Traces to:** FR-035 · **Category:** Error Path (round-5 finding 3)
+- **Given** Scenario 24, and M's ledger holds one newline-terminated unreadable line (T-25's `withdraw_fails` seam)
+- **When** the person presses Stop
+- **Then** `tg-chat-42` receives `Your instruction was stopped. It could not be withdrawn, so an answer may still arrive here.`, an error log names M and the request id, and no reminder takes the request (it is settled in memory)
+
+#### Scenario 31: A second Stop while the redirect waits for the old turn
+**Traces to:** FR-036 · **Category:** Edge Case (brief case 6)
+- **Given** a turn of `<chat>` is running and is held in its stopping state (`r2HoldStopFence`), and `/stop-redirect check the logs` has been accepted for it
+- **When** the person presses Stop for `<chat>` again before the old turn has ended, then the old turn ends
+- **Then** no new turn runs, no transcript entry and no capture holds the instruction, and `<reply chat>` receives exactly `Stopped. Your instruction was not run.`
+
+| chat | reply chat |
+|---|---|
+| a web chat | that web chat |
+| bound Main M, redirect typed in `tg-chat-42` | `telegram.a` / `tg-chat-42` |
+
+### Tests (added; RED on `origin/release/v0.1.1`, from real stop paths, never hand-built errors)
+
+| ID | Name (placeholder; the test author names the real tests) | Scenario | What it drives | Why it fails today |
+|---|---|---|---|---|
+| T-40 | `TestRedirect2043_PersonStopSaysStopped` (subtests `web_stop`, `connector_stop`) | 24 | Real web Stop of M, and a real `/stop` from `tg-chat-42` through the channel control | Today L-0 "Redirect was not applied … could not be started" is sent |
+| T-41 | `TestRedirect2043_StopDuringToolsThenNormalEnd` | 25 | Real Stop while a scripted tool call runs; turn returns normally | Today the hook is not called on a normal end: no line, request left open, reminder later |
+| T-42 | `TestRedirect2043_ShutdownMidTurn` | 26 | Real shutdown (the loop's run context cancelled, intake closed) | Today L-0 |
+| T-43 | `TestRedirect2043_EndedByNonPerson` (3 rows) | 27 | Provider error from the scripted provider; agent-principal Stop through the steer cancel path; system stop note written by the real writer | Today L-0 for errors; nothing for a normal end |
+| T-44 | `TestRedirect2043_UnreadableRecord` (2 rows) | 29 | Lifecycle record made unreadable on disk before the turn ends | Today an error withdraws with L-0; no WARN |
+| T-45 | `TestRedirect2043_WithdrawFailsAndReminderOrder` | 30, FR-035 order | T-25's ledger seam plus a second real turn of M ending right after the redirected turn | Today L-0 with "could not be started"; the order is not pinned |
+| T-46 | `TestRedirect2043_SecondStopWhileWaiting` (2 rows, plus a row where a second redirect follows the first and both run) | 31 | `r2HoldStopFence`, then a second real Stop (or redirect), then release | Today the new turn runs anyway |
+| T-47 | Regression: `TestRedirect2043_NormalEndUnchanged` | 28 | Normal end, not stopped | Passes today; must still pass |
+
+Must still pass unchanged: T-25 `TestRedirect1931_MainConnectorRedirectNotStartedIsWithdrawn` (L-0 for "not started"), every `TestStopRedirectRoot_G2_*`, `TestMainConnectorDefaultSend_*`, and the callers of `pkg/gateway/websocket_redirect_main_1931_test.go::require1931OnlyStoppedTurnError` (only `turn_canceled` error frames).
+
+### Hands-on (added)
+
+| ID | Steps | Expected | Traces to |
+|---|---|---|---|
+| HO-12 | Main via a bound Telegram: start a long turn, type `/stop-redirect <text>` in Telegram, wait until the new turn works, press Stop in the web view | Telegram shows `Your instruction was stopped.` once and never "Redirect was not applied"; no answer to that instruction arrives later, also after another message to the agent | FR-033 |
+| HO-13 | Same, but type `/stop` in Telegram instead | Same as HO-12 | FR-033 |
+| HO-14 | Web chat: start a long turn, `/stop-redirect <text>`, press Stop again at once | The chat says `Stopped. Your instruction was not run.`; no new turn | FR-036 |
+
+### Traceability (added)
+
+| Requirement | Scenarios | Tests | Docs |
+|---|---|---|---|
+| FR-032 | 24, 25, 27, 29 | T-40, T-41, T-43, T-44 | DOC-3 |
+| FR-033 | 24, 25 | T-40, T-41, HO-12, HO-13 | DOC-3 |
+| FR-034 | 26, 27, 28, 29 | T-42, T-43, T-44, T-47 | DOC-3 |
+| FR-035 | 30 | T-45 | DOC-3 (W itself says an answer may still arrive) |
+| FR-036 | 31 | T-46, HO-14 | DOC-3 |
+| FR-037 | 24 (no L-0), 5e (unchanged) | T-40, T-25 unchanged | none: wording of L-0 unchanged |
+| FR-038 | none (unchanged parts) | `redirectProvenance` diff empty; contract diff empty (reviewer shell check) | none: no user-visible change |
+| FR-039 | none | Docs verifier (DOC-3) | `docs/using-omnipus-ui.md` "Stop and redirect commands" |
+
+### Points for the Chief Architect's check
+
+| ID | Point | Proposal |
+|---|---|---|
+| A11 | Case 6 needs a signal the brief did not name. The stored record may show nothing new for a Stop on a turn that is already stopping (`StopNote.Seq` is stamped from the generation). FR-036 uses the accepted Stop itself, marking the waiting redirect in memory for the length of the wait | Accept as "no new state" in the brief's sense (nothing stored, nothing outlives the wait), or rule otherwise |
+| A12 | The brief's "into the message catalogue the #1931 CI guard reads": the catalogue (`LLMError.yaml` `x-user-messages`) holds error-frame codes; adding chat lines there would be a contract change, which the brief also rules out | The catalogue supplies L-3's error reason (C-a); the fixed lines stay Go constants. Confirm |
+| A13 | W replaces the brief's "existing tail" in the new lines (grammar, table above); a C-a catalogue sentence may bring its own advice next to "Send it again." | Accept both for the hotfix |
 
 ## Evidence
 
