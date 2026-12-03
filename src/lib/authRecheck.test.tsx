@@ -38,8 +38,10 @@ const mockForceLogout = vi.fn()
 // forceLogout's own guard (authLogout.ts) debounces the teardown: repeated
 // dispatches land as one sign-out. The double mirrors that documented seam
 // contract, so the rows count SIGN-OUTS, not raw dispatches through a
-// guard-stripped double. Reset per row in beforeEach.
-let logoutDispatched = false
+// guard-stripped double (queryClient fires it from the recheck AND from
+// handleAuthError's verdict branch; the real guard absorbs the second).
+// The guard reads the mock's own call list — mock-prefixed, so vitest hoists
+// it with vi.mock; beforeEach's mockReset reopens the guard per row.
 
 vi.mock('@/routes/authValidation', () => ({
   checkTokenValidity: () => mockCheckTokenValidity(),
@@ -54,8 +56,7 @@ vi.mock('@/lib/authLogout', async (importOriginal) => {
   return {
     ...actual,
     forceLogout: (...args: unknown[]) => {
-      if (logoutDispatched) return
-      logoutDispatched = true
+      if (mockForceLogout.mock.calls.length > 0) return
       mockForceLogout(...args)
     },
   }
@@ -116,7 +117,6 @@ beforeEach(() => {
   mockCheckTokenValidity.mockReset()
   mockResetTokenValidationCache.mockReset()
   mockForceLogout.mockReset()
-  logoutDispatched = false
   mockCheckTokenValidity.mockResolvedValue('ok')
   // The planted-cookie recheck dedup key must not leak between rows.
   window.sessionStorage.clear()
