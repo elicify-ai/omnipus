@@ -8245,6 +8245,7 @@ func (e PackageImportPreviewManifestFormat) Valid() bool {
 
 // Defines values for PackageImportPreviewManifestScope.
 const (
+	PackageImportPreviewManifestScopeAgents    PackageImportPreviewManifestScope = "agents"
 	PackageImportPreviewManifestScopeCustom    PackageImportPreviewManifestScope = "custom"
 	PackageImportPreviewManifestScopeSystem    PackageImportPreviewManifestScope = "system"
 	PackageImportPreviewManifestScopeWorkspace PackageImportPreviewManifestScope = "workspace"
@@ -8253,6 +8254,8 @@ const (
 // Valid indicates whether the value is a known member of the PackageImportPreviewManifestScope enum.
 func (e PackageImportPreviewManifestScope) Valid() bool {
 	switch e {
+	case PackageImportPreviewManifestScopeAgents:
+		return true
 	case PackageImportPreviewManifestScopeCustom:
 		return true
 	case PackageImportPreviewManifestScopeSystem:
@@ -8320,6 +8323,7 @@ func (e PackageManifestFormat) Valid() bool {
 
 // Defines values for PackageManifestScope.
 const (
+	PackageManifestScopeAgents    PackageManifestScope = "agents"
 	PackageManifestScopeCustom    PackageManifestScope = "custom"
 	PackageManifestScopeSystem    PackageManifestScope = "system"
 	PackageManifestScopeWorkspace PackageManifestScope = "workspace"
@@ -8328,11 +8332,31 @@ const (
 // Valid indicates whether the value is a known member of the PackageManifestScope enum.
 func (e PackageManifestScope) Valid() bool {
 	switch e {
+	case PackageManifestScopeAgents:
+		return true
 	case PackageManifestScopeCustom:
 		return true
 	case PackageManifestScopeSystem:
 		return true
 	case PackageManifestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PendingRestartEntryReason.
+const (
+	PendingRestartEntryReasonApplyFailed     PendingRestartEntryReason = "apply_failed"
+	PendingRestartEntryReasonRestartRequired PendingRestartEntryReason = "restart_required"
+)
+
+// Valid indicates whether the value is a known member of the PendingRestartEntryReason enum.
+func (e PendingRestartEntryReason) Valid() bool {
+	switch e {
+	case PendingRestartEntryReasonApplyFailed:
+		return true
+	case PendingRestartEntryReasonRestartRequired:
 		return true
 	default:
 		return false
@@ -9440,6 +9464,123 @@ func (e ProbeProviderResponseValidationOutcome) Valid() bool {
 	case ProbeProviderResponseValidationOutcomeUnreachable:
 		return true
 	case ProbeProviderResponseValidationOutcomeValid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramConnectionState.
+const (
+	ProgramConnectionStateCheckFailed     ProgramConnectionState = "check_failed"
+	ProgramConnectionStateChecking        ProgramConnectionState = "checking"
+	ProgramConnectionStateConnected       ProgramConnectionState = "connected"
+	ProgramConnectionStateNotConnected    ProgramConnectionState = "not_connected"
+	ProgramConnectionStateSavedNotChecked ProgramConnectionState = "saved_not_checked"
+)
+
+// Valid indicates whether the value is a known member of the ProgramConnectionState enum.
+func (e ProgramConnectionState) Valid() bool {
+	switch e {
+	case ProgramConnectionStateCheckFailed:
+		return true
+	case ProgramConnectionStateChecking:
+		return true
+	case ProgramConnectionStateConnected:
+		return true
+	case ProgramConnectionStateNotConnected:
+		return true
+	case ProgramConnectionStateSavedNotChecked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramEntryConnectionState.
+const (
+	ProgramEntryConnectionStateCheckFailed     ProgramEntryConnectionState = "check_failed"
+	ProgramEntryConnectionStateChecking        ProgramEntryConnectionState = "checking"
+	ProgramEntryConnectionStateConnected       ProgramEntryConnectionState = "connected"
+	ProgramEntryConnectionStateNotConnected    ProgramEntryConnectionState = "not_connected"
+	ProgramEntryConnectionStateSavedNotChecked ProgramEntryConnectionState = "saved_not_checked"
+)
+
+// Valid indicates whether the value is a known member of the ProgramEntryConnectionState enum.
+func (e ProgramEntryConnectionState) Valid() bool {
+	switch e {
+	case ProgramEntryConnectionStateCheckFailed:
+		return true
+	case ProgramEntryConnectionStateChecking:
+		return true
+	case ProgramEntryConnectionStateConnected:
+		return true
+	case ProgramEntryConnectionStateNotConnected:
+		return true
+	case ProgramEntryConnectionStateSavedNotChecked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramEntryKind.
+const (
+	ProgramEntryKindCustom ProgramEntryKind = "custom"
+	ProgramEntryKindPreset ProgramEntryKind = "preset"
+)
+
+// Valid indicates whether the value is a known member of the ProgramEntryKind enum.
+func (e ProgramEntryKind) Valid() bool {
+	switch e {
+	case ProgramEntryKindCustom:
+		return true
+	case ProgramEntryKindPreset:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramListEntriesConnectionState.
+const (
+	ProgramListEntriesConnectionStateCheckFailed     ProgramListEntriesConnectionState = "check_failed"
+	ProgramListEntriesConnectionStateChecking        ProgramListEntriesConnectionState = "checking"
+	ProgramListEntriesConnectionStateConnected       ProgramListEntriesConnectionState = "connected"
+	ProgramListEntriesConnectionStateNotConnected    ProgramListEntriesConnectionState = "not_connected"
+	ProgramListEntriesConnectionStateSavedNotChecked ProgramListEntriesConnectionState = "saved_not_checked"
+)
+
+// Valid indicates whether the value is a known member of the ProgramListEntriesConnectionState enum.
+func (e ProgramListEntriesConnectionState) Valid() bool {
+	switch e {
+	case ProgramListEntriesConnectionStateCheckFailed:
+		return true
+	case ProgramListEntriesConnectionStateChecking:
+		return true
+	case ProgramListEntriesConnectionStateConnected:
+		return true
+	case ProgramListEntriesConnectionStateNotConnected:
+		return true
+	case ProgramListEntriesConnectionStateSavedNotChecked:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ProgramListEntriesKind.
+const (
+	ProgramListEntriesKindCustom ProgramListEntriesKind = "custom"
+	ProgramListEntriesKindPreset ProgramListEntriesKind = "preset"
+)
+
+// Valid indicates whether the value is a known member of the ProgramListEntriesKind enum.
+func (e ProgramListEntriesKind) Valid() bool {
+	switch e {
+	case ProgramListEntriesKindCustom:
+		return true
+	case ProgramListEntriesKindPreset:
 		return true
 	default:
 		return false
@@ -11027,6 +11168,7 @@ const (
 	SecretNameEntryKindChannelCredential SecretNameEntryKind = "channel_credential"
 	SecretNameEntryKindMailboxPassword   SecretNameEntryKind = "mailbox_password"
 	SecretNameEntryKindMcpEnv            SecretNameEntryKind = "mcp_env"
+	SecretNameEntryKindProgram           SecretNameEntryKind = "program"
 	SecretNameEntryKindProviderKey       SecretNameEntryKind = "provider_key"
 	SecretNameEntryKindUnbound           SecretNameEntryKind = "unbound"
 )
@@ -11041,6 +11183,8 @@ func (e SecretNameEntryKind) Valid() bool {
 	case SecretNameEntryKindMailboxPassword:
 		return true
 	case SecretNameEntryKindMcpEnv:
+		return true
+	case SecretNameEntryKindProgram:
 		return true
 	case SecretNameEntryKindProviderKey:
 		return true
@@ -11057,6 +11201,7 @@ const (
 	SecretNameEntryRecipientKindChannelCredential SecretNameEntryRecipientKind = "channel_credential"
 	SecretNameEntryRecipientKindMailboxPassword   SecretNameEntryRecipientKind = "mailbox_password"
 	SecretNameEntryRecipientKindMcpEnv            SecretNameEntryRecipientKind = "mcp_env"
+	SecretNameEntryRecipientKindProgram           SecretNameEntryRecipientKind = "program"
 	SecretNameEntryRecipientKindProviderKey       SecretNameEntryRecipientKind = "provider_key"
 	SecretNameEntryRecipientKindUnbound           SecretNameEntryRecipientKind = "unbound"
 )
@@ -11071,6 +11216,8 @@ func (e SecretNameEntryRecipientKind) Valid() bool {
 	case SecretNameEntryRecipientKindMailboxPassword:
 		return true
 	case SecretNameEntryRecipientKindMcpEnv:
+		return true
+	case SecretNameEntryRecipientKindProgram:
 		return true
 	case SecretNameEntryRecipientKindProviderKey:
 		return true
@@ -15308,6 +15455,9 @@ type Agent struct {
 	// PersistenceStatus Whether all, some, or none of the requested resource components were saved.
 	PersistenceStatus *AgentPersistenceStatus `json:"persistence_status,omitempty"`
 
+	// Programs Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs.
+	Programs *[]string `json:"programs,omitempty"`
+
 	// Provider Explicit routing key for the agent's primary model (O3 two-field model), mirroring fallback_models[].provider. Distinct from any "provider/" prefix embedded in `model`. When set, model resolution uses this provider directly and never infers one. Empty/absent for agents that predate the migration or whose model resolves via the default provider.
 	Provider *string `json:"provider,omitempty"`
 
@@ -15836,6 +15986,9 @@ type AgentDetail struct {
 	// ProgramWarning Same text as executor.program_warning: the exact text a run would be refused with right now. Absent when a run would start.
 	ProgramWarning *string `json:"program_warning,omitempty"`
 
+	// Programs Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs.
+	Programs *[]string `json:"programs,omitempty"`
+
 	// Provider The stored primary provider key ("" when not pinned).
 	Provider *string `json:"provider,omitempty"`
 
@@ -16361,6 +16514,9 @@ type AgentUpdateRequest struct {
 	// Name New display name. Rejected on locked agents. At most 100 characters, the same limit as Agent.name (#1075).
 	Name *string `json:"name,omitempty"`
 
+	// Programs Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). The full list replaces the stored one. Accepted only from a signed-in person's browser session; any other caller is refused 403 before any change.
+	Programs *[]string `json:"programs,omitempty"`
+
 	// Provider New explicit routing key for the primary model (O3 two-field model). When set, resolution uses it directly and never infers a provider. Allowed on all agents. Send an empty string to clear it (fall back to default-provider resolution).
 	Provider *string `json:"provider,omitempty"`
 
@@ -16554,11 +16710,14 @@ type AuditEntry struct {
 	// The dot is REQUIRED here and must not be removed (issue #667). Over 50 dot-separated names are declared in pkg/audit (audit.go, events.go) and emitted from production handlers, and more are registered as bare literals in pkg/audit.IsValidEventName for back-compat with audit files written before the project→workspace and milestone→task renames. Audit logs are append-only history that cannot be rewritten — the HMAC chain (pkg/audit/hmac.go) is computed over each entry's canonical JSON INCLUDING this field, so renaming events on disk would invalidate every chain link. A pattern that rejects dots therefore does not "validate" anything; it makes AuditLogResponse's `entries` array fail as a whole (src/lib/api.ts::request throws ApiSchemaError on the response, it does not drop single rows), blanking Settings → Security → Audit Log on any real install. Regression guard: pkg/audit/event_name_contract_test.go checks every declared event name against this very pattern, read from this file.
 	Event string `json:"event"`
 
-	// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-	NewValue *map[string]interface{} `json:"new_value,omitempty"`
+	// Fields Event-specific data of a structured audit record (pkg/audit.Record, written by audit.Emit: for example turn.cancel.*, askuser.auto_default, tool.policy.* and browser events). Those records carry their data here instead of in details; the values are redacted like details. Structure varies by event type. May be absent.
+	Fields *map[string]interface{} `json:"fields,omitempty"`
 
-	// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-	OldValue *map[string]interface{} `json:"old_value,omitempty"`
+	// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value, with the same writer shapes as old_value.
+	NewValue interface{} `json:"new_value,omitempty"`
+
+	// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value: pkg/audit.SecurityChangeRecord carries the writer's value as-is, and the writers send objects (gateway.god_mode), plain strings (sandbox.mode, session.dm_scope), booleans (sandbox.auto_approve), integers (max_tool_iterations), string arrays (sandbox.allowed_paths) and null (no previous paths). Audit history is append-only and HMAC-chained, so the contract follows what is on disk.
+	OldValue interface{} `json:"old_value,omitempty"`
 
 	// Parameters Tool call parameters or other event-specific key-value pairs.
 	Parameters *map[string]interface{} `json:"parameters,omitempty"`
@@ -16614,11 +16773,14 @@ type AuditLogResponse struct {
 		// The dot is REQUIRED here and must not be removed (issue #667). Over 50 dot-separated names are declared in pkg/audit (audit.go, events.go) and emitted from production handlers, and more are registered as bare literals in pkg/audit.IsValidEventName for back-compat with audit files written before the project→workspace and milestone→task renames. Audit logs are append-only history that cannot be rewritten — the HMAC chain (pkg/audit/hmac.go) is computed over each entry's canonical JSON INCLUDING this field, so renaming events on disk would invalidate every chain link. A pattern that rejects dots therefore does not "validate" anything; it makes AuditLogResponse's `entries` array fail as a whole (src/lib/api.ts::request throws ApiSchemaError on the response, it does not drop single rows), blanking Settings → Security → Audit Log on any real install. Regression guard: pkg/audit/event_name_contract_test.go checks every declared event name against this very pattern, read from this file.
 		Event string `json:"event"`
 
-		// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-		NewValue *map[string]interface{} `json:"new_value,omitempty"`
+		// Fields Event-specific data of a structured audit record (pkg/audit.Record, written by audit.Emit: for example turn.cancel.*, askuser.auto_default, tool.policy.* and browser events). Those records carry their data here instead of in details; the values are redacted like details. Structure varies by event type. May be absent.
+		Fields *map[string]interface{} `json:"fields,omitempty"`
 
-		// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types.
-		OldValue *map[string]interface{} `json:"old_value,omitempty"`
+		// NewValue The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value, with the same writer shapes as old_value.
+		NewValue interface{} `json:"new_value,omitempty"`
+
+		// OldValue The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value: pkg/audit.SecurityChangeRecord carries the writer's value as-is, and the writers send objects (gateway.god_mode), plain strings (sandbox.mode, session.dm_scope), booleans (sandbox.auto_approve), integers (max_tool_iterations), string arrays (sandbox.allowed_paths) and null (no previous paths). Audit history is append-only and HMAC-chained, so the contract follows what is on disk.
+		OldValue interface{} `json:"old_value,omitempty"`
 
 		// Parameters Tool call parameters or other event-specific key-value pairs.
 		Parameters *map[string]interface{} `json:"parameters,omitempty"`
@@ -16759,7 +16921,7 @@ type CatalogModel struct {
 	// WindowSource Which rung of the ADR-066 D2 resolution ladder produced an effective context window. Owned by ADR-066; $ref'd by Agent.context_window_source, DefaultModel.window_source and CatalogModel.window_source — never an inline enum anywhere else (cross-spec X-06). "operator" = a per-agent, per-(provider, model) or global operator override (ContextSettings); "live" = the provider's own limits endpoint (cached 24 h); "catalog" = the registry-fed providers catalog (ADR-067); "floor" = the conservative cloud floor applied when nothing else knew the window (WARN logged). There is no "learned" value (ADR-066 D8 was not adopted).
 	WindowSource *CatalogModelWindowSource `json:"window_source,omitempty"`
 
-	// WindowUnknown ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Models → Model overrides. Never a Provider.status value.
+	// WindowUnknown ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Limits → Model overrides. Never a Provider.status value.
 	WindowUnknown *bool `json:"window_unknown,omitempty"`
 }
 
@@ -17253,6 +17415,14 @@ type ChannelOutboundWriteResponse struct {
 // ChannelOutboundWriteResponseOutboundPolicy reply_only = "Only answer" (the default; the agent never starts a conversation). agent_may_start = "Answer and also start messages", but only to the listed targets; an empty list allows nothing.
 type ChannelOutboundWriteResponseOutboundPolicy string
 
+// ChannelProgramsSetting Whether agents may use connected programs for work that came from this channel connection (spec FR-009; default off). Written only by PUT /channels/{id}/programs; rebinding the channel turns it off.
+type ChannelProgramsSetting struct {
+	Allowed bool `json:"allowed"`
+
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision string `json:"revision"`
+}
+
 // ChannelRejectedSenders Senders a running connection ignored because they are not on its allowed list (channels spec FR-060, FR-061). Kept on the adapter instance; a rebuilt adapter starts empty.
 type ChannelRejectedSenders struct {
 	// Count How many messages were ignored since the adapter started.
@@ -17446,6 +17616,33 @@ type CliValidateResponse struct {
 // CliValidateResponseReason Classification of the validation result. "ok": binary runs and reports a version, believed authenticated. "missing-binary": cli_path is empty or whitespace-only; nothing is started. A non-empty cli_path that is missing, not a regular file, or not executable is refused by the program-file check as "path-not-allowed" instead and is never started. "handshake-failed": the checked program could not be started, or ran but did not return a valid version-shaped response within the timeout. "unauthenticated": the binary runs and reports a version, but the local credential check found no usable credentials. "unknown-cli": the `cli` value is not one of the supported executors; no subprocess is spawned. "path-not-allowed": the shared program-file check refused cli_path (not absolute, missing, not a regular file, not executable for the gateway user on Linux/macOS, inside or linked through the Omnipus home, an agent home, a workspace, a mount, an extra folder the sandbox lets agents write or the per-user temporary folder (unless it is the shared /tmp), or the list of those folders could not be read in full); nothing is spawned. Ownership and writability of the program are the operator's responsibility and are not checked. Maps runner.ReasonOK (empty string) to "ok".
 type CliValidateResponseReason string
 
+// ConfigView The configuration map served by GET /api/v1/config and by a successful PUT /api/v1/config (config.Config serialized; secrets redacted as "[redacted]" placeholders). The map is open: only the fields the SPA reads with a contract of their own are listed here.
+type ConfigView struct {
+	// Gateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+	Gateway              *ConfigView_Gateway    `json:"gateway,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// ConfigView_Gateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+type ConfigView_Gateway struct {
+	// LogLevel The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+	LogLevel *string `json:"log_level,omitempty"`
+
+	// LogLevelEnvOverride True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+	LogLevelEnvOverride  *bool                  `json:"log_level_env_override,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// ConfigViewGateway The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+type ConfigViewGateway struct {
+	// LogLevel The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+	LogLevel *string `json:"log_level,omitempty"`
+
+	// LogLevelEnvOverride True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+	LogLevelEnvOverride  *bool                  `json:"log_level_env_override,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
 // ConfigurationActivationStatus Whether the saved configuration is active. A saved but inactive configuration is not completed work.
 type ConfigurationActivationStatus string
 
@@ -17534,7 +17731,7 @@ type ContextModelOverride struct {
 	Provider string `json:"provider"`
 }
 
-// ContextSettings Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Models. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+// ContextSettings Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Limits. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
 type ContextSettings struct {
 	// BuiltinFailureCap Per-result cap (chars) for a failed, denied or skipped tool result — builtin or MCP (D4 "builtin-failure" surface). Default 10,000; ceiling 150,000.
 	BuiltinFailureCap int `json:"builtin_failure_cap"`
@@ -17554,7 +17751,7 @@ type ContextSettings struct {
 	// ModelOverrides Per-(provider, model) context-window overrides (D2 rung 2). Empty array when none.
 	ModelOverrides []ContextModelOverride `json:"model_overrides"`
 
-	// ToolResultShareFraction Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Models displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
+	// ToolResultShareFraction Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Limits displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
 	ToolResultShareFraction float64 `json:"tool_result_share_fraction"`
 }
 
@@ -17721,7 +17918,7 @@ type DefaultModel struct {
 	// WindowSource Which rung of the ADR-066 D2 resolution ladder produced an effective context window. Owned by ADR-066; $ref'd by Agent.context_window_source, DefaultModel.window_source and CatalogModel.window_source — never an inline enum anywhere else (cross-spec X-06). "operator" = a per-agent, per-(provider, model) or global operator override (ContextSettings); "live" = the provider's own limits endpoint (cached 24 h); "catalog" = the registry-fed providers catalog (ADR-067); "floor" = the conservative cloud floor applied when nothing else knew the window (WARN logged). There is no "learned" value (ADR-066 D8 was not adopted).
 	WindowSource *DefaultModelWindowSource `json:"window_source,omitempty"`
 
-	// WindowUnknown True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Models → Model overrides instead of a number.
+	// WindowUnknown True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Limits → Model overrides instead of a number.
 	WindowUnknown *bool `json:"window_unknown,omitempty"`
 }
 
@@ -18915,10 +19112,10 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break), and "saved_not_refreshed" on a 500 whose write reached disk but whose running settings could not be refreshed. The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id).
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
 	Code *string `json:"code,omitempty"`
 
-	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log.
+	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
 	Details *map[string]interface{} `json:"details,omitempty"`
 
 	// Error Human-readable error message.
@@ -22365,7 +22562,7 @@ type MediaLibraryEntrySource string
 // MediaLibraryEntryStatus Server-computed presentation state; never persisted as real entry state (it is derived at read time from the library's internal corruption registry). "stranded" marks an entry whose manifest record still exists but whose raw bytes are unreachable at their normal on-disk location after a prior compound rollback failure — the file is NOT usable and the UI should not offer open/attach/download for it. Only GET .../media (list) annotates a stranded entry this way; the single-entry read/attach/delete endpoints refuse a stranded entry outright (500, "media entry is in an inconsistent state") rather than returning it with this field set, so "stranded" is never observed from those responses — this field is "available" everywhere except a stranded row in the list.
 type MediaLibraryEntryStatus string
 
-// MemorySettings Global memory and recap/retention settings. Backed by agents.defaults.* and storage.retention fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields.
+// MemorySettings Global memory and recap settings. Backed by agents.defaults.* fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields. Retention moved out: chat-history and memory day counts and the Keep-forever switch live only in RetentionSettings (GET/PUT /settings/retention); a body carrying session_days or memory_retros_days is refused with 400.
 type MemorySettings struct {
 	// AutoRecapEnabled Whether automatic session recap (context compaction summary) is enabled globally. Maps to agents.defaults.auto_recap_enabled. Seeded ON on a fresh install; existing configs keep their stored value.
 	AutoRecapEnabled *bool `json:"auto_recap_enabled,omitempty"`
@@ -22381,9 +22578,6 @@ type MemorySettings struct {
 
 	// IdleTimeoutMinutes Minutes of inactivity after which a session is considered idle and a recap is triggered. Maps to agents.defaults.idle_timeout_minutes.
 	IdleTimeoutMinutes *int `json:"idle_timeout_minutes,omitempty"`
-
-	// MemoryRetrosDays Number of days to retain memory retrospective files. Defaults longer than session retention (180 vs 90) so reflections outlive their transcripts. Maps to storage.retention.memory_retros_days.
-	MemoryRetrosDays *int `json:"memory_retros_days,omitempty"`
 
 	// RecapCharsPerToken Characters counted as one token when sizing recap input. Default 4. A stored value outside the range is clamped on use. Maps to agents.defaults.recap_chars_per_token.
 	RecapCharsPerToken *int `json:"recap_chars_per_token,omitempty"`
@@ -22423,9 +22617,6 @@ type MemorySettings struct {
 
 	// RecapTimeoutSeconds Overall time limit for one recap, across every model tried and every retry. Default 60. A stored value outside the range is clamped on use. Maps to agents.defaults.recap_timeout_seconds.
 	RecapTimeoutSeconds *int `json:"recap_timeout_seconds,omitempty"`
-
-	// SessionDays Number of days to retain session JSONL files before the retention sweep removes them. Maps to storage.retention.session_days.
-	SessionDays *int `json:"session_days,omitempty"`
 }
 
 // Message The public CHAT PROJECTION of one entry of a session's single append-only archive, served by GET /sessions/{id}/messages and mapped to the Message interface in src/lib/api.ts. This is a projection of the canonical disk archive (session.TranscriptEntry on the Go side), never the raw private persistence record: the archive's private model payload (model_message), its body-free same-session consumption reference (type=model_ref / model_ref), its trusted source/return-route provenance, and its partition/encoded-byte/entry-id marks are disk-only and MUST NOT appear here (session-core C-ARCHIVE / U2; FR-004/FR-005). The one display-only exception (F15) is participant / reply_to_participant (ChatParticipant): a name, a kind and a source label, never an id or a route. Entries that belong to the model view only (view_membership="model") are excluded from this projection entirely.
@@ -23510,7 +23701,7 @@ type OperationResult struct {
 // OperationResultValidationOutcome Classified result of the key probe. "valid" — the key was accepted by the upstream provider. "invalid_key" — the upstream confirmed the key is wrong or revoked; this is the only outcome that blocks a save. "no_credit" — the key is valid but the account has insufficient credit or quota. "unreachable" — the upstream could not be reached (transport error, timeout, 5xx, 404, pre-auth 429); transient. "restricted" — the key works but the request was blocked by a region or permission policy on the provider side.
 type OperationResultValidationOutcome string
 
-// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slice B1. It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
+// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2 (1 to 50 agents). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
 type PackageExportPlan struct {
 	// CreatedAt When the review was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
@@ -23524,7 +23715,7 @@ type PackageExportPlan struct {
 		Message string `json:"message"`
 	} `json:"disclosures"`
 
-	// Elements The reviewed elements (exactly one agent in B1).
+	// Elements The reviewed elements, one per agent (1 to 50), ordered by name with letter case ignored, then source ID.
 	Elements []struct {
 		// Bytes Sum of the element's file sizes in bytes.
 		Bytes int64 `json:"bytes"`
@@ -23554,10 +23745,10 @@ type PackageExportPlan struct {
 	// ExpiresAt created_at plus 30 minutes; the review is readable while now is before it.
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// FileName The download file name the export will use (same rule as the export's Content-Disposition).
+	// FileName The download file name the export will use (same rule as the export's Content-Disposition): for one agent its safe name plus .omnpkg, for several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
 	FileName string `json:"file_name"`
 
-	// LeftOut What does not travel, and why, in a fixed order. type and reason are open strings because later slices add values. B1 types: skill, connector, agent_memory, session, work_files, team, agent_setting. B1 reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored.
+	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored.
 	LeftOut []struct {
 		// Items Names concerned (skill names, connector IDs, environment variable names). Never values.
 		Items *[]string `json:"items,omitempty"`
@@ -23568,11 +23759,14 @@ type PackageExportPlan struct {
 		// Reason Why it is left out.
 		Reason string `json:"reason"`
 
+		// SourceId The agent the row is about (its source ID); absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
 		// Type What is left out.
 		Type string `json:"type"`
 	} `json:"left_out"`
 
-	// NeedsSecrets Secrets the importer must enter again (same item shape as the manifest's needs_secrets; names only).
+	// NeedsSecrets Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only).
 	NeedsSecrets []struct {
 		// Kind Kind of secret.
 		Kind string `json:"kind"`
@@ -23589,9 +23783,6 @@ type PackageExportPlan struct {
 
 	// Scope Echo of the request's scope.
 	Scope PackageExportPlanScope `json:"scope"`
-
-	// SizeBytes Byte length of the bundle as it would be built at review time.
-	SizeBytes int64 `json:"size_bytes"`
 }
 
 // PackageExportPlanElementsKind Agent kind.
@@ -23600,9 +23791,9 @@ type PackageExportPlanElementsKind string
 // PackageExportPlanScope Echo of the request's scope.
 type PackageExportPlanScope string
 
-// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slice B1). B1 accepts scope "agents" and exactly one agent ID; any other count is refused by the server with 400 export_selection_invalid (not by this schema), so later slices can add several agents and other scopes without breaking this shape.
+// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2). Scope "agents" with 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused by the server with 400 export_selection_invalid (not by this schema).
 type PackageExportPlanRequest struct {
-	// AgentIds IDs of the agents to review (exactly one in B1).
+	// AgentIds IDs of the agents to review (1 to 50, distinct).
 	AgentIds []string `json:"agent_ids"`
 
 	// Scope What to review. B1 knows only "agents".
@@ -23612,9 +23803,9 @@ type PackageExportPlanRequest struct {
 // PackageExportPlanRequestScope What to review. B1 knows only "agents".
 type PackageExportPlanRequestScope string
 
-// PackageExportRequest Request body of POST /api/v1/packages/export. S1 accepts exactly one agent ID; any other count is refused with 400 export_selection_invalid.
+// PackageExportRequest Request body of POST /api/v1/packages/export. 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused with 400 export_selection_invalid.
 type PackageExportRequest struct {
-	// AgentIds IDs of the agents to export (exactly one in S1).
+	// AgentIds IDs of the agents to export (1 to 50, distinct).
 	AgentIds []string `json:"agent_ids"`
 }
 
@@ -23635,7 +23826,7 @@ type PackageImportPreview struct {
 	// ExpiresAt When the staged upload expires (ready time + 30 minutes).
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
 	Manifest PackageImportPreview_Manifest `json:"manifest"`
 
 	// NeedsSecrets Secrets an external worker needs entered again after the import (environment variable names, never values).
@@ -23680,7 +23871,7 @@ type PackageImportPreview struct {
 		Message string `json:"message"`
 	} `json:"warnings"`
 
-	// WillAdd The elements New mode would add, with their proposed (provisional) names.
+	// WillAdd The elements New mode would add (1 to 50 agents, manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle.
 	WillAdd []struct {
 		// ProposedName The name the element would get now (a suffix is added on a name clash).
 		ProposedName string `json:"proposed_name"`
@@ -23701,6 +23892,9 @@ type PackageImportPreview struct {
 
 // PackageImportPreview_Manifest_Elements_Item defines model for PackageImportPreview.Manifest.Elements.Item.
 type PackageImportPreview_Manifest_Elements_Item struct {
+	// Bytes Sum of the sizes of the element's files in bytes (format 2).
+	Bytes *int64 `json:"bytes,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
@@ -23721,10 +23915,20 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 // PackageImportPreviewManifestFormat Always "omnpkg".
 type PackageImportPreviewManifestFormat string
 
-// PackageImportPreviewManifestScope What the package was made from; S1 writes custom.
+// PackageImportPreviewManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 type PackageImportPreviewManifestScope string
 
-// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+// PackageImportPreview_Manifest_Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+type PackageImportPreview_Manifest_Selection struct {
+	// AgentIds The selected agents' source IDs.
+	AgentIds *[]string `json:"agent_ids,omitempty"`
+
+	// Scope The selection scope (agents).
+	Scope                *string                `json:"scope,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
 type PackageImportPreview_Manifest struct {
 	// Counts Number of elements per element type.
 	Counts map[string]int `json:"counts"`
@@ -23732,7 +23936,7 @@ type PackageImportPreview_Manifest struct {
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (S1 exports exactly one agent).
+	// Elements The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID).
 	Elements []PackageImportPreview_Manifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23747,11 +23951,29 @@ type PackageImportPreview_Manifest struct {
 	// Format Always "omnpkg".
 	Format PackageImportPreviewManifestFormat `json:"format"`
 
-	// FormatVersion Package format version; S1 writes 1.
+	// FormatVersion Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
 	IncludesSessions bool `json:"includes_sessions"`
+
+	// LeftOut Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values.
+	LeftOut *[]struct {
+		// Items Names concerned. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English explanation. Never contains a value.
+		Message string `json:"message"`
+
+		// Reason Why it is left out.
+		Reason string `json:"reason"`
+
+		// SourceId The agent the row is about; absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
+		// Type What is left out.
+		Type string `json:"type"`
+	} `json:"left_out,omitempty"`
 
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
@@ -23765,12 +23987,39 @@ type PackageImportPreview_Manifest struct {
 		UsedBy string `json:"used_by"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from; S1 writes custom.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 	Scope PackageImportPreviewManifestScope `json:"scope"`
+
+	// Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+	Selection *PackageImportPreview_Manifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
 	SourceBuild          string                 `json:"source_build"`
 	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageImportRemovedAgent One row of removed_with_work in the 500 details of an undone multi-agent import (epic #1094 slice B2, B2A-18 to B2A-21): an agent the import had already published and the undo removed, with the counts of the work made with it in the meantime that went with it (the agent delete cascade's counters). IDs, names and counts only; never chat content.
+type PackageImportRemovedAgent struct {
+	// DelegationLinesRemoved Delegation lines to or from the agent that were removed.
+	DelegationLinesRemoved int `json:"delegation_lines_removed"`
+
+	// Name The removed agent's name as it was imported.
+	Name string `json:"name"`
+
+	// NewId The removed agent's ID on this install.
+	NewId string `json:"new_id"`
+
+	// SessionsDeleted Chats of the agent that were deleted.
+	SessionsDeleted int `json:"sessions_deleted"`
+
+	// SessionsKeptShared Shared chats the agent took part in, kept for the other agents.
+	SessionsKeptShared int `json:"sessions_kept_shared"`
+
+	// TasksUnassigned Tasks that were assigned to the agent and are now unassigned.
+	TasksUnassigned int `json:"tasks_unassigned"`
+
+	// WorkspacesUpdated Workspaces whose team list was updated.
+	WorkspacesUpdated int `json:"workspaces_updated"`
 }
 
 // PackageImportResult Response of POST /api/v1/packages/import/{staging_id}/apply (200): the import is committed. activation "active" means the live agent list confirmed the new agent; "pending" means it is stored and complete but the live list has not confirmed it yet (restart the gateway, or wait and check the agent list). A pending activation is never a partial import (FR-036, FR-041).
@@ -23781,7 +24030,7 @@ type PackageImportResult struct {
 	// ActivationMessage Plain-language guidance when activation is pending.
 	ActivationMessage *string `json:"activation_message,omitempty"`
 
-	// Created The elements the import created.
+	// Created The elements the import created, one row per added agent in manifest order.
 	Created []struct {
 		// Name The final name, including any clash suffix.
 		Name string `json:"name"`
@@ -23836,7 +24085,26 @@ type PackageImportResultActivation string
 // PackageImportResultMode The mode that was applied (new in S1).
 type PackageImportResultMode string
 
-// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+// PackageImportUndoneDetails details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+type PackageImportUndoneDetails struct {
+	// AgentId The new ID of the agent the failure is about, when it is about one.
+	AgentId *string `json:"agent_id,omitempty"`
+
+	// FailedStep import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, or remove for an agent that was already published.
+	FailedStep *string `json:"failed_step,omitempty"`
+
+	// Leftovers import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record or agent_folder (names, never values).
+	Leftovers *[]string `json:"leftovers,omitempty"`
+
+	// RemovedWithWork The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet.
+	RemovedWithWork *[]PackageImportRemovedAgent `json:"removed_with_work,omitempty"`
+
+	// StagingId The staged upload the import was applied from.
+	StagingId            string                 `json:"staging_id"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
 type PackageManifest struct {
 	// Counts Number of elements per element type.
 	Counts map[string]int `json:"counts"`
@@ -23844,7 +24112,7 @@ type PackageManifest struct {
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (S1 exports exactly one agent).
+	// Elements The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID).
 	Elements []PackageManifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23859,11 +24127,29 @@ type PackageManifest struct {
 	// Format Always "omnpkg".
 	Format PackageManifestFormat `json:"format"`
 
-	// FormatVersion Package format version; S1 writes 1.
+	// FormatVersion Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
 	IncludesSessions bool `json:"includes_sessions"`
+
+	// LeftOut Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values.
+	LeftOut *[]struct {
+		// Items Names concerned. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English explanation. Never contains a value.
+		Message string `json:"message"`
+
+		// Reason Why it is left out.
+		Reason string `json:"reason"`
+
+		// SourceId The agent the row is about; absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
+		// Type What is left out.
+		Type string `json:"type"`
+	} `json:"left_out,omitempty"`
 
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
@@ -23877,8 +24163,11 @@ type PackageManifest struct {
 		UsedBy string `json:"used_by"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from; S1 writes custom.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 	Scope PackageManifestScope `json:"scope"`
+
+	// Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+	Selection *PackageManifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
 	SourceBuild          string                 `json:"source_build"`
@@ -23887,6 +24176,9 @@ type PackageManifest struct {
 
 // PackageManifest_Elements_Item defines model for PackageManifest.elements.Item.
 type PackageManifest_Elements_Item struct {
+	// Bytes Sum of the sizes of the element's files in bytes (format 2).
+	Bytes *int64 `json:"bytes,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
@@ -23907,20 +24199,36 @@ type PackageManifest_Elements_Item struct {
 // PackageManifestFormat Always "omnpkg".
 type PackageManifestFormat string
 
-// PackageManifestScope What the package was made from; S1 writes custom.
+// PackageManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 type PackageManifestScope string
 
-// PendingRestartEntry A single config key that has been written to disk but not yet applied — the running value diverges from the persisted value. Returned in the array from GET /api/v1/config/pending-restart.
+// PackageManifest_Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+type PackageManifest_Selection struct {
+	// AgentIds The selected agents' source IDs.
+	AgentIds *[]string `json:"agent_ids,omitempty"`
+
+	// Scope The selection scope (agents).
+	Scope                *string                `json:"scope,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PendingRestartEntry A single config key that has been written to disk but not yet in force — either a restart-gated key whose saved value differs from the running value (reason "restart_required"), or a hot-reloaded key whose last save did not apply since boot (reason "apply_failed"). Returned in the array from GET /api/v1/config/pending-restart.
 type PendingRestartEntry struct {
-	// AppliedValue Value currently applied to the running process (boot-time snapshot).
+	// AppliedValue Value currently in force. For "restart_required", the boot-time snapshot value; for "apply_failed", the value still in force, or null when unknown.
 	AppliedValue interface{} `json:"applied_value"`
 
-	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Only RestartGatedKeys appear here — hot-reload keys never appear.
+	// Key Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
 	Key string `json:"key"`
 
-	// PersistedValue Value currently on disk (what will be applied after restart).
+	// PersistedValue Value currently on disk (what will be applied after restart). Read from config.json at request time.
 	PersistedValue interface{} `json:"persisted_value"`
+
+	// Reason restart_required — a RestartGatedKeys key whose saved value differs from the boot value (today's entries). apply_failed — a hot-reloaded key whose last save did not apply; a later successful apply of that key, or a restart, removes the entry.
+	Reason PendingRestartEntryReason `json:"reason"`
 }
+
+// PendingRestartEntryReason restart_required — a RestartGatedKeys key whose saved value differs from the boot value (today's entries). apply_failed — a hot-reloaded key whose last save did not apply; a later successful apply of that key, or a restart, removes the entry.
+type PendingRestartEntryReason string
 
 // PerformancePendingApply Server-side "saved but not applied yet" state of the Performance settings (issue #904). Set when a PUT /performance ends in a performance_reload_failed answer (its writes are committed on disk but not in force). It survives page reloads and new sessions — it lives in the gateway, not in the client — and is cleared only when a later refresh of the running configuration AND an agent registry reload both succeed: a later successful PUT /performance (which always reloads the agents while this state is set), or a successful manual or automatic configuration reload. A gateway restart applies everything on disk, so a restarted gateway never reports it.
 type PerformancePendingApply struct {
@@ -24991,6 +25299,201 @@ type ProbeProviderResponse struct {
 // ProbeProviderResponseValidationOutcome Classified result of the key probe. "valid" — the key was accepted by the upstream provider. "invalid_key" — the upstream confirmed the key is wrong or revoked; this is the only outcome that blocks a save. "no_credit" — the key is valid but the account has insufficient credit or quota. "unreachable" — the upstream could not be reached (transport error, timeout, 5xx, 404, pre-auth 429); transient. "restricted" — the key works but the request was blocked by a region or permission policy on the provider side.
 type ProbeProviderResponseValidationOutcome string
 
+// ProgramConnection The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+type ProgramConnection struct {
+	// AccountLabel Present only when `state` is `connected` and the check produced a label.
+	AccountLabel *string    `json:"account_label,omitempty"`
+	CheckedAt    *time.Time `json:"checked_at,omitempty"`
+
+	// Generation Increments on every publication and on disconnect.
+	Generation int64 `json:"generation"`
+
+	// Message Value-free reason text for the current state.
+	Message *string                `json:"message,omitempty"`
+	State   ProgramConnectionState `json:"state"`
+}
+
+// ProgramConnectionState defines model for ProgramConnection.State.
+type ProgramConnectionState string
+
+// ProgramCredentialRequest Save a program token (PUT /programs/{id}/credential, spec FR-003, FR-043). The value is 8 to 16,384 bytes after trimming surrounding whitespace; inner line breaks and NUL are refused. A stale `expected_generation` answers 409.
+type ProgramCredentialRequest struct {
+	ExpectedGeneration *int64 `json:"expected_generation,omitempty"`
+	Value              string `json:"value"`
+}
+
+// ProgramCustomRequest Create (POST /programs) or edit (PUT /programs/{id}) of a custom entry (spec FR-019, dataset D-2). A create requires display_name, program_words and token_variables; an edit requires `revision` and changes only the fields it carries.
+type ProgramCustomRequest struct {
+	DisplayName *string `json:"display_name,omitempty"`
+
+	// Git Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+	Git *struct {
+		Host     string  `json:"host"`
+		Username *string `json:"username,omitempty"`
+	} `json:"git,omitempty"`
+
+	// IdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+	IdentityCheck *struct {
+		Args *[]string `json:"args,omitempty"`
+
+		// MaxOutputBytes Fixed at 4096; any other value is refused.
+		MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+		// ProgramWord One of the entry's program words.
+		ProgramWord string `json:"program_word"`
+
+		// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+		TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+	} `json:"identity_check,omitempty"`
+	NetworkSites   *[]string `json:"network_sites,omitempty"`
+	ProgramWords   *[]string `json:"program_words,omitempty"`
+	Revision       *int64    `json:"revision,omitempty"`
+	TokenVariables *[]string `json:"token_variables,omitempty"`
+}
+
+// ProgramEntry One connected-program entry, preset or custom (spec cli-credentials S1, FR-001, FR-002). Value-free. Presets are read-only.
+type ProgramEntry struct {
+	// Connection The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+	Connection struct {
+		// AccountLabel Present only when `state` is `connected` and the check produced a label.
+		AccountLabel *string    `json:"account_label,omitempty"`
+		CheckedAt    *time.Time `json:"checked_at,omitempty"`
+
+		// Generation Increments on every publication and on disconnect.
+		Generation int64 `json:"generation"`
+
+		// Message Value-free reason text for the current state.
+		Message *string                     `json:"message,omitempty"`
+		State   ProgramEntryConnectionState `json:"state"`
+	} `json:"connection"`
+	DisplayName string `json:"display_name"`
+
+	// EnabledAgentIds Ids of the agents this entry is switched on for.
+	EnabledAgentIds []string `json:"enabled_agent_ids"`
+
+	// Git Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+	Git *struct {
+		Host     string  `json:"host"`
+		Username *string `json:"username,omitempty"`
+	} `json:"git,omitempty"`
+	Id string `json:"id"`
+
+	// IdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+	IdentityCheck *struct {
+		Args *[]string `json:"args,omitempty"`
+
+		// MaxOutputBytes Fixed at 4096; any other value is refused.
+		MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+		// ProgramWord One of the entry's program words.
+		ProgramWord string `json:"program_word"`
+
+		// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+		TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+	} `json:"identity_check,omitempty"`
+	Kind         ProgramEntryKind `json:"kind"`
+	NetworkSites []string         `json:"network_sites"`
+	ProgramWords []string         `json:"program_words"`
+
+	// Revision Entry revision for optimistic concurrency of custom-entry edits.
+	Revision       int64    `json:"revision"`
+	TokenVariables []string `json:"token_variables"`
+}
+
+// ProgramEntryConnectionState defines model for ProgramEntry.Connection.State.
+type ProgramEntryConnectionState string
+
+// ProgramEntryKind defines model for ProgramEntry.Kind.
+type ProgramEntryKind string
+
+// ProgramGit Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+type ProgramGit struct {
+	Host     string  `json:"host"`
+	Username *string `json:"username,omitempty"`
+}
+
+// ProgramIdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+type ProgramIdentityCheck struct {
+	Args *[]string `json:"args,omitempty"`
+
+	// MaxOutputBytes Fixed at 4096; any other value is refused.
+	MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+	// ProgramWord One of the entry's program words.
+	ProgramWord string `json:"program_word"`
+
+	// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+	TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+}
+
+// ProgramList The program catalog as listed by GET /programs (spec FR-002). Independent work follows `web_chat_allowed` (founder Q1 = A).
+type ProgramList struct {
+	Entries []struct {
+		// Connection The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+		Connection struct {
+			// AccountLabel Present only when `state` is `connected` and the check produced a label.
+			AccountLabel *string    `json:"account_label,omitempty"`
+			CheckedAt    *time.Time `json:"checked_at,omitempty"`
+
+			// Generation Increments on every publication and on disconnect.
+			Generation int64 `json:"generation"`
+
+			// Message Value-free reason text for the current state.
+			Message *string                           `json:"message,omitempty"`
+			State   ProgramListEntriesConnectionState `json:"state"`
+		} `json:"connection"`
+		DisplayName string `json:"display_name"`
+
+		// EnabledAgentIds Ids of the agents this entry is switched on for.
+		EnabledAgentIds []string `json:"enabled_agent_ids"`
+
+		// Git Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+		Git *struct {
+			Host     string  `json:"host"`
+			Username *string `json:"username,omitempty"`
+		} `json:"git,omitempty"`
+		Id string `json:"id"`
+
+		// IdentityCheck The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+		IdentityCheck *struct {
+			Args *[]string `json:"args,omitempty"`
+
+			// MaxOutputBytes Fixed at 4096; any other value is refused.
+			MaxOutputBytes *int `json:"max_output_bytes,omitempty"`
+
+			// ProgramWord One of the entry's program words.
+			ProgramWord string `json:"program_word"`
+
+			// TimeoutSeconds Defaults to 20; an omitted value or 0 is saved as 20.
+			TimeoutSeconds *int `json:"timeout_seconds,omitempty"`
+		} `json:"identity_check,omitempty"`
+		Kind         ProgramListEntriesKind `json:"kind"`
+		NetworkSites []string               `json:"network_sites"`
+		ProgramWords []string               `json:"program_words"`
+
+		// Revision Entry revision for optimistic concurrency of custom-entry edits.
+		Revision       int64    `json:"revision"`
+		TokenVariables []string `json:"token_variables"`
+	} `json:"entries"`
+
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision       string `json:"revision"`
+	WebChatAllowed bool   `json:"web_chat_allowed"`
+}
+
+// ProgramListEntriesConnectionState defines model for ProgramList.Entries.Connection.State.
+type ProgramListEntriesConnectionState string
+
+// ProgramListEntriesKind defines model for ProgramList.Entries.Kind.
+type ProgramListEntriesKind string
+
+// ProgramSettingsUpdate The web-chat program setting (spec FR-009; also governs independent work).
+type ProgramSettingsUpdate struct {
+	// Revision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
+	Revision       string `json:"revision"`
+	WebChatAllowed bool   `json:"web_chat_allowed"`
+}
+
 // PromptGuardResponse Prompt injection guard level returned by GET /api/v1/security/prompt-guard.
 type PromptGuardResponse struct {
 	// Level Current prompt injection detection strictness level.
@@ -25903,13 +26406,27 @@ type RelationWriteResponse struct {
 	Warnings []string `json:"warnings"`
 }
 
-// RetentionConfig Session log retention configuration returned by GET /api/v1/security/retention.
-type RetentionConfig struct {
-	// Disabled When true, retention sweeps are disabled and session logs are kept forever.
-	Disabled *bool `json:"disabled,omitempty"`
+// RetentionSettings How long chat history and memory are kept (Settings → Data & retention), as stored. Day counts are returned as stored, even outside the ranges that RetentionSettingsUpdate enforces, so the screen can show and repair them. 0 or a negative stored value means "use the default" (the existing config_retention.go accessors) and is returned as the effective default.
+type RetentionSettings struct {
+	// KeepEverythingForever True when config.json sets storage.retention.disabled, an older, config-file-only switch that stops BOTH sweeps.
+	KeepEverythingForever bool `json:"keep_everything_forever"`
 
-	// SessionDays Number of days to retain session logs. 0 means use the system default (90 days). Only present when a custom retention period is set.
-	SessionDays *int `json:"session_days,omitempty"`
+	// MemoryRetrosDays Days the agents' retrospectives (reflections on past chats) are kept. Default 180. storage.retention.memory_retros_days.
+	MemoryRetrosDays int `json:"memory_retros_days"`
+
+	// MemoryRetrosForever Keep memory forever; the nightly sweep deletes no retrospective. Default false. storage.retention.memory_retros_forever (new key).
+	MemoryRetrosForever bool `json:"memory_retros_forever"`
+
+	// SessionDays Days chat transcripts are kept. Default 90. storage.retention.session_days.
+	SessionDays int `json:"session_days"`
+}
+
+// RetentionSettingsUpdate Partial update of the retention settings. At least one field.
+type RetentionSettingsUpdate struct {
+	// MemoryRetrosDays Validated whenever sent, also while memory_retros_forever is true.
+	MemoryRetrosDays    *int  `json:"memory_retros_days,omitempty"`
+	MemoryRetrosForever *bool `json:"memory_retros_forever,omitempty"`
+	SessionDays         *int  `json:"session_days,omitempty"`
 }
 
 // RetentionSweepResult Result of a POST /api/v1/security/retention/sweep on-demand sweep operation.
@@ -25919,30 +26436,6 @@ type RetentionSweepResult struct {
 
 	// SkippedReason Present when the sweep was skipped without removing anything. Currently only "disabled" (retention is configured as disabled).
 	SkippedReason *string `json:"skipped_reason,omitempty"`
-}
-
-// RetentionUpdateRequest Request body for PUT /api/v1/security/retention. Partial update — any subset of the two retention fields. Strict type validation rejects JSON strings for session_days, floats with fractional parts for session_days, and non-boolean values for disabled. An empty body {} is accepted as a no-op.
-type RetentionUpdateRequest struct {
-	// Disabled When true, retention sweeps are disabled and session logs are kept forever. Strings ("true"/"false") and numbers are rejected with 400.
-	Disabled *bool `json:"disabled,omitempty"`
-
-	// SessionDays Number of days to retain session logs. 0 means use the system default (90 days). Floats and strings are rejected with 400.
-	SessionDays *int `json:"session_days,omitempty"`
-}
-
-// RetentionUpdateResponse Response from PUT /api/v1/security/retention. Returns save status and the currently active retention settings.
-type RetentionUpdateResponse struct {
-	// Disabled When true, retention sweeps are disabled and session logs are kept forever.
-	Disabled bool `json:"disabled"`
-
-	// RequiresRestart Always false — retention config is hot-reloaded.
-	RequiresRestart bool `json:"requires_restart"`
-
-	// Saved True when the configuration was successfully persisted to disk.
-	Saved bool `json:"saved"`
-
-	// SessionDays Number of days to retain session logs. 0 = system default (90 days).
-	SessionDays int `json:"session_days"`
 }
 
 // RevisionEntry A single owner-loop plan correction record (ADR-053 §Contract Surface — "Revision entry"). Committed transactionally with the tail members + edges it introduces via the write-ahead intent-log (INV-6/N-8) — the intent record, the tail members, their edges, and the plan-record patch land all-or-nothing. This is the single canonical shape for a revision record; `SessionMessageRevisionEntry` (the SessionMessage transport variant, `kind: revision_entry`) nests this same schema under a `revision` key rather than duplicating its fields — see that file's description for why the two `generation` concepts cannot be flattened into one object.
@@ -26658,6 +27151,9 @@ type SecretNameEntry struct {
 
 		// Lines Display lines, in order. Never null, never empty.
 		Lines []string `json:"lines"`
+
+		// ProgramId Id of the program the card stores a token for. Present when `kind` is `program`, absent otherwise (spec cli-credentials FR-051).
+		ProgramId *string `json:"program_id,omitempty"`
 	} `json:"recipient"`
 
 	// Reference Reference name of this version.
@@ -26683,6 +27179,9 @@ type SecretOptionsUpdateRequest struct {
 
 // SecretRequestState Value-free state of one secret request (spec omnipus-system-agent K5; FR-079). Returned by GET /api/v1/secret-requests/{id}, by a successful submit, and as the body of a 409 (request not pending) so the client learns the true current state. Also returned with HTTP 503 when the submission is committed but post-commit metadata or continuation dispatch is not confirmed; state is submitted and reference_names are the committed names. Boot or chat attach retries an undelivered continuation. A repeated submit returns 409 with that same submitted state, never another write. Absence is never read as success.
 type SecretRequestState struct {
+	// ProgramGeneration Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
+	ProgramGeneration *int64 `json:"program_generation,omitempty"`
+
 	// ReferenceNames Reference names the values were stored under. Present only when state is `submitted`.
 	ReferenceNames *[]string               `json:"reference_names,omitempty"`
 	RequestId      string                  `json:"request_id"`
@@ -26723,7 +27222,7 @@ type Session struct {
 	// BackgroundCommandCount How many background shell commands this session itself owns right now. Omitted when the process table is not available (unknown, not zero). Zero means the table was checked and this session owns none. Not a roll-up of child sessions.
 	BackgroundCommandCount *int `json:"background_command_count,omitempty"`
 
-	// Channel Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+	// Channel Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
 	Channel string `json:"channel"`
 
 	// ChildCount Computed field (ADR-057 FR-091/FR-097/FR-104): count of this session's DIRECT children, resolved from the in-memory parent index in O(1) per row. Populated on GET /api/v1/sessions (both the default roots-only listing and flat=true) and on GET /api/v1/sessions?parent_session_id=... listings; zero for a session with no children. Not necessarily present on GET /api/v1/sessions/{id} single-session detail.
@@ -26955,7 +27454,7 @@ type SessionDetail struct {
 		// BackgroundCommandCount How many background shell commands this session itself owns right now. Omitted when the process table is not available (unknown, not zero). Zero means the table was checked and this session owns none. Not a roll-up of child sessions.
 		BackgroundCommandCount *int `json:"background_command_count,omitempty"`
 
-		// Channel Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+		// Channel Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
 		Channel string `json:"channel"`
 
 		// ChildCount Computed field (ADR-057 FR-091/FR-097/FR-104): count of this session's DIRECT children, resolved from the in-memory parent index in O(1) per row. Populated on GET /api/v1/sessions (both the default roots-only listing and flat=true) and on GET /api/v1/sessions?parent_session_id=... listings; zero for a session with no children. Not necessarily present on GET /api/v1/sessions/{id} single-session detail.
@@ -31211,6 +31710,9 @@ type ListCommandsParams struct {
 // ListCommandsParamsSurface defines parameters for ListCommands.
 type ListCommandsParamsSurface string
 
+// UpdateConfigJSONBody defines parameters for UpdateConfig.
+type UpdateConfigJSONBody map[string]interface{}
+
 // RotateCredentials200JSONResponseBodyStatus defines parameters for RotateCredentials.
 type RotateCredentials200JSONResponseBodyStatus string
 
@@ -31320,6 +31822,12 @@ type GetKnowledgeViewResultParams struct {
 type ListKnowledgeViewsParams struct {
 	// CollectionId The KnowledgeBaseInfo.collection_id whose saved views are listed.
 	CollectionId string `form:"collection_id" json:"collection_id"`
+}
+
+// GetLibraryOfficePdfParams defines parameters for GetLibraryOfficePdf.
+type GetLibraryOfficePdfParams struct {
+	// Path Workspace-relative path of the .docx, .xlsx or .pptx file.
+	Path string `form:"path" json:"path"`
 }
 
 // UploadLibraryFilesMultipartBody defines parameters for UploadLibraryFiles.
@@ -31656,11 +32164,17 @@ type EnableChannelJSONRequestBody = ChannelEnableRequest
 // SetChannelOutboundJSONRequestBody defines body for SetChannelOutbound for application/json ContentType.
 type SetChannelOutboundJSONRequestBody = ChannelOutboundUpdateRequest
 
+// SetChannelProgramsJSONRequestBody defines body for SetChannelPrograms for application/json ContentType.
+type SetChannelProgramsJSONRequestBody = ChannelProgramsSetting
+
 // SetChannelRoutingJSONRequestBody defines body for SetChannelRouting for application/json ContentType.
 type SetChannelRoutingJSONRequestBody = ChannelRoutingUpdateRequest
 
 // ReportConnectionOutageJSONRequestBody defines body for ReportConnectionOutage for application/json ContentType.
 type ReportConnectionOutageJSONRequestBody = ConnectionOutageReport
+
+// UpdateConfigJSONRequestBody defines body for UpdateConfig for application/json ContentType.
+type UpdateConfigJSONRequestBody UpdateConfigJSONBody
 
 // SetCredentialJSONRequestBody defines body for SetCredential for application/json ContentType.
 type SetCredentialJSONRequestBody = CredentialSetRequest
@@ -31758,6 +32272,18 @@ type UpdatePerformanceSettingsJSONRequestBody = PerformanceSettingsUpdate
 // UpdatePlanJSONRequestBody defines body for UpdatePlan for application/json ContentType.
 type UpdatePlanJSONRequestBody = PlanUpdateRequest
 
+// CreateProgramJSONRequestBody defines body for CreateProgram for application/json ContentType.
+type CreateProgramJSONRequestBody = ProgramCustomRequest
+
+// UpdateProgramSettingsJSONRequestBody defines body for UpdateProgramSettings for application/json ContentType.
+type UpdateProgramSettingsJSONRequestBody = ProgramSettingsUpdate
+
+// UpdateProgramJSONRequestBody defines body for UpdateProgram for application/json ContentType.
+type UpdateProgramJSONRequestBody = ProgramCustomRequest
+
+// SaveProgramCredentialJSONRequestBody defines body for SaveProgramCredential for application/json ContentType.
+type SaveProgramCredentialJSONRequestBody = ProgramCredentialRequest
+
 // UpdateDefaultModelJSONRequestBody defines body for UpdateDefaultModel for application/json ContentType.
 type UpdateDefaultModelJSONRequestBody = DefaultModelUpdateRequest
 
@@ -31797,9 +32323,6 @@ type UpdatePromptGuardJSONRequestBody = PromptGuardUpdateRequest
 // UpdateRateLimitsJSONRequestBody defines body for UpdateRateLimits for application/json ContentType.
 type UpdateRateLimitsJSONRequestBody = RateLimitsUpdateRequest
 
-// UpdateRetentionJSONRequestBody defines body for UpdateRetention for application/json ContentType.
-type UpdateRetentionJSONRequestBody = RetentionConfig
-
 // UpdateSandboxConfigJSONRequestBody defines body for UpdateSandboxConfig for application/json ContentType.
 type UpdateSandboxConfigJSONRequestBody = SandboxConfigUpdate
 
@@ -31823,6 +32346,9 @@ type UpdateContextSettingsJSONRequestBody = ContextSettingsUpdate
 
 // UpdateMemorySettingsJSONRequestBody defines body for UpdateMemorySettings for application/json ContentType.
 type UpdateMemorySettingsJSONRequestBody = MemorySettings
+
+// UpdateRetentionSettingsJSONRequestBody defines body for UpdateRetentionSettings for application/json ContentType.
+type UpdateRetentionSettingsJSONRequestBody = RetentionSettingsUpdate
 
 // UpdateThirdPartyAgentSettingsJSONRequestBody defines body for UpdateThirdPartyAgentSettings for application/json ContentType.
 type UpdateThirdPartyAgentSettingsJSONRequestBody = ThirdPartyAgentSettings
@@ -32267,6 +32793,240 @@ func (a ChannelConfigureResponse) MarshalJSON() ([]byte, error) {
 	return json.Marshal(object)
 }
 
+// Getter for additional properties for ConfigView. Returns the specified
+// element and whether it was found
+func (a ConfigView) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigView
+func (a *ConfigView) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigView to handle AdditionalProperties
+func (a *ConfigView) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["gateway"]; found {
+		err = json.Unmarshal(raw, &a.Gateway)
+		if err != nil {
+			return fmt.Errorf("error reading 'gateway': %w", err)
+		}
+		delete(object, "gateway")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigView to handle AdditionalProperties
+func (a ConfigView) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.Gateway != nil {
+		object["gateway"], err = json.Marshal(a.Gateway)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'gateway': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ConfigView_Gateway. Returns the specified
+// element and whether it was found
+func (a ConfigView_Gateway) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigView_Gateway
+func (a *ConfigView_Gateway) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigView_Gateway to handle AdditionalProperties
+func (a *ConfigView_Gateway) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["log_level"]; found {
+		err = json.Unmarshal(raw, &a.LogLevel)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level': %w", err)
+		}
+		delete(object, "log_level")
+	}
+
+	if raw, found := object["log_level_env_override"]; found {
+		err = json.Unmarshal(raw, &a.LogLevelEnvOverride)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level_env_override': %w", err)
+		}
+		delete(object, "log_level_env_override")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigView_Gateway to handle AdditionalProperties
+func (a ConfigView_Gateway) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.LogLevel != nil {
+		object["log_level"], err = json.Marshal(a.LogLevel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level': %w", err)
+		}
+	}
+
+	if a.LogLevelEnvOverride != nil {
+		object["log_level_env_override"], err = json.Marshal(a.LogLevelEnvOverride)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level_env_override': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for ConfigViewGateway. Returns the specified
+// element and whether it was found
+func (a ConfigViewGateway) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for ConfigViewGateway
+func (a *ConfigViewGateway) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for ConfigViewGateway to handle AdditionalProperties
+func (a *ConfigViewGateway) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["log_level"]; found {
+		err = json.Unmarshal(raw, &a.LogLevel)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level': %w", err)
+		}
+		delete(object, "log_level")
+	}
+
+	if raw, found := object["log_level_env_override"]; found {
+		err = json.Unmarshal(raw, &a.LogLevelEnvOverride)
+		if err != nil {
+			return fmt.Errorf("error reading 'log_level_env_override': %w", err)
+		}
+		delete(object, "log_level_env_override")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for ConfigViewGateway to handle AdditionalProperties
+func (a ConfigViewGateway) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.LogLevel != nil {
+		object["log_level"], err = json.Marshal(a.LogLevel)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level': %w", err)
+		}
+	}
+
+	if a.LogLevelEnvOverride != nil {
+		object["log_level_env_override"], err = json.Marshal(a.LogLevelEnvOverride)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'log_level_env_override': %w", err)
+		}
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
 // Getter for additional properties for McpToolsListResponse_Item. Returns the specified
 // element and whether it was found
 func (a McpToolsListResponse_Item) Get(fieldName string) (value interface{}, found bool) {
@@ -32414,6 +33174,14 @@ func (a *PackageImportPreview_Manifest_Elements_Item) UnmarshalJSON(b []byte) er
 		return err
 	}
 
+	if raw, found := object["bytes"]; found {
+		err = json.Unmarshal(raw, &a.Bytes)
+		if err != nil {
+			return fmt.Errorf("error reading 'bytes': %w", err)
+		}
+		delete(object, "bytes")
+	}
+
 	if raw, found := object["files"]; found {
 		err = json.Unmarshal(raw, &a.Files)
 		if err != nil {
@@ -32473,6 +33241,13 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Bytes != nil {
+		object["bytes"], err = json.Marshal(a.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'bytes': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -32498,6 +33273,89 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageImportPreview_Manifest_Selection. Returns the specified
+// element and whether it was found
+func (a PackageImportPreview_Manifest_Selection) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageImportPreview_Manifest_Selection
+func (a *PackageImportPreview_Manifest_Selection) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageImportPreview_Manifest_Selection to handle AdditionalProperties
+func (a *PackageImportPreview_Manifest_Selection) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_ids"]; found {
+		err = json.Unmarshal(raw, &a.AgentIds)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_ids': %w", err)
+		}
+		delete(object, "agent_ids")
+	}
+
+	if raw, found := object["scope"]; found {
+		err = json.Unmarshal(raw, &a.Scope)
+		if err != nil {
+			return fmt.Errorf("error reading 'scope': %w", err)
+		}
+		delete(object, "scope")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageImportPreview_Manifest_Selection to handle AdditionalProperties
+func (a PackageImportPreview_Manifest_Selection) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentIds != nil {
+		object["agent_ids"], err = json.Marshal(a.AgentIds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_ids': %w", err)
+		}
+	}
+
+	if a.Scope != nil {
+		object["scope"], err = json.Marshal(a.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -32590,6 +33448,14 @@ func (a *PackageImportPreview_Manifest) UnmarshalJSON(b []byte) error {
 		delete(object, "includes_sessions")
 	}
 
+	if raw, found := object["left_out"]; found {
+		err = json.Unmarshal(raw, &a.LeftOut)
+		if err != nil {
+			return fmt.Errorf("error reading 'left_out': %w", err)
+		}
+		delete(object, "left_out")
+	}
+
 	if raw, found := object["needs_secrets"]; found {
 		err = json.Unmarshal(raw, &a.NeedsSecrets)
 		if err != nil {
@@ -32604,6 +33470,14 @@ func (a *PackageImportPreview_Manifest) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["selection"]; found {
+		err = json.Unmarshal(raw, &a.Selection)
+		if err != nil {
+			return fmt.Errorf("error reading 'selection': %w", err)
+		}
+		delete(object, "selection")
 	}
 
 	if raw, found := object["source_build"]; found {
@@ -32674,6 +33548,13 @@ func (a PackageImportPreview_Manifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'includes_sessions': %w", err)
 	}
 
+	if a.LeftOut != nil {
+		object["left_out"], err = json.Marshal(a.LeftOut)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'left_out': %w", err)
+		}
+	}
+
 	if a.NeedsSecrets != nil {
 		object["needs_secrets"], err = json.Marshal(a.NeedsSecrets)
 		if err != nil {
@@ -32686,9 +33567,142 @@ func (a PackageImportPreview_Manifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'scope': %w", err)
 	}
 
+	if a.Selection != nil {
+		object["selection"], err = json.Marshal(a.Selection)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'selection': %w", err)
+		}
+	}
+
 	object["source_build"], err = json.Marshal(a.SourceBuild)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'source_build': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageImportUndoneDetails. Returns the specified
+// element and whether it was found
+func (a PackageImportUndoneDetails) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageImportUndoneDetails
+func (a *PackageImportUndoneDetails) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageImportUndoneDetails to handle AdditionalProperties
+func (a *PackageImportUndoneDetails) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_id"]; found {
+		err = json.Unmarshal(raw, &a.AgentId)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_id': %w", err)
+		}
+		delete(object, "agent_id")
+	}
+
+	if raw, found := object["failed_step"]; found {
+		err = json.Unmarshal(raw, &a.FailedStep)
+		if err != nil {
+			return fmt.Errorf("error reading 'failed_step': %w", err)
+		}
+		delete(object, "failed_step")
+	}
+
+	if raw, found := object["leftovers"]; found {
+		err = json.Unmarshal(raw, &a.Leftovers)
+		if err != nil {
+			return fmt.Errorf("error reading 'leftovers': %w", err)
+		}
+		delete(object, "leftovers")
+	}
+
+	if raw, found := object["removed_with_work"]; found {
+		err = json.Unmarshal(raw, &a.RemovedWithWork)
+		if err != nil {
+			return fmt.Errorf("error reading 'removed_with_work': %w", err)
+		}
+		delete(object, "removed_with_work")
+	}
+
+	if raw, found := object["staging_id"]; found {
+		err = json.Unmarshal(raw, &a.StagingId)
+		if err != nil {
+			return fmt.Errorf("error reading 'staging_id': %w", err)
+		}
+		delete(object, "staging_id")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageImportUndoneDetails to handle AdditionalProperties
+func (a PackageImportUndoneDetails) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentId != nil {
+		object["agent_id"], err = json.Marshal(a.AgentId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_id': %w", err)
+		}
+	}
+
+	if a.FailedStep != nil {
+		object["failed_step"], err = json.Marshal(a.FailedStep)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'failed_step': %w", err)
+		}
+	}
+
+	if a.Leftovers != nil {
+		object["leftovers"], err = json.Marshal(a.Leftovers)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'leftovers': %w", err)
+		}
+	}
+
+	if a.RemovedWithWork != nil {
+		object["removed_with_work"], err = json.Marshal(a.RemovedWithWork)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'removed_with_work': %w", err)
+		}
+	}
+
+	object["staging_id"], err = json.Marshal(a.StagingId)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'staging_id': %w", err)
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -32781,6 +33795,14 @@ func (a *PackageManifest) UnmarshalJSON(b []byte) error {
 		delete(object, "includes_sessions")
 	}
 
+	if raw, found := object["left_out"]; found {
+		err = json.Unmarshal(raw, &a.LeftOut)
+		if err != nil {
+			return fmt.Errorf("error reading 'left_out': %w", err)
+		}
+		delete(object, "left_out")
+	}
+
 	if raw, found := object["needs_secrets"]; found {
 		err = json.Unmarshal(raw, &a.NeedsSecrets)
 		if err != nil {
@@ -32795,6 +33817,14 @@ func (a *PackageManifest) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["selection"]; found {
+		err = json.Unmarshal(raw, &a.Selection)
+		if err != nil {
+			return fmt.Errorf("error reading 'selection': %w", err)
+		}
+		delete(object, "selection")
 	}
 
 	if raw, found := object["source_build"]; found {
@@ -32865,6 +33895,13 @@ func (a PackageManifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'includes_sessions': %w", err)
 	}
 
+	if a.LeftOut != nil {
+		object["left_out"], err = json.Marshal(a.LeftOut)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'left_out': %w", err)
+		}
+	}
+
 	if a.NeedsSecrets != nil {
 		object["needs_secrets"], err = json.Marshal(a.NeedsSecrets)
 		if err != nil {
@@ -32875,6 +33912,13 @@ func (a PackageManifest) MarshalJSON() ([]byte, error) {
 	object["scope"], err = json.Marshal(a.Scope)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+	}
+
+	if a.Selection != nil {
+		object["selection"], err = json.Marshal(a.Selection)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'selection': %w", err)
+		}
 	}
 
 	object["source_build"], err = json.Marshal(a.SourceBuild)
@@ -32914,6 +33958,14 @@ func (a *PackageManifest_Elements_Item) UnmarshalJSON(b []byte) error {
 	err := json.Unmarshal(b, &object)
 	if err != nil {
 		return err
+	}
+
+	if raw, found := object["bytes"]; found {
+		err = json.Unmarshal(raw, &a.Bytes)
+		if err != nil {
+			return fmt.Errorf("error reading 'bytes': %w", err)
+		}
+		delete(object, "bytes")
 	}
 
 	if raw, found := object["files"]; found {
@@ -32975,6 +34027,13 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Bytes != nil {
+		object["bytes"], err = json.Marshal(a.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'bytes': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -33000,6 +34059,89 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageManifest_Selection. Returns the specified
+// element and whether it was found
+func (a PackageManifest_Selection) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageManifest_Selection
+func (a *PackageManifest_Selection) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageManifest_Selection to handle AdditionalProperties
+func (a *PackageManifest_Selection) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_ids"]; found {
+		err = json.Unmarshal(raw, &a.AgentIds)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_ids': %w", err)
+		}
+		delete(object, "agent_ids")
+	}
+
+	if raw, found := object["scope"]; found {
+		err = json.Unmarshal(raw, &a.Scope)
+		if err != nil {
+			return fmt.Errorf("error reading 'scope': %w", err)
+		}
+		delete(object, "scope")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageManifest_Selection to handle AdditionalProperties
+func (a PackageManifest_Selection) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentIds != nil {
+		object["agent_ids"], err = json.Marshal(a.AgentIds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_ids': %w", err)
+		}
+	}
+
+	if a.Scope != nil {
+		object["scope"], err = json.Marshal(a.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {

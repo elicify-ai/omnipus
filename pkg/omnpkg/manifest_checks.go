@@ -37,8 +37,8 @@ func checkManifestStructure(m *Manifest) error {
 	if err := checkEveryFileOwned(m); err != nil {
 		return err
 	}
-	if agents > 1 {
-		return newErr(CodeTooManyAgents, "count", strconv.Itoa(agents))
+	if agents > MaxBundleAgents {
+		return newErr(CodeTooManyAgents, "count", strconv.Itoa(agents), "limit", strconv.Itoa(MaxBundleAgents))
 	}
 	return nil
 }

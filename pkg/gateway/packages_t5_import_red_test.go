@@ -8,11 +8,13 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 	"time"
 
@@ -70,9 +72,11 @@ func TestPackagesImport_Route(t *testing.T) {
 		require.Equal(t, "soul", packageErrField(er))
 	})
 
-	t.Run("D1-7 format_version 2 is package_too_new", func(t *testing.T) {
+	// B2A-09: the reader accepts formats 1 and 2, so the too-new refusal is
+	// format 3 and above (B2 writes 2, B2A-06).
+	t.Run("D1-7 format_version 3 is package_too_new", func(t *testing.T) {
 		api := packageAPI(t)
-		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 2)
+		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 3)
 		requirePackageStatus(t, callPackageImport(t, api, pkg), http.StatusUnprocessableEntity, omnpkg.CodePackageTooNew)
 	})
 
@@ -176,7 +180,10 @@ func TestPackagesImport_Route(t *testing.T) {
 			{"D1-21 blank name", blankNamePackage(t), omnpkg.CodeElementNotCreatable, "name"},
 			{"D2-1 absolute path", absolutePathPackage(t), omnpkg.CodeUnsafePath, ""},
 			{"D12-1 zero elements", zeroElementPackage(t), omnpkg.CodeNoSupportedElement, ""},
-			{"D12-3 two agents", twoAgentPackage(t), omnpkg.CodeTooManyAgents, ""},
+			// B2A-10 supersedes the landed one-agent ceiling: 1 to 50 agents
+			// import (route-level proof: TestPackagesB2GoldenV2Apply), so the
+			// refusal row is the new upper boundary, 51 agents.
+			{"D12-3 fifty-one agents", manyAgentPackage(t, 51), omnpkg.CodeTooManyAgents, ""},
 			{"D6-9 name of 101 characters", longNamePackage(t, 101), omnpkg.CodeElementNotCreatable, "name"},
 		}
 		for _, tc := range cases {
@@ -335,24 +342,27 @@ func zeroElementPackage(t *testing.T) []byte {
 	return zstdTar(t, []tarPart{{name: omnpkg.ManifestEntry, body: man}})
 }
 
-func twoAgentPackage(t *testing.T) []byte {
+// manyAgentPackage builds a hand-written bundle of n distinct Main agents
+// (distinct source IDs and names), each with its record and prompt file.
+func manyAgentPackage(t *testing.T, n int) []byte {
 	t.Helper()
-	id2 := "6a1d2b3c-4e5f-4a6b-9c8d-0e1f2a3b4c5d"
-	soul := []byte("Answer in rhyme.\n")
-	rec1, err := json.Marshal(mainRecord(specSourceID, "Writer", "Drafts"))
-	require.NoError(t, err)
-	rec2, err := json.Marshal(mainRecord(id2, "Editor", "Edits"))
-	require.NoError(t, err)
-	p1, p2 := agentRecordPath(specSourceID), agentRecordPath(id2)
-	s1, s2 := agentSoulPath(specSourceID), agentSoulPath(id2)
-	files := map[string][]byte{p1: rec1, s1: soul, p2: rec2, s2: soul}
+	elements := make([]omnpkg.ManifestElement, 0, n)
+	files := map[string][]byte{}
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("6a1d2b3c-4e5f-4a6b-9c8d-%012d", i)
+		name := fmt.Sprintf("Agent %02d", i)
+		rec, err := json.Marshal(mainRecord(id, name, "Drafts"))
+		require.NoError(t, err)
+		soul := []byte("Answer in rhyme.\n")
+		p, s := agentRecordPath(id), agentSoulPath(id)
+		files[p], files[s] = rec, soul
+		elements = append(elements, omnpkg.ManifestElement{
+			Type: omnpkg.ElementTypeAgent, Schema: omnpkg.AgentSchemaVersion,
+			SourceID: id, Name: name, Files: []string{p, s}})
+	}
 	m := omnpkg.Manifest{
-		Format: omnpkg.FormatName, FormatVersion: omnpkg.FormatVersion, Scope: omnpkg.ScopeCustom,
-		Elements: []omnpkg.ManifestElement{
-			{Type: omnpkg.ElementTypeAgent, Schema: omnpkg.AgentSchemaVersion, SourceID: specSourceID, Name: "Writer", Files: []string{p1, s1}},
-			{Type: omnpkg.ElementTypeAgent, Schema: omnpkg.AgentSchemaVersion, SourceID: id2, Name: "Editor", Files: []string{p2, s2}},
-		},
-		Counts: map[string]int{"agent": 2}, Files: map[string]omnpkg.FileInfo{},
+		Format: omnpkg.FormatName, FormatVersion: omnpkg.FormatVersion, Scope: omnpkg.ScopeAgents,
+		Elements: elements, Counts: map[string]int{"agent": n}, Files: map[string]omnpkg.FileInfo{},
 		SourceBuild: "v0.1.1-test", CreatedAt: packageFixtureTime(), IncludesSessions: false,
 	}
 	for p, b := range files {
@@ -360,9 +370,14 @@ func twoAgentPackage(t *testing.T) []byte {
 	}
 	man, err := json.Marshal(m)
 	require.NoError(t, err)
-	parts := make([]tarPart, 0, 5)
+	parts := make([]tarPart, 0, 1+2*n)
 	parts = append(parts, tarPart{name: omnpkg.ManifestEntry, body: man})
-	for _, p := range []string{p1, s1, p2, s2} {
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
 		parts = append(parts, tarPart{name: p, body: files[p]})
 	}
 	return zstdTar(t, parts)

@@ -1572,6 +1572,7 @@ type ValidationReport = {
   types?: Array<string> | undefined;
 };
 type Agent = {
+  programs?: Array<string> | undefined;
   revision: ConfigurationRevision;
   persistence_status?: ConfigurationPersistenceStatus | undefined;
   activation_status?: ConfigurationActivationStatus | undefined;
@@ -1799,6 +1800,7 @@ type ExecutorConfigCreate = {
   cli_args?: string | undefined;
 };
 type AgentUpdateRequest = {
+  programs?: Array<string> | undefined;
   revision: ConfigurationRevision;
   mcp_servers?: Array<AgentMCPBinding> | undefined;
   tool_policy_changes?: ToolPolicyChanges | undefined;
@@ -1837,6 +1839,7 @@ type ExecutorConfigUpdate = Partial<{
   cli_args: string;
 }>;
 type AgentDetail = {
+  programs?: Array<string> | undefined;
   id: string;
   name?: string | undefined;
   description?: string | undefined;
@@ -1944,6 +1947,21 @@ type ChannelRejectedSenders = {
   count: number;
   recent: Array<string>;
 };
+type ConfigView = Partial<
+  {
+    gateway: ConfigViewGateway;
+  } & {
+    [key: string]: any;
+  }
+>;
+type ConfigViewGateway = Partial<
+  {
+    log_level: string;
+    log_level_env_override: boolean;
+  } & {
+    [key: string]: any;
+  }
+>;
 type AuditLogResponse = {
   entries: Array<AuditEntry>;
   chain_status: "valid" | "broken" | "unknown";
@@ -1961,10 +1979,11 @@ type AuditEntry = {
   parameters?: {} | undefined;
   policy_rule?: string | undefined;
   details?: {} | undefined;
+  fields?: {} | undefined;
   actor?: string | undefined;
   resource?: string | undefined;
-  old_value?: {} | undefined;
-  new_value?: {} | undefined;
+  old_value?: unknown | undefined;
+  new_value?: unknown | undefined;
 };
 type PerformanceSettings = Partial<{
   max_parallel_agents: number;
@@ -2467,6 +2486,63 @@ type ChannelOutboundWriteResponse = {
   revision: string;
   warning?: string | undefined;
 };
+type ChannelProgramsSetting = {
+  allowed: boolean;
+  revision: ConfigurationRevision;
+};
+type ProgramCustomRequest = Partial<{
+  display_name: string;
+  program_words: Array<string>;
+  token_variables: Array<string>;
+  network_sites: Array<string>;
+  git: ProgramGit;
+  identity_check: ProgramIdentityCheck;
+  revision: number;
+}>;
+type ProgramGit = {
+  host: string;
+  username?: string | undefined;
+};
+type ProgramIdentityCheck = {
+  program_word: string;
+  args?: Array<string> | undefined;
+  timeout_seconds?: number | undefined;
+  max_output_bytes?: number | undefined;
+};
+type ProgramEntry = {
+  id: string;
+  kind: "preset" | "custom";
+  display_name: string;
+  program_words: Array<string>;
+  token_variables: Array<string>;
+  network_sites: Array<string>;
+  git?: ProgramGit | undefined;
+  identity_check?: ProgramIdentityCheck | undefined;
+  connection: ProgramConnection;
+  enabled_agent_ids: Array<string>;
+  revision: number;
+};
+type ProgramConnection = {
+  state:
+    | "not_connected"
+    | "checking"
+    | "connected"
+    | "saved_not_checked"
+    | "check_failed";
+  generation: number;
+  account_label?: string | undefined;
+  checked_at?: string | undefined;
+  message?: string | undefined;
+};
+type ProgramList = {
+  entries: Array<ProgramEntry>;
+  web_chat_allowed: boolean;
+  revision: ConfigurationRevision;
+};
+type ProgramSettingsUpdate = {
+  web_chat_allowed: boolean;
+  revision: ConfigurationRevision;
+};
 type MailboxListResponse = {
   mailboxes: Array<Mailbox>;
 };
@@ -2666,7 +2742,7 @@ type PackageImportPreview = {
 type PackageManifest = {
   format: "omnpkg";
   format_version: number;
-  scope: "workspace" | "system" | "custom";
+  scope: "workspace" | "system" | "custom" | "agents";
   elements: Array<
     {
       type: string;
@@ -2674,6 +2750,7 @@ type PackageManifest = {
       source_id: string;
       name: string;
       files: Array<string>;
+      bytes?: number | undefined;
     } & {
       [key: string]: any;
     }
@@ -2688,8 +2765,45 @@ type PackageManifest = {
     used_by: string;
     kind: string;
   }>;
+  left_out?:
+    | Array<{
+        type: string;
+        reason: string;
+        message: string;
+        items?: Array<string> | undefined;
+        source_id?: string | undefined;
+      }>
+    | undefined;
+  selection?:
+    | Partial<
+        {
+          scope: string;
+          agent_ids: Array<string>;
+        } & {
+          [key: string]: any;
+        }
+      >
+    | undefined;
 } & {
   [key: string]: any;
+};
+type PackageImportUndoneDetails = {
+  staging_id: string;
+  removed_with_work?: Array<PackageImportRemovedAgent> | undefined;
+  leftovers?: Array<string> | undefined;
+  failed_step?: string | undefined;
+  agent_id?: string | undefined;
+} & {
+  [key: string]: any;
+};
+type PackageImportRemovedAgent = {
+  new_id: string;
+  name: string;
+  sessions_deleted: number;
+  sessions_kept_shared: number;
+  tasks_unassigned: number;
+  workspaces_updated: number;
+  delegation_lines_removed: number;
 };
 type OperationResult = {
   success: boolean;
@@ -3118,8 +3232,6 @@ type MemorySettings = Partial<{
   recap_retry_pause_ms: number;
   recap_chars_per_token: number;
   bootstrap_recap_min_spacing_seconds: number;
-  session_days: number;
-  memory_retros_days: number;
 }>;
 type WorkspaceUpdateRequest = {
   revision: ConfigurationRevision;
@@ -3759,6 +3871,7 @@ type SecretNameEntry = {
     | "channel_credential"
     | "mailbox_password"
     | "agent_private"
+    | "program"
     | "unbound";
   version: number;
   recipient: {
@@ -3768,8 +3881,10 @@ type SecretNameEntry = {
       | "channel_credential"
       | "mailbox_password"
       | "agent_private"
+      | "program"
       | "unbound";
     lines: Array<string>;
+    program_id?: string | undefined;
   };
   owner?: agent | undefined;
   consumers: Array<string>;
@@ -4952,6 +5067,7 @@ export const ContextWindowSource = z.enum([
 ]);
 export const Agent: z.ZodType<Agent> = z
   .object({
+    programs: z.array(z.string().min(1).max(64)).max(32).optional(),
     revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
     persistence_status: ConfigurationPersistenceStatus.optional(),
     activation_status: ConfigurationActivationStatus.optional(),
@@ -5092,6 +5208,7 @@ export const ExecutorConfigUpdate: z.ZodType<ExecutorConfigUpdate> = z
   })
   .partial();
 export const AgentUpdateRequest: z.ZodType<AgentUpdateRequest> = z.object({
+  programs: z.array(z.string().min(1).max(64)).max(32).optional(),
   revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
   mcp_servers: z.array(AgentMCPBinding).optional(),
   tool_policy_changes: ToolPolicyChanges.optional(),
@@ -5464,10 +5581,11 @@ export const AuditEntry: z.ZodType<AuditEntry> = z
     parameters: z.object({}).partial().passthrough().optional(),
     policy_rule: z.string().optional(),
     details: z.object({}).partial().passthrough().optional(),
+    fields: z.object({}).partial().passthrough().optional(),
     actor: z.string().optional(),
     resource: z.string().optional(),
-    old_value: z.object({}).partial().passthrough().optional(),
-    new_value: z.object({}).partial().passthrough().optional(),
+    old_value: z.unknown().optional(),
+    new_value: z.unknown().optional(),
   })
   .passthrough();
 export const AuditLogResponse: z.ZodType<AuditLogResponse> = z.object({
@@ -5482,18 +5600,6 @@ export const AuditLogUpdateResponse = z.object({
   requires_restart: z.boolean(),
   applied_enabled: z.boolean(),
 });
-export const RetentionConfig = z
-  .object({ session_days: z.number().int().gte(0), disabled: z.boolean() })
-  .partial()
-  .passthrough();
-export const RetentionUpdateResponse = z
-  .object({
-    saved: z.boolean(),
-    requires_restart: z.boolean(),
-    session_days: z.number().int().gte(0),
-    disabled: z.boolean(),
-  })
-  .passthrough();
 export const RetentionSweepResult = z
   .object({
     removed: z.number().int().gte(0),
@@ -5590,8 +5696,19 @@ export const MemorySettings: z.ZodType<MemorySettings> = z
     recap_retry_pause_ms: z.number().int().gte(100).lte(5000),
     recap_chars_per_token: z.number().int().gte(2).lte(8),
     bootstrap_recap_min_spacing_seconds: z.number().int().gte(1).lte(60),
-    session_days: z.number().int(),
-    memory_retros_days: z.number().int(),
+  })
+  .partial();
+export const RetentionSettings = z.object({
+  session_days: z.number().int(),
+  memory_retros_days: z.number().int(),
+  memory_retros_forever: z.boolean(),
+  keep_everything_forever: z.boolean(),
+});
+export const RetentionSettingsUpdate = z
+  .object({
+    session_days: z.number().int().gte(1).lte(365),
+    memory_retros_days: z.number().int().gte(1).lte(730),
+    memory_retros_forever: z.boolean(),
   })
   .partial();
 export const ContextModelOverride: z.ZodType<ContextModelOverride> = z.object({
@@ -5800,6 +5917,76 @@ export const ChannelOutboundRejection = z.object({
     .optional(),
   omitted_count: z.number().int().gte(1).optional(),
 });
+export const ChannelProgramsSetting: z.ZodType<ChannelProgramsSetting> =
+  z.object({
+    allowed: z.boolean(),
+    revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+  });
+export const ProgramGit: z.ZodType<ProgramGit> = z.object({
+  host: z.string().min(1).max(253),
+  username: z
+    .string()
+    .regex(/^[A-Za-z0-9._@-]{1,64}$/)
+    .optional(),
+});
+export const ProgramIdentityCheck: z.ZodType<ProgramIdentityCheck> = z.object({
+  program_word: z.string().min(1).max(64),
+  args: z.array(z.string().max(256)).max(16).optional(),
+  timeout_seconds: z.number().int().gte(0).lte(30).optional(),
+  max_output_bytes: z.number().int().optional(),
+});
+export const ProgramConnection: z.ZodType<ProgramConnection> = z.object({
+  state: z.enum([
+    "not_connected",
+    "checking",
+    "connected",
+    "saved_not_checked",
+    "check_failed",
+  ]),
+  generation: z.number().int().gte(0),
+  account_label: z.string().min(1).max(128).optional(),
+  checked_at: z.string().datetime({ offset: true }).optional(),
+  message: z.string().max(500).optional(),
+});
+export const ProgramEntry: z.ZodType<ProgramEntry> = z.object({
+  id: z.string().min(1).max(64),
+  kind: z.enum(["preset", "custom"]),
+  display_name: z.string().min(1).max(64),
+  program_words: z.array(z.string()),
+  token_variables: z.array(z.string()),
+  network_sites: z.array(z.string()),
+  git: ProgramGit.optional(),
+  identity_check: ProgramIdentityCheck.optional(),
+  connection: ProgramConnection,
+  enabled_agent_ids: z.array(z.string()),
+  revision: z.number().int().gte(0),
+});
+export const ProgramList: z.ZodType<ProgramList> = z.object({
+  entries: z.array(ProgramEntry),
+  web_chat_allowed: z.boolean(),
+  revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+});
+export const ProgramCustomRequest: z.ZodType<ProgramCustomRequest> = z
+  .object({
+    display_name: z.string(),
+    program_words: z.array(z.string()),
+    token_variables: z.array(z.string()),
+    network_sites: z.array(z.string()),
+    git: ProgramGit,
+    identity_check: ProgramIdentityCheck,
+    revision: z.number().int().gte(0),
+  })
+  .partial();
+export const ProgramSettingsUpdate: z.ZodType<ProgramSettingsUpdate> = z.object(
+  {
+    web_chat_allowed: z.boolean(),
+    revision: ConfigurationRevision.regex(/^[a-f0-9]{64}$/),
+  }
+);
+export const ProgramCredentialRequest = z.object({
+  value: z.string(),
+  expected_generation: z.number().int().gte(0).optional(),
+});
 export const ChannelTestResponse = z
   .object({ success: z.boolean(), message: z.string() })
   .passthrough();
@@ -5851,6 +6038,14 @@ export const MailboxListResponse: z.ZodType<MailboxListResponse> = z.object({
 export const MailboxCleanupRequest = z.object({
   cleanup_intent: z.string().min(1),
 });
+export const ConfigViewGateway: z.ZodType<ConfigViewGateway> = z
+  .object({ log_level: z.string(), log_level_env_override: z.boolean() })
+  .partial()
+  .passthrough();
+export const ConfigView: z.ZodType<ConfigView> = z
+  .object({ gateway: ConfigViewGateway })
+  .partial()
+  .passthrough();
 export const RotateTokenResponse: z.ZodType<RotateTokenResponse> = z.object({
   token: BearerToken.min(72)
     .max(81)
@@ -5861,6 +6056,7 @@ export const PendingRestartEntry = z
     key: z.string(),
     persisted_value: z.unknown(),
     applied_value: z.unknown(),
+    reason: z.enum(["restart_required", "apply_failed"]),
   })
   .passthrough();
 export const GatewayRestartResponse = z
@@ -5917,20 +6113,20 @@ export const PackageExportPlan = z.object({
       reason: z.string(),
       message: z.string(),
       items: z.array(z.string()).optional(),
+      source_id: z.string().optional(),
     })
   ),
   needs_secrets: z.array(
     z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
   ),
   disclosures: z.array(z.object({ code: z.string(), message: z.string() })),
-  size_bytes: z.number().int(),
   file_name: z.string(),
 });
 export const PackageManifest: z.ZodType<PackageManifest> = z
   .object({
     format: z.literal("omnpkg"),
     format_version: z.number().int().gte(1),
-    scope: z.enum(["workspace", "system", "custom"]),
+    scope: z.enum(["workspace", "system", "custom", "agents"]),
     elements: z.array(
       z
         .object({
@@ -5939,6 +6135,7 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
           source_id: z.string(),
           name: z.string(),
           files: z.array(z.string()),
+          bytes: z.number().int().gte(0).optional(),
         })
         .passthrough()
     ),
@@ -5955,6 +6152,22 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
     needs_secrets: z.array(
       z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
     ),
+    left_out: z
+      .array(
+        z.object({
+          type: z.string(),
+          reason: z.string(),
+          message: z.string(),
+          items: z.array(z.string()).optional(),
+          source_id: z.string().optional(),
+        })
+      )
+      .optional(),
+    selection: z
+      .object({ scope: z.string(), agent_ids: z.array(z.string()) })
+      .partial()
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 export const PackageImportPreview: z.ZodType<PackageImportPreview> = z.object({
@@ -8222,6 +8435,7 @@ export const SecretRequestState = z.object({
   ]),
   reference_names: z.array(z.string().min(1).max(256)).max(8).optional(),
   updated_at: z.string().datetime({ offset: true }),
+  program_generation: z.number().int().gte(1).optional(),
 });
 export const SecretSubmitRequest = z.union([z.unknown(), z.unknown()]);
 export const agent: z.ZodType<agent> = z.object({
@@ -8236,6 +8450,7 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
     "channel_credential",
     "mailbox_password",
     "agent_private",
+    "program",
     "unbound",
   ]),
   version: z.number().int().gte(1),
@@ -8246,9 +8461,11 @@ export const SecretNameEntry: z.ZodType<SecretNameEntry> = z.object({
       "channel_credential",
       "mailbox_password",
       "agent_private",
+      "program",
       "unbound",
     ]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
+    program_id: z.string().min(1).max(64).optional(),
   }),
   owner: agent.optional(),
   consumers: z.array(z.string().min(1).max(200)).max(64),
@@ -8627,6 +8844,7 @@ export const AgentModelChainEntry: z.ZodType<AgentModelChainEntry> = z.object({
   warning: z.string().optional(),
 });
 export const AgentDetail: z.ZodType<AgentDetail> = z.object({
+  programs: z.array(z.string().min(1).max(64)).max(32).optional(),
   id: z.string(),
   name: z.string().optional(),
   description: z.string().optional(),
@@ -8736,6 +8954,26 @@ export const CreateEmailDraftResult = z.object({
   chat_link: z.string().nullable(),
   chat_link_reason: z.string().nullable(),
 });
+export const PackageImportRemovedAgent: z.ZodType<PackageImportRemovedAgent> =
+  z.object({
+    new_id: z.string(),
+    name: z.string(),
+    sessions_deleted: z.number().int().gte(0),
+    sessions_kept_shared: z.number().int().gte(0),
+    tasks_unassigned: z.number().int().gte(0),
+    workspaces_updated: z.number().int().gte(0),
+    delegation_lines_removed: z.number().int().gte(0),
+  });
+export const PackageImportUndoneDetails: z.ZodType<PackageImportUndoneDetails> =
+  z
+    .object({
+      staging_id: z.string(),
+      removed_with_work: z.array(PackageImportRemovedAgent).optional(),
+      leftovers: z.array(z.string()).optional(),
+      failed_step: z.string().optional(),
+      agent_id: z.string().optional(),
+    })
+    .passthrough();
 export const OnboardingStatusResponse = z
   .object({ onboarding_complete: z.boolean() })
   .passthrough();
@@ -8825,9 +9063,6 @@ export const ChannelConfigureRequest: z.ZodType<ChannelConfigureRequest> = z
   })
   .partial()
   .passthrough();
-export const RetentionUpdateRequest = z
-  .object({ session_days: z.number().int().gte(0), disabled: z.boolean() })
-  .partial();
 export const SessionMessageProgress =
   z.object({
     message_id: z.string().min(1),
@@ -10850,6 +11085,87 @@ Includes session_start events from all agent stores and task lifecycle events.
   },
   {
     method: "get",
+    path: "/channels/:id/programs",
+    alias: "getChannelPrograms",
+    description: `Spec cli-credentials FR-009 (S1). Signed-in person&#x27;s browser session only. Absent setting reads &#x60;allowed: false&#x60;.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ChannelProgramsSetting,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/channels/:id/programs",
+    alias: "setChannelPrograms",
+    description: `Spec cli-credentials FR-009 (S1). The only writer of &#x60;programs_allowed&#x60;; set_config and the generic config writer refuse it. Signed-in person&#x27;s browser session only; a stale revision answers 409.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ChannelProgramsSetting,
+      },
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ChannelProgramsSetting,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
     path: "/channels/:id/routing",
     alias: "getChannelRouting",
     description: `Returns the routing configuration for the specified channel: its workspace binding and main agent, or — for an instance that is not yet bound — &#x60;bound: false&#x60; with empty ids (FR-128). Never an invented or legacy destination.
@@ -11009,6 +11325,62 @@ Includes session_start events from all agent stores and task lifecycle events.
     ],
   },
   {
+    method: "get",
+    path: "/config",
+    alias: "getConfig",
+    description: `Returns the full configuration (config.Config serialized; secrets redacted as &quot;[redacted]&quot; placeholders). Read by Settings → Gateway and the SPA&#x27;s config round-trip.
+`,
+    requestFormat: "json",
+    response: z.object({ gateway: ConfigViewGateway }).partial().passthrough(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/config",
+    alias: "updateConfig",
+    description: `Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — &quot;retention settings can only be changed through PUT /api/v1/settings/retention&quot; (Settings redesign #1519, FR-044) — or any effective Performance value — &quot;performance settings can only be changed through PUT /api/v1/performance&quot; (FR-100) — or that does not decode into the configuration (&quot;this write does not decode: …&quot;), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set (&quot;the log level is set by the OMNIPUS_LOG_LEVEL environment variable …&quot;, Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: z.object({}).partial().passthrough(),
+      },
+    ],
+    response: z.object({ gateway: ConfigViewGateway }).partial().passthrough(),
+    errors: [
+      {
+        status: 400,
+        description: `Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Credential-like field or blocked path. Nothing was written.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Failed before the write (no code), or written and then the live refresh failed (code &quot;saved_not_refreshed&quot;, details.keys).
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/config/gateway/rotate-token",
     alias: "rotateGatewayToken",
@@ -11043,7 +11415,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "get",
     path: "/config/pending-restart",
     alias: "getPendingRestart",
-    description: `Returns an array of config keys whose persisted (disk) value differs from the boot-time applied value. Only RestartGatedKeys are checked; hot-reload keys never appear here. An empty array means no restart is needed.
+    description: `Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason &quot;restart_required&quot;, and (b) hot-reloaded keys whose last save did not apply since boot, with reason &quot;apply_failed&quot;. The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
 `,
     requestFormat: "json",
     response: z.array(PendingRestartEntry),
@@ -11108,6 +11480,12 @@ Includes session_start events from all agent stores and task lifecycle events.
         schema: ErrorResponse,
       },
       {
+        status: 409,
+        description: `The key is owned by a connected program: &quot;&lt;reference&gt; belongs to the program &lt;name&gt;. Change it in Settings -&gt; Programs.&quot; No store change (spec cli-credentials FR-048).
+`,
+        schema: ErrorResponse,
+      },
+      {
         status: 422,
         description: `Key field is required (empty key).`,
         schema: ErrorResponse,
@@ -11123,7 +11501,8 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "delete",
     path: "/credentials/:key",
     alias: "deleteCredential",
-    description: `Removes a credential by key. Returns 404 if not found.`,
+    description: `Removes a credential by key. Returns 404 if not found. No X-Reauth-Token and no password (Settings redesign #1519, B7 / FR-056; ADR-022 corrected at landing): the existing sign-in, admin and bypass guards and the audit entry stay. Setting (POST /credentials) and rotating (POST /credentials/rotate) still require the reauth token.
+`,
     requestFormat: "json",
     parameters: [
       {
@@ -11144,6 +11523,12 @@ Includes session_start events from all agent stores and task lifecycle events.
       {
         status: 404,
         description: `Credential key not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The key is owned by a connected program: &quot;&lt;reference&gt; belongs to the program &lt;name&gt;. Change it in Settings -&gt; Programs.&quot; No store change (spec cli-credentials FR-048).
+`,
         schema: ErrorResponse,
       },
       {
@@ -12627,6 +13012,84 @@ The loader is the one the Library listing uses (include_views on GET .../entries
     ],
   },
   {
+    method: "get",
+    path: "/library/:workspace_id/office-pdf",
+    alias: "getLibraryOfficePdf",
+    description: `Converts the .docx, .xlsx or .pptx at path to PDF with the Office preview component (LibreOffice, run as a separate limited process, exactly as the preview_document tool runs it) and returns the PDF bytes, for the Library&#x27;s PDF viewer. Read-only: the converted bytes are derived data, so the response carries no ETag and conditional and Range requests are not honoured (the whole body is always returned). Same authentication, workspace and path rules as GET .../download: 400 for a missing or invalid path, 403 if path resolves outside the workspace&#x27;s work tree, 404 if the workspace or file does not exist or path names a directory. The conversion is cached in memory, keyed by the source file&#x27;s content. The conversion, including any wait for the single conversion slot, is limited to 120 s; past that the answer is 504 office_preview_timed_out. The PDF renderer component is not needed. Only the five Office errors carry an office_preview_* code (see ErrorResponse); the 400, 403 and 404 answers keep the codes the download route uses. Every message is a fixed sentence that never contains a path.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "workspace_id",
+        type: "Path",
+        schema: z.string(),
+      },
+      {
+        name: "path",
+        type: "Query",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `office_preview_too_large: the file is larger than the 50 MiB preview input limit.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 415,
+        description: `office_preview_unsupported_type: the extension is not .docx, .xlsx or .pptx (case-insensitive), or the content is not what the extension claims (not an OOXML package of that type, or password-protected).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `office_preview_failed: the conversion failed; the message is one of a fixed set of sentences, never LibreOffice output.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `office_preview_not_set_up: the Office preview component is not available (not installed, damaged or refused); the message names &quot;omnipus office register&quot;.
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 504,
+        description: `office_preview_timed_out: the conversion, including any wait for the single Office conversion slot, exceeded the 120 s limit.
+`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/library/:workspace_id/rename",
     alias: "renameLibraryEntry",
@@ -13780,7 +14243,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export",
     alias: "exportPackage",
-    description: `Packs exactly one user-created agent (its cleaned record, SOUL.md and, when present, AGENT.md) into a zstd-compressed tar whose first entry is manifest.json. Built-in agents are refused, and so are external workers until S1b. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+    description: `Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
 `,
     requestFormat: "json",
     parameters: [
@@ -13794,7 +14257,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids does not hold exactly one ID (export_selection_invalid).`,
+        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid).`,
         schema: ErrorResponse,
       },
       {
@@ -13814,7 +14277,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).`,
+        description: `An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large).`,
         schema: ErrorResponse,
       },
       {
@@ -13833,7 +14296,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export/plan",
     alias: "createPackageExportPlan",
-    description: `Runs the same capture, cleaning and refusals as POST /packages/export for exactly one agent, builds the bundle in memory only to measure it, discards the bytes and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+    description: `Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
 `,
     requestFormat: "json",
     parameters: [
@@ -13847,7 +14310,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids does not hold exactly one ID (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
+        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
         schema: ErrorResponse,
       },
       {
@@ -13872,7 +14335,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).`,
+        description: `An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it).`,
         schema: ErrorResponse,
       },
       {
@@ -13953,7 +14416,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).`,
+        description: `The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).`,
         schema: ErrorResponse,
       },
       {
@@ -14015,7 +14478,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import/:staging_id/apply",
     alias: "applyPackageImport",
-    description: `Re-runs the preview checks on the current state, then imports in the requested mode (S1: new only). The new agent stays invisible until the commit point; a failure before it is rolled back (import_rolled_back), and a rollback that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
 `,
     requestFormat: "json",
     parameters: [
@@ -14064,7 +14527,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `The import failed before the commit point and was rolled back (import_rolled_back), or the rollback could not finish (import_rollback_incomplete).`,
+        description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).`,
         schema: ErrorResponse,
       },
       {
@@ -14423,6 +14886,343 @@ Also updates max_tool_iterations, the global tool-iteration limit (issue #904, 1
       {
         status: 404,
         description: `Token not found or expired.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/programs",
+    alias: "listPrograms",
+    description: `Spec cli-credentials FR-002 (S1). Presets and custom entries with their value-free connection state. Signed-in person&#x27;s browser session only.
+`,
+    requestFormat: "json",
+    response: ProgramList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Service unavailable — e.g. credential store locked.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/programs",
+    alias: "createProgram",
+    description: `Spec cli-credentials FR-019 (S1), dataset D-2. At most 32 custom entries. Signed-in person&#x27;s browser session only.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramCustomRequest,
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/programs/:id",
+    alias: "updateProgram",
+    description: `Spec cli-credentials FR-019, FR-042 (S1). Requires &#x60;revision&#x60;; a stale revision or a git-host conflict for an agent the entry is on for answers 409. Presets answer 422.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramCustomRequest,
+      },
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `Validation failed — semantically invalid input.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/programs/:id",
+    alias: "deleteProgram",
+    description: `Spec cli-credentials FR-019 (S1). Refused 409 while the entry is on for an agent (the message names the agent); presets answer 422.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `Validation failed — semantically invalid input.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/programs/:id/check",
+    alias: "recheckProgram",
+    description: `Spec cli-credentials FR-023, FR-047 (S1). Supersedes a running check; the generation is unchanged.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/programs/:id/credential",
+    alias: "saveProgramCredential",
+    description: `Spec cli-credentials FR-003, FR-004, FR-006, FR-043 (S1). Answers the entry in &#x60;checking&#x60; with the new generation. A body over 65,536 bytes answers 413; a failed save keeps the previous token (500).
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramCredentialRequest,
+      },
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `Body larger than 65,536 bytes.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Service unavailable — e.g. credential store locked.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/programs/:id/credential",
+    alias: "disconnectProgram",
+    description: `Spec cli-credentials FR-023 (S1). Increments the generation; agent switches stay on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: ProgramEntry,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Service unavailable — e.g. credential store locked.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/programs/settings",
+    alias: "updateProgramSettings",
+    description: `Spec cli-credentials FR-009 (S1). Independent work follows this setting (founder Q1 &#x3D; A). Signed-in person&#x27;s browser session only.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ProgramSettingsUpdate,
+      },
+    ],
+    response: ProgramList,
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
         schema: ErrorResponse,
       },
     ],
@@ -15385,6 +16185,12 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
         schema: ErrorResponse,
       },
       {
+        status: 403,
+        description: `The stored request&#x27;s recipient kind is &#x60;program&#x60; and the caller is not a signed-in person&#x27;s browser session (&quot;this action requires a signed-in person&quot;). Decided before the body is read (spec cli-credentials FR-028).
+`,
+        schema: ErrorResponse,
+      },
+      {
         status: 404,
         description: `Resource not found.`,
         schema: ErrorResponse,
@@ -15635,55 +16441,6 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       {
         status: 400,
         description: `Invalid field types or values.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 401,
-        description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 503,
-        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "get",
-    path: "/security/retention",
-    alias: "getRetention",
-    description: `Returns session_days and disabled flag from storage.retention.
-`,
-    requestFormat: "json",
-    response: RetentionConfig,
-    errors: [
-      {
-        status: 401,
-        description: `Missing or invalid bearer token.`,
-        schema: ErrorResponse,
-      },
-    ],
-  },
-  {
-    method: "put",
-    path: "/security/retention",
-    alias: "updateRetention",
-    description: `Partial update — any subset of session_days and disabled. session_days must be a non-negative integer (floats and strings rejected). disabled must be a JSON boolean (string &quot;true&quot;/&quot;false&quot; rejected). Empty body is accepted as a no-op. Hot-reloaded (requires_restart: false).
-`,
-    requestFormat: "json",
-    parameters: [
-      {
-        name: "body",
-        type: "Body",
-        schema: RetentionConfig,
-      },
-    ],
-    response: RetentionUpdateResponse,
-    errors: [
-      {
-        status: 400,
-        description: `Type mismatch (float for session_days, string for disabled).`,
         schema: ErrorResponse,
       },
       {
@@ -16477,7 +17234,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "get",
     path: "/settings/context",
     alias: "getContextSettings",
-    description: `Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 &lt; f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Models; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+    description: `Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 &lt; f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Limits; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
 `,
     requestFormat: "json",
     response: ContextSettings,
@@ -16493,7 +17250,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/settings/context",
     alias: "updateContextSettings",
-    description: `Partial update — an omitted field is unchanged; model_overrides, when present, replaces the whole list; default_context_window null clears it. 400 ErrorResponse naming the field and valid interval on: any cap &gt; 150,000 or &lt; 1; tool_result_share_fraction must be a finite JSON number with 0 &lt; f ≤ 1 (numeric 1 is allowed; null, strings, booleans, zero, negatives and values &gt; 1 are invalid); ingest_bound_bytes ≥ 8,388,608 or &lt; 1; model_overrides[].context_window &lt; 1. Malformed/nonfinite JSON and unknown fields are rejected with 400. The wire carries a fraction, not a percentage; 12.5% is 0.125. Every 200 write triggers a registry reload so the next turn uses the new values without a restart; overrides whose provider no longer exists are pruned on write. Writable by any authenticated user (withAuth).
+    description: `Partial update — an omitted field is unchanged; model_overrides, when present, replaces the whole list; default_context_window null clears it. 400 ErrorResponse naming the field and valid interval on: any cap &gt; 150,000 or &lt; 1; tool_result_share_fraction must be a finite JSON number with 0 &lt; f ≤ 1 (numeric 1 is allowed; null, strings, booleans, zero, negatives and values &gt; 1 are invalid); ingest_bound_bytes ≥ 8,388,608 or &lt; 1; model_overrides[].context_window &lt; 1. Malformed/nonfinite JSON and unknown fields are rejected with 400. The wire carries a fraction, not a percentage; 12.5% is 0.125. Every 200 write triggers a registry reload so the next turn uses the new values without a restart; overrides whose provider no longer exists are pruned on write. Writable by any authenticated user (withAuth). The sent fields are applied to the stored values read INSIDE the config write lock (Settings redesign #1519, FR-021): two writes changing different fields both survive in either order; on the same field the later write wins; a list value is one field. When config.json was written but the live refresh or reload failed afterwards, the answer is 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the changed context.&lt;field&gt; paths — saved, not in use — and the keys are recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (#995, FR-102). A failure before config.json was written answers 500 without that code.
 `,
     requestFormat: "json",
     parameters: [
@@ -16513,6 +17270,12 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Failed before the write (no code), or written and then the live refresh/reload failed (code &quot;saved_not_refreshed&quot;, details.keys).
+`,
         schema: ErrorResponse,
       },
     ],
@@ -16537,7 +17300,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/settings/memory",
     alias: "updateMemorySettings",
-    description: `Writes the global memory/recap and retention settings. Reads/writes ONLY the MemorySettings fields — no merge of sibling config sections or secrets (A2/G-02). Writable by any authenticated user (operator decision, no admin gate). Uses safeUpdateConfigJSON server-side to preserve all other config fields including API keys.
+    description: `Writes the global memory/recap settings. Reads/writes ONLY the MemorySettings fields — no merge of sibling config sections or secrets (A2/G-02). Writable by any authenticated user (operator decision, no admin gate). Uses safeUpdateConfigJSON server-side to preserve all other config fields including API keys. Retention is NOT writable here: a body carrying session_days or memory_retros_days is refused with 400 naming the field, nothing in the body is applied — including its other fields — and this holds whatever gateway.validate_inbound is (Settings redesign #1519, FR-045). Retention is changed only through PUT /settings/retention.
 `,
     requestFormat: "json",
     parameters: [
@@ -16551,12 +17314,72 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     errors: [
       {
         status: 400,
-        description: `Invalid field value (e.g. negative session_days).`,
+        description: `Invalid field value, or a retired retention field (session_days / memory_retros_days) in the body.`,
         schema: ErrorResponse,
       },
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/settings/retention",
+    alias: "getRetentionSettings",
+    description: `Returns RetentionSettings: how long chat history and memory are kept, as stored. The read shape has no range so a hand-edited out-of-range value can be shown and repaired; 0 or a negative stored day count is returned as its effective default (90 / 180). keep_everything_forever mirrors the legacy config-file-only storage.retention.disabled. Writable by any authenticated user (withAuth + RequireNotBypass, the /settings/memory posture; no password).
+`,
+    requestFormat: "json",
+    response: RetentionSettings,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "put",
+    path: "/settings/retention",
+    alias: "updateRetentionSettings",
+    description: `The only write path for retention (Settings redesign #1519, C-3). Takes RetentionSettingsUpdate, applies the sent fields to the stored values read inside the config write lock, writes once, and answers 200 with RetentionSettings. Ranges are enforced in the handler whatever gateway.validate_inbound is (review MAJ-004): session_days 1–365, memory_retros_days 1–730 (validated whenever sent, also while memory_retros_forever is true), memory_retros_forever a boolean; a body carrying keep_everything_forever or any unknown field, an empty body, and a wrong type each answer 400 naming the field and its range. Every other writer that would change the effective retention values — the generic PUT /config included — is refused by effect (FR-044). If config.json was written but the running settings could not be refreshed afterwards, the answer is 500 ErrorResponse with code &quot;saved_not_refreshed&quot; and details.keys naming the changed storage.retention.* keys, which are also listed as apply_failed in GET /config/pending-restart (C-6 outcome table): saved, not in use; the retention sweeps keep the running values until a later refresh or a restart. A failure before config.json was written answers 500 without that code.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: RetentionSettingsUpdate,
+      },
+    ],
+    response: RetentionSettings,
+    errors: [
+      {
+        status: 400,
+        description: `A field outside its range or type, an unknown or read-only field, or an empty body.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Failed before the write (no code), or written and then the live refresh failed (code &quot;saved_not_refreshed&quot;, details.keys).
+`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `dev_mode_bypass is active (RequireNotBypass guard).`,
         schema: ErrorResponse,
       },
     ],
@@ -16586,7 +17409,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
     method: "put",
     path: "/settings/third-party-agents",
     alias: "updateThirdPartyAgentSettings",
-    description: `Replaces the whole section in one call (a CLI key absent from &#x60;clis&#x60; is saved as {path: &quot;&quot;, preset_args: &quot;&quot;}). Every row is validated before anything is written, in the order claude-code, codex, opencode, path before preset_args; the first failing row and field is returned as 400 (code cli_path_invalid or cli_preset_invalid, field clis.&lt;cli&gt;.path or clis.&lt;cli&gt;.preset_args, details.cli, details.check; never the path, which goes to the server log only) and nothing is written, valid rows included. An unknown CLI key or field gets the request-schema 400. No revision and no 409: the last save wins. Signed-in person only (RequirePersonSession): no session 401, an agent or tool token 403; no password step. A 500 with code saved_not_refreshed means the write reached disk and the change is audited, but the running settings could not be refreshed; saving again applies it.
+    description: `Replaces the whole section in one call (a CLI key absent from &#x60;clis&#x60; is saved as {path: &quot;&quot;, preset_args: &quot;&quot;}). Every row is validated before anything is written, in the order claude-code, codex, opencode, path before preset_args; the first failing row and field is returned as 400 (code cli_path_invalid or cli_preset_invalid, field clis.&lt;cli&gt;.path or clis.&lt;cli&gt;.preset_args, details.cli, details.check; never the path, which goes to the server log only) and nothing is written, valid rows included. An unknown CLI key or field gets the request-schema 400. No revision and no 409: the last save wins. Signed-in person only (RequirePersonSession): no session 401, an agent or tool token 403; no password step. A 500 with code saved_not_refreshed means the write reached disk and the change is audited, but the running settings could not be refreshed; saving again applies it. That answer carries details.keys naming the changed clis.&lt;cli&gt; dotted keys, and the keys are recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (Settings redesign #1519, FR-102).
 `,
     requestFormat: "json",
     parameters: [
@@ -19720,8 +20543,9 @@ export const WorkflowStart = z
 
 export const SecretRecipientDisplay = z
   .object({
-    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "unbound"]),
+    kind: z.enum(["provider_key", "mcp_env", "channel_credential", "mailbox_password", "agent_private", "program", "unbound"]),
     lines: z.array(z.string().min(1).max(500)).min(1).max(8),
+    program_id: z.string().min(1).max(64).optional(),
   })
   .strict();
 
@@ -19770,6 +20594,7 @@ export const SessionStateSecretRequest = z
     session_id: z.string().min(1).max(255),
     root_session_id: z.string().min(1).max(255).optional(),
     state: z.enum(["pending", "submitted", "cancelled", "stopped", "interrupted", "refused"]),
+    program_generation: z.number().int().min(1).optional(),
     continuation_unconfirmed: z.boolean().optional(),
     acting_agent_id: z.string().min(1).max(128),
     acting_agent_name: z.string().min(1).max(128),
@@ -20130,7 +20955,7 @@ export const DoneFrame = z
 
 export const LLMError = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "delegation_not_resumable", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
     message_assembled: z.boolean().optional(),
@@ -20151,7 +20976,7 @@ export const LLMError = z
 
 export const LLMErrorReplay = z
   .object({
-    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "delegation_not_resumable", "unknown"]),
+    code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
     message_assembled: z.boolean().optional(),

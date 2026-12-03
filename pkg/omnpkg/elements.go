@@ -22,6 +22,9 @@ type recordView struct {
 		} `json:"executor"`
 	} `json:"subagents"`
 	ModelParams map[string]json.RawMessage `json:"model_params"`
+	// Programs are the switched-on connected programs, declared in
+	// needs_secrets on export and never carried (connected programs FR-022).
+	Programs []string `json:"programs"`
 }
 
 // asAgentConfig carries the type-deciding fields into config.AgentConfig, so
@@ -72,9 +75,9 @@ func ValidateElements(m *Manifest, payload map[string][]byte) error {
 	return nil
 }
 
-// AgentElement returns the package's agent element, selected by type, not by
-// manifest position (FR-006: unknown elements may come first). ReadPackage
-// guarantees exactly one.
+// AgentElement returns the package's first agent element, selected by type,
+// not by manifest position (FR-006: unknown elements may come first).
+// ReadPackage guarantees at least one; AgentElements lists all of them.
 func AgentElement(m *Manifest) (ManifestElement, bool) {
 	for _, el := range m.Elements {
 		if el.Type == ElementTypeAgent {
@@ -82,6 +85,18 @@ func AgentElement(m *Manifest) (ManifestElement, bool) {
 		}
 	}
 	return ManifestElement{}, false
+}
+
+// AgentElements lists the package's agent elements in manifest order (1 to
+// MaxBundleAgents after ReadPackage, slice B2).
+func AgentElements(m *Manifest) []ManifestElement {
+	var out []ManifestElement
+	for _, el := range m.Elements {
+		if el.Type == ElementTypeAgent {
+			out = append(out, el)
+		}
+	}
+	return out
 }
 
 // SkippedElements lists the elements of a type this install does not import,

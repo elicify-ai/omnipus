@@ -91,19 +91,41 @@ func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []om
 	if err = copyUploadToFile(body, path); err != nil {
 		return nil, err
 	}
-	m, el, payload, err := readStagedPackage(path)
+	m, els, payload, err := readStagedPackage(path)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := a.planPackageAgent(el, payload, a.liveAgentNames(), true)
+	plans, err := a.planPackageAgents(els, payload, true)
 	if err != nil {
 		return nil, err
 	}
 	if err := reg.MarkReady(stagingID); err != nil {
 		return nil, err
 	}
-	a.rememberPreview(stagingID, previewSnapshotOf(plan))
-	return buildPackagePreview(m, stagingID, el, plan, unfinished)
+	snaps := make(map[string]packagePreviewSnapshot, len(plans))
+	for i, plan := range plans {
+		snaps[els[i].SourceID] = previewSnapshotOf(plan)
+	}
+	a.rememberPreview(stagingID, snaps)
+	return buildPackagePreview(m, stagingID, els, plans, unfinished)
+}
+
+// planPackageAgents plans every agent element of a bundle in manifest order
+// (B2A-11): each name is allocated against the live names and the names
+// already given to the earlier agents of the same bundle (B1's suffix rule).
+// The first refusal is returned and nothing is written.
+func (a *restAPI) planPackageAgents(els []omnpkg.ManifestElement, payload map[string][]byte, preview bool) ([]*packageAgentPlan, error) {
+	taken := a.liveAgentNames()
+	plans := make([]*packageAgentPlan, 0, len(els))
+	for _, el := range els {
+		plan, err := a.planPackageAgent(el, payload, taken, preview)
+		if err != nil {
+			return nil, err
+		}
+		taken = append(taken, plan.Name)
+		plans = append(plans, plan)
+	}
+	return plans, nil
 }
 
 // copyUploadToFile writes the whole body to path. A body over the route
@@ -130,30 +152,29 @@ func copyUploadToFile(body io.Reader, path string) error {
 
 // readStagedPackage runs every format check (omnpkg.ReadPackage) and the
 // element checks (omnpkg.ValidateElements) on a staged package file, and
-// returns its agent element, selected by type (FR-006: an unknown element
-// may come first). Unknown elements' files stay in the payload map only; they
-// are never written outside staging.
-func readStagedPackage(path string) (*omnpkg.Manifest, omnpkg.ManifestElement, map[string][]byte, error) {
-	var none omnpkg.ManifestElement
+// returns its agent elements in manifest order (1 to 50, slice B2), selected
+// by type (FR-006: an unknown element may come first). Unknown elements'
+// files stay in the payload map only; they are never written outside staging.
+func readStagedPackage(path string) (*omnpkg.Manifest, []omnpkg.ManifestElement, map[string][]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, none, nil, fmt.Errorf("open staged package: %w", err)
+		return nil, nil, nil, fmt.Errorf("open staged package: %w", err)
 	}
 	defer f.Close()
 	m, payload, err := omnpkg.ReadPackage(f)
 	if err != nil {
-		return nil, none, nil, err
+		return nil, nil, nil, err
 	}
 	if err := omnpkg.ValidateElements(m, payload); err != nil {
-		return nil, none, nil, err
+		return nil, nil, nil, err
 	}
-	el, ok := omnpkg.AgentElement(m)
-	if !ok {
+	els := omnpkg.AgentElements(m)
+	if len(els) == 0 {
 		// ReadPackage refuses a package without an agent element; reaching
 		// this is an engine defect, not a client error.
-		return nil, none, nil, errors.New("staged package has no agent element after the format checks")
+		return nil, nil, nil, errors.New("staged package has no agent element after the format checks")
 	}
-	return m, el, payload, nil
+	return m, els, payload, nil
 }
 
 // packageAgentPlan is one package agent mapped and built by the shared create
@@ -397,10 +418,11 @@ func (a *restAPI) liveAgentNames() []string {
 	return names
 }
 
-// buildPackagePreview fills the generated preview (FR-021): the manifest's
-// needs_secrets (source IDs) and every element of a type this install does
-// not import as skipped (FR-006).
-func buildPackagePreview(m *omnpkg.Manifest, stagingID string, el omnpkg.ManifestElement, plan *packageAgentPlan,
+// buildPackagePreview fills the generated preview (FR-021): one will_add row
+// per agent in manifest order with its proposed name (B2A-11), the
+// manifest's needs_secrets (source IDs) and every element of a type this
+// install does not import as skipped (FR-006).
+func buildPackagePreview(m *omnpkg.Manifest, stagingID string, els []omnpkg.ManifestElement, plans []*packageAgentPlan,
 	unfinished []omnpkg.UnfinishedImport,
 ) (*gen.PackageImportPreview, error) {
 	prev := &gen.PackageImportPreview{StagingId: stagingID, ExpiresAt: packageNow().Add(omnpkg.StagingReadyTTL).UTC()}
@@ -427,18 +449,21 @@ func buildPackagePreview(m *omnpkg.Manifest, stagingID string, el omnpkg.Manifes
 			prev.SkippedElements[i].Name = &name
 		}
 	}
-	prev.WillAdd = resized(prev.WillAdd, 1)
-	prev.WillAdd[0].Type = omnpkg.ElementTypeAgent
-	prev.WillAdd[0].SourceId = el.SourceID
-	prev.WillAdd[0].SourceName = el.Name
-	prev.WillAdd[0].ProposedName = plan.Name
-	prev.WillAdd[0].Renamed = plan.Name != strings.TrimSpace(el.Name)
-	warnings := append([]packageWarning(nil), plan.Warnings...)
+	prev.WillAdd = resized(prev.WillAdd, len(els))
+	var warnings []packageWarning
+	for i, el := range els {
+		prev.WillAdd[i].Type = omnpkg.ElementTypeAgent
+		prev.WillAdd[i].SourceId = el.SourceID
+		prev.WillAdd[i].SourceName = el.Name
+		prev.WillAdd[i].ProposedName = plans[i].Name
+		prev.WillAdd[i].Renamed = plans[i].Name != strings.TrimSpace(el.Name)
+		warnings = append(warnings, plans[i].Warnings...)
+	}
 	for _, u := range unfinished {
 		warnings = append(warnings, packageWarning{
 			Code:    packageCodeUnfinishedImport,
 			Message: "An earlier import did not finish; restart the gateway to finish its clean-up.",
-			Items:   []string{u.AgentID, u.StagingID},
+			Items:   append(append([]string(nil), u.AgentIDs...), u.StagingID),
 		})
 	}
 	prev.Warnings = resized(prev.Warnings, len(warnings))

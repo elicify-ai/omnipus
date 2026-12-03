@@ -33,7 +33,7 @@ export type LLMErrorAttribution =
 export const llmErrorAttributionValues = ["model", "provider", "product", "config", "ambiguous", "unknown", "user"] as const
 
 /** Every LLMError code, in contract (enum) order. */
-export const llmErrorCodes = ["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "delegation_not_resumable", "unknown"] as const
+export const llmErrorCodes = ["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"] as const
 
 /**
  * The sentence a user sees for each code. Exhaustive by construction: codegen
@@ -67,7 +67,7 @@ export const llmErrorUserMessages: Record<LLMErrorCode, string> = {
   judge_time_limit: "The Judge ran out of time before it finished checking this work. Raise the Judge time limit in Settings, then check again.",
   judge_conclusion_failed: "I couldn't save the Judge's conclusion. Reload the chat; if it repeats, check disk space.",
   delegated_task_limit: "A delegated task stopped at one of its limits. Open the task to raise the limit or continue.",
-  context_window_unknown: "The model provider didn't report how much context this model can hold. Set it under Settings → Models → Context length.",
+  context_window_unknown: "The model provider didn't report how much context this model can hold. Set it under Settings → Limits → Model overrides → Context length.",
   bad_model: "The model provider doesn't offer this model. Pick a new model in the agent's settings.",
   provider_request_rejected: "The model provider rejected the request. Retry; if it repeats, please report it to the Omnipus.ai team.",
   model_route_unavailable: "I couldn't connect to the model provider with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
@@ -84,6 +84,7 @@ export const llmErrorUserMessages: Record<LLMErrorCode, string> = {
   goal_state_unavailable: "I couldn't read the goal for this conversation, so I didn't continue working on it. Try again in a moment.",
   external_cli_not_found: "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
   external_cli_invalid_config: "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
+  model_list_unavailable: "PDF not sent: the model list is not loaded, so Omnipus cannot check whether this model reads PDFs. Restart Omnipus; if this persists, check the \"catalog\" error in the log.",
   delegation_not_resumable: "I couldn't continue this delegation in {cli}: its previous conversation can't be resumed. Start a new delegation.",
   unknown: "This reply failed with an error. Retry, or switch model if it repeats.",
 }
@@ -133,6 +134,7 @@ export const llmErrorUserAttributions: Record<LLMErrorCode, LLMErrorAttribution>
   goal_state_unavailable: "ambiguous",
   external_cli_not_found: "config",
   external_cli_invalid_config: "config",
+  model_list_unavailable: "product",
   delegation_not_resumable: "ambiguous",
   unknown: "unknown",
 }
@@ -159,10 +161,11 @@ export const llmErrorProviderMessages: Partial<Record<LLMErrorCode, string>> = {
   model_retired: "{provider} no longer offers {model}. Pick a new model in the agent's settings.",
   needs_provider: "Your sign-in to {provider} expired. Sign in again under Settings → Providers.",
   turn_timed_out: "{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.",
-  context_window_unknown: "{provider} didn't report how much context {model} can hold. Set it under Settings → Models → Context length.",
+  context_window_unknown: "{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length.",
   bad_model: "{provider} doesn't offer the model {model}. Pick a new model in the agent's settings.",
   provider_request_rejected: "{provider} rejected the request for {model}. Retry; if it repeats, please report it to the Omnipus.ai team.",
   model_route_unavailable: "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
+  model_list_unavailable: "PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the \"catalog\" error in the log.",
 }
 
 /**

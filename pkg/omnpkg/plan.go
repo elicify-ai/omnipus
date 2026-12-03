@@ -5,11 +5,12 @@ package omnpkg
 // "left_out rules for one agent", "disclosures").
 //
 // The review runs the same capture, cleaning and refusals as Export
-// (collectAgentFiles, cleanRecordForExport, buildPackage), builds the bundle
-// in memory only to measure it and drops the bytes. It writes nothing and
-// never carries a removed value: names only.
+// (collectBundle, collectAgentFiles, cleanRecordForExport) for 1 to 50 agents
+// (slice B2, B2A-02) without building the bundle. It writes nothing and never
+// carries a removed value: names only.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -59,13 +60,25 @@ const (
 	leftOutMsgCLIArgs     = "Extra command-line arguments are not included. Enter them again after import."
 )
 
+// Bundle-wide left-out messages for a bundle of several agents (slice B2; the
+// one-agent texts above stay for one agent).
+const (
+	leftOutMsgAgentMemoryMany = "The agents' memory is not included in this version."
+	leftOutMsgSessionMany     = "The agents' chats are not included."
+	leftOutMsgTeamMany        = "Team membership and delegation lines are not included. On import the agents join the workspace you choose, with no delegation lines between them."
+)
+
 // LeftOutItem is one "left out" row: what does not travel and why. Values are
 // never carried — names only (spec left_out rules table).
+//
+// SourceID names the agent a per-agent row is about (skill, connector,
+// agent_setting); bundle-wide rows carry none (B2A-02).
 type LeftOutItem struct {
-	Type    string   `json:"type"`
-	Reason  string   `json:"reason"`
-	Message string   `json:"message"`
-	Items   []string `json:"items,omitempty"`
+	Type     string   `json:"type"`
+	Reason   string   `json:"reason"`
+	Message  string   `json:"message"`
+	Items    []string `json:"items,omitempty"`
+	SourceID string   `json:"source_id,omitempty"`
 }
 
 // PlanDisclosure is one disclosure row.
@@ -74,7 +87,7 @@ type PlanDisclosure struct {
 	Message string `json:"message"`
 }
 
-// ExportPlanElement is the one reviewed element (B1: exactly one agent).
+// ExportPlanElement is one reviewed element (one per agent, B2A-02).
 type ExportPlanElement struct {
 	Type     string          `json:"type"`
 	SourceID string          `json:"source_id"`
@@ -102,7 +115,6 @@ type ExportPlan struct {
 	LeftOut      []LeftOutItem       `json:"left_out"`
 	NeedsSecrets []NeedsSecret       `json:"needs_secrets"`
 	Disclosures  []PlanDisclosure    `json:"disclosures"`
-	SizeBytes    int64               `json:"size_bytes"`
 	FileName     string              `json:"file_name"`
 }
 
@@ -112,68 +124,98 @@ type ExportPlan struct {
 var PlanCanarySeam func(plan *ExportPlan)
 
 // BuildExportPlan runs the same capture, cleaning and refusals as Export for
-// the selected agent and returns the review (spec US-6, FR-001…FR-004): the
-// same refusal codes in the same order. The bundle is built in memory only to
-// measure size_bytes and is then dropped, so the returned plan holds only
-// what its response shows. Nothing is written. now fixes created_at (the
-// gateway passes its package clock; tests pass a fake one).
+// the selected agents and returns the review (B1 FR-001…FR-004 for 1 to 50
+// agents, B2A-02): the same refusal codes in the same order, one element per
+// agent in bundle order, the bundle-wide then per-agent left_out rows, every
+// agent's needs_secrets and one disclosure. Nothing is built or written. now
+// fixes created_at and the several-agents file name's date (the gateway passes
+// its package clock; tests pass a fake one).
 func BuildExportPlan(src ExportSource, sel Selection, now time.Time) (*ExportPlan, error) {
-	if len(sel.AgentIDs) != 1 {
-		return nil, newErr(CodeExportSelectionInvalid, "reason", "exactly one agent must be selected")
-	}
-	id := sel.AgentIDs[0]
-	if src.IsCoreAgent(id) {
-		return nil, newErr(CodeCoreAgentNotExportable, "agent_id", id)
-	}
-	agent, err := collectAgentFiles(src, id)
+	agents, err := collectBundle(context.Background(), src, sel)
 	if err != nil {
 		return nil, err
 	}
-	secrets := make([]NeedsSecret, 0, len(agent.envNames))
-	for _, n := range agent.envNames {
-		secrets = append(secrets, NeedsSecret{Name: n, UsedBy: id, Kind: NeedsSecretKindExecutorEnv})
-	}
-	created := now.UTC()
-	bundle, err := buildPackage(id, agent.name, agent.files, secrets, created.Truncate(time.Second))
+	leftOut, err := bundleLeftOut(agents)
 	if err != nil {
 		return nil, err
-	}
-	leftOut, err := planLeftOut(agent)
-	if err != nil {
-		return nil, fmt.Errorf("omnpkg: agent %s: %w", id, err)
 	}
 	planID, err := uuid.NewRandom()
 	if err != nil {
 		return nil, fmt.Errorf("omnpkg: generate plan ID: %w", err)
 	}
-	el := ExportPlanElement{
-		Type:     PlanElementAgent,
-		SourceID: id,
-		Name:     agent.name,
-		Kind:     agent.kind,
-		Files:    make([]PlanFileEntry, 0, len(agent.files)),
+	created := now.UTC()
+	elements := make([]ExportPlanElement, 0, len(agents))
+	for _, a := range agents {
+		el := ExportPlanElement{
+			Type:     PlanElementAgent,
+			SourceID: a.id,
+			Name:     a.name,
+			Kind:     a.kind,
+			Files:    make([]PlanFileEntry, 0, len(a.files)),
+		}
+		for _, f := range a.files {
+			size := int64(len(f.body))
+			el.Files = append(el.Files, PlanFileEntry{Path: f.path, Size: size})
+			el.Bytes += size
+		}
+		elements = append(elements, el)
 	}
-	for _, f := range agent.files {
-		size := int64(len(f.body))
-		el.Files = append(el.Files, PlanFileEntry{Path: f.path, Size: size})
-		el.Bytes += size
+	names := make([]string, 0, len(agents))
+	for _, a := range agents {
+		names = append(names, a.name)
 	}
 	plan := &ExportPlan{
 		PlanID:       planID.String(),
 		CreatedAt:    created,
 		ExpiresAt:    created.Add(PlanTTL),
 		Scope:        PlanScopeAgents,
-		Elements:     []ExportPlanElement{el},
+		Elements:     elements,
 		LeftOut:      leftOut,
-		NeedsSecrets: secrets,
+		NeedsSecrets: bundleNeedsSecrets(agents),
 		Disclosures:  []PlanDisclosure{{Code: PlanDisclosureFreeText, Message: PlanDisclosureFreeTextMsg}},
-		SizeBytes:    int64(len(bundle)),
-		FileName:     DownloadFileName(agent.name),
+		FileName:     BundleFileName(names, created),
 	}
 	if PlanCanarySeam != nil {
 		PlanCanarySeam(plan)
 	}
 	return plan, nil
+}
+
+// bundleLeftOut builds the bundle's left_out rows: the bundle-wide rows first
+// (no source_id; the one-agent texts for one agent, the plural texts for
+// several), then each agent's own rows in bundle order with its source_id.
+func bundleLeftOut(agents []bundleAgent) ([]LeftOutItem, error) {
+	memory, session, team := leftOutMsgAgentMemory, leftOutMsgSession, leftOutMsgTeam
+	if len(agents) > 1 {
+		memory, session, team = leftOutMsgAgentMemoryMany, leftOutMsgSessionMany, leftOutMsgTeamMany
+	}
+	rows := []LeftOutItem{
+		{Type: LeftOutTypeAgentMemory, Reason: LeftOutReasonTypeNotExport, Message: memory},
+		{Type: LeftOutTypeSession, Reason: LeftOutReasonTypeNotExport, Message: session},
+		{Type: LeftOutTypeWorkFiles, Reason: LeftOutReasonTypeNotExport, Message: leftOutMsgWorkFiles},
+		{Type: LeftOutTypeTeam, Reason: LeftOutReasonNotCarried, Message: team},
+	}
+	for _, a := range agents {
+		own, err := planLeftOut(a.exportedAgent)
+		if err != nil {
+			return nil, fmt.Errorf("omnpkg: agent %s: %w", a.id, err)
+		}
+		for i := range own {
+			own[i].SourceID = a.id
+		}
+		rows = append(rows, own...)
+	}
+	return rows, nil
+}
+
+// BundleFileName is the download name of a bundle (B2A-05; the export's
+// Content-Disposition and the review's file_name share it): B1's rule for one
+// agent, omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the UTC date for several.
+func BundleFileName(names []string, now time.Time) string {
+	if len(names) == 1 {
+		return DownloadFileName(names[0])
+	}
+	return fmt.Sprintf("omnipus-%d-agents-%s.omnpkg", len(names), now.UTC().Format("2006-01-02"))
 }
 
 // planRecordView is the part of a stored record the left_out rules read:
@@ -197,19 +239,16 @@ type planRecordView struct {
 	} `json:"subagents"`
 }
 
-// planLeftOut builds the left_out rows in the spec table's order. A row whose
-// condition is false is absent; items carry names only.
+// planLeftOut builds one agent's own left_out rows (skill, connector,
+// agent_setting) in the spec table's order. A row whose condition is false is
+// absent; items carry names only. The bundle-wide rows come from
+// bundleLeftOut.
 func planLeftOut(agent *exportedAgent) ([]LeftOutItem, error) {
 	var v planRecordView
 	if err := json.Unmarshal(agent.stored, &v); err != nil {
 		return nil, fmt.Errorf("stored record is not valid JSON: %w", err)
 	}
-	rows := []LeftOutItem{
-		{Type: LeftOutTypeAgentMemory, Reason: LeftOutReasonTypeNotExport, Message: leftOutMsgAgentMemory},
-		{Type: LeftOutTypeSession, Reason: LeftOutReasonTypeNotExport, Message: leftOutMsgSession},
-		{Type: LeftOutTypeWorkFiles, Reason: LeftOutReasonTypeNotExport, Message: leftOutMsgWorkFiles},
-		{Type: LeftOutTypeTeam, Reason: LeftOutReasonNotCarried, Message: leftOutMsgTeam},
-	}
+	var rows []LeftOutItem
 	if skills := nonBlank(v.Skills); len(skills) > 0 {
 		rows = append(rows, LeftOutItem{Type: LeftOutTypeSkill, Reason: LeftOutReasonTypeNotExport,
 			Message: leftOutMsgSkill, Items: skills})

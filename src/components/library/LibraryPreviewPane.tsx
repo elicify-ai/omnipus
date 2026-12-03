@@ -11,6 +11,9 @@
 //                   content fetch needed (the raw download URL IS the source).
 //   pdf          -> LibraryPdfPreview (PDF.js, drawn by our own SPA into a
 //                   canvas — a PDF never becomes a browser document, D15.1).
+//   office       -> the same LibraryPdfPreview, fed the gateway's PDF
+//                   conversion of a .docx/.xlsx/.pptx (source="office-pdf",
+//                   epic #2034) — view-only; Download still gives the original.
 //   html         -> a SANDBOXED <iframe src> on the preview-token path, with
 //                   Edit revealing the markup (US-1 AS-1/AS-2). See
 //                   LibraryHtmlFrame below for the isolation contract.
@@ -185,6 +188,10 @@ export function LibraryPreviewPane({
         )
       case 'pdf':
         return <LibraryPdfPreview workspaceId={workspaceId} entry={liveEntry} />
+      case 'office':
+        // Epic #2034: no content fetch (needsContent excludes it) — the viewer
+        // reads its own bytes from the office-pdf route.
+        return <LibraryPdfPreview workspaceId={workspaceId} entry={liveEntry} source="office-pdf" />
       case 'html': {
         // Wait for the content read to SETTLE before mounting the body, even
         // though the render itself needs none of those bytes. Without this the

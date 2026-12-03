@@ -412,7 +412,15 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			} else {
 				d9BreakConfigWrite(t, api)
 			}
-			w := retentionPUT(t, api, `{"session_days": 30, "disabled": false}`)
+			// The Settings redesign (#1519, FR-047) removed PUT
+			// /api/v1/security/retention; retention is written only through
+			// PUT /api/v1/settings/retention, so this row drives that writer.
+			// That writer refuses `disabled` as an unknown field (it is
+			// config-file only), so the body carries session_days alone.
+			w := httptest.NewRecorder()
+			r := httptest.NewRequest(http.MethodPut, "/api/v1/settings/retention", strings.NewReader(`{"session_days": 30}`))
+			r.Header.Set("Content-Type", "application/json")
+			api.HandleRetentionSettings(w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
 		{"19_session_scope", func(t *testing.T, refusalCase bool) (d9Outcome, string) {

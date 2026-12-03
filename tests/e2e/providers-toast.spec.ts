@@ -7,7 +7,7 @@
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
-import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, NotificationList, Provider, ProvidersCatalog, VersionResponse } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, GodModeStatus, IntegrationProvidersResponse, NotificationList, PendingRestartEntry, Provider, ProvidersCatalog, VersionResponse } from '../../src/lib/api/generated/openapi-types'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
 
 // Same shared JSON as the Vitest fixture. Follow onboarding-stubs.ts's Node
@@ -81,6 +81,10 @@ test('a refused provider save paints its toast above the open Sheet and preserve
             body = { onboarding_complete: true, identity: { mode: 'platform', edition: 'hosted', signed_in: true } } satisfies AppState
             break
           case '/api/v1/providers': body = [PROVIDER]; break
+          // FR-001/035: Providers also reads its voice/search services and
+          // the section-wide restart banner. GET only; unexpected writes fail.
+          case '/api/v1/integrations/providers': body = { search: [], voice: [] } satisfies IntegrationProvidersResponse; break
+          case '/api/v1/config/pending-restart': body = [] satisfies PendingRestartEntry[]; break
           case '/api/v1/providers/catalog': body = PROVIDERS_CATALOG; break
           case '/api/v1/providers/default-model':
             body = { error: 'default model not set' } satisfies ErrorResponse

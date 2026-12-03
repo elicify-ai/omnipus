@@ -123,6 +123,11 @@ func parseManifest(raw []byte) (*Manifest, error) {
 	if m.FormatVersion > FormatVersion {
 		return nil, newErr(CodePackageTooNew, "format_version", fmt.Sprint(m.FormatVersion))
 	}
+	// Format 1 wrote scope custom for its one agent: it is read as agents
+	// (B2A-09), so every reader sees one scope for agent bundles.
+	if m.FormatVersion == 1 && m.Scope == ScopeCustom {
+		m.Scope = ScopeAgents
+	}
 	for _, el := range m.Elements {
 		if el.Type != ElementTypeAgent {
 			continue
