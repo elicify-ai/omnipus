@@ -230,9 +230,9 @@ x-user-messages:
     provider_message: "{provider} didn't report how much context {model} can hold. Set it under Settings → Models → Context length."
   bad_model:
     attribution: config
-    message: "The model provider doesn't offer this model. Pick a different model in the agent's settings."
-    provider_message: "{provider} doesn't offer the model {model}. Pick a different model in the agent's settings."
-    provider_message_quoted: "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a different model in the agent's settings."
+    message: "The model provider doesn't offer this model. Pick a new model in the agent's settings."
+    provider_message: "{provider} doesn't offer the model {model}. Pick a new model in the agent's settings."
+    provider_message_quoted: "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings."
   provider_request_rejected:
     attribution: product
     message: "The model provider rejected the request. Retry; if it repeats, please report it to the Omnipus.ai team."

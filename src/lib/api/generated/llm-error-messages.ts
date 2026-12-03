@@ -68,7 +68,7 @@ export const llmErrorUserMessages: Record<LLMErrorCode, string> = {
   judge_conclusion_failed: "I couldn't save the Judge's conclusion. Reload the chat; if it repeats, check disk space.",
   delegated_task_limit: "A delegated task stopped at one of its limits. Open the task to raise the limit or continue.",
   context_window_unknown: "The model provider didn't report how much context this model can hold. Set it under Settings → Models → Context length.",
-  bad_model: "The model provider doesn't offer this model. Pick a different model in the agent's settings.",
+  bad_model: "The model provider doesn't offer this model. Pick a new model in the agent's settings.",
   provider_request_rejected: "The model provider rejected the request. Retry; if it repeats, please report it to the Omnipus.ai team.",
   model_route_unavailable: "I couldn't connect to the model provider with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
   external_cli_invalid_args: "I couldn't start {cli}: it rejected its own command line, so nothing ran. Check the worker's Additional CLI arguments setting.",
@@ -160,7 +160,7 @@ export const llmErrorProviderMessages: Partial<Record<LLMErrorCode, string>> = {
   needs_provider: "Your sign-in to {provider} expired. Sign in again under Settings → Providers.",
   turn_timed_out: "{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.",
   context_window_unknown: "{provider} didn't report how much context {model} can hold. Set it under Settings → Models → Context length.",
-  bad_model: "{provider} doesn't offer the model {model}. Pick a different model in the agent's settings.",
+  bad_model: "{provider} doesn't offer the model {model}. Pick a new model in the agent's settings.",
   provider_request_rejected: "{provider} rejected the request for {model}. Retry; if it repeats, please report it to the Omnipus.ai team.",
   model_route_unavailable: "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
 }
@@ -182,7 +182,7 @@ export const llmErrorProviderMessagesQuoted: Partial<Record<LLMErrorCode, string
   context_too_long: "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, shorten the message, or switch to a model with a larger context.",
   schema: "I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
   model_retired: "{provider} no longer offers {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
-  bad_model: "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a different model in the agent's settings.",
+  bad_model: "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
   provider_request_rejected: "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
   unknown: "This reply failed with an error. {provider} said: \"{provider_says}\". Retry, or switch model if it repeats.",
 }
