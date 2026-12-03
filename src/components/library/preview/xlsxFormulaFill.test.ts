@@ -527,4 +527,41 @@ describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () =>
     expect(r.reasons['A1'], 'the whole-width range is refused, not read').toBe('range-too-large')
     expect(r.values['A1']).toBeUndefined()
   })
+
+  it('whole-column SUMs over a sheet used to the row limit finish: the scan is the used rows, not the column height (X-5)', () => {
+    // The unbounded-scan fixture (Mac decision on 60b511a4a, item 7): the
+    // formula reads a range whose NATURAL shape runs to the sheet's row
+    // limit, and the sheet's used range is 30 rows. Correct behaviour clamps
+    // the read to the used range first — 30 rows x 8 columns = 240 cells —
+    // and the value is the sum over the used rows only (5562, derived from
+    // the cells below). Without the used-range clamp the read is
+    // 1,048,576 x 8 = 8,388,608 cells, and the row FAILS BY ITSELF, with no
+    // stopwatch assertion: the read crosses the MAX_RANGE_CELLS cap and the
+    // cell falls to formula text instead of a value. A bare SUM(B:B)-per-
+    // column shape stays under the cap (1,048,576 < 4,000,000) and the
+    // mutant then grinds through allocation thrash for minutes instead of
+    // failing (measured twice) — the values would even be identical, because
+    // absent cells contribute nothing to SUM — so this fixture uses the
+    // 8-column range the cap can refuse. Absent cells are still the reason
+    // the clamped value is checkable at all; this row complements the
+    // value-semantics SUM(B:B) row above, which cannot discriminate the
+    // mutation. The formulas sit in column K, outside the summed span B..I,
+    // so nothing refers to itself.
+    const cells: Cell[] = []
+    for (let n = 1; n <= 10; n++) cells.push(cell(`B${n}`, n)) // rows 1..10 of column B sum to 55
+    for (let n = 1; n <= 10; n++) cells.push(cell(`C${n}`, n * 100)) // column C sums to 5500
+    cells.push(cell('D3', 7)) // column D sums to 7 (the other D cells are absent -> 0)
+    // columns E..I stay empty -> 0 each
+    for (let n = 1; n <= 24; n++) cells.push(fcell(`K${n}`, '=SUM(B1:I1048576)'))
+    const wb: XlsxWorkbookInput = {
+      sheets: [{ name: 'Limit', usedRows: 30, usedCols: 11, cells }],
+    }
+    const r = fillMissingFormulaResults(wb, 'Limit')
+    for (let n = 1; n <= 24; n++) {
+      expect(r.reasons[`K${n}`], 'the clamped read is accepted, not refused at the cap').toBeUndefined()
+      expect(r.values[`K${n}`], `K${n} sums the whole range over the used rows only`).toBe(55 + 5500 + 7)
+    }
+    expect(r.formulaTextRefs, 'no cell fell to formula text — the bounded scan fits the budget').toEqual([])
+    expect(r.stoppedAtRow, 'no budget stop — the scan is bounded by the used range').toBeUndefined()
+  })
 })
