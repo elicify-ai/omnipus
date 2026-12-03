@@ -447,7 +447,7 @@ These values are written only through Settings (or `GET` / `PUT /api/v1/settings
 **Backup and restore** (self-hosted edition only) sits between the storage numbers and the Danger zone. It has two buttons and no settings of its own:
 
 - **Back up everything** opens the [Export & Import](export-import.md) page with **Everything** chosen: your own agents, workspaces, skills and MCP servers, with their memory and files. Built-in agents and skills are not included; every install has them.
-- **Restore from a backup** opens the Import page, where you choose the bundle file, check the preview and confirm.
+- **Restore from a backup** opens the Import page with **Replace** already chosen, so items in the backup that already exist here are replaced rather than added as copies. Replace does not put back older versions of notes or files you changed; it only adds the ones that are missing. You can choose another way on the import screen before you confirm. You choose the bundle file, check the preview and confirm.
 
 The bundle never holds stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key you pasted into it goes with the file. For a complete copy, including keys, copy the Omnipus data folder (see [Backup and restore in the Docker guide](docker.md#backup-and-restore)). The two buttons show even while the storage numbers are still loading. Searching Settings for "backup" or "restore" leads to this row.
 

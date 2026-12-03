@@ -24,11 +24,13 @@ import { useReturnFocus } from './useReturnFocus'
 import { currentIdentityMode } from '@/lib/api/identityMode'
 import type { ExportImportSearch } from '@/routes/_app/export-import'
 
-// The Export page's Everything scope (B7S-01). `scope=everything` is added to
-// the /export-import address validator by FE1's route change in #1094; until
-// that lands the route type knows only `agents`, so the value is typed through
-// the route's own search type here and nowhere else.
+// The two addresses of B7S-01. `scope=everything` (Export with Everything
+// chosen) and `mode=replace` (Import with Replace pre-chosen, founder Q126 B,
+// a front-end default only per the CA) join the /export-import address
+// validator with FE1's route change in #1094; until then the route type knows
+// neither, so both are typed through the route's own search type here.
 const BACKUP_SEARCH = { wizard: 'export', step: 'choose', scope: 'everything' } as unknown as ExportImportSearch
+const RESTORE_SEARCH = { wizard: 'import', mode: 'replace' } as unknown as ExportImportSearch
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -168,7 +170,7 @@ export function DataSection() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => void navigate({ to: '/export-import', search: { wizard: 'import' } })}
+                onClick={() => void navigate({ to: '/export-import', search: RESTORE_SEARCH })}
               >
                 Restore from a backup
               </Button>
