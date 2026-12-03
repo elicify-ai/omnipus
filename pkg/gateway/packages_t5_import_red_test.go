@@ -180,10 +180,10 @@ func TestPackagesImport_Route(t *testing.T) {
 			{"D1-21 blank name", blankNamePackage(t), omnpkg.CodeElementNotCreatable, "name"},
 			{"D2-1 absolute path", absolutePathPackage(t), omnpkg.CodeUnsafePath, ""},
 			{"D12-1 zero elements", zeroElementPackage(t), omnpkg.CodeNoSupportedElement, ""},
-			// B2A-10 supersedes the landed one-agent ceiling: 1 to 50 agents
+			// B2A-10 supersedes the landed one-agent ceiling: 1 to 500 agents (founder Q125)
 			// import (route-level proof: TestPackagesB2GoldenV2Apply), so the
-			// refusal row is the new upper boundary, 51 agents.
-			{"D12-3 fifty-one agents", manyAgentPackage(t, 51), omnpkg.CodeTooManyAgents, ""},
+			// refusal row is the new upper boundary, 501 agents.
+			{"D12-3 five hundred and one agents", manyAgentPackage(t, 501), omnpkg.CodeTooManyAgents, ""},
 			{"D6-9 name of 101 characters", longNamePackage(t, 101), omnpkg.CodeElementNotCreatable, "name"},
 		}
 		for _, tc := range cases {

@@ -5,22 +5,40 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
 // JournalState is the journal's on-disk state (E1; Rollback contract,
-// revision 7): started → committed → done, or rolled_back / rollback_incomplete.
-// done and rolled_back are terminal; the rest are unfinished.
+// revision 7): started → committing → committed → done, or rolling_back →
+// rolled_back / rollback_incomplete. done and rolled_back are terminal; the
+// rest are unfinished.
 type JournalState string
 
 const (
-	JournalStarted            JournalState = "started"
-	JournalCommitted          JournalState = "committed"
-	JournalDone               JournalState = "done"
+	JournalStarted   JournalState = "started"
+	JournalCommitted JournalState = "committed"
+	JournalDone      JournalState = "done"
+	// JournalCommitting (base S8 W8, I22): every item is complete (Present),
+	// written and synced before committed. Recovery completes an import only
+	// from committing or committed (K5).
+	JournalCommitting JournalState = "committing"
+	// JournalRollingBack (base S8 W7, I22): the decision to undo, with every
+	// item's state, the undo policy and (under UndoPerson) the decisions and
+	// Approved parts, written and synced before the first reverse side
+	// effect. It is always continued backwards with the persisted policy.
+	JournalRollingBack        JournalState = "rolling_back"
 	JournalRolledBack         JournalState = "rolled_back"
 	JournalRollbackIncomplete JournalState = "rollback_incomplete"
 )
+
+// UndoWindow is how long "Undo this import" is offered after an import
+// (founder Q139 A, 3 Dec 2026): one server constant. A finished import keeps
+// its journal and private folder for this long; after it the undo and
+// readback routes answer import_not_found. PackageImportResult.undo_until is
+// the apply time plus UndoWindow.
+const UndoWindow = 7 * 24 * time.Hour
 
 // Terminal reports whether the import behind the journal has finished either
 // way (done or rolled_back). Any other value, unknown ones included, is
@@ -54,6 +72,15 @@ type JournalFile struct {
 	Version int           `json:"version,omitempty"`
 	Mode    string        `json:"mode,omitempty"`
 	Items   []JournalItem `json:"items,omitempty"`
+
+	// UndoPolicy (I31) is UndoAutomatic or UndoPerson, persisted with
+	// rolling_back; recovery continues with it, never infers it.
+	UndoPolicy string `json:"undo_policy,omitempty"`
+	// UndoMarks (I37, U2f) is the import-wide map part → end hashes the
+	// person-undo guard writes and syncs before each destructive call
+	// (UndoEndAbsent for a removal). The marks are the undo's intent; there
+	// is no undoing item state.
+	UndoMarks UndoMarks `json:"undo_marks,omitempty"`
 }
 
 // JournalVersionItems is the journal version that carries items (S8).
@@ -67,13 +94,30 @@ type JournalItem struct {
 	Target      string `json:"target"`                // final slug / server name / new ID here
 	Action      string `json:"action"`                // add | replace | merge
 	Fingerprint string `json:"fingerprint,omitempty"` // r3 I3: only the pre-minted fingerprint of the content the import will write (never post-write)
-	Before      string `json:"before,omitempty"`      // replace/merge: before-image file name inside the staging folder; a merge whose added paths exceed the 2,000 of Added names a synced staging file holding that list (B6 r4 RQ4)
-	State       string `json:"state"`                 // planned | written | published | undone
+	Before      string `json:"before,omitempty"`      // replace/merge: name of the before-image, ONE file in Run().Private (I23, I29)
+	State       string `json:"state"`                 // ItemState*: planned | applying | refused | unchanged | written | published | kept | undone
 	// r3 I3 (S8 ownership and write-ahead):
-	Identity           string   `json:"identity,omitempty"`            // O1 marker that proves the import owns the item (skill generation, minted ID); "" when the store has none
-	WrittenFingerprint string   `json:"written_fingerprint,omitempty"` // the content right after the write (B8, undo by the person)
-	TargetRevision     string   `json:"target_revision,omitempty"`     // replace/merge: the expected revision of the target (in the plan_digest)
-	Added              []string `json:"added,omitempty"`               // merge: the planned additions (paths or keys), at most 2,000
+	Identity           string `json:"identity,omitempty"`            // O1 marker that proves the import owns the item (skill generation, minted ID); "" when the store has none
+	WrittenFingerprint string `json:"written_fingerprint,omitempty"` // the content right after the write (B8, undo by the person)
+	TargetRevision     string `json:"target_revision,omitempty"`     // replace/merge: the expected revision of the target (in the plan_digest)
+	// Receipts (I29) is the base name of this item's ReceiptLog in
+	// Run().Private: plan = merge candidates (never proof), done = the
+	// additions this import really made (any size). It replaces the r3 Added
+	// list.
+	Receipts string `json:"receipts,omitempty"`
+	// Pending lists sub-entries still to clean (B4: credential names), names
+	// only.
+	Pending []string `json:"pending,omitempty"`
+	// Approved (I37) is the footprint parts the person-undo decide pass saw
+	// for an item it decided to undo; persisted with rolling_back (W7).
+	Approved UndoParts `json:"approved,omitempty"`
+	// Baseline (I40) is the owner's footprint parts taken after AfterCommit
+	// and before the apply answer (U2g); the decide pass compares with it.
+	// It is never recomputed at undo time.
+	Baseline UndoParts `json:"baseline,omitempty"`
+	// KeptReason is why person undo kept the item (an UndoKept* value), set
+	// together with state kept. It feeds kept_items[].reason.
+	KeptReason string `json:"kept_reason,omitempty"`
 	// Phase is the apply phase this item is written in (B6 R2: a kind that
 	// writes in several phases has one item per phase with the same Ref).
 	Phase int `json:"phase,omitempty"`
@@ -90,10 +134,23 @@ const (
 	ItemActionReplace = "replace"
 	ItemActionMerge   = "merge"
 
-	ItemStatePlanned   = "planned"
+	ItemStatePlanned = "planned" // nothing done
+	// ItemStateApplying (I22): the side effect has started or is about to;
+	// it may or may not have happened (E3). Owned only through a minted
+	// Identity marker (P2); otherwise kept and listed as unverified_item.
+	ItemStateApplying = "applying"
+	// ItemStateRefused (I22): the step was refused with no effect (E2:
+	// "exists", a changed target, Persistence none). Never owned (P3).
+	ItemStateRefused = "refused"
+	// ItemStateUnchanged (I22): a merge had nothing to add. Complete, never
+	// owned.
+	ItemStateUnchanged = "unchanged"
 	ItemStateWritten   = "written"
 	ItemStatePublished = "published"
-	ItemStateUndone    = "undone"
+	// ItemStateKept (I22): person undo decided to keep the item; persisted
+	// before any removal and never touched by that undo.
+	ItemStateKept   = "kept"
+	ItemStateUndone = "undone"
 )
 
 // NewImportJournal is the B2 journal of an import of ids (manifest order) into
