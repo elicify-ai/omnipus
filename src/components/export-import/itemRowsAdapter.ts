@@ -35,11 +35,18 @@ export function toItemRows(rows: PackageItemRow[] | undefined, tense: ItemTense)
   return (rows ?? []).map((row) => toItemRowData(row, tense))
 }
 
+/** The message with its own items named in the same line, so no named item is hidden. */
+function messageText(message: string, items: string[] | undefined): string {
+  if (!items || items.length === 0) return message
+  return `${message.replace(/\.$/, '')}: ${items.join(', ')}.`
+}
+
 /** A warning with a ref goes under its row; without one (or with an empty ref) it is bundle-wide (GB-12). */
 export function toItemMessages(warnings: Array<PreviewWarning | ResultWarning> | undefined): ItemMessage[] {
   return (warnings ?? []).map((w) => {
     const ref = 'ref' in w ? w.ref : undefined
-    return ref ? { ref, text: w.message } : { text: w.message }
+    const text = messageText(w.message, w.items)
+    return ref ? { ref, text } : { text }
   })
 }
 
