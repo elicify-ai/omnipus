@@ -45,7 +45,7 @@ import { QueryClientProvider } from '@tanstack/react-query'
 
 import { AppShell } from '@/components/layout/AppShell'
 import { queryClient } from '@/lib/queryClient'
-import { useNotificationsStore } from '@/store/notifications'
+import { subscribeNotificationCreated, useNotificationsStore } from '@/store/notifications'
 import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import {
@@ -439,5 +439,124 @@ describe('per-item revision gating (§8.4.3 rules 1–2 — DS-RECON rows 2, 3, 
     ).toBeUndefined()
     expect(s.order, '§8.4.3 rule 2: the removed id stays out of the render order').toEqual([])
     expect(s.unreadCount, 'the badge does not count a resurrected entry').toBe(0)
+  })
+})
+
+// ── §8.4.3 rule 1, dated line (CA ruling 3 Dec 2026, choice B): in-flight delete ──
+//
+// "An upsert for an id whose delete is in flight is dropped (no apply, no
+// pop-up, no announcement). On a failed delete the item is restored and the
+// list is refetched." RED11 pins the store half here; the panel flow (the
+// failure UI and the refetch wiring) is pinned in
+// NotificationPanel.centre-rows.test.tsx.
+describe('in-flight delete (§8.4.3 rule 1, 3 Dec 2026 ruling, choice B)', () => {
+  beforeEach(() => {
+    useNotificationsStore.setState({
+      byId: {}, wire: {}, order: [], unreadCount: 0,
+      floorRevision: 0, floorList: null, pendingRemovals: {}, accepting: true,
+    })
+  })
+
+  it('an upsert for an id whose delete is in flight is dropped — no apply, no pop-up event, no badge change', () => {
+    // The store HOLDS entry E (revision 5, unread) — it arrived with the list,
+    // not as a frame (a hydrate emits no created event, so the created-event
+    // spy below sees only frames this test feeds).
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([makeNotification({ id: 'e-1', revision: 5, title: 'E v5' })], { revision: 5 })),
+      'setup: E is held from the list (rev 5, unread)',
+    ).toBe(true)
+    expect(useNotificationsStore.getState().unreadCount, 'setup: E is unread (rev 5)').toBe(1)
+
+    const createdEvents: unknown[] = []
+    subscribeNotificationCreated((event) => createdEvents.push(event))
+
+    // The user presses Delete; the DELETE is held in flight.
+    const snapshot = useNotificationsStore.getState().removeLocal(['e-1'])
+    expect(useNotificationsStore.getState().byId['e-1'], 'setup: the optimistic removal took E away').toBeUndefined()
+
+    // While the DELETE is in flight: a notification_changed E (rev 6, resolved)
+    // and then a replayed notification_created E (rev 5, popup) arrive.
+    act(() => useChatStore.getState().handleFrame(
+      makeChangedFrame('resolved', makeNotification({ id: 'e-1', revision: 6, title: 'E v6', read: true, resolved_at_ms: 1 })),
+    ))
+    act(() => useChatStore.getState().handleFrame(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 5, title: 'E v5' }), true)))
+
+    const s = useNotificationsStore.getState()
+    expect(
+      s.byId['e-1'],
+      'BLOCKED: the in-flight-delete drop not implemented — an upsert for an id in pendingRemovals resurrected the row',
+    ).toBeUndefined()
+    expect(
+      s.wire['e-1'],
+      'the dropped upsert leaves no wire record — E stays absent from every view',
+    ).toBeUndefined()
+    expect(
+      s.pendingRemovals['e-1'],
+      'the pending removal is untouched by the dropped frames — the DELETE call still owns the row',
+    ).toBe(5)
+    expect(
+      createdEvents.length,
+      'no pop-up and no announcement: the dropped created frame emits no created event',
+    ).toBe(0)
+    expect(s.unreadCount, 'the badge does not count E while its delete is in flight').toBe(0)
+
+    // The DELETE fails: restore puts the optimistic snapshot back…
+    useNotificationsStore.getState().restore(snapshot)
+    expect(useNotificationsStore.getState().byId['e-1'], 'a failed delete brings E back (U6 restore path)').toBeDefined()
+    // …and the refetch (the shell's retryList; modelled here at the store seam)
+    // answers with the list that carries E at revision 6 (handled): rule 3
+    // replaces the list, because the dropped frames never raised the floor.
+    const refetched = makeNotificationList(
+      [makeNotification({ id: 'e-1', revision: 6, title: 'E v6', read: true, resolved_at_ms: 1 })],
+      { revision: 6, unread_count: 0 },
+    )
+    expect(
+      useNotificationsStore.getState().hydrate(refetched),
+      'the refetched list applies even though the tab SAW a rev-6 frame — a dropped update is not lost',
+    ).toBe(true)
+    const after = useNotificationsStore.getState()
+    expect(after.wire['e-1']?.revision, 'E then shows its handled rev-6 state, not the restored rev-5 copy').toBe(6)
+    expect(after.byId['e-1']?.read, 'E shows handled (read), not its pre-delete unread state').toBe(true)
+    expect(after.unreadCount, 'the badge counts the handled E as read').toBe(0)
+  })
+
+  it('Clear all marks every id pending the same way — an upsert for any cleared id is dropped', () => {
+    // AWAITS CA CONFIRMATION: the 3 Dec ruling names "an id whose delete is
+    // in flight"; Clear all is the developer's extension of the same
+    // pendingRemovals path. The store-level mechanism is identical (one
+    // optimistic removal per id), so the pin follows the same rule-1 line.
+    // Both rows are HELD from the list (no created events — the spy below
+    // sees only frames this test feeds).
+    expect(
+      useNotificationsStore.getState().hydrate(makeNotificationList([
+        makeNotification({ id: 'c-1', revision: 5, title: 'C one' }),
+        makeNotification({ id: 'c-2', revision: 6, title: 'C two' }),
+      ], { revision: 6, unread_count: 2 })),
+      'setup: both rows are held from the list',
+    ).toBe(true)
+    expect(useNotificationsStore.getState().unreadCount, 'setup: both rows unread').toBe(2)
+
+    const createdEvents: unknown[] = []
+    subscribeNotificationCreated((event) => createdEvents.push(event))
+
+    // Clear all: one optimistic removal of every id (the clear's DELETE is in
+    // flight), the snapshots held for a failed call.
+    const snapshot = useNotificationsStore.getState().removeLocal(['c-1', 'c-2'])
+    expect(useNotificationsStore.getState().order, 'setup: the optimistic clear took both rows away').toEqual([])
+
+    act(() => useChatStore.getState().handleFrame(makeCreatedFrame(makeNotification({ id: 'c-1', revision: 7, title: 'C one again' }), true)))
+    act(() => useChatStore.getState().handleFrame(
+      makeChangedFrame('updated', makeNotification({ id: 'c-2', revision: 8, title: 'C two changed' })),
+    ))
+
+    const s = useNotificationsStore.getState()
+    expect(s.byId['c-1'], 'BLOCKED: an upsert for a cleared id resurrected it during the in-flight clear').toBeUndefined()
+    expect(s.byId['c-2'], 'an upsert for the second cleared id is dropped the same way').toBeUndefined()
+    expect(createdEvents.length, 'no pop-up event for a cleared id').toBe(0)
+
+    // The clear fails: both rows come back; the failure UI and the refetch
+    // wiring are pinned at the panel level.
+    useNotificationsStore.getState().restore(snapshot)
+    expect([...useNotificationsStore.getState().order].sort(), 'a failed clear restores every cleared row').toEqual(['c-1', 'c-2'])
   })
 })

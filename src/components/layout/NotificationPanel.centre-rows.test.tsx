@@ -26,8 +26,10 @@ import { useNotificationsStore } from '@/store/notifications'
 import { useChatStore } from '@/store/chat'
 import { useUiStore } from '@/store/ui'
 import {
+  makeChangedFrame,
   makeClearedFrame,
   makeCreatedFrame,
+  makeNotificationList,
   makeNotification,
 } from '@/test/notifications-harness'
 
@@ -382,5 +384,186 @@ describe('§8.6 focus repair', () => {
       active.includes('First'),
       '§8.6 focus repair: focus moves to the NEXT row (else previous, else the filter)',
     ).toBe(true)
+  })
+})
+
+describe('in-flight delete and Clear all (§8.4.3 rule 1, CA ruling 3 Dec 2026, choice B)', () => {
+  // The shared beforeEach does not reset every store field the ruling's paths
+  // touch (pendingRemovals, floor, accepting, the retryList wiring); these
+  // tests start from a FULLY fresh store, then seed.
+  beforeEach(() => {
+    useNotificationsStore.setState({
+      byId: {}, wire: {}, order: [], unreadCount: 0,
+      floorRevision: 0, floorList: null, pendingRemovals: {}, accepting: true,
+      listLoad: 'ready', retryList: null,
+    })
+    seed()
+  })
+
+  // "An upsert for an id whose delete is in flight is dropped (no apply, no
+  // pop-up, no announcement). On a failed delete the item is restored and the
+  // list is refetched." The store half is pinned in
+  // notifications.reconcile.test.tsx; this is the user-visible flow.
+  it('in-flight delete: upserts for the id are dropped, a 500 restores it, the list refetches once and E shows its handled state (3 Dec ruling B)', async () => {
+    // Hold the DELETE in flight.
+    let rejectDelete: (err: unknown) => void = () => {}
+    apiMocks.deleteNotification.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => (rejectDelete = reject)),
+    )
+    // The shell's list refetch, wired as the store's retryList — the test
+    // plays the shell (its query is the refetch; what the refetch ANSWERS is
+    // driven here through the store's own hydrate, rule 3's seam).
+    const refetches = vi.fn(() => {
+      useNotificationsStore.getState().hydrate(
+        makeNotificationList([
+          makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 6, read: true, resolved_at_ms: 1 }),
+          makeNotification({ id: 't-2', type: 'task_failed', title: 'Second', revision: 2 }),
+          makeNotification({ id: 'n-1', type: 'approval_requested', title: 'Approval', revision: 3 }),
+          makeNotification({ id: 's-1', type: 'knowledge_drift', title: 'Drift', read: true, revision: 4 }),
+          makeNotification({ id: 's-2', type: 'stop_notice', title: 'Stop could not finish', revision: 5 }),
+        ], { revision: 6, unread_count: 3 }),
+      )
+    })
+    useNotificationsStore.getState().setListLoad('ready', refetches)
+    render(<NotificationPanel />)
+
+    // E = the seeded 'First' (t-1, rev 1, unread). Delete it; the call hangs.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete notification: First' }))
+    await vi.waitFor(() => {
+      expect(screen.queryByText('First'), 'setup: the optimistic removal took E away').toBeNull()
+    })
+
+    // While the DELETE is in flight: a changed E (rev 6, resolved/handled)
+    // and then a replayed created E (its original revision, popup) arrive.
+    act(() => {
+      useChatStore.getState().handleFrame(
+        makeChangedFrame('resolved', makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 6, read: true, resolved_at_ms: 1 })),
+      )
+    })
+    act(() => {
+      useChatStore.getState().handleFrame(makeCreatedFrame(makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 1 }), true))
+    })
+
+    expect(
+      screen.queryByText('First'),
+      'BLOCKED: the in-flight-delete drop not implemented — an upsert for the id being deleted brought the row back',
+    ).toBeNull()
+    expect(
+      screen.queryAllByRole('status').map((el) => el.textContent).join('|'),
+      'no announcement for the dropped frames — no "New notification" for an id whose delete is in flight',
+    ).not.toContain('New notification')
+    expect(refetches, 'the dropped frames cause no refetch — only a FAILED delete does').not.toHaveBeenCalled()
+
+    // The DELETE fails with a 500: E comes back with "Could not delete." +
+    // Retry, and the list is refetched ONCE at once.
+    await act(async () => {
+      rejectDelete(Object.assign(new Error('store unwritable'), { status: 500, code: 'notification_store_unwritable' }))
+    })
+    expect(
+      await screen.findByText('Could not delete.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: the failed in-flight delete must show "Could not delete." on the restored row',
+    ).not.toBeNull()
+    expect(
+      screen.getByText('First'),
+      'the failed delete restores E (no optimistic loss)',
+    ).toBeInTheDocument()
+    expect(
+      refetches,
+      'BLOCKED: the refetch-on-failed-delete not implemented — the list is refetched exactly once',
+    ).toHaveBeenCalledTimes(1)
+
+    // The refetched list carries E at revision 6 (handled) — E then shows
+    // handled, not its pre-delete unread copy.
+    await vi.waitFor(() => {
+      expect(screen.getByText('Handled'), 'E shows its handled state from the refetched list').toBeInTheDocument()
+    })
+    expect(
+      useNotificationsStore.getState().wire['t-1']?.revision,
+      'E is at its rev-6 handled state, not the restored rev-1 copy',
+    ).toBe(6)
+  })
+
+  it('CONTROL: the same interleaved frames with the DELETE succeeding — E stays gone and no refetch fires', async () => {
+    const refetches = vi.fn()
+    useNotificationsStore.getState().setListLoad('ready', refetches)
+    // Hold the DELETE so the frames genuinely arrive while the id is pending
+    // (a promise that resolves on the first tick would settle before them).
+    let resolveDelete: () => void = () => {}
+    apiMocks.deleteNotification.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (resolveDelete = resolve)),
+    )
+    render(<NotificationPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Delete notification: First' }))
+    await vi.waitFor(() => {
+      expect(screen.queryByText('First'), 'setup: E is optimistically gone').toBeNull()
+    })
+    act(() => {
+      useChatStore.getState().handleFrame(
+        makeChangedFrame('resolved', makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 6, read: true, resolved_at_ms: 1 })),
+      )
+    })
+    act(() => {
+      useChatStore.getState().handleFrame(makeCreatedFrame(makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 1 }), true))
+    })
+    expect(
+      screen.queryAllByText('First').length,
+      'the same frames are dropped while the id is merely pending (no failure involved)',
+    ).toBe(0)
+
+    // The DELETE then SUCCEEDS: settleRemoval clears the pending id; the
+    // dropped frames stay dropped — E stays gone.
+    await act(async () => {
+      resolveDelete()
+    })
+    expect(screen.queryByText('First'), 'E stays gone after a successful delete').toBeNull()
+    expect(
+      refetches,
+      'a successful delete causes no list refetch',
+    ).not.toHaveBeenCalled()
+    expect(screen.queryByText('Could not delete.'), 'no failure line on success').toBeNull()
+  })
+
+  it('in-flight Clear all: upserts for cleared ids are dropped; a 500 restores them and refetches once (3 Dec ruling B extended — AWAITS CA CONFIRMATION)', async () => {
+    // The 3 Dec ruling names "an id whose delete is in flight"; Clear all is
+    // the developer's extension of the same pendingRemovals path. This pin
+    // follows the ruling's line; the report marks it as awaiting the CA.
+    let rejectClear: (err: unknown) => void = () => {}
+    apiMocks.clearNotifications.mockImplementationOnce(
+      () => new Promise<void>((_, reject) => (rejectClear = reject)),
+    )
+    const refetches = vi.fn()
+    useNotificationsStore.getState().setListLoad('ready', refetches)
+    render(<NotificationPanel />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    fireEvent.click(dialogConfirm(screen.getByRole('alertdialog')))
+    await vi.waitFor(() => {
+      expect(screen.queryByText('First'), 'setup: the optimistic clear took the rows away').toBeNull()
+    })
+
+    // Frames for cleared ids while the clear is in flight: dropped.
+    act(() => {
+      useChatStore.getState().handleFrame(makeCreatedFrame(makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 7 }), true))
+    })
+    act(() => {
+      useChatStore.getState().handleFrame(
+        makeChangedFrame('updated', makeNotification({ id: 't-2', type: 'task_failed', title: 'Second', revision: 8 })),
+      )
+    })
+    expect(screen.queryByText('First'), 'BLOCKED: an upsert for a cleared id resurrected it').toBeNull()
+    expect(screen.queryByText('Second'), 'an upsert for the second cleared id is dropped too').toBeNull()
+
+    // The clear fails with a 500: every row comes back, the header offers
+    // Retry, and the list is refetched once.
+    await act(async () => {
+      rejectClear(Object.assign(new Error('store unwritable'), { status: 500, code: 'notification_store_unwritable' }))
+    })
+    expect(
+      await screen.findByText('Could not clear.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: the failed clear must show "Could not clear."',
+    ).not.toBeNull()
+    expect(screen.getByText('First'), 'the failed clear restores the rows (no optimistic loss)').toBeInTheDocument()
+    expect(refetches, 'the failed clear refetches the list once, like a failed delete').toHaveBeenCalledTimes(1)
   })
 })

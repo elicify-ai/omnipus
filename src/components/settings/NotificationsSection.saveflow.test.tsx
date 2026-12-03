@@ -47,6 +47,7 @@ vi.mock('@/components/settings/ProfileSection', () => ({ ProfileSection: () => n
 vi.mock('@/components/settings/ChatSection', () => ({ ChatSection: () => null }))
 
 import { ProfileScreen } from '@/components/screens/ProfileScreen'
+import { useAuthStore } from '@/store/auth'
 import { NOTIFICATION_PREFERENCES_KEY } from '@/components/settings/useNotificationPreferences'
 import { makePreferences } from '@/test/notifications-harness'
 
@@ -645,5 +646,57 @@ describe('§9.1 unreadable file — confirm before replacing', () => {
       'the confirmed save ends at "Saved" — no confirm-replace loop',
     ).not.toBeNull()
     expect(screen.queryByRole('alertdialog'), 'the confirm dialog is gone after the confirmed save').toBeNull()
+  })
+})
+
+// #1604 S1, developer round-7 case 9 (CA fit, founder Q88 A; team-lead
+// addendum: a response for the previous account must not fill anything):
+// a PATCH answering after the signed-in user changed belongs to the previous
+// account — it writes neither the cache nor the overlay, and the edit queued
+// behind it never sends. The cache drop for the NEXT user's fresh load is
+// pinned at the shell level (AppShell.test.tsx, same listener).
+describe('#1604 S1: a preferences save answering after the sign-out writes nothing (case 9)', () => {
+  it('Alice’s PATCH is in flight with a queued edit behind it; the user changes; the PATCH resolves — no second PATCH, no cache write', async () => {
+    let resolveFirst: (p: NotificationPreferences) => void = () => {}
+    apiMocks.updateNotificationPreferences.mockImplementationOnce(
+      () => new Promise<NotificationPreferences>((resolve) => (resolveFirst = resolve)),
+    )
+    const client = renderScreenWithClient()
+    const switches = await openNotificationsSection()
+    const first = firstUnlockedOn(switches)
+    const second = switches.filter((el) => isUnlocked(el) && el !== first)[1]
+
+    fireEvent.click(first)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.click(second)
+    expect(
+      apiMocks.updateNotificationPreferences,
+      'setup: the second edit queued behind the in-flight PATCH (§9.2)',
+    ).toHaveBeenCalledTimes(1)
+
+    // The account changes while the PATCH is in flight (sign-out, then Bob
+    // signs in — the epoch moves on the sign-out, the only place it must).
+    act(() => {
+      useAuthStore.getState().clearAuth()
+      useAuthStore.getState().setUsername('bob')
+    })
+
+    await act(async () => {
+      resolveFirst(makePreferences({ revision: 1 }))
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(
+      apiMocks.updateNotificationPreferences,
+      'BLOCKED: S1 case 9 not implemented — the edit queued behind Alice’s PATCH sent after the user changed',
+    ).toHaveBeenCalledTimes(1)
+    expect(
+      client.getQueryData<NotificationPreferences>(NOTIFICATION_PREFERENCES_KEY)?.revision,
+      'the late response never entered the cache — the next user’s load cannot ride Alice’s answer',
+    ).toBe(0)
   })
 })
