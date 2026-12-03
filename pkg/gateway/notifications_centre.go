@@ -268,6 +268,7 @@ func (a *restAPI) patchNotificationPreferences(w http.ResponseWriter, r *http.Re
 	// and apply the update. Unknown members are refused the same way.
 	var body gen.NotificationPreferencesUpdate
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	// ADR-013 Mechanism §8, condition 1: base_revision's absence reads as 0.
 	if !decodeAndValidate(w, r, "NotificationPreferencesUpdate", &body, true) {
 		return
 	}

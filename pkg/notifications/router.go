@@ -305,14 +305,21 @@ func (s *Store) Resolve(kind, key string) []Delivery {
 }
 
 // Read marks one of the user's entries read. ErrNotFound for an unknown id;
-// an entry already read is no change and no frame. A failed write returns
-// ErrStoreUnwritable and nothing changed.
+// an entry already read is no change and no frame. An entry the age sweep
+// just removed answers like deleting it: the sweep is saved and only its
+// removal frame is sent. A failed write returns ErrStoreUnwritable and
+// nothing changed.
 func (s *Store) Read(username, id string) ([]Delivery, error) {
 	item, swept, err := s.markRead(username, id, time.Now().UnixMilli())
-	if err != nil || item == nil {
+	if err != nil {
 		return nil, err
 	}
+	// The sweep's removal goes out first; a target it removed has no read
+	// change of its own (markRead), and an already-read one changes nothing.
 	out := removalDelivery(username, swept)
+	if item == nil {
+		return out, nil
+	}
 	return append(out, Delivery{Recipient: username, Frame: FrameChanged, Change: ChangeRead, Item: item}), nil
 }
 
