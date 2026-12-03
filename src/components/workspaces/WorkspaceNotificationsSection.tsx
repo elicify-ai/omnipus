@@ -15,7 +15,6 @@ import type { NotificationPreferences } from '@/lib/api/generated/openapi-types'
 import { CATEGORY_LABEL, CATEGORY_ORDER, KIND_LABEL } from '@/components/notifications/notificationTargets'
 import {
   LockedNote,
-  PreferencesSaveFailure,
   PreferencesSaveStatus,
   UnreadableBanner,
   useFailurePlacement,
@@ -70,9 +69,8 @@ function WorkspaceNotificationsBody({ workspaceId }: { workspaceId: string }) {
   const saver = useNotificationPreferences(NO_EDITS, toUpdate)
   const prefs = saver.query.data
   const placement = useFailurePlacement(
-    <PreferencesSaveFailure saver={saver} />,
+    saver,
     prefs?.catalogue.filter((row) => row.workspace_overridable).map((row) => row.kind) ?? [],
-    saver.failedKinds,
   )
 
   const value = (kind: string, field: Field): Tri =>
