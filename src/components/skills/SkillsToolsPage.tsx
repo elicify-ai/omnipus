@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/callout'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia } from '@/components/ui/empty'
 import { PageHeader } from '@/components/ui/page-header'
+import { SidebarShowButton } from '@/components/layout/SidebarShowButton'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { IntegrationsSection } from '@/components/settings/IntegrationsSection'
@@ -121,6 +122,9 @@ export function SkillsToolsPage() {
   return (
     <div className="flex h-full min-h-0 flex-col gap-[var(--space-3)] overflow-y-auto p-[var(--space-4)]">
       <PageHeader
+        // The shell hamburger: shown while the sidebar is off screen, as on
+        // every other screen (the release ScreenHeader carried it here).
+        leading={<SidebarShowButton className="w-10 -ml-[var(--space-2)] rounded-md text-[var(--color-secondary)] hover:bg-[var(--color-surface-2)] transition-colors flex-shrink-0" />}
         title="Skills & Tools"
         description="What agents may run, and what the model sees about each tool and skill."
         primaryAction={(

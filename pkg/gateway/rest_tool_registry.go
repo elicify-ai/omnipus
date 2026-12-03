@@ -97,7 +97,8 @@ func toolRegistryAutoApprove(ctx context.Context, t tools.Tool, name, source str
 //
 // Returns the snapshot of registered tools with per-entry:
 //
-//	{name, description, scope, category, source}
+//	{name, description, scope, category, source, visibility,
+//	 visibility_locked, permission_fixed}
 //
 // FR-027: source discriminator ("builtin" | "mcp").
 // M16: when the central BuiltinRegistry is populated (wired at boot), it is
@@ -121,6 +122,17 @@ func (a *restAPI) HandleToolsRegistry(w http.ResponseWriter, r *http.Request) {
 
 	var entries []gen.ToolRegistryEntry
 	seen := make(map[string]struct{})
+	// Skills & Tools C-6: every entry carries its global level, read from the
+	// stored levels of the live config (exact key, else the server key
+	// mcp_<server>_* for an MCP tool; a locked tool reads full; with no stored
+	// levels, the fresh-install starting level), plus the two fixed-row flags.
+	var levels map[string]string
+	if a.agentLoop != nil {
+		if cfg := a.agentLoop.GetConfig(); cfg != nil {
+			levels = cfg.Sandbox.ToolVisibility
+		}
+	}
+	surface := tools.ToolSurface{Levels: levels}
 
 	addTool := func(t tools.Tool, source string, serverID string) {
 		name := t.Name()
@@ -137,7 +149,10 @@ func (a *restAPI) HandleToolsRegistry(w http.ResponseWriter, r *http.Request) {
 			// ADR-092 D9/J14: the tool's Auto-approve verdict. nil for bash
 			// (its own D3/D7/D8 mechanism — never a table entry that maps here).
 			AutoApprove: toolRegistryAutoApprove(r.Context(), t, name, source),
+			Visibility:  gen.ModelVisibility(surface.LevelOf(name)),
 		}
+		_, entry.VisibilityLocked = config.LockedToolVisibility(name)
+		entry.PermissionFixed = config.IsPermissionFixedTool(name)
 		// G11: populate ServerId for MCP tools so the SPA can group by server
 		// unambiguously without parsing the tool name (which is lossy when a server
 		// name contains underscores). Builtin tools leave ServerId nil.
