@@ -67,7 +67,7 @@ func storeErr(err error) error {
 // and returns it as the bundle file pkgPath with mode (0644, or 0755 for an
 // executable file). The copy follows ReadStable's rules; a refusal is
 // agent_file_unreadable naming pkgPath, and the per-file cap is the cap of
-// pkgPath's kind (EntryCapFor). Kinds with their own code use
+// pkgPath's kind (capForPackagePath). Kinds with their own code use
 // CaptureFileOpts.
 func CaptureFile(h Host, pkgPath, srcPath string, mode int64) (BundleFile, error) {
 	return CaptureFileOpts(h, pkgPath, srcPath, mode, StableReadOptions{})
@@ -133,7 +133,7 @@ func captureOpts(o StableReadOptions, pkgPath string) StableReadOptions {
 		o.File = pkgPath
 	}
 	if o.MaxBytes == 0 {
-		o.MaxBytes = EntryCapFor(pkgPath).MaxBytes
+		o.MaxBytes = capForPackagePath(pkgPath).MaxBytes
 	}
 	return o
 }

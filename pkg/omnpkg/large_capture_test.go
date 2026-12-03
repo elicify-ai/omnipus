@@ -389,7 +389,7 @@ func ljRefusedWith(err error, code, file, check string) bool {
 // code and details; the per-file cap is the cap of the package path's kind.
 func TestLJCaptureFileKindCodeAndCap(t *testing.T) {
 	h, store := ljCaptureHost(t)
-	defer omnpkg.SetEntryCapForTest("omnipus/lj_capcap/", 10, "lj_capcap")()
+	defer omnpkg.SetKindCapForTest("lj_capcap", "omnipus/lj_capcap/", 10)()
 	dir := t.TempDir()
 	big := filepath.Join(dir, "eleven.txt")
 	if err := os.WriteFile(big, []byte("eleven byte"), 0o600); err != nil {

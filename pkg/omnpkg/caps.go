@@ -7,8 +7,9 @@ import (
 
 // Bundle-wide caps (spec-large-files-jobs.md "Caps", proposed numbers of
 // Q-LJ-1 A; a change needs the G1 measurement and is one line here). The
-// format.go constants of the same limits stay until the reader moves to this
-// table (BE2, after INTERFACE DONE); BE1 then deletes them once.
+// extraction, Verify and the manifest reader use them; format.go's
+// MaxDecodedBytes stays only as the bound of the in-memory ReadPackage,
+// which has no production caller (DLJ-7).
 const (
 	CapBundleBytes   int64 = 8 << 30  // bundle file: export result and upload body
 	CapDecodedBytes  int64 = 32 << 30 // decoded stream, headers and padding included
@@ -22,11 +23,9 @@ const (
 	limitFile = "file"
 )
 
-// EntryCap is one row of the per-entry cap table: entries under Prefix may
-// declare and yield at most MaxBytes; a refusal names Limit (and Type when
-// Limit is "file").
+// EntryCap is the per-file cap of one listed file: it may declare and yield
+// at most MaxBytes; a refusal names Limit (and Type when Limit is "file").
 type EntryCap struct {
-	Prefix   string
 	MaxBytes int64
 	Limit    string
 	Type     string
@@ -40,40 +39,78 @@ func (c EntryCap) refusal() *PackageError {
 	return tooLarge(c.Limit)
 }
 
-// capRows returns the registered per-type rows. Until the item interface
-// exists (INTERFACE DONE) only the landed agent row is registered; afterwards
-// each kind's KindInfo{Prefix, MaxFileBytes, Type} becomes a row here, so the
-// reader never names a kind (CA F2).
-var capRows = func() []EntryCap {
-	return []EntryCap{{Prefix: AgentsPrefix, MaxBytes: MaxAgentFileBytes, Limit: LimitAgentFile, Type: ElementTypeAgent}}
+// decodedCap is the cap of an entry no element of a registered kind lists:
+// only the bundle-wide decoded cap bounds it (DLJ-8).
+var decodedCap = EntryCap{MaxBytes: CapDecodedBytes, Limit: LimitDecoded}
+
+// testKindCap is a test-only cap row (SetKindCapForTest).
+type testKindCap struct {
+	typ    string
+	prefix string
+	cap    EntryCap
 }
 
 var (
 	testCapMu   sync.RWMutex
-	testCapRows []EntryCap
+	testCapRows []testKindCap
 )
 
-// EntryCapFor returns the cap for an entry named name: the row with the
-// longest prefix that name extends (a name equal to the prefix matches no
-// row), else the decoded-stream cap, which no single entry can pass.
-func EntryCapFor(name string) EntryCap {
-	best := EntryCap{MaxBytes: CapDecodedBytes, Limit: LimitDecoded}
+// CapForElement is the per-file cap of a file listed by an element of type
+// typ (spec-large-files-jobs.md DLJ-8, base S6 "Caps"): the kind's
+// KindInfo.MaxFileBytes with limit "file" and the type; the landed agent
+// files keep 1 MiB with limit agent_file (CA ruling 4, the named agent
+// exception); an unregistered type has no per-file cap beyond the decoded
+// stream's. caps.go has no prefix table: the cap follows the listing element.
+func CapForElement(typ string) EntryCap {
 	testCapMu.RLock()
-	rows := append(capRows(), testCapRows...)
-	testCapMu.RUnlock()
-	for _, r := range rows {
-		if len(name) > len(r.Prefix) && strings.HasPrefix(name, r.Prefix) && len(r.Prefix) > len(best.Prefix) {
-			best = r
+	for _, r := range testCapRows {
+		if r.typ == typ {
+			testCapMu.RUnlock()
+			return r.cap
 		}
+	}
+	testCapMu.RUnlock()
+	if typ == ElementTypeAgent {
+		return EntryCap{MaxBytes: MaxAgentFileBytes, Limit: LimitAgentFile, Type: ElementTypeAgent}
+	}
+	if k, ok := KindOf(typ); ok {
+		if mb := k.Info().MaxFileBytes; mb > 0 {
+			return EntryCap{MaxBytes: mb, Limit: limitFile, Type: typ}
+		}
+	}
+	return decodedCap
+}
+
+// capForPackagePath is the per-file cap a capture of pkgPath gets by default:
+// the cap of the kind whose package prefix pkgPath extends (agents under
+// AgentsPrefix), else the decoded cap. The export check applies the exact
+// cap by listing element afterwards (DLJ-19).
+func capForPackagePath(pkgPath string) EntryCap {
+	best, bestLen := decodedCap, 0
+	consider := func(prefix string, c EntryCap) {
+		if prefix != "" && len(pkgPath) > len(prefix) && strings.HasPrefix(pkgPath, prefix) && len(prefix) > bestLen {
+			best, bestLen = c, len(prefix)
+		}
+	}
+	testCapMu.RLock()
+	for _, r := range testCapRows {
+		consider(r.prefix, r.cap)
+	}
+	testCapMu.RUnlock()
+	consider(AgentsPrefix, CapForElement(ElementTypeAgent))
+	for _, k := range Kinds() {
+		info := k.Info()
+		consider(info.Prefix, CapForElement(info.Type))
 	}
 	return best
 }
 
-// SetEntryCapForTest adds a temporary per-type row (limit "file") for tests
-// (DLJ-3's lj_blob type) and returns the function that removes it again.
-// Production code never calls it.
-func SetEntryCapForTest(prefix string, maxBytes int64, typ string) (restore func()) {
-	row := EntryCap{Prefix: prefix, MaxBytes: maxBytes, Limit: limitFile, Type: typ}
+// SetKindCapForTest adds a test-only kind cap: files listed by elements of
+// type typ (and captures under prefix) get maxBytes with limit "file". It
+// returns the function that removes the row again. Production code never
+// calls it.
+func SetKindCapForTest(typ, prefix string, maxBytes int64) (restore func()) {
+	row := testKindCap{typ: typ, prefix: prefix, cap: EntryCap{MaxBytes: maxBytes, Limit: limitFile, Type: typ}}
 	testCapMu.Lock()
 	testCapRows = append(testCapRows, row)
 	testCapMu.Unlock()

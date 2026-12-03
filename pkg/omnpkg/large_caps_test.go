@@ -37,35 +37,25 @@ func TestLJCapsBundleWide(t *testing.T) {
 }
 
 func TestLJCapsEntryLookup(t *testing.T) {
-	agentFile := omnpkg.EntryCapFor("omnipus/agents/a1/SOUL.md")
+	agentFile := omnpkg.CapForElement(omnpkg.ElementTypeAgent)
 	if agentFile.MaxBytes != 1048576 || agentFile.Limit != "agent_file" {
 		t.Fatalf("agent file cap = %+v, want 1 MiB agent_file", agentFile)
 	}
-	other := omnpkg.EntryCapFor("omnipus/other/x")
+	other := omnpkg.CapForElement("lj_unregistered")
 	if other.MaxBytes != omnpkg.CapDecodedBytes || other.Limit != "decoded" {
-		t.Fatalf("unlisted prefix cap = %+v, want the decoded cap", other)
-	}
-	// The bare prefix itself is not an agent file.
-	if bare := omnpkg.EntryCapFor("omnipus/agents/"); bare.Limit != "decoded" {
-		t.Fatalf("bare prefix cap = %+v, want the decoded cap", bare)
+		t.Fatalf("unregistered type cap = %+v, want the decoded cap", other)
 	}
 
-	restore := omnpkg.SetEntryCapForTest("omnipus/blob/", 512<<20, "lj_blob")
-	got := omnpkg.EntryCapFor("omnipus/blob/one.bin")
+	restore := omnpkg.SetKindCapForTest("lj_blob", "omnipus/blob/", 512<<20)
+	got := omnpkg.CapForElement("lj_blob")
 	if got.MaxBytes != 512<<20 || got.Limit != "file" || got.Type != "lj_blob" {
 		t.Fatalf("test row = %+v, want 512 MiB, limit file, type lj_blob", got)
 	}
-	// Longest prefix wins over the agent row.
-	restoreInner := omnpkg.SetEntryCapForTest("omnipus/agents/a1/big/", 7, "lj_inner")
-	if inner := omnpkg.EntryCapFor("omnipus/agents/a1/big/x"); inner.MaxBytes != 7 || inner.Type != "lj_inner" {
-		t.Fatalf("longest prefix did not win: %+v", inner)
-	}
-	if outer := omnpkg.EntryCapFor("omnipus/agents/a1/SOUL.md"); outer.Limit != "agent_file" {
+	if outer := omnpkg.CapForElement(omnpkg.ElementTypeAgent); outer.Limit != "agent_file" {
 		t.Fatalf("agent row changed by an unrelated test row: %+v", outer)
 	}
-	restoreInner()
 	restore()
-	if after := omnpkg.EntryCapFor("omnipus/blob/one.bin"); after.Limit != "decoded" {
+	if after := omnpkg.CapForElement("lj_blob"); after.Limit != "decoded" {
 		t.Fatalf("restore left the test row in place: %+v", after)
 	}
 }

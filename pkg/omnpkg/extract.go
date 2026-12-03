@@ -40,36 +40,43 @@ type ExtractReport struct {
 	Entries  int      // tar entries read, manifest included
 }
 
-// ExtractPackage reads a package in one pass: the bounded manifest, the
-// manifest structure rules, the checked manifest total, then (when writing)
-// the disk-ledger reservation of that total, then every entry with the immediate
-// checks in order (LJ-14): name rules -> entry type -> canonical-key clash
-// against every name seen so far -> declared size against the per-type cap.
-// A listed entry is written through one os.Root on PayloadDir (files
-// O_CREATE|O_EXCL 0600, folders 0700) and its SHA-256 and size are checked
-// against the manifest when it ends; an unlisted entry is hashed and dropped.
-// Deferred to the end of the stream: the first unlisted entry, a listed
-// entry missing from the stream and the agent layout rules.
+// ExtractPackage reads a package in one pass (DLJ-6, DLJ-7): the manifest
+// (at most CapManifestBytes), the path-to-element map (a path listed by two
+// elements is refused before any entry), the manifest structure rules, the
+// checked manifest total, then (when writing) the disk-ledger reservation of
+// that total, then every entry with the immediate checks in the landed order
+// (LJ-14): entry type -> sparse -> name rules -> canonical-key clash against
+// every name seen so far -> declared size against the cap of the listing
+// element's kind (CapForElement; an unlisted entry has only the decoded
+// cap). The decoded stream, the entry count and the manifest are bounded by
+// caps.go. A listed entry is written through one os.Root on PayloadDir
+// (files O_CREATE|O_EXCL 0600, folders 0700) and its SHA-256 and size are
+// checked against the manifest when it ends; an unlisted entry is hashed and
+// dropped. Deferred to the end of the stream: the first unlisted entry, a
+// listed entry missing from the stream and the agent layout rules.
 //
 // The caller owns PayloadDir: on a refusal the files written so far stay and
 // the staging Release removes the whole staging folder (LJ-18). A cancelled
 // ctx stops the pass at the next entry with ctx.Err().
 //
-// Not yet here (after INTERFACE DONE, in reader.go): the format 3 manifest
-// rules, the record identity and each kind's Check through the PayloadSource
-// over PayloadDir, and the stream and manifest bounds of caps.go (the pass
-// still uses the landed decoder and manifest bounds of format.go).
+// Content checks that need the written files (record identity, each kind's
+// Check over a DiskPayloadSource) run after the pass: VerifyFile and the
+// upload call them.
 func ExtractPackage(ctx context.Context, r io.Reader, o ExtractOptions) (*ExtractReport, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	s, err := openBounded(r)
+	s, err := openBounded(r, CapDecodedBytes)
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
 	tr := tar.NewReader(s)
 	m, err := readManifestEntry(s, tr)
+	if err != nil {
+		return nil, err
+	}
+	owners, err := fileOwners(m)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +87,7 @@ func ExtractPackage(ctx context.Context, r io.Reader, o ExtractOptions) (*Extrac
 	if err != nil {
 		return nil, err
 	}
-	x := &extraction{s: s, tr: tr, m: m, write: o.Write, clash: NewClashSet(), entries: 1}
+	x := &extraction{s: s, tr: tr, m: m, owners: owners, write: o.Write, clash: NewClashSet(), entries: 1}
 	if o.PayloadDir != "" {
 		if o.Reservation != nil {
 			if err = o.Reservation.Grow(total); err != nil {
@@ -137,7 +144,8 @@ type extraction struct {
 	s             *boundedStream
 	tr            *tar.Reader
 	m             *Manifest
-	root          *os.Root // nil in verify mode
+	owners        map[string]string // listed path -> type of the listing element
+	root          *os.Root          // nil in verify mode
 	write         func(string) bool
 	clash         *ClashSet
 	entries       int
@@ -182,22 +190,31 @@ func (x *extraction) run(ctx context.Context) error {
 	return checkAgentLayouts(x.m)
 }
 
+// capFor is the per-file cap of name: the cap of the kind of the element
+// that lists it (DLJ-8), or the decoded cap for an unlisted name.
+func (x *extraction) capFor(name string) EntryCap {
+	if typ, ok := x.owners[name]; ok {
+		return CapForElement(typ)
+	}
+	return decodedCap
+}
+
 // entry applies the immediate checks to one entry and consumes its body.
 func (x *extraction) entry(hdr *tar.Header) error {
 	isDir := hdr.Typeflag == tar.TypeDir
-	if ok, reason := checkEntryName(hdr.Name, isDir); !ok {
-		return unsafePath(hdr.Name, reason)
-	}
 	if !SafeEntryType(hdr.Typeflag) {
 		return newErr(CodeUnsafeEntryType, "file", hdr.Name)
 	}
 	if isSparse(hdr) {
 		return newErr(CodeUnsafeEntryType, "file", hdr.Name, "reason", "sparse entry")
 	}
+	if ok, reason := checkEntryName(hdr.Name, isDir); !ok {
+		return unsafePath(hdr.Name, reason)
+	}
 	if err := x.clash.Add(hdr.Name, isDir); err != nil {
 		return err
 	}
-	entryCap := EntryCapFor(hdr.Name)
+	entryCap := x.capFor(hdr.Name)
 	if hdr.Size > entryCap.MaxBytes {
 		return entryCap.refusal()
 	}

@@ -383,14 +383,16 @@ func TestLJExtractEntryTypeAndCap(t *testing.T) {
 	_, err := ljExtract(t, pkgWithTypedEntry(t, tar.TypeSymlink, "/etc/passwd"), "", nil)
 	ljPackageError(t, err, "unsafe_entry_type")
 
-	restore := omnpkg.SetEntryCapForTest(omnpkg.AgentsPrefix+testSourceID+"/SOUL", 4, "lj_blob")
+	// DLJ-8: the cap follows the listing element's kind, here the agent
+	// kind lowered to 4 bytes.
+	restore := omnpkg.SetKindCapForTest(omnpkg.ElementTypeAgent, "", 4)
 	defer restore()
 	pkg, _, _ := ljPackage(t, nil, nil, nil)
 	dir := filepath.Join(t.TempDir(), "payload")
 	_, err = ljExtract(t, pkg, dir, nil)
 	pe := ljPackageError(t, err, "package_too_large")
-	if pe.Detail["limit"] != "file" || pe.Detail["type"] != "lj_blob" {
-		t.Fatalf("details %v, want limit file, type lj_blob", pe.Detail)
+	if pe.Detail["limit"] != "file" || pe.Detail["type"] != omnpkg.ElementTypeAgent {
+		t.Fatalf("details %v, want limit file, type agent", pe.Detail)
 	}
 	if _, statErr := os.Stat(filepath.Join(dir, filepath.FromSlash(soulPath(testSourceID)))); !errors.Is(statErr, fs.ErrNotExist) {
 		t.Fatalf("an over-cap entry was written (stat err %v)", statErr)

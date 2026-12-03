@@ -55,9 +55,9 @@ func TestB2ReaderCaps(t *testing.T) {
 	t.Run("manifest_at_limit_and_one_over", func(t *testing.T) {
 		m, files := validManifest(testSourceID, false)
 		m.FormatVersion = 1
-		for _, n := range []int{(1 << 20) - 1, 1 << 20, (1 << 20) + 1} {
+		for _, n := range []int{(32 << 20) - 1, 32 << 20, (32 << 20) + 1} {
 			_, err := omnpkg.Verify(bytes.NewReader(buildPackagePadded(t, m, files, n)))
-			if n <= 1<<20 {
+			if n <= 32<<20 {
 				require.NoError(t, err)
 			} else {
 				b2WantError(t, err, "package_too_large", map[string]string{"limit": "manifest"})
@@ -67,13 +67,13 @@ func TestB2ReaderCaps(t *testing.T) {
 	t.Run("entries_at_limit_and_one_over", func(t *testing.T) {
 		// Directory entries are optional and need not be listed; use unique
 		// valid directories so no other rule shadows the counter.
-		for _, n := range []int{9999, 10000, 10001} {
+		for _, n := range []int{49999, 50000, 50001} {
 			entries, doc := b2ArchiveParts(t, 1, 1)
 			for len(entries) < n {
 				entries = append(entries, tarEntry{Name: fmt.Sprintf("omnipus/d%05d/", len(entries)), Typeflag: tar.TypeDir})
 			}
 			_, err := omnpkg.Verify(bytes.NewReader(b2RenderArchive(t, entries, doc)))
-			if n <= 10000 {
+			if n <= 50000 {
 				require.NoError(t, err, "D2 row 24 valid at-limit control")
 			} else {
 				b2WantError(t, err, "package_too_large", map[string]string{"limit": "entries"})
