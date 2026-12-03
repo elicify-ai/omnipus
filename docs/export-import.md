@@ -100,7 +100,12 @@ After a finished import, **Undo this import** takes back the whole import. It is
 If Omnipus stops in the middle of an import, the next start settles it (see [If an import of several agents fails](#if-an-import-of-several-agents-fails)). When it undoes the import, it never removes or puts back an item it cannot prove the import made:
 
 - such an item stays as it is and is listed by name: "Omnipus could not tell whether it or someone else made {items}, so it left them as they are. Check these items.";
-- an item that was being replaced when Omnipus stopped is kept and listed; its line says it may now be the imported version. Check it, and change it back by hand if needed.
+- an item that was being replaced when Omnipus stopped is kept and listed; its line says it may now be the imported version. Check it, and change it back by hand if needed;
+- a temporary file left by a memory note that was being written is kept and listed by name. It is never deleted.
+
+If an import fails and Omnipus cannot even record that the undo has started, nothing is undone yet. The import is reported as failed, never as finished, with "The import did not finish. Omnipus will undo it the next time it starts." The audit log records it once. Restart Omnipus to undo it.
+
+**A small window during undo.** Before it removes anything, the undo checks each item once more, right before the removal. Task files have no lock, so a task created in the same few milliseconds as that removal can still be removed with it. Any other change made after the import is kept and listed.
 
 ## Backup and restore
 
