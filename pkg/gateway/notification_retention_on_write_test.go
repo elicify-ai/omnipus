@@ -407,11 +407,13 @@ func TestRetention_SweepRunsOnEveryWrite_S4(t *testing.T) {
 		//
 		// Status code (team-lead Q1 = A, written down 2026-12-03 in
 		// docs/internal/specs/notifications-spec.md §8.5, developer commit
-		// da1f1613e): "Deleting, resolving or marking read an entry that
-		// the same write's age sweep removes counts as that write: the
-		// sweep is saved and its notification_cleared frame is sent.
-		// Delete and mark read answer 204, not 404; mark read sends no
-		// read change for the removed entry."
+		// da1f1613e, spec sentence corrected per architect brief 27):
+		// "Deleting, resolving or marking read an entry that the same
+		// write's age sweep removes counts as that write: the sweep is
+		// saved and its removal frame is sent (notification_deleted for
+		// one entry, notification_cleared for several, §8.3). Delete and
+		// mark read answer 204, not 404; mark read sends no read change
+		// for the removed entry."
 		f := s4NewFixture(t)
 		x := f.s4Create(t, `Scheduled task "Nightly report" failed X`, "s4-x8")
 		f.s4AgeEntry(t, x.ID)
@@ -442,6 +444,32 @@ func TestRetention_SweepRunsOnEveryWrite_S4(t *testing.T) {
 
 		// And the removal reaches the recipient's connection (§8.5/§7.2).
 		s4WaitRemoval(t, f, x.ID, "the aged entry swept by the mark-read")
+
+		// §8.3 lifecycle: "deleted | user, or sweep of one item |
+		// notification_deleted; cleared | user Clear all, or a sweep of
+		// several | notification_cleared" — this sweep removed exactly one
+		// entry, so it is announced as notification_deleted, never as the
+		// several-ids cleared frame (architect brief 27).
+		f.acc.drain(f.frames)
+		f.acc.mu.Lock()
+		deleted, cleared := false, false
+		for _, fr := range f.acc.deleted {
+			if fr.Id == x.ID {
+				deleted = true
+			}
+		}
+		for _, fr := range f.acc.cleared {
+			for _, cid := range fr.ClearedIds {
+				if cid == x.ID {
+					cleared = true
+				}
+			}
+		}
+		f.acc.mu.Unlock()
+		require.True(t, deleted,
+			"§8.3: a sweep of one item announces notification_deleted (M1: no deleted frame for %s)", x.ID)
+		require.False(t, cleared,
+			"§8.3: notification_cleared is for a sweep of several — one swept entry is never announced as cleared")
 	})
 
 	t.Run("save_failure_delivers_nothing", func(t *testing.T) {
