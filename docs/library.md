@@ -157,6 +157,41 @@ Calculation stops after about three seconds so the preview stays quick. A note t
 - **Safety limits.** A workbook with too many cells or parts is not previewed.
 - **The file could not be loaded** (for example a network problem). **Try again** loads it again.
 
+### Mark an area and ask the agent
+
+In the desktop app and on the hosted service, a Word, PowerPoint or Excel preview (`.docx`, `.pptx`, `.xlsx`) has a **Mark & ask** button (a crosshair) in the preview's header row. It lets you point at part of the file and ask the agent to change it, without describing in words where it is. When you run Omnipus yourself (the open-source version) the button is not shown.
+
+1. Press **Mark & ask**. For Word and PowerPoint it works once the file has been drawn. Press it again to stop marking.
+2. Mark the place:
+   - **Word**: select the text with the mouse or the keyboard. Text that is already selected when you press the button is marked at once.
+   - **PowerPoint**: click a shape on a slide. If shapes overlap, the smallest one under the pointer is marked. A click where there is no shape says so, and hidden shapes cannot be marked. While you are marking, a click never follows a link in the slide.
+   - **Excel**: select the cells.
+3. A small form opens at the bottom of the preview. It shows the place, which you can edit, and, shortened and read-only, what will be sent with it. Type what you want changed and press **Send**. Send stays off until you have typed a request.
+
+When the ask is sent, the form closes and a line says which chat it went to.
+
+**What is sent.** The ask goes to the chat that is open, as one ordinary text message with no picture. It contains:
+
+- the file's path in the workspace;
+- the place, for example `Sheet "Sales", cells B2:F11`, `Slide 4, shape id 12` or `Selected text: "…"`;
+- what is in the marked place: for Excel the cell values, for PowerPoint the shape's name and its text when it has them, for Word up to 200 characters of the text on each side of your selection, taken from the same paragraph, list item or table cell;
+- your request;
+- a closing note that names the place again and asks the agent to open the file at that path and find the place before it changes anything.
+
+Marked cell values and shape text longer than 8,000 characters are cut, and the message says so. Marking and asking never change the file themselves; any change is made by the agent after it reads your message.
+
+**One mark at a time.** A new mark replaces the previous one; what you typed in the request stays. **Cancel**, or Esc while you are in the form, discards the mark. Closing the preview or opening another file also discards it, and stops a send that is still running.
+
+**When the ask is not sent.** The form says why, and Send can be pressed again once the cause is gone:
+
+- no chat is open, or the open chat belongs to a different workspace than the file;
+- the agent is still answering in that chat (wait, then press Send again);
+- you are not connected;
+- the file changed, was renamed or was deleted since you opened it. **Refresh** reloads the file list, so the preview shows the new version (a file that is gone closes), and you mark again. Refresh discards the mark and your typed request;
+- the mark is too large: at most 10,000 cells in Excel, at most 5,000 characters in Word. This is shown as soon as you mark, and Send stays off.
+
+Except after **Refresh**, your typed request is kept when a send is refused or fails.
+
 ## Mail attachments: temporary previews
 
 Opening an attachment from [Mail](mail.md#attachments) previews it here **temporarily**: no file is created, it has no path, and it vanishes when you go back, close the panel, or reload. A bar reading **From mail: \<subject\>** stays above the preview with **Back to mail** and **Save to Library**; stored-file actions (edit, rename, move, download) are disabled with **Save to Library first.** until you actually save. Saving puts a real copy in the workspace (mail → mailbox → month) and enables **Open in Library**, which opens the Library on the saved file.
@@ -164,6 +199,7 @@ Opening an attachment from [Mail](mail.md#attachments) previews it here **tempor
 ## Limits and things to watch
 
 - **Office files are view-only.** Word and PowerPoint files (`.docx`, `.pptx`) open as pages (see [Office documents](#office-documents)) and Excel files (`.xlsx`) as a sheet grid (see [Excel workbooks](#excel-workbooks)); edit them in the applications you already use. Older `.doc`, `.xls` and `.ppt` files and other binaries such as ZIP archives show the download card.
+- **Mark & ask sends text, not a picture.** The agent receives the path, the place, the marked content and your request, and reads the file itself. Desktop app and hosted service only. See [Mark an area and ask the agent](#mark-an-area-and-ask-the-agent).
 - **Chat attachments are capped** at 100 MB per file.
 - **Mail attachment previews are capped** at 25 MB per file; larger attachments download from Mail instead.
 - **Saved mail HTML keeps its guard.** An HTML file saved from mail keeps its original bytes and renders with scripts off, with a notice saying so; **Allow scripts** turns scripts on for that one file only. An ordinary workspace HTML file is unaffected.
