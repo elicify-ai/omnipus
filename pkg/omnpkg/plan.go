@@ -79,12 +79,17 @@ type LeftOutItem struct {
 	Message  string   `json:"message"`
 	Items    []string `json:"items,omitempty"`
 	SourceID string   `json:"source_id,omitempty"`
+	// Ref is the ref of the item a per-item row is about (landing 1 base).
+	Ref string `json:"ref,omitempty"`
 }
 
-// PlanDisclosure is one disclosure row.
+// PlanDisclosure is one disclosure row. Items and Refs name what a kind's
+// disclosure is about (landing 1 base); names and refs only.
 type PlanDisclosure struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Items   []string `json:"items,omitempty"`
+	Refs    []string `json:"refs,omitempty"`
 }
 
 // ExportPlanElement is one reviewed element (one per agent, B2A-02).
