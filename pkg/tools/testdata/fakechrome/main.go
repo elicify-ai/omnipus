@@ -369,7 +369,7 @@ func replyOn(sessionID string, id int, result any) {
 func announceFrame(sessionID, url string) {
 	emitOn(sessionID, "Page.frameNavigated", map[string]any{
 		"frame": map[string]any{
-			"frameId": "fake-frame", "loaderId": "fake-loader",
+			"id": "fake-frame", "loaderId": "fake-loader",
 			"url": url, "mimeType": "text/html",
 		},
 	})
