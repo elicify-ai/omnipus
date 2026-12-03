@@ -9,16 +9,22 @@ package omnpkg
 // What is guaranteed and what is only heuristic (grill finding B4-G11):
 //   - Guaranteed: env and header values (literal or by reference), the
 //     reference strings themselves, the env_file path, URL user-info, URL
-//     query values and the URL fragment never reach the record.
-//   - Heuristic, disclosed: URL path segments, the start command and its
-//     arguments are cleaned by pattern (Rule T and the flagged-name rule);
-//     short, letters-only, digits-only or host-label secrets can survive.
+//     query values and the URL fragment never reach the record, nor does a
+//     field the server's transport does not use (B4C-27).
+//   - Heuristic, disclosed: URL host and path segments, the start command
+//     and its arguments are cleaned by pattern (Rule T and the flagged-name
+//     rule); short, letters-only, digits-only or host-label secrets can
+//     survive. Percent-encoded text is checked as written, never decoded.
 //
 // The record is a separate type with explicit fields, so a field added to
 // config.MCPServerConfig never travels until someone adds it here; the
 // field table and its coverage test make that a decision.
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"net/url"
 	"reflect"
 	"sort"
@@ -35,11 +41,17 @@ const ConnectorRecordSchema = 1
 // length of the value.
 const RemovedPlaceholder = "REMOVED"
 
-// Reasons a connector is left out of a bundle entirely (left_out reason
-// secret_value).
+// left_out reasons for a connector that does not travel at all.
 const (
-	ConnectorLeftOutCommand = "command" // start command contains '=' or whitespace (OQ-2 A)
-	ConnectorLeftOutURL     = "url"     // address cannot be parsed into scheme://host/path?query
+	ConnectorLeftOutSecretValue = "secret_value" // start command contains '=' or whitespace (OQ-2 A)
+	ConnectorLeftOutNotCarried  = "not_carried"  // no usable transport (B4C-27) or an address the reader would refuse
+)
+
+// Transports the manager runs (pkg/mcp/manager.go).
+const (
+	ConnectorTypeStdio = "stdio"
+	ConnectorTypeSSE   = "sse"
+	ConnectorTypeHTTP  = "http"
 )
 
 // ConnectorRecord is connector.json inside a bundle.
@@ -69,11 +81,12 @@ type ConnectorURLCleaning struct {
 // connector kind turns it into left_out rows and the disclosure.
 type ConnectorCleaning struct {
 	LeftOut        bool                 `json:"left_out,omitempty"`
-	LeftOutReason  string               `json:"left_out_reason,omitempty"`
+	LeftOutReason  string               `json:"left_out_reason,omitempty"` // ConnectorLeftOut*
+	LeftOutDetail  string               `json:"left_out_detail,omitempty"` // which part: command, url, transport
 	URL            ConnectorURLCleaning `json:"url"`
 	ArgsRemoved    int                  `json:"args_removed,omitempty"`
 	EnvFileDropped bool                 `json:"env_file_dropped,omitempty"`
-	AddressCheck   bool                 `json:"address_check,omitempty"` // URL path, command or arguments present
+	AddressCheck   bool                 `json:"address_check,omitempty"` // URL (host included), command or arguments present (B4C-06)
 }
 
 // ConnectorField is one row of the connector field table.
@@ -89,15 +102,15 @@ type ConnectorField struct {
 var ConnectorFieldTable = []ConnectorField{
 	{Field: "Enabled", Rule: "travels as enabled_at_source; import always writes false"},
 	{Field: "Deferred", Rule: "travels; null stays absent"},
-	{Field: "Command", Rule: "base name only; '=' or whitespace leaves the connector out"},
-	{Field: "Args", Rule: "flagged-name values and token-looking values become REMOVED"},
-	{Field: "Env", Secret: true, Guaranteed: true, Rule: "names only (env_names)"},
-	{Field: "EnvRefs", Secret: true, Guaranteed: true, Rule: "names only (env_names); ref strings never travel"},
+	{Field: "Command", Rule: "stdio only; base name only; '=' or whitespace leaves the connector out"},
+	{Field: "Args", Rule: "stdio only; flagged-name values and token-looking values become REMOVED"},
+	{Field: "Env", Secret: true, Guaranteed: true, Rule: "stdio only; names only (env_names)"},
+	{Field: "EnvRefs", Secret: true, Guaranteed: true, Rule: "stdio only; names only (env_names); ref strings never travel"},
 	{Field: "EnvFile", Secret: true, Guaranteed: true, Rule: "dropped; left_out host_path"},
-	{Field: "Type", Rule: "travels; empty derived as the MCP manager does"},
-	{Field: "URL", Rule: "user-info, query values and fragment removed (guaranteed); token-looking path segments REMOVED"},
-	{Field: "Headers", Secret: true, Guaranteed: true, Rule: "names only (header_names)"},
-	{Field: "HeaderRefs", Secret: true, Guaranteed: true, Rule: "names only (header_names); ref strings never travel"},
+	{Field: "Type", Rule: "written explicitly; empty derived as the MCP manager does; neither URL nor command: not carried"},
+	{Field: "URL", Rule: "sse/http only; user-info, query values and fragment removed (guaranteed); token-looking path segments REMOVED"},
+	{Field: "Headers", Secret: true, Guaranteed: true, Rule: "sse/http only; names only (header_names)"},
+	{Field: "HeaderRefs", Secret: true, Guaranteed: true, Rule: "sse/http only; names only (header_names); ref strings never travel"},
 }
 
 // connectorFieldCoverage compares the fields of t with the table: missing are
@@ -241,8 +254,10 @@ func CleanConnectorCommand(cmd string) (string, bool) {
 
 // CleanConnectorURL removes user-info, every query value and the fragment,
 // and replaces token-looking path segments (and token-looking query parts
-// without '=') with REMOVED. ok is false when the address is not an absolute
-// scheme://host URL that can be taken apart reliably.
+// without '=') with REMOVED. Segments are checked as written: a
+// percent-encoded segment is never decoded, so it is kept (spec D-B4-1). ok
+// is false when the address is not an absolute scheme://host URL that can be
+// taken apart reliably.
 func CleanConnectorURL(raw string) (string, ConnectorURLCleaning, bool) {
 	var info ConnectorURLCleaning
 	u, err := url.Parse(raw)
@@ -256,14 +271,7 @@ func CleanConnectorURL(raw string) (string, ConnectorURLCleaning, bool) {
 	info.HasPath = ep != "" && ep != "/"
 	segs := strings.Split(ep, "/")
 	for i, seg := range segs {
-		if seg == "" {
-			continue
-		}
-		plain, err := url.PathUnescape(seg)
-		if err != nil {
-			return "", ConnectorURLCleaning{}, false
-		}
-		if LooksLikeToken(plain) {
+		if LooksLikeToken(seg) {
 			segs[i] = RemovedPlaceholder
 			info.PathSegmentsRemoved++
 		}
@@ -279,21 +287,13 @@ func CleanConnectorURL(raw string) (string, ConnectorURLCleaning, bool) {
 		if i := strings.IndexByte(part, '='); i >= 0 {
 			name := part[:i]
 			parts = append(parts, name+"="+RemovedPlaceholder)
-			shown, err := url.QueryUnescape(name)
-			if err != nil {
-				shown = name
-			}
-			if !seen[shown] {
-				seen[shown] = true
-				info.QueryNamesRemoved = append(info.QueryNamesRemoved, shown)
+			if !seen[name] {
+				seen[name] = true
+				info.QueryNamesRemoved = append(info.QueryNamesRemoved, name)
 			}
 			continue
 		}
-		plain, err := url.QueryUnescape(part)
-		if err != nil {
-			return "", ConnectorURLCleaning{}, false
-		}
-		if LooksLikeToken(plain) {
+		if LooksLikeToken(part) {
 			parts = append(parts, RemovedPlaceholder)
 			info.PathSegmentsRemoved++
 			continue
@@ -304,6 +304,26 @@ func CleanConnectorURL(raw string) (string, ConnectorURLCleaning, bool) {
 		out += "?" + strings.Join(parts, "&")
 	}
 	return out, info, true
+}
+
+// MCPURLSchemeValid is the MCP server address rule (F18): https always, http
+// only to a loopback host (localhost, 127.x.x.x, ::1). It states the same
+// rule as the gateway's rest_mcp.go::mcpURLSchemeValid; the bundle reader
+// refuses a connector whose address fails it (B4C-11 bad_url).
+func MCPURLSchemeValid(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	switch parsed.Scheme {
+	case "https":
+		return true
+	case "http":
+		host := strings.ToLower(parsed.Hostname())
+		return host == "localhost" || strings.HasPrefix(host, "127.") || host == "::1" || host == "[::1]"
+	default:
+		return false
+	}
 }
 
 func sortedNames(a, b map[string]string) []string {
@@ -322,52 +342,114 @@ func sortedNames(a, b map[string]string) []string {
 	return out
 }
 
-// CleanConnector builds the bundle record of MCP server name. When the
+// ConnectorTransport is the transport the MCP manager runs a server with
+// (pkg/mcp/manager.go): the stored type, or when empty URL first, then
+// command. "" when neither is set.
+func ConnectorTransport(c config.MCPServerConfig) string {
+	if c.Type != "" {
+		return c.Type
+	}
+	switch {
+	case c.URL != "":
+		return ConnectorTypeSSE
+	case c.Command != "":
+		return ConnectorTypeStdio
+	}
+	return ""
+}
+
+// CleanConnector builds the bundle record of MCP server name (field table,
+// B4C-27): only the fields its transport uses are carried. When the
 // connector cannot travel (LeftOut), the record is empty.
 func CleanConnector(name string, c config.MCPServerConfig) (ConnectorRecord, ConnectorCleaning) {
-	var cl ConnectorCleaning
-	leftOut := func(reason string) (ConnectorRecord, ConnectorCleaning) {
-		return ConnectorRecord{}, ConnectorCleaning{LeftOut: true, LeftOutReason: reason}
+	leftOut := func(reason, detail string) (ConnectorRecord, ConnectorCleaning) {
+		return ConnectorRecord{}, ConnectorCleaning{LeftOut: true, LeftOutReason: reason, LeftOutDetail: detail}
 	}
 	rec := ConnectorRecord{
 		Schema:          ConnectorRecordSchema,
 		Name:            name,
-		Type:            c.Type,
+		Type:            ConnectorTransport(c),
 		EnabledAtSource: c.Enabled,
-		EnvNames:        sortedNames(c.Env, c.EnvRefs),
-		HeaderNames:     sortedNames(c.Headers, c.HeaderRefs),
-	}
-	if rec.Type == "" {
-		// As pkg/mcp/manager.go decides the transport: URL first, then command.
-		switch {
-		case c.URL != "":
-			rec.Type = "sse"
-		case c.Command != "":
-			rec.Type = "stdio"
-		}
+		EnvNames:        []string{},
+		HeaderNames:     []string{},
 	}
 	if c.Deferred != nil {
 		d := *c.Deferred
 		rec.Deferred = &d
 	}
-	if c.Command != "" {
+	var cl ConnectorCleaning
+	switch rec.Type {
+	case ConnectorTypeStdio:
+		if c.Command == "" {
+			return leftOut(ConnectorLeftOutNotCarried, "transport")
+		}
 		cmd, ok := CleanConnectorCommand(c.Command)
 		if !ok {
-			return leftOut(ConnectorLeftOutCommand)
+			return leftOut(ConnectorLeftOutSecretValue, "command")
 		}
 		rec.Command = cmd
-	}
-	if c.URL != "" {
+		rec.Args, cl.ArgsRemoved = CleanConnectorArgs(c.Args)
+		rec.EnvNames = sortedNames(c.Env, c.EnvRefs)
+	case ConnectorTypeSSE, ConnectorTypeHTTP:
+		if c.URL == "" {
+			return leftOut(ConnectorLeftOutNotCarried, "transport")
+		}
 		u, info, ok := CleanConnectorURL(c.URL)
-		if !ok {
-			return leftOut(ConnectorLeftOutURL)
+		if !ok || !MCPURLSchemeValid(u) {
+			return leftOut(ConnectorLeftOutNotCarried, "url")
 		}
 		rec.URL, cl.URL = u, info
+		rec.HeaderNames = sortedNames(c.Headers, c.HeaderRefs)
+	default:
+		return leftOut(ConnectorLeftOutNotCarried, "transport")
 	}
-	rec.Args, cl.ArgsRemoved = CleanConnectorArgs(c.Args)
 	cl.EnvFileDropped = c.EnvFile != ""
-	cl.AddressCheck = cl.URL.HasPath || rec.Command != "" || len(rec.Args) > 0
+	cl.AddressCheck = rec.URL != "" || rec.Command != "" || len(rec.Args) > 0
 	return rec, cl
+}
+
+// ConnectorKeyNameClash reports an env name equal to "header_" + a header
+// name: both would derive the same credential ref (B4C-11 key_name_clash).
+func ConnectorKeyNameClash(envNames, headerNames []string) bool {
+	env := make(map[string]bool, len(envNames))
+	for _, n := range envNames {
+		env[n] = true
+	}
+	for _, h := range headerNames {
+		if env["header_"+h] {
+			return true
+		}
+	}
+	return false
+}
+
+// ConnectorDerivedRefs is the full set of credential refs a connector named
+// server would use (B4C-12 (b)): one per env name, then one per header name.
+func ConnectorDerivedRefs(server string, envNames, headerNames []string) []string {
+	out := make([]string, 0, len(envNames)+len(headerNames))
+	for _, n := range envNames {
+		out = append(out, ConnectorEnvRef(server, n))
+	}
+	for _, h := range headerNames {
+		out = append(out, ConnectorHeaderRef(server, h))
+	}
+	return out
+}
+
+// ConnectorEntryFingerprint is the ownership and compare-and-write
+// fingerprint of a configured entry (B4C-28, B4C-30, B8 K-2): SHA-256 of
+// the canonical JSON of the server's name and its whole entry (encoding/json
+// writes struct fields in order and map keys sorted).
+func ConnectorEntryFingerprint(name string, c config.MCPServerConfig) (string, error) {
+	b, err := json.Marshal(struct {
+		Name  string                 `json:"name"`
+		Entry config.MCPServerConfig `json:"entry"`
+	}{name, c})
+	if err != nil {
+		return "", fmt.Errorf("fingerprint of connector %q: %w", name, err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // ConnectorEnvRef is the credential-store key an imported connector's env

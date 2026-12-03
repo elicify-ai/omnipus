@@ -4,7 +4,8 @@ package skills
 // Traces to: /workspace/logs/1094/spec-b3-skills.md D3-1 (exportable skill),
 // D3-3 (control metadata and history never travel, executable bit kept),
 // D3-5 (links, special files and non-portable names refused, 422
-// skill_not_exportable reasons), D3-11 (skills limits: 10 MiB per file,
+// skill_not_exportable reasons; hidden files left out and listed, Q-B3-1 A;
+// an instruction the install refuses is refused), D3-11 (skills limits: 10 MiB per file,
 // 50 MiB per skill, 1,000 files), D3-12 (no secret check, no credential
 // store), B3S-01 (match by skill key, installed slug used), B3S-04 (captured
 // under the skills mutation lock, nothing read outside skills/<slug>/),
@@ -97,12 +98,13 @@ func TestPackageExportPlainSkill(t *testing.T) {
 	require.Len(t, c.Files, 1)
 	assert.Equal(t, ExportFile{Path: "SKILL.md", Size: int64(len(want)), Executable: false, SHA256: sumHex(want)}, c.Files[0])
 	assert.Equal(t, int64(len(want)), c.Bytes)
+	assert.Empty(t, c.Hidden)
 	got := readAllCaptured(t, c)
 	assert.Equal(t, want, got["SKILL.md"])
 }
 
 // TestPackageExportToolsSkill: DB3-2 `tools` and canaries CANARY_IDENTITY,
-// CANARY_ORIGIN, CANARY_OLD_VERSION (B3-S-05).
+// CANARY_ORIGIN, CANARY_OLD_VERSION, hidden file .cache/x.txt (B3-S-05).
 func TestPackageExportToolsSkill(t *testing.T) {
 	root := t.TempDir()
 	dir := writeSkillFixture(t, root, "tools")
@@ -118,6 +120,8 @@ func TestPackageExportToolsSkill(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".skill-origin.json"), []byte(`{"x":"CANARY_ORIGIN"}`), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".versions"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".versions", "old.md"), []byte("CANARY_OLD_VERSION"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".cache"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".cache", "x.txt"), []byte("CANARY_HIDDEN"), 0o644))
 	hist := filepath.Join(SkillHistoryRoot(root), "tools")
 	require.NoError(t, os.MkdirAll(hist, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(hist, "old.md"), []byte("CANARY_OLD_VERSION"), 0o644))
@@ -130,7 +134,8 @@ func TestPackageExportToolsSkill(t *testing.T) {
 	for _, f := range c.Files {
 		paths = append(paths, f.Path)
 	}
-	assert.Equal(t, []string{"SKILL.md", "ref/a.md", "scripts/run.sh"}, paths, "regular files only, sorted by path, control entries skipped")
+	assert.Equal(t, []string{"SKILL.md", "ref/a.md", "scripts/run.sh"}, paths, "regular files only, sorted by path, control entries and hidden files skipped")
+	assert.Equal(t, []string{".cache/x.txt"}, c.Hidden, "hidden files listed for the not_carried row; control entries are not")
 	byPath := map[string]ExportFile{}
 	for _, f := range c.Files {
 		byPath[f.Path] = f
@@ -149,7 +154,7 @@ func TestPackageExportToolsSkill(t *testing.T) {
 	for _, b := range got {
 		all.Write(b)
 	}
-	for _, canary := range []string{"CANARY_IDENTITY", "CANARY_ORIGIN", "CANARY_OLD_VERSION"} {
+	for _, canary := range []string{"CANARY_IDENTITY", "CANARY_ORIGIN", "CANARY_OLD_VERSION", "CANARY_HIDDEN"} {
 		assert.NotContains(t, all.String(), canary)
 	}
 	skillDir := filepath.Join(root, "tools") + string(filepath.Separator)
@@ -161,6 +166,7 @@ func TestPackageExportToolsSkill(t *testing.T) {
 		assert.NotContains(t, p, ".versions")
 		assert.NotContains(t, p, ".omnipus-identity")
 		assert.NotContains(t, p, ".skill-origin.json")
+		assert.NotContains(t, p, ".cache")
 		if filepath.Base(p) == "SKILL.md" {
 			sawInstruction = true
 		}
@@ -247,22 +253,87 @@ func TestPackageExportRefusesFileName(t *testing.T) {
 	requireRefusal(t, err, "colon", "a:b.txt", ExportRefusalFileName)
 }
 
-// TestPackageExportRefusesNameTheInstallRefuses: a file the receiving
-// install's pipeline refuses (a dot-component, as the install save check
-// does) is refused at export with file_name, so no bundle is written that
-// the other install cannot create (D3-5 "a name the other install cannot
-// create must not be written").
-func TestPackageExportRefusesNameTheInstallRefuses(t *testing.T) {
+// TestPackageExportHiddenFilesListed: Q-B3-1 A - dot-named files and
+// folders below the skill folder are left out, listed, and never opened;
+// the capture itself succeeds.
+func TestPackageExportHiddenFilesListed(t *testing.T) {
 	root := t.TempDir()
 	dir := writeSkillFixture(t, root, "dotted")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, ".hidden"), []byte("x"), 0o644))
-	_, err := CaptureForExport(root, "dotted")
-	requireRefusal(t, err, "dotted", ".hidden", ExportRefusalFileName)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "ref", ".git"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ref", ".git", "config"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "ref", "a.md"), []byte("a"), 0o644))
+	opens := recordOpens(t)
+
+	c, err := CaptureForExport(root, "dotted")
+	require.NoError(t, err)
+	assert.Equal(t, []string{".hidden", "ref/.git/config"}, c.Hidden)
+	paths := make([]string, 0, len(c.Files))
+	for _, f := range c.Files {
+		paths = append(paths, f.Path)
+	}
+	assert.Equal(t, []string{"SKILL.md", "ref/a.md"}, paths)
+	seen := opens()
+	require.NotEmpty(t, seen, "positive control: the probe sees the capture's opens")
+	for _, p := range seen {
+		assert.NotContains(t, p, ".hidden")
+		assert.NotContains(t, p, ".git")
+	}
+}
+
+// TestPackageExportRefusesCaseTwins: two paths equal but for letter case
+// cannot both be created on every system; refused as file_name.
+func TestPackageExportRefusesCaseTwins(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("needs a case-sensitive file system")
+	}
+	root := t.TempDir()
+	dir := writeSkillFixture(t, root, "twins")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "A.md"), []byte("x"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.md"), []byte("y"), 0o644))
+	_, err := CaptureForExport(root, "twins")
+	requireRefusal(t, err, "twins", "a.md", ExportRefusalFileName)
+}
+
+// TestPackageExportRefusesInvalidInstruction: a skill whose instruction the
+// receiving install refuses (frontmatter name differs from its folder) is
+// refused at export, naming SKILL.md.
+func TestPackageExportRefusesInvalidInstruction(t *testing.T) {
+	root := t.TempDir()
+	d := filepath.Join(root, "wrong")
+	require.NoError(t, os.MkdirAll(d, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(d, "SKILL.md"), []byte("---\nname: other\ndescription: d\n---\n\nbody\n"), 0o644))
+	_, err := CaptureForExport(root, "wrong")
+	requireRefusal(t, err, "wrong", "SKILL.md", ExportRefusalInvalidSkill)
+	var r *ExportRefusalError
+	require.True(t, errors.As(err, &r))
+	assert.NotEmpty(t, r.Detail, "the install's own reason travels as detail")
 }
 
 // TestPackageExportRefusesTooLarge: DB3-2 `big` and the other skills limits
 // (D3-11: 10 MiB per file, 50 MiB per skill, 1,000 files).
 func TestPackageExportRefusesTooLarge(t *testing.T) {
+	instructionOf := func(n int) []byte {
+		head := []byte("---\nname: bigmd\ndescription: d\n---\n\n")
+		return append(head, bytes.Repeat([]byte("a"), n-len(head))...)
+	}
+	t.Run("SKILL.md over 256 KiB", func(t *testing.T) {
+		root := t.TempDir()
+		d := filepath.Join(root, "bigmd")
+		require.NoError(t, os.MkdirAll(d, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(d, "SKILL.md"), instructionOf(256*1024+1), 0o644))
+		_, err := CaptureForExport(root, "bigmd")
+		requireRefusal(t, err, "bigmd", "SKILL.md", ExportRefusalTooLarge)
+	})
+	t.Run("SKILL.md of exactly 256 KiB is accepted", func(t *testing.T) {
+		root := t.TempDir()
+		d := filepath.Join(root, "bigmd")
+		require.NoError(t, os.MkdirAll(d, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(d, "SKILL.md"), instructionOf(256*1024), 0o644))
+		c, err := CaptureForExport(root, "bigmd")
+		require.NoError(t, err)
+		assert.Equal(t, int64(256*1024), c.Bytes)
+	})
 	t.Run("file over 10 MiB", func(t *testing.T) {
 		root := t.TempDir()
 		dir := writeSkillFixture(t, root, "big")

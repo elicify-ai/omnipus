@@ -4,8 +4,11 @@ package omnpkg_test
 // Traces to: /workspace/logs/1094/spec-b4-connectors.md "Connector field
 // table", Rule T, "Flagged argument names", "Placeholder", B4C-03, B4C-04,
 // B4C-05 (names only, deduplicated, sorted), B4C-06 (address-check
-// disclosure), B4C-09 / B4C-14 (no value is ever written), BDD export
-// scenarios 1, 2 and 4, datasets D-B4-1 and D-B4-2. Expected values are
+// disclosure: URL with host, command or arguments), B4C-09 / B4C-14 (no
+// value is ever written), B4C-11 (key_name_clash, scheme rule), B4C-12 (b)
+// (derived refs), B4C-27 (transport filtering, B4-S-03), B4C-28 / B4C-30
+// (entry fingerprint), BDD export scenarios 1, 2 and 4, datasets D-B4-1 and
+// D-B4-2, CA answer OQ-4 (09:55Z) for the ADR comparison. Expected values are
 // taken from those rows; where the spec is silent, the row says so and the
 // choice is listed in the BE3 report for the Chief Architect.
 
@@ -180,26 +183,44 @@ func TestB4CleanConnectorScenarios(t *testing.T) {
 	t.Run("command with spaces is left out", func(t *testing.T) {
 		rec, cl := omnpkg.CleanConnector("legacy", config.MCPServerConfig{Command: "server --key=abc"})
 		assert.True(t, cl.LeftOut)
-		assert.Equal(t, omnpkg.ConnectorLeftOutCommand, cl.LeftOutReason)
+		assert.Equal(t, omnpkg.ConnectorLeftOutSecretValue, cl.LeftOutReason)
+		assert.Equal(t, "command", cl.LeftOutDetail)
 		assert.Equal(t, omnpkg.ConnectorRecord{}, rec, "nothing of a left-out connector is kept")
 	})
 	t.Run("url that cannot be cleaned is left out", func(t *testing.T) {
 		rec, cl := omnpkg.CleanConnector("odd", config.MCPServerConfig{URL: "https://h/%zz?k=CANARY"})
 		assert.True(t, cl.LeftOut)
-		assert.Equal(t, omnpkg.ConnectorLeftOutURL, cl.LeftOutReason)
+		assert.Equal(t, omnpkg.ConnectorLeftOutNotCarried, cl.LeftOutReason)
+		assert.Equal(t, "url", cl.LeftOutDetail)
 		assert.Equal(t, omnpkg.ConnectorRecord{}, rec)
 	})
-	t.Run("names from literals and refs, deduplicated and sorted", func(t *testing.T) {
+	t.Run("url the reader would refuse is left out", func(t *testing.T) {
+		rec, cl := omnpkg.CleanConnector("plain", config.MCPServerConfig{URL: "http://public.example.com/mcp"})
+		assert.True(t, cl.LeftOut, "http to a public host fails the scheme rule (B4C-11 bad_url)")
+		assert.Equal(t, omnpkg.ConnectorLeftOutNotCarried, cl.LeftOutReason)
+		assert.Equal(t, omnpkg.ConnectorRecord{}, rec)
+	})
+	t.Run("env names from literals and refs, deduplicated and sorted (stdio)", func(t *testing.T) {
 		rec, _ := omnpkg.CleanConnector("s", config.MCPServerConfig{
 			Command:    "srv",
 			Env:        map[string]string{"B": "v1", "A": "v2"},
 			EnvRefs:    map[string]string{"A": "r", "C": "r2"},
 			Headers:    map[string]string{"X-Key": "v"},
-			HeaderRefs: map[string]string{"Authorization": "r", "X-Key": "r"},
+			HeaderRefs: map[string]string{"Authorization": "r"},
 			EnvFile:    "/tmp/x.env",
 		})
 		assert.Equal(t, []string{"A", "B", "C"}, rec.EnvNames)
+		assert.Equal(t, []string{}, rec.HeaderNames, "stdio does not use headers; not carried")
+	})
+	t.Run("header names from literals and refs, deduplicated and sorted (http)", func(t *testing.T) {
+		rec, _ := omnpkg.CleanConnector("s", config.MCPServerConfig{
+			Type: "http", URL: "https://h/mcp",
+			Env:        map[string]string{"B": "v1"},
+			Headers:    map[string]string{"X-Key": "v"},
+			HeaderRefs: map[string]string{"Authorization": "r", "X-Key": "r"},
+		})
 		assert.Equal(t, []string{"Authorization", "X-Key"}, rec.HeaderNames)
+		assert.Equal(t, []string{}, rec.EnvNames, "http does not use env; not carried")
 	})
 	t.Run("env file dropped and reported", func(t *testing.T) {
 		_, cl := omnpkg.CleanConnector("s", config.MCPServerConfig{Command: "srv", EnvFile: "/tmp/x.env"})
@@ -213,6 +234,7 @@ func TestB4CleanConnectorScenarios(t *testing.T) {
 		assert.Equal(t, "stdio", rec.Type)
 		rec, _ = omnpkg.CleanConnector("c", config.MCPServerConfig{Command: "srv", URL: "https://h/sse"})
 		assert.Equal(t, "sse", rec.Type, "the manager checks the URL first")
+		assert.Empty(t, rec.Command, "sse does not use the command; not carried")
 	})
 	t.Run("deferred kept, null absent", func(t *testing.T) {
 		rec, _ := omnpkg.CleanConnector("a", config.MCPServerConfig{Command: "srv", Deferred: boolPtr(true)})
@@ -224,9 +246,9 @@ func TestB4CleanConnectorScenarios(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotContains(t, string(b), "deferred")
 	})
-	t.Run("no address check without path, command or args", func(t *testing.T) {
+	t.Run("address check for a URL with host only", func(t *testing.T) {
 		_, cl := omnpkg.CleanConnector("a", config.MCPServerConfig{Type: "http", URL: "https://h"})
-		assert.False(t, cl.AddressCheck)
+		assert.True(t, cl.AddressCheck, "B4C-06: a URL, host included, is disclosed")
 	})
 }
 
@@ -241,8 +263,16 @@ func TestB4CanariesNeverInRecord(t *testing.T) {
 			EnvRefs: map[string]string{"OTHER": "mcp_canaryref_custom"},
 			EnvFile: "/tmp/CANARYENVFILE.env",
 		},
+		"stdio-with-url": {
+			Command: "srv",
+			URL:     "",
+			Headers: map[string]string{"X-Stdio": "CANARYSTDIOHDR7k8"},
+		},
 		"remote": {
 			Type:       "http",
+			Command:    "CANARYCMDHTTP",
+			Args:       []string{"--x=CANARYARGHTTP"},
+			Env:        map[string]string{"HTTP_ENV": "CANARYENVHTTP9z"},
 			URL:        "https://CANARYUSER1:CANARYPASS2@notes.example.com/v1/CANARYpath0123456789ab/mcp?api_key=CANARYQ1a2b&t=CANARYQ3c4d#access_token=CANARYFRAG5e6f",
 			Headers:    map[string]string{"Authorization": "Bearer CANARYHDR1q2w3e4r"},
 			HeaderRefs: map[string]string{"X-Api": "mcp_remote_header_X-Api"},
@@ -264,6 +294,7 @@ func TestB4CanariesNeverInRecord(t *testing.T) {
 		"CANARYENV0a1b2c3d4", "mcp_canaryref_custom", "CANARYHDR1q2w3e4r", "mcp_remote_header_X-Api",
 		"CANARYENVFILE", "CANARYUSER1", "CANARYPASS2", "CANARYQ1a2b", "CANARYQ3c4d", "CANARYFRAG5e6f",
 		"CANARYpath0123456789ab", "CANARYARG1x2", "CANARYARG3y4", "CANARYARG5z6", "CANARY1234567890abcd", "CANARYDIR7",
+		"CANARYSTDIOHDR7k8", "X-Stdio", "CANARYCMDHTTP", "CANARYARGHTTP", "CANARYENVHTTP9z", "HTTP_ENV",
 	} {
 		assert.NotContains(t, all, canary)
 	}
@@ -312,4 +343,250 @@ func TestB4ConnectorConfigForImport(t *testing.T) {
 	assert.Equal(t, []string{"GITHUB_TOKEN", "Authorization"}, omnpkg.ConnectorSecretNames(rec), "Needs a key: env names, then header names")
 	assert.Equal(t, "mcp_s_K", omnpkg.ConnectorEnvRef("s", "K"))
 	assert.Equal(t, "mcp_s_header_H", omnpkg.ConnectorHeaderRef("s", "H"))
+}
+
+// TestB4RuleTBoundaries: D-B4-1 r2 additions — lengths 7/8/9 (rule b),
+// 15/16/17 (rule a), 31/32/33 hex (rule c), all-letter and all-digit hex,
+// separators at each length.
+func TestB4RuleTBoundaries(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+		why  string
+	}{
+		{"abc1234", false, "7 mixed: below (b)"},
+		{"abc12345", true, "8 mixed: (b)"},
+		{"abc123456", true, "9 mixed: (b)"},
+		{"abc-1234", false, "8 mixed with -: (b) needs no separator"},
+		{"abc_12345", false, "9 mixed with _: (b) needs no separator"},
+		{"abcdefg-1234567", false, "15 mixed with -: below (a)"},
+		{"abcdefg-12345678", true, "16 mixed with -: (a)"},
+		{"abcdefg_123456789", true, "17 mixed with _: (a)"},
+		{"abcdefghijklmnopq", false, "17 letters only: no digit (limit L2)"},
+		{"1234567890123456", false, "16 digits only: no letter, below (c) (limit L4)"},
+		{"0123456789012345678901234567890", false, "31 digits: below (c)"},
+		{"01234567890123456789012345678901", true, "32 digits: (c)"},
+		{"012345678901234567890123456789012", true, "33 digits: (c)"},
+		{"abcdefabcdefabcdefabcdefabcdefa", false, "31 hex letters: below (c), no digit"},
+		{"abcdefabcdefabcdefabcdefabcdefab", true, "32 hex letters: (c)"},
+		{"ABCDEFABCDEFABCDEFABCDEFABCDEFAB", true, "32 upper-case hex letters: (c)"},
+		{"abcdefabcdefabcdefabcdefabcdefag", false, "32 letters with a non-hex letter: not (c), no digit"},
+		{"0123456789abcdef-0123456789abcde", true, "32 with a separator: (a), not (c)"},
+		{"abc12345!", false, "outside the alphabet"},
+		{"%41bc12345", false, "percent sign: outside the alphabet (never decoded)"},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, omnpkg.LooksLikeToken(tc.in), "%q: %s", tc.in, tc.why)
+	}
+}
+
+// TestB4RuleTAgainstADR: CA answer OQ-4 (09:55Z) — Rule T stands provided it
+// catches at least what the ADR rule caught. ADR D-E4 (adr-export-import-e2e.md
+// line 212) gives a rule, not example strings: "a segment that looks like a
+// token (>= 16 chars of base64url/hex alphabet, or mixed letters+digits >= 8)",
+// and its canary classes "long URL path tokens" and "flagged args" (line 214
+// flagged names). caught are strings of those classes that Rule T removes;
+// adrOnly are strings the ADR's literal rule removes and Rule T keeps — the
+// accepted deviation (spec OQ-4 A: the literal rule removes package names).
+// The two lists are reported to the CA; neither is a guarantee.
+func TestB4RuleTAgainstADR(t *testing.T) {
+	caught := []string{
+		"AbCd1234EfGh5678Ij",               // >= 16 base64url, mixed
+		"ghp_A1b2C3d4E5f6G7h8",             // >= 16 base64url with _, mixed (GitHub token shape)
+		"sk-proj-A1b2C3d4E5f6",             // >= 16 base64url with -, mixed
+		"a1b2c3d4",                         // mixed letters+digits, exactly 8
+		"0123456789abcdef0123456789abcdef", // >= 16 hex, 32 long
+		"deadbeef0123456789abcdef",         // >= 16 hex, mixed
+	}
+	for _, s := range caught {
+		assert.True(t, omnpkg.LooksLikeToken(s), "ADR class caught by Rule T: %q", s)
+		u, _, ok := omnpkg.CleanConnectorURL("https://h/v1/" + s + "/mcp")
+		require.True(t, ok)
+		assert.Equal(t, "https://h/v1/REMOVED/mcp", u, "as a URL path segment: %q", s)
+		args, n := omnpkg.CleanConnectorArgs([]string{s})
+		assert.Equal(t, []string{"REMOVED"}, args, "as a positional argument: %q", s)
+		assert.Equal(t, 1, n)
+	}
+	// ADR flagged names: every one is flagged by the spec's (longer) list.
+	for _, name := range []string{"token", "key", "secret", "password", "passwd", "auth", "bearer", "credential"} {
+		args, n := omnpkg.CleanConnectorArgs([]string{"--" + name + "=v", "--" + name, "v"})
+		assert.Equal(t, []string{"--" + name + "=REMOVED", "--" + name, "REMOVED"}, args, "ADR flagged name %q", name)
+		assert.Equal(t, 2, n)
+	}
+	adrOnly := []string{
+		"mcp-server-filesystem",   // >= 16 base64url, no digit: a package name (the reason for the deviation)
+		"correcthorsebatterystap", // >= 16 letters only (limit L2)
+		"1234567890123456",        // >= 16 digits (hex alphabet) under 32 (limit L4)
+		"abcdefabcdefabcdef",      // >= 16 hex letters under 32
+		"ab12-cd34",               // mixed >= 8 with a separator, under 16
+	}
+	for _, s := range adrOnly {
+		assert.False(t, omnpkg.LooksLikeToken(s), "ADR-only (deviation, reported to the CA): %q", s)
+	}
+}
+
+// TestB4CleanURLNoDecoding: D-B4-1 — percent-encoded and Unicode segments
+// are checked as written and kept; repeated query names listed once.
+func TestB4CleanURLNoDecoding(t *testing.T) {
+	for _, in := range []string{
+		"https://h/v1/%41bCd1234EfGh5678Ij/mcp",
+		"https://h/v1/%C3%84bCd1234EfGh5678Ij/mcp",
+	} {
+		got, info, ok := omnpkg.CleanConnectorURL(in)
+		require.True(t, ok, in)
+		assert.Equal(t, in, got, "kept as written")
+		assert.Zero(t, info.PathSegmentsRemoved)
+	}
+	got, info, ok := omnpkg.CleanConnectorURL("https://h/v1/\u00c4bCd1234EfGh5678Ij/mcp")
+	require.True(t, ok)
+	assert.Equal(t, "https://h/v1/%C3%84bCd1234EfGh5678Ij/mcp", got, "Unicode is written escaped and kept")
+	assert.Zero(t, info.PathSegmentsRemoved)
+
+	got, info, ok = omnpkg.CleanConnectorURL("https://h/mcp?a=1&a=2&b%20c=3&AbCd1234EfGh5678Ij&plain")
+	require.True(t, ok)
+	assert.Equal(t, "https://h/mcp?a=REMOVED&a=REMOVED&b%20c=REMOVED&REMOVED&plain", got)
+	assert.Equal(t, []string{"a", "b%20c"}, info.QueryNamesRemoved, "names as written, each once")
+	assert.Equal(t, 1, info.PathSegmentsRemoved, "token-looking bare query part")
+}
+
+// TestB4Transport: B4-S-03 (the manager's precedence) plus the cases the
+// table implies: unknown type, a transport without its required field.
+func TestB4Transport(t *testing.T) {
+	type want struct {
+		typ, url, command string
+		leftOut           bool
+	}
+	cases := []struct {
+		name string
+		in   config.MCPServerConfig
+		want want
+	}{
+		{"url only", config.MCPServerConfig{URL: "https://h/mcp"}, want{typ: "sse", url: "https://h/mcp"}},
+		{"command only", config.MCPServerConfig{Command: "npx"}, want{typ: "stdio", command: "npx"}},
+		{"both: url first", config.MCPServerConfig{URL: "https://h/mcp", Command: "npx"}, want{typ: "sse", url: "https://h/mcp"}},
+		{"neither", config.MCPServerConfig{}, want{leftOut: true}},
+		{"stdio type wins", config.MCPServerConfig{Type: "stdio", URL: "https://h/mcp", Command: "npx"}, want{typ: "stdio", command: "npx"}},
+		{"http type", config.MCPServerConfig{Type: "http", URL: "https://h/mcp", Command: "npx", Args: []string{"x"}}, want{typ: "http", url: "https://h/mcp"}},
+		{"stdio without command", config.MCPServerConfig{Type: "stdio", URL: "https://h/mcp"}, want{leftOut: true}},
+		{"http without url", config.MCPServerConfig{Type: "http", Command: "npx"}, want{leftOut: true}},
+		{"unknown type", config.MCPServerConfig{Type: "ws", URL: "https://h/mcp"}, want{leftOut: true}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, cl := omnpkg.CleanConnector("s", tc.in)
+			if tc.want.leftOut {
+				assert.True(t, cl.LeftOut)
+				assert.Equal(t, omnpkg.ConnectorLeftOutNotCarried, cl.LeftOutReason)
+				assert.Equal(t, omnpkg.ConnectorRecord{}, rec)
+				return
+			}
+			require.False(t, cl.LeftOut)
+			assert.Equal(t, tc.want.typ, rec.Type)
+			assert.Equal(t, tc.want.url, rec.URL)
+			assert.Equal(t, tc.want.command, rec.Command)
+			if rec.Type != "stdio" {
+				assert.Nil(t, rec.Args, "args are not carried for %s", rec.Type)
+			}
+		})
+	}
+}
+
+// TestB4DocumentedCommandLines: proof P6 — the documented start commands
+// (docs/operations/tools-configuration.md MCP examples) travel unchanged.
+// The postgres example's connection string carries a sign-in in a
+// positional argument; the argument rule cannot tell it apart, so it
+// travels and is covered only by the address-check disclosure (limit,
+// reported to the CA).
+func TestB4DocumentedCommandLines(t *testing.T) {
+	for _, args := range [][]string{
+		{"-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
+		{"-y", "@modelcontextprotocol/server-github"},
+		{"-y", "@modelcontextprotocol/server-slack"},
+		{"-y", "@modelcontextprotocol/server-filesystem", "/workspace"},
+		{"-y", "@upstash/context7-mcp"},
+		{"-y", "aws-mcp-server"},
+		{"-y", "@modelcontextprotocol/server-postgres", "postgresql://user:password@localhost/dbname"},
+	} {
+		rec, cl := omnpkg.CleanConnector("doc", config.MCPServerConfig{Command: "npx", Args: args})
+		require.False(t, cl.LeftOut, "%q", args)
+		assert.Equal(t, "npx", rec.Command)
+		assert.Equal(t, args, rec.Args, "documented arguments unchanged")
+		assert.Zero(t, cl.ArgsRemoved)
+		assert.True(t, cl.AddressCheck, "disclosed at Review")
+	}
+}
+
+// TestB4KeyNameClash: B4C-11 key_name_clash and B4-G02.
+func TestB4KeyNameClash(t *testing.T) {
+	assert.True(t, omnpkg.ConnectorKeyNameClash([]string{"header_X"}, []string{"X"}))
+	assert.False(t, omnpkg.ConnectorKeyNameClash([]string{"header_X"}, []string{"Y"}))
+	assert.False(t, omnpkg.ConnectorKeyNameClash([]string{"X"}, []string{"X"}), "different refs: mcp_s_X and mcp_s_header_X")
+	assert.False(t, omnpkg.ConnectorKeyNameClash(nil, nil))
+	assert.Equal(t, omnpkg.ConnectorEnvRef("s", "header_X"), omnpkg.ConnectorHeaderRef("s", "X"), "why it is a clash")
+}
+
+// TestB4DerivedRefs: B4C-12 (b) — the full derived ref set.
+func TestB4DerivedRefs(t *testing.T) {
+	assert.Equal(t, []string{"mcp_gh_A", "mcp_gh_B", "mcp_gh_header_Authorization"},
+		omnpkg.ConnectorDerivedRefs("gh", []string{"A", "B"}, []string{"Authorization"}))
+	assert.Empty(t, omnpkg.ConnectorDerivedRefs("gh", nil, nil))
+}
+
+// TestB4EntryFingerprint: B4C-28 / B4C-30 / B8 K-2 — a hash over the name
+// and everything the step may overwrite; equal entries hash equal.
+func TestB4EntryFingerprint(t *testing.T) {
+	base := func() config.MCPServerConfig {
+		return config.MCPServerConfig{
+			Enabled: true, Deferred: boolPtr(false), Command: "npx", Args: []string{"-y", "pkg"},
+			Env: map[string]string{"A": "1", "B": "2"}, EnvRefs: map[string]string{"C": "r"}, EnvFile: "/e",
+			Type: "stdio", URL: "", Headers: map[string]string{"H": "v"}, HeaderRefs: map[string]string{"I": "r"},
+		}
+	}
+	fp := func(name string, c config.MCPServerConfig) string {
+		t.Helper()
+		f, err := omnpkg.ConnectorEntryFingerprint(name, c)
+		require.NoError(t, err)
+		require.Len(t, f, 64)
+		return f
+	}
+	want := fp("gh", base())
+	assert.Equal(t, want, fp("gh", base()), "stable")
+	assert.NotEqual(t, want, fp("gh2", base()), "the name key is part of it")
+	changes := map[string]func(*config.MCPServerConfig){
+		"Enabled":    func(c *config.MCPServerConfig) { c.Enabled = false },
+		"Deferred":   func(c *config.MCPServerConfig) { c.Deferred = nil },
+		"Command":    func(c *config.MCPServerConfig) { c.Command = "uvx" },
+		"Args":       func(c *config.MCPServerConfig) { c.Args = []string{"-y"} },
+		"Env":        func(c *config.MCPServerConfig) { c.Env["A"] = "x" },
+		"EnvRefs":    func(c *config.MCPServerConfig) { c.EnvRefs["D"] = "r" },
+		"EnvFile":    func(c *config.MCPServerConfig) { c.EnvFile = "/f" },
+		"Type":       func(c *config.MCPServerConfig) { c.Type = "sse" },
+		"URL":        func(c *config.MCPServerConfig) { c.URL = "https://h" },
+		"Headers":    func(c *config.MCPServerConfig) { c.Headers["H"] = "w" },
+		"HeaderRefs": func(c *config.MCPServerConfig) { c.HeaderRefs = nil },
+	}
+	for field, change := range changes {
+		c := base()
+		change(&c)
+		assert.NotEqual(t, want, fp("gh", c), "a change to %s changes the fingerprint", field)
+	}
+	assert.Len(t, changes, 11, "one change per MCPServerConfig field")
+}
+
+// TestB4URLSchemeRule: F18 — the same cases as the gateway's rule.
+func TestB4URLSchemeRule(t *testing.T) {
+	for in, want := range map[string]bool{
+		"https://example.com/mcp":   true,
+		"http://localhost:8080/sse": true,
+		"http://127.0.0.1/sse":      true,
+		"http://127.10.0.1/sse":     true,
+		"http://[::1]:9000/sse":     true,
+		"http://example.com/mcp":    false,
+		"ws://localhost/x":          false,
+		"ftp://h/x":                 false,
+		"":                          false,
+		"https://h/%zz":             false,
+	} {
+		assert.Equal(t, want, omnpkg.MCPURLSchemeValid(in), "%q", in)
+	}
 }

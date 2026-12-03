@@ -14,14 +14,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
 // PackageSkillFile is one file of a bundled skill as the bundle reader sees
 // it: its path inside the skill folder and its size.
 type PackageSkillFile struct {
-	Path string
-	Size int64
+	Path       string
+	Size       int64
+	SHA256     string // used by PackageRevision only
+	Executable bool   // used by PackageRevision only
 }
 
 // PackageSkillError is a bundled skill that fails the skills content check.
@@ -50,10 +53,16 @@ func ValidatePackageSkill(slug string, instruction []byte, files []PackageSkillF
 		return fail("", fmt.Sprintf("%q is not a valid skill name", slug))
 	}
 	entries := make(map[string]treeEntry, len(files))
+	folded := make(map[string]bool, len(files))
 	for _, f := range files {
 		if r := validateRelPath(f.Path, true); r != nil {
 			return fail(f.Path, r.reason)
 		}
+		key := strings.ToLower(f.Path)
+		if folded[key] {
+			return fail(f.Path, fmt.Sprintf("'%s' differs from another file only by letter case", f.Path))
+		}
+		folded[key] = true
 		if f.Size < 0 {
 			return fail(f.Path, "negative size")
 		}
@@ -89,10 +98,30 @@ func firstOverFileLimit(entries map[string]treeEntry) string {
 	return ""
 }
 
-// RewriteSkillName returns the instruction with its frontmatter `name:` line
-// set to slug; every other byte is unchanged (the copy rule, D3-10).
-func RewriteSkillName(instruction []byte, slug string) []byte {
-	return rewriteFrontmatterName(instruction, slug)
+// ErrNameNotRewritable: the instruction's name cannot be changed by the copy
+// rule's line rewrite (quoted key, flow mapping, "name :" and similar).
+var ErrNameNotRewritable = errors.New("name_not_rewritable")
+
+// RenameForImport returns the instruction with its frontmatter `name:` value
+// set to slug through the copy rule's transform (every other byte unchanged,
+// spec D3-9), and re-runs the instruction check with the new slug. When the
+// result does not pass, it returns ErrNameNotRewritable.
+func RenameForImport(instruction []byte, slug string) ([]byte, error) {
+	out := rewriteFrontmatterName(instruction, slug)
+	if reason := validateInstruction(slug, out); reason != "" {
+		return nil, fmt.Errorf("skill %q: %w: %s", slug, ErrNameNotRewritable, reason)
+	}
+	return out, nil
+}
+
+// PackageRevision is the content revision (ContentRevision's definition) of
+// a bundled skill's files, from their paths, hashes and executable bits.
+func PackageRevision(files []PackageSkillFile) string {
+	entries := make([]treeEntry, 0, len(files))
+	for _, f := range files {
+		entries = append(entries, treeEntry{Path: f.Path, Exec: f.Executable, Size: f.Size, SHA256: f.SHA256})
+	}
+	return revisionOfEntries(entries)
 }
 
 // TakenSkillKeys returns the skill keys a new skill under root cannot take
@@ -129,13 +158,15 @@ type ImportedSkillRemoval struct {
 }
 
 // RemoveImportedSkill removes skill slug under root only when its folder
-// carries generation (B3S-21). Inside one mutation lock it re-reads the
-// generation and, when equal, runs the pipeline's delete with the current
+// carries generation (B3S-21). Inside one mutation lock it first settles
+// skills/.swap leftovers with the start-up recovery rule (recoverSwaps: an
+// interrupted delete is put back), then re-reads the generation and, when
+// equal, runs the pipeline's delete with the current
 // revision: the deletion is a recorded version (history kept), the grants
 // are removed best effort through grants, and the audit entry names actor.
 // A missing folder or another generation is not the import's skill and is
 // left alone (Removed false). Running it again changes nothing.
-func RemoveImportedSkill(root, slug, generation string, actor ChangeActor, grants GrantEditor) (ImportedSkillRemoval, error) {
+func RemoveImportedSkill(root, historyRoot, slug, generation string, actor ChangeActor, grants GrantEditor) (ImportedSkillRemoval, error) {
 	if generation == "" {
 		return ImportedSkillRemoval{}, invalidInput("an imported skill is removed only by its generation; none was given for %q", slug)
 	}
@@ -146,6 +177,10 @@ func RemoveImportedSkill(root, slug, generation string, actor ChangeActor, grant
 	var res ImportedSkillRemoval
 	var runErr error
 	lockErr := WithMutationLock(root, func() error {
+		if errs := recoverSwaps(root, historyRoot); len(errs) > 0 {
+			runErr = fmt.Errorf("remove imported skill %q: settle interrupted changes: %w", slug, errors.Join(errs...))
+			return nil
+		}
 		res, runErr = removeImportedLocked(root, slug, generation, actor, grants)
 		return nil
 	})
@@ -194,4 +229,63 @@ func removeImportedLocked(root, slug, generation string, actor ChangeActor, gran
 		return ImportedSkillRemoval{}, err
 	}
 	return ImportedSkillRemoval{Removed: true, Warning: out.Warning}, nil
+}
+
+// ImportedSkillPresent reports whether the import's skill is installed and
+// its install completed (B3S-23): inside one mutation lock it settles
+// skills/.swap leftovers as RemoveImportedSkill does, then answers true only
+// when the live folder's generation equals generation and the skill's newest
+// version record is an install whose revision equals the live revision.
+func ImportedSkillPresent(root, historyRoot, slug, generation string) (bool, error) {
+	if generation == "" || !ValidSlug(slug) {
+		return false, invalidInput("presence needs a valid skill name and a generation (%q)", slug)
+	}
+	root = filepath.Clean(root)
+	var present bool
+	var runErr error
+	lockErr := WithMutationLock(root, func() error {
+		if errs := recoverSwaps(root, historyRoot); len(errs) > 0 {
+			runErr = fmt.Errorf("check imported skill %q: settle interrupted changes: %w", slug, errors.Join(errs...))
+			return nil
+		}
+		present, runErr = importedPresentLocked(root, historyRoot, slug, generation)
+		return nil
+	})
+	if lockErr != nil {
+		return false, lockErr
+	}
+	return present, runErr
+}
+
+func importedPresentLocked(root, historyRoot, slug, generation string) (bool, error) {
+	dir := filepath.Join(root, slug)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("check imported skill %q: %w", slug, err)
+	}
+	if !info.IsDir() {
+		return false, nil
+	}
+	gen, err := ReadGeneration(dir)
+	if err != nil {
+		return false, fmt.Errorf("check imported skill %q: %w", slug, err)
+	}
+	if gen != generation {
+		return false, nil
+	}
+	newest, err := historyStore{dir: filepath.Join(historyRoot, SkillKey(slug))}.newest()
+	if err != nil {
+		return false, fmt.Errorf("check imported skill %q: %w", slug, err)
+	}
+	if newest == nil || newest.Kind != manifestInstall {
+		return false, nil
+	}
+	rev, err := ContentRevision(dir)
+	if err != nil {
+		return false, fmt.Errorf("check imported skill %q: %w", slug, err)
+	}
+	return newest.Revision == rev, nil
 }
