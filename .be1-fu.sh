@@ -1,0 +1,8 @@
+go build -tags goolm,stdjson -o /dev/null ./cmd/omnipus; echo "build_exit=$?"
+go vet -tags goolm,stdjson ./pkg/omnpkg/ ./pkg/programs/ ./pkg/app/internal/pkgcmd/; echo "vet_exit=$?"
+go vet -tags goolm,stdjson ./pkg/gateway/; echo "vet_gateway_exit=$?"
+go test -p 1 -tags goolm,stdjson -count=1 -v -run '^(TestBaseInterfaceShape|TestBaseReceiptLog|TestBaseCheckUndoParts|TestBaseRowTargetName)$' ./pkg/omnpkg/; echo "shape_r7_exit=$?"
+go test -p 1 -tags goolm,stdjson -count=1 -run '^(TestB2ReaderCaps|TestManifest_Relationships|TestField|TestS1b|TestMapAgentForImport)' ./pkg/omnpkg/; echo "omnpkg_landed_exit=$?"
+go test -p 1 -tags goolm,stdjson -count=1 -v -run '^TestProgramImport' ./pkg/programs/; echo "programs_exit=$?"
+go test -p 1 -tags goolm,stdjson -count=1 -run '^TestB2ExportCLIMultiAgentSelection$' ./pkg/app/internal/pkgcmd/; echo "cli_exit=$?"
+go test -p 1 -tags goolm,stdjson -count=1 -run '^(TestPackagesB2PlanReviewAcceptsSeveralAgents|TestPackagesB2SelectionRefusals|TestPackagesB2SynchronousExportAndCap|TestPackagesImport_Route)$' ./pkg/gateway/; echo "gateway_exit=$?"

@@ -1,0 +1,5 @@
+gofmt -l pkg/omnpkg/; echo "gofmt_exit=$?"
+go build -tags goolm,stdjson ./pkg/omnpkg/ ./pkg/gateway/ ./pkg/app/internal/pkgcmd/; echo "build_exit=$?"
+go vet -tags goolm,stdjson ./pkg/omnpkg/; echo "vet_exit=$?"
+golangci-lint run --build-tags goolm,stdjson ./pkg/omnpkg/; echo "lint_exit=$?"
+go test -p 1 -tags goolm,stdjson -count=1 -run '^(TestBase.*|TestManifest_.*|TestB2.*|TestInspect.*)$' ./pkg/omnpkg/ 2>&1 | grep -E "^(--- FAIL|FAIL|ok|PASS)|_test.go:" | tail -30; echo "test_exit=${PIPESTATUS[0]}"

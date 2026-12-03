@@ -1956,6 +1956,10 @@ components:
       $ref: ./components/schemas/PackageImportUndoResult.yaml
     PackageImportState:
       $ref: ./components/schemas/PackageImportState.yaml
+    PackageImportSummary:
+      $ref: ./components/schemas/PackageImportSummary.yaml
+    PackageImportList:
+      $ref: ./components/schemas/PackageImportList.yaml
     OnboardingStatusResponse:
       $ref: ./components/schemas/OnboardingStatusResponse.yaml
     OperationResult:
@@ -7721,6 +7725,46 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '507':
           description: Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: Developer bypass mode is on.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /packages/imports:
+    get:
+      operationId: listPackageImports
+      summary: List the imports that can still be undone
+      description: >
+        Lists the imports still inside the 7 days "Undo this import" is
+        offered (founder Q139), newest first, read from their journals (CA
+        ruling 3 Dec 2026, wireframe Q2), so the Import page can find a
+        finished import and offer Undo from a new tab or another browser.
+        Writes nothing. Local mode only; refused while developer bypass mode
+        is on.
+      tags:
+      - Settings
+      responses:
+        '200':
+          description: The imports, newest first (an empty list when there are none).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PackageImportList'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '405':
+          description: Method not allowed (GET only).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '501':
+          description: Not built yet in this build (not_built).
           content:
             application/json:
               schema:
