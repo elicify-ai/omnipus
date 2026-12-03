@@ -80,7 +80,7 @@ export const packageErrorText: Record<string, string> = {
   unsafe_entry_type: UNSAFE,
   no_supported_element: NOTHING_IMPORTABLE,
   element_type_not_supported: NOTHING_IMPORTABLE,
-  too_many_agents: 'This bundle holds more than 50 agents. This version imports up to 50 agents per bundle.',
+  too_many_agents: 'This bundle holds more than 500 agents. This version imports up to 500 agents per bundle.',
   invalid_element: 'The agent in this bundle is not valid.',
   external_worker_not_supported_yet: 'Third-party workers cannot be exported or imported yet.',
   too_many_staged_imports:
@@ -96,7 +96,7 @@ export const packageErrorText: Record<string, string> = {
   core_agent_not_exportable: 'Built-in agents are on every install and cannot be exported.',
   agent_prompt_missing: 'This agent has no prompt, so it cannot be exported.',
   agent_not_found: 'This agent no longer exists.',
-  export_selection_invalid: 'Choose between 1 and 50 agents.',
+  export_selection_invalid: 'Choose between 1 and 500 agents.',
   plan_not_found: 'The review expired. Check your choice and review again.',
   audit_failed: 'The export was stopped because the audit log could not be written. Nothing was downloaded.',
 }
