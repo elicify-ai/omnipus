@@ -6,9 +6,7 @@ package omnpkg
 // turns it into the list of items for the review, the export, the catalog and
 // the CLI.
 //
-// Interface commit: the types and the resolver's signature. The resolver is
-// base logic; until then Export and BuildExportPlan read AgentIDs only, as in
-// slice B2.
+// The resolver is in resolve_selection.go.
 
 // Export scopes (PackageExportPlanRequest.scope). ScopeAgents is in format.go.
 // ScopeWorkspace is a label only: the resolver treats it exactly as ScopePick
@@ -77,12 +75,4 @@ type ResolvedSelection struct {
 	AgentIDs []string // the agents of Items, in B2 order
 	Items    []ResolvedItem
 	Excluded []ElementRef
-}
-
-// ResolveSelection turns sel into the list of items (S5): the scope rules,
-// dependencies to a fixed point (B6 R1), owned parts by types, exclude
-// always wins, the refusals and the order. Used by review, export, catalog
-// and CLI. Base logic; the interface commit answers not_built.
-func ResolveSelection(h Host, src ExportSource, sel Selection) (*ResolvedSelection, error) {
-	return nil, newErr(CodeNotBuilt)
 }

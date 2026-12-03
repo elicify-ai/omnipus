@@ -7754,6 +7754,27 @@ func (e PackageCatalogItemsAgentKind) Valid() bool {
 	}
 }
 
+// Defines values for PackageCatalogScopesDefaultTypes.
+const (
+	PackageCatalogScopesDefaultTypesFiles     PackageCatalogScopesDefaultTypes = "files"
+	PackageCatalogScopesDefaultTypesKnowledge PackageCatalogScopesDefaultTypes = "knowledge"
+	PackageCatalogScopesDefaultTypesMemory    PackageCatalogScopesDefaultTypes = "memory"
+)
+
+// Valid indicates whether the value is a known member of the PackageCatalogScopesDefaultTypes enum.
+func (e PackageCatalogScopesDefaultTypes) Valid() bool {
+	switch e {
+	case PackageCatalogScopesDefaultTypesFiles:
+		return true
+	case PackageCatalogScopesDefaultTypesKnowledge:
+		return true
+	case PackageCatalogScopesDefaultTypesMemory:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageCatalogScopesScope.
 const (
 	PackageCatalogScopesScopeAgents     PackageCatalogScopesScope = "agents"
@@ -8081,16 +8102,82 @@ func (e PackageImportResultMode) Valid() bool {
 	}
 }
 
+// Defines values for PackageImportStateState.
+const (
+	PackageImportStateStateApplying  PackageImportStateState = "applying"
+	PackageImportStateStateCommitted PackageImportStateState = "committed"
+	PackageImportStateStateExpired   PackageImportStateState = "expired"
+	PackageImportStateStateStaging   PackageImportStateState = "staging"
+	PackageImportStateStateUndone    PackageImportStateState = "undone"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportStateState enum.
+func (e PackageImportStateState) Valid() bool {
+	switch e {
+	case PackageImportStateStateApplying:
+		return true
+	case PackageImportStateStateCommitted:
+		return true
+	case PackageImportStateStateExpired:
+		return true
+	case PackageImportStateStateStaging:
+		return true
+	case PackageImportStateStateUndone:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageImportSummaryState.
+const (
+	PackageImportSummaryStateApplying  PackageImportSummaryState = "applying"
+	PackageImportSummaryStateCommitted PackageImportSummaryState = "committed"
+	PackageImportSummaryStateUndone    PackageImportSummaryState = "undone"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportSummaryState enum.
+func (e PackageImportSummaryState) Valid() bool {
+	switch e {
+	case PackageImportSummaryStateApplying:
+		return true
+	case PackageImportSummaryStateCommitted:
+		return true
+	case PackageImportSummaryStateUndone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageImportUndoResultKeptItemsReason.
 const (
-	PackageImportUndoResultKeptItemsReasonChangedSinceImport PackageImportUndoResultKeptItemsReason = "changed_since_import"
-	PackageImportUndoResultKeptItemsReasonUnverifiedItem     PackageImportUndoResultKeptItemsReason = "unverified_item"
+	PackageImportUndoResultKeptItemsReasonChangedDuringUndo     PackageImportUndoResultKeptItemsReason = "changed_during_undo"
+	PackageImportUndoResultKeptItemsReasonChangedSinceImport    PackageImportUndoResultKeptItemsReason = "changed_since_import"
+	PackageImportUndoResultKeptItemsReasonFinalStateNotRecorded PackageImportUndoResultKeptItemsReason = "final_state_not_recorded"
+	PackageImportUndoResultKeptItemsReasonHoldsChangedItem      PackageImportUndoResultKeptItemsReason = "holds_changed_item"
+	PackageImportUndoResultKeptItemsReasonNoChangeCheck         PackageImportUndoResultKeptItemsReason = "no_change_check"
+	PackageImportUndoResultKeptItemsReasonRemovalInterrupted    PackageImportUndoResultKeptItemsReason = "removal_interrupted"
+	PackageImportUndoResultKeptItemsReasonTooManyParts          PackageImportUndoResultKeptItemsReason = "too_many_parts"
+	PackageImportUndoResultKeptItemsReasonUnverifiedItem        PackageImportUndoResultKeptItemsReason = "unverified_item"
 )
 
 // Valid indicates whether the value is a known member of the PackageImportUndoResultKeptItemsReason enum.
 func (e PackageImportUndoResultKeptItemsReason) Valid() bool {
 	switch e {
+	case PackageImportUndoResultKeptItemsReasonChangedDuringUndo:
+		return true
 	case PackageImportUndoResultKeptItemsReasonChangedSinceImport:
+		return true
+	case PackageImportUndoResultKeptItemsReasonFinalStateNotRecorded:
+		return true
+	case PackageImportUndoResultKeptItemsReasonHoldsChangedItem:
+		return true
+	case PackageImportUndoResultKeptItemsReasonNoChangeCheck:
+		return true
+	case PackageImportUndoResultKeptItemsReasonRemovalInterrupted:
+		return true
+	case PackageImportUndoResultKeptItemsReasonTooManyParts:
 		return true
 	case PackageImportUndoResultKeptItemsReasonUnverifiedItem:
 		return true
@@ -18961,7 +19048,7 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); not_built (501, an operation of this build that is not built yet). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); reauth_required (403, a refused password confirmation on apply or undo; nothing was written and the staged upload stays ready); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
 	Code *string `json:"code,omitempty"`
 
 	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
@@ -23495,6 +23582,9 @@ type PackageCatalog struct {
 		// Available Whether this build exports the kind.
 		Available bool `json:"available"`
 
+		// IncludeOption For an owned kind, the options[].type that controls it (for example work_files is controlled by files); absent for root kinds. The page maps a kind to its option only through this.
+		IncludeOption *string `json:"include_option,omitempty"`
+
 		// Kind Element type (open string).
 		Kind string `json:"kind"`
 
@@ -23504,6 +23594,9 @@ type PackageCatalog struct {
 		// LabelOne Singular label.
 		LabelOne string `json:"label_one"`
 
+		// RootEligible Whether items of this kind can be chosen on their own (a kind that is not owned by another).
+		RootEligible *bool `json:"root_eligible,omitempty"`
+
 		// UnavailableReason Plain-English reason when available is false.
 		UnavailableReason *string `json:"unavailable_reason,omitempty"`
 	} `json:"kinds"`
@@ -23512,6 +23605,9 @@ type PackageCatalog struct {
 	Options []struct {
 		// Available Whether the option can be chosen in this build.
 		Available bool `json:"available"`
+
+		// DefaultOn Whether the option is ticked by default.
+		DefaultOn *bool `json:"default_on,omitempty"`
 
 		// Description Plain-English explanation of what the option adds.
 		Description string `json:"description"`
@@ -23534,6 +23630,9 @@ type PackageCatalog struct {
 		// Available Whether the scope can be chosen in this build.
 		Available bool `json:"available"`
 
+		// DefaultTypes The Include options this scope ticks by default (for everything: memory, knowledge and files, founder Q130); the server's constant is the source, the page never hard-codes them.
+		DefaultTypes *[]PackageCatalogScopesDefaultTypes `json:"default_types,omitempty"`
+
 		// Label Display label.
 		Label string `json:"label"`
 
@@ -23547,6 +23646,9 @@ type PackageCatalog struct {
 
 // PackageCatalogItemsAgentKind Agent items only.
 type PackageCatalogItemsAgentKind string
+
+// PackageCatalogScopesDefaultTypes defines model for PackageCatalog.Scopes.DefaultTypes.
+type PackageCatalogScopesDefaultTypes string
 
 // PackageCatalogScopesScope The scope value to send in the export request.
 type PackageCatalogScopesScope string
@@ -23619,7 +23721,7 @@ type PackageExportPlan struct {
 	// Items Every reviewed item of every kind (action export), agents first in element order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
 	Items *[]PackageItemRow `json:"items,omitempty"`
 
-	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle. A row about one item carries its ref.
+	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge, workspace_data. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle, member_unaccounted. A row about one item carries its ref.
 	LeftOut []struct {
 		// ExcludeEffect For an excluded_by_user row, plain text saying what happens on the other install without the item.
 		ExcludeEffect *string `json:"exclude_effect,omitempty"`
@@ -23757,6 +23859,11 @@ type PackageImportDecision struct {
 
 // PackageImportDecisionAction What to do with the item (add means add as new; there is no skip).
 type PackageImportDecisionAction string
+
+// PackageImportList Response of GET /api/v1/packages/imports (epic #1094 landing 1, CA ruling 3 Dec 2026 on wireframe Q2): the imports that are still inside the 7 days "Undo this import" is offered, newest first, read from their journals, so the Import page can find a finished import and offer Undo from a new tab or another browser. Uploads that were never applied are not listed.
+type PackageImportList struct {
+	Imports []PackageImportSummary `json:"imports"`
+}
 
 // PackageImportPlanRequest Request body of POST /api/v1/packages/import/{staging_id}/preview (epic #1094 landing 1, B8): re-plan a staged upload in a mode with the person's per-item choices. The answer is the preview of exactly this plan with its plan_digest, which the apply sends back.
 type PackageImportPlanRequest struct {
@@ -24099,6 +24206,9 @@ type PackageImportResult struct {
 		UsedBy string `json:"used_by"`
 	} `json:"needs_secrets"`
 
+	// UndoUntil Until when "Undo this import" is offered: the apply time plus the server's UndoWindow of 7 days (founder Q139).
+	UndoUntil *time.Time `json:"undo_until,omitempty"`
+
 	// Warnings Items the import changed or left out, including changed_since_preview, main_chat_pending, audit_failed, skill_renamed, connector_renamed and memory_kept_yours.
 	Warnings []struct {
 		// Code Machine-readable warning code.
@@ -24121,17 +24231,56 @@ type PackageImportResultActivation string
 // PackageImportResultMode The mode that was applied (new in S1).
 type PackageImportResultMode string
 
+// PackageImportState Response of GET /api/v1/packages/import/{staging_id} (epic #1094 landing 1, I33): the state of one import, read from its journal, so a reload or a lost answer can show the result and whether "Undo this import" is still offered. Reading it never sends or repeats an apply.
+type PackageImportState struct {
+	// Result Response of POST /api/v1/packages/import/{staging_id}/apply (200): the import is committed. activation "active" means the live agent list confirmed the new agent; "pending" means it is stored and complete but the live list has not confirmed it yet (restart the gateway, or wait and check the agent list). A pending activation is never a partial import (FR-036, FR-041).
+	Result *PackageImportResult `json:"result,omitempty"`
+
+	// State staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. expired: committed, but older than the 7 days Undo is offered.
+	State PackageImportStateState `json:"state"`
+
+	// UndoUntil Until when "Undo this import" is offered (committed imports only).
+	UndoUntil *time.Time `json:"undo_until,omitempty"`
+}
+
+// PackageImportStateState staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. expired: committed, but older than the 7 days Undo is offered.
+type PackageImportStateState string
+
+// PackageImportSummary One import in GET /api/v1/packages/imports. The full result is read with GET /api/v1/packages/import/{id}; Undo is POST /api/v1/packages/import/{id}/undo.
+type PackageImportSummary struct {
+	// Counts How many items the import added or changed, per element type (for example agent, skill, connector, workspace). A type with no items is left out.
+	Counts map[string]int `json:"counts"`
+
+	// Id The import's staging_id, as used by the other import routes.
+	Id string `json:"id"`
+
+	// ImportedAt When the import was committed.
+	ImportedAt time.Time `json:"imported_at"`
+
+	// State Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+	State PackageImportSummaryState `json:"state"`
+
+	// UndoUntil Until when "Undo this import" is offered (7 days after imported_at).
+	UndoUntil time.Time `json:"undo_until"`
+}
+
+// PackageImportSummaryState Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+type PackageImportSummaryState string
+
 // PackageImportUndoResult Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the whole import with the same steps as the automatic undo, newest first: every item the import added is removed and every item it replaced or merged into is put back. An item changed after the import is kept and listed in kept_items. There is no per-item undo. Undo is offered for 7 days after the import (founder Q139).
 type PackageImportUndoResult struct {
-	// KeptItems Items the import wrote that were changed after the import; they are kept as they are now.
+	// KeptItems Items the undo did not remove or put back, each with its reason; they are kept as they are now. Every item the undo cut short is listed here (named limit L-V).
 	KeptItems []struct {
+		// Holds holds_changed_item only. Bundle ref of the kept item this item holds.
+		Holds *string `json:"holds,omitempty"`
+
 		// Kind Element type of the item.
 		Kind string `json:"kind"`
 
 		// Name The item's name on this install.
 		Name string `json:"name"`
 
-		// Reason Why the item was kept: changed_since_import (edited after the import) or unverified_item (the import cannot prove it made the item).
+		// Reason Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.
 		Reason PackageImportUndoResultKeptItemsReason `json:"reason"`
 
 		// Ref Bundle ref of the item ("<type>:<source_id>").
@@ -24148,7 +24297,7 @@ type PackageImportUndoResult struct {
 	StagingId string `json:"staging_id"`
 }
 
-// PackageImportUndoResultKeptItemsReason Why the item was kept: changed_since_import (edited after the import) or unverified_item (the import cannot prove it made the item).
+// PackageImportUndoResultKeptItemsReason Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.
 type PackageImportUndoResultKeptItemsReason string
 
 // PackageImportUndoneDetails details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
@@ -24156,13 +24305,16 @@ type PackageImportUndoneDetails struct {
 	// AgentId The new ID of the agent the failure is about, when it is about one.
 	AgentId *string `json:"agent_id,omitempty"`
 
+	// Deferred import_rollback_incomplete only (named limit L-R). true when the journal could not be written when the undo had to start: no undo step ran yet, and Omnipus undoes the import the next time it starts. Text for the person: "The import did not finish. Omnipus will undo it the next time it starts."
+	Deferred *bool `json:"deferred,omitempty"`
+
 	// FailedRef import_rolled_back: the bundle ref of the item whose step failed. import_rollback_incomplete: the bundle ref of the item whose undo failed (with failed_step naming its kind).
 	FailedRef *string `json:"failed_ref,omitempty"`
 
 	// FailedStep import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, remove for an agent that was already published, or the kind whose undo failed (skill, connector, memory, workspace, work_files, knowledge, edges, restore; failed_ref names the item).
 	FailedStep *string `json:"failed_step,omitempty"`
 
-	// Leftovers import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files or unverified_addition:<ref> (a merge addition whose ownership could not be proven; kept) (names, never values).
+	// Leftovers import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref> (a merge addition whose ownership could not be proven; kept), unverified_item:<ref> (an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version) or before_image_missing:<ref> (names, never values).
 	Leftovers *[]string `json:"leftovers,omitempty"`
 
 	// Reason Why the import was undone (step_failed, changed_since_preview, target_changed).
@@ -33930,6 +34082,14 @@ func (a *PackageImportUndoneDetails) UnmarshalJSON(b []byte) error {
 		delete(object, "agent_id")
 	}
 
+	if raw, found := object["deferred"]; found {
+		err = json.Unmarshal(raw, &a.Deferred)
+		if err != nil {
+			return fmt.Errorf("error reading 'deferred': %w", err)
+		}
+		delete(object, "deferred")
+	}
+
 	if raw, found := object["failed_ref"]; found {
 		err = json.Unmarshal(raw, &a.FailedRef)
 		if err != nil {
@@ -34009,6 +34169,13 @@ func (a PackageImportUndoneDetails) MarshalJSON() ([]byte, error) {
 		object["agent_id"], err = json.Marshal(a.AgentId)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'agent_id': %w", err)
+		}
+	}
+
+	if a.Deferred != nil {
+		object["deferred"], err = json.Marshal(a.Deferred)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'deferred': %w", err)
 		}
 	}
 
