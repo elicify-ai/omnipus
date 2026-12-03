@@ -859,3 +859,69 @@ describe('ModelPicker — H6 same model under two providers: only the picked pro
     })
   })
 })
+
+// ── #2062 (visual audit F14): the chat picker's list is wide enough to read ──
+// full model names, and it opens on the current model, ticked. ────────────
+
+describe('ModelPicker — #2062 the list shows the current model in full', () => {
+  // The describes above swap the provider fixture; restore the default list.
+  beforeEach(() => {
+    providerFixtures.list = [
+      {
+        id: 'openrouter',
+        name: 'openrouter',
+        display_name: 'OpenRouter',
+        status: 'connected',
+        models: ['z-ai/glm-5.2', 'z-ai/glm-5-turbo', 'openai/gpt-4o'],
+      },
+    ]
+  })
+
+  it('opens a wide list: at least 28rem (the trigger if wider), capped at the free width', async () => {
+    renderPicker()
+    await vi.waitFor(() => {
+      expect(screen.getByTestId('composer-model-selector').getAttribute('role')).toBe('combobox')
+    })
+    act(() => { useUiStore.getState().setModelSelectorOpen(true) })
+    const list = await vi.waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[cmdk-list]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    const popup = list.closest<HTMLElement>('[data-radix-popper-content-wrapper] > *')
+    expect(popup, 'the list sits in the popover surface').not.toBeNull()
+    const classes = popup!.className.split(/\s+/)
+    expect(classes).toContain('w-[max(28rem,var(--radix-popover-trigger-width))]')
+    expect(classes).toContain('max-w-[var(--radix-popover-content-available-width)]')
+    expect(classes).not.toContain('w-[max(18rem,var(--radix-popover-trigger-width))]')
+  })
+
+  it('scrolls the current model into view and ticks it when the list opens', async () => {
+    // The current model z-ai/glm-5.2 is, sorted, the LAST of three rows, so a
+    // list that stays at the top hides it.
+    const scrolled: Element[] = []
+    const original = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this) }
+    try {
+      renderPicker()
+      await vi.waitFor(() => {
+        expect(screen.getByTestId('composer-model-selector').getAttribute('role')).toBe('combobox')
+      })
+      act(() => { useChatStore.setState({ nextModel: 'z-ai/glm-5.2', nextModelProvider: 'openrouter' }) })
+      act(() => { useUiStore.getState().setModelSelectorOpen(true) })
+      const chosen = await vi.waitFor(() => {
+        const row = document.querySelector<HTMLElement>('[cmdk-item][data-chosen]')
+        expect(row).not.toBeNull()
+        return row!
+      })
+      expect(chosen.textContent).toContain('z-ai/glm-5.2')
+      const rows = [...document.querySelectorAll('[cmdk-item]')]
+      expect(rows.indexOf(chosen), 'instrument: the chosen row is not the first row').toBeGreaterThan(0)
+      const tick = chosen.querySelector('svg')
+      expect(tick?.getAttribute('style') ?? '').toMatch(/opacity:\s*1/)
+      await vi.waitFor(() => expect(scrolled, 'the chosen row was scrolled into view').toContain(chosen))
+    } finally {
+      Element.prototype.scrollIntoView = original
+    }
+  })
+})

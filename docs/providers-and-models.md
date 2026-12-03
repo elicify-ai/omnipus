@@ -47,7 +47,8 @@ The same model name can appear under more than one provider, for example when a 
 
 The same rules apply to every model picker: next to the chat message box, on an agent's profile (main model and **Add fallback**), on the **Default model** card, in **Memory & recaps**, in **Remove provider** and during onboarding.
 
-- **Width.** The list is at least as wide as the button that opened it, and never narrower than 18 rem (about 250 pixels at the default text size; more with a larger text size). It is never wider than the screen.
+- **Width.** The list is at least as wide as the button that opened it, and never narrower than 18 rem (about 250 pixels at the default text size; more with a larger text size). The picker next to the chat message box is wider: never narrower than 28 rem (about 390 pixels at the default text size), so almost every name shows in full. A list is never wider than the screen.
+- **The current model.** When a picker opens, its list scrolls to the model that is currently chosen, so that model's row and its check mark are in view.
 - **Where a name is shortened.** A name too long for its row is shortened at its **start**, so the end that tells similar models apart stays visible. For example, `anthropic/claude-opus-4.8-fast` can read `…claude-opus-4.8-fast`, and the provider part is the one hidden. Characters keep their order: a name that starts with `~` or ends with `)` reads the same as the model's name.
 - **The full name.** With a mouse, point at a row to see the whole name. Screen readers read the whole name.
 - **Recommended models.** On the **Default model** card the name keeps at least half of the row, and the **Recommended** label is shortened first.
