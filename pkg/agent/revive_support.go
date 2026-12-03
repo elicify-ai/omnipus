@@ -134,7 +134,7 @@ func (al *AgentLoop) clearRevivalFailure(sessionID string) {
 // typed (the /stop-redirect continuation) must tell the user, since the log
 // line alone reaches nobody.
 func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey string) bool {
-	return al.runRevivedOrdinaryTurnNotifying(msg, sessionKey, nil)
+	return al.runRevivedOrdinaryTurnNotifying(msg, sessionKey, nil, nil)
 }
 
 // runRevivedOrdinaryTurnNotifying is runRevivedOrdinaryTurn plus onEnded, which
@@ -147,7 +147,11 @@ func (al *AgentLoop) runRevivedOrdinaryTurn(msg bus.InboundMessage, sessionKey s
 // the turn's own reply (error or text) is then not published (for a Main
 // connector turn that reply would raise a false plain-answer refusal and an
 // owner-wake against a request just withdrawn).
-func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, sessionKey string, onEnded func(error) bool) bool {
+//
+// pending is a redirect's hand-over (nil for none, #2043 FR-036): this
+// goroutine finishes it when the turn is admitted, or when it ends without one.
+// When the goroutine is not started (false), the caller still owns it.
+func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, sessionKey string, onEnded func(error) bool, pending *pendingRedirect) bool {
 	// Tracked in activeRequests so shutdown drains it (#265), like the
 	// unroutable path.
 	if !al.beginActiveRequest() {
@@ -160,8 +164,13 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 		})
 		return false
 	}
+	// #2043 FR-036: a redirect's hand-over now belongs to this goroutine. Its
+	// turn's admission finishes it (runInboundTurnWithRevival); every other
+	// end of the goroutine (a refusal, a command, a panic) finishes it too.
+	pending.handOver()
 	go func() {
 		defer al.endActiveRequest()
+		defer pending.finish()
 
 		var (
 			response  string
@@ -184,6 +193,24 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 					})
 			}
 		}()
+
+		// #2043 FR-032: a caller with a hook owns this execution until the
+		// hook has classified the turn's end. The hook reads the Main's stop
+		// record; while this execution is not yet retired no waiting message
+		// can be admitted, revive the Main and clear that record first. So the
+		// disposition is finished here, after the hook and the reply, as the
+		// session worker's processTurn does, and never inside processMessage.
+		// A caller without a hook is unchanged.
+		turnCtx := withPendingRedirect(al.inboundRunContext(), pending)
+		if onEnded != nil {
+			var entry *ordinaryExecutionEntry
+			turnCtx, entry = ordinaryExecutionContext(turnCtx)
+			defer func() {
+				if err := al.finishExecutionDisposition(entry.disposition); err != nil {
+					al.reportOrdinarySettlementFailure(msg, err)
+				}
+			}()
+		}
 
 		// C8 (chat-stream-hang): guarantee a terminal frame on EVERY exit
 		// path, including panic-recover. Registered AFTER the outer recover
@@ -255,7 +282,6 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 			}
 		}
 
-		turnCtx := al.inboundRunContext()
 		var err error
 		response, ag, err = al.processMessage(turnCtx, msg)
 		if err != nil {

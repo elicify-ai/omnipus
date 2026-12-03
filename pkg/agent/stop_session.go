@@ -110,15 +110,44 @@ type StopResult struct {
 // an unresolvable tree); per-session failures are in Report.Unreachable and
 // RootErr, for the caller to surface visibly.
 func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResult, error) {
-	var res StopResult
 	if al == nil || strings.TrimSpace(req.SessionID) == "" {
-		return res, fmt.Errorf("Stop requires a session")
+		return StopResult{}, fmt.Errorf("Stop requires a session")
 	}
+	// #2043 FR-036 (case 6): a Stop accepted after a redirect's own stop and
+	// before its new turn starts drops that instruction. Only an accepted Stop
+	// drops it; one that fails leaves it waiting. The redirect's own stop and
+	// the continuation of an accepted control drop nothing.
+	var held *pendingRedirectStops
 	if !req.fromRedirect && req.Continue == nil {
-		// #2043 case 6: a Stop before a waiting redirect's new turn starts
-		// drops that instruction.
-		al.stopPendingRedirects(req.SessionID)
+		held = al.holdPendingRedirects(req.SessionID)
 	}
+	// Settled on every path, a panic included, so a waiting redirect never
+	// waits for this Stop for ever.
+	accepted := false
+	defer func() { held.settle(accepted) }()
+	res, err := al.stopSessionAccepted(ctx, req)
+	accepted = err == nil && res.rootStopAccepted(req.SessionID)
+	return res, err
+}
+
+// rootStopAccepted reports whether a Stop that returned no error was accepted
+// for the requested session itself: no root error and the root not reported
+// unreachable. A repeat Stop on a session already stopped counts as accepted.
+func (r StopResult) rootStopAccepted(sessionID string) bool {
+	if r.RootErr != nil {
+		return false
+	}
+	for _, item := range r.Report.Unreachable {
+		if item.ID == sessionID {
+			return false
+		}
+	}
+	return true
+}
+
+// stopSessionAccepted is the body of StopSession.
+func (al *AgentLoop) stopSessionAccepted(ctx context.Context, req StopRequest) (StopResult, error) {
+	var res StopResult
 	intentCause := req.Cause
 	if req.Continue != nil {
 		intentCause = req.Continue.Cause

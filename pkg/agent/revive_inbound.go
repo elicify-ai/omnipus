@@ -197,6 +197,9 @@ func (al *AgentLoop) runInboundTurnWithRevival(
 	// The turn is admitted: a request this inbound carries is now given to the
 	// model (idempotent with the session worker's own mark).
 	al.markRequestDelivered(msg.SessionID, msg.TranscriptEntryID)
+	// #2043 FR-036: a redirect handing its instruction to this turn is done;
+	// a Stop that waited for the hand-over now reaches this turn.
+	finishPendingRedirectAdmitted(ctx)
 	d := preparation.execution
 	entry.disposition = d
 	opts.executionDisposition = d

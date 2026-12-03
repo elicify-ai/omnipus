@@ -31,7 +31,10 @@ const (
 // msg is the original continuation: every not-applied notice is built from it
 // (raw instruction, the chat that typed it), never from the admitted copy,
 // whose content is the model envelope.
-func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.InboundMessage) {
+//
+// pending is the redirect's hand-over (nil for none): the new turn's admission
+// finishes it, so a Stop from then on reaches that turn (#2043 FR-036).
+func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.InboundMessage, pending *pendingRedirect) {
 	mainID := msg.SessionID
 	admitted := msg
 	admitted.SessionID = ""                      // admission takes only messages without one
@@ -69,7 +72,7 @@ func (al *AgentLoop) continueMainConnectorRedirect(ctx context.Context, msg bus.
 	onEnded := func(cause error) bool {
 		return al.mainRedirectTurnEnded(msg, mainID, admitted.TranscriptEntryID, base, cause)
 	}
-	if err == nil && al.runRevivedOrdinaryTurnNotifying(admitted, resolveScopeKey(route, admitted.SessionKey), onEnded) {
+	if err == nil && al.runRevivedOrdinaryTurnNotifying(admitted, resolveScopeKey(route, admitted.SessionKey), onEnded, pending) {
 		return
 	}
 	if err != nil {
