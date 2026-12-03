@@ -51,12 +51,20 @@ vi.mock('@/lib/authLogout', async (importOriginal) => {
 
 import { handleAuthError } from '@/lib/queryClient'
 import { QueryErrorState } from '@/components/shared/QueryErrorState'
+import { ApiError } from '@/lib/api-error'
 
-/** A 401 that carries no planted-cookie marker: a plain resource refusal. */
-function plain401(): Error {
-  return new (class extends Error {
-    status = 401
-  })('resource 401')
+/**
+ * A 401 that carries no planted-cookie marker: a plain resource refusal.
+ * A REAL ApiError — handleAuthError rechecks only `err instanceof ApiError`
+ * with status 401; any stand-in would be ignored outright.
+ */
+function plain401(): ApiError {
+  return ApiError.fromResponse(
+    new Response(JSON.stringify({ error: 'authentication required' }), {
+      status: 401,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  )
 }
 
 /**
