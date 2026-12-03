@@ -20,8 +20,12 @@
  *     "pair" → "Device pairing is not available in Settings
  *     at the moment."; "retention" → Data & retention → both settings;
  *     "zzqx" → empty "No settings match"; whitespace → full section list, no
- *     results panel; "<script>" → treated as text, no match; "browsers" →
- *     "Signed-in browsers are not in Settings yet."
+ *     results panel; "<script>" → treated as text, no match.
+ *   - FR-103 (signed-in-browsers-spec.md, "Changes to the Settings package"):
+ *     "browsers" → the entries "Signed-in browsers" and "Sign out other
+ *     browsers", both opening Sign-in (?tab=signin); the old note
+ *     "Signed-in browsers are not in Settings yet." is REMOVED. The
+ *     device-pairing notice of row 5 stays unchanged.
  *
  * Harness: the REAL routeTree in a REAL router (the row-18 pattern), so the
  * screen that search lives in is the one production renders. RED today: the
@@ -204,10 +208,41 @@ describe('D-13 — search answers', () => {
     expect(document.querySelectorAll('script').length).toBe(0)
   })
 
-  it('D-13 row 10: "browsers" says signed-in browsers are not in Settings yet', async () => {
+  it('D-13 row 10 (FR-103): "browsers" finds the Sign-in entries and the old note is gone', async () => {
     await openSettings()
     await typeQuery('browsers')
-    expect(await screen.findByText('Signed-in browsers are not in Settings yet.')).toBeInTheDocument()
+    const panel = await screen.findByTestId('settings-search-results')
+    expect(within(panel).getByText('Signed-in browsers')).toBeInTheDocument()
+    expect(
+      within(panel).queryByText('Signed-in browsers are not in Settings yet.'),
+      'FR-103: the "not in Settings yet" note is removed',
+    ).not.toBeInTheDocument()
+    // The entry opens Sign-in.
+    const result = within(panel).getByRole('link', { name: /Signed-in browsers/i })
+    const target = new URL(result.getAttribute('href')!, window.location.origin)
+    expect(target.pathname).toBe('/settings')
+    expect(target.searchParams.get('tab')).toBe('signin')
+    await userEvent.click(result)
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'FR-103/D-13 row 10: activating the entry opens Sign-in',
+    ).toBeVisible()
+  })
+
+  it('FR-103: "sign out" finds "Sign out other browsers" and it opens Sign-in', async () => {
+    await openSettings()
+    await typeQuery('sign out')
+    const panel = await screen.findByTestId('settings-search-results')
+    expect(within(panel).getByText('Sign out other browsers')).toBeInTheDocument()
+    const result = within(panel).getByRole('link', { name: /Sign out other browsers/i })
+    const target = new URL(result.getAttribute('href')!, window.location.origin)
+    expect(target.pathname).toBe('/settings')
+    expect(target.searchParams.get('tab')).toBe('signin')
+    await userEvent.click(result)
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'FR-103: activating the "Sign out other browsers" entry opens Sign-in',
+    ).toBeVisible()
   })
 
   it('FR-006: results announce their count in a polite live region', async () => {

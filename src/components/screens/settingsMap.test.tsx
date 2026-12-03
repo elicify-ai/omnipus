@@ -6,10 +6,11 @@
  * FR-055, FR-058, FR-060, FR-061, S-Q3/S-Q12, FR-108 rider).
  *
  * Oracles (spec, never code):
- *   - FR-001: 12 sections in three groups — AI & agents (Providers, Memory &
- *     recaps, System agents, Third-party agents, Limits); Security
- *     (Protection, Sandbox & network, Keys & secrets, Programs); System (Gateway, Data
- *     & retention, About).
+ *   - FR-001 as amended by FR-103 (signed-in-browsers-spec.md, "Changes to
+ *     the Settings package"): 13 sections in three groups — AI & agents
+ *     (Providers, Memory & recaps, System agents, Third-party agents,
+ *     Limits); Security (Protection, Sandbox & network, Keys & secrets,
+ *     Programs, Sign-in); System (Gateway, Data & retention, About).
  *   - D-9 rows 1-2 / FR-058 / S-Q12 A: Limits holds the three groups
  *     "Context and tool results", "Model overrides" (collapsed),
  *     "Agents and goals".
@@ -207,8 +208,8 @@ beforeEach(() => {
   })
 })
 
-describe('FR-001 / D-9 — the map: 12 sections in three groups', () => {
-  it('the section list holds the three groups with their 12 sections and no Chat/Devices/Models tabs', async () => {
+describe('FR-001 / D-9 as amended by FR-103 — the map: 13 sections in three groups', () => {
+  it('the section list holds the three groups with their 13 sections and no Chat/Devices/Models tabs', async () => {
     await openSettings('')
     expect(await screen.findByText('AI & agents')).toBeInTheDocument()
     expect(screen.getByText('Security')).toBeInTheDocument()
@@ -223,16 +224,17 @@ describe('FR-001 / D-9 — the map: 12 sections in three groups', () => {
       'Sandbox & network',
       'Keys & secrets',
       'Programs',
+      'Sign-in',
       'Gateway',
       'Data & retention',
       'About',
     ]
     const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }))
     const links = nav.getAllByRole('link')
-    expect(links).toHaveLength(12)
+    expect(links).toHaveLength(13)
     expect(links.map((link) => link.textContent)).toEqual(sections)
     expect(within(nav.getByRole('group', { name: /^Security$/ })).getAllByRole('link')
-      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'])
     for (const section of sections) {
       expect(screen.getByRole('link', { name: section }),
         `BLOCKED RED (FR-001/D-9): section ${section} must be in the grouped list`).toBeInTheDocument()
