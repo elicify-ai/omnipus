@@ -1,6 +1,8 @@
 package logger
 
 import (
+	"encoding/base64"
+	"math/bits"
 	"regexp"
 	"sort"
 	"strings"
@@ -9,9 +11,12 @@ import (
 	"unicode/utf8"
 )
 
-// maskReplacement is the marker every §15.1 rule writes in place of the text
-// it removes (notifications spec §15.1, rules M1–M6).
-const maskReplacement = "[redacted]"
+// MaskReplacement is the marker every §15.1 rule writes in place of the text
+// it removes (notifications spec §15.1, rules M1–M6). Exported so a caller
+// that shortens masked text can avoid cutting through it.
+const MaskReplacement = "[redacted]"
+
+const maskReplacement = MaskReplacement
 
 // maskValueSet is the registered-credential set MaskSecretText reads for its
 // M1 (exact value) and M2 (value split by whitespace) rules. pkg/config
@@ -84,12 +89,12 @@ var (
 	// A base64 word after "Basic"; maskBasicToken decides whether it is a
 	// credential or prose.
 	maskBasic = regexp.MustCompile(`(?i)\b(basic)(\s+)([A-Za-z0-9+/]+={0,2})`)
-	// A JSON string value, escapes included (\" does not end it).
-	maskJSONSecret = regexp.MustCompile(`(?i)("` + maskSecretKeys + `"\s*:\s*")(?:[^"\\]|\\.)*(")`)
-	// The same value inside a JSON text that is itself escaped once, as when
-	// a body is quoted inside another string: {\"password\":\"...\"}.
-	maskEscapedJSONSecret = regexp.MustCompile(`(?i)(\\"` + maskSecretKeys + `\\"\s*:\s*\\")(?:[^"\\]|\\[^"])*(\\")`)
-	maskQuerySecret       = regexp.MustCompile(
+	// A secret-named JSON key at any escaping depth: its two quotes carry the
+	// same run of backslashes — none in plain JSON, one once escaped
+	// ({\"password\":…}), three twice escaped, and so on. The value after it
+	// is found by maskJSONSecretValues.
+	maskJSONKey     = regexp.MustCompile(`(?i)(\\*)"` + maskSecretKeys + `(\\*)"\s*:\s*`)
+	maskQuerySecret = regexp.MustCompile(
 		`(?i)(^|[^A-Za-z0-9_-])(` + maskSecretKeys + `=)[^&\s"']+`)
 	// M4 — key-shaped tokens: the existing sk- shape and the JWT shape.
 	maskKeyShaped = regexp.MustCompile(`sk-[A-Za-z0-9][A-Za-z0-9_-]{4,}`)
@@ -109,8 +114,9 @@ var (
 //	M2 a registered value split by whitespace or a line break;
 //	M3 authentication carriers (Authorization / Proxy-Authorization header
 //	   values, the whole token after Bearer, a credential-shaped word after
-//	   Basic (maskBasicToken), the values of the named JSON keys — escapes
-//	   included, also inside once-escaped JSON — and query keys);
+//	   Basic (maskBasicToken), the values of the named JSON keys — strings,
+//	   numbers and other literals, at any escaping depth
+//	   (maskJSONSecretValues) — and query keys);
 //	M4 sk- key shapes and JWTs;
 //	M5 partial echoes anchored on a known key prefix;
 //	M6 runs of 24 or more [A-Za-z0-9_-] characters mixing letters and digits.
@@ -145,8 +151,7 @@ func MaskSecretText(s string) (masked string, ok bool) {
 	s = maskAuthHeader.ReplaceAllString(s, "${1}"+maskReplacement)
 	s = maskBearer.ReplaceAllString(s, "${1}"+maskReplacement)
 	s = maskBasic.ReplaceAllStringFunc(s, maskBasicToken)
-	s = maskJSONSecret.ReplaceAllString(s, "${1}"+maskReplacement+"${2}")
-	s = maskEscapedJSONSecret.ReplaceAllString(s, "${1}"+maskReplacement+"${2}")
+	s = maskJSONSecretValues(s)
 	s = maskQuerySecret.ReplaceAllString(s, "${1}${2}"+maskReplacement)
 	s = maskKeyShaped.ReplaceAllString(s, maskReplacement)
 	s = maskJWT.ReplaceAllString(s, maskReplacement)
@@ -161,13 +166,14 @@ func MaskSecretText(s string) (masked string, ok bool) {
 }
 
 // maskBasicToken masks the base64 word after "Basic" unless it reads as
-// prose. The narrow rule: the word is masked when it contains a digit, "+",
-// "/" or "=", or mixes lower case with an upper-case letter after its first
-// character (dXNlcjpwYXNz). A lower-case, capitalised or all-capitals word
-// ("Basic settings", "Basic Plan", "Basic HTTP") is kept, so ordinary
-// sentences are not rewritten. A Basic credential in an Authorization or
-// Proxy-Authorization header is masked whole by the header rule before this
-// runs; the residual is an all-letters credential written as prose.
+// prose. The narrow rule: the word is masked when it decodes as base64 to
+// printable text containing ":" (a user:password pair, e.g. "ajoq" is
+// "j:*"), or when it contains a digit, "+", "/" or "=", or mixes lower case
+// with an upper-case letter after its first character (dXNlcg). An ordinary
+// word ("Basic settings", "Basic Plan", "Basic HTTP") meets neither test and
+// is kept, so sentences are not rewritten. A Basic credential in an
+// Authorization or Proxy-Authorization header is masked whole by the header
+// rule before this runs.
 func maskBasicToken(match string) string {
 	parts := maskBasic.FindStringSubmatch(match)
 	if len(parts) != 4 || !basicCredentialShaped(parts[3]) {
@@ -177,7 +183,7 @@ func maskBasicToken(match string) string {
 }
 
 func basicCredentialShaped(word string) bool {
-	if strings.ContainsAny(word, "0123456789+/=") {
+	if decodesToUserPass(word) || strings.ContainsAny(word, "0123456789+/=") {
 		return true
 	}
 	lower, innerUpper := false, false
@@ -191,6 +197,111 @@ func basicCredentialShaped(word string) bool {
 		}
 	}
 	return lower && innerUpper
+}
+
+// decodesToUserPass reports whether word is base64 (padding optional) for
+// printable ASCII text containing ":" — the user:password form of a Basic
+// credential.
+func decodesToUserPass(word string) bool {
+	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimRight(word, "="))
+	if err != nil || len(raw) == 0 {
+		return false
+	}
+	colon := false
+	for _, c := range raw {
+		if c < 0x20 || c > 0x7e {
+			return false
+		}
+		if c == ':' {
+			colon = true
+		}
+	}
+	return colon
+}
+
+// maskJSONSecretValues masks the value of every secret-named JSON key
+// (maskSecretKeys), at any escaping depth: plain JSON, JSON quoted once inside
+// a string ({\"password\":\"…\"}), twice, and so on. A string value is
+// masked up to its own closing quote — the first quote escaped at the key's
+// depth, never a quote escaped deeper inside the value — so neighbouring
+// fields stay intact and the text stays valid at that depth. A number, true,
+// false, null or other bare literal is masked up to the next delimiter. An
+// unterminated string value (the text was cut) is masked to the end.
+func maskJSONSecretValues(s string) string {
+	locs := maskJSONKey.FindAllStringSubmatchIndex(s, -1)
+	if len(locs) == 0 {
+		return s
+	}
+	var b strings.Builder
+	last := 0
+	for _, m := range locs {
+		if m[0] < last {
+			continue // inside a value already masked
+		}
+		depth := jsonEscapeDepth(m[3] - m[2])
+		if depth < 0 || jsonEscapeDepth(m[5]-m[4]) != depth {
+			continue
+		}
+		start, end := jsonValueSpan(s, m[1], depth)
+		if end <= start {
+			continue
+		}
+		b.WriteString(s[last:start])
+		b.WriteString(maskReplacement)
+		last = end
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// maxJSONEscapeDepth bounds the escaping depth maskJSONSecretValues follows;
+// depth d puts 2^d-1 backslashes before each quote.
+const maxJSONEscapeDepth = 16
+
+// jsonEscapeDepth is the escaping depth whose quote is preceded by a run of n
+// backslashes: a quote at depth d carries 2^d-1 of them, and literal
+// backslashes in front add multiples of 2^(d+1), so d is the number of
+// trailing one bits of n. -1 past maxJSONEscapeDepth.
+func jsonEscapeDepth(n int) int {
+	d := bits.TrailingZeros(uint(n + 1))
+	if d > maxJSONEscapeDepth {
+		return -1
+	}
+	return d
+}
+
+// jsonValueSpan returns the byte span of the JSON value starting at i, at
+// escaping depth depth: the content of a string value (without its quotes)
+// or a bare literal.
+func jsonValueSpan(s string, i, depth int) (start, end int) {
+	quote := 1<<depth - 1 // backslashes before a quote at this depth
+	run := 0
+	for i+run < len(s) && s[i+run] == '\\' {
+		run++
+	}
+	if run == quote && i+run < len(s) && s[i+run] == '"' {
+		start = i + run + 1
+		period := 2 * (quote + 1)
+		n := 0
+		for j := start; j < len(s); j++ {
+			switch s[j] {
+			case '\\':
+				n++
+				continue
+			case '"':
+				if n%period == quote {
+					return start, j - quote
+				}
+			}
+			n = 0
+		}
+		return start, len(s)
+	}
+	end = i
+	for end < len(s) && !strings.ContainsRune(" \t\r\n,}]\\\"", rune(s[end])) {
+		end++
+	}
+	return i, end
 }
 
 func hasLetterAndDigit(s string) bool {
