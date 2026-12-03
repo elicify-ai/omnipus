@@ -63,6 +63,8 @@ interface ImportConfirmStepProps {
   onCancel?: () => void
   cancelError?: string | null
   cancelling?: boolean
+  /** RED stub (lead task 3): the mode chosen when the step opens (Restore: replace, Q126 B). */
+  initialMode?: 'replace'
 }
 
 type Outcome =
