@@ -1,7 +1,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { ApiError } from './api-error'
 import { ApiSchemaError } from './api/http'
-import { forceLogout } from './authLogout'
+import { forceLogout, setSignInCheckPending } from './authLogout'
 import { checkTokenValidity, resetTokenValidationCache, type TokenVerdict } from '@/routes/authValidation'
 
 // ── Global 401 logout handler ─────────────────────────────────────────────────
@@ -29,14 +29,37 @@ import { checkTokenValidity, resetTokenValidationCache, type TokenVerdict } from
 // Debounce of the LOGOUT itself (once confirmed) is delegated entirely to
 // forceLogout()'s own guard — see authLogout.ts.
 
+//
+// #1096 FR-097 (window b): while the recheck runs, the app is in a bounded
+// "checking sign-in" state (authLogout.ts::setSignInCheckPending) and the
+// error surfaces show their loading presentation instead of an error. The
+// recheck gets a 5-second limit; at the limit it counts as 'transient'. An
+// 'unauthorized' verdict starts forceLogout BEFORE the flag clears, so no
+// error can paint in between.
+
+export const SIGN_IN_RECHECK_LIMIT_MS = 5_000
+
 let _pendingValidityRecheck: Promise<TokenVerdict> | null = null
 
 function _recheckSessionValidity(): Promise<TokenVerdict> {
   if (!_pendingValidityRecheck) {
     resetTokenValidationCache()
-    _pendingValidityRecheck = checkTokenValidity(() => import('./api').then(({ validateToken }) => validateToken())).finally(() => {
-      _pendingValidityRecheck = null
+    setSignInCheckPending(true)
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const limit = new Promise<TokenVerdict>((resolve) => {
+      timer = setTimeout(() => resolve('transient'), SIGN_IN_RECHECK_LIMIT_MS)
     })
+    const check = checkTokenValidity(() => import('./api').then(({ validateToken }) => validateToken()))
+    _pendingValidityRecheck = Promise.race([check, limit])
+      .then((verdict) => {
+        if (verdict === 'unauthorized') forceLogout()
+        return verdict
+      })
+      .finally(() => {
+        clearTimeout(timer)
+        _pendingValidityRecheck = null
+        setSignInCheckPending(false)
+      })
   }
   return _pendingValidityRecheck
 }
