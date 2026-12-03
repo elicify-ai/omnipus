@@ -18,7 +18,7 @@ export const OFFICE_RENDER_HOST_FILE = 'office-render.html'
 /** Marks every message of this protocol, in both directions. */
 export const OFFICE_RENDER_SOURCE = 'omnipus-office-render'
 
-export type OfficeRenderFormat = 'docx' | 'pptx'
+export type OfficeRenderFormat = 'docx' | 'pptx' | 'xlsx'
 
 /** The one message the parent sends: the file to draw. */
 export interface OfficeRenderRequest {
@@ -41,7 +41,7 @@ export type OfficeRenderHostMessage =
 export const NOT_SHOWN_IN_PREVIEW = 'Not shown in preview'
 
 export function isOfficeRenderFormat(value: unknown): value is OfficeRenderFormat {
-  return value === 'docx' || value === 'pptx'
+  return value === 'docx' || value === 'pptx' || value === 'xlsx'
 }
 
 /** Accepts exactly the three host messages and nothing else. */

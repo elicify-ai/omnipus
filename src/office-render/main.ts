@@ -13,7 +13,7 @@
 
 import './office-render.css'
 import { installMarkHost } from '@/components/library/mark-ask/markHost'
-import { OFFICE_RENDER_SOURCE, parseRenderRequest, type OfficeRenderHostMessage } from './protocol'
+import { OFFICE_RENDER_SOURCE, parseRenderRequest, type OfficeRenderFormat, type OfficeRenderHostMessage } from './protocol'
 
 const root = document.getElementById('office-render-root')
 
@@ -33,7 +33,14 @@ let started = false
  *  scroll, so each page's position is a position in the document. */
 const captureMode = window.parent === window
 
-async function render(format: 'docx' | 'pptx', bytes: ArrayBuffer, target: HTMLElement): Promise<number> {
+async function render(format: OfficeRenderFormat, bytes: ArrayBuffer, target: HTMLElement): Promise<number> {
+  // Excel reaches the host page only for the agent's page capture; in the
+  // Library it is drawn in the page and marked through excelSelection, so no
+  // marking host is installed here.
+  if (format === 'xlsx') {
+    const { renderXlsxPages } = await import('./xlsx')
+    return renderXlsxPages(bytes, target)
+  }
   if (format === 'docx') {
     const { renderDocx } = await import('./docx')
     const notShown = await renderDocx(bytes, target)
