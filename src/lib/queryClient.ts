@@ -69,10 +69,9 @@ function _recheckSessionValidity(): Promise<TokenVerdict> {
 export async function handleAuthError(err: unknown): Promise<void> {
   if (!(err instanceof ApiError)) return
   if (err.status !== 401) return
-  const verdict = await _recheckSessionValidity()
-  if (verdict === 'unauthorized') {
-    forceLogout()
-  }
+  // An 'unauthorized' verdict has already started forceLogout inside the
+  // shared recheck, once for all coalesced 401s; nothing more to do here.
+  await _recheckSessionValidity()
 }
 
 // ── Retry predicates ─────────────────────────────────────────────────────────
