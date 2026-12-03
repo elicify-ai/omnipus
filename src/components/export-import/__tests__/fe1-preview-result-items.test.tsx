@@ -228,7 +228,7 @@ describe('Undo this import on the Result (B8R-22, B8R-27, Q139)', () => {
 describe('Undo texts (spec-b8 screen text)', () => {
   it('the date line and the confirm text', () => {
     const until = '2026-12-10T10:00:00Z'
-    expect(undoUntilText(until)).toBe(`You can undo this import until ${new Date(until).toLocaleDateString()}.`)
+    expect(undoUntilText(until)).toBe('You can undo this import until 10 Dec 2026.')
     expect(undoConfirmText(14)).toBe(
       'This takes back the 14 items this import added or changed. Items you changed since are kept.',
     )
