@@ -396,3 +396,39 @@ export function fileNameFromDisposition(header: string | null): string {
   }
   return 'agent.omnpkg'
 }
+
+// ---------------------------------------------------------------------------
+// Landing 1 (epic #1094, base r7 2.3): replan, apply consent, undo, readback
+// and the sorting of their answers. RED stubs.
+// ---------------------------------------------------------------------------
+
+export type PackageImportPlanRequest = components['schemas']['PackageImportPlanRequest']
+export type PackageImportState = components['schemas']['PackageImportState']
+export type PackageImportUndoResult = components['schemas']['PackageImportUndoResult']
+
+export type ApplyAnswerKind = 'reauth' | 'replan' | 'plan_changed' | 'undone' | 'cleanup_pending' | 'refused' | 'unknown'
+export type UndoAnswerKind = 'reauth' | 'refused' | 'cleanup_pending' | 'unknown'
+
+export function isReauthRequired(_err: unknown): boolean {
+  throw new Error('not implemented')
+}
+
+export function applyAnswerKind(_err: unknown): ApplyAnswerKind {
+  throw new Error('not implemented')
+}
+
+export function undoAnswerKind(_err: unknown): UndoAnswerKind {
+  throw new Error('not implemented')
+}
+
+export async function replanPackageImport(_stagingId: string, _body: PackageImportPlanRequest): Promise<PackageImportPreview> {
+  throw new Error('not implemented')
+}
+
+export async function undoPackageImport(_stagingId: string, _reauthToken: string): Promise<PackageImportUndoResult> {
+  throw new Error('not implemented')
+}
+
+export async function getPackageImport(_stagingId: string): Promise<PackageImportState> {
+  throw new Error('not implemented')
+}
