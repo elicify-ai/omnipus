@@ -524,31 +524,57 @@ func applyCap(doc *recipientDoc) removal {
 	return removal{ids: ids, revision: doc.Revision}
 }
 
-// mutate runs a read-modify-write on one recipient's file. change edits the
-// document and reports whether it changed anything; only a change is saved.
-func (s *Store) mutate(username string, change func(doc *recipientDoc) (bool, error)) error {
+// mutate runs a read-modify-write on one recipient's file. Aged entries are
+// swept first (§8.5 "on every write"), so change never sees — and never
+// re-sends — an expired entry. change edits the document and reports whether
+// it changed anything; only a change is saved, together with the sweep, and
+// the sweep's removal is returned only once that save succeeded. A change
+// that fails or changes nothing saves nothing, the sweep included (no write
+// happened; the next write or the scheduled sweep removes the entries).
+func (s *Store) mutate(username string, now time.Time, change func(doc *recipientDoc, swept removal) (bool, error)) (removal, error) {
 	if username == "" {
-		return errors.New("notifications: empty recipient")
+		return removal{}, errors.New("notifications: empty recipient")
 	}
 	path := s.userFile(username)
-	return s.withFileLock(path, func() error {
+	var out removal
+	err := s.withFileLock(path, func() error {
 		doc, err := loadForWrite(path, username)
 		if err != nil {
 			return err
 		}
-		changed, err := change(&doc)
+		swept := sweepAged(&doc, now)
+		changed, err := change(&doc, swept)
 		if err != nil || !changed {
 			return err
 		}
-		return saveDoc(path, doc)
+		if err := saveDoc(path, doc); err != nil {
+			return err
+		}
+		out = swept
+		return nil
 	})
+	if err != nil {
+		return removal{}, err
+	}
+	return out, nil
 }
 
-// markRead marks one entry read. ErrNotFound for an unknown id; an entry that
-// is already read is no change.
-func (s *Store) markRead(username, id string, nowMs int64) (*Notification, error) {
+// sweptID reports whether id was removed by sweep.
+func sweptID(sweep removal, id string) bool {
+	for _, x := range sweep.ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// markRead marks one entry read. ErrNotFound for an unknown id, an expired
+// one included; an entry that is already read is no change. swept is the
+// age sweep saved with the change.
+func (s *Store) markRead(username, id string, nowMs int64) (*Notification, removal, error) {
 	var out *Notification
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, _ removal) (bool, error) {
 		for i := range doc.Items {
 			it := &doc.Items[i]
 			if it.ID != id {
@@ -566,15 +592,16 @@ func (s *Store) markRead(username, id string, nowMs int64) (*Notification, error
 		return false, ErrNotFound
 	})
 	if err != nil {
-		return nil, err
+		return nil, removal{}, err
 	}
-	return out, nil
+	return out, swept, nil
 }
 
-// markAllRead marks every unread entry read as one store change.
-func (s *Store) markAllRead(username string, nowMs int64) ([]Notification, error) {
+// markAllRead marks every unread entry read as one store change. swept is the
+// age sweep saved with the change.
+func (s *Store) markAllRead(username string, nowMs int64) ([]Notification, removal, error) {
 	var out []Notification
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, _ removal) (bool, error) {
 		next := doc.Revision + 1
 		for i := range doc.Items {
 			it := &doc.Items[i]
@@ -591,16 +618,16 @@ func (s *Store) markAllRead(username string, nowMs int64) ([]Notification, error
 		return true, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, removal{}, err
 	}
-	return out, nil
+	return out, swept, nil
 }
 
 // MarkRead marks one entry read; an unknown or already-read id is not an
 // error. Kept for store-level callers; the REST surface goes through
 // Store.Read (router.go), which reports an unknown id and pushes the change.
 func (s *Store) MarkRead(username, id string) error {
-	_, err := s.markRead(username, id, time.Now().UnixMilli())
+	_, _, err := s.markRead(username, id, time.Now().UnixMilli())
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
@@ -610,14 +637,18 @@ func (s *Store) MarkRead(username, id string) error {
 // MarkAllRead marks every entry of a recipient read. Store-level form of
 // Store.ReadAll (router.go), without the push.
 func (s *Store) MarkAllRead(username string) error {
-	_, err := s.markAllRead(username, time.Now().UnixMilli())
+	_, _, err := s.markAllRead(username, time.Now().UnixMilli())
 	return err
 }
 
 // deleteOne removes one entry (§8.5 delete one: real removal from the file).
-func (s *Store) deleteOne(username, id string) (removal, error) {
-	var out removal
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+// An entry the age sweep just removed counts as deleted: the sweep is saved
+// and its removal (returned as swept) carries the id.
+func (s *Store) deleteOne(username, id string, now time.Time) (out, swept removal, err error) {
+	swept, err = s.mutate(username, now, func(doc *recipientDoc, sweep removal) (bool, error) {
+		if sweptID(sweep, id) {
+			return true, nil
+		}
 		for i := range doc.Items {
 			if doc.Items[i].ID != id {
 				continue
@@ -629,15 +660,19 @@ func (s *Store) deleteOne(username, id string) (removal, error) {
 		}
 		return false, ErrNotFound
 	})
-	return out, err
+	if err != nil {
+		return removal{}, removal{}, err
+	}
+	return out, swept, nil
 }
 
-// clearAll removes every entry of a recipient as one store change.
-func (s *Store) clearAll(username string) (removal, error) {
-	var out removal
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+// clearAll removes every entry of a recipient as one store change, after the
+// age sweep (returned as swept). A list holding only expired entries is
+// cleared by the sweep alone.
+func (s *Store) clearAll(username string, now time.Time) (out, swept removal, err error) {
+	swept, err = s.mutate(username, now, func(doc *recipientDoc, sweep removal) (bool, error) {
 		if len(doc.Items) == 0 {
-			return false, nil
+			return len(sweep.ids) > 0, nil
 		}
 		ids := make([]string, 0, len(doc.Items))
 		for _, it := range doc.Items {
@@ -648,14 +683,18 @@ func (s *Store) clearAll(username string) (removal, error) {
 		out = removal{ids: ids, revision: doc.Revision}
 		return true, nil
 	})
-	return out, err
+	if err != nil {
+		return removal{}, removal{}, err
+	}
+	return out, swept, nil
 }
 
 // resolveIn resolves a recipient's unresolved entries of kind carrying key
 // (§8.3 "resolved": also read, resolved_at_ms set) as one store change.
-func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notification, error) {
+// swept is the age sweep saved with it; an expired entry is never resolved.
+func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notification, removal, error) {
 	var out []Notification
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, _ removal) (bool, error) {
 		next := doc.Revision + 1
 		for i := range doc.Items {
 			it := &doc.Items[i]
@@ -671,7 +710,10 @@ func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notificati
 		doc.Revision = next
 		return true, nil
 	})
-	return out, err
+	if err != nil {
+		return nil, removal{}, err
+	}
+	return out, swept, nil
 }
 
 // recipients lists the usernames that have an entries file, read from the
@@ -718,12 +760,9 @@ func isEntriesFileName(name string) bool {
 
 // sweepUser applies the age rule to one recipient's file as one change.
 func (s *Store) sweepUser(username string, now time.Time) (removal, error) {
-	var out removal
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
-		out = sweepAged(doc, now)
-		return len(out.ids) > 0, nil
+	return s.mutate(username, now, func(_ *recipientDoc, sweep removal) (bool, error) {
+		return len(sweep.ids) > 0, nil
 	})
-	return out, err
 }
 
 // removeOldQuarantines deletes <file>.corrupt-<unixnano> files whose suffix
