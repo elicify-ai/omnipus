@@ -27,6 +27,10 @@ const (
 	StreamErrorContentPolicy
 	// StreamErrorOther: a code this table does not know. Not retried.
 	StreamErrorOther
+	// StreamErrorContextOverflow: the conversation is too long for the model
+	// (context_length_exceeded, "maximum context length"). Recovered by
+	// shortening the conversation, never by another model.
+	StreamErrorContextOverflow
 )
 
 // Kind classifies the error by the provider's own code first, its message
@@ -38,7 +42,15 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 		code = "" // a JSON null that reached here as text, or a numeric 0, is an absent code
 	}
 	msg := strings.ToLower(e.Message)
-	if n, err := strconv.Atoi(code); err == nil {
+	n, numErr := strconv.Atoi(code)
+	numeric := numErr == nil
+	// Recognised policy evidence wins over the status and over an incidental
+	// auth or billing word (content_policy.go): OpenRouter sends its guardrail
+	// block as a numeric 403. A server error is never a refusal.
+	if (!numeric || n < 500) && (IsContentPolicyCode(code) || IsContentPolicyMessage(e.Message)) {
+		return StreamErrorContentPolicy
+	}
+	if numeric {
 		switch {
 		case n == 402:
 			return StreamErrorBilling
@@ -46,10 +58,8 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 			return StreamErrorAuth
 		case n == 429:
 			return StreamErrorRateLimit
-		case (n == 400 || n == 422) && IsContentPolicyMessage(e.Message):
-			// A numeric code says only that the request was refused; a
-			// message naming the content policy says why (content_policy.go).
-			return StreamErrorContentPolicy
+		case (n == 400 || n == 413 || n == 422) && IsContextOverflowMessage(e.Message):
+			return StreamErrorContextOverflow
 		case n == 400 || n == 404 || n == 413 || n == 422:
 			return StreamErrorInvalidRequest
 		case n == 408 || n == 409 || n >= 500:
@@ -69,10 +79,10 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 		return StreamErrorBilling
 	case has("invalid_api_key", "authentication", "unauthorized", "permission_denied", "permission_error", "invalid api key", "forbidden"):
 		return StreamErrorAuth
-	case IsContentPolicyCode(code) || IsContentPolicyMessage(e.Message):
-		return StreamErrorContentPolicy
 	case has("rate_limit", "rate limit", "too many requests"):
 		return StreamErrorRateLimit
+	case IsContextOverflowCode(code) || IsContextOverflowMessage(e.Message):
+		return StreamErrorContextOverflow
 	case has("invalid_request", "invalid request", "unprocessable", "bad request", "context_length", "unsupported"):
 		return StreamErrorInvalidRequest
 	}

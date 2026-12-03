@@ -330,7 +330,8 @@ const (
 	// Context length) and must not invite a retry. Raised by runTurn's
 	// pre-turn gate (third, after needs_provider and model_unassigned) via
 	// ErrContextWindowUnknown. D8 is NOT adopted: nothing is ever learned
-	// from provider error text — contextOverflowSubstrings only classifies.
+	// from provider error text — the context-overflow vocabulary
+	// (common.IsContextOverflowMessage) only classifies.
 	CodeContextWindowUnknown LLMErrorCode = "context_window_unknown"
 
 	// CodeUnknown: unclassified — the residual/inconclusive verdict.
@@ -618,29 +619,12 @@ func isContentPolicyMessage(body string) bool {
 	return common.IsContentPolicyRefusal(body)
 }
 
-// contextOverflowSubstrings match "the conversation is too long for the
-// model" rejections. NOT HTTP 413 (413 is provider_rejected per ADR-051
-// Rev 3) — only substring matches here.
-var contextOverflowSubstrings = []string{
-	"context length exceeded",
-	"context window exceeded",
-	"context_length_exceeded",
-	"context_window_exceeded",
-	"maximum context length",
-	"too many tokens",
-	"prompt is too long",
-}
-
-// isContextOverflowMessage reports whether body carries any
-// context-overflow substring.
+// isContextOverflowMessage reports whether body names a "the conversation is
+// too long for the model" rejection, in the vocabulary the stream kind table
+// shares (pkg/providers/common/context_overflow.go). NOT HTTP 413 (413 is
+// provider_rejected per ADR-051 Rev 3) — only text matches here.
 func isContextOverflowMessage(body string) bool {
-	lower := strings.ToLower(body)
-	for _, s := range contextOverflowSubstrings {
-		if strings.Contains(lower, s) {
-			return true
-		}
-	}
-	return false
+	return common.IsContextOverflowMessage(body)
 }
 
 // rateLimitSubstrings cover rate-limit denials that do not carry an HTTP
@@ -735,6 +719,15 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 	status := pe.Status
 	body := pe.Body
 
+	// Recognised content-policy evidence wins over the status (review round
+	// 3): OpenRouter sends its guardrail block as HTTP 403, which the status
+	// alone would call an auth failure. The routing classifier makes the same
+	// call (providers.ClassifyError), so the refusal the user reads is the one
+	// the chain stopped on. 402 and 429 keep their own meaning.
+	if status >= 400 && common.IsContentPolicyRejection(status, body) {
+		return CodeContentPolicy
+	}
+
 	switch {
 	case status == 429:
 		// C-5 on the 429 path, BEFORE rate_limited: a structured
@@ -828,9 +821,6 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 		}
 		if isCapabilityAbsenceMessage(body) {
 			return CodeMediaUnsupported
-		}
-		if isContentPolicyMessage(body) {
-			return CodeContentPolicy
 		}
 		if isContextOverflowMessage(body) {
 			return CodeContextTooLong
@@ -1064,6 +1054,8 @@ func TranslateTurnError(err error) LLMError {
 			code = CodeProviderRejected
 		case common.StreamErrorContentPolicy:
 			code = CodeContentPolicy
+		case common.StreamErrorContextOverflow:
+			code = CodeContextTooLong
 		case common.StreamErrorOther:
 			// #1857 R-4 (A4): a 200 stream that ended with an error code
 			// the kind table does not know is a dispatched provider

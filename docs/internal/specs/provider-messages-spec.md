@@ -165,6 +165,30 @@ amendment.
   (provider, model, status, classification, turn id, the provider's error
   code; never a body, thinking or signature).
 
+*Amendment 2026-12-04, review round 3:*
+
+- **Policy evidence wins over the status.** A recognised refusal (an exact
+  known policy code, or a refusal phrase in the provider's message, matched as
+  whole words) is a refusal on any client-error status except 402 and 429 —
+  OpenRouter sends its guardrail block as HTTP 403 — and inside a stream
+  whatever its numeric code, except a server error. Routing
+  (`providers.ClassifyError`, `FailoverError.IsRetriable` for every reason),
+  the stream kind table and the user's message
+  (`translate_error.go::classifyByHTTPStatus`) apply it first, so the effort
+  resend selection sees it too. A 403 with no policy evidence stays an auth
+  failure and falls back.
+- **No identifier is evidence.** Codes match a known set exactly (never
+  `invalid_safety_identifier`); message phrases match as whole words, so a
+  function or parameter name (`mcp_review_refusal`, `content_policy_check`)
+  never matches; of a JSON body only `code`, `type` and `message` (or
+  `detail`) are read.
+- **Streamed context overflow.** A stream error whose code is
+  `context_length_exceeded` / `context_window_exceeded`, or whose 400/413/422
+  message names the overflow, is `StreamErrorContextOverflow` →
+  `FailoverContextOverflow` → `CodeContextTooLong`, through routing, the
+  resend selection and translation (shared vocabulary
+  `pkg/providers/common/context_overflow.go`).
+
 **D13 — Turn off the Anthropic SDK's own internal 429 retries (resolves FQ-103; was
 MAJ-110).** So the visible countdown (D3's 3 attempts) is the only retry a user's turn
 makes — no hidden SDK-level retries multiplying the real call count. Audit every other

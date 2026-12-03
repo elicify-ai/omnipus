@@ -26,32 +26,55 @@ import (
 
 func TestRefusalClassification_HTTPRejections(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		body string
-		stop bool
+		name   string
+		body   string
+		stop   bool
+		status int            // 0 means 400
+		reason FailoverReason // "" means FailoverFormat
 	}{
 		// Refusals: stop.
-		{"structured code", `{"error":{"code":"content_policy_violation","message":"Your request was rejected."}}`, true},
-		{"azure content filter code", `{"error":{"code":"content_filter","message":"The response was filtered due to the prompt triggering Azure OpenAI's content management policy."}}`, true},
-		{"message only: safety reasons", `{"error":{"message":"Request blocked for safety reasons."}}`, true},
-		{"anthropic envelope, message names the policy", `{"type":"error","error":{"type":"invalid_request_error","message":"Output blocked by content filtering policy"}}`, true},
-		{"plain-text body", `Your input was flagged by our moderation system.`, true},
+		{"structured code", `{"error":{"code":"content_policy_violation","message":"Your request was rejected."}}`, true, 0, ""},
+		{"azure content filter code", `{"error":{"code":"content_filter","message":"The response was filtered due to the prompt triggering Azure OpenAI's content management policy."}}`, true, 0, ""},
+		{"message only: safety reasons", `{"error":{"message":"Request blocked for safety reasons."}}`, true, 0, ""},
+		{"anthropic envelope, message names the policy", `{"type":"error","error":{"type":"invalid_request_error","message":"Output blocked by content filtering policy"}}`, true, 0, ""},
+		{"plain-text body", `Your input was flagged by our moderation system.`, true, 0, ""},
 		// Ordinary rejections: continue to the fallback.
-		{"tool named moderation", `{"error":{"type":"invalid_request_error","message":"Invalid schema for function moderation"}}`, false},
-		{"parameter named moderation", `{"error":{"type":"invalid_request_error","message":"Unknown parameter: moderation"}}`, false},
-		{"parameter named safety_identifier", `{"error":{"type":"invalid_request_error","message":"Invalid value for 'safety_identifier': expected a string."}}`, false},
-		{"policy word outside the message", `{"error":{"type":"invalid_request_error","message":"Invalid request.","param":"tools[0].function.name","tool":"content_policy_check"}}`, false},
-		{"the live binding 400", formatRulingBody, false},
+		{"tool named moderation", `{"error":{"type":"invalid_request_error","message":"Invalid schema for function moderation"}}`, false, 0, ""},
+		{"parameter named moderation", `{"error":{"type":"invalid_request_error","message":"Unknown parameter: moderation"}}`, false, 0, ""},
+		{"parameter named safety_identifier", `{"error":{"type":"invalid_request_error","message":"Invalid value for 'safety_identifier': expected a string."}}`, false, 0, ""},
+		{"policy word outside the message", `{"error":{"type":"invalid_request_error","message":"Invalid request.","param":"tools[0].function.name","tool":"content_policy_check"}}`, false, 0, ""},
+		{"the live binding 400", formatRulingBody, false, 0, ""},
+		// Review round 3 (sfh R3-1, pta R3-1): recognised policy evidence
+		// wins over the status. OpenRouter documents its guardrail block as
+		// HTTP 403; a structured refusal code wins over an incidental auth
+		// word in its message. A credential 403 with no policy evidence still
+		// moves to the fallback.
+		{"403 content filter (OpenRouter guardrail)", `{"error":{"code":403,"message":"Request blocked by content filter: [PII]"}}`, true, 403, ""},
+		{"refusal code with an auth word in its text", `{"error":{"code":"content_policy_violation","message":"Request rejected: unauthorized content detected."}}`, true, 0, ""},
+		{"credential 403", `{"error":{"code":403,"message":"Forbidden: this API key cannot use this model."}}`, false, 403, FailoverAuth},
+		// Review round 3 (cr R3-1, sfh R3-2): identifiers are not evidence.
+		{"function name containing refusal", `{"error":{"type":"invalid_request_error","message":"Invalid schema for function 'mcp_review_refusal': additionalProperties must be false."}}`, false, 0, ""},
+		{"function name containing harmful", `{"error":{"type":"invalid_request_error","message":"Invalid schema for function 'harmful_content_scan': additionalProperties must be false."}}`, false, 0, ""},
+		{"function name content_policy_check in the message", `{"error":{"message":"Invalid schema for function content_policy_check"}}`, false, 0, ""},
+		{"code mentioning safety", `{"error":{"code":"invalid_safety_identifier","message":"Invalid value for safety_identifier."}}`, false, 0, ""},
+		{"unknown envelope", `{"error":{"param":"content_policy_check"}}`, false, 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fe := ClassifyError(&common.ProviderError{Status: 400, Body: tc.body}, "openrouter", "m")
-			if fe == nil || fe.Reason != FailoverFormat {
-				t.Fatalf("ClassifyError = %+v, want a format rejection", fe)
+			status, wantReason := tc.status, tc.reason
+			if status == 0 {
+				status = 400
+			}
+			if wantReason == "" {
+				wantReason = FailoverFormat
+			}
+			fe := ClassifyError(&common.ProviderError{Status: status, Body: tc.body}, "openrouter", "m")
+			if fe == nil || fe.Reason != wantReason {
+				t.Fatalf("ClassifyError = %+v, want reason %s", fe, wantReason)
 			}
 			if got := !fe.IsRetriable(); got != tc.stop {
 				t.Errorf("stop = %v, want %v for %s", got, tc.stop, tc.body)
 			}
-			r := &formatRulingRun{errs: map[string]error{"anthropic/claude-sonnet-5-5": &common.ProviderError{Status: 400, Body: tc.body}}}
+			r := &formatRulingRun{errs: map[string]error{"anthropic/claude-sonnet-5-5": &common.ProviderError{Status: status, Body: tc.body}}}
 			_, err := NewFallbackChain(NewCooldownTracker()).Execute(context.Background(), formatRulingCandidates(), r.run)
 			wantCalls := 2
 			if tc.stop {
@@ -90,6 +113,16 @@ func TestRefusalClassification_NumericStreamError(t *testing.T) {
 		{"numeric 400 refusal", `{"error":{"code":400,"message":"Request blocked by content policy"}}`, true},
 		{"numeric 422 refusal", `{"error":{"code":422,"message":"Your prompt was flagged as violating our usage policies."}}`, true},
 		{"numeric 400 ordinary", `{"error":{"code":400,"message":"Invalid 'messages[1].content': expected a string."}}`, false},
+		// Review round 3: policy evidence wins over a numeric 403; a 403
+		// without it stays an auth failure that falls back; identifiers in
+		// the message or a code that only mentions a policy word continue.
+		{"numeric 403 content filter", `{"error":{"code":403,"message":"Request blocked by content filter: [PII]"}}`, true},
+		{"refusal code with an auth word", `{"error":{"code":"content_policy_violation","message":"Request contains forbidden content."}}`, true},
+		{"numeric 403 credential", `{"error":{"code":403,"message":"Forbidden: this API key cannot use this model."}}`, false},
+		{"function name containing refusal", `{"error":{"code":400,"message":"Invalid schema for function 'mcp_review_refusal': additionalProperties must be false."}}`, false},
+		{"function name containing harmful", `{"error":{"code":400,"message":"Invalid schema for function 'harmful_content_scan': additionalProperties must be false."}}`, false},
+		{"function name content_policy_check", `{"error":{"code":400,"message":"Invalid schema for function content_policy_check"}}`, false},
+		{"code mentioning safety", `{"error":{"code":"invalid_safety_identifier","message":"Invalid request: safety_identifier must be a string."}}`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, err := openai_compat.NewProvider("key", streamErrorServer(t, tc.event), "")
@@ -119,5 +152,44 @@ func TestRefusalClassification_NumericStreamError(t *testing.T) {
 				t.Errorf("chain calls = %v for stream error code %q message %q, want %d", calls, spe.Code, spe.Message, wantCalls)
 			}
 		})
+	}
+}
+
+// Review round 3 (sfh R3-3): a context overflow reported inside a 200 stream
+// (numeric 400 with the overflow message, or the context_length_exceeded
+// code) classifies as context overflow through the real Chat Completions
+// stream parser: never retriable, so the chain stops and the turn shortens
+// the conversation instead of asking the fallback.
+func TestRefusalClassification_StreamContextOverflow(t *testing.T) {
+	for _, event := range []string{
+		`{"error":{"code":400,"message":"maximum context length exceeded"}}`,
+		`{"error":{"code":"context_length_exceeded","message":"This model's maximum context length is 8192 tokens."}}`,
+	} {
+		p, err := openai_compat.NewProvider("key", streamErrorServer(t, event), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var calls []string
+		var captured error
+		run := func(ctx context.Context, provider, model string) (*LLMResponse, error) {
+			calls = append(calls, provider+"/"+model)
+			if len(calls) == 1 {
+				_, captured = p.ChatStream(ctx, []Message{{Role: "user", Content: "hi"}}, nil, model, nil, nil, nil)
+				return nil, captured
+			}
+			return &LLMResponse{Content: "fallback"}, nil
+		}
+		_, _ = NewFallbackChain(NewCooldownTracker()).Execute(context.Background(), formatRulingCandidates(), run)
+		var spe *common.StreamProviderError
+		if !errors.As(captured, &spe) {
+			t.Fatalf("control: the stream parser returned %T %v, want a *common.StreamProviderError", captured, captured)
+		}
+		fe := ClassifyError(captured, "openrouter", "m")
+		if fe == nil || fe.Reason != FailoverContextOverflow {
+			t.Errorf("ClassifyError(%s) = %+v, want context overflow", event, fe)
+		}
+		if len(calls) != 1 {
+			t.Errorf("chain calls = %v for %s, want 1 (the turn shortens, the fallback is not asked)", calls, event)
+		}
 	}
 }

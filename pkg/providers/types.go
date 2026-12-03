@@ -125,19 +125,20 @@ func (e *FailoverError) Unwrap() error {
 // provider rejection (format, HTTP 400) also moves to the next candidate
 // (founder ruling 2026-12-04: a provider error must not block the configured
 // fallback).
+//
+// A content-policy refusal stops the chain whatever reason it was filed
+// under (review round 3): OpenRouter sends its guardrail block as HTTP 403,
+// which a status-only reading would call an auth failure.
 func (e *FailoverError) IsRetriable() bool {
-	switch e.Reason {
-	case FailoverContextOverflow:
+	if e.Reason == FailoverContextOverflow {
 		return false
-	case FailoverFormat:
-		return !isContentPolicyRefusal(e.Wrapped)
 	}
-	return true
+	return !isContentPolicyRefusal(e.Wrapped)
 }
 
 // isContentPolicyRefusal reports whether a rejection is a content-policy
 // refusal: a stream error of that kind, or an HTTP error whose structured
-// code/type or message names it (common.IsContentPolicyRefusal — the
+// code/type or message names it (common.IsContentPolicyRejection — the
 // vocabulary the user's message shares).
 func isContentPolicyRefusal(err error) bool {
 	if err == nil {
@@ -151,7 +152,7 @@ func isContentPolicyRefusal(err error) bool {
 	if !errors.As(err, &pe) {
 		return false
 	}
-	return common.IsContentPolicyRefusal(pe.Body)
+	return common.IsContentPolicyRejection(pe.Status, pe.Body)
 }
 
 // ModelConfig holds primary model and fallback list.

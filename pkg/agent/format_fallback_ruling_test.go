@@ -14,6 +14,7 @@ package agent
 // note and translation are the production code.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,9 +23,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -123,6 +126,12 @@ type scriptedEndpoint struct {
 type scriptedReply struct {
 	status int
 	body   string
+	// sse answers with a 200 Chat Completions stream whose only event is
+	// body (an error event), as a router reports a failure after its 200.
+	sse bool
+	// hook, when set, runs before the reply; a hook that returns false sends
+	// no reply.
+	hook func(r *http.Request) bool
 }
 
 func newScriptedEndpoint(t *testing.T, replies ...scriptedReply) (*scriptedEndpoint, string) {
@@ -137,8 +146,18 @@ func newScriptedEndpoint(t *testing.T, replies ...scriptedReply) (*scriptedEndpo
 		e.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if i < len(e.replies) {
-			w.WriteHeader(e.replies[i].status)
-			_, _ = w.Write([]byte(e.replies[i].body))
+			reply := e.replies[i]
+			if reply.hook != nil && !reply.hook(r) {
+				return
+			}
+			if reply.sse {
+				w.Header().Set("Content-Type", "text/event-stream")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("data: " + reply.body + "\n\ndata: [DONE]\n\n"))
+				return
+			}
+			w.WriteHeader(reply.status)
+			_, _ = w.Write([]byte(reply.body))
 			return
 		}
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
@@ -158,7 +177,21 @@ const (
 	genericRejection    = `{"error":{"type":"invalid_request_error","message":"Invalid 'messages[0].content': expected a string."}}`
 	policyRefusal       = `{"error":{"code":"content_policy_violation","message":"Your request was rejected by our safety system."}}`
 	contextOverflow     = `{"error":{"type":"invalid_request_error","message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 210000 tokens."}}`
+	// guardrailBlock403 is OpenRouter's documented guardrail refusal (HTTP 403).
+	guardrailBlock403 = `{"error":{"code":403,"message":"Request blocked by content filter: [PII]"}}`
+	// streamedOverflow is a context overflow reported as a stream error event.
+	streamedOverflow = `{"error":{"code":400,"message":"maximum context length exceeded"}}`
 )
+
+// streamFormatRulingTurn gives the turn a streamer, so every attempt runs
+// through ChatStream and the real Chat Completions stream parser.
+func streamFormatRulingTurn(t *testing.T, f *routing1340ReviewFixture) {
+	t.Helper()
+	msgBus := bus.NewMessageBus()
+	t.Cleanup(func() { msgBus.Close() })
+	msgBus.SetStreamDelegate(&msgIDStreamDelegate{streamer: &identityStampRecordingStreamer{}})
+	f.al.bus = msgBus
+}
 
 // Review round 2 (cr R2-1 = sfh-R2-2 = pta R2-2), FR-057 as amended
 // 2026-12-04: when the effort-free resend fails with a stopping error (a
@@ -167,26 +200,41 @@ const (
 // the turn's own recovery for that error runs; when the resend fails with an
 // ordinary rejection the original error is kept (S-25) and the fallback
 // answers. Rows are cr R2-1's table, at the real call site.
+//
+// Review round 3 adds two rows: a recognised policy refusal carried as HTTP
+// 403 on the resend (OpenRouter's guardrail block, sfh R3-1 / pta R3-1), and
+// a context overflow carried inside a 200 stream on the resend (sfh R3-3),
+// through the real Chat Completions stream parser.
 func TestFormatRuling_EffortResendErrorRouting(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		first        string
-		resend       string
+		resend       scriptedReply
 		fallbackUsed bool
 		wantReason   providers.FailoverReason
 		wantCode     LLMErrorCode
+		wantDiag     []string
 	}{
-		{"refusal on the resend stops", effortFieldRejected, policyRefusal, false, providers.FailoverFormat, CodeContentPolicy},
-		{"context overflow on the resend enters context recovery", effortFieldRejected, contextOverflow, false, providers.FailoverContextOverflow, CodeContextTooLong},
-		{"ordinary rejection twice moves to the fallback", genericRejection, genericRejection, true, "", ""},
+		{"refusal on the resend stops", effortFieldRejected, scriptedReply{status: http.StatusBadRequest, body: policyRefusal}, false, providers.FailoverFormat, CodeContentPolicy,
+			[]string{"original_status=400", "original_reason=format", "resend_status=400", "resend_reason=format"}},
+		{"context overflow on the resend enters context recovery", effortFieldRejected, scriptedReply{status: http.StatusBadRequest, body: contextOverflow}, false, providers.FailoverContextOverflow, CodeContextTooLong,
+			[]string{"original_status=400", "original_reason=format", "resend_status=400", "resend_reason=context_overflow"}},
+		{"ordinary rejection twice moves to the fallback", genericRejection, scriptedReply{status: http.StatusBadRequest, body: genericRejection}, true, "", "", nil},
+		{"403 content filter on the resend stops", genericRejection, scriptedReply{status: http.StatusForbidden, body: guardrailBlock403}, false, providers.FailoverFormat, CodeContentPolicy,
+			[]string{"original_status=400", "original_reason=format", "resend_status=403", "resend_reason=format"}},
+		{"streamed context overflow on the resend enters context recovery", effortFieldRejected, scriptedReply{sse: true, body: streamedOverflow}, false, providers.FailoverContextOverflow, CodeContextTooLong,
+			[]string{"original_status=400", "original_reason=format", "resend_reason=context_overflow"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, primaryURL := newScriptedEndpoint(t,
-				scriptedReply{http.StatusBadRequest, tc.first},
-				scriptedReply{http.StatusBadRequest, tc.resend},
+				scriptedReply{status: http.StatusBadRequest, body: tc.first},
+				tc.resend,
 			)
 			fallback, fallbackURL := newRejectionEndpoint(t, 0, 0)
 			f := newFormatRulingFixture(t, primaryURL, fallbackURL)
+			if tc.resend.sse {
+				streamFormatRulingTurn(t, f)
+			}
 			captureFileLog(t)
 
 			resp, err := f.rt.callProviderOnce(f.rf.callMessages, nil)
@@ -194,6 +242,7 @@ func TestFormatRuling_EffortResendErrorRouting(t *testing.T) {
 			require.Len(t, p, 2, "the primary gets its request and one effort-free resend")
 			require.True(t, bodyHasEffort(p[0]))
 			require.False(t, bodyHasEffort(p[1]))
+			require.Equal(t, tc.resend.sse, p[1]["stream"] == true, "premise: the resend took the streaming path exactly when the row streams")
 			if tc.fallbackUsed {
 				require.NoError(t, err)
 				require.Equal(t, "ok", resp.Content)
@@ -217,12 +266,73 @@ func TestFormatRuling_EffortResendErrorRouting(t *testing.T) {
 				}
 			}
 			require.Len(t, diag, 1)
-			for _, want := range []string{"original_status=400", "original_reason=format", "resend_status=400", "resend_reason=" + string(tc.wantReason)} {
+			for _, want := range tc.wantDiag {
 				require.Contains(t, diag[0], want)
 			}
 			require.NotContains(t, diag[0], "reasoning_effort", "no provider body text in the diagnostic")
 		})
 	}
+}
+
+// Review round 3 (dv, pta): the two remaining branches of
+// effortResendFailure at the real call site. A resend cancelled by the user's
+// Stop ends the turn as cancelled; a resend error nothing classifies stops
+// the chain with that error (FR-057 as amended 2026-12-04). Neither asks the
+// fallback; only the unclassified one writes the stopping-error diagnostic.
+func TestFormatRuling_EffortResendCancelledOrUnclassified(t *testing.T) {
+	t.Run("cancelled during the resend", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		primary, primaryURL := newScriptedEndpoint(t,
+			scriptedReply{status: http.StatusBadRequest, body: effortFieldRejected},
+			scriptedReply{hook: func(r *http.Request) bool {
+				cancel()
+				select {
+				case <-r.Context().Done():
+				case <-time.After(10 * time.Second):
+				}
+				return false
+			}},
+		)
+		fallback, fallbackURL := newRejectionEndpoint(t, 0, 0)
+		f := newFormatRulingFixture(t, primaryURL, fallbackURL)
+		f.rt.turnCtx = ctx
+		captureFileLog(t)
+
+		_, err := f.rt.callProviderOnce(f.rf.callMessages, nil)
+		require.Len(t, primary.snapshot(), 2, "the primary gets its request and the resend that was cancelled")
+		require.Error(t, err)
+		require.ErrorIs(t, err, context.Canceled)
+		require.Empty(t, fallback.snapshot(), "a cancelled turn never asks the fallback")
+		require.Empty(t, formatRulingFallbackEvents(f), "no fallback line")
+		require.NotContains(t, slogBufForTest.String(), "effort resend failed with a stopping error", "a cancellation is not an operational failure")
+	})
+	t.Run("unclassified resend error stops", func(t *testing.T) {
+		primary, primaryURL := newScriptedEndpoint(t,
+			scriptedReply{status: http.StatusBadRequest, body: effortFieldRejected},
+			scriptedReply{status: http.StatusOK, body: "this is not a chat completion"},
+		)
+		fallback, fallbackURL := newRejectionEndpoint(t, 0, 0)
+		f := newFormatRulingFixture(t, primaryURL, fallbackURL)
+		captureFileLog(t)
+
+		_, err := f.rt.callProviderOnce(f.rf.callMessages, nil)
+		require.Len(t, primary.snapshot(), 2)
+		require.Error(t, err)
+		require.Nil(t, providers.ClassifyError(err, "openrouter", "primary-m"), "premise: nothing classifies the resend's error: %v", err)
+		require.NotContains(t, err.Error(), "reasoning_effort", "the resend's error is returned, not the original rejection")
+		require.Empty(t, fallback.snapshot(), "an unclassified resend error is never routed to the fallback")
+		require.Empty(t, formatRulingFallbackEvents(f), "no fallback line")
+		var diag []string
+		for _, line := range strings.Split(slogBufForTest.String(), "\n") {
+			if strings.Contains(line, "effort resend failed with a stopping error") {
+				diag = append(diag, line)
+			}
+		}
+		require.Len(t, diag, 1)
+		require.Contains(t, diag[0], "original_status=400")
+		require.Contains(t, diag[0], "resend_reason=unclassified")
+	})
 }
 
 // captureAgentWarnLog routes the application log to a file at the shipped level
@@ -252,8 +362,8 @@ func captureAgentWarnLog(t *testing.T) func() string {
 func TestFormatRuling_RecoveredRejectionWarned(t *testing.T) {
 	readLog := captureAgentWarnLog(t)
 	const secret = "private-body-text-4471"
-	primary, primaryURL := newScriptedEndpoint(t, scriptedReply{http.StatusBadRequest,
-		`{"error":{"code":"invalid_tool_schema","type":"invalid_request_error","message":"` + secret + `"}}`})
+	primary, primaryURL := newScriptedEndpoint(t, scriptedReply{status: http.StatusBadRequest,
+		body: `{"error":{"code":"invalid_tool_schema","type":"invalid_request_error","message":"` + secret + `"}}`})
 	fallback, fallbackURL := newRejectionEndpoint(t, 0, 0)
 	f := newRejectionFixture(t, primaryURL, fallbackURL, "fallback-m", "")
 	f.rt.ts.al = f.al
