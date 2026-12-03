@@ -32,6 +32,8 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 )
@@ -90,6 +92,23 @@ func namesRetiredToolLoadingKey(body map[string]any) bool {
 		}
 	}
 	return false
+}
+
+// removingRetiredToolLoadingKeys wraps a person's Settings or tool save:
+// inside the writer lock, before the save's own change, the retired
+// tool-loading keys leave the stored document, so they are gone from
+// config.json in that save's write (Chief Architect ruling 2026-12-03,
+// retired tool-loading keys: A). No start and no other writer removes them
+// (founder Q39 A, Skills & Tools spec line 228); while stored they have no
+// effect, because nothing reads them.
+func removingRetiredToolLoadingKeys(change func(m map[string]any) error) func(m map[string]any) error {
+	return func(m map[string]any) error {
+		if removed := config.StripRetiredToolLoadingKeys(m); len(removed) > 0 {
+			slog.Info("rest: this save removes the retired tool-loading settings from config.json; levels in Skills & Tools replaced them",
+				"keys", strings.Join(removed, ", "))
+		}
+		return change(m)
+	}
 }
 
 // foldedObjects returns every object value of m whose key folds to name.

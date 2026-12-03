@@ -123,112 +123,121 @@ func (a *restAPI) listMCPServers(w http.ResponseWriter, _ *http.Request) {
 	servers := a.agentLoop.MCPServersSnapshot()
 	result := make([]gen.McpServer, 0, len(servers))
 	for name, srv := range servers {
-		transport := gen.McpServerTransportStdio
-		switch srv.Type {
-		case "sse":
-			transport = gen.McpServerTransportSse
-		case "http":
-			transport = gen.McpServerTransportHttp
-		}
-		enabled := srv.Enabled
-
-		// Status comes from the same live-reconciliation state add/patch/delete
-		// read back (mcpLiveStatus), but tool_count is sourced from a.mcpRegistry
-		// directly — as before this fix — rather than mcpLiveStatus's own
-		// tool_count (which reads the AgentLoop's central registry). In production
-		// these are the SAME registry instance (gateway.go wires both to
-		// centralMCPReg), but keeping this path independent matches the existing
-		// GET /mcp-servers/{id}/tools contract, which also reads a.mcpRegistry.
-		status, _, reason := a.mcpLiveStatus(name)
-		toolCount := 0
-		var toolNames []string
-		if a.mcpRegistry != nil {
-			for _, e := range a.mcpRegistry.Describe() {
-				if e.ServerID == name {
-					toolCount++
-					toolNames = append(toolNames, e.Name)
-				}
-			}
-		}
-
-		entry := gen.McpServer{
-			Id:           name,
-			Name:         name,
-			Transport:    transport,
-			Status:       status,
-			StatusReason: mcpStatusReason(status, reason),
-			ToolCount:    toolCount,
-			Enabled:      &enabled,
-		}
-		if len(toolNames) > 0 {
-			sort.Strings(toolNames)
-			entry.Tools = &toolNames
-		}
-		// Non-secret config fields for edit pre-fill (#437).
-		if srv.Command != "" {
-			c := srv.Command
-			entry.Command = &c
-		}
-		if srv.URL != "" {
-			u := srv.URL
-			entry.Url = &u
-		}
-		if len(srv.Args) > 0 {
-			a := append([]string(nil), srv.Args...)
-			entry.Args = &a
-		}
-		if srv.EnvFile != "" {
-			ef := srv.EnvFile
-			entry.EnvFile = &ef
-		}
-		// env/headers: return KEYS ONLY — values may be secrets (Authorization, API keys).
-		// Union srv.Env (legacy plaintext) with srv.EnvRefs (credential-store-backed,
-		// the path add_mcp_server/addMCPServer route every new secret through) — a
-		// server added via either of those only ever populates EnvRefs, so reading
-		// srv.Env alone (BUG 2) made such a server appear to have NO environment
-		// configuration at all. A key present in both is reported once.
-		if len(srv.Env) > 0 || len(srv.EnvRefs) > 0 {
-			keySet := make(map[string]struct{}, len(srv.Env)+len(srv.EnvRefs))
-			for k := range srv.Env {
-				keySet[k] = struct{}{}
-			}
-			for k := range srv.EnvRefs {
-				keySet[k] = struct{}{}
-			}
-			keys := make([]string, 0, len(keySet))
-			for k := range keySet {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			entry.EnvKeys = &keys
-		}
-		// Issue #638: names from BOTH sources — literal Headers (pre-#638
-		// install) and HeaderRefs (credential-store-backed, everything the
-		// REST create/patch path has written since) — are reported, so a
-		// ref-backed server still shows its header configuration in the UI
-		// edit pre-fill. Names only; values never cross the wire either way.
-		if len(srv.Headers) > 0 || len(srv.HeaderRefs) > 0 {
-			// No summed capacity hint: len+len can overflow (CodeQL
-			// go/allocation-size-overflow); the map grows fine unsized.
-			nameSet := make(map[string]struct{})
-			for k := range srv.Headers {
-				nameSet[k] = struct{}{}
-			}
-			for k := range srv.HeaderRefs {
-				nameSet[k] = struct{}{}
-			}
-			names := make([]string, 0, len(nameSet))
-			for k := range nameSet {
-				names = append(names, k)
-			}
-			sort.Strings(names)
-			entry.HeaderNames = &names
-		}
-		result = append(result, entry)
+		result = append(result, a.mcpServerWireEntry(name, srv))
 	}
 	// Sort for deterministic response order.
 	sort.Slice(result, func(i, j int) bool { return result[i].Id < result[j].Id })
 	jsonOK(w, result)
+}
+
+// mcpServerWireEntry builds the McpServer wire entry for one configured server:
+// the one shape both GET /mcp-servers and PATCH /mcp-servers/{id} answer with
+// (CA ruling F24 A, 2026-12-03), so an edit's answer pre-fills the form exactly
+// like the list does. Only non-secret fields are filled: env and header names,
+// never their values.
+func (a *restAPI) mcpServerWireEntry(name string, srv config.MCPServerConfig) gen.McpServer {
+	transport := gen.McpServerTransportStdio
+	switch srv.Type {
+	case "sse":
+		transport = gen.McpServerTransportSse
+	case "http":
+		transport = gen.McpServerTransportHttp
+	}
+	enabled := srv.Enabled
+
+	// Status comes from the same live-reconciliation state add/patch/delete
+	// read back (mcpLiveStatus), but tool_count is sourced from a.mcpRegistry
+	// directly — as before this fix — rather than mcpLiveStatus's own
+	// tool_count (which reads the AgentLoop's central registry). In production
+	// these are the SAME registry instance (gateway.go wires both to
+	// centralMCPReg), but keeping this path independent matches the existing
+	// GET /mcp-servers/{id}/tools contract, which also reads a.mcpRegistry.
+	status, _, reason := a.mcpLiveStatus(name)
+	toolCount := 0
+	var toolNames []string
+	if a.mcpRegistry != nil {
+		for _, e := range a.mcpRegistry.Describe() {
+			if e.ServerID == name {
+				toolCount++
+				toolNames = append(toolNames, e.Name)
+			}
+		}
+	}
+
+	entry := gen.McpServer{
+		Id:           name,
+		Name:         name,
+		Transport:    transport,
+		Status:       status,
+		StatusReason: mcpStatusReason(status, reason),
+		ToolCount:    toolCount,
+		Enabled:      &enabled,
+	}
+	if len(toolNames) > 0 {
+		sort.Strings(toolNames)
+		entry.Tools = &toolNames
+	}
+	// Non-secret config fields for edit pre-fill (#437).
+	if srv.Command != "" {
+		c := srv.Command
+		entry.Command = &c
+	}
+	if srv.URL != "" {
+		u := srv.URL
+		entry.Url = &u
+	}
+	if len(srv.Args) > 0 {
+		args := append([]string(nil), srv.Args...)
+		entry.Args = &args
+	}
+	if srv.EnvFile != "" {
+		ef := srv.EnvFile
+		entry.EnvFile = &ef
+	}
+	// env/headers: return KEYS ONLY — values may be secrets (Authorization, API keys).
+	// Union srv.Env (legacy plaintext) with srv.EnvRefs (credential-store-backed,
+	// the path add_mcp_server/addMCPServer route every new secret through) — a
+	// server added via either of those only ever populates EnvRefs, so reading
+	// srv.Env alone (BUG 2) made such a server appear to have NO environment
+	// configuration at all. A key present in both is reported once.
+	if len(srv.Env) > 0 || len(srv.EnvRefs) > 0 {
+		keySet := make(map[string]struct{}, len(srv.Env)+len(srv.EnvRefs))
+		for k := range srv.Env {
+			keySet[k] = struct{}{}
+		}
+		for k := range srv.EnvRefs {
+			keySet[k] = struct{}{}
+		}
+		keys := make([]string, 0, len(keySet))
+		for k := range keySet {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		entry.EnvKeys = &keys
+	}
+	// Issue #638: names from BOTH sources — literal Headers (pre-#638
+	// install) and HeaderRefs (credential-store-backed, everything the
+	// REST create/patch path has written since) — are reported, so a
+	// ref-backed server still shows its header configuration in the UI
+	// edit pre-fill. Names only; values never cross the wire either way.
+	if len(srv.Headers) > 0 || len(srv.HeaderRefs) > 0 {
+		// No summed capacity hint: len+len can overflow (CodeQL
+		// go/allocation-size-overflow); the map grows fine unsized.
+		nameSet := make(map[string]struct{})
+		for k := range srv.Headers {
+			nameSet[k] = struct{}{}
+		}
+		for k := range srv.HeaderRefs {
+			nameSet[k] = struct{}{}
+		}
+		names := make([]string, 0, len(nameSet))
+		for k := range nameSet {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		entry.HeaderNames = &names
+	}
+	return entry
 }
 
 // listMCPServerTools handles GET /api/v1/mcp-servers/{id}/tools.
@@ -1129,18 +1138,9 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 	}
 	cancel()
 
-	enabled := updatedEntry.Enabled
-	status, toolCount, reason := a.mcpLiveStatus(id)
-	resp := gen.McpServer{
-		Id:           id,
-		Name:         id,
-		Transport:    mcpResponseTransport(updatedEntry.Type),
-		Status:       status,
-		StatusReason: mcpStatusReason(status, reason),
-		ToolCount:    toolCount,
-		Enabled:      &enabled,
-	}
-	jsonOK(w, resp)
+	// The same full entry GET /mcp-servers serves (url, command, args, env
+	// and header names), read from what this PATCH just wrote.
+	jsonOK(w, a.mcpServerWireEntry(id, updatedEntry))
 }
 
 // mergeMCPServerUpdate merges into current only the plain fields the PATCH
