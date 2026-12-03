@@ -221,7 +221,11 @@ export async function github(native: SkillsToolsNative) {
   await nativeWrite(native, 'POST', '/api/v1/mcp-servers', body, wire.McpServer)
   await expect.poll(async () => (await nativeGet(native, '/api/v1/mcp-servers', wire.McpServer.array())).find((s) => s.id === 'github')?.tool_count).toBe(5)
   const tools = await nativeGet(native, '/api/v1/mcp-servers/github/tools', wire.McpServerToolsResponse)
-  expect([...tools.tools].sort()).toEqual([...GITHUB_TOOLS].sort())
+  // The wire names are the server-qualified ones (spec line 2872 names github's
+  // tool `mcp_github_read`; line 137's `mcp_<server>_*` keys, C-7's
+  // `mcp_<server>_*` on add): the gateway prefixes every MCP tool with its
+  // server id, so the response never carries the bare edge-server names.
+  expect([...tools.tools].sort()).toEqual([...GITHUB_KEYS].sort())
   const patch: PermissionSettingsPatch = { policies: Object.fromEntries(GITHUB_KEYS.map((name) => [name, 'ask'])) }
   await nativeWrite(native, 'PATCH', '/api/v1/security/permissions', patch, wire.PermissionSettings)
 }
@@ -235,7 +239,14 @@ export async function missingContext7(native: SkillsToolsNative) {
   const reloaded = await postReloadWithBearer(native.gateway.baseURL, native.gateway.reloadBearer())
   expect(reloaded.status, 'native reload preserves degraded missing-ref service').toBe(200)
   const servers = await nativeGet(native, '/api/v1/mcp-servers', wire.McpServer.array())
-  expect(servers.find((s) => s.id === 'context7')?.status_reason).toBe('missing secret reference CONTEXT7_KEY')
+  // S-61 (spec lines 1852-1855): the notice shows the service's reason. The
+  // reason TEXT is the server's own (release behaviour, pkg/mcp/manager.go
+  // credential-resolution chain; the contract's status_reason description says
+  // "for example the missing secret reference" — illustrative, not literal),
+  // and for this Given state it names the missing ref.
+  const reason = servers.find((s) => s.id === 'context7')?.status_reason
+  expect(reason, 'S-61: the degraded service reports a reason').toBeTruthy()
+  expect(reason, 'S-61: the reason names the missing secret reference').toContain('CONTEXT7_KEY')
 }
 
 export async function grantMia(native: SkillsToolsNative, skills: string[]) {

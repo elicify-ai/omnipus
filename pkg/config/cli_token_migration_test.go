@@ -13,6 +13,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -271,7 +272,7 @@ func TestMigrateCLITokenOnDisk_MissingFile_NeverFabricates(t *testing.T) {
 	written, err := migrateCLITokenOnDisk(path)
 	assert.NoError(t, err)
 	assert.Nil(t, written, "no write occurred — the migration must not fabricate config.json")
-	if _, statErr := os.Stat(path); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("the migration must leave a missing config.json missing; stat err = %v", statErr)
 	}
 }

@@ -28,7 +28,7 @@ import { expect, type Locator, type Page } from '@playwright/test'
 import * as wire from '../../src/lib/api/generated/schemas'
 import type { McpServerUpdate, PermissionSettingsPatch, SessionCreateRequest, SkillInstallRequest } from '../../src/lib/api/generated/openapi-types'
 import {
-  test, GITHUB_TOOLS, GITHUB_KEYS, INSTALL_MARKDOWN, nativeGet, nativeWrite,
+  test, GITHUB_KEYS, INSTALL_MARKDOWN, nativeGet, nativeWrite,
   openPage, skillsToolsTab, disclose, inventory, localSkill, github, missingContext7, grantMia,
   workspaceFor, editAgent, consent, responseFor, saved, nativeProbeAgent,
   modelTurn, seedSearchDefault, type SkillsToolsNative,
@@ -448,12 +448,15 @@ test('F24 integration: real upload, review, category, Install, exact bytes and p
   expect((await grantAck).status()).toBe(200)
   const stored = await nativeGet(native, '/api/v1/agents/mia', wire.Agent)
   expect(stored.skills?.slice().sort()).toEqual([...new Set([...(mia.skills ?? []), 'f24-upload'])].sort())
-  // Generated Agent's static map carrier is {}; its runtime schema validates
-  // string values. Compare the whole map without indexing or inventing a type.
-  expect(stored.skill_grants).toEqual({
-    ...(mia.skill_grants ?? {}),
-    'f24-upload': expect.stringMatching(/\S+/),
-  })
+  // SD-30 §5.13a: every agent persist writes skill_grants wholesale from its
+  // own observation of <home>/skills — an installed granted name binds its
+  // folder's generation. The detail response's read-only binding surface is
+  // stale_skill_grants (F-9, skills-red-traceability line 1076: omitted when
+  // none is stale), so the binding itself is asserted on the persisted
+  // record, not on a response field no spec row promises.
+  expect(stored.stale_skill_grants, 'the fresh grant is bound to the current install, not stale').toBeUndefined()
+  const record = JSON.parse(fs.readFileSync(path.join(native.gateway.homeDir, 'entities', 'agents', `${mia.id}.json`), 'utf8')) as { skill_grants?: Record<string, string> }
+  expect(record.skill_grants?.['f24-upload'], 'SD-30 §5.13a: the persist bound the installed grant to a generation').toMatch(/\S+/)
   await page.getByTestId('agent-profile-sheet').getByRole('button', { name: /^Close/i }).click()
   await editAgent(page, native, ws.id, mia.id, mia.name); await page.getByTestId('tab-skills').click()
   await expect(page.getByTestId('skill-checkbox-f24-upload')).toBeChecked()
@@ -479,6 +482,6 @@ test('F24 integration: MCP Edit sends the exact native PATCH, waits for ACK and 
   await service(page, 'github').getByRole('button', { name: 'Edit github', exact: true }).click()
   await expect(panel.getByTestId('network-url')).toHaveValue(url)
   await panel.getByRole('button', { name: /^Close/i }).click()
-  expect((await nativeGet(native, '/api/v1/mcp-servers/github/tools', wire.McpServerToolsResponse)).tools.sort()).toEqual([...GITHUB_TOOLS].sort())
+  expect((await nativeGet(native, '/api/v1/mcp-servers/github/tools', wire.McpServerToolsResponse)).tools.sort()).toEqual([...GITHUB_KEYS].sort())
   expect(native.edge.mcpCalls).toContain('/github-edited:tools/list')
 })

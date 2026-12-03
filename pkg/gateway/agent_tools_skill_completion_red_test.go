@@ -171,7 +171,7 @@ func requireUnchangedFixtureFiles(t *testing.T, api *restAPI, beforeConfig []byt
 	recordPath := filepath.Join(api.homePath, "system", "known-builtin-skills.json")
 	afterRecord, err := os.ReadFile(recordPath)
 	if !recordExisted {
-		require.True(t, os.IsNotExist(err), "%s: the known-builtins record must not appear: %v", what, err)
+		require.ErrorIs(t, err, os.ErrNotExist, "%s: the known-builtins record must not appear: %v", what, err)
 		return
 	}
 	require.NoError(t, err, "%s: the known-builtins record must stay readable", what)

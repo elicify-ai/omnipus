@@ -150,7 +150,7 @@ func requireNothingWrittenByReader(t *testing.T, cfgPath, home string, beforeCon
 		"%s: config.json must be byte-identical — the reader writes nothing", what)
 	record, err := os.ReadFile(completionRecordPath(home))
 	if !recordExisted {
-		require.True(t, os.IsNotExist(err), "%s: the known-builtins record must not appear: %v", what, err)
+		require.ErrorIs(t, err, os.ErrNotExist, "%s: the known-builtins record must not appear: %v", what, err)
 		return
 	}
 	require.NoError(t, err, "%s: the known-builtins record must stay readable", what)
