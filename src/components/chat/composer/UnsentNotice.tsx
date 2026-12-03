@@ -22,7 +22,6 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { fetchAgents, fetchSessionDetail, fetchSessions, fetchWorkspaces, type Session } from '@/lib/api'
 import { ApiError } from '@/lib/api-error'
 import { logDiagnostic } from '@/lib/telemetry'
-import { FormError } from '@/components/ui/FormError'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { SEND_TEXT, currentSendCapability } from '@/lib/bound-send'
 import { subscribeConnectionEvents } from '@/lib/ws'
@@ -179,6 +178,12 @@ const OPEN_FAILED_TEXT = {
   refused: 'This chat could not be opened: the server answered with an error. Try again.',
   notConnected: 'This chat could not be opened: not connected. Try again when connected.',
 } as const
+
+/** #1936: why Open did not open the chat, on its own line under the buttons, announced once. */
+function OpenFailure({ message }: { message: string | null }) {
+  if (!message) return null
+  return <CalloutDescription role="alert" className="basis-full text-[var(--color-error)]">{message}</CalloutDescription>
+}
 
 function failureOf(state: OpenState | undefined): string | null {
   return state?.status === 'failed' ? state.message : null
@@ -414,7 +419,7 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
               <CalloutActions className="flex-wrap">
                 {row.actions.map((action, i) => renderAction(row, action, i === 0))}
               </CalloutActions>
-              <FormError error={failureOf(openStates[row.id])} />
+              <OpenFailure message={failureOf(openStates[row.id])} />
             </Callout>
           ))}
         </div>
