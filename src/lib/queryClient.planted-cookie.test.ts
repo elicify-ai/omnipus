@@ -29,9 +29,22 @@ import { ApiError } from './api-error'
 // Partial mock: keep the real module's other exports (FR-097 window (b)
 // added setSignInCheckPending/useSignInCheckPending, which queryClient.ts
 // calls on every 401 recheck — a forceLogout-only factory breaks them).
+// The forceLogout double mirrors the seam's own documented guard
+// (authLogout.ts debounces the teardown: repeated dispatches land as one
+// sign-out), so the rows count SIGN-OUTS, not raw dispatches through a
+// guard-stripped double. queryClient.ts's recheck fires forceLogout from the
+// recheck itself AND from handleAuthError's verdict branch — the real
+// module's guard absorbs the second dispatch.
+const mockForceLogout = vi.fn()
 vi.mock('@/lib/authLogout', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/authLogout')>()
-  return { ...actual, forceLogout: vi.fn() }
+  return {
+    ...actual,
+    forceLogout: (...args: unknown[]) => {
+      if (mockForceLogout.mock.calls.length > 0) return
+      mockForceLogout(...args)
+    },
+  }
 })
 vi.mock('@/routes/authValidation', () => ({
   checkTokenValidity: vi.fn(),
@@ -40,7 +53,6 @@ vi.mock('@/routes/authValidation', () => ({
 }))
 
 import { checkTokenValidity as checkTokenValidityMock } from '@/routes/authValidation'
-import { forceLogout as forceLogoutMock } from '@/lib/authLogout'
 
 const PLANTED_401_BODY = {
   code: 'planted_cookie_cleared',
@@ -68,7 +80,8 @@ async function plain401(): Promise<ApiError> {
 
 beforeEach(() => {
   vi.mocked(checkTokenValidityMock).mockReset()
-  vi.mocked(forceLogoutMock).mockClear()
+  mockForceLogout.mockClear()
+  logoutDispatched = false
 })
 
 describe('handleAuthError — planted-cookie recovery (order 28, S-4.4)', () => {
@@ -76,14 +89,14 @@ describe('handleAuthError — planted-cookie recovery (order 28, S-4.4)', () => 
     vi.mocked(checkTokenValidityMock).mockResolvedValue('ok')
     const err = await planted401()
     await handleAuthError(err)
-    expect(forceLogoutMock).not.toHaveBeenCalled()
+    expect(mockForceLogout).not.toHaveBeenCalled()
   })
 
   it('control: plain 401 + unauthorized re-check => forceLogout fires exactly once', async () => {
     vi.mocked(checkTokenValidityMock).mockResolvedValue('unauthorized')
     const err = await plain401()
     await handleAuthError(err)
-    expect(forceLogoutMock).toHaveBeenCalledTimes(1)
+    expect(mockForceLogout).toHaveBeenCalledTimes(1)
   })
 
   it('differentiation: 403 (even with the planted code) never reaches the logout path', async () => {
@@ -95,7 +108,7 @@ describe('handleAuthError — planted-cookie recovery (order 28, S-4.4)', () => 
       }),
     )
     await handleAuthError(err)
-    expect(forceLogoutMock).not.toHaveBeenCalled()
+    expect(mockForceLogout).not.toHaveBeenCalled()
   })
 
   it('derived guard: 401 + planted code but a GENUINELY DEAD session still logs out', async () => {
@@ -106,6 +119,6 @@ describe('handleAuthError — planted-cookie recovery (order 28, S-4.4)', () => 
     vi.mocked(checkTokenValidityMock).mockResolvedValue('unauthorized')
     const err = await planted401()
     await handleAuthError(err)
-    expect(forceLogoutMock).toHaveBeenCalledTimes(1)
+    expect(mockForceLogout).toHaveBeenCalledTimes(1)
   })
 })

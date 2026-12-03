@@ -35,6 +35,11 @@ import { render, screen, cleanup } from '@testing-library/react'
 const mockCheckTokenValidity = vi.fn<() => Promise<'ok' | 'unauthorized' | 'transient'>>()
 const mockResetTokenValidationCache = vi.fn()
 const mockForceLogout = vi.fn()
+// forceLogout's own guard (authLogout.ts) debounces the teardown: repeated
+// dispatches land as one sign-out. The double mirrors that documented seam
+// contract, so the rows count SIGN-OUTS, not raw dispatches through a
+// guard-stripped double. Reset per row in beforeEach.
+let logoutDispatched = false
 
 vi.mock('@/routes/authValidation', () => ({
   checkTokenValidity: () => mockCheckTokenValidity(),
@@ -46,7 +51,14 @@ vi.mock('@/routes/authValidation', () => ({
 // presentation is driven through the real subscription path.
 vi.mock('@/lib/authLogout', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/authLogout')>()
-  return { ...actual, forceLogout: () => mockForceLogout() }
+  return {
+    ...actual,
+    forceLogout: (...args: unknown[]) => {
+      if (logoutDispatched) return
+      logoutDispatched = true
+      mockForceLogout(...args)
+    },
+  }
 })
 
 import { handleAuthError } from '@/lib/queryClient'
@@ -58,8 +70,10 @@ import { ApiError } from '@/lib/api-error'
  * A REAL ApiError — handleAuthError rechecks only `err instanceof ApiError`
  * with status 401; any stand-in would be ignored outright.
  */
-function plain401(): ApiError {
-  return ApiError.fromResponse(
+// ApiError.fromResponse is async (api-error.ts): await it, or handleAuthError
+// receives a Promise, fails its `instanceof ApiError` check and never rechecks.
+async function plain401(): Promise<ApiError> {
+  return await ApiError.fromResponse(
     new Response(JSON.stringify({ error: 'authentication required' }), {
       status: 401,
       headers: { 'Content-Type': 'application/json' },
@@ -102,6 +116,7 @@ beforeEach(() => {
   mockCheckTokenValidity.mockReset()
   mockResetTokenValidationCache.mockReset()
   mockForceLogout.mockReset()
+  logoutDispatched = false
   mockCheckTokenValidity.mockResolvedValue('ok')
   // The planted-cookie recheck dedup key must not leak between rows.
   window.sessionStorage.clear()
@@ -117,7 +132,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   it('held: while the recheck runs, the surface shows its loading presentation and signs nobody out', async () => {
     const auth = await authReady()
     const d = deferred()
-    const pending = handleAuthError(plain401())
+    const pending = handleAuthError(await plain401())
     expect(auth.isSignInCheckPending(), 'the bounded checking-sign-in state is on').toBe(true)
     render(<QueryErrorState message={MESSAGE} testId="ws" />)
     expect(
@@ -135,7 +150,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   it('unauthorized: forceLogout fires once and the error message never paints', async () => {
     const auth = await authReady()
     const d = deferred()
-    const pending = handleAuthError(plain401())
+    const pending = handleAuthError(await plain401())
     expect(auth.isSignInCheckPending()).toBe(true)
     render(<QueryErrorState message={MESSAGE} testId="ws" />)
     expect(screen.queryByTestId('ws-checking')).not.toBeNull()
@@ -154,7 +169,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   it("valid (ok): nobody signs out and the query's own error shows", async () => {
     const auth = await authReady()
     const d = deferred()
-    const pending = handleAuthError(plain401())
+    const pending = handleAuthError(await plain401())
     d.resolve('ok')
     await pending
     expect(mockForceLogout).not.toHaveBeenCalled()
@@ -165,7 +180,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   it('transient: nobody signs out and the error shows', async () => {
     const auth = await authReady()
     const d = deferred()
-    const pending = handleAuthError(plain401())
+    const pending = handleAuthError(await plain401())
     d.resolve('transient')
     await pending
     expect(mockForceLogout).not.toHaveBeenCalled()
@@ -177,7 +192,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
     vi.useFakeTimers()
     const auth = await authReady()
     mockCheckTokenValidity.mockReturnValue(new Promise(() => {})) // never answers
-    const pending = handleAuthError(plain401())
+    const pending = handleAuthError(await plain401())
     expect(auth.isSignInCheckPending(), 'pending while the recheck waits').toBe(true)
     await vi.advanceTimersByTimeAsync(5_000) // the FR-097 recheck limit
     await pending
@@ -190,8 +205,8 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   it('a second 401 during the recheck coalesces into the one recheck and one verdict', async () => {
     const auth = await authReady()
     const d = deferred()
-    const first = handleAuthError(plain401())
-    const second = handleAuthError(plain401())
+    const first = handleAuthError(await plain401())
+    const second = handleAuthError(await plain401())
     expect(mockCheckTokenValidity, 'no stampede of validity checks').toHaveBeenCalledTimes(1)
     d.resolve('unauthorized')
     await Promise.all([first, second])
