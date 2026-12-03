@@ -11,7 +11,7 @@
 import { detectFormat, read } from 'javascript-excel/read'
 import type { Cell, CellValue, Color, ExcelWarning, Font, Style, Workbook } from 'javascript-excel'
 import { isDataLossWarning, isExcelError, resolveColor } from 'javascript-excel'
-import { FORMULA_BUDGET_MS, createWorkbookCalculation, decodeA1, formulaDisplayText } from './xlsxFormulaFill'
+import { FORMULA_BUDGET_MS, createWorkbookCalculation, decodeA1, fillMissingFormulaResults, formulaDisplayText } from './xlsxFormulaFill'
 import type { FormulaTextReason, XlsxCellInput, XlsxWorkbookInput } from './xlsxFormulaFill'
 import { UNAVAILABLE, applyColourRules, areasOf, isDrawnRule } from './xlsxColourRules'
 import type { Area, CellColours, CellPaint, ColourCell, ColourRule, SkipReason, Value } from './xlsxColourRules'
@@ -384,7 +384,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
   const unsupported = new Set<string>()
   const formulaTextBySheet: Array<Set<string>> = []
   workbook.sheets.forEach((sheet, si) => {
-    const filled = calculation.fillSheet(sheet.name)
+    const filled = fillMissingFormulaResults(input, sheet.name, { calculation })
     for (const [ref, value] of Object.entries(filled.values)) {
       const at = decodeA1(ref)
       if (!at) continue

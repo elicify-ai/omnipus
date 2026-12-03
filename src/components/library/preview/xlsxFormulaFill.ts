@@ -36,6 +36,10 @@
 //   - Volatile functions (NOW, TODAY, RAND, RANDBETWEEN) are calculated at
 //     preview time; their values are never stored (nothing is ever stored).
 
+// The package ships no types. This import brings ours along into every
+// TypeScript project that reaches this file, not only the one that includes
+// src/ (the tests project reaches it through OfficePreview's lazy import).
+import type {} from './fast-formula-parser'
 import FormulaParser from 'fast-formula-parser'
 import type { CellPosition, ParserRef, ParserValue, RangePosition } from 'fast-formula-parser'
 
@@ -113,6 +117,10 @@ export interface FormulaFillOptions {
   clock?: () => number
   /** Called once for every formula cell this pass calculates (any sheet). */
   onComputed?: (ref: string, sheet: string) => void
+  /** fillMissingFormulaResults only: fill the sheet within this calculation
+   *  (createWorkbookCalculation over the same input), sharing its results and
+   *  its budget; budgetMs, clock and onComputed are then the calculation's. */
+  calculation?: WorkbookCalculation
 }
 
 export type FormulaTextReason =
@@ -311,7 +319,7 @@ export function fillMissingFormulaResults(
   sheetName: string,
   options: FormulaFillOptions = {},
 ): FormulaFillResult {
-  return createWorkbookCalculation(input, options).fillSheet(sheetName)
+  return (options.calculation ?? createWorkbookCalculation(input, options)).fillSheet(sheetName)
 }
 
 /** Keeps the first few unexpected failures on the console, with where they
