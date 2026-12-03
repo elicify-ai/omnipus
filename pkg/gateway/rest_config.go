@@ -58,6 +58,12 @@ func (a *restAPI) getConfig(w http.ResponseWriter) {
 	}
 
 	redactConfigForWire(m)
+	// A start leaves the retired tool-loading keys in config.json (founder
+	// Q39 A); they are not read, so they are not served either. A
+	// case-variant tools section is carried through UnknownFields, and a GET
+	// body that echoed it would make the whole-config PUT round trip refuse
+	// by key name. Only the served copy changes; the file is left alone.
+	config.StripRetiredToolLoadingKeys(m)
 	addConfigEnvOverrides(m)
 	jsonOK(w, m)
 }

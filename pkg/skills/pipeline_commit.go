@@ -425,14 +425,9 @@ func copyRegularFile(src, dst string, exec bool) error {
 // frontmatterName matches the frontmatter `name:` line.
 var frontmatterName = regexp.MustCompile(`(?m)^name:[ \t]*[^\r\n]*`)
 
-// frontmatterDisplayName matches an indented `display_name:` line (the
-// Agent Skills `metadata.display_name` the loader prefers for the label), and
-// frontmatterMetadata the bare `metadata:` line that opens that map.
-var (
-	frontmatterDisplayName = regexp.MustCompile(`(?m)^([ \t]+)display_name:[ \t]*[^\r\n]*`)
-	frontmatterMetadata    = regexp.MustCompile(`(?m)^metadata:[ \t]*$`)
-	frontmatterMetadataKey = regexp.MustCompile(`(?m)^metadata:`)
-)
+// frontmatterDisplayName matches an indented `display_name:` line: the
+// Agent Skills `metadata.display_name` the loader prefers for the label.
+var frontmatterDisplayName = regexp.MustCompile(`(?m)^([ \t]+)display_name:[ \t]*[^\r\n]*`)
 
 // renameInstruction applies the copy's declared transform: the instruction
 // file's frontmatter `name` is rewritten to the destination slug, and so is
@@ -473,13 +468,11 @@ func rewriteFrontmatterName(raw []byte, to string) []byte {
 	return []byte(s[:loc[0]] + "name: " + to + s[loc[1]:])
 }
 
-// rewriteFrontmatterDisplayName sets the frontmatter's metadata.display_name
-// to the copy's slug. The loader labels a skill by display_name, then by the
-// Markdown H1, then by the slug, so a copy of a source without a display_name
-// still needs one, or the source's H1 would label it: it is added under an
-// existing block-style `metadata:` map, or as a new `metadata:` map at the end
-// of the frontmatter. A frontmatter that is not delimited, or whose metadata
-// is written in flow style, is left as it is.
+// rewriteFrontmatterDisplayName sets an existing metadata.display_name to
+// the copy's slug. The loader labels a skill by display_name, else by its
+// frontmatter name, which the copy already rewrites; so only a source that
+// carries a display_name needs this, and a source without one is copied
+// unchanged here.
 func rewriteFrontmatterDisplayName(raw []byte, to string) []byte {
 	s := string(raw)
 	if !strings.HasPrefix(s, "---") {
@@ -489,25 +482,13 @@ func rewriteFrontmatterDisplayName(raw []byte, to string) []byte {
 	if end < 0 {
 		return raw
 	}
-	front, rest := s[:3+end], s[3+end:]
-	if loc := frontmatterDisplayName.FindStringSubmatchIndex(front); loc != nil {
-		indent := front[loc[2]:loc[3]]
-		return []byte(front[:loc[0]] + indent + "display_name: " + to + front[loc[1]:] + rest)
-	}
-	if loc := frontmatterMetadata.FindStringIndex(front); loc != nil {
-		indent := "  "
-		if next := front[loc[1]:]; strings.HasPrefix(next, "\n") {
-			line := strings.SplitN(next[1:], "\n", 2)[0]
-			if trimmed := strings.TrimLeft(line, " \t"); trimmed != line && trimmed != "" {
-				indent = line[:len(line)-len(trimmed)]
-			}
-		}
-		return []byte(front[:loc[1]] + "\n" + indent + "display_name: " + to + front[loc[1]:] + rest)
-	}
-	if frontmatterMetadataKey.MatchString(front) {
+	front := s[:3+end]
+	loc := frontmatterDisplayName.FindStringSubmatchIndex(front)
+	if loc == nil {
 		return raw
 	}
-	return []byte(front + "\nmetadata:\n  display_name: " + to + rest)
+	indent := front[loc[2]:loc[3]]
+	return []byte(front[:loc[0]] + indent + "display_name: " + to + s[loc[1]:])
 }
 
 var shippedRevisions sync.Map
