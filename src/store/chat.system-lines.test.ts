@@ -41,7 +41,7 @@ import { useConnectionStore } from './connection'
 import { emptyHistoryFixture } from '../../tests/chat-history-paging/empty-history'
 import { makeBucketMessages } from './chat/messages'
 import type { ChatMessage } from './chat/types'
-import type { SystemLineFrame } from '@/lib/api/generated/asyncapi-types'
+import type { SystemLineFrame, SystemLine } from '@/lib/api/generated/asyncapi-types'
 
 const SID = 'system-line-sid'
 const OTHER = 'system-line-other-sid'
@@ -93,11 +93,11 @@ function seedBucket(sid: string, seedMessages: ChatMessage[] = []): void {
   })
 }
 
-function liveFrame(line: typeof STOP_LINE, seq = 41, sessionId = SID): SystemLineFrame {
+function liveFrame(line: SystemLine, seq = 41, sessionId = SID): SystemLineFrame {
   return { type: 'system_line', session_id: sessionId, seq, line }
 }
 
-function historyFrame(line: typeof STOP_LINE, sessionId = SID): SystemLineFrame {
+function historyFrame(line: SystemLine, sessionId = SID): SystemLineFrame {
   return { type: 'system_line', session_id: sessionId, history_origin: HISTORY_ORIGIN, line }
 }
 
