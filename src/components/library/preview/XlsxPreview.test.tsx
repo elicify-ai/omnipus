@@ -396,7 +396,7 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
       releaseA = res
     })
     const spy = await downloadSpy()
-    spy.mockImplementation(((ws: string, path: string) => {
+    spy.mockImplementation(((_ws: string, path: string) => {
       if (path === 'books/slow.xlsx') return gateA
       return Promise.resolve({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' })
     }) as typeof import('@/lib/api').downloadLibraryFileVersioned)

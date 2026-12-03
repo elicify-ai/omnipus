@@ -306,9 +306,17 @@ describe('applyColourRules — cellIs comparisons, boundaries, priority, stopIfT
     expect(r['D1'], '5 > 10 is false — no colour (the negative arm of the reference evaluation)').toBeUndefined()
   })
 
-  it('a non-numeric cell in a cellIs range matches nothing and crashes nothing', () => {
+  it('a text cell under a numeric cellIs rule IS coloured — text compares greater than any number (CA ruling 17:03Z)', () => {
+    // Chief Architect ruling 2026-12-03 17:03Z (office-preview Excel rulings):
+    // Excel treats ANY text as greater than any number, so the text 'late'
+    // satisfies greaterThanOrEqual 75 (priority 3, stopIfTrue) exactly the way
+    // C4/C5 do. A2's engine already does this; the row pins the ruling — and
+    // still proves a text cell crashes nothing.
     const r = applyColourRules(cColumnRules(), cells(['C1', 'late']))
-    expect(r['C1'], 'text does not satisfy a numeric comparison — no colour').toBeUndefined()
+    expect(r['C1'], 'text > any number: the >= 75 rule paints, stopIfTrue keeps the rest off').toEqual({
+      fill: 'C6EFCE',
+    })
+    expect(r['C1']?.font, 'that rule carries no font colour').toBeUndefined()
   })
 })
 
