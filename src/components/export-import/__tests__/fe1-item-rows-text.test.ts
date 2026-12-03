@@ -144,22 +144,60 @@ describe('agentKindLabel (B1 kind labels)', () => {
 })
 
 describe('outcome unknown (Part 3 "Outcome unknown", GB-14, BASE-S-29)', () => {
+  // Rows as the preview holds them: ref, open_target, requires.
+  const r = (ref: string, openTarget?: 'agent' | 'workspace' | 'skills' | 'mcp_servers', requires?: string[]) => ({
+    ref,
+    openTarget,
+    requires,
+  })
   it('places come from open_target: agent with a workspace name', () => {
-    expect(outcomeUnknownPlaces(['agent'], 'Research')).toEqual(['the Team of Research'])
+    expect(outcomeUnknownPlaces([r('agent:a', 'agent')], 'Research')).toEqual(['the Team of Research'])
   })
   it('agent without a workspace name: "your default workspace"', () => {
-    expect(outcomeUnknownPlaces(['agent'])).toEqual(['the Team of your default workspace'])
+    expect(outcomeUnknownPlaces([r('agent:a', 'agent')])).toEqual(['the Team of your default workspace'])
   })
   it('skills, MCP servers and workspace map to their spec places', () => {
-    expect(outcomeUnknownPlaces(['skills'])).toEqual(['Skills'])
-    expect(outcomeUnknownPlaces(['mcp_servers'])).toEqual(['Skills, MCP servers'])
-    expect(outcomeUnknownPlaces(['workspace'])).toEqual(['Workspaces'])
+    expect(outcomeUnknownPlaces([r('skill:s', 'skills')])).toEqual(['Skills'])
+    expect(outcomeUnknownPlaces([r('connector:m', 'mcp_servers')])).toEqual(['Skills, MCP servers'])
+    expect(outcomeUnknownPlaces([r('workspace:w', 'workspace')])).toEqual(['Workspaces'])
   })
   it('each place once, in first-appearance order; rows without a target add nothing', () => {
-    expect(outcomeUnknownPlaces(['skills', undefined, 'agent', 'skills', 'workspace', 'agent'], 'Research')).toEqual([
+    expect(
+      outcomeUnknownPlaces(
+        [
+          r('skill:s', 'skills'),
+          r('agent_memory:a/m'),
+          r('agent:a', 'agent'),
+          r('skill:t', 'skills'),
+          r('workspace:w', 'workspace'),
+          r('agent:b', 'agent'),
+        ],
+        'Research',
+      ),
+    ).toEqual(['Skills', 'the Team of Research', 'Workspaces'])
+  })
+  // spec-b6 RQ5 / F10: an agent that a bundled workspace row requires joins that
+  // workspace's team, so it is named under "Workspaces", never under the chosen workspace.
+  it('RQ5: agents of a bundled workspace team are named under Workspaces, not the chosen workspace', () => {
+    expect(
+      outcomeUnknownPlaces(
+        [r('workspace:w', 'workspace', ['agent:a', 'agent:b']), r('agent:a', 'agent'), r('agent:b', 'agent')],
+        'Research',
+      ),
+    ).toEqual(['Workspaces'])
+  })
+  it('RQ5: an agent outside the bundled team still names the chosen workspace', () => {
+    expect(
+      outcomeUnknownPlaces(
+        [r('agent:x', 'agent'), r('workspace:w', 'workspace', ['agent:a']), r('agent:a', 'agent')],
+        'Research',
+      ),
+    ).toEqual(['the Team of Research', 'Workspaces'])
+  })
+  it('RQ5: requires of a non-workspace row does not move an agent', () => {
+    expect(outcomeUnknownPlaces([r('skill:s', 'skills', ['agent:a']), r('agent:a', 'agent')], 'Research')).toEqual([
       'Skills',
       'the Team of Research',
-      'Workspaces',
     ])
   })
 

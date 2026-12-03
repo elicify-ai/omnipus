@@ -250,7 +250,7 @@ describe('ItemRows states (Part 3 "Catalog loading / empty / error")', () => {
 describe('ItemsOutcomeUnknown (Part 3 "Outcome unknown", BASE-S-29)', () => {
   it('a skill-only lost answer names Skills, offers Start over and no Import', () => {
     const onStartOver = vi.fn()
-    render(<ItemsOutcomeUnknown openTargets={['skills']} onStartOver={onStartOver} />)
+    render(<ItemsOutcomeUnknown rows={[{ ref: 'skill:s', openTarget: 'skills' }]} onStartOver={onStartOver} />)
     expect(screen.getByText(/Check Skills to see whether the items arrived\./)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /import/i })).toBeNull()
     expect(screen.queryByRole('button', { name: /cancel/i })).toBeNull()
@@ -259,7 +259,29 @@ describe('ItemsOutcomeUnknown (Part 3 "Outcome unknown", BASE-S-29)', () => {
   })
 
   it('an agent row names the Team of the chosen workspace', () => {
-    render(<ItemsOutcomeUnknown openTargets={['agent', 'skills']} teamWorkspaceName="Research" onStartOver={() => {}} />)
+    render(<ItemsOutcomeUnknown
+        rows={[
+          { ref: 'agent:a', openTarget: 'agent' },
+          { ref: 'skill:s', openTarget: 'skills' },
+        ]}
+        teamWorkspaceName="Research"
+        onStartOver={() => {}}
+      />)
     expect(screen.getByText(/Check the Team of Research and Skills to see whether the items arrived\./)).toBeInTheDocument()
+  })
+
+  it('RQ5: a bundled workspace team is named under Workspaces, never the chosen workspace', () => {
+    render(
+      <ItemsOutcomeUnknown
+        rows={[
+          { ref: 'workspace:w', openTarget: 'workspace', requires: ['agent:a'] },
+          { ref: 'agent:a', openTarget: 'agent' },
+        ]}
+        teamWorkspaceName="Research"
+        onStartOver={() => {}}
+      />,
+    )
+    expect(screen.getByText(/Check Workspaces to see whether the items arrived\./)).toBeInTheDocument()
+    expect(screen.queryByText(/Research/)).toBeNull()
   })
 })
