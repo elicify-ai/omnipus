@@ -130,7 +130,7 @@ func (h *WSHandler) notifyQuestionCard(set *askuser.PendingSet) {
 
 // taskNotifier turns a task execution's start or outcome into its centre entry
 // (§6, §8.1): R2 (every configured account), target the task with the run id
-// when a run record exists. A later done run resolves the task's open
+// and the run's session id when a run record exists (§7.6). A later done run resolves the task's open
 // task_failed entry, and the next successful Calendar run resolves its
 // schedule_failed entry.
 func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCfg func() *config.Config) agent.TaskNotificationFunc {
@@ -158,13 +158,18 @@ func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCf
 			slog.Error("task: notification kind has no task producer; no centre entry", "task_id", ev.TaskID, "kind", kind)
 			return
 		}
+		target := notifications.Target{
+			Screen: notifications.ScreenTask, WorkspaceID: ev.WorkspaceID, TaskID: ev.TaskID, RunID: ev.RunID,
+		}
+		if ev.RunID != "" {
+			// §7.6: run_id and session_id travel together, only when a run exists.
+			target.SessionID = ev.SessionID
+		}
 		deliverNotifications(emitter, store.Notify(notifications.Event{
-			Kind:  kind,
-			Title: title,
-			Body:  ev.Cause,
-			Target: notifications.Target{
-				Screen: notifications.ScreenTask, WorkspaceID: ev.WorkspaceID, TaskID: ev.TaskID, RunID: ev.RunID,
-			},
+			Kind:        kind,
+			Title:       title,
+			Body:        ev.Cause,
+			Target:      target,
 			CoalesceKey: key,
 			WorkspaceID: ev.WorkspaceID,
 			AgentID:     ev.AgentID,
