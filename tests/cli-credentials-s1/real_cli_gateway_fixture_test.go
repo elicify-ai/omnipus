@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/programs"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/elicify-ai/omnipus/tests/testutil/programstore"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
@@ -144,7 +145,7 @@ func newRealGatewayFixture(t *testing.T, bin string) *realGatewayFixture {
 		Users: []config.UserConfig{{Username: "s1-real-person", PasswordHash: string(hash)}}}}
 	cfg.Agents.Defaults.Home = filepath.Join(home, "agents")
 	cfg.Sandbox.Mode = "off"
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	body, err := os.ReadFile(bin)
 	require.NoError(t, err)
 	localBinDir := filepath.Join(home, "bin")

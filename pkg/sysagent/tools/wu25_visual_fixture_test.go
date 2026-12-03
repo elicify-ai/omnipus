@@ -14,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,12 +38,12 @@ func newWU25Harness(t *testing.T) *wu25Harness {
 	cfg := config.DefaultConfig()
 	coreagent.SeedConfig(cfg)
 	configPath := filepath.Join(home, "config.json")
-	require.NoError(t, config.SaveConfig(configPath, cfg))
+	require.NoError(t, cfgfile.Save(configPath, cfg))
 	h := &wu25Harness{home: home, cfg: cfg}
 	h.deps = &systools.Deps{
 		Home: home, ConfigPath: configPath,
-		GetCfg:           func() *config.Config { return cfg },
-		SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(configPath, c) },
+		GetCfg:             func() *config.Config { return cfg },
+		UpdateConfigLocked: cfgfile.UpdateLocked(configPath, func() *config.Config { return cfg }),
 	}
 	h.reopen(t)
 	return h

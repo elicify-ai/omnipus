@@ -2,7 +2,7 @@
 // Structural CSS proof only: physical 390px/14px-root boxes, overlap and sentence
 // presentation still require the independent browser lane. No synthetic geometry.
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { parse } from 'postcss'
 import type { DefaultModel } from '@/lib/api/generated/openapi-types'
@@ -60,6 +60,25 @@ it('T5-3 GREEN control — the actual Connect a provider action has the coarse c
   await userEvent.click(action)
   expect(await screen.findByRole('dialog', { name: 'Connect a provider' })).toBeVisible()
   expect(t.writes()).toEqual([])
+})
+
+// C-22 row 6 moved the tool-permission and skill-trust controls to Skills &
+// Tools (settings spec line 423: the Protection notice names Skills & Tools
+// "with a link there"; line 569: the controls leave Settings); the notice's
+// "Skills & Tools" link is the only inline anchor the move left behind, so it
+// carries the same FR-070/U5-3 inline-link touch contract as the Limits links
+// above.
+it('T5-3 — the real Protection moved-permissions Skills & Tools link has its own coarse touch area', async () => {
+  const t = transportG1()
+  sectionG1('protection')
+  const notice = await screen.findByTestId('protection-moved-permissions')
+  const link = within(notice).getByRole('link', { name: 'Skills & Tools' })
+  expect(link.tagName, 'guidance is still a real anchor').toBe('A')
+  expect(link).toHaveAttribute('href', '/skills')
+  expect(t.writes()).toEqual([])
+  const contract = inlineTouchU5(await compiledCssU5([link]), link)
+  console.info(`T5-3 Protection moved-permissions link: ${JSON.stringify(contract)}`)
+  expect(contract.pass, 'FR-070/T5-3: the Protection notice link needs both token-sized coarse dimensions on an inline box, or its OWN matching coarse pseudo hit area (data-inline-touch + relative)').toBe(true)
 })
 
 const token = ':root { --target-touch-minimum:44px }'

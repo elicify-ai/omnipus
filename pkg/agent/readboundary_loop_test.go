@@ -311,6 +311,8 @@ func TestReadBoundary_AutoPolicyMatrix(t *testing.T) {
 		require.True(t, ok)
 		inst.Tools.Unregister("delete_task")
 		inst.Tools.Register(&autoStubTool{name: "delete_task"})
+		// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+		offerToolLevels(lt.al.GetConfig(), "delete_task")
 		lt.approver.onRequest = func(req PolicyApprovalReq) {
 			if req.ToolName == "delete_task" {
 				lt.al.SessionModes().Set(req.SessionID, false)

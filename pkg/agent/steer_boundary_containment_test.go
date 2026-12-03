@@ -77,6 +77,11 @@ func allowProbeTool(t *testing.T, al *AgentLoop, tool tools.Tool) {
 			})
 		}
 	}
+	// C-6: the probe needs a stored Full level or the fresh-install starting
+	// level leaves it Hidden, the offer gate refuses its call with
+	// tool_not_offered, and the boundary this fixture exists to exercise is
+	// never reached.
+	offerToolLevels(al.GetConfig(), tool.Name())
 }
 
 // launchAndAwaitSteeredChild launches and dispatches a steered child of root, and

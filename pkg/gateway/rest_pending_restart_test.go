@@ -23,7 +23,7 @@ import (
 
 // withAdminCtx returns a request with an authenticated *config.UserConfig
 // injected into context. Separate from the withAdminRole helper in
-// rest_tool_policies_test.go to avoid a duplicate declaration (both live in
+// rest_permissions_tool_policies_test.go to avoid a duplicate declaration (both live in
 // package gateway). Under the single-user model there is no role to
 // inject — the handlers this feeds (e.g. HandlePendingRestart) are called
 // directly in these tests, bypassing the RequireNotBypass gate entirely, so

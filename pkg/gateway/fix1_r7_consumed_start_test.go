@@ -14,9 +14,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/channels"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // CR-T2-R7-01 / R7-A02: actual writer readiness precedes the continuation.
@@ -99,9 +99,9 @@ func TestConnectTool_ConsumedOwnStartReportsActualDisposition(t *testing.T) {
 			release := func() { once.Do(func() { close(resume) }) }
 			d := &systools.Deps{
 				Home: f.f1277.home, ConfigPath: f.f1277.configPath, GetCfg: f.al.GetConfig, MutateConfig: f.al.MutateConfig,
-				SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(f.f1277.configPath, c) },
-				LockConfigWrites: func() func() { unlock := lockConfigWrites(f.svc); return func() { unlock(); close(saved); <-resume } },
-				PairingAttempts:  f.svc.ChannelManager.PairingAttempts, CredStore: f.svc.credStore,
+				UpdateConfigLocked: cfgfile.UpdateLocked(f.f1277.configPath, f.al.GetConfig),
+				LockConfigWrites:   func() func() { unlock := lockConfigWrites(f.svc); return func() { unlock(); close(saved); <-resume } },
+				PairingAttempts:    f.svc.ChannelManager.PairingAttempts, CredStore: f.svc.credStore,
 				CommitPairing: f.al.CommitPairing, ReleasePairing: f.al.ReleasePairing, PairingAttemptState: f.al.PairingAttemptState,
 				PublishPairingProgress: f.al.PublishPairingProgress, SettlePairing: f.al.SettlePairing,
 				WaitForReloadFunc: func() error { return waitForReload(f.al, f.svc.reloadOutcome) },

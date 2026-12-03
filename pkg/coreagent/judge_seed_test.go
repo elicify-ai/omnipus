@@ -16,21 +16,24 @@ import (
 
 // judgeAllowedTools is the Judge's exact seeded verifier-role allow-set
 // (ADR-052 R3-2/FR-011/FR-012/FR-033): read-only file inspection plus the
-// verifier-scoped inspect_session tool, plus ToolSearch and Skill — the two
-// structural floors every agent gets (CLAUDE.md constraint 6; ADR-072 D1) so
-// it can reach any tiered (lazy/search-only) tool or any skill's content at
-// all, applying even to a System Agent — and, as of ADR-081 D11, grep
-// (FR-009's founder ruling: explicit allow for every agent tier including
-// system agents; a natural extension of the Judge's existing read_file/
-// list_directory grant, not a new capability class). Every other static
-// builtin name must resolve to explicit deny. Skills r15 §10 deliberately adds
-// get_skill Allow everywhere, including hidden engine agents.
+// verifier-scoped inspect_session tool, plus ToolSearch — the structural
+// floor every agent gets (CLAUDE.md constraint 6) so it can reach any tiered
+// (lazy/search-only) tool at all, applying even to a System Agent — and, as
+// of ADR-081 D11, grep (FR-009's founder ruling: explicit allow for every
+// agent tier including system agents; a natural extension of the Judge's
+// existing read_file/list_directory grant, not a new capability class).
+// `Skill` is deliberately absent: it has no permission of its own
+// (Skills & Tools C-6, permission_fixed), and no core-agent seed writes a
+// per-agent `Skill` value (C-21; frozen spec lines 481 and 2589) — the
+// reach into skills' content comes from the global ceiling instead. Every
+// other static builtin name must resolve to explicit deny. Skills r15 §10
+// deliberately adds get_skill Allow everywhere, including hidden engine
+// agents.
 var judgeAllowedTools = map[string]bool{
 	"read_file":       true,
 	"list_directory":  true,
 	"inspect_session": true,
 	"ToolSearch":      true,
-	"Skill":           true,
 	// r17 FR-143 / 7.12.1: every agent may read any agent with get_agent,
 	// the Judge included (founder: "everyone").
 	"get_agent": true,
@@ -88,6 +91,14 @@ func TestSeed_JudgeSystemAgent(t *testing.T) {
 	pol := j.Tools.Builtin.Policies
 	catalog := coreagent.AllStaticToolNames()
 	for _, name := range catalog {
+		if name == "Skill" {
+			// C-21 (frozen spec lines 481 and 2589): no core-agent seed
+			// writes a per-agent `Skill` value — `Skill` has no permission
+			// of its own (C-6, permission_fixed). Its absence is the oracle.
+			_, stored := pol["Skill"]
+			assert.False(t, stored, "C-21: the Judge seed must not write a per-agent `Skill` value")
+			continue
+		}
 		p, ok := pol[name]
 		require.Truef(t, ok, "Judge policy must enumerate tool %q (Constraint #6, no default fallback)", name)
 		if judgeAllowedTools[name] {
@@ -171,6 +182,14 @@ func TestSeed_JudgeExactSetReEnforced(t *testing.T) {
 	pol := j.Tools.Builtin.Policies
 	catalog := coreagent.AllStaticToolNames()
 	for _, name := range catalog {
+		if name == "Skill" {
+			// C-21 (frozen spec lines 481 and 2589): no seed writes a
+			// per-agent `Skill` value, so re-enforcement has nothing to
+			// restore for it — assert the absence instead.
+			_, stored := pol["Skill"]
+			assert.False(t, stored, "C-21: re-enforcement must not write a per-agent `Skill` value")
+			continue
+		}
 		if judgeAllowedTools[name] {
 			assert.Equalf(t, config.ToolPolicyAllow, pol[name],
 				"tampered verifier-set tool %q must be re-enforced back to allow", name)

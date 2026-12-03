@@ -72,7 +72,7 @@ func TestReadImage_HistoryAndDeliveryRegression(t *testing.T) {
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "unknown-vision-model"}
 	cfg.Agents.Defaults.MaxToolIterations = 4
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Home: home}}
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg) // Discovery is not this test's subject: read_file must be offered on turn 1.
 
 	imageBytes := boundaryPNG(t, 32, 24)
 	imagePath := filepath.Join(home, "private-page.png")
@@ -231,7 +231,7 @@ func TestReadImage_InterruptedTurnDoesNotPersistInspection(t *testing.T) {
 	cfg.Agents.Defaults.Home = home
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "unknown-vision-model"}
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Home: home}}
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg, "boundary_inspection") // Discovery is not this test's subject: the stub must be offered on turn 1.
 	provider := &interruptedInspectionProvider{started: make(chan struct{})}
 	msgBus := bus.NewMessageBus()
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
@@ -289,7 +289,7 @@ func TestReadImage_ProviderImageRejectionStaysIncomplete(t *testing.T) {
 	cfg.Agents.Defaults.Home = home
 	cfg.Agents.Defaults.DefaultModel = config.DefaultModel{Model: "unknown-vision-model"}
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Home: home}}
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg, "boundary_inspection") // Discovery is not this test's subject: the stub must be offered on turn 1.
 	provider := &rejectingInspectionProvider{}
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
 	imageBytes := boundaryPNG(t, 32, 24)

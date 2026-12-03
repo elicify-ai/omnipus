@@ -127,6 +127,12 @@ func wu4OriginHarness(t *testing.T, midTurn bool) (*secretWakeAcceptanceFixture,
 	}
 	policy.Policies[wu4OriginProbeName] = "allow"
 	agent.StoreToolPolicy(&policy)
+	// Skills & Tools C-6, D7 row 9: the probe is a registered stub outside the
+	// catalog, so with no stored level the compressed request omits it and the
+	// offer gate refuses the call. The fixture's subject is input-origin
+	// provenance, not discovery — the base fixture's fresh-install levels gain
+	// the probe at Full so every P0-d/transcript test here observes real turns.
+	offerToolLevels(f.al.GetConfig(), wu4OriginProbeName)
 	registerAgent(t, f.al, f.home, "noah", p)
 	return f, p, probe
 }

@@ -319,44 +319,63 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 	// Route env secrets into the encrypted credential store instead of
 	// writing them into config.json in plaintext — the same mechanism
 	// add_mcp_server (the tool) already uses (mcpEnvCredKey, "mcp_<name>_<key>").
-	// A partial failure here (some keys stored, one fails) leaves orphaned but
-	// harmless credential entries and no config write — no dangling ref is
-	// possible.
-	var envRefs map[string]string
+	// Issue #638: header values are credentials too; only their NAMES land in
+	// config.json, under header_refs. The reference names are deterministic,
+	// so the change writes them; the store writes run in a BeforeRename step
+	// inside the config.json lock (Skills & Tools C-19, W5-01), after the
+	// change and the skill-list check. A partial failure there (some keys
+	// stored, one fails) leaves orphaned but harmless credential entries and
+	// no config write — no dangling ref is possible.
+	var envRefs, headerRefs map[string]string
 	if req.Env != nil && len(*req.Env) > 0 {
 		envRefs = make(map[string]string, len(*req.Env))
-		for key, value := range *req.Env {
-			credKey := mcpEnvCredKey(req.Name, key)
-			if _, err := a.storeCredential(credKey, value); err != nil {
-				slog.Error("rest: add mcp server: store env credential", "server", req.Name, "env_key", key, "error", err)
-				jsonServerFailure(w, http.StatusInternalServerError, "could not store an env credential", err)
-				return
-			}
-			envRefs[key] = credKey
+		for key := range *req.Env {
+			envRefs[key] = mcpEnvCredKey(req.Name, key)
 		}
 	}
-	// Issue #638: header values (Authorization, Proxy-Authorization, Cookie,
-	// and any other request header the operator sets) are credentials — they
-	// go to the encrypted credential store exactly like env values above, and
-	// only their NAMES land in config.json, under header_refs. The literal
-	// headers block this used to write (`entry["headers"] = *req.Headers`) is
-	// gone: persisting the values there was the #638 leak. Same partial-
-	// failure semantics as env: a mid-loop store failure leaves earlier
-	// entries stored but harmless (no config write happens) and 500s.
-	var headerRefs map[string]string
 	if req.Headers != nil && len(*req.Headers) > 0 {
 		headerRefs = make(map[string]string, len(*req.Headers))
-		for key, value := range *req.Headers {
-			credKey := mcpHeaderCredKey(req.Name, key)
-			if _, err := a.storeCredential(credKey, value); err != nil {
-				logsafeError("rest: add mcp server: store header credential", "server", req.Name, "header", key, "error", err)
-				jsonErr(w, http.StatusInternalServerError, fmt.Sprintf("could not store header credential %q: %v", key, err))
-				return
-			}
-			headerRefs[key] = credKey
+		for key := range *req.Headers {
+			headerRefs[key] = mcpHeaderCredKey(req.Name, key)
 		}
 	}
-	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
+	// storedEnv and storedHeaders hold only the credentials the step wrote,
+	// for the name-collision cleanup below.
+	storedEnv := map[string]string{}
+	storedHeaders := map[string]string{}
+	var credFailure func()
+	storeCredentials := func(map[string]any) error {
+		if req.Env != nil {
+			for key, value := range *req.Env {
+				credKey := envRefs[key]
+				if _, err := a.storeCredential(credKey, value); err != nil {
+					slog.Error("rest: add mcp server: store env credential", "server", req.Name, "env_key", key, "error", err)
+					credFailure = func() { jsonServerFailure(w, http.StatusInternalServerError, "could not store an env credential", err) }
+					return err
+				}
+				storedEnv[key] = credKey
+			}
+		}
+		if req.Headers != nil {
+			for key, value := range *req.Headers {
+				credKey := headerRefs[key]
+				if _, err := a.storeCredential(credKey, value); err != nil {
+					logsafeError("rest: add mcp server: store header credential", "server", req.Name, "header", key, "error", err)
+					credFailure = func() {
+						jsonErr(w, http.StatusInternalServerError, fmt.Sprintf("could not store header credential %q: %v", key, err))
+					}
+					return err
+				}
+				storedHeaders[key] = credKey
+			}
+		}
+		return nil
+	}
+	// Skills & Tools C-19 lock order: the loaded tool policies are read
+	// before the config.json writer lock; the change calls no agent-loop
+	// accessor.
+	loadedPolicies := a.agentLoop.GetConfig().Sandbox.ToolPolicies
+	if err := a.safeUpdateConfigJSONWithSteps(func(m map[string]any) error {
 		tools, _ := m["tools"].(map[string]any)
 		if tools == nil {
 			tools = map[string]any{}
@@ -381,50 +400,21 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 		// installs). PATCH/delete deliberately do NOT touch this flag: turning
 		// MCP off globally is a separate, explicit action.
 		mcp["enabled"] = true
-		entry := map[string]any{
-			"enabled": true,
-			"type":    transport,
-		}
-		// Write the correct config field for each transport so the MCP manager
-		// (pkg/mcp/manager.go ConnectServer) can connect: stdio uses cfg.Command,
-		// sse/http use cfg.URL.
-		switch transport {
-		case "stdio":
-			entry["command"] = *req.Command
-		case "sse", "http":
-			entry["url"] = *req.Url
-		}
-		if req.Args != nil && len(*req.Args) > 0 {
-			entry["args"] = *req.Args
-		}
-		// Env is deliberately never persisted here — envRefs (credential-store
-		// references, resolved to real values only in memory at connect time by
-		// pkg/mcp.ResolveServerEnvRefs) is the only place a value from this
-		// request's env lands. This keeps addMCPServer's on-disk shape
-		// identical to add_mcp_server's (the tool).
-		if len(envRefs) > 0 {
-			entry["env_refs"] = envRefs
-		}
-		if req.EnvFile != nil && *req.EnvFile != "" {
-			entry["env_file"] = *req.EnvFile
-		}
-		// Issue #638: only the ref NAMES are persisted; the values live in
-		// the encrypted credential store (written above the closure). The
-		// literal `entry["headers"] = *req.Headers` write is deleted — that
-		// plaintext persistence was the leak the issue closes.
-		if len(headerRefs) > 0 {
-			entry["header_refs"] = headerRefs
-		}
-		servers[req.Name] = entry
+		servers[req.Name] = mcpServerCreateEntry(req, transport, envRefs, headerRefs)
+		coverNewMCPServiceJSON(m, loadedPolicies, req.Name)
 		return nil
-	}); err != nil {
+	}, storeCredentials); err != nil {
+		if credFailure != nil {
+			credFailure()
+			return
+		}
 		if strings.Contains(err.Error(), "already exists") {
 			// Race-guard fired: a same-named server was created concurrently,
 			// between the pre-check above and this write. Roll back any env
 			// credentials this (rejected) request wrote above — leaving them
 			// in place would hijack the credentials of the server that won
 			// the race, exactly the bug this fix closes.
-			for envKey, credKey := range envRefs {
+			for envKey, credKey := range storedEnv {
 				if delErr := a.removeStoredCredential(credKey); delErr != nil {
 					slog.Warn("rest: add mcp server: name-collision race — failed to roll back env credential",
 						"server", req.Name, "env_key", envKey, "cred_key", credKey, "error", delErr)
@@ -433,7 +423,7 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 			// Same rollback for #638's header credentials: a rejected create
 			// must not leave its header secrets stored under the winning
 			// server's deterministic keys.
-			for headerName, credKey := range headerRefs {
+			for headerName, credKey := range storedHeaders {
 				if delErr := a.removeStoredCredential(credKey); delErr != nil {
 					logsafeWarn("rest: add mcp server: name-collision race — failed to roll back header credential",
 						"server", req.Name, "header", headerName, "cred_key", credKey, "error", delErr)
@@ -456,26 +446,67 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 		slog.Warn("rest: add mcp server: live reconcile failed", "server", req.Name, "error", err)
 	}
 	cancel()
-	// Map the transport string to the generated enum value for the response.
-	var respTransport gen.McpServerTransport
-	switch transport {
-	case "sse":
-		respTransport = gen.McpServerTransportSse
-	case "http":
-		respTransport = gen.McpServerTransportHttp
-	default:
-		respTransport = gen.McpServerTransportStdio
-	}
 	status, toolCount, reason := a.mcpLiveStatus(req.Name)
 	resp := gen.McpServer{
 		Id:           req.Name,
 		Name:         req.Name,
-		Transport:    respTransport,
+		Transport:    mcpResponseTransport(transport),
 		Status:       status,
 		StatusReason: mcpStatusReason(status, reason),
 		ToolCount:    toolCount,
 	}
 	jsonCreated(w, resp)
+}
+
+// mcpServerCreateEntry builds the config.json entry of a new server.
+func mcpServerCreateEntry(req gen.McpServerCreate, transport string, envRefs, headerRefs map[string]string) map[string]any {
+	entry := map[string]any{
+		"enabled": true,
+		"type":    transport,
+	}
+	// Write the correct config field for each transport so the MCP manager
+	// (pkg/mcp/manager.go ConnectServer) can connect: stdio uses cfg.Command,
+	// sse/http use cfg.URL.
+	switch transport {
+	case "stdio":
+		entry["command"] = *req.Command
+	case "sse", "http":
+		entry["url"] = *req.Url
+	}
+	if req.Args != nil && len(*req.Args) > 0 {
+		entry["args"] = *req.Args
+	}
+	// Env is deliberately never persisted here — envRefs (credential-store
+	// references, resolved to real values only in memory at connect time by
+	// pkg/mcp.ResolveServerEnvRefs) is the only place a value from this
+	// request's env lands. This keeps addMCPServer's on-disk shape
+	// identical to add_mcp_server's (the tool).
+	if len(envRefs) > 0 {
+		entry["env_refs"] = envRefs
+	}
+	if req.EnvFile != nil && *req.EnvFile != "" {
+		entry["env_file"] = *req.EnvFile
+	}
+	// Issue #638: only the ref NAMES are persisted; the values live in
+	// the encrypted credential store (written by the BeforeRename step).
+	// The literal `entry["headers"] = *req.Headers` write is deleted — that
+	// plaintext persistence was the leak the issue closes.
+	if len(headerRefs) > 0 {
+		entry["header_refs"] = headerRefs
+	}
+	return entry
+}
+
+// mcpResponseTransport maps a stored transport string to the generated enum
+// value of the response; anything but sse and http is stdio.
+func mcpResponseTransport(transport string) gen.McpServerTransport {
+	switch transport {
+	case "sse":
+		return gen.McpServerTransportSse
+	case "http":
+		return gen.McpServerTransportHttp
+	}
+	return gen.McpServerTransportStdio
 }
 
 // validateMCPServerTransportFields enforces the per-transport field rules for a
@@ -537,21 +568,31 @@ func mcpURLSchemeValid(rawURL string) bool {
 // encrypted credential store, keyed by the deterministic mcp_<server>_<envKey>
 // ("mcp_<name>_<key>") — extracted verbatim from patchMCPServer for the
 // gocyclo budget (gate finding T1); merge semantics unchanged.
-func (a *restAPI) routeEnvCredentialsThroughStore(serverID string, current *config.MCPServerConfig, env map[string]string) error {
-	if current.EnvRefs == nil {
-		current.EnvRefs = make(map[string]string, len(env))
-	}
+//
+// Skills & Tools C-19 (W5-01): bindEnvCredentialRefs is the pure part that
+// runs in the change; this store part runs in a BeforeRename step.
+func (a *restAPI) routeEnvCredentialsThroughStore(serverID string, env map[string]string) error {
 	for key, value := range env {
 		credKey := mcpEnvCredKey(serverID, key)
 		if _, credErr := a.storeCredential(credKey, value); credErr != nil {
 			return fmt.Errorf("store env credential %q: %w", key, credErr)
 		}
-		current.EnvRefs[key] = credKey
+	}
+	return nil
+}
+
+// bindEnvCredentialRefs points each provided env key of current at its
+// deterministic credential reference and drops its literal value.
+func bindEnvCredentialRefs(serverID string, current *config.MCPServerConfig, env map[string]string) {
+	if current.EnvRefs == nil {
+		current.EnvRefs = make(map[string]string, len(env))
+	}
+	for key := range env {
+		current.EnvRefs[key] = mcpEnvCredKey(serverID, key)
 		if current.Env != nil {
 			delete(current.Env, key)
 		}
 	}
-	return nil
 }
 
 // replaceMCPServerHeaderCredentials implements PATCH's replacement semantics
@@ -564,17 +605,11 @@ func (a *restAPI) routeEnvCredentialsThroughStore(serverID string, current *conf
 // snapshotted first; the returned snapshots restore the pre-request store if
 // the surrounding config write fails. On error, the snapshots accumulated so
 // far are returned together with the error so the caller can roll back.
-func (a *restAPI) replaceMCPServerHeaderCredentials(serverID string, current *config.MCPServerConfig, newHeaders map[string]string) ([]credValueSnapshot, error) {
-	// No summed capacity hint: len+len can overflow (CodeQL
-	// go/allocation-size-overflow); the map grows fine unsized.
-	oldNames := make(map[string]struct{})
-	for name := range current.Headers {
-		oldNames[name] = struct{}{}
-	}
-	for name := range current.HeaderRefs {
-		oldNames[name] = struct{}{}
-	}
-
+//
+// Skills & Tools C-19 (W5-01): bindHeaderCredentialRefs is the pure part
+// that runs in the change and returns oldNames; this store part runs in a
+// BeforeRename step.
+func (a *restAPI) replaceMCPServerHeaderCredentials(serverID string, oldNames map[string]struct{}, newHeaders map[string]string) ([]credValueSnapshot, error) {
 	var snaps []credValueSnapshot
 	for name, value := range newHeaders {
 		credKey := mcpHeaderCredKey(serverID, name)
@@ -601,7 +636,22 @@ func (a *restAPI) replaceMCPServerHeaderCredentials(serverID string, current *co
 			return snaps, fmt.Errorf("delete header credential %q: %w", name, derr)
 		}
 	}
+	return snaps, nil
+}
 
+// bindHeaderCredentialRefs replaces current's header set with refs to the
+// deterministic credential keys of newHeaders (current.Headers cleared) and
+// returns the header names current had before.
+func bindHeaderCredentialRefs(serverID string, current *config.MCPServerConfig, newHeaders map[string]string) map[string]struct{} {
+	// No summed capacity hint: len+len can overflow (CodeQL
+	// go/allocation-size-overflow); the map grows fine unsized.
+	oldNames := make(map[string]struct{})
+	for name := range current.Headers {
+		oldNames[name] = struct{}{}
+	}
+	for name := range current.HeaderRefs {
+		oldNames[name] = struct{}{}
+	}
 	current.HeaderRefs = nil
 	if len(newHeaders) > 0 {
 		current.HeaderRefs = make(map[string]string, len(newHeaders))
@@ -610,7 +660,7 @@ func (a *restAPI) replaceMCPServerHeaderCredentials(serverID string, current *co
 		}
 	}
 	current.Headers = nil
-	return snaps, nil
+	return oldNames
 }
 
 // deleteMCPServer handles DELETE /api/v1/mcp-servers/{id}. Removes the server
@@ -633,6 +683,9 @@ func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id str
 	// exactly like its env secrets below — after the config write confirms.
 	var removedHeaderRefs map[string]string
 	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
+		// The change runs once, inside the config.json lock; start from a
+		// clean state anyway so the captured results come from that run only.
+		found, removedEnvRefs, removedHeaderRefs = false, nil, nil
 		tools, _ := m["tools"].(map[string]any)
 		if tools == nil {
 			return nil
@@ -904,12 +957,19 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 	// the error branch below can restore the store regardless of where the
 	// failure hit (gate finding SF2); empty for the 422 and 404 paths.
 	var headerSnapshots []credValueSnapshot
+	// The change binds the deterministic references (pure); the store work
+	// runs in a BeforeRename step inside the config.json lock (C-19 W5-01).
+	var envToStore map[string]string
+	var oldHeaderNames map[string]struct{}
+	replaceHeaders := false
 
 	// errMCPNotFound is returned ONLY by the closure when the server id is absent,
 	// so the dispatch below can distinguish a genuine 404 from a config I/O/parse
 	// failure (e.g. unreadable or corrupt config.json) that aborts safeUpdateConfigJSON
 	// before the closure runs — those must surface as 500, not a misleading 404.
-	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
+	if err := a.safeUpdateConfigJSONWithSteps(func(m map[string]any) error {
+		envToStore, oldHeaderNames, replaceHeaders = nil, nil, false
+		mcpPatchValidationMsg = ""
 		tools, _ := m["tools"].(map[string]any)
 		if tools == nil {
 			return errMCPNotFound
@@ -937,27 +997,12 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 			return fmt.Errorf("unmarshal existing entry: %w", uerr)
 		}
 
-		// Merge only the fields that the caller provided (non-nil pointer).
 		// req.Env is handled separately, below the transport-consistency
 		// validation, so a validation failure never leaves an orphaned
 		// credential-store write behind (see the Env block's own comment).
-		if req.Enabled != nil {
-			current.Enabled = *req.Enabled
-		}
-		if req.Command != nil {
-			current.Command = *req.Command
-		}
-		if req.Url != nil {
-			current.URL = *req.Url
-		}
-		if req.Args != nil {
-			current.Args = *req.Args
-		}
-		if req.EnvFile != nil {
-			current.EnvFile = *req.EnvFile
-		}
 		// req.Headers is handled in the credential block below (issue #638):
 		// values go to the encrypted store, only names land in config.json.
+		mergeMCPServerUpdate(&current, req)
 
 		// Transport-consistency on the MERGED result (transport itself is immutable
 		// via PATCH): stdio uses command (no url); sse/http use url (no command).
@@ -987,9 +1032,8 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 		// in this PATCH, and any pre-existing EnvRefs entries for other keys,
 		// are left untouched.
 		if req.Env != nil && len(*req.Env) > 0 {
-			if envErr := a.routeEnvCredentialsThroughStore(id, &current, *req.Env); envErr != nil {
-				return envErr
-			}
+			bindEnvCredentialRefs(id, &current, *req.Env)
+			envToStore = *req.Env
 		}
 
 		// Issue #638, gate findings SF1+SF2: a non-nil `headers` field
@@ -1007,11 +1051,8 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 		// surviving header names — a wire-shape addition that needs a contract
 		// edit, deferred (architect F3).
 		if req.Headers != nil {
-			var credErr error
-			headerSnapshots, credErr = a.replaceMCPServerHeaderCredentials(id, &current, *req.Headers)
-			if credErr != nil {
-				return fmt.Errorf("replace header credentials: %w", credErr)
-			}
+			oldHeaderNames = bindHeaderCredentialRefs(id, &current, *req.Headers)
+			replaceHeaders = true
 		}
 
 		// Rebuild the map entry from the updated struct so the JSON shape is
@@ -1039,14 +1080,32 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 			mcpSection["enabled"] = true
 		}
 		return nil
+	}, func(map[string]any) error {
+		if envToStore != nil {
+			if envErr := a.routeEnvCredentialsThroughStore(id, envToStore); envErr != nil {
+				return envErr
+			}
+		}
+		if replaceHeaders {
+			var credErr error
+			headerSnapshots, credErr = a.replaceMCPServerHeaderCredentials(id, oldHeaderNames, *req.Headers)
+			if credErr != nil {
+				return fmt.Errorf("replace header credentials: %w", credErr)
+			}
+		}
+		return nil
 	}); err != nil {
 		// Gate finding SF2: the credential store may already hold THIS
 		// request's new values even though the config write failed — restore
-		// the pre-request store state before answering. A no-op for the 422
-		// and 404 paths (nothing is written before validation/lookup).
-		if rerr := a.rollbackCredValueSnapshots(headerSnapshots); rerr != nil {
-			err = fmt.Errorf("%w; credential-store rollback also failed: %v "+
-				"(a stored header secret may now differ from before this request)", err, rerr)
+		// the pre-request store state before answering, only when the write
+		// was not committed (C-19 commit point). A no-op for the 422 and 404
+		// paths (the step runs after the change).
+		var refreshErr *configRefreshError
+		if !errors.As(err, &refreshErr) {
+			if rerr := a.rollbackCredValueSnapshots(headerSnapshots); rerr != nil {
+				err = fmt.Errorf("%w; credential-store rollback also failed: %v "+
+					"(a stored header secret may now differ from before this request)", err, rerr)
+			}
 		}
 		if mcpPatchValidationMsg != "" {
 			jsonErr(w, http.StatusUnprocessableEntity, mcpPatchValidationMsg)
@@ -1070,25 +1129,70 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 	}
 	cancel()
 
-	transport := gen.McpServerTransportStdio
-	switch updatedEntry.Type {
-	case "sse":
-		transport = gen.McpServerTransportSse
-	case "http":
-		transport = gen.McpServerTransportHttp
-	}
 	enabled := updatedEntry.Enabled
 	status, toolCount, reason := a.mcpLiveStatus(id)
 	resp := gen.McpServer{
 		Id:           id,
 		Name:         id,
-		Transport:    transport,
+		Transport:    mcpResponseTransport(updatedEntry.Type),
 		Status:       status,
 		StatusReason: mcpStatusReason(status, reason),
 		ToolCount:    toolCount,
 		Enabled:      &enabled,
 	}
 	jsonOK(w, resp)
+}
+
+// mergeMCPServerUpdate merges into current only the plain fields the PATCH
+// provided (non-nil pointer); env and headers are not merged here.
+func mergeMCPServerUpdate(current *config.MCPServerConfig, req gen.McpServerUpdate) {
+	if req.Enabled != nil {
+		current.Enabled = *req.Enabled
+	}
+	if req.Command != nil {
+		current.Command = *req.Command
+	}
+	if req.Url != nil {
+		current.URL = *req.Url
+	}
+	if req.Args != nil {
+		current.Args = *req.Args
+	}
+	if req.EnvFile != nil {
+		current.EnvFile = *req.EnvFile
+	}
+}
+
+// coverNewMCPServiceJSON writes the global key mcp_<server>_* = ask for a
+// newly added service when no global key covers it (Skills & Tools C-7,
+// C-18), as add_mcp_server does. Covered means covered by the loaded
+// global map or by the stored one; a broader operator rule such as
+// mcp_*: deny writes nothing.
+func coverNewMCPServiceJSON(m map[string]any, loaded map[string]string, server string) {
+	sandbox, _ := m["sandbox"].(map[string]any)
+	stored, _ := sandbox["tool_policies"].(map[string]any)
+	storedValues := make(map[string]string, len(stored))
+	for k, v := range stored {
+		if s, ok := v.(string); ok {
+			storedValues[k] = s
+		}
+	}
+	plan := config.PlanMCPServiceCoverage(loaded, []string{server})
+	storedPlan := config.PlanMCPServiceCoverage(storedValues, []string{server})
+	for key, policy := range plan {
+		if _, uncovered := storedPlan[key]; !uncovered {
+			continue
+		}
+		if sandbox == nil {
+			sandbox = map[string]any{}
+			m["sandbox"] = sandbox
+		}
+		if stored == nil {
+			stored = map[string]any{}
+			sandbox["tool_policies"] = stored
+		}
+		stored[key] = policy
+	}
 }
 
 // writeMCPConfigSaveFailure answers a failed config save of an MCP server

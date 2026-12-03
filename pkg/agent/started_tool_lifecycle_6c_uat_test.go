@@ -205,6 +205,8 @@ func Test6cUAT_UD16_f_AskDispatchKeepsOneRecordThroughPendingRunningDone(t *test
 	var allowOnce, releaseOnce sync.Once
 	tool := &uat6cParkedTool{entered: make(chan map[string]any, 1), release: release}
 	inst.Tools.Register(tool)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "uat6c_approved_tool")
 	registered, ok := inst.Tools.Get(uat6cAskTool)
 	require.True(t, ok)
 	require.Same(t, tool, registered)

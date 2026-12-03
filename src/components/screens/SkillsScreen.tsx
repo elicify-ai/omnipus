@@ -50,6 +50,11 @@ import { ScreenHeader } from '@/components/layout/ScreenHeader'
 import { CATEGORY_LABELS } from '@/lib/toolCategories'
 import { formatDateTime } from '@/lib/dateFormat'
 
+/**
+ * @deprecated Retired by Skills & Tools spec C-22 row 6: SkillsToolsPage is the /skills
+ * screen; skill More actions and service management moved there. No production
+ * caller is left; only tests still import this, and they are retired with it.
+ */
 export function SkillsScreen() {
   const { addToast } = useUiStore()
   const queryClient = useQueryClient()
@@ -258,6 +263,13 @@ export function SkillsScreen() {
                       </Badge>
                     </div>
                     <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-1)]">{skill.description}</p>
+                    {/* S-80 / FR-063: an unreadable skill stays listed with its reason. */}
+                    {skill.load_error && (
+                      <p className="mt-[var(--space-1)] text-[length:var(--type-caption-size)]">
+                        <span className="font-medium text-[var(--color-error)]">Cannot load</span>
+                        <span className="text-[var(--color-muted)]">{`: ${skill.load_error}`}</span>
+                      </p>
+                    )}
                     <div className="flex items-center gap-[var(--space-2-5)] mt-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
                       {skill.author && <span>by {skill.author}</span>}
                       {skill.agent_assignment && <span>→ {skill.agent_assignment}</span>}

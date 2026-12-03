@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
@@ -25,10 +26,10 @@ type officeSecurityApproval struct{ kinds []string }
 // Only the independent no-kernel command approval may be accepted. A path
 // widening request is DENIED, so an absent/broken stored path grant cannot
 // be hidden by the UI edge granting a new one during the write control.
-func (a *officeSecurityApproval) RequestShellApproval(_ context.Context, _, _, _, _, _ string, args map[string]any) (bool, string, bool) {
+func (a *officeSecurityApproval) RequestShellApproval(_ context.Context, _, _, _, _, _ string, args map[string]any) (bool, string, time.Duration) {
 	kind, _ := args["adr092_kind"].(string)
 	a.kinds = append(a.kinds, kind)
-	return kind == "no_sandbox_ask", "path widening denied by fixture", false
+	return kind == "no_sandbox_ask", "path widening denied by fixture", 0 // denial carries no grant duration
 }
 
 func (officeSecurityAuto) ResolveShellMode(context.Context, string, string) tools.ShellMode {

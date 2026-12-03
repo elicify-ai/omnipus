@@ -26,6 +26,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // DESIGN.md sections 4/6 (#1725, option 2a) require a two-second reload,
@@ -137,7 +138,7 @@ func newPlanReload1725Harness(t *testing.T, heldOwner, heldJudge bool) *planRelo
 	// window setting, rather than bypassing the real turn-admission checks.
 	window := 128000
 	seed.Context.DefaultContextWindow = &window
-	require.NoError(t, config.SaveConfig(path, seed))
+	require.NoError(t, cfgfile.Save(path, seed))
 	creds := newUnlockedStore(t, home)
 	cfg, err := config.LoadConfigWithStore(path, creds)
 	require.NoError(t, err)

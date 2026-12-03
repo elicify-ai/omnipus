@@ -92,6 +92,8 @@ func TestADR090_MCPUnboundDuringApprovalNeverDispatches(t *testing.T) {
 	defer loop.Close()
 	stub := &adr090CountingMCP{namedStubTool: namedStubTool{name: name}}
 	loop.RegisterTool(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(loop.GetConfig(), stub.Name())
 	for _, id := range loop.GetRegistry().ListAgentIDs() {
 		agent, _ := loop.GetRegistry().GetAgent(id)
 		agent.StoreToolPolicy(&tools.ToolPolicyCfg{GlobalPolicies: map[string]config.ToolPolicy{name: config.ToolPolicyAsk}, MCPServers: []config.AgentMCPServerBinding{{ID: "connector"}}})

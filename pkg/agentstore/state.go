@@ -214,6 +214,7 @@ func (s *Store) ReadState(id string) (state *State, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("agentstore: read state %q: %w", id, err)
 	}
+	s.normalizeRead(state.Agent)
 	return state, nil
 }
 
@@ -347,9 +348,7 @@ func (s *Store) MutateStateWithAgentMD(id, expectedRevision string, mutate func(
 			result.PersistenceStatus = PersistenceComplete
 			result.Revision = actual.Revision
 			updated = actual.Agent
-			if s.notifier != nil {
-				s.notifier.AgentUpserted(id, updated)
-			}
+			s.notifyWritten(id, updated)
 			return nil
 		})
 	})
@@ -468,9 +467,7 @@ func (s *Store) CreateState(id string, agent *config.AgentConfig, soul string) (
 				return readErr
 			}
 			result.PersistenceStatus, result.Revision = PersistenceComplete, actual.Revision
-			if s.notifier != nil {
-				s.notifier.AgentUpserted(id, agent)
-			}
+			s.notifyWritten(id, agent)
 			return nil
 		})
 	})

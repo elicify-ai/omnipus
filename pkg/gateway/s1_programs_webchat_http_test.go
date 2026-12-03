@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/programs"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,7 +34,7 @@ func TestS1ProgramsWebChat_FreshOnboarding(t *testing.T) {
 			require.NoError(t, err)
 			// Same first-run default snapshot that is persisted before the
 			// onboarding handler edits it. Never assign WebChatAllowed here.
-			require.NoError(t, config.SaveConfig(path, fresh))
+			require.NoError(t, cfgfile.Save(path, fresh))
 			messages := bus.NewMessageBus()
 			t.Cleanup(messages.Close)
 			loop := mustAgentLoop(t, fresh, messages, &restMockProvider{})

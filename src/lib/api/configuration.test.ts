@@ -130,8 +130,13 @@ const mutationCases = [
   { name: 'workspace creation', resource: workspaceResource, save: () => createWorkspace({ name: 'Team' }) },
   { name: 'workspace update', resource: workspaceResource, save: () => updateWorkspace('ws', { revision, description: 'Updated' }) },
   { name: 'graph update', resource: { revision, workspace_id: 'ws', edges: [], default_depth: 10 }, save: () => updateWorkspaceDelegation('ws', { revision, edges: [] }) },
-  { name: 'tool update', resource: { revision, override_names: [], config: { builtin: { policies: { bash: 'allow' } } }, tools: [] }, save: () => updateAgentTools('mia', { revision, override_names: [], config: { builtin: { policies: { bash: 'allow' } } } }) },
-  { name: 'skill installation', resource: { has_local_changes: false, revision, id: 'skill', name: 'skill', description: 'Test skill', version: '1', author: 'Elicify', verified: false, status: 'active' }, save: () => installSkillBySlug('skill') },
+  { name: 'tool update', resource: { revision, override_names: [], config: { builtin: { policies: { bash: 'allow' } } }, tools: [], skill_entries: [] }, save: () => updateAgentTools('mia', { revision, override_names: [], config: { builtin: { policies: { bash: 'allow' } } } }) },
+  // skill_entries on the PUT /agents/{id}/tools response and category +
+  // trust_approved on the Skill response are REQUIRED members of the
+  // generated contract (src/lib/api/generated/schemas.ts: AgentToolsResponse,
+  // SkillCategory enum — 'uncategorised' is its neutral member); fixtures
+  // come from the contract, never from observed output.
+  { name: 'skill installation', resource: { has_local_changes: false, revision, id: 'skill', name: 'skill', description: 'Test skill', version: '1', author: 'Elicify', verified: false, status: 'active', category: 'uncategorised', trust_approved: false }, save: () => installSkillBySlug('skill') },
 ]
 
 describe.each(mutationCases)('$name state handling', ({ resource, save }) => {

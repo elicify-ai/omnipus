@@ -9,11 +9,39 @@ package fileutil
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 )
+
+// ErrAfterCommit marks an error that happened after WriteFileAtomic's rename
+// replaced the target: the new bytes are in place. Callers that track a
+// commit point (config.UpdateConfigFile) classify it as saved.
+var ErrAfterCommit = errors.New("fileutil: error after the file was replaced")
+
+var (
+	writeFault       atomic.Pointer[func(path string, data []byte) error]
+	afterRenameFault atomic.Pointer[func(path string) error]
+)
+
+// SetWriteFaultForTest makes WriteFileAtomic call f first, before any temp
+// file exists. A non-nil error fails the write with nothing created; f may
+// block to park a writer. Tests only (Skills & Tools test seam).
+func SetWriteFaultForTest(f func(path string, data []byte) error) (restore func()) {
+	prev := writeFault.Swap(&f)
+	return func() { writeFault.Store(prev) }
+}
+
+// SetAfterRenameFaultForTest makes WriteFileAtomic call f right after the
+// rename replaced the target. Its error is returned wrapped so that
+// errors.Is(err, ErrAfterCommit) holds. Tests only.
+func SetAfterRenameFaultForTest(f func(path string) error) (restore func()) {
+	prev := afterRenameFault.Swap(&f)
+	return func() { afterRenameFault.Store(prev) }
+}
 
 // WriteFileAtomic atomically writes data to a file using a temp file + rename pattern.
 //
@@ -51,6 +79,11 @@ import (
 //	// Public readable file
 //	err := utils.WriteFileAtomic("public.txt", data, 0o644)
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	if f := writeFault.Load(); f != nil && *f != nil {
+		if err := (*f)(path, data); err != nil {
+			return fmt.Errorf("fileutil: write %q: %w", path, err)
+		}
+	}
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)
@@ -114,6 +147,13 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}
+	// The target now holds the new bytes; the temp path no longer exists.
+	cleanup = false
+	if f := afterRenameFault.Load(); f != nil && *f != nil {
+		if err := (*f)(path); err != nil {
+			return fmt.Errorf("%w: %q: %w", ErrAfterCommit, path, err)
+		}
+	}
 
 	// Sync directory to ensure rename is durable.
 	// This prevents the renamed file from disappearing after a crash.
@@ -123,9 +163,6 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 		}
 		dirFile.Close()
 	}
-
-	// Success: skip cleanup (file was renamed, no temp to remove)
-	cleanup = false
 	return nil
 }
 

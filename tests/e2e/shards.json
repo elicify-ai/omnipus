@@ -97,7 +97,6 @@
         "tests/e2e/chat-header-narrow.spec.ts",
         "tests/e2e/connectors-programs.spec.ts",
         "tests/e2e/programs.spec.ts",
-        "tests/e2e/security-tools.spec.ts",
         "tests/e2e/side-panel-expand-multitab.spec.ts",
         "tests/e2e/sidebar.spec.ts",
         "tests/e2e/skills.spec.ts",
@@ -234,12 +233,14 @@
       ]
     },
     {
-      "_comment": "Chat links (chat-links spec TDD row 22). One render spec; kept off the solo list and off the ~6-spec render shards.",
+      "_comment": "Chat links (TDD row 22), Skills & Tools (#1963 order 31) and the design-system browser checks of the five Skills & Tools surfaces (fix round 4, Part G). Three render specs, with both Skills & Tools specs on private native gateways/scripted external edges; top up this smallest same-character shard rather than the ~6-spec render shards. Kept off the solo list.",
       "group": "ui-chat-links",
       "key_slot": "a",
       "port": 6084,
       "specs": [
-        "tests/e2e/chat-links.spec.ts"
+        "tests/e2e/chat-links.spec.ts",
+        "tests/e2e/skills-tools.spec.ts",
+        "tests/e2e/skills-tools-surfaces.spec.ts"
       ]
     },
     {

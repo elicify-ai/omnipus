@@ -352,7 +352,7 @@ describe('FR-017 — with the Save bar visible, Save changes is the only gold bu
     expectOutlined(screen.getByTestId('connect-provider-btn'), 'Connect a provider')
   })
 
-  it('a modal sheet keeps its own single gold primary while the bar shows (ruling 2026-11-21, FR-017); the page actions and the inline search panel are outlined', async () => {
+  it('a modal sheet keeps its own single gold primary while the bar shows (ruling 2026-11-21, FR-017); the page actions are outlined', async () => {
     renderProvidersBody()
     await changeDefaultModel()
 
@@ -377,10 +377,15 @@ describe('FR-017 — with the Save bar visible, Save changes is the only gold bu
     await userEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByTestId('voice-key-sheet')).not.toBeInTheDocument())
 
-    // The search key panel opens INSIDE the page without blocking it: it is
-    // page, and is demoted with the bar showing (FR-017).
-    await userEvent.click(screen.getByTestId('addkey-brave'))
-    expectOutlined(await screen.findByTestId('save-brave'), 'the search panel’s Save key')
+    // The search key panel was this case's inline page panel; C-22 row 5
+    // (spec line 538, R30a at spec lines 24 and 907) moves web search out of
+    // Settings → Providers to the Skills & Tools page, whose "Web & Search"
+    // opens it inside a Sheet — a modal surface on a page that has no
+    // Settings Save bar. No inline key panel remains on any Settings screen
+    // (ProvidersSection.tsx header: "FR-009 Sheet slide-out for config AND
+    // connect (no inline expand)"), so FR-017's inline-panel clause is
+    // vacuous here; the page promise below ("Save changes alone keeps gold")
+    // carries the case.
     // The provider row's own primary action (Edit on a connected row,
     // Configure on an unconfigured one) is a page action, demoted with the
     // bar showing.
@@ -461,8 +466,10 @@ describe('FR-017 — with the Save bar visible, Save changes is the only gold bu
     expectGold(await within(sheet).getByTestId('save-deepgram'), 'the voice sheet’s Save key')
     await userEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }))
     await waitFor(() => expect(screen.queryByTestId('voice-key-sheet')).not.toBeInTheDocument())
-    await userEvent.click(screen.getByTestId('addkey-brave'))
-    expectGold(await screen.findByTestId('save-brave'), 'the search panel’s Save key')
+    // The search key panel that used to close this case moved to the Skills &
+    // Tools page's "Web & Search" Sheet (C-22 row 5, spec line 538; R30a) —
+    // no inline panel is left on Providers to keep gold here, so the
+    // no-demotion premise rides on the page actions and the voice sheet.
     expectGold(screen.getByTestId('connect-provider-btn'), 'Connect a provider')
     // The premise: no bar, so no demotion scope.
     expect(screen.queryByRole('button', { name: /save changes/i })).not.toBeInTheDocument()

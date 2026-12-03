@@ -119,6 +119,10 @@ func chatLinksShowLoop(t *testing.T, provider *testutil.ScenarioProvider) (*agen
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(tools.NewShowToUserTool(config.OmnipusHomeDir(), false, tools.NewShowToUserRateLimiter(nil)))
+	// Skills & Tools C-6, D7 row 9: show_to_user starts Hidden on a fresh
+	// install, while this row's subject is the bound-connection turn forward,
+	// not discovery — the fixture offers it at Full.
+	offerToolLevels(al.GetConfig(), tools.ShowToUserToolName)
 	for _, id := range al.GetRegistry().ListAgentIDs() {
 		inst, ok := al.GetRegistry().GetAgent(id)
 		if !ok {
