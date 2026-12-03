@@ -14,6 +14,7 @@ package gateway
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -157,15 +158,24 @@ func (a *restAPI) stageInstallReview(w http.ResponseWriter, slug, skillsRoot, st
 		jsonServerFailure(w, http.StatusInternalServerError, "could not start the review", err)
 		return
 	}
-	replaces := false
+	// The installed target is inspected without following links (CodeQL
+	// #3324): a linked skill folder, or a SKILL.md link that does not resolve
+	// inside the skill, is refused here with the code the later checks use.
+	replaces, err := skills.InstalledInstructionEntry(skillsRoot, slug)
 	hasLocal := false
-	if _, statErr := os.Stat(filepath.Join(skillsRoot, slug, "SKILL.md")); statErr == nil {
-		replaces = true
-		if hasLocal, err = readListedSkillLocalChanges(skillsRoot, slug); err != nil {
-			_ = os.RemoveAll(stageDir)
-			jsonServerFailure(w, http.StatusInternalServerError, "could not read the installed skill", err)
+	if err == nil && replaces {
+		hasLocal, err = readListedSkillLocalChanges(skillsRoot, slug)
+	}
+	if err != nil {
+		_ = os.RemoveAll(stageDir)
+		var ce *skills.ChangeError
+		if errors.As(err, &ce) && (errors.Is(ce.Code, skills.ErrSaveCheckFailed) || errors.Is(ce.Code, skills.ErrSkillInstructionUnresolved)) {
+			status, _ := skillRefusalStatus(ce.Code)
+			jsonErrCode(w, status, ce.Text, ce.Code.Error())
 			return
 		}
+		jsonServerFailure(w, http.StatusInternalServerError, "could not read the installed skill", err)
+		return
 	}
 	rv := &installReview{
 		id: id, slug: slug, stageDir: stageDir, revision: revision,
