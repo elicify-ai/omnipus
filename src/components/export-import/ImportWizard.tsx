@@ -50,7 +50,8 @@ import {
 import { ImportFileStep } from './ImportFileStep'
 import { ImportPreviewStep } from './ImportPreviewStep'
 import { ImportConfirmStep } from './ImportConfirmStep'
-import { ImportResultStep, ImportUndoneResult } from './ImportResultStep'
+import { ImportUndoneResult } from './ImportResultStep'
+import { ImportResultWithUndo } from './ImportResultUndo'
 
 export const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
 export const RESULT_ADDRESS_NOTICE = 'This link shows an import result only in the tab where the import ran.'
@@ -60,7 +61,7 @@ type ImportView =
   | { kind: 'reloading'; stagingId: string }
   | { kind: 'preview'; preview: PackageImportPreview }
   | { kind: 'confirm'; preview: PackageImportPreview }
-  | { kind: 'result'; result: PackageImportResult; workspaceName: string }
+  | { kind: 'result'; result: PackageImportResult; workspaceName: string; stagingId: string }
   | { kind: 'undone'; removed: PackageImportRemovedAgent[] }
   | { kind: 'finished'; summary: ImportRecordResult; workspaceId?: string }
   | { kind: 'uncertain'; workspaceId?: string }
@@ -328,15 +329,16 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             })
             held.current = null
             go(
-              { kind: 'result', result, workspaceName },
+              { kind: 'result', result, workspaceName, stagingId: view.preview.staging_id },
               { wizard: 'import', step: 'result', staging_id: view.preview.staging_id },
             )
           }}
         />
       )}
       {view.kind === 'result' && (
-        <ImportResultStep
+        <ImportResultWithUndo
           result={view.result}
+          stagingId={view.stagingId}
           workspaceName={view.workspaceName}
           onOpenTeam={() => {
             const workspaceId = view.result.created[0]?.workspace_id
@@ -347,6 +349,9 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             const workspaceId = view.result.created[0]?.workspace_id
             if (workspaceId) void openChat(workspaceId, agentId)
           }}
+          onStartOver={startOver}
+          // The import is undone: a reload of this Result address must not show the finished summary.
+          onUndone={clearImportRecord}
         />
       )}
       {view.kind === 'undone' && <ImportUndoneResult removed={view.removed} onStartOver={startOver} />}

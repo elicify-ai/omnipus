@@ -189,10 +189,12 @@ function itemsWere(n: number): string {
   return n === 1 ? '1 item was' : `${n} items were`
 }
 
-/** spec-b8 "Undo window": the date in the person's local form (never the wire string). */
+/** spec-b8 "Undo window", in the wireframe date form ("10 Dec 2026"; never the wire string). */
 export function undoUntilText(iso: string): string {
   const date = new Date(iso)
-  return `You can undo this import until ${Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString()}.`
+  if (Number.isNaN(date.getTime())) return `You can undo this import until ${iso}.`
+  const day = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return `You can undo this import until ${day}.`
 }
 
 /** spec-b8 "Undo button / confirm", naming the number of items (B8R-27). */
