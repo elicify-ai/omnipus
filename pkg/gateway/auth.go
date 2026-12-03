@@ -58,6 +58,9 @@ type AuthResult struct {
 	// token. Person-only routes that refuse every token read it through
 	// sessionCookieAuthContextKey (tool-parity spec r17 §3.3, row 9.23).
 	ViaSessionCookie bool
+	// BrowserSession is the sign-in of the set the cookie proved (#1096);
+	// set exactly when ViaSessionCookie is.
+	BrowserSession *middleware.BrowserSessionMatch
 }
 
 // resolveBearerIdentity resolves a raw bearer token (already stripped of the
@@ -185,8 +188,8 @@ func checkBearerAuth(ctx context.Context, w http.ResponseWriter, r *http.Request
 		// Bearer branch above unaffected. Fail-closed: no cookie, or a
 		// present-but-invalid one, falls through to the same 401 the
 		// missing-Bearer case always returned.
-		if user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users); err == nil && user != nil {
-			return AuthResult{Authenticated: true, User: user, ViaSessionCookie: true}
+		if m, err := middleware.ResolveBrowserSession(r, cfg.Gateway.Users); err == nil && m != nil {
+			return AuthResult{Authenticated: true, User: m.User, ViaSessionCookie: true, BrowserSession: m}
 		}
 		// ADR-094 FR-015 (review F5): the planted-cookie guard found a
 		// duplicated reserved cookie, already stamped the clear lines and

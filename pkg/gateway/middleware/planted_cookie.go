@@ -252,51 +252,61 @@ func distinctSessionCookieValues(r *http.Request) []string {
 }
 
 // genuineSessionResend returns the cookie to re-send after the clear lines:
-// the presented omnipus-session value that validates against a user's
-// SessionTokenHash, with that session's ORIGINAL expiry (session_issued_at +
-// SessionCookieMaxAge) as an absolute Expires and NO Max-Age (a jar counts
+// the presented omnipus-session value that proves a live browser sign-in of
+// the set (#1096 FR-086), with that sign-in's ORIGINAL expiry (its issued_at
+// + SessionCookieMaxAge) as an absolute Expires and NO Max-Age (a jar counts
 // Max-Age from receipt, so it could outlive the original expiry — security
-// review CWE-613). The expiry is checked with a clock read AFTER the bcrypt
-// work. It returns nil — clear only — when the verification budget
-// (plantedResendMaxComparisons) would be exceeded, when no value validates,
-// when more than one distinct value validates, when the session has no
-// parseable issue time (issued before the field existed), when the original
-// expiry has passed, or on a cross-site subresource request (the same request
-// ResolveUserFromCookie refuses to evaluate). It never mints.
+// review CWE-613).
+//
+// Candidates are verified by their secrets, never by the id alone: each
+// distinct value costs at most one compare (its id's entry, or the legacy
+// entry for an unprefixed value), and the request's compares are priced
+// BEFORE any is spent — over plantedResendMaxComparisons means clear only
+// with no compare at all (FR-093). It returns nil — clear only — when no
+// value verifies, when more than one distinct value verifies, when the
+// sign-in has expired (clock read AFTER the bcrypt work) or was ended, or on
+// a cross-site subresource request (the same request ResolveUserFromCookie
+// refuses to evaluate, FR-094). It never mints.
 func genuineSessionResend(r *http.Request, users []config.UserConfig, now func() time.Time) *http.Cookie {
 	if IsCrossSiteSubresourceRequest(r) {
 		return nil
 	}
 	candidates := distinctSessionCookieValues(r)
-	hashed := 0
-	for i := range users {
-		if !users[i].SessionTokenHash.IsZero() {
-			hashed++
+	sets := BrowserSessions.setsFor(users)
+	cost := 0
+	for _, value := range candidates {
+		for _, set := range sets {
+			cost += config.BrowserSessionCandidates(set.sessions, value)
 		}
 	}
-	if len(candidates)*hashed > plantedResendMaxComparisons {
+	if cost > plantedResendMaxComparisons {
 		return nil
 	}
-	var (
-		genuine string
-		owner   *config.UserConfig
-	)
+	type proof struct {
+		value string
+		entry config.BrowserSessionEntry
+	}
+	var genuine *proof
 	for _, value := range candidates {
-		for i := range users {
-			if users[i].SessionTokenHash.IsZero() || users[i].SessionTokenHash.Verify(value) != nil {
+		for _, set := range sets {
+			if config.BrowserSessionCandidates(set.sessions, value) == 0 {
 				continue
 			}
-			if owner != nil {
-				return nil // two different values validate: no single genuine session
+			idx := config.MatchBrowserSession(set.sessions, value)
+			if idx < 0 {
+				continue
 			}
-			genuine, owner = value, &users[i]
+			if genuine != nil {
+				return nil // two different values verify: no single genuine sign-in
+			}
+			genuine = &proof{value: value, entry: set.sessions[idx]}
 			break
 		}
 	}
-	if owner == nil {
+	if genuine == nil {
 		return nil
 	}
-	issuedAt, err := time.Parse(time.RFC3339, owner.SessionIssuedAt)
+	issuedAt, err := genuine.entry.IssuedTime()
 	if err != nil {
 		return nil
 	}
@@ -304,9 +314,12 @@ func genuineSessionResend(r *http.Request, users []config.UserConfig, now func()
 	if !expires.After(now()) {
 		return nil
 	}
+	if BrowserSessions.IsEnded(genuine.entry.ID) {
+		return nil
+	}
 	return &http.Cookie{
 		Name:     SessionCookieName,
-		Value:    genuine,
+		Value:    genuine.value,
 		Path:     "/",
 		Expires:  expires,
 		HttpOnly: true,

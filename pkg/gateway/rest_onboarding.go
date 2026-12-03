@@ -1475,7 +1475,7 @@ func (ro *restAPIHandleCompleteOnboarding) completionPolicyRule() string {
 // the client can retry (the mutate closure above is idempotent on a
 // matching username). Returns true if it already wrote an error response.
 func (ro *restAPIHandleCompleteOnboarding) issueLocalSessionCookies() bool {
-	if _, err := issueSessionCookieFn(ro.w, ro.r, ro.body.Admin.Username, ro.a.safeUpdateConfigJSON); err != nil {
+	if _, err := issueSessionCookieFn(ro.w, ro.r, ro.body.Admin.Username); err != nil {
 		slog.Error("onboarding: issue session cookie failed", "error", err)
 		jsonErr(ro.w, http.StatusInternalServerError, "session init failed")
 		return true
