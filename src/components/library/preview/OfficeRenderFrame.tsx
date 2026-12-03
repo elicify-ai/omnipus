@@ -18,6 +18,7 @@ import { DownloadSimple, SpinnerGap } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { downloadLibraryFileVersioned, type LibraryEntry } from '@/lib/api'
 import { isApiError } from '@/lib/api-error'
+import { MarkAsk } from '@/components/library/mark-ask/MarkAsk'
 import {
   OFFICE_RENDER_HOST_FILE,
   OFFICE_RENDER_SOURCE,
@@ -155,6 +156,13 @@ export function OfficeRenderFrame({ workspaceId, entry, format, onDownload }: Of
         referrerPolicy="no-referrer"
         allow=""
         className={`min-h-[20rem] w-full flex-1 border-0 ${status.phase === 'error' ? 'invisible' : ''}`}
+      />
+      <MarkAsk
+        workspaceId={workspaceId}
+        entry={entry}
+        format={format}
+        frameReady={status.phase === 'ready'}
+        getFrameWindow={() => frameRef.current?.contentWindow ?? null}
       />
       {status.phase === 'loading' && (
         <div

@@ -12,6 +12,7 @@
 //   file never downloads the PowerPoint chunk.
 
 import './office-render.css'
+import { installMarkHost } from '@/components/library/mark-ask/markHost'
 import { OFFICE_RENDER_SOURCE, parseRenderRequest, type OfficeRenderHostMessage } from './protocol'
 
 const root = document.getElementById('office-render-root')
@@ -37,10 +38,12 @@ async function render(format: 'docx' | 'pptx', bytes: ArrayBuffer, target: HTMLE
     const { renderDocx } = await import('./docx')
     const notShown = await renderDocx(bytes, target)
     fitWidth(target)
+    installMarkHost({ format: 'docx', root: target })
     return notShown
   }
   const { renderPptx } = await import('./pptx')
   const { viewer, notShown } = await renderPptx(bytes, target, { mountAll: captureMode })
+  installMarkHost({ format: 'pptx', root: target, presentation: () => viewer.presentationData })
   window.addEventListener('pagehide', () => viewer.destroy(), { once: true })
   return notShown
 }
