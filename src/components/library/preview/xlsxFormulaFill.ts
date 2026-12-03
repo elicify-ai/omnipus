@@ -21,9 +21,18 @@
 //     the like) are refused before parsing and overridden in the parser too.
 //   - Ranges are clamped to the sheet's used range, so SUM(A:A) reads the
 //     rows the sheet has, not 1,048,576 of them.
-//   - A wall-clock budget stops the pass. The stop is made at a row boundary:
-//     every formula from the start of the row where time ran out shows its
-//     formula text, and the result says which row that is.
+//   - A wall-clock budget stops the pass, checked between formulas and
+//     inside range reads and dependency chains, so one big formula cannot run
+//     past it. The stop is made at a row boundary: every formula from the
+//     start of the row where time ran out shows its formula text, and the
+//     result says which row that is. A range too large to read within reason
+//     (MAX_RANGE_CELLS) shows formula text instead of being read.
+//   - One calculation per workbook (createWorkbookCalculation): every cell is
+//     calculated at most once, whichever sheet asks first, so a cell that
+//     refers to another sheet's RAND() shows the same number as that cell.
+//   - A 1904-date-system workbook: formulas using date functions show their
+//     formula text, because the parser works in the 1900 system only and its
+//     answer would be a plausible but wrong date (1,462 days off).
 //   - Volatile functions (NOW, TODAY, RAND, RANDBETWEEN) are calculated at
 //     preview time; their values are never stored (nothing is ever stored).
 
@@ -39,6 +48,19 @@ export const FORMULA_BUDGET_MS = 3000
  *  chain is bounded; a deeper chain shows formula text. Ordinary sheets are
  *  calculated top to bottom, so their chains stay a few levels deep. */
 export const MAX_DEPENDENCY_DEPTH = 64
+
+/** Largest range one formula reference may read (rows x columns after the
+ *  used-range clamp). The parser needs the whole range as one array, so a
+ *  bigger one would hold the page before any budget check could stop it. */
+export const MAX_RANGE_CELLS = 4_000_000
+
+/** Date and time functions whose answer depends on the workbook's date
+ *  system. fast-formula-parser 1.0.19 knows the 1900 system only. */
+export const DATE_SYSTEM_FUNCTIONS: readonly string[] = [
+  'DATE', 'DATEDIF', 'DATEVALUE', 'DAY', 'DAYS', 'DAYS360', 'EDATE', 'EOMONTH', 'HOUR', 'ISOWEEKNUM', 'MINUTE',
+  'MONTH', 'NETWORKDAYS', 'NETWORKDAYS.INTL', 'NOW', 'SECOND', 'TEXT', 'TIME', 'TIMEVALUE', 'TODAY', 'WEEKDAY',
+  'WEEKNUM', 'WORKDAY', 'WORKDAY.INTL', 'YEAR', 'YEARFRAC',
+]
 
 /** Functions that could fetch or call outside the workbook (chief ruling 5,
  *  X-7). Never evaluated. Of these, fast-formula-parser 1.0.19 implements
@@ -79,10 +101,13 @@ export interface XlsxWorkbookInput {
   sheets: XlsxSheetInput[]
   /** Workbook-wide defined names: name -> reference, e.g. "'Other Data'!$B$2". */
   definedNames?: Record<string, string>
+  /** The workbook uses the 1904 date system (workbookPr/@date1904). */
+  date1904?: boolean
 }
 
 export interface FormulaFillOptions {
-  /** Wall-clock budget in milliseconds. Default FORMULA_BUDGET_MS. */
+  /** Wall-clock budget in milliseconds, for the whole calculation (all
+   *  sheets of one createWorkbookCalculation). Default FORMULA_BUDGET_MS. */
   budgetMs?: number
   /** Clock for the budget, in milliseconds. Default performance.now. */
   clock?: () => number
@@ -100,6 +125,8 @@ export type FormulaTextReason =
   | 'dependency'
   | 'too-deep'
   | 'array-formula'
+  | 'date-system'
+  | 'range-too-large'
   | 'budget'
 
 export interface FormulaFillResult {
@@ -111,8 +138,15 @@ export interface FormulaFillResult {
   reasons: Record<string, FormulaTextReason>
   /** The row (1-based) where the budget stopped the pass, when it did. */
   stoppedAtRow?: number
-  /** Function names the parser does not implement, as found (gate list, X-18). */
+  /** Function names the parser does not implement, as found so far in this
+   *  calculation (gate list, X-18). */
   unsupportedFunctions: string[]
+}
+
+/** One workbook's calculation: shared results, one budget for all sheets. */
+export interface WorkbookCalculation {
+  /** Calculates the formula cells of one sheet that store no result. */
+  fillSheet(sheetName: string): FormulaFillResult
 }
 
 class Uncomputable extends Error {
@@ -269,23 +303,46 @@ function knownFunctionNames(): Set<string> {
 /**
  * Calculates the formula cells of one sheet that store no result. Formulas on
  * other sheets are calculated too when this sheet's formulas need them. Pure:
- * the input is not changed; the answer is a new record.
+ * the input is not changed; the answer is a new record. For several sheets of
+ * one workbook use createWorkbookCalculation, so they share results.
  */
 export function fillMissingFormulaResults(
   input: XlsxWorkbookInput,
   sheetName: string,
   options: FormulaFillOptions = {},
 ): FormulaFillResult {
+  return createWorkbookCalculation(input, options).fillSheet(sheetName)
+}
+
+/** Keeps the first few unexpected failures on the console, with where they
+ *  happened; the cell still shows its formula text (X-6). */
+const MAX_LOGGED_FAILURES = 5
+
+/**
+ * One calculation for a whole workbook: each missing result is calculated at
+ * most once, whichever sheet needs it first, under one budget for all sheets.
+ */
+export function createWorkbookCalculation(input: XlsxWorkbookInput, options: FormulaFillOptions = {}): WorkbookCalculation {
   const budgetMs = options.budgetMs ?? FORMULA_BUDGET_MS
   const clock = options.clock ?? (() => performance.now())
 
   const sheets = indexWorkbook(input)
-  const target = sheets.get(sheetName.toLowerCase())
-  if (!target) throw new Error(`fillMissingFormulaResults: no sheet named "${sheetName}"`)
-
   const state = new Map<string, CellState>()
   const stateKey = (sheet: SheetIndex, row: number, col: number) => `${sheet.name}\u0000${keyOf(row, col)}`
   const unsupported = new Set<string>()
+  let loggedFailures = 0
+
+  // The budget starts with the first sheet's calculation; once it has run
+  // out, it stays out for every later sheet.
+  let start: number | null = null
+  let outOfTime = false
+  function checkBudget(): void {
+    if (outOfTime) throw new Uncomputable('budget')
+    if (start !== null && clock() - start > budgetMs) {
+      outOfTime = true
+      throw new Uncomputable('budget')
+    }
+  }
 
   let depth = 0
 
@@ -298,7 +355,16 @@ export function fillMissingFormulaResults(
   function parserValue(sheet: SheetIndex, row: number, col: number): ParserValue {
     const cell = sheet.cells.get(keyOf(row, col))
     if (cell === undefined) return null
-    if (isMissingResult(cell)) return evaluate(sheet, row, col, cell)
+    if (isMissingResult(cell)) {
+      try {
+        return evaluate(sheet, row, col, cell)
+      } catch (err) {
+        // A referenced cell that cannot be calculated makes this one a
+        // dependency failure; a cycle and the budget stop keep their reason.
+        if (err instanceof Uncomputable && err.reason !== 'cycle' && err.reason !== 'budget') throw new Uncomputable('dependency')
+        throw err
+      }
+    }
     if (cell.opaque) throw new Uncomputable('dependency')
     if (cell.error !== undefined) return new FormulaParser.FormulaError(cell.error)
     return cell.value ?? null
@@ -312,10 +378,17 @@ export function fillMissingFormulaResults(
     const sheet = sheetOf(ref.sheet)
     const lastRow = Math.min(ref.to.row, sheet.input.usedRows)
     const lastCol = Math.min(ref.to.col, sheet.input.usedCols)
+    const toRow = Math.max(lastRow, ref.from.row)
+    const toCol = Math.max(lastCol, ref.from.col)
+    if ((toRow - ref.from.row + 1) * (toCol - ref.from.col + 1) > MAX_RANGE_CELLS) throw new Uncomputable('range-too-large')
     const out: ParserValue[][] = []
-    for (let r = ref.from.row; r <= Math.max(lastRow, ref.from.row); r++) {
+    let read = 0
+    for (let r = ref.from.row; r <= toRow; r++) {
       const line: ParserValue[] = []
-      for (let c = ref.from.col; c <= Math.max(lastCol, ref.from.col); c++) {
+      for (let c = ref.from.col; c <= toCol; c++) {
+        // The clock is read now and then, not per cell: reading it costs
+        // more than reading a cell.
+        if (++read % 4096 === 0) checkBudget()
         line.push(r <= lastRow && c <= lastCol ? parserValue(sheet, r, c) : null)
       }
       out.push(line)
@@ -359,14 +432,17 @@ export function fillMissingFormulaResults(
     if (EXTERNAL_REF.test(formula.replace(STRING_LITERAL, '""'))) fail('external-reference')
 
     const known = knownFunctionNames()
-    for (const fn of functionNames(formula)) {
+    const used = functionNames(formula)
+    for (const fn of used) {
       if (EXCLUDED_FUNCTIONS.includes(fn)) fail('excluded-function')
       if (!known.has(fn)) {
         unsupported.add(fn)
         fail('unsupported-function')
       }
     }
+    if (input.date1904 && used.some((fn) => DATE_SYSTEM_FUNCTIONS.includes(fn))) fail('date-system')
     if (depth >= MAX_DEPENDENCY_DEPTH) fail('too-deep')
+    checkBudget()
 
     state.set(k, { kind: 'computing' })
     let result: unknown
@@ -378,13 +454,28 @@ export function fillMissingFormulaResults(
       // Uncomputable from a dependency) into its own error; keep our reason
       // when it is there.
       const inner = (err as { details?: unknown }).details
+      const ours = inner instanceof Uncomputable ? inner : err instanceof Uncomputable ? err : null
+      if (ours?.reason === 'budget') {
+        // Not a property of this cell: it is calculated again by a later
+        // preview, and shows formula text now as past the stop.
+        state.delete(k)
+        throw ours
+      }
       const notImplemented = /Function (\S+) is not implemented/.exec(err instanceof Error ? err.message : '')
       if (notImplemented) {
         unsupported.add(notImplemented[1].toUpperCase())
         fail('unsupported-function')
       }
-      const reason = inner instanceof Uncomputable ? inner.reason : err instanceof Uncomputable ? err.reason : 'parse-error'
-      fail(reason === 'cycle' ? 'cycle' : reason === 'parse-error' ? 'parse-error' : 'dependency')
+      if (ours) fail(ours.reason)
+      // Anything else that is not the parser's own formula error is a fault
+      // in the parser or in this file: the cell shows its formula text (X-6),
+      // and the cause stays on the console for a bug report.
+      const cause = inner instanceof Error ? inner : err
+      if (!(cause instanceof FormulaParser.FormulaError) && cause instanceof Error && !(cause instanceof SyntaxError) && loggedFailures < MAX_LOGGED_FAILURES) {
+        loggedFailures++
+        console.error(`Excel preview: calculating ${sheet.name}!${cell.ref} failed unexpectedly`, cause)
+      }
+      fail('parse-error')
     } finally {
       depth--
     }
@@ -399,50 +490,58 @@ export function fillMissingFormulaResults(
     return value
   }
 
-  // The sheet's formula cells without a stored result, top to bottom.
-  const pending: Array<{ row: number; col: number; cell: XlsxCellInput & { formula: string } }> = []
-  for (const cell of target.input.cells) {
-    if (!isMissingResult(cell)) continue
-    const at = decodeA1(cell.ref)
-    if (at) pending.push({ ...at, cell })
-  }
-  pending.sort((a, b) => a.row - b.row || a.col - b.col)
+  function fillSheet(sheetName: string): FormulaFillResult {
+    const target = sheets.get(sheetName.toLowerCase())
+    if (!target) throw new Error(`fillMissingFormulaResults: no sheet named "${sheetName}"`)
 
-  // The budget covers calculation, not indexing and ordering the cells.
-  const start = clock()
-
-  let stoppedAtRow: number | undefined
-  for (const { row, col, cell } of pending) {
-    if (clock() - start > budgetMs) {
-      // Stop at the start of this row: cells already calculated in it are
-      // shown as formula text too, so the split is a clean row boundary.
-      stoppedAtRow = row
-      break
+    // The sheet's formula cells without a stored result, top to bottom.
+    const pending: Array<{ row: number; col: number; cell: XlsxCellInput & { formula: string } }> = []
+    for (const cell of target.input.cells) {
+      if (!isMissingResult(cell)) continue
+      const at = decodeA1(cell.ref)
+      if (at) pending.push({ ...at, cell })
     }
-    try {
-      evaluate(target, row, col, cell)
-    } catch (err) {
-      // Not swallowed: the failure is in `state` and becomes visible formula
-      // text below. Anything that is not our own signal is a bug in this file
-      // or the parser and must surface.
-      if (!(err instanceof Uncomputable)) throw err
+    pending.sort((a, b) => a.row - b.row || a.col - b.col)
+
+    // The budget covers calculation, not indexing and ordering the cells.
+    start ??= clock()
+
+    let stoppedAtRow: number | undefined
+    for (const { row, col, cell } of pending) {
+      try {
+        checkBudget()
+        evaluate(target, row, col, cell)
+      } catch (err) {
+        // Not swallowed: a failure is in `state` and becomes visible formula
+        // text below. Anything that is not our own signal is a bug in this
+        // file or the parser and must surface.
+        if (!(err instanceof Uncomputable)) throw err
+        if (err.reason === 'budget') {
+          // Stop at the start of this row: cells already calculated in it are
+          // shown as formula text too, so the split is a clean row boundary.
+          stoppedAtRow = row
+          break
+        }
+      }
     }
+
+    const values: Record<string, XlsxScalar> = {}
+    const formulaTextRefs: string[] = []
+    const reasons: Record<string, FormulaTextReason> = {}
+    for (const { row, col, cell } of pending) {
+      const st = state.get(stateKey(target, row, col))
+      if (st?.kind === 'done' && (stoppedAtRow === undefined || row < stoppedAtRow)) {
+        values[cell.ref] = st.value
+        continue
+      }
+      formulaTextRefs.push(cell.ref)
+      reasons[cell.ref] = st?.kind === 'failed' ? st.reason : 'budget'
+    }
+
+    return { values, formulaTextRefs, reasons, stoppedAtRow, unsupportedFunctions: [...unsupported].sort() }
   }
 
-  const values: Record<string, XlsxScalar> = {}
-  const formulaTextRefs: string[] = []
-  const reasons: Record<string, FormulaTextReason> = {}
-  for (const { row, col, cell } of pending) {
-    const st = state.get(stateKey(target, row, col))
-    if (st?.kind === 'done' && (stoppedAtRow === undefined || row < stoppedAtRow)) {
-      values[cell.ref] = st.value
-      continue
-    }
-    formulaTextRefs.push(cell.ref)
-    reasons[cell.ref] = st?.kind === 'failed' ? st.reason : 'budget'
-  }
-
-  return { values, formulaTextRefs, reasons, stoppedAtRow, unsupportedFunctions: [...unsupported].sort() }
+  return { fillSheet }
 }
 
 function isSingleCellRange(range: string, self: string): boolean {
