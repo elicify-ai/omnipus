@@ -29,7 +29,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Wordmark } from '@/components/shared/Wordmark'
-import { signIn, SignInBusyError, consumeSignInOutcome } from '@/lib/signIn'
+import { signIn, SignInBusyError, SignOutFailedError, consumeSignInOutcome, useSignedInCheck } from '@/lib/signIn'
 import { consumeLogoutReason, LOGOUT_REASON_MESSAGE } from '@/lib/authLogout'
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 
@@ -65,20 +65,32 @@ export function LoginLocal() {
     }
   }, [])
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!username.trim() || !password) return
+  // #1604 S1-R7-2 (founder 2026-12-04, V4-2): ask the server who is
+  // signed in before a sign-in can start; Retry when it cannot be asked.
+  const { check, retry: retryCheck } = useSignedInCheck()
+  // V4-3: the sign-out before the sign-in failed; Retry sends it again.
+  const [signOutFailed, setSignOutFailed] = useState(false)
+
+  const submit = async () => {
+    if (!username.trim() || !password || check !== 'done') return
     setStatus('loading')
     setError('')
+    setSignOutFailed(false)
     try {
-      // #1604 S1-R7-2 (founder decision 2026-12-03): signIn signs out anyone
-      // signed in here first, allows one sign-in per tab, and reloads the
-      // page when it ends. A refusal reason shows again after that reload.
+      // #1604 S1-R7-2 (founder decisions 2026-12-03/04): signIn signs out on
+      // the server first, allows one sign-in per tab, and reloads the page
+      // when it ends. A refusal reason shows again after that reload.
       await signIn(username.trim(), password, () => '/')
     } catch (err) {
       setStatus('error')
-      setError(err instanceof SignInBusyError ? err.message : 'Login failed')
+      setSignOutFailed(err instanceof SignOutFailedError)
+      setError(err instanceof SignInBusyError || err instanceof SignOutFailedError ? err.message : 'Login failed')
     }
+  }
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    void submit()
   }
 
   return (
@@ -192,22 +204,41 @@ export function LoginLocal() {
             </div>
           </div>
 
+          {check === 'failed' && (
+            <div
+              data-testid="signed-in-check-error"
+              role="alert"
+              className="flex flex-col items-center gap-[var(--space-1)] text-[length:var(--type-body-compact-size)] text-center"
+              style={{ color: 'var(--color-error)' }}
+            >
+              <span>Could not confirm who is signed in here, so signing in is paused. Check your connection and press Retry.</span>
+              <Button type="button" variant="link" size="sm" onClick={retryCheck}>
+                Retry
+              </Button>
+            </div>
+          )}
+
           {status === 'error' && error && (
             <div
               data-testid="login-error"
               role="alert"
               aria-live="assertive"
-              className="text-[length:var(--type-body-compact-size)] text-center"
+              className="flex flex-col items-center gap-[var(--space-1)] text-[length:var(--type-body-compact-size)] text-center"
               style={{ color: 'var(--color-error)' }}
             >
-              {error}
+              <span>{error}</span>
+              {signOutFailed && (
+                <Button type="button" variant="link" size="sm" onClick={() => void submit()}>
+                  Retry
+                </Button>
+              )}
             </div>
           )}
 
           <Button
             type="submit"
             className="w-full h-11 gap-[var(--space-2)] font-headline font-bold"
-            disabled={!username.trim() || !password || status === 'loading'}
+            disabled={!username.trim() || !password || status === 'loading' || check !== 'done'}
           >
             {status === 'loading' ? (
               <>

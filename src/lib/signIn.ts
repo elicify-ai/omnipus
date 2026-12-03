@@ -4,21 +4,29 @@
 // confirmed 14:51Z). A sign-in response can install a new user's cookies
 // before its body arrives, so the tab never carries one account's work across
 // a sign-in:
-//   1. Signing in while someone is signed in here first signs out fully,
-//      through the same path as the account menu's Sign out (server logout,
-//      local state cleared, the account fence moved).
+//   1. Every sign-in first signs out fully, through the same path as the
+//      account menu's Sign out (server logout, local state cleared, the
+//      account fence moved). It does so whatever this tab shows: an empty
+//      username does not prove the browser holds no session. Unlike the
+//      menu's best-effort Sign out, the server logout must succeed (or answer
+//      that nobody is signed in); otherwise nothing is cleared, no sign-in
+//      request is sent, and the screen shows the failure with Retry
+//      (founder 2026-12-04, V4-3).
 //   2. One sign-in at a time per tab: `signInRunning` below is the one
 //      module-level guard. It lives outside every component, so a remounted
 //      login screen sees it too. A second attempt is refused visibly.
 //   3. When the sign-in ends, whatever the outcome, the page reloads. The
 //      new page asks the server who is signed in before any account activity
-//      starts (src/routes/-authenticatedBeforeLoad.ts), and shows a refusal
-//      reason kept here across the reload.
-// The guard is never cleared: the reload that ends every attempt replaces
-// this module.
+//      starts: the app routes' guard (src/routes/-authenticatedBeforeLoad.ts)
+//      and the login screen (`useSignedInCheck`, founder 2026-12-04, V4-2),
+//      which also shows a refusal reason kept here across the reload.
+// The guard is cleared only when the sign-out failed and no sign-in request
+// went out; otherwise the reload that ends every attempt replaces this
+// module.
 
-import { login, logout } from '@/lib/api'
-import { isApiError } from '@/lib/api-error'
+import { useCallback, useEffect, useState } from 'react'
+import { login, logout, validateToken } from '@/lib/api'
+import { isApiError, isPlantedCookieClearedError } from '@/lib/api-error'
 import type { QueryClient } from '@tanstack/react-query'
 import { queryClient } from '@/lib/queryClient'
 import { logError } from '@/lib/telemetry'
@@ -36,6 +44,19 @@ export class SignInBusyError extends Error {
   }
 }
 
+/** The server logout before a sign-in failed: nothing was cleared or sent. */
+export class SignOutFailedError extends Error {
+  constructor() {
+    super('Could not sign out the account signed in here, so the sign-in did not start. Check your connection and press Retry.')
+    this.name = 'SignOutFailedError'
+  }
+}
+
+/** A 401 that proves nobody is signed in (a planted-cookie 401 proves nothing). */
+function isSignedOutAnswer(err: unknown): boolean {
+  return isApiError(err) && err.status === 401 && !isPlantedCookieClearedError(err)
+}
+
 /**
  * The account menu's Sign out: revoke the session on the server first, then
  * clear this tab's account state and cached data even when the revoke failed
@@ -48,19 +69,43 @@ export async function signOutHere(client: QueryClient = queryClient): Promise<vo
   } catch (err) {
     logError({ event: 'logoutRevokeFailed', error: String(err) })
   }
+  clearHere(client)
+}
+
+function clearHere(client: QueryClient): void {
   useAuthStore.getState().clearAuth()
   client.clear()
 }
 
+/** The sign-out before a sign-in: the server must have ended the session. */
+async function signOutBeforeSignIn(): Promise<void> {
+  try {
+    await logout()
+  } catch (err) {
+    if (!isSignedOutAnswer(err)) {
+      logError({ event: 'logoutBeforeSignInFailed', error: String(err) })
+      throw new SignOutFailedError()
+    }
+  }
+  clearHere(queryClient)
+}
+
 /**
- * Signs in, then reloads the page: at `landAt()` after a success, on the
- * login screen otherwise, where the refusal reason shows again
- * (`consumeSignInOutcome`). Throws only `SignInBusyError`.
+ * Signs out, signs in, then reloads the page: at `landAt()` after a success,
+ * on the login screen otherwise, where the refusal reason shows again
+ * (`consumeSignInOutcome`). Throws `SignInBusyError`, or `SignOutFailedError`
+ * when the sign-out failed and nothing was sent (the caller offers Retry).
  */
 export async function signIn(username: string, password: string, landAt: () => string): Promise<void> {
   if (signInRunning) throw new SignInBusyError()
   signInRunning = true
-  if (useAuthStore.getState().username !== null) await signOutHere()
+  try {
+    await signOutBeforeSignIn()
+  } catch (err) {
+    // No sign-in request went out, so this tab may try again.
+    signInRunning = false
+    throw err
+  }
   let target = '/login'
   try {
     const resp = await login(username, password)
@@ -111,4 +156,39 @@ function reloadAt(path: string): void {
   // route on this page; the reload starts it on a fresh one.
   window.history.replaceState(window.history.state, '', `#${path}`)
   window.location.reload()
+}
+
+export type SignedInCheck = 'checking' | 'done' | 'failed'
+
+/**
+ * The login screen's startup check (founder 2026-12-04, V4-2): every sign-in
+ * ends in a reload, and a failed one lands here, so this screen asks the
+ * server who is signed in before a new sign-in can start, exactly as the app
+ * routes do. The answer is recorded: a signed-in user is stored, and a
+ * stored user the server does not know is cleared. When the server cannot be
+ * asked, the check reports 'failed' and the screen offers Retry; until it is
+ * 'done', the screen does not let a sign-in start.
+ */
+export function useSignedInCheck(): { check: SignedInCheck; retry: () => void } {
+  const [check, setCheck] = useState<SignedInCheck>('checking')
+  const run = useCallback(() => {
+    setCheck('checking')
+    validateToken().then(
+      ({ username }) => {
+        const auth = useAuthStore.getState()
+        if (auth.username !== username) auth.setUsername(username)
+        setCheck('done')
+      },
+      (err: unknown) => {
+        if (!isSignedOutAnswer(err)) {
+          setCheck('failed')
+          return
+        }
+        if (useAuthStore.getState().username !== null) clearHere(queryClient)
+        setCheck('done')
+      },
+    )
+  }, [])
+  useEffect(run, [run])
+  return { check, retry: run }
 }
