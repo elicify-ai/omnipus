@@ -47,8 +47,11 @@ export const FORMULA_BUDGET_MS = 3000
  *  level needs its own parser instance (the parser is not re-entrant), so the
  *  chain is bounded. A deeper chain is not an error: its deepest cell is
  *  calculated first on its own, and the waiting cell is tried again (see
- *  calculateDeep), so only the time budget can stop a long chain. */
-export const MAX_DEPENDENCY_DEPTH = 64
+ *  calculateDeep), so only the time budget can stop a long chain. Kept small
+ *  because building a parser is slow (about 35 ms each, measured): with 64
+ *  levels one deep chain spent 2.2 s of the 3 s budget on parsers, with 16
+ *  it takes 0.4 s. */
+export const MAX_DEPENDENCY_DEPTH = 16
 
 /** Largest range one formula reference may read (rows x columns after the
  *  used-range clamp). The parser needs the whole range as one array, so a
@@ -327,6 +330,19 @@ export function fillMissingFormulaResults(
  *  happened; the cell still shows its formula text (X-6). */
 const MAX_LOGGED_FAILURES = 5
 
+/** The errors fast-formula-parser's grammar (chevrotain) throws for a formula
+ *  it cannot read, such as "=SUM(B2:": the formula's fault, not a bug. */
+const UNREADABLE_FORMULA_ERRORS: ReadonlySet<string> = new Set([
+  'NoViableAltException',
+  'MismatchedTokenException',
+  'EarlyExitException',
+  'NotAllInputParsedException',
+])
+
+function isUnreadableFormula(err: Error): boolean {
+  return err instanceof SyntaxError || UNREADABLE_FORMULA_ERRORS.has(err.name)
+}
+
 /** Reasons a referenced cell passes up unchanged instead of turning the
  *  waiting cell into a dependency failure. */
 const PASS_THROUGH: ReadonlySet<FormulaTextReason> = new Set<FormulaTextReason>(['cycle', 'budget', 'too-deep'])
@@ -497,11 +513,12 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
         fail('unsupported-function')
       }
       if (ours) fail(ours.reason)
-      // Anything else that is not the parser's own formula error is a fault
-      // in the parser or in this file: the cell shows its formula text (X-6),
-      // and the cause stays on the console for a bug report.
+      // Anything else that is not the parser's own formula error or a
+      // formula it cannot read is a fault in the parser or in this file: the
+      // cell shows its formula text (X-6), and the cause stays on the console
+      // for a bug report.
       const cause = inner instanceof Error ? inner : err
-      if (!(cause instanceof FormulaParser.FormulaError) && cause instanceof Error && !(cause instanceof SyntaxError) && loggedFailures < MAX_LOGGED_FAILURES) {
+      if (!(cause instanceof FormulaParser.FormulaError) && cause instanceof Error && !isUnreadableFormula(cause) && loggedFailures < MAX_LOGGED_FAILURES) {
         loggedFailures++
         console.error(`Excel preview: calculating ${sheet.name}!${cell.ref} failed unexpectedly`, cause)
       }
