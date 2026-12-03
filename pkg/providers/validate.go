@@ -806,6 +806,12 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 	if len(candidates) == 0 {
 		candidates = catalogProbeModels(in.ProviderID)
 	}
+	// answeredStatus is a not-found style status (reachedNotFoundStatuses)
+	// the live model-list fetch was ANSWERED with — 0 when the fetch failed
+	// without such an answer (transport error, unreadable answer, no fetch).
+	// It only shapes the early-return message below; the outcome is
+	// unchanged either way.
+	answeredStatus := 0
 	if len(candidates) == 0 {
 		live := in.Catalog
 		if len(live) == 0 {
@@ -813,6 +819,16 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 			if err != nil {
 				slog.Debug("providers: FetchModels failed during ValidateKey; proceeding without model list",
 					"provider", in.ProviderID, "error", err)
+				// The host ANSWERING with a not-found style status proves
+				// it was reached — the operator's network is fine, and a
+				// loopback server that answers is running (issue #2029
+				// fix row 6: a typo address must not be reported as an
+				// internet problem or a stopped local server). Same set
+				// and same message as the chat probe's buildProbeMessage.
+				var statusErr *UpstreamStatusError
+				if errors.As(err, &statusErr) {
+					answeredStatus = statusErr.Status
+				}
 			} else {
 				live = fetched
 			}
@@ -827,7 +843,7 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 			"provider", in.ProviderID)
 		return ValidationResult{
 			Outcome:   OutcomeUnreachable,
-			Message:   BuildMessage(OutcomeUnreachable, in.ProviderName, in.BaseURL),
+			Message:   buildProbeMessage(OutcomeUnreachable, in.ProviderName, in.BaseURL, answeredStatus),
 			RawDetail: "no chat model found in catalog",
 		}
 	}
