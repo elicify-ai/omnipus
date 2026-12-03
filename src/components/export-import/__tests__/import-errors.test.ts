@@ -20,7 +20,7 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { ApiError } from '@/lib/api'
-import { isReauthRequired, packageErrorText } from '@/lib/api/packages'
+import { isReauthRequired, packageBaseErrorText, packageErrorText } from '@/lib/api/packages'
 import { importErrorText, importErrorTextFor, REFUSED_BEFORE_WRITE_CODES } from '../importErrors'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -60,7 +60,7 @@ describe('importErrorText (static texts FE1 adds to packageErrorText)', () => {
 
   it('adds only codes FE1 does not have yet, so spreading it changes no existing text', () => {
     const overlap = Object.keys(importErrorText).filter((code) =>
-      Object.prototype.hasOwnProperty.call(packageErrorText, code),
+      Object.prototype.hasOwnProperty.call(packageBaseErrorText, code),
     )
     expect(overlap).toEqual([])
   })
