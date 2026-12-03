@@ -320,14 +320,15 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
       const wire: Record<string, Notification> = {}
       const order: string[] = []
       // REST returns newest-first; preserve that order. A row whose delete is
-      // still in flight stays hidden, as an upsert for it is dropped (CA
-      // ruling 3 Dec 2026, choice B; round 9 N1): the delete's answer decides
-      // (success: gone; failure: restored with its "Could not delete." and a
-      // refetch).
+      // still pending stays out: a list is an upsert of every row, and an
+      // upsert for it is dropped (CA ruling 3 Dec 2026, choice B; round 9 N1,
+      // Mac architect 08:33Z). The delete's answer decides: success, gone;
+      // failure, restored with its "Could not delete." and a refetch. A row
+      // already marked 'gone' needs no rule here.
       const listed = new Set<string>()
       for (const n of list.items) {
         listed.add(n.id)
-        if (s.pendingRemovals?.[n.id] !== undefined) continue
+        if (typeof s.pendingRemovals?.[n.id] === 'number') continue
         byId[n.id] = fromWire(n)
         wire[n.id] = n
         order.push(n.id)
