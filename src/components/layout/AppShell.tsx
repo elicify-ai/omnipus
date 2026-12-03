@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { Outlet } from '@tanstack/react-router'
+import { useCallback, useEffect, useRef } from 'react'
+import { Outlet, useLocation } from '@tanstack/react-router'
 import { Sidebar } from './Sidebar'
 import { AgentProfile } from '@/components/agents/AgentProfile'
 import { NotificationPanel } from './NotificationPanel'
@@ -32,8 +32,12 @@ import { computeAppMetrics } from './appShellViewport'
 export function AppShell() {
   const connectionError = useConnectionStore((s) => s.connectionError)
   const reconnect = useConnectionStore((s) => s.reconnect)
-  const hydrateNotifications = useNotificationsStore((s) => s.hydrate)
+  const setNotificationsLoad = useNotificationsStore((s) => s.setListLoad)
   const username = useAuthStore((s) => s.username)
+  // FR-068 (Settings redesign, U1-3): Settings renders its own "Skip to
+  // settings content" link, which must be the first Tab stop there, so the
+  // shell's global link steps aside on that screen.
+  const screenOwnsSkipLink = useLocation().pathname === '/settings'
 
   const { data: appState, isError: appStateError } = useQuery({
     queryKey: ['app-state'],
@@ -55,16 +59,56 @@ export function AppShell() {
   // Tailwind `sm:` breakpoint (639px); the spec's threshold replaces it.
   const isPhoneViewport = useMediaQuery(`(max-width: ${PANEL_TAKEOVER_PX - 1}px)`)
 
-  // #264: seed the notification center from REST on mount; the `notification`
-  // WS frame keeps it live thereafter (see chatStore.handleFrame).
-  const { data: notificationList } = useQuery({
+  // #264 / #1604: seed the notification centre from REST on mount; the four
+  // notification frames keep it live (chatStore.handleFrame). The store
+  // applies the §8.4.3 revision rule to every snapshot, so a late, older list
+  // never rolls back what a frame already applied. The query function itself
+  // hands each answer to the store, together with the §8.6 load state the
+  // centre shows (Loading / Load failed), so the centre follows the request
+  // the moment it settles.
+  const notificationsRefetch = useRef<() => void>(() => {})
+  const retryNotifications = useCallback(() => notificationsRefetch.current(), [])
+  const notificationsQuery = useQuery({
     queryKey: ['notifications'],
-    queryFn: fetchNotifications,
+    queryFn: async () => {
+      const store = useNotificationsStore.getState()
+      try {
+        const list = await fetchNotifications()
+        store.hydrate(list)
+        store.setListLoad('ready', retryNotifications)
+        return list
+      } catch (err) {
+        store.setListLoad('failed', retryNotifications)
+        throw err
+      }
+    },
     staleTime: 60_000,
+    // §8.4.3 rule 4 refetches on window focus explicitly (below), exactly
+    // once per focus; the library's own visibility refetch would add a
+    // second request for the same return to the tab.
+    refetchOnWindowFocus: false,
   })
+  const refetchNotifications = notificationsQuery.refetch
   useEffect(() => {
-    if (notificationList) hydrateNotifications(notificationList)
-  }, [notificationList, hydrateNotifications])
+    notificationsRefetch.current = () => {
+      void refetchNotifications()
+    }
+  }, [refetchNotifications])
+  // §8.6 Loading: the first fetch is in flight and nothing is cached.
+  const notificationsPendingAtMount = useRef(notificationsQuery.isPending)
+  useEffect(() => {
+    if (notificationsPendingAtMount.current) setNotificationsLoad('loading', retryNotifications)
+    // The shell owns the list query: once it is gone, nothing loads the list.
+    return () => setNotificationsLoad('ready', null)
+  }, [setNotificationsLoad, retryNotifications])
+  // §8.4.3 rule 4: refetch on window focus, even inside the stale time.
+  useEffect(() => {
+    const onFocus = () => {
+      void refetchNotifications()
+    }
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [refetchNotifications])
 
   // Version-drift detection (#110): shows a toast when build_sha changes
   useVersionCheck()
@@ -184,14 +228,24 @@ export function AppShell() {
           This link is still the first stop document-wide — without an explicit
           positive index here, the chat screen's positive-tabIndex controls
           would win the first Tab and the skip link would never be reachable
-          (WCAG 2.4.1 functionally dead). */}
-      <a
-        href="#main-content"
-        tabIndex={1}
-        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 focus:px-[var(--space-2-5)] focus:py-[var(--space-2)] focus:rounded-md focus:bg-[var(--color-surface-2)] focus:text-[var(--color-secondary)] focus:text-[length:var(--type-body-compact-size)]"
-      >
-        Skip to content
-      </a>
+          (WCAG 2.4.1 functionally dead). Settings supplies its own skip link
+          as its first Tab stop (FR-068), so this one is not rendered there. */}
+      {!screenOwnsSkipLink && (
+        <a
+          href="#main-content"
+          tabIndex={1}
+          onClick={(e) => {
+            // U3-4 (US-9 AS4, WCAG 2.4.1): under hash routing a plain
+            // #main-content would become the route and blank the screen;
+            // move focus to the main region and leave the address alone.
+            e.preventDefault()
+            document.getElementById('main-content')?.focus()
+          }}
+          className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 focus:px-[var(--space-2-5)] focus:py-[var(--space-2)] focus:rounded-md focus:bg-[var(--color-surface-2)] focus:text-[var(--color-secondary)] focus:text-[length:var(--type-body-compact-size)]"
+        >
+          Skip to content
+        </a>
+      )}
 
       {/* Keeps the cross-tab presence list live before any panel entry point
           can open a duplicate docked surface (SP-18/SP-30). */}

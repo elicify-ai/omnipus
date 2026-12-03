@@ -78,7 +78,7 @@ When an agent creates an external worker through its tools, the soul rule depend
 - **The tool and the kind are locked.** An agent cannot change a worker's tool after it is created (create a new worker instead), and nobody sets the kind directly; it follows from the agent type. The agent's list of editable fields gives the reason for each locked one: "Locked after create; create a new agent to switch CLIs." for the tool, "Set in Settings -> Third-party agents." for the program, and "Derived from the agent type." for the kind. Environment variables and flags exist only on external workers; on any other agent those fields are not editable and carry "Only external-CLI workers have a runtime environment."
 - **Environment changes merge.** On `update_agent`, `env_overrides` adds or replaces only the names it lists, `env_overrides_remove` removes names, and the rest stay as they are. Names must look like environment variable names; names starting with `OMNIPUS_`, in any letter case, are refused. Values are never shown back: every read shows `••••••` in place of the value, and sending that mask as a value is refused.
 - **Flags are reported.** The result of a create or update lists the worker's flags as they will be passed and the ones a run will drop for safety (`dropped_at_run`). A model option in the worker's own flags is always dropped. A model option in a person's standard parameters from Settings is dropped only when Omnipus passes the worker's own model to the tool; otherwise it is kept. For any other flag, the standard parameters come after the agent's flags, so the person's value wins when both set the same flag.
-- **No per-agent rate limits.** Agents have no rate-limit setting; the global limits in Settings, Security apply.
+- **No per-agent rate limits.** Agents have no rate-limit setting; the global limits in Settings, Protection apply.
 
 ## Shared operating rules for native agents
 
@@ -167,6 +167,8 @@ On import the same rules apply as when an agent is created:
 A tool-call limit outside 1 to 1000, or above the global limit on the new install, refuses the package. So does a fallback list of more than two, a fallback that is not paired with a provider, or a figure, role badge or colour that is not one of the listed values. Export only writes values the source install already accepted, so those colour and figure refusals matter for a hand-made or damaged package.
 
 **A secret pasted into the prompt travels.** The prompt is copied with whitespace trimmed from its ends, and non-empty instructions are copied byte for byte. An empty instructions file is not created on the new agent. The export command says so: "SOUL.md and AGENT.md are copied as they are; check them for pasted secrets before sharing." The install's stored credentials, keys and configuration do not travel. Check those two files before you share the package.
+
+**Connected programs arrive off.** The package lists each program switched on for the agent as a secret to set up again (`needs_secrets`, kind `program`, with the program id as its name, for example `github`); `package inspect`, the preview and the result show it. Neither the token nor the switch travels: the new agent starts with every program off, even when a hand-made package carries a `programs` list. On the new install, connect the program under [Settings → Programs](settings.md#programs) and switch it on for the agent (see [Programs](#programs)).
 
 **An agent created through the REST API may arrive without a voice.** Today, creating an agent with `POST /api/v1/agents` accepts a voice and does not store it. Import stores a voice the way the create-agent tool does. So an agent made through that endpoint, then exported, carries an empty voice. This version does not change the REST create behaviour.
 
@@ -267,7 +269,7 @@ Agent identity is the figure, role badge and palette colour. The legacy icon is 
 
 ## How to lower one agent's tool-call limit
 
-Every agent has a per-turn work budget. For native agents, this counts working rounds, each of which can run several tool calls, rather than a strict number of individual calls; pending follow-ups or winding down can extend the normal budget within its hard safety bound. The global limit lives in Settings, Performance; see [settings](settings.md#tool-calls-per-turn). One agent can have its own lower limit, for example a worker you want to keep on a short leash. An agent's own limit can equal or be lower than the global limit, never higher.
+Every agent has a per-turn work budget. For native agents, this counts working rounds, each of which can run several tool calls, rather than a strict number of individual calls; pending follow-ups or winding down can extend the normal budget within its hard safety bound. The global limit lives in Settings, Limits; see [settings](settings.md#tool-calls-per-turn). One agent can have its own lower limit, for example a worker you want to keep on a short leash. An agent's own limit can equal or be lower than the global limit, never higher.
 
 1. Open the agent's card and go to the **Advanced** tab.
 2. Under **Execution**, type a number into **Max tool calls per turn**. It saves by itself.
@@ -283,13 +285,24 @@ Every agent has a per-turn work budget. For native agents, this counts working r
 
 You can also give a limit when you ask Omnipus to create the agent. Leave it out to follow the global limit.
 
-A value above the global limit is not saved. On the profile, the field shows the refusal, which names the global limit and suggests raising it in Settings, Performance; your other changes on the profile still save. Values must be whole numbers from 1 to 1000.
+A value above the global limit is not saved. On the profile, the field shows the refusal, which names the global limit and suggests raising it in Settings, Limits; your other changes on the profile still save. Values must be whole numbers from 1 to 1000.
 
 The same rules apply everywhere an agent is created or changed, including when you ask an agent in a chat to do it, as you would with Omnipus. The `create_agent` and `update_agent` tools refuse a value above the global limit or outside 1 to 1000, and sending an empty value (`null`) to `update_agent` clears the agent's own value.
 
 **A stored value above the global limit.** A stored per-agent limit above the global limit is kept but ignored: the agent runs at the global limit, and its profile explains that its own value has no effect. The gateway log lists every such agent in one warning at start-up. Type a lower value or click **Use global limit** to clear the warning. Lowering the global limit in Settings asks for confirmation before it lowers affected agents' stored limits.
 
 A change applies from the agent's next turn; a turn already running keeps the limit it started with.
+
+## Programs
+
+The **Programs** section at the end of an agent's **Basics** tab lists every connected program (see [settings](settings.md#programs)) with a switch named after the program and the agent, for example **GitHub for Dev**. Every program starts off for a new agent. Switched on, the agent's commands get the program's token in its variables. Each change saves on its own.
+
+- A program that is switched on but has no saved token shows **Not connected yet**. Its switch is kept, and the agent's commands get no token until one is saved.
+- Switching a program on is refused when it would clash, and the profile shows the reason, for example "GitHub cannot be switched on for Dev: Dev already has a private variable GH_TOKEN. Remove that variable, or leave GitHub off." Two programs that supply the git login for the same site cannot both be on for one agent.
+- Only a person signed in to the web app can change the switch here. Omnipus can change it with `set_agent_permissions` after you approve it; an agent cannot change its own programs, and `update_agent` refuses them.
+- An agent imported from another install arrives with every program off.
+
+External command-line workers have no Programs section: their runner does not run Omnipus commands.
 
 ## Workers and delegation
 
@@ -359,7 +372,7 @@ If a helper is waiting for a slot, separate notifications that wake it are kept 
 
 An instruction that reaches a helper just as its turn is ending is still delivered to that same helper, in a short follow-up step of the same working session. Omnipus saves the exact instruction text in the helper's own transcript before it counts the instruction as delivered, so opening the helper's chat shows what it was told. A repeated delivery of the same instruction is saved once, and the helper is not run a second time for it.
 
-The limits on all of this — how many may run at once (Performance tab) and how deep a chain may go (`performance.max_delegation_depth` in `config.json`; a workspace **Team** edge can tighten it per agent pair) — are described in [settings](settings.md#delegation-limits). There is no time limit: a child runs until it finishes or someone stops it.
+The limits on all of this — how many may run at once (Settings, Limits) and how deep a chain may go (`performance.max_delegation_depth` in `config.json`; a workspace **Team** edge can tighten it per agent pair) — are described in [settings](settings.md#delegation-limits). There is no time limit: a child runs until it finishes or someone stops it.
 
 A worker has its own settings — its model, its tools, its limits. The delegating agent hands over the task; the worker supplies everything else. Delegation itself is a per-workspace decision: which agent may delegate to which is set in that [workspace](workspaces.md) **Team** panel, and that rule applies only there.
 
@@ -404,13 +417,22 @@ A heartbeat is a scheduled check-in for one agent in one workspace. The same age
 
 If nothing needs attention, the agent records an all-clear. The sidebar lists chat agents, not individual heartbeat sessions. Heartbeat check-ins use that agent's main chat. If you have that chat open, a check-in appears live: the check-in prompt is inserted as it is saved and the answer streams in as it is written when the model provider streams, and otherwise appears whole once the answer is complete (for example with non-streaming or multi-candidate providers), without a reload. After a successful check-in, the next interval is counted from that check-in's completion, in the same heartbeat conversation; no gateway restart is needed between check-ins. Scheduled task work is a different feature; the [calendar](calendar.md) page covers it.
 
+## Programs
+
+An agent's profile has a **Programs** switch for each entry in [Settings → Programs](settings.md#programs). A new agent starts with every program off. Switching a program on decides which agent may use its stored token; it does not connect a token, so you can switch a program on before or after connecting it.
+
+- **Who can change it.** A person signed in to the web app in a browser, or an agent through `set_agent_permissions` with `programs` (the full list of program ids; `[]` switches all off). That tool asks a person for approval, and an agent can never change its own list. `update_agent` refuses `programs` and names `set_agent_permissions`; `create_agent` does not take it. `get_agent` reports the list, `[]` when none is on. An API token or the command line cannot change it (`403`).
+- **Conflicts.** A program cannot be switched on when the agent already has a private variable with one of its token variable names, for example "GitHub cannot be switched on for Dev: Dev already has a private variable GH_TOKEN. Remove that variable, or leave GitHub off." The reverse holds too: a private variable named after a token variable of a switched-on program is refused. Two programs that supply the git login for the same site cannot both be on for one agent ("… already supplies the git login for github.com to Dev. Switch one of them off."), and an entry's git site cannot be edited to clash that way.
+- An agent has at most 32 programs switched on.
+- **Export and import.** The switches never travel in an exported package; an imported agent starts with every program off (see [How to move an agent to another install](#how-to-move-an-agent-to-another-install)).
+
 ## Limits and things to watch
 
 - Ordinary built-in agents' identity and base instructions are protected. Model and supported execution limits remain editable, as do tool policies, connector assignments and skills.
 - Workers are not chat targets and have no voice or heartbeat. Every chat names a conversation agent; there is no default agent.
 - Other agents need an appropriate workspace delegation edge to delegate to a worker. A worker on the workspace team can also be assigned a task by the user.
 - An external worker depends on its tool being installed and on a program saved for that tool in **Settings → Third-party agents**. The runtime choice offers Claude Code, Codex and opencode whether or not Omnipus finds them on the machine; nothing is greyed out. Omnipus looks for each tool only in the program search path of the Omnipus server and in a fixed list of common install folders, so a tool installed elsewhere, for example opencode under `~/.opencode/bin`, shows as not found: Settings has nothing to pre-fill. Type the program's full path in Settings and save it; runs use that saved path.
-- An agent's own tool-call limit can only be lower than or equal to the global limit in Settings, Performance.
+- An agent's own tool-call limit can only be lower than or equal to the global limit in Settings, Limits.
 - Editing autosaves. A red save indicator means the last change failed; correct the field it names and the next change saves.
 
 ## Related pages

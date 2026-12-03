@@ -12,7 +12,7 @@
 //   - §9.4 channel rules
 //
 // main and empty, with no peer, stream on webchat with the parent session id.
-// A telegram peer stays telegram. A webchat peer stays webchat plus that peer.
+// A telegram peer stays telegram. A webchat place uses the session id (#1931).
 // Stored metadata channel is not rewritten. A steered child's own turn stays webchat.
 //
 // Step 4 items 2–3 are deferred to CHECK.
@@ -65,7 +65,8 @@ func TestWakeChannel_MainBecomesWebchatStoredUntouched(t *testing.T) {
 		{name: "main and empty peer", storedChannel: "main", wantStream: "webchat", wantChatIsSID: true},
 		{name: "empty channel and empty peer", storedChannel: "", wantStream: "webchat", wantChatIsSID: true},
 		{name: "telegram peer", storedChannel: "telegram", peer: "peer-9", channelSess: true, wantStream: "telegram", wantChat: "peer-9"},
-		{name: "webchat peer", storedChannel: "webchat", peer: "peer-web", channelSess: true, wantStream: "webchat", wantChat: "peer-web"},
+		// ADR-20261128-session-kind-vs-channel D2 corner; #1931 FR-001/003:
+		{name: "webchat peer", storedChannel: "webchat", peer: "peer-web", channelSess: true, wantStream: "webchat", wantChatIsSID: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

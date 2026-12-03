@@ -116,15 +116,24 @@ type restAPI struct {
 	// cannot form below the facade.
 	mailSessions     *email.MailSessions
 	mailSessionsOnce sync.Once
-	configMu         sync.Mutex          // guards safeUpdateConfigJSON (read-modify-write cycle)
-	packages         packageState        // agent package staging registry and audit fallback (rest_packages.go)
-	taskStore        *task.Store         // unified task persistence
-	taskExecutor     *agent.TaskExecutor // task execution engine
+	configMu         sync.Mutex   // guards safeUpdateConfigJSON (read-modify-write cycle)
+	packages         packageState // agent package staging registry and audit fallback (rest_packages.go)
+	// applyFailed lists hot-reloaded keys whose last save did not apply
+	// since boot (Settings redesign #1519, FR-062); read by
+	// HandlePendingRestart. Zero value is ready to use.
+	applyFailed  applyFailedRegistry
+	taskStore    *task.Store         // unified task persistence
+	taskExecutor *agent.TaskExecutor // task execution engine
 
 	// outboundDedicatedWrite is true only while applyOutboundChange's save
 	// runs (guarded by configMu): the outbound guard then keeps the
 	// writer's value (T-8 row 2). Every other save is not dedicated.
 	outboundDedicatedWrite bool
+
+	// programsDedicatedWrite is true only while a dedicated Programs writer's
+	// save runs (safeUpdateProgramsConfigJSON, guarded by configMu): only
+	// then may a save change the Programs controls (FR-009, FR-028).
+	programsDedicatedWrite bool
 
 	// limitAgentStore is the agent store the #904 global tool-iteration
 	// lowering (PUT /performance, D11) reads and writes. Nil in production
@@ -394,6 +403,10 @@ type restAPI struct {
 	// changes after boot, so the header string is computed on first use.
 	corsAllowHeadersOnce  sync.Once
 	corsAllowHeadersValue string
+
+	// programs is the connected-programs service (Settings → Programs),
+	// built on first use from homePath and the credential store.
+	programs programsHolder
 
 	// restarter performs the graceful self-restart triggered by
 	// POST /api/v1/gateway/restart (O4-backend). It is an indirection so the
@@ -743,6 +756,10 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerCoreRoutes() {
 		rae.a.withAuth(middleware.RequirePersonSession(withRateLimit(cliValidateLimiter, rae.a.HandleSystemCliValidate))),
 	)
 	rae.cm.RegisterHTTPHandler("/api/v1/status", rae.a.withAuth(rae.a.HandleStatus))
+	// Settings -> Programs (connected-programs S1): person-session only on
+	// every method (FR-028); see rest_programs.go.
+	rae.cm.RegisterHTTPHandler("/api/v1/programs", rae.a.programsHandler())
+	rae.cm.RegisterHTTPHandler("/api/v1/programs/", rae.a.programsHandler())
 	// GET /api/v1/tasks/occurrences — Calendar Recurrence Redesign occurrence
 	// expansion endpoint (FR-008, contracts/openapi.yaml operationId
 	// listTaskOccurrences). Registered as an EXACT pattern, independent of
@@ -867,6 +884,10 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// authenticated user (A2/G-02 — not admin-only because recap and retention
 	// settings are non-sensitive operational knobs without blast-radius risk).
 	rae.cm.RegisterHTTPHandler("/api/v1/settings/memory", rae.a.withAuth(rae.a.HandleMemorySettings))
+	// Retention settings (Settings redesign #1519, C-3): the only write path
+	// for storage.retention. withAuth + RequireNotBypass (adminWrap) because
+	// these values delete data on a schedule; no password step.
+	rae.cm.RegisterHTTPHandler("/api/v1/settings/retention", rae.a.adminWrap(rae.a.HandleRetentionSettings))
 	// Settings -> Third-party agents (tool-parity spec r17 §3.3): signed-in
 	// person only, behind the shared T11 slice A check — no session 401, a
 	// CLI token or a non-person identity 403, no password step — and, for
@@ -914,7 +935,6 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	rae.cm.RegisterHTTPHandler("/api/v1/security/rate-limits", rae.a.adminWrap(rae.a.HandleRateLimits))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/sandbox-config", rae.a.adminWrap(rae.a.HandleSandboxConfig))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/session-scope", rae.a.adminWrap(rae.a.HandleSessionScope))
-	rae.cm.RegisterHTTPHandler("/api/v1/security/retention", rae.a.adminWrap(rae.a.HandleRetention))
 	rae.cm.RegisterHTTPHandler("/api/v1/security/retention/sweep", rae.a.adminWrap(rae.a.HandleRetentionSweep))
 	rae.cm.RegisterHTTPHandler("/api/v1/performance", rae.a.adminWrap(rae.a.HandlePerformance))
 	// #904 D11: read-only lowering preview — the same gate as GET
@@ -933,9 +953,13 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// GET /api/v1/credentials — even though plaintext is not returned, the
 	// credential ref names reveal what integrations exist, so this is gated
 	// behind authentication.
-	// Chain: withAuth (verifies token) → handler.
-	rae.cm.RegisterHTTPHandler("/api/v1/credentials", rae.a.withAuth(rae.a.HandleCredentials))
-	rae.cm.RegisterHTTPHandler("/api/v1/credentials/", rae.a.withAuth(rae.a.HandleCredentials))
+	// Chain: withAuth (verifies token) → credentialDeleteBypassGate → handler.
+	// DELETE of a stored key needs no password (FR-056 / C-5) but keeps the
+	// dev-mode-bypass exclusion (RequireNotBypass → 503).
+	rae.cm.RegisterHTTPHandler("/api/v1/credentials",
+		rae.a.withAuth(credentialDeleteBypassGate(rae.a.HandleCredentials)))
+	rae.cm.RegisterHTTPHandler("/api/v1/credentials/",
+		rae.a.withAuth(credentialDeleteBypassGate(rae.a.HandleCredentials)))
 	// Agent packages (epic #1094 S1a, FR-045): local mode only.
 	if config.EditionAuthMode() == config.AuthModeLocal {
 		rae.a.registerPackageRoutes(rae.cm)

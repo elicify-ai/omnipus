@@ -1000,30 +1000,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/security/retention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get session retention configuration
-         * @description Returns session_days and disabled flag from storage.retention.
-         */
-        get: operations["getRetention"];
-        /**
-         * Update session retention configuration
-         * @description Partial update — any subset of session_days and disabled. session_days must be a non-negative integer (floats and strings rejected). disabled must be a JSON boolean (string "true"/"false" rejected). Empty body is accepted as a no-op. Hot-reloaded (requires_restart: false).
-         */
-        put: operations["updateRetention"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/security/retention/sweep": {
         parameters: {
             query?: never;
@@ -1102,10 +1078,34 @@ export interface paths {
          */
         get: operations["getMemorySettings"];
         /**
-         * Update global memory and recap/retention settings
-         * @description Writes the global memory/recap and retention settings. Reads/writes ONLY the MemorySettings fields — no merge of sibling config sections or secrets (A2/G-02). Writable by any authenticated user (operator decision, no admin gate). Uses safeUpdateConfigJSON server-side to preserve all other config fields including API keys.
+         * Update global memory and recap settings
+         * @description Writes the global memory/recap settings. Reads/writes ONLY the MemorySettings fields — no merge of sibling config sections or secrets (A2/G-02). Writable by any authenticated user (operator decision, no admin gate). Uses safeUpdateConfigJSON server-side to preserve all other config fields including API keys. Retention is NOT writable here: a body carrying session_days or memory_retros_days is refused with 400 naming the field, nothing in the body is applied — including its other fields — and this holds whatever gateway.validate_inbound is (Settings redesign #1519, FR-045). Retention is changed only through PUT /settings/retention.
          */
         put: operations["updateMemorySettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the retention settings (Settings → Data & retention)
+         * @description Returns RetentionSettings: how long chat history and memory are kept, as stored. The read shape has no range so a hand-edited out-of-range value can be shown and repaired; 0 or a negative stored day count is returned as its effective default (90 / 180). keep_everything_forever mirrors the legacy config-file-only storage.retention.disabled. Writable by any authenticated user (withAuth + RequireNotBypass, the /settings/memory posture; no password).
+         */
+        get: operations["getRetentionSettings"];
+        /**
+         * Update the retention settings
+         * @description The only write path for retention (Settings redesign #1519, C-3). Takes RetentionSettingsUpdate, applies the sent fields to the stored values read inside the config write lock, writes once, and answers 200 with RetentionSettings. Ranges are enforced in the handler whatever gateway.validate_inbound is (review MAJ-004): session_days 1–365, memory_retros_days 1–730 (validated whenever sent, also while memory_retros_forever is true), memory_retros_forever a boolean; a body carrying keep_everything_forever or any unknown field, an empty body, and a wrong type each answer 400 naming the field and its range. Every other writer that would change the effective retention values — the generic PUT /config included — is refused by effect (FR-044). If config.json was written but the running settings could not be refreshed afterwards, the answer is 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the changed storage.retention.* keys, which are also listed as apply_failed in GET /config/pending-restart (C-6 outcome table): saved, not in use; the retention sweeps keep the running values until a later refresh or a restart. A failure before config.json was written answers 500 without that code.
+         */
+        put: operations["updateRetentionSettings"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1122,12 +1122,12 @@ export interface paths {
         };
         /**
          * Get the global context-budget settings (ADR-066 D9)
-         * @description Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 < f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Models; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+         * @description Returns the per-surface tool-result caps, tool_result_share_fraction (finite fraction of the resolved model window W, 0 < f ≤ 1, default 0.5), the ingest bound, the global default context window and the per-(provider, model) window overrides. User-facing location: Settings → Limits; Tool-result share limit displays a percentage. Readable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
          */
         get: operations["getContextSettings"];
         /**
          * Update the global context-budget settings (ADR-066 D9)
-         * @description Partial update — an omitted field is unchanged; model_overrides, when present, replaces the whole list; default_context_window null clears it. 400 ErrorResponse naming the field and valid interval on: any cap > 150,000 or < 1; tool_result_share_fraction must be a finite JSON number with 0 < f ≤ 1 (numeric 1 is allowed; null, strings, booleans, zero, negatives and values > 1 are invalid); ingest_bound_bytes ≥ 8,388,608 or < 1; model_overrides[].context_window < 1. Malformed/nonfinite JSON and unknown fields are rejected with 400. The wire carries a fraction, not a percentage; 12.5% is 0.125. Every 200 write triggers a registry reload so the next turn uses the new values without a restart; overrides whose provider no longer exists are pruned on write. Writable by any authenticated user (withAuth).
+         * @description Partial update — an omitted field is unchanged; model_overrides, when present, replaces the whole list; default_context_window null clears it. 400 ErrorResponse naming the field and valid interval on: any cap > 150,000 or < 1; tool_result_share_fraction must be a finite JSON number with 0 < f ≤ 1 (numeric 1 is allowed; null, strings, booleans, zero, negatives and values > 1 are invalid); ingest_bound_bytes ≥ 8,388,608 or < 1; model_overrides[].context_window < 1. Malformed/nonfinite JSON and unknown fields are rejected with 400. The wire carries a fraction, not a percentage; 12.5% is 0.125. Every 200 write triggers a registry reload so the next turn uses the new values without a restart; overrides whose provider no longer exists are pruned on write. Writable by any authenticated user (withAuth). The sent fields are applied to the stored values read INSIDE the config write lock (Settings redesign #1519, FR-021): two writes changing different fields both survive in either order; on the same field the later write wins; a list value is one field. When config.json was written but the live refresh or reload failed afterwards, the answer is 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the changed context.<field> paths — saved, not in use — and the keys are recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (#995, FR-102). A failure before config.json was written answers 500 without that code.
          */
         put: operations["updateContextSettings"];
         post?: never;
@@ -1151,7 +1151,7 @@ export interface paths {
         get: operations["getThirdPartyAgentSettings"];
         /**
          * Replace the Settings -> Third-party agents section
-         * @description Replaces the whole section in one call (a CLI key absent from `clis` is saved as {path: "", preset_args: ""}). Every row is validated before anything is written, in the order claude-code, codex, opencode, path before preset_args; the first failing row and field is returned as 400 (code cli_path_invalid or cli_preset_invalid, field clis.<cli>.path or clis.<cli>.preset_args, details.cli, details.check; never the path, which goes to the server log only) and nothing is written, valid rows included. An unknown CLI key or field gets the request-schema 400. No revision and no 409: the last save wins. Signed-in person only (RequirePersonSession): no session 401, an agent or tool token 403; no password step. A 500 with code saved_not_refreshed means the write reached disk and the change is audited, but the running settings could not be refreshed; saving again applies it.
+         * @description Replaces the whole section in one call (a CLI key absent from `clis` is saved as {path: "", preset_args: ""}). Every row is validated before anything is written, in the order claude-code, codex, opencode, path before preset_args; the first failing row and field is returned as 400 (code cli_path_invalid or cli_preset_invalid, field clis.<cli>.path or clis.<cli>.preset_args, details.cli, details.check; never the path, which goes to the server log only) and nothing is written, valid rows included. An unknown CLI key or field gets the request-schema 400. No revision and no 409: the last save wins. Signed-in person only (RequirePersonSession): no session 401, an agent or tool token 403; no password step. A 500 with code saved_not_refreshed means the write reached disk and the change is audited, but the running settings could not be refreshed; saving again applies it. That answer carries details.keys naming the changed clis.<cli> dotted keys, and the keys are recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (Settings redesign #1519, FR-102).
          */
         put: operations["updateThirdPartyAgentSettings"];
         post?: never;
@@ -1293,6 +1293,154 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/channels/{id}/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Read the channel's connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). Signed-in person's browser session only. Absent setting reads `allowed: false`.
+         */
+        get: operations["getChannelPrograms"];
+        /**
+         * Set the channel's connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). The only writer of `programs_allowed`; set_config and the generic config writer refuse it. Signed-in person's browser session only; a stale revision answers 409.
+         */
+        put: operations["setChannelPrograms"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List connected-program entries
+         * @description Spec cli-credentials FR-002 (S1). Presets and custom entries with their value-free connection state. Signed-in person's browser session only.
+         */
+        get: operations["listPrograms"];
+        put?: never;
+        /**
+         * Create a custom program entry
+         * @description Spec cli-credentials FR-019 (S1), dataset D-2. At most 32 custom entries. Signed-in person's browser session only.
+         */
+        post: operations["createProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the web-chat connected-programs setting
+         * @description Spec cli-credentials FR-009 (S1). Independent work follows this setting (founder Q1 = A). Signed-in person's browser session only.
+         */
+        put: operations["updateProgramSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Edit a custom program entry
+         * @description Spec cli-credentials FR-019, FR-042 (S1). Requires `revision`; a stale revision or a git-host conflict for an agent the entry is on for answers 409. Presets answer 422.
+         */
+        put: operations["updateProgram"];
+        post?: never;
+        /**
+         * Delete a custom program entry
+         * @description Spec cli-credentials FR-019 (S1). Refused 409 while the entry is on for an agent (the message names the agent); presets answer 422.
+         */
+        delete: operations["deleteProgram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}/credential": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save a program token and start its account check
+         * @description Spec cli-credentials FR-003, FR-004, FR-006, FR-043 (S1). Answers the entry in `checking` with the new generation. A body over 65,536 bytes answers 413; a failed save keeps the previous token (500).
+         */
+        put: operations["saveProgramCredential"];
+        post?: never;
+        /**
+         * Disconnect a program (remove the local token)
+         * @description Spec cli-credentials FR-023 (S1). Increments the generation; agent switches stay on.
+         */
+        delete: operations["disconnectProgram"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/programs/{id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the account check again
+         * @description Spec cli-credentials FR-023, FR-047 (S1). Supersedes a running check; the generation is unchanged.
+         */
+        post: operations["recheckProgram"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/channels/{id}/test": {
         parameters: {
             query?: never;
@@ -1405,6 +1553,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the generic configuration map
+         * @description Returns the full configuration (config.Config serialized; secrets redacted as "[redacted]" placeholders). Read by Settings → Gateway and the SPA's config round-trip.
+         */
+        get: operations["getConfig"];
+        /**
+         * Update the generic configuration (deep merge, one level)
+         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+         */
+        put: operations["updateConfig"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/config/gateway/rotate-token": {
         parameters: {
             query?: never;
@@ -1433,8 +1605,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Get pending restart-gated config changes
-         * @description Returns an array of config keys whose persisted (disk) value differs from the boot-time applied value. Only RestartGatedKeys are checked; hot-reload keys never appear here. An empty array means no restart is needed.
+         * Get pending restart-gated and apply-failed config changes
+         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
          */
         get: operations["getPendingRestart"];
         put?: never;
@@ -1565,7 +1737,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a credential
-         * @description Removes a credential by key. Returns 404 if not found.
+         * @description Removes a credential by key. Returns 404 if not found. No X-Reauth-Token and no password (Settings redesign #1519, B7 / FR-056; ADR-022 corrected at landing): the existing sign-in, admin and bypass guards and the audit entry stay. Setting (POST /credentials) and rotating (POST /credentials/rotate) still require the reauth token.
          */
         delete: operations["deleteCredential"];
         options?: never;
@@ -3211,6 +3383,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/library/{workspace_id}/office-pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The PDF version of an Office file in a workspace's work tree
+         * @description Converts the .docx, .xlsx or .pptx at path to PDF with the Office preview component (LibreOffice, run as a separate limited process, exactly as the preview_document tool runs it) and returns the PDF bytes, for the Library's PDF viewer. Read-only: the converted bytes are derived data, so the response carries no ETag and conditional and Range requests are not honoured (the whole body is always returned). Same authentication, workspace and path rules as GET .../download: 400 for a missing or invalid path, 403 if path resolves outside the workspace's work tree, 404 if the workspace or file does not exist or path names a directory. The conversion is cached in memory, keyed by the source file's content. The conversion, including any wait for the single conversion slot, is limited to 120 s; past that the answer is 504 office_preview_timed_out. The PDF renderer component is not needed. Only the five Office errors carry an office_preview_* code (see ErrorResponse); the 400, 403 and 404 answers keep the codes the download route uses. Every message is a fixed sentence that never contains a path.
+         */
+        get: operations["getLibraryOfficePdf"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/library/preview-token": {
         parameters: {
             query?: never;
@@ -4417,7 +4609,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break), and "saved_not_refreshed" on a 500 whose write reached disk but whose running settings could not be refreshed. The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
              * @example csrf_missing
              */
             code?: string;
@@ -4426,7 +4618,7 @@ export interface components {
              * @example provider
              */
             field?: string;
-            /** @description Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. */
+            /** @description Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart. */
             details?: {
                 [key: string]: unknown;
             };
@@ -4923,7 +5115,7 @@ export interface components {
              */
             task_id?: string;
             /**
-             * @description Channel identifier that initiated this session (e.g. "webchat", "telegram"). Always present (may be empty string for legacy sessions).
+             * @description Where the conversation lives: the connector channel of a `type: channel` session (e.g. "telegram"), "webchat" for chats created in the web app, and empty for sessions not bound to one place (main, scheduled, verifier, engine-created task, delegate). It does not say what kind the session is: use `type`. Always present (may be an empty string).
              * @example webchat
              */
             channel: string;
@@ -8991,6 +9183,8 @@ export interface components {
         AgentColor: "#6E8BA8" | "#7A8C9E" | "#4F8A80" | "#5E6973" | "#7B7290" | "#B76E79" | "#A97142" | "#9C8A5B" | "#CDBA96" | "#8E9196";
         /** @description An agent configuration object as returned by GET /agents and GET /agents/{id}. Maps to the generated Agent wire type (pkg/api/generated/openapi_types.gen.go and src/lib/api/generated/openapi-types.ts). The generated type is the single source of truth. Core (locked) agents suppress soul in list responses and forbid identity mutations via PUT. */
         Agent: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs. */
+            programs?: string[];
             revision: components["schemas"]["ConfigurationRevision"];
             persistence_status?: components["schemas"]["ConfigurationPersistenceStatus"];
             activation_status?: components["schemas"]["ConfigurationActivationStatus"];
@@ -9483,6 +9677,8 @@ export interface components {
         };
         /** @description Partial agent update. Revision and at least one changed field are required. Ordinary built-in identity and soul are fixed; tool policies, connector assignments and skills are editable. Hidden Judge/Supervisor instructions are editable while their identity and capabilities remain fixed. Runtime applicability is validated before any mutation. Protected same-value echoes are still rejected. For figure, role, and color, only omission means unchanged. Explicit null and invalid supplied values are rejected with HTTP 400, and no sibling field, timestamp, or revision is changed. */
         AgentUpdateRequest: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). The full list replaces the stored one. Accepted only from a signed-in person's browser session; any other caller is refused 403 before any change. */
+            programs?: string[];
             revision: components["schemas"]["ConfigurationRevision"];
             /** @description Omission preserves assignments; an explicit empty list removes all assignments. Null is rejected. */
             mcp_servers?: components["schemas"]["AgentMCPBinding"][];
@@ -9706,6 +9902,8 @@ export interface components {
          * @description Result of the get_agent tool: the agent's stored definition plus its effective model chain. Stored fields stay as stored; model_chain is the resolved view (primary first, then each fallback). Only id and revision are always present: the get_agent `fields` tool parameter filters the result, and the size bound may cut long fields. absent_fields and truncated_fields are result metadata, never selectable through `fields`. A new-agent preview (get_agent with new_agent_type) returns AgentPreview instead. Effort (effort-levels spec FR-071): reasoning_effort is the primary's stored effort, each fallback_models entry carries its own, and each model_chain entry lists effort_options.
          */
         AgentDetail: {
+            /** @description Ids of the connected programs switched on for this agent (spec cli-credentials FR-007). Empty at creation; changed only through the person-session gate (PUT) or set_agent_permissions.programs. */
+            programs?: string[];
             /** @example 550e8400-e29b-41d4-a716-446655440000 */
             id: string;
             /** @example Researcher */
@@ -10249,20 +10447,28 @@ export interface components {
             rejected_senders?: components["schemas"]["ChannelRejectedSenders"];
         };
         /**
-         * RetentionConfig
-         * @description Session log retention configuration returned by GET /api/v1/security/retention.
+         * RetentionSettings
+         * @description How long chat history and memory are kept (Settings → Data & retention), as stored. Day counts are returned as stored, even outside the ranges that RetentionSettingsUpdate enforces, so the screen can show and repair them. 0 or a negative stored value means "use the default" (the existing config_retention.go accessors) and is returned as the effective default.
          */
-        RetentionConfig: {
-            /**
-             * @description Number of days to retain session logs. 0 means use the system default (90 days). Only present when a custom retention period is set.
-             * @example 30
-             */
+        RetentionSettings: {
+            /** @description Days chat transcripts are kept. Default 90. storage.retention.session_days. */
+            session_days: number;
+            /** @description Days the agents' retrospectives (reflections on past chats) are kept. Default 180. storage.retention.memory_retros_days. */
+            memory_retros_days: number;
+            /** @description Keep memory forever; the nightly sweep deletes no retrospective. Default false. storage.retention.memory_retros_forever (new key). */
+            memory_retros_forever: boolean;
+            /** @description True when config.json sets storage.retention.disabled, an older, config-file-only switch that stops BOTH sweeps. */
+            keep_everything_forever: boolean;
+        };
+        /**
+         * RetentionSettingsUpdate
+         * @description Partial update of the retention settings. At least one field.
+         */
+        RetentionSettingsUpdate: {
             session_days?: number;
-            /**
-             * @description When true, retention sweeps are disabled and session logs are kept forever.
-             * @example false
-             */
-            disabled?: boolean;
+            /** @description Validated whenever sent, also while memory_retros_forever is true. */
+            memory_retros_days?: number;
+            memory_retros_forever?: boolean;
         };
         /**
          * RetentionSweepResult
@@ -10363,6 +10569,33 @@ export interface components {
             requires_restart?: boolean;
             /** @description Present in PUT responses. Always true on success. */
             saved?: boolean;
+        };
+        /**
+         * ConfigView
+         * @description The configuration map served by GET /api/v1/config and by a successful PUT /api/v1/config (config.Config serialized; secrets redacted as "[redacted]" placeholders). The map is open: only the fields the SPA reads with a contract of their own are listed here.
+         */
+        ConfigView: {
+            gateway?: components["schemas"]["ConfigViewGateway"];
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * ConfigViewGateway
+         * @description The gateway section of the configuration map. Open like the map itself; only the fields with a contract of their own are listed.
+         */
+        ConfigViewGateway: {
+            /**
+             * @description The log level the gateway runs with. While log_level_env_override is true this is the value of OMNIPUS_LOG_LEVEL, not the saved one.
+             * @example info
+             */
+            log_level?: string;
+            /**
+             * @description True when OMNIPUS_LOG_LEVEL is set in the gateway's environment and is therefore outranking the saved value (Settings redesign #1519, S-01). While it is true a change to log_level would persist and change nothing at runtime, so the UI presents the control as locked and names the variable, and every write that changes gateway.log_level (PUT /api/v1/config, the set_config tool) is refused with nothing written. Read-only: never stored in config.json; a PUT body that carries it has it dropped before the merge.
+             * @example false
+             */
+            readonly log_level_env_override?: boolean;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * SandboxStatus
@@ -10511,6 +10744,10 @@ export interface components {
             details?: {
                 [key: string]: unknown;
             };
+            /** @description Event-specific data of a structured audit record (pkg/audit.Record, written by audit.Emit: for example turn.cancel.*, askuser.auto_default, tool.policy.* and browser events). Those records carry their data here instead of in details; the values are redacted like details. Structure varies by event type. May be absent. */
+            fields?: {
+                [key: string]: unknown;
+            };
             /**
              * @description Authenticated username that performed the change. Present on security_setting_change records (see pkg/audit.SecurityChangeRecord); may be absent for other event types.
              * @example admin
@@ -10521,14 +10758,16 @@ export interface components {
              * @example gateway.god_mode
              */
             resource?: string;
-            /** @description The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. */
-            old_value?: {
-                [key: string]: unknown;
-            };
-            /** @description The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. */
-            new_value?: {
-                [key: string]: unknown;
-            };
+            /**
+             * @description The config value before the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value: pkg/audit.SecurityChangeRecord carries the writer's value as-is, and the writers send objects (gateway.god_mode), plain strings (sandbox.mode, session.dm_scope), booleans (sandbox.auto_approve), integers (max_tool_iterations), string arrays (sandbox.allowed_paths) and null (no previous paths). Audit history is append-only and HMAC-chained, so the contract follows what is on disk.
+             * @example permissive
+             */
+            old_value?: unknown;
+            /**
+             * @description The config value after the change, recursively redacted for sensitive keys. Present on security_setting_change records. May be absent for other event types. Any JSON value, with the same writer shapes as old_value.
+             * @example strict
+             */
+            new_value?: unknown;
         };
         /**
          * AuditLogResponse
@@ -10635,24 +10874,29 @@ export interface components {
         };
         /**
          * PendingRestartEntry
-         * @description A single config key that has been written to disk but not yet applied — the running value diverges from the persisted value. Returned in the array from GET /api/v1/config/pending-restart.
+         * @description A single config key that has been written to disk but not yet in force — either a restart-gated key whose saved value differs from the running value (reason "restart_required"), or a hot-reloaded key whose last save did not apply since boot (reason "apply_failed"). Returned in the array from GET /api/v1/config/pending-restart.
          */
         PendingRestartEntry: {
             /**
-             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Only RestartGatedKeys appear here — hot-reload keys never appear.
+             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
              * @example sandbox.mode
              */
             key: string;
             /**
-             * @description Value currently on disk (what will be applied after restart).
+             * @description Value currently on disk (what will be applied after restart). Read from config.json at request time.
              * @example enforce
              */
             persisted_value: unknown;
             /**
-             * @description Value currently applied to the running process (boot-time snapshot).
+             * @description Value currently in force. For "restart_required", the boot-time snapshot value; for "apply_failed", the value still in force, or null when unknown.
              * @example permissive
              */
             applied_value: unknown;
+            /**
+             * @description restart_required — a RestartGatedKeys key whose saved value differs from the boot value (today's entries). apply_failed — a hot-reloaded key whose last save did not apply; a later successful apply of that key, or a restart, removes the entry.
+             * @enum {string}
+             */
+            reason: "restart_required" | "apply_failed";
         };
         /**
          * GatewayRestartResponse
@@ -11296,7 +11540,7 @@ export interface components {
             context_window?: number;
             window_source?: components["schemas"]["ContextWindowSource"];
             /**
-             * @description True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Models → Model overrides instead of a number.
+             * @description True iff the row has locality "local" and the live limits query failed or reported no context length (ADR-066 D3, X-08). The SPA renders "No context length" with a pointer to Settings → Limits → Model overrides instead of a number.
              * @example false
              */
             window_unknown?: boolean;
@@ -11567,7 +11811,7 @@ export interface components {
             inference_profiles?: ("us" | "eu" | "apac" | "jp" | "au" | "global")[];
             window_source?: components["schemas"]["ContextWindowSource"];
             /**
-             * @description ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Models → Model overrides. Never a Provider.status value.
+             * @description ADR-066 projection (X-08): true iff the provider has locality "local" and the live limits query failed or reported no context length. The SPA renders "No context length" with a link to Settings → Limits → Model overrides. Never a Provider.status value.
              * @example false
              */
             window_unknown?: boolean;
@@ -11686,7 +11930,7 @@ export interface components {
         };
         /**
          * ContextSettings
-         * @description Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Models. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
+         * @description Global context-budget controls (ADR-066 D9), as returned by GET /api/v1/settings/context and echoed by PUT. User-facing location is Settings → Limits. Every successful PUT triggers a registry reload so the next turn uses the new values without a restart. Readable and writable by any authenticated user (withAuth, the /settings/memory precedent — not RequireNotBypass).
          */
         ContextSettings: {
             /**
@@ -11706,7 +11950,7 @@ export interface components {
             builtin_failure_cap: number;
             /**
              * Format: double
-             * @description Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Models displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
+             * @description Finite fraction of the resolved model window W used for the tool-result share limit (ADR-066 MAJ-CW-007, FR-036): 0 < f ≤ 1. Default 0.5. S = max(1, floor(f × W)); this is a fraction of W, not the total-request budget B. Settings → Limits displays it as a percentage (default 50%); the wire carries the dimensionless fraction, so 12.5% is 0.125.
              * @example 0.5
              */
             tool_result_share_fraction: number;
@@ -13148,32 +13392,6 @@ export interface components {
             warning?: string;
         };
         /**
-         * RetentionUpdateResponse
-         * @description Response from PUT /api/v1/security/retention. Returns save status and the currently active retention settings.
-         */
-        RetentionUpdateResponse: {
-            /**
-             * @description True when the configuration was successfully persisted to disk.
-             * @example true
-             */
-            saved: boolean;
-            /**
-             * @description Always false — retention config is hot-reloaded.
-             * @example false
-             */
-            requires_restart: boolean;
-            /**
-             * @description Number of days to retain session logs. 0 = system default (90 days).
-             * @example 30
-             */
-            session_days: number;
-            /**
-             * @description When true, retention sweeps are disabled and session logs are kept forever.
-             * @example false
-             */
-            disabled: boolean;
-        };
-        /**
          * AgentToolsResponse
          * @description Response from GET /api/v1/agents/{id}/tools and PUT /api/v1/agents/{id}/tools. Returns the agent's tool policy configuration plus the effective per-tool policy list.
          */
@@ -13495,6 +13713,117 @@ export interface components {
              * @example true
              */
             bound: boolean;
+        };
+        /**
+         * ChannelProgramsSetting
+         * @description Whether agents may use connected programs for work that came from this channel connection (spec FR-009; default off). Written only by PUT /channels/{id}/programs; rebinding the channel turns it off.
+         */
+        ChannelProgramsSetting: {
+            allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
+        };
+        /**
+         * ProgramConnection
+         * @description The connection state of one program entry (spec FR-004, FR-043). Value-free: never carries the token.
+         */
+        ProgramConnection: {
+            /** @enum {string} */
+            state: "not_connected" | "checking" | "connected" | "saved_not_checked" | "check_failed";
+            /**
+             * Format: int64
+             * @description Increments on every publication and on disconnect.
+             */
+            generation: number;
+            /** @description Present only when `state` is `connected` and the check produced a label. */
+            account_label?: string;
+            /** Format: date-time */
+            checked_at?: string;
+            /** @description Value-free reason text for the current state. */
+            message?: string;
+        };
+        /**
+         * ProgramCredentialRequest
+         * @description Save a program token (PUT /programs/{id}/credential, spec FR-003, FR-043). The value is 8 to 16,384 bytes after trimming surrounding whitespace; inner line breaks and NUL are refused. A stale `expected_generation` answers 409.
+         */
+        ProgramCredentialRequest: {
+            value: string;
+            /** Format: int64 */
+            expected_generation?: number;
+        };
+        /**
+         * ProgramCustomRequest
+         * @description Create (POST /programs) or edit (PUT /programs/{id}) of a custom entry (spec FR-019, dataset D-2). A create requires display_name, program_words and token_variables; an edit requires `revision` and changes only the fields it carries.
+         */
+        ProgramCustomRequest: {
+            display_name?: string;
+            program_words?: string[];
+            token_variables?: string[];
+            network_sites?: string[];
+            git?: components["schemas"]["ProgramGit"];
+            identity_check?: components["schemas"]["ProgramIdentityCheck"];
+            /** Format: int64 */
+            revision?: number;
+        };
+        /**
+         * ProgramEntry
+         * @description One connected-program entry, preset or custom (spec cli-credentials S1, FR-001, FR-002). Value-free. Presets are read-only.
+         */
+        ProgramEntry: {
+            id: string;
+            /** @enum {string} */
+            kind: "preset" | "custom";
+            display_name: string;
+            program_words: string[];
+            token_variables: string[];
+            network_sites: string[];
+            git?: components["schemas"]["ProgramGit"];
+            identity_check?: components["schemas"]["ProgramIdentityCheck"];
+            connection: components["schemas"]["ProgramConnection"];
+            /** @description Ids of the agents this entry is switched on for. */
+            enabled_agent_ids: string[];
+            /**
+             * Format: int64
+             * @description Entry revision for optimistic concurrency of custom-entry edits.
+             */
+            revision: number;
+        };
+        /**
+         * ProgramGit
+         * @description Git site of a connected program (spec cli-credentials S1, contract table). `host` is stored canonical: lower-case, no trailing dot, no port and no scheme (a request may send `GitHub.com.`; it is stored as `github.com`). `username` defaults to `x-access-token` when omitted.
+         */
+        ProgramGit: {
+            host: string;
+            username?: string;
+        };
+        /**
+         * ProgramIdentityCheck
+         * @description The account check of a program (spec FR-005, FR-046): a gateway-owned run of one of the entry's program words with literal arguments (never shell-parsed). The account label is the masked first non-empty stdout line.
+         */
+        ProgramIdentityCheck: {
+            /** @description One of the entry's program words. */
+            program_word: string;
+            args?: string[];
+            /** @description Defaults to 20; an omitted value or 0 is saved as 20. */
+            timeout_seconds?: number;
+            /** @description Fixed at 4096; any other value is refused. */
+            max_output_bytes?: number;
+        };
+        /**
+         * ProgramList
+         * @description The program catalog as listed by GET /programs (spec FR-002). Independent work follows `web_chat_allowed` (founder Q1 = A).
+         */
+        ProgramList: {
+            entries: components["schemas"]["ProgramEntry"][];
+            web_chat_allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
+        };
+        /**
+         * ProgramSettingsUpdate
+         * @description The web-chat program setting (spec FR-009; also governs independent work).
+         */
+        ProgramSettingsUpdate: {
+            web_chat_allowed: boolean;
+            revision: components["schemas"]["ConfigurationRevision"];
         };
         /**
          * ChannelRoutingUpdateRequest
@@ -16126,22 +16455,6 @@ export interface components {
             detail?: string;
         };
         /**
-         * RetentionUpdateRequest
-         * @description Request body for PUT /api/v1/security/retention. Partial update — any subset of the two retention fields. Strict type validation rejects JSON strings for session_days, floats with fractional parts for session_days, and non-boolean values for disabled. An empty body {} is accepted as a no-op.
-         */
-        RetentionUpdateRequest: {
-            /**
-             * @description Number of days to retain session logs. 0 means use the system default (90 days). Floats and strings are rejected with 400.
-             * @example 30
-             */
-            session_days?: number;
-            /**
-             * @description When true, retention sweeps are disabled and session logs are kept forever. Strings ("true"/"false") and numbers are rejected with 400.
-             * @example false
-             */
-            disabled?: boolean;
-        };
-        /**
          * McpToolsListResponse
          * @description Response from GET /api/v1/tools/mcp. Returns all configured MCP servers with their status for the agent tool picker UI.
          */
@@ -16643,7 +16956,7 @@ export interface components {
              */
             body?: string;
         };
-        /** @description Global memory and recap/retention settings. Backed by agents.defaults.* and storage.retention fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields. */
+        /** @description Global memory and recap settings. Backed by agents.defaults.* fields in config.json. Readable and writable by any authenticated user (operator decision, A2/G-02). Never exposes secrets — the endpoint reads/writes only the listed fields. Retention moved out: chat-history and memory day counts and the Keep-forever switch live only in RetentionSettings (GET/PUT /settings/retention); a body carrying session_days or memory_retros_days is refused with 400. */
         MemorySettings: {
             /**
              * @description Whether automatic session recap (context compaction summary) is enabled globally. Maps to agents.defaults.auto_recap_enabled. Seeded ON on a fresh install; existing configs keep their stored value.
@@ -16729,16 +17042,6 @@ export interface components {
              * @example 1
              */
             bootstrap_recap_min_spacing_seconds?: number;
-            /**
-             * @description Number of days to retain session JSONL files before the retention sweep removes them. Maps to storage.retention.session_days.
-             * @example 90
-             */
-            session_days?: number;
-            /**
-             * @description Number of days to retain memory retrospective files. Defaults longer than session retention (180 vs 90) so reflections outlive their transcripts. Maps to storage.retention.memory_retros_days.
-             * @example 180
-             */
-            memory_retros_days?: number;
         };
         /** @description Request body for POST /workspaces */
         WorkspaceCreateRequest: {
@@ -19507,6 +19810,11 @@ export interface components {
             reference_names?: string[];
             /** Format: date-time */
             updated_at: string;
+            /**
+             * Format: int64
+             * @description Present when the request is `submitted` and its recipient kind is `program`: the program credential generation the submission committed (spec cli-credentials FR-051).
+             */
+            program_generation?: number;
         };
         /**
          * SecretNameEntry
@@ -19519,7 +19827,7 @@ export interface components {
              * @description Recorded recipient kind. `unbound` is a stored value with no recipient recorded (stored via Settings or boot configuration); it never carries `owner` or `available_in_channel_turns`, its version is 1, and where it is used is stated only by `consumers`. Not the retired unbound-channel routing mode.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
             /** Format: int64 */
             version: number;
             recipient: components["schemas"]["SecretRecipientDisplay"];
@@ -20302,9 +20610,11 @@ export interface components {
              * @description Recipient kind.
              * @enum {string}
              */
-            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "unbound";
+            kind: "provider_key" | "mcp_env" | "channel_credential" | "mailbox_password" | "agent_private" | "program" | "unbound";
             /** @description Display lines, in order. Never null, never empty. */
             lines: string[];
+            /** @description Id of the program the card stores a token for. Present when `kind` is `program`, absent otherwise (spec cli-credentials FR-051). */
+            program_id?: string;
         };
         /**
          * RoomEntryAuthor
@@ -22692,70 +23002,6 @@ export interface operations {
             503: components["responses"]["503BypassActive"];
         };
     };
-    getRetention: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Current retention configuration. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionConfig"];
-                };
-            };
-            /** @description Missing or invalid bearer token. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-        };
-    };
-    updateRetention: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RetentionConfig"];
-            };
-        };
-        responses: {
-            /** @description Updated retention configuration. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionUpdateResponse"];
-                };
-            };
-            /** @description Type mismatch (float for session_days, string for disabled). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ErrorResponse"];
-                };
-            };
-            401: components["responses"]["401Unauthorized"];
-            503: components["responses"]["503BypassActive"];
-        };
-    };
     triggerRetentionSweep: {
         parameters: {
             query?: never;
@@ -22973,7 +23219,7 @@ export interface operations {
                     "application/json": components["schemas"]["MemorySettings"];
                 };
             };
-            /** @description Invalid field value (e.g. negative session_days). */
+            /** @description Invalid field value, or a retired retention field (session_days / memory_retros_days) in the body. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -22983,6 +23229,72 @@ export interface operations {
                 };
             };
             401: components["responses"]["401Unauthorized"];
+        };
+    };
+    getRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current retention settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            503: components["responses"]["503BypassActive"];
+        };
+    };
+    updateRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The updated retention settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            /** @description A field outside its range or type, an unknown or read-only field, or an empty body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Failed before the write (no code), or written and then the live refresh failed (code "saved_not_refreshed", details.keys). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            503: components["responses"]["503BypassActive"];
         };
     };
     getContextSettings: {
@@ -23030,6 +23342,15 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description Failed before the write (no code), or written and then the live refresh/reload failed (code "saved_not_refreshed", details.keys). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     getThirdPartyAgentSettings: {
@@ -23553,6 +23874,299 @@ export interface operations {
             503: components["responses"]["503BypassActive"];
         };
     };
+    getChannelPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelProgramsSetting"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+        };
+    };
+    setChannelPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel instance id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChannelProgramsSetting"];
+            };
+        };
+        responses: {
+            /** @description The stored setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChannelProgramsSetting"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    listPrograms: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    createProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCustomRequest"];
+            };
+        };
+        responses: {
+            /** @description The created entry. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    updateProgramSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description The catalog after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramList"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
+    updateProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCustomRequest"];
+            };
+        };
+        responses: {
+            /** @description The edited entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            422: components["responses"]["422UnprocessableEntity"];
+        };
+    };
+    deleteProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            422: components["responses"]["422UnprocessableEntity"];
+        };
+    };
+    saveProgramCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgramCredentialRequest"];
+            };
+        };
+        responses: {
+            /** @description Saved; the account check is running. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            /** @description Body larger than 65,536 bytes. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    disconnectProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            503: components["responses"]["503ServiceUnavailable"];
+        };
+    };
+    recheckProgram: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Program entry id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check is running. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgramEntry"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+        };
+    };
     testChannel: {
         parameters: {
             query?: never;
@@ -23905,6 +24519,81 @@ export interface operations {
                 };
             };
             500: components["responses"]["500InternalServerError"];
+        };
+    };
+    getConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The configuration map. gateway.log_level_env_override is true while OMNIPUS_LOG_LEVEL outranks the saved log level. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigView"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+        };
+    };
+    updateConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description The configuration after the write (the GET shape). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConfigView"];
+                };
+            };
+            /** @description Retention or Performance guard, protected agent defaults, a log level change while OMNIPUS_LOG_LEVEL is set, or a merged result that does not decode. Nothing was written. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Credential-like field or blocked path. Nothing was written. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Failed before the write (no code), or written and then the live refresh failed (code "saved_not_refreshed", details.keys). */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     rotateGatewayToken: {
@@ -24288,6 +24977,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["401Unauthorized"];
+            /** @description The key is owned by a connected program: "<reference> belongs to the program <name>. Change it in Settings -> Programs." No store change (spec cli-credentials FR-048). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Key field is required (empty key). */
             422: {
                 headers: {
@@ -24343,6 +25041,15 @@ export interface operations {
             401: components["responses"]["401Unauthorized"];
             /** @description Credential key not found. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The key is owned by a connected program: "<reference> belongs to the program <name>. Change it in Settings -> Programs." No store change (spec cli-credentials FR-048). */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -27883,6 +28590,87 @@ export interface operations {
             500: components["responses"]["500InternalServerError"];
         };
     };
+    getLibraryOfficePdf: {
+        parameters: {
+            query: {
+                /**
+                 * @description Workspace-relative path of the .docx, .xlsx or .pptx file.
+                 * @example reports/quarterly.docx
+                 */
+                path: string;
+            };
+            header?: never;
+            path: {
+                /** @description Workspace ID. */
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The converted PDF. */
+            200: {
+                headers: {
+                    /** @description Always attachment, with the source file's name (RFC 6266); the authenticated Library path never serves inline. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            /** @description office_preview_too_large: the file is larger than the 50 MiB preview input limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description office_preview_unsupported_type: the extension is not .docx, .xlsx or .pptx (case-insensitive), or the content is not what the extension claims (not an OOXML package of that type, or password-protected). */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description office_preview_failed: the conversion failed; the message is one of a fixed set of sentences, never LibreOffice output. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
+            /** @description office_preview_not_set_up: the Office preview component is not available (not installed, damaged or refused); the message names "omnipus office register". */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description office_preview_timed_out: the conversion, including any wait for the single Office conversion slot, exceeded the 120 s limit. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     mintLibraryPreviewToken: {
         parameters: {
             query?: never;
@@ -30233,6 +31021,15 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            /** @description The stored request's recipient kind is `program` and the caller is not a signed-in person's browser session ("this action requires a signed-in person"). Decided before the body is read (spec cli-credentials FR-028). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             404: components["responses"]["404NotFound"];
             /** @description The request is not pending (including a duplicate submit); body is its current state. */
             409: {
@@ -30758,9 +31555,12 @@ export type GlobalToolPolicies = components["schemas"]["GlobalToolPolicies"];
 export type ChannelId = components["schemas"]["ChannelId"];
 export type ChannelIdentity = components["schemas"]["ChannelIdentity"];
 export type ChannelEntry = components["schemas"]["ChannelEntry"];
-export type RetentionConfig = components["schemas"]["RetentionConfig"];
+export type RetentionSettings = components["schemas"]["RetentionSettings"];
+export type RetentionSettingsUpdate = components["schemas"]["RetentionSettingsUpdate"];
 export type RetentionSweepResult = components["schemas"]["RetentionSweepResult"];
 export type SandboxConfig = components["schemas"]["SandboxConfig"];
+export type ConfigView = components["schemas"]["ConfigView"];
+export type ConfigViewGateway = components["schemas"]["ConfigViewGateway"];
 export type SandboxStatus = components["schemas"]["SandboxStatus"];
 export type AuditEntry = components["schemas"]["AuditEntry"];
 export type AuditLogResponse = components["schemas"]["AuditLogResponse"];
@@ -30847,7 +31647,6 @@ export type RateLimitsResponse = components["schemas"]["RateLimitsResponse"];
 export type RateLimitsUpdateRequest = components["schemas"]["RateLimitsUpdateRequest"];
 export type RateLimitsUpdateResponse = components["schemas"]["RateLimitsUpdateResponse"];
 export type SessionScopeUpdateResponse = components["schemas"]["SessionScopeUpdateResponse"];
-export type RetentionUpdateResponse = components["schemas"]["RetentionUpdateResponse"];
 export type AgentToolsResponse = components["schemas"]["AgentToolsResponse"];
 export type RunnerTestResponse = components["schemas"]["RunnerTestResponse"];
 export type ChannelEnableRequest = components["schemas"]["ChannelEnableRequest"];
@@ -30863,6 +31662,15 @@ export type ChannelConfigureError = components["schemas"]["ChannelConfigureError
 export type ChannelConfigureResponse = components["schemas"]["ChannelConfigureResponse"];
 export type ChannelRejectedSenders = components["schemas"]["ChannelRejectedSenders"];
 export type ChannelRouting = components["schemas"]["ChannelRouting"];
+export type ChannelProgramsSetting = components["schemas"]["ChannelProgramsSetting"];
+export type ProgramConnection = components["schemas"]["ProgramConnection"];
+export type ProgramCredentialRequest = components["schemas"]["ProgramCredentialRequest"];
+export type ProgramCustomRequest = components["schemas"]["ProgramCustomRequest"];
+export type ProgramEntry = components["schemas"]["ProgramEntry"];
+export type ProgramGit = components["schemas"]["ProgramGit"];
+export type ProgramIdentityCheck = components["schemas"]["ProgramIdentityCheck"];
+export type ProgramList = components["schemas"]["ProgramList"];
+export type ProgramSettingsUpdate = components["schemas"]["ProgramSettingsUpdate"];
 export type ChannelRoutingUpdateRequest = components["schemas"]["ChannelRoutingUpdateRequest"];
 export type ChannelCreateRequest = components["schemas"]["ChannelCreateRequest"];
 export type ChannelCreateResponse = components["schemas"]["ChannelCreateResponse"];
@@ -30947,7 +31755,6 @@ export type ThirdPartyAgentSettings = components["schemas"]["ThirdPartyAgentSett
 export type ThirdPartyAgentSettingsView = components["schemas"]["ThirdPartyAgentSettingsView"];
 export type CliValidateRequest = components["schemas"]["CliValidateRequest"];
 export type CliValidateResponse = components["schemas"]["CliValidateResponse"];
-export type RetentionUpdateRequest = components["schemas"]["RetentionUpdateRequest"];
 export type McpToolsListResponse = components["schemas"]["McpToolsListResponse"];
 export type McpToolCallRequest = components["schemas"]["McpToolCallRequest"];
 export type McpToolCallResponse = components["schemas"]["McpToolCallResponse"];

@@ -18,7 +18,8 @@ function frame(over: Partial<Notification> & { id: string }): NotificationCreate
       read: false,
       created_at_ms: 1_000,
       revision: 1,
-      target: { screen: 'agent', agent_id: 'agent-1' },
+      // G1 (§7.1 line 599): schedule_id is removed; session_id lives in target.
+      target: { screen: 'chat', session_id: 'sess-1' },
       ...over,
     },
   }
@@ -39,7 +40,12 @@ describe('notifications store (#264)', () => {
     expect(s.unreadCount).toBe(2)
     // WS `notification_type` is normalized into the internal `type` field.
     expect(s.byId['a'].type).toBe('schedule_failed')
-    expect(s.byId['a'].scheduleId).toBe('sched-1')
+    // G1 (§7.1 line 599, §7.6): the click-through session comes from
+    // `target.session_id`; the removed top-level `schedule_id` has no
+    // successor on the wire, so the legacy internal field stays unset until
+    // WP-4 reworks navigation on `target`.
+    expect(s.byId['a'].sessionId).toBe('sess-1')
+    expect(s.byId['a'].scheduleId).toBeUndefined()
     expect(s.byId['a'].body).toBe('boom')
     expect(s.byId['a'].createdAtMs).toBe(1)
   })

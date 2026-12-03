@@ -760,7 +760,9 @@ export function Sidebar() {
           <DropdownMenuSeparator className="bg-[var(--color-border)]" />
           <DropdownMenuItem
             data-testid="sidebar-notifications"
-            onSelect={() => { toggleNotificationPanel(); if (!effectivelyPinned) close() }}
+            // §8.6 line 827, D33: opening the centre keeps the sidebar, so the
+            // account menu button stays mounted and Escape can return focus to it.
+            onSelect={() => toggleNotificationPanel()}
             className="flex items-center gap-[var(--space-2)] cursor-pointer"
           >
             <Tray size={14} />

@@ -14,6 +14,7 @@ import (
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/askuser"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 )
@@ -62,7 +63,7 @@ func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalCo
 	}
 	chat := h.chatLabel(ctx.RootSessionID)
 	body := fmt.Sprintf("%s in %s", entry.ToolName, chat)
-	if summary := approvalSummary(entry.Args); summary != "" {
+	if summary := approvalSummary(entry.ApprovalID, entry.Args); summary != "" {
 		body = fmt.Sprintf("%s: %s in %s", entry.ToolName, summary, chat)
 	}
 	deliverNotifications(h.notificationEmitter(), h.notifStore.Notify(notifications.Event{
@@ -79,11 +80,42 @@ func (h *WSHandler) notifyApprovalRequested(entry *approvalEntry, ctx approvalCo
 
 // approvalSummary is the short summary of an approval: the command of a
 // command-carrying tool, bounded. Other tools carry no summary; the tool name
-// alone describes them. Secrets in it are masked by the router (§15.1).
-func approvalSummary(args map[string]any) string {
+// alone describes them. The whole command is masked before it is shortened
+// (maskBeforeShortening); the router masks the final body again (§15.1).
+func approvalSummary(approvalID string, args map[string]any) string {
 	cmd, _ := args["command"].(string)
+	cmd = maskBeforeShortening(notifications.TypeApprovalRequested, approvalID, cmd)
 	cmd = strings.Join(strings.Fields(cmd), " ")
 	return truncateRunes(cmd, approvalSummaryMaxRunes)
+}
+
+// maskBeforeShortening masks a producer's external text whole (§15.1) before
+// the producer shortens or reshapes it. A cut made first can split a secret
+// into a fragment that the router's final masking no longer recognises — a
+// registered value cut in two is no longer that value. The router still masks
+// the final title and body. Text whose masking fails is dropped (""), with
+// one ERROR that does not carry it (§15.1, last paragraph) but names the
+// entry's kind, the id of what it is about (approval, task, plan or goal) and
+// why masking failed (panic type and stack). A caller that quotes the text
+// uses the no-quote form when it comes back empty (quotedTitle).
+func maskBeforeShortening(kind, id, text string) string {
+	masked, failure := logger.MaskSecretTextOrFailure(text)
+	if failure != nil {
+		slog.Error("notification text could not be masked and was dropped",
+			"kind", kind, "id", id, "panic_type", failure.PanicType, "stack", failure.Stack)
+		return ""
+	}
+	return masked
+}
+
+// quotedTitle is "<lead> "<name>" <tail>", or the no-quote form "<lead>
+// <tail>" when name is empty — dropped because its masking failed, or never
+// given — so a title never shows empty quotes (§15.1, last paragraph).
+func quotedTitle(lead, name, tail string) string {
+	if name == "" {
+		return lead + " " + tail
+	}
+	return fmt.Sprintf("%s %q %s", lead, name, tail)
 }
 
 // resolveApprovalNotification marks the approval's entry handled everywhere
@@ -130,7 +162,7 @@ func (h *WSHandler) notifyQuestionCard(set *askuser.PendingSet) {
 
 // taskNotifier turns a task execution's start or outcome into its centre entry
 // (§6, §8.1): R2 (every configured account), target the task with the run id
-// when a run record exists. A later done run resolves the task's open
+// and the run's session id when a run record exists (§7.6). A later done run resolves the task's open
 // task_failed entry, and the next successful Calendar run resolves its
 // schedule_failed entry.
 func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCfg func() *config.Config) agent.TaskNotificationFunc {
@@ -140,31 +172,39 @@ func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCf
 			return
 		}
 		kind := string(ev.Kind)
+		// %q rewrites line breaks as \n, which hides a registered value split
+		// across lines from the router's masking; mask the whole title first.
+		taskTitle := maskBeforeShortening(kind, ev.TaskID, ev.TaskTitle)
 		var title, key string
 		switch ev.Kind {
 		case generated.NotificationKindTaskStarted:
-			title = fmt.Sprintf("Task %q started", ev.TaskTitle)
+			title = quotedTitle("Task", taskTitle, "started")
 		case generated.NotificationKindTaskFinished:
-			title, key = fmt.Sprintf("Task %q finished", ev.TaskTitle), "task:"+ev.TaskID
+			title, key = quotedTitle("Task", taskTitle, "finished"), "task:"+ev.TaskID
 			deliverNotifications(emitter, store.Resolve(notifications.TypeTaskFailed, key))
 		case generated.NotificationKindTaskFailed:
-			title, key = fmt.Sprintf("Task %q failed", ev.TaskTitle), "task:"+ev.TaskID
+			title, key = quotedTitle("Task", taskTitle, "failed"), "task:"+ev.TaskID
 		case generated.NotificationKindScheduleFinished:
-			title, key = fmt.Sprintf("Scheduled task %q finished", ev.TaskTitle), "schedule:"+ev.TaskID
+			title, key = quotedTitle("Scheduled task", taskTitle, "finished"), "schedule:"+ev.TaskID
 			deliverNotifications(emitter, store.Resolve(notifications.TypeScheduleFailed, key))
 		case generated.NotificationKindScheduleFailed:
-			title, key = fmt.Sprintf("Scheduled task %q failed", ev.TaskTitle), "schedule:"+ev.TaskID
+			title, key = quotedTitle("Scheduled task", taskTitle, "failed"), "schedule:"+ev.TaskID
 		default:
 			slog.Error("task: notification kind has no task producer; no centre entry", "task_id", ev.TaskID, "kind", kind)
 			return
 		}
+		target := notifications.Target{
+			Screen: notifications.ScreenTask, WorkspaceID: ev.WorkspaceID, TaskID: ev.TaskID, RunID: ev.RunID,
+		}
+		if ev.RunID != "" {
+			// §7.6: run_id and session_id travel together, only when a run exists.
+			target.SessionID = ev.SessionID
+		}
 		deliverNotifications(emitter, store.Notify(notifications.Event{
-			Kind:  kind,
-			Title: title,
-			Body:  ev.Cause,
-			Target: notifications.Target{
-				Screen: notifications.ScreenTask, WorkspaceID: ev.WorkspaceID, TaskID: ev.TaskID, RunID: ev.RunID,
-			},
+			Kind:        kind,
+			Title:       title,
+			Body:        ev.Cause,
+			Target:      target,
 			CoalesceKey: key,
 			WorkspaceID: ev.WorkspaceID,
 			AgentID:     ev.AgentID,
@@ -184,17 +224,20 @@ func planStateNotifier(store *notifications.Store, emitter notificationEmitter, 
 		if store == nil || p == nil {
 			return
 		}
-		var kind, title string
+		var kind, outcome string
 		switch {
 		case p.State == plan.StateRunning && prevStartedAt == "":
-			kind, title = notifications.TypeTaskStarted, fmt.Sprintf("Task %q started", p.Title)
+			kind, outcome = notifications.TypeTaskStarted, "started"
 		case p.State == plan.StateDone:
-			kind, title = notifications.TypeTaskFinished, fmt.Sprintf("Task %q finished", p.Title)
+			kind, outcome = notifications.TypeTaskFinished, "finished"
 		case p.State == plan.StateFailed && p.FailedReason != plan.FailedReasonStoppedByUser:
-			kind, title = notifications.TypeTaskFailed, fmt.Sprintf("Task %q failed", p.Title)
+			kind, outcome = notifications.TypeTaskFailed, "failed"
 		default:
 			return
 		}
+		// Mask the whole title before %q rewrites its line breaks (§15.1),
+		// as taskNotifier does.
+		title := quotedTitle("Task", maskBeforeShortening(kind, p.ID, p.Title), outcome)
 		key := ""
 		if kind != notifications.TypeTaskStarted {
 			key = "plan:" + p.ID

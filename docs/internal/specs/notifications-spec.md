@@ -799,7 +799,7 @@ Deleting or clearing never touches the underlying request (D80): an approval or 
 
 #### 8.4.1 One counter
 
-The server keeps one monotonic counter per recipient, the **store revision**: persisted in the recipient's file and incremented once per saved change (create, update, read, resolve, delete, clear, sweep) under the lock. A change that cannot be written makes no entry and pushes nothing (§8.2, §7.3), so every item a browser sees is saved.
+The server keeps one monotonic counter per recipient, the **store revision**: persisted in the recipient's file and incremented once per saved change (create, update, read, resolve, delete, clear, sweep) under the lock. (2026-12-03, gate finding B3) After an unreadable file is quarantined, or replaced with `replace_unreadable`, the counter restarts at a value above every revision previously published (time-based), so it stays strictly increasing but can jump. A change that cannot be written makes no entry and pushes nothing (§8.2, §7.3), so every item a browser sees is saved.
 
 Every item carries `revision` (the store revision of its last change). Every removal frame and every snapshot carries the store revision as it stands right after the removal or at the moment the snapshot was read.
 
@@ -853,7 +853,7 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 ### 9.1 Model and storage
 
 - Per user, server-side, in `u_<hex>.prefs.json` next to the notification file (§15.2), atomic write, same sidecar lock. Server-side because the router must apply it when no browser is open, and Part 2 / a mobile client need the same record.
-- The file holds `revision` (int64, +1 per accepted update), `global` (kind → `{notify, popup}`) and `workspaces` (workspace id → kind → field overrides). An absent field means **inherit**.
+- The file holds `revision` (int64, +1 per accepted update), `global` (kind → `{notify, popup}`) and `workspaces` (workspace id → kind → field overrides). An absent field means **inherit**. (2026-12-03, gate finding B3) After an unreadable file is quarantined, or replaced with `replace_unreadable`, the counter restarts at a value above every revision previously published (time-based), so it stays strictly increasing but can jump.
 - **Resolution per event and per field**: workspace override for the event's `workspace_id` (Tasks & plans and Needs-you kinds only) → global → catalogue default. Notify and pop-up resolve independently, so a workspace may override only one of them (US-4 AC-6).
 - **Also pop up** is effective only when **Notify me** resolves on; the server ignores pop-up otherwise and the UI disables that switch.
 - **Locked switches** (D69, D67): both switches of `approval_requested`, `question_asked`, `goal_paused` are on and locked; the server rejects setting them off (400 `notification_switch_locked`) and the catalogue part of the GET response reports `notify_locked` / `popup_locked`.
@@ -879,7 +879,7 @@ Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete los
 | Loading | `skeleton` |
 | `defaults` / `ok` | the switches |
 | `unreadable` | `error-state` banner "Your saved notification settings could not be read. Defaults are in effect." with **Retry**; the first save opens a `confirm-dialog` "Replace the saved settings?" and then sends `replace_unreadable: true` |
-| Load failed | `query-error-state` with **Retry**; no switches shown (never default-looking switches that are not the real state) |
+| Load failed | `query-error-state` "Notification settings could not be loaded." followed by **Retry**; no switches shown (never default-looking switches that are not the real state). **Clarified 2026-12-02** (Team B request): this text applies to Profile → Notifications and to the workspace tab |
 | Save conflict (409 `preferences_changed`) | `FormError` "These settings changed in another tab." with **Reload settings**; the unsaved edit is kept visible until reload |
 | Save failed (network, 5xx) | `AutoSaveIndicator` "Not saved." with **Retry** |
 | Save rejected (400) | `FormError` with the reason (e.g. "This switch is always on."); the switch returns to its saved value |

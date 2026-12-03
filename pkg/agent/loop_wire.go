@@ -71,6 +71,7 @@ func (al *AgentLoop) wireExecToolDepsOn(registry *AgentRegistry, cfg *config.Con
 			GodMode:         godMode,
 			AuditFailClosed: resolveBoolWithDefault(cfg.Sandbox.PathGuardAuditFailClosed, cfg.Sandbox.AuditLog),
 			PrivateEnv:      al.privateEnvForTurn,
+			Programs:        al.programsForTurn,
 		}
 		// Plumb the kernel-sandbox egress proxy into the bash tool so the
 		// hardened path (non-god-mode) injects HTTP_PROXY pointing at the
@@ -295,6 +296,32 @@ func (al *AgentLoop) wireMemoryRateLimiterOn(registry *AgentRegistry, limiter *t
 	for _, agentID := range registry.ListAgentIDs() {
 		if agentInst, ok := registry.GetAgent(agentID); ok {
 			agentInst.Tools.SetMemoryRateLimiter(limiter)
+		}
+	}
+}
+
+// wireRetroRecallSourceOn points every agent's recall window at the running
+// config's retention setting (FR-050, B2 / CR-08): the window is read on
+// each recall search, so a retention change applies to agents that are
+// already built. Re-applied to every registry the loop publishes.
+func (al *AgentLoop) wireRetroRecallSourceOn(registry *AgentRegistry) {
+	if registry == nil {
+		return
+	}
+	source := func() (config.OmnipusRetentionConfig, bool) {
+		cfg := al.GetConfig()
+		if cfg == nil {
+			return config.OmnipusRetentionConfig{}, false
+		}
+		return cfg.Storage.Retention, true
+	}
+	for _, agentID := range registry.ListAgentIDs() {
+		agentInst, ok := registry.GetAgent(agentID)
+		if !ok || agentInst.ContextBuilder == nil {
+			continue
+		}
+		if mem := agentInst.ContextBuilder.Memory(); mem != nil {
+			mem.SetRetroRecallSource(source)
 		}
 	}
 }

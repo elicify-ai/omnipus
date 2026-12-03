@@ -4,21 +4,39 @@ import type { NotificationList } from '@/lib/api/generated/openapi-types'
 import type {
   Notification,
   NotificationChangedFrame,
+  NotificationClearedFrame,
   NotificationCreatedFrame,
+  NotificationDeletedFrame,
+  NotificationTarget,
 } from '@/lib/api/generated/asyncapi-types'
 
-// #264 — dedicated Notifications store backing the header notification center
-// (bell + unread badge + dropdown). REST items and the notification_created /
-// notification_changed frames both carry the same `Notification`, normalized
-// into a single internal NotifItem shape.
+// #264 / #1604 — the notification centre's one store (spec §8.4.3: "One
+// module, src/store/notifications.ts"). REST snapshots (GET /notifications)
+// and the four §7.2 frames (created, changed, deleted, cleared) both land
+// here, reconciled by ONE ordering rule on `revision`:
 //
-// WP-0 (notifications spec §7) is a mechanical retype only. The revision-based
-// reconciliation, delete/clear frames and the new fields belong to WP-4.
+//   1. An upsert (created / changed) applies unless it is older than the
+//      revision the tab holds for that item. An EQUAL revision is the same
+//      saved change (the server bumps the store revision once per change,
+//      §8.4.1), so re-applying it is a no-op in content; only an OLDER
+//      upsert could roll an item back, and that one is refused.
+//   2. A removal (deleted, each id of cleared) removes the item only when the
+//      removal's revision is newer than the item's, so a late old delete
+//      never removes a re-created item; an absent id is a no-op.
+//   3. A snapshot replaces the list, except a snapshot whose revision is
+//      lower than the newest revision this tab has applied (one number per
+//      tab, nothing tracked per entry).
+//   4. Refetch on every successful WebSocket (re-)authentication and on
+//      window focus (wired in OmnipusRuntimeProvider and AppShell); the
+//      unread badge is recomputed from the list after every frame and
+//      every snapshot.
 //
-// hydrate() seeds from REST on mount; apply() prepends a live WS frame and bumps
-// the unread count. markRead/markAllRead manage per-user read state optimistically
-// (the REST POSTs are fired by the caller; this store only mutates local state).
+// Each entry is held twice: `byId` is the row view (the pre-#1604 NotifItem
+// shape other code reads) and `wire` is the full generated `Notification`
+// (category, revision, target, resolved time). A wire record counts only
+// while its row exists, so replacing `byId` from outside starts afresh.
 
+/** The row view of one entry. */
 export interface NotifItem {
   id: string
   /** Event class (`Notification.type`). */
@@ -28,12 +46,25 @@ export interface NotifItem {
   severity: Notification['severity']
   read: boolean
   createdAtMs: number
+  /** The wire has no schedule id since G1 (spec §7.1, §7.6): always undefined. */
   scheduleId?: string
+  /** Shortcut for `target.session_id` (chat targets and task runs). */
   sessionId?: string
   agentId?: string
 }
 
-function fromRest(n: Notification): NotifItem {
+/** A row joined with the wire fields the centre and pop-ups act on. */
+export interface NotifEntry extends NotifItem {
+  category: Notification['category']
+  /** The recipient store's revision at this item's last change (§8.4.1). */
+  revision: number
+  /** Set when the entry was handled anywhere or its condition cleared (§8.3). */
+  resolvedAtMs?: number
+  /** Where the entry leads (§7.6). */
+  target: NotificationTarget
+}
+
+function fromWire(n: Notification): NotifItem {
   return {
     id: n.id,
     type: n.type,
@@ -42,74 +73,216 @@ function fromRest(n: Notification): NotifItem {
     severity: n.severity,
     read: n.read,
     createdAtMs: n.created_at_ms,
-    // schedule_id is no longer on the wire (spec §7.1/§7.6); scheduleId stays
-    // undefined until WP-4 reworks navigation on `target`.
     scheduleId: undefined,
     sessionId: n.target.session_id,
     agentId: n.agent_id,
   }
 }
 
+/** Joins a row with its wire record. */
+export function toEntry(item: NotifItem, wire: Notification): NotifEntry {
+  return {
+    ...item,
+    category: wire.category,
+    revision: wire.revision,
+    resolvedAtMs: wire.resolved_at_ms,
+    target: wire.target,
+  }
+}
+
+function countUnread(byId: Record<string, NotifItem>): number {
+  let n = 0
+  for (const id in byId) if (!byId[id].read) n++
+  return n
+}
+
+/** The list load as the shell's query sees it (§8.6 state table). */
+export type NotificationListLoad = 'loading' | 'ready' | 'failed'
+
+/** What a failed optimistic delete / clear puts back (§8.6 Mutation failed). */
+export interface RemovedSnapshot {
+  items: Array<{ item: NotifItem; wire: Notification }>
+  /** Index of each removed id in `order` at the moment of removal. */
+  positions: Record<string, number>
+}
+
+/** Live-entry events: only a created frame for an id the tab did not hold.
+ * Snapshots and replays never emit (§8.6 announcements, §10.1 Source). */
+export interface NotificationCreatedEvent {
+  entry: NotifEntry
+  /** The server's pop-up verdict (§7.2); the browser never re-derives it. */
+  popup: boolean
+}
+
+type CreatedListener = (event: NotificationCreatedEvent) => void
+const createdListeners = new Set<CreatedListener>()
+
+/** Subscribe to new live entries (centre announcement, pop-up host). */
+export function subscribeNotificationCreated(listener: CreatedListener): () => void {
+  createdListeners.add(listener)
+  return () => {
+    createdListeners.delete(listener)
+  }
+}
+
 interface NotificationsStore {
-  /** All items by id. */
+  /** All rows by id. */
   byId: Record<string, NotifItem>
+  /** The wire record of each row (valid only while the row exists). */
+  wire: Record<string, Notification>
   /** Ids newest-first; drives render order. */
   order: string[]
-  /** Unread count for the badge. */
+  /** Unread count for the badge, recomputed from the list. */
   unreadCount: number
+  /** The newest revision this tab has applied (rule 3's one number). It
+   * belongs to the list it was applied to (`floorList`): a list replaced
+   * from outside this module (a store reset) starts a fresh tab history. */
+  floorRevision: number
+  floorList: Record<string, NotifItem> | null
+  /** The shell's GET /notifications state; `ready` when no shell drives it. */
+  listLoad: NotificationListLoad
+  /** Re-runs the shell's list query (the Retry of the §8.6 failure states). */
+  retryList: (() => void) | null
 
-  /** Apply a live WS frame: prepend (or replace existing id) + bump unread. */
+  /** Apply a created or changed frame (rule 1). */
   apply: (frame: NotificationCreatedFrame | NotificationChangedFrame) => void
-  /** Replace state from a REST list (initial hydrate / refetch). */
+  /** Apply a deleted or cleared frame (rule 2). */
+  applyRemoval: (frame: NotificationDeletedFrame | NotificationClearedFrame) => void
+  /** Replace state from a REST list unless it is older than the floor (rule 3). */
   hydrate: (list: NotificationList) => void
-  /** Mark one read; idempotent (decrements unread at most once per item). */
+  /** Optimistically mark one read; idempotent. */
   markRead: (id: string) => void
-  /** Mark all read; unread → 0. */
+  /** Optimistically mark all read. */
   markAllRead: () => void
+  /** Undo an optimistic read for these ids (a rejected mark read, §8.6). */
+  unmarkRead: (ids: string[]) => void
+  /** Optimistically remove ids; returns what to put back if the call fails. */
+  removeLocal: (ids: string[]) => RemovedSnapshot
+  /** Put back items an optimistic removal took away (no optimistic loss). */
+  restore: (snapshot: RemovedSnapshot) => void
+  /** The shell reports its list query state. */
+  setListLoad: (load: NotificationListLoad, retry: (() => void) | null) => void
+}
+
+type State = Pick<NotificationsStore, 'byId' | 'wire' | 'floorList' | 'floorRevision'>
+
+function floorOf(s: State): number {
+  return s.floorList === s.byId ? s.floorRevision : 0
+}
+
+function wireOf(s: State, id: string): Notification | undefined {
+  return s.byId[id] ? s.wire[id] : undefined
+}
+
+/** The entry for `id`, or undefined when the row or its wire record is gone. */
+export function entryOf(s: Pick<NotificationsStore, 'byId' | 'wire'>, id: string): NotifEntry | undefined {
+  const item = s.byId[id]
+  const wire = item ? s.wire[id] : undefined
+  return item && wire ? toEntry(item, wire) : undefined
+}
+
+/** After a row-only change, keep the floor tied to the new row map. */
+function keepFloor(s: State, byId: Record<string, NotifItem>) {
+  return { floorList: s.floorList === s.byId ? byId : s.floorList }
 }
 
 export const useNotificationsStore = create<NotificationsStore>((set) => ({
   byId: {},
+  wire: {},
   order: [],
   unreadCount: 0,
+  floorRevision: 0,
+  floorList: null,
+  listLoad: 'ready',
+  retryList: null,
 
-  apply: (frame) =>
+  apply: (frame) => {
+    let created: NotificationCreatedEvent | null = null
     set((s) => {
-      const item = fromRest(frame.notification)
-      const existing = s.byId[item.id]
-      const byId = { ...s.byId, [item.id]: item }
-      // Newest-first: a brand-new id goes to the front; a coalesced update
-      // (same id re-emitted) keeps its position but refreshes its content.
-      const order = existing ? s.order : [item.id, ...s.order]
-      // Only an unread item contributes to the badge. A coalesced update from
-      // read→unread re-arms the badge; an already-unread update leaves it.
-      const wasUnread = existing ? !existing.read : false
-      const isUnread = !item.read
-      const unreadCount = s.unreadCount + (isUnread ? 1 : 0) - (wasUnread ? 1 : 0)
-      return { byId, order, unreadCount: Math.max(0, unreadCount) }
+      const n = frame.notification
+      const existing = wireOf(s, n.id)
+      // Rule 1: an upsert older than what the tab holds is refused.
+      if (existing && n.revision < existing.revision) return s
+      const item = fromWire(n)
+      const byId = { ...s.byId, [n.id]: item }
+      const wire = { ...s.wire, [n.id]: n }
+      const isNew = !s.byId[n.id]
+      // Newest-first: a brand-new id goes to the front; a changed item keeps
+      // its position.
+      const order = isNew ? [n.id, ...s.order.filter((id) => id !== n.id)] : s.order
+      if (isNew && frame.type === 'notification_created') {
+        created = { entry: toEntry(item, n), popup: frame.popup }
+      }
+      return {
+        byId,
+        wire,
+        order,
+        unreadCount: countUnread(byId),
+        floorRevision: Math.max(floorOf(s), n.revision),
+        floorList: byId,
+      }
+    })
+    if (created) for (const listener of [...createdListeners]) listener(created)
+  },
+
+  applyRemoval: (frame) =>
+    set((s) => {
+      const ids = frame.type === 'notification_deleted' ? [frame.id] : frame.cleared_ids
+      // Rule 2: remove only when the removal is newer than the item.
+      const gone = ids.filter((id) => {
+        const w = wireOf(s, id)
+        return w !== undefined && frame.revision > w.revision
+      })
+      const floorRevision = Math.max(floorOf(s), frame.revision)
+      if (gone.length === 0) {
+        return { floorRevision, floorList: s.byId }
+      }
+      const byId = { ...s.byId }
+      const wire = { ...s.wire }
+      for (const id of gone) {
+        delete byId[id]
+        delete wire[id]
+      }
+      const goneSet = new Set(gone)
+      return {
+        byId,
+        wire,
+        order: s.order.filter((id) => !goneSet.has(id)),
+        unreadCount: countUnread(byId),
+        floorRevision,
+        floorList: byId,
+      }
     }),
 
   hydrate: (list) =>
-    set(() => {
+    set((s) => {
+      // Rule 3: a late, older list is ignored entirely.
+      if (list.revision < floorOf(s)) return s
       const byId: Record<string, NotifItem> = {}
+      const wire: Record<string, Notification> = {}
       const order: string[] = []
       // REST returns newest-first; preserve that order.
       for (const n of list.items) {
-        const item = fromRest(n)
-        byId[item.id] = item
-        order.push(item.id)
+        byId[n.id] = fromWire(n)
+        wire[n.id] = n
+        order.push(n.id)
       }
-      return { byId, order, unreadCount: Math.max(0, list.unread_count) }
+      return {
+        byId,
+        wire,
+        order,
+        unreadCount: countUnread(byId),
+        floorRevision: list.revision,
+        floorList: byId,
+      }
     }),
 
   markRead: (id) =>
     set((s) => {
       const item = s.byId[id]
       if (!item || item.read) return s // idempotent: no-op if absent or already read
-      return {
-        byId: { ...s.byId, [id]: { ...item, read: true } },
-        unreadCount: Math.max(0, s.unreadCount - 1),
-      }
+      const byId = { ...s.byId, [id]: { ...item, read: true } }
+      return { byId, unreadCount: countUnread(byId), ...keepFloor(s, byId) }
     }),
 
   markAllRead: () =>
@@ -119,6 +292,70 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
       for (const id of Object.keys(s.byId)) {
         byId[id] = s.byId[id].read ? s.byId[id] : { ...s.byId[id], read: true }
       }
-      return { byId, unreadCount: 0 }
+      return { byId, unreadCount: 0, ...keepFloor(s, byId) }
     }),
+
+  unmarkRead: (ids) =>
+    set((s) => {
+      const byId = { ...s.byId }
+      let changed = false
+      for (const id of ids) {
+        const item = byId[id]
+        // A newer change (a resolve) owns the state now.
+        if (!item || !item.read || wireOf(s, id)?.resolved_at_ms !== undefined) continue
+        byId[id] = { ...item, read: false }
+        changed = true
+      }
+      if (!changed) return s
+      return { byId, unreadCount: countUnread(byId), ...keepFloor(s, byId) }
+    }),
+
+  removeLocal: (ids) => {
+    const snapshot: RemovedSnapshot = { items: [], positions: {} }
+    set((s) => {
+      const present = ids.filter((id) => s.byId[id] && s.wire[id])
+      if (present.length === 0) return s
+      const byId = { ...s.byId }
+      const wire = { ...s.wire }
+      for (const id of present) {
+        snapshot.items.push({ item: s.byId[id], wire: s.wire[id] })
+        snapshot.positions[id] = s.order.indexOf(id)
+        delete byId[id]
+        delete wire[id]
+      }
+      const goneSet = new Set(present)
+      return {
+        byId,
+        wire,
+        order: s.order.filter((id) => !goneSet.has(id)),
+        unreadCount: countUnread(byId),
+        ...keepFloor(s, byId),
+      }
+    })
+    return snapshot
+  },
+
+  restore: (snapshot) =>
+    set((s) => {
+      const back = snapshot.items.filter(({ item }) => !s.byId[item.id])
+      if (back.length === 0) return s
+      const byId = { ...s.byId }
+      const wire = { ...s.wire }
+      const order = [...s.order]
+      const sorted = [...back].sort((a, b) => snapshot.positions[a.item.id] - snapshot.positions[b.item.id])
+      for (const { item, wire: w } of sorted) {
+        byId[item.id] = item
+        wire[item.id] = w
+        order.splice(Math.min(snapshot.positions[item.id], order.length), 0, item.id)
+      }
+      return {
+        byId,
+        wire,
+        order,
+        unreadCount: countUnread(byId),
+        ...keepFloor(s, byId),
+      }
+    }),
+
+  setListLoad: (listLoad, retryList) => set({ listLoad, retryList }),
 }))

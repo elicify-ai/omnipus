@@ -64,7 +64,8 @@ describe('notification_created (DS-FRAME rows 1, 4)', () => {
     expect(WsFrame.safeParse({ ...frame, notification: { ...item, live_seq: 1 } }).success).toBe(false)
   })
   it('rejects a created frame without the notification object', () => {
-    const { notification: _omit, ...missing } = frame
+    const missing: Record<string, unknown> = { ...frame }
+    delete missing.notification
     expect(NotificationCreatedFrame.safeParse(missing).success).toBe(false)
     expect(WsFrame.safeParse(missing).success).toBe(false)
   })
@@ -142,8 +143,17 @@ describe('Notification (DS-FRAME rows 9, 10, 15, 16)', () => {
   it('rejects target screen none', () => {
     expect(Notification.safeParse({ ...item, target: { screen: 'none' } }).success).toBe(false)
   })
-  it('rejects the removed stop_notice kind', () => {
-    expect(Notification.safeParse({ ...item, type: 'stop_notice' }).success).toBe(false)
+  it('accepts a landing-1 stop_notice (D68: kept until landing 2) — system_wide, chat target', () => {
+    // D68 12:05Z/12:35Z: stop_notice is back in the enum with "landing 1
+    // only"; category system_wide, target chat via target.session_id, never
+    // a pop-up. It is NOT one of the 11 produced kinds and has no preference
+    // row — pinned in the UI tests, not here.
+    const stop = { ...item, type: 'stop_notice', category: 'system_wide', target: { screen: 'chat', session_id: 'sess-9' } }
+    expect(Notification.safeParse(stop).success).toBe(true)
+    expect(WsFrame.safeParse({ type: 'notification_created', notification: stop, popup: false }).success).toBe(true)
+  })
+  it('rejects the Part-2-reserved notification_delivery_failed kind', () => {
+    expect(Notification.safeParse({ ...item, type: 'notification_delivery_failed' }).success).toBe(false)
   })
 })
 
@@ -166,7 +176,8 @@ describe('NotificationList (§7.1)', () => {
     expect(NotificationList.safeParse({ ...list, live_seq: 0 }).success).toBe(false)
   })
   it('rejects a list without revision', () => {
-    const { revision: _omit, ...missing } = list
+    const missing: Record<string, unknown> = { ...list }
+    delete missing.revision
     expect(NotificationList.safeParse(missing).success).toBe(false)
   })
 })
@@ -187,6 +198,23 @@ describe('notification preferences (§7.3, DS-FRAME row 12)', () => {
     expect(NotificationPreferences.safeParse(preferences).success).toBe(true)
     expect(NotificationPreferencesUpdate.safeParse({ base_revision: 4, global: { task_failed: { popup: false } } }).success).toBe(true)
     expect(NotificationPreferencesConflict.safeParse({ error: 'changed', code: 'preferences_changed', current: preferences }).success).toBe(true)
+  })
+  it('G2 (CHECK C1-12): both spec-legal conflict bodies parse on the real client schema — current present in the preferences_changed body, absent from the preferences_unreadable body', () => {
+    // §7.3 line 638 / CA ruling 05:55Z: ONE shape `{ error, code, current? }`;
+    // "current is present for preferences_changed and absent for
+    // preferences_unreadable". These are assertions on the REAL parser the
+    // client uses (the generated Zod schema), not on
+    // FakeNotificationsRestApi: the changed body must carry `current` and
+    // still parse, and the unreadable body — the spec-legal shape WITHOUT
+    // `current` — must parse too. The conditional itself (never send
+    // `current` for unreadable) is the server's obligation, one shape being
+    // the ruled design; it is pinned server-side by the Go contract tests
+    // (out of this SPA pack), and the UI-side consequence — the 409 flow
+    // applying `current` on Reload — is pinned by
+    // NotificationsSection.saveflow.test.tsx. What the shared shape can pin
+    // here is that neither legal body is rejected by the client.
+    expect(NotificationPreferencesConflict.safeParse({ error: 'changed', code: 'preferences_changed', current: preferences }).success).toBe(true)
+    expect(NotificationPreferencesConflict.safeParse({ error: 'unreadable', code: 'preferences_unreadable' }).success).toBe(true)
   })
   it('rejects bad preferences, an update without base_revision and a non-409 code', () => {
     expect(NotificationPreferences.safeParse({ ...preferences, load_state: 'broken' }).success).toBe(false)

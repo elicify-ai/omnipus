@@ -1,0 +1,384 @@
+// notifications.reconcile.test.tsx — T-40: DS-RECON rows 1–7 (spec §8.4.3,
+// table at the DS-RECON section) plus the two reconciliation cases the RED
+// brief mandates on top of the table:
+//   (a) a late, OLDER list arriving after a newer push is ignored, so the
+//       pushed state is not rolled back (the push-variant of row 7), and
+//   (b) a newer or EQUAL list IS applied (the positive half of §8.4.3 rule 3).
+//
+// ORACLE: docs/internal/specs/notifications-spec.md §8.4.3 (lines 805–817) —
+//   rule 1: upserts apply only when newer than what the tab holds for the id;
+//   rule 2: removals apply only when newer than the item's revision (a late
+//           old delete never removes a re-created item; absent id = no-op);
+//   rule 3: a snapshot replaces the list EXCEPT a snapshot whose revision is
+//           lower than the newest revision the tab has applied — one number
+//           per tab, nothing tracked per entry;
+//   rule 4: refetch on every successful WS (re-)authentication.
+// Never the code under test.
+//
+// SEAMS (all production, nothing invented):
+//   - created/changed frames: useNotificationsStore.apply() (the store entry
+//     point the chat reducer routes to — routing itself is pinned by
+//     src/store/chat.notification-frame.test.ts);
+//   - deleted/cleared frames: useChatStore.getState().handleFrame(frame), the
+//     production WS → SPA routing path for every server frame;
+//   - snapshots: useNotificationsStore.hydrate(list);
+//   - re-auth (row 6): the REAL shell end to end — real AppShell (owner of the
+//     ['notifications'] query) inside the real OmnipusRuntimeProvider (whose
+//     WsLifecycle owns the connection and its onConnected), the real @/lib/api
+//     layer on top of a stubbed global fetch. WHAT IS COUNTED is the browser's
+//     own GET /api/v1/notifications — the request at the network edge — not a
+//     module function the refetch wiring may or may not call (CHECK C1-3:
+//     the app's queryFn is fetchNotifications; a test watching listNotifications
+//     rejects a correct implementation and accepts one wired to the mock).
+//     Only the two network boundaries are doubled: global WebSocket (per the
+//     precedent in src/store/connection.quiet-disconnect.test.ts) and fetch.
+//
+// Every test title names its DS-RECON row; tests marked CONTROL are green
+// today and pin behaviour that must SURVIVE the WP-4 implementation (they
+// kill a mutation that breaks the happy path while "implementing" the rule).
+
+import React from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
+import { render, waitFor } from '@testing-library/react'
+import { QueryClientProvider } from '@tanstack/react-query'
+
+import { AppShell } from '@/components/layout/AppShell'
+import { queryClient } from '@/lib/queryClient'
+import { useNotificationsStore } from '@/store/notifications'
+import { useChatStore } from '@/store/chat'
+import { useConnectionStore } from '@/store/connection'
+import {
+  makeClearedFrame,
+  makeChangedFrame,
+  makeCreatedFrame,
+  makeDeletedFrame,
+  makeNotification,
+  makeNotificationList,
+} from '@/test/notifications-harness'
+
+vi.mock('@/components/layout/Sidebar', () => ({ Sidebar: () => null }))
+vi.mock('@/components/chat/MediaLightbox', () => ({ MediaLightbox: () => null }))
+vi.mock('@/hooks/useVersionCheck', () => ({ useVersionCheck: vi.fn() }))
+vi.mock('@tanstack/react-router', () => ({
+  Outlet: () => null,
+  useRouter: () => ({ navigate: vi.fn() }),
+  useNavigate: () => vi.fn(),
+  useLocation: () => ({ pathname: '/' }),
+  Link: ({ children }: { children?: React.ReactNode }) => React.createElement('a', null, children),
+}))
+
+// Process edge: the network boundary. Every @/lib/api read the shell makes is
+// answered here; the count under test is the GET /api/v1/notifications one.
+const notificationGets = vi.hoisted(() => ({ count: 0 }))
+vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost')
+  let body: unknown
+  switch (url.pathname) {
+    case '/api/v1/state':
+      body = { onboarding_complete: true, dev_mode_bypass: false, identity: { mode: 'local', edition: 'core', signed_in: false, blocked_reason: 'signed_out' } }
+      break
+    case '/api/v1/notifications':
+      notificationGets.count++
+      body = { items: [], unread_count: 0, revision: 0 }
+      break
+    case '/api/v1/sessions':
+      body = { sessions: [] }
+      break
+    case '/api/v1/version':
+      body = { version: '0.1.1', build_sha: 'dev' }
+      break
+    case '/api/v1/tasks':
+    case '/api/v1/agents':
+    case '/api/v1/workspaces':
+    case '/api/v1/skills':
+      body = []
+      break
+    default:
+      body = {}
+  }
+  return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+}))
+
+function resetStores() {
+  useNotificationsStore.setState({ byId: {}, order: [], unreadCount: 0 })
+}
+
+beforeEach(() => {
+  resetStores()
+  notificationGets.count = 0
+})
+
+// ── §8.4.3 rules 3–4: snapshots (replace, floor, refetch) ────────────────────
+
+describe('snapshot reconciliation (§8.4.3 rule 3 — DS-RECON rows 1 and 7 + the mandated floor pair)', () => {
+  it('row 1 (CONTROL): a snapshot without E removes E — the list is replaced', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 5 })))
+    expect(useNotificationsStore.getState().byId['e-1']).toBeDefined()
+
+    // R = 9 does not contain e-1. The snapshot's own item must be present
+    // afterwards, so the test cannot pass vacuously (an ignored snapshot
+    // would keep e-1 and never show x-1).
+    const x = makeNotification({ id: 'x-1', revision: 9 })
+    useNotificationsStore.getState().hydrate(makeNotificationList([x], { revision: 9 }))
+
+    const s = useNotificationsStore.getState()
+    expect(s.byId['e-1'], '§8.4.3 rule 3: the snapshot replaces the list, E is gone').toBeUndefined()
+    expect(s.byId['x-1'], '§8.4.3 rule 3: the replacement list is the one rendered').toBeDefined()
+  })
+
+  it('row 7 + mandated case (a): a late OLDER snapshot after a newer push is ignored entirely — the pushed state does not roll back', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 5, title: 'E v5' })))
+    // Newer push applied first (row 5's known-positive control, inline).
+    useNotificationsStore
+      .getState()
+      .apply(makeChangedFrame('updated', makeNotification({ id: 'e-1', revision: 9, title: 'E v9' })))
+    expect(useNotificationsStore.getState().byId['e-1'].title).toBe('E v9')
+
+    // A delayed list answer, R = 6 < 9, carrying the OLD e-1 and an item the
+    // tab has never seen. §8.4.3 rule 3: ignored ENTIRELY — e-1 keeps the
+    // pushed title, x-1 never appears, the badge stays at this list's own
+    // unread count rather than the stale list's.
+    const staleE = makeNotification({ id: 'e-1', revision: 5, title: 'E v5 OLD' })
+    const x = makeNotification({ id: 'x-1', revision: 6 })
+    useNotificationsStore.getState().hydrate(makeNotificationList([staleE, x], { revision: 6 }))
+
+    const s = useNotificationsStore.getState()
+    expect(
+      s.byId['e-1'].title,
+      'BLOCKED: §8.4.3 rule 3 not implemented — a snapshot older than the newest applied revision must be ignored',
+    ).toBe('E v9')
+    expect(s.byId['x-1'], '§8.4.3 rule 3: an ignored snapshot adds nothing').toBeUndefined()
+    expect(s.unreadCount, '§8.4.3 rule 3: an ignored snapshot does not recompute the badge from the stale list').toBe(1)
+  })
+
+  it('row 7 delete-variant: after a removal, a late older snapshot containing the entry does not bring it back', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 5 })))
+    act(() => useChatStore.getState().handleFrame(makeDeletedFrame('e-1', { revision: 7 })))
+
+    const s = useNotificationsStore.getState()
+    expect(
+      s.byId['e-1'],
+      'BLOCKED: §8.4.3 rule 2 not implemented — notification_deleted must remove the item when its revision is newer',
+    ).toBeUndefined()
+
+    // The delayed older list (R = 6 < 7) still contains e-1 rev 5.
+    useNotificationsStore.getState().hydrate(makeNotificationList([makeNotification({ id: 'e-1', revision: 5 })], { revision: 6 }))
+    expect(
+      useNotificationsStore.getState().byId['e-1'],
+      '§8.4.3 rule 3: the deleted entry must not come back via a late older snapshot (DS-RECON row 7)',
+    ).toBeUndefined()
+  })
+
+  it('mandated case (b): a newer and an equal snapshot ARE applied (positive half of rule 3)', () => {
+    // Newer: held rev 5, snapshot R = 6 → replaces.
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 5, title: 'E v5' })))
+    useNotificationsStore.getState().hydrate(
+      makeNotificationList([makeNotification({ id: 'e-1', revision: 6, title: 'E v6 fresh' }), makeNotification({ id: 'x-1', revision: 6 })], {
+        revision: 6,
+      }),
+    )
+    let s = useNotificationsStore.getState()
+    expect(s.byId['e-1'].title, '§8.4.3 rule 3: R > N applies').toBe('E v6 fresh')
+    expect(s.byId['x-1']).toBeDefined()
+
+    // Equal: push e-1 to rev 9, then snapshot R = 9 → still applied.
+    useNotificationsStore.getState().apply(makeChangedFrame('updated', makeNotification({ id: 'e-1', revision: 9, title: 'E v9' })))
+    useNotificationsStore.getState().hydrate(
+      makeNotificationList([makeNotification({ id: 'e-1', revision: 9, title: 'E v9 snap' }), makeNotification({ id: 'y-1', revision: 9 })], {
+        revision: 9,
+      }),
+    )
+    s = useNotificationsStore.getState()
+    expect(s.byId['e-1'].title, '§8.4.3 rule 3: R = N applies (only a LOWER revision is ignored)').toBe('E v9 snap')
+    expect(s.byId['y-1']).toBeDefined()
+  })
+
+  it('row 6: a successful WebSocket re-authentication triggers exactly one refetch — counted on the wire', async () => {
+    // Auth is the session cookie on the handshake (src/lib/ws.ts::socket.onopen),
+    // so every onopen of a new socket generation IS a (re-)authentication.
+    // The factory appends every socket instance it is asked to build to a
+    // list, so the test can address socket generations BY IDENTITY: after a
+    // close, the old socket's handlers are dead (src/lib/ws.ts::socket.onopen
+    // returns at once when this.ws !== socket, and _handleClose has nulled
+    // this.ws), so the re-authentication must be driven on the instance
+    // _createSocket makes AFTER the close (CHECK round 2, C2-1).
+    type FakeSocket = {
+      onopen: (() => void) | null
+      onmessage: null
+      onclose: ((ev: { code: number; reason: string }) => void) | null
+      onerror: null
+      send: () => boolean
+      close: () => void
+      readyState: number
+    }
+    const sockets: FakeSocket[] = []
+    const MockWebSocket = vi.fn(function () {
+      const instance: FakeSocket = {
+        onopen: null,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+        send: () => true,
+        close: () => {},
+        readyState: 1,
+      }
+      sockets.push(instance)
+      return instance
+    }) as unknown as typeof WebSocket
+    vi.stubGlobal('WebSocket', MockWebSocket)
+    try {
+      // The real WsLifecycle inside the real provider tree creates and owns
+      // the connection on mount; the test never builds its own.
+      render(
+        <QueryClientProvider client={queryClient}>
+          <AppShell />
+        </QueryClientProvider>,
+      )
+
+      // The mount load: exactly one GET /api/v1/notifications before any
+      // authentication happened.
+      await waitFor(() => {
+        expect(notificationGets.count, 'setup: the shell loaded the list once').toBe(1)
+      })
+
+      // Authentication #1 (first open).
+      act(() => {
+        sockets[0]?.onopen?.()
+      })
+      // §8.4.3 rule 4: "Refetch on every successful WebSocket
+      // (re-)authentication" — exactly one refetch, so exactly two wire GETs.
+      await waitFor(() => {
+        expect(
+          notificationGets.count,
+          'BLOCKED: §8.4.3 rule 4 not implemented — the first successful authentication must refetch the list exactly once',
+        ).toBe(2)
+      })
+
+      // An abnormal drop; _handleClose nulls this.ws and the fast-phase
+      // backoff (src/lib/ws.ts::_scheduleReconnect: 2^0 × 1000 ms) creates a
+      // NEW socket about 1 s later. The wait below is what a real reconnect
+      // looks like: the count must move only when that new instance's
+      // handshake completes = the re-authentication.
+      act(() => {
+        sockets[0]?.onclose?.({ code: 1006, reason: 'abnormal' })
+      })
+      // Wait for the instance _createSocket makes AFTER the close — not for
+      // "some socket exists" (the closed one already exists; opening it again
+      // is a no-op because this.ws !== socket, CHECK round 2 C2-1).
+      await waitFor(
+        () => {
+          expect(sockets.length, 'setup: the reconnect socket was created after the 1 s backoff').toBe(2)
+        },
+        { timeout: 3000 },
+      )
+      const reconnected = sockets[1]!
+      expect(reconnected, 'setup: the reconnect is a NEW socket instance').not.toBe(sockets[0])
+      act(() => {
+        reconnected.onopen?.()
+      })
+      // DS-RECON row 6: the re-authentication refetches exactly once more —
+      // three wire GETs in total, never more.
+      await waitFor(() => {
+        expect(
+          notificationGets.count,
+          'BLOCKED: §8.4.3 rule 4 not implemented — the re-authentication must refetch the list exactly once (DS-RECON row 6)',
+        ).toBe(3)
+      })
+      // No refetch storm: a settle period after the exact-count assertion.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 300))
+      })
+      expect(
+        notificationGets.count,
+        '§8.4.3 rule 4: one refetch per (re-)authentication — no storm',
+      ).toBe(3)
+    } finally {
+      useConnectionStore.getState().setConnection(null)
+    }
+  })
+})
+
+// ── §8.4.3 rules 1–2: per-item gating on pushes and removals ────────────────
+
+describe('per-item revision gating (§8.4.3 rules 1–2 — DS-RECON rows 2, 3, 4, 5)', () => {
+  it('row 2: a changed frame older than what the tab holds is ignored — F stays at rev 11', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'f-1', revision: 11, title: 'F v11' })))
+
+    // The stale change carries the pre-v11 content and marks the item read —
+    // applying it would both revert the title and drop the badge, so the
+    // oracle catches either half of a wrong application.
+    useNotificationsStore.getState().apply(makeChangedFrame('updated', makeNotification({ id: 'f-1', revision: 10, title: 'F v10 stale', read: true })))
+
+    const s = useNotificationsStore.getState()
+    expect(
+      s.byId['f-1'].title,
+      'BLOCKED: §8.4.3 rule 1 not implemented — an upsert older than the held revision must be ignored',
+    ).toBe('F v11')
+    expect(s.byId['f-1'].read, '§8.4.3 rule 1: the ignored change must not mark the item read').toBe(false)
+    expect(s.unreadCount, '§8.4.3 rule 1: the badge must not move for an ignored change').toBe(1)
+  })
+
+  it('row 5 (CONTROL): a changed frame NEWER than what the tab holds is applied — E goes to rev 9', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 5, title: 'E v5' })))
+    useNotificationsStore.getState().apply(makeChangedFrame('resolved', makeNotification({ id: 'e-1', revision: 9, title: 'E v9', read: true })))
+
+    const s = useNotificationsStore.getState()
+    expect(s.byId['e-1'].title, '§8.4.3 rule 1: a newer upsert applies (known-positive control)').toBe('E v9')
+    expect(s.byId['e-1'].read).toBe(true)
+    expect(s.order, 'the applied change must not duplicate the id').toEqual(['e-1'])
+    expect(s.unreadCount).toBe(0)
+  })
+
+  it('row 4: a late delete older than a re-created item never removes it — but a newer delete does', () => {
+    // E was re-created at rev 8 (the "newer push" that must survive).
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'e-1', revision: 8, title: 'E re-created' })))
+
+    // The late delete from the pre-recreation world (rev 7 < 8): refused.
+    act(() => useChatStore.getState().handleFrame(makeDeletedFrame('e-1', { revision: 7 })))
+    let s = useNotificationsStore.getState()
+    expect(
+      s.byId['e-1']?.title,
+      'BLOCKED: §8.4.3 rule 2 not implemented — a removal older than the held revision must be refused',
+    ).toBe('E re-created')
+
+    // A delete newer than the item (rev 9 > 8): MUST remove. This half is
+    // what keeps the test from passing vacuously while frames are dropped —
+    // it proves the suite can see a removal happen.
+    act(() => useChatStore.getState().handleFrame(makeDeletedFrame('e-1', { revision: 9 })))
+    s = useNotificationsStore.getState()
+    expect(
+      s.byId['e-1'],
+      'BLOCKED: §8.4.3 rule 2 not implemented — notification_deleted must remove the item when its revision is newer',
+    ).toBeUndefined()
+    expect(useNotificationsStore.getState().unreadCount, 'the badge follows the removal').toBe(0)
+  })
+
+  it('row 3: a repeated notification_cleared frame changes nothing — and the first clear did remove', () => {
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'a-1', revision: 5, title: 'A' })))
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'b-1', revision: 5, title: 'B' })))
+    useNotificationsStore.getState().apply(makeCreatedFrame(makeNotification({ id: 'c-1', revision: 5, title: 'C' })))
+    expect(useNotificationsStore.getState().unreadCount).toBe(3)
+
+    const clear = makeClearedFrame(['a-1', 'b-1'], { revision: 6 })
+    act(() => useChatStore.getState().handleFrame(clear))
+    let s = useNotificationsStore.getState()
+    expect(
+      s.byId['a-1'],
+      'BLOCKED: §8.4.3 rule 2 not implemented — notification_cleared must remove each of its ids',
+    ).toBeUndefined()
+    expect(s.byId['b-1'], '§7.2: the cleared frame removes exactly its listed ids').toBeUndefined()
+    expect(s.byId['c-1'], '§7.2: an id outside the frame must survive the clear').toBeDefined()
+    expect(s.unreadCount, 'the badge follows the removals').toBe(1)
+
+    // The same frame again (§7.2 idempotence / DS-RECON row 3): removing an
+    // absent id is a no-op — nothing resurrects, c-1 is untouched.
+    act(() => useChatStore.getState().handleFrame(clear))
+    s = useNotificationsStore.getState()
+    expect(s.byId['a-1']).toBeUndefined()
+    expect(s.byId['b-1']).toBeUndefined()
+    expect(s.byId['c-1'].title, '§7.2: the replayed clear changes nothing for the surviving item').toBe('C')
+    expect(s.unreadCount).toBe(1)
+    expect(s.order).toEqual(['c-1'])
+  })
+})

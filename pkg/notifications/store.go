@@ -112,6 +112,10 @@ type recipientDoc struct { // not-wire-format: the per-user file of §8.4.1/§15
 type Store struct {
 	dir string
 	mu  sync.Mutex
+	// published is, per recipient, the highest store revision this store
+	// has read from or saved to that recipient's file: the floor a
+	// recovered document restarts above (recoveryRevision). Guarded by mu.
+	published map[string]int64
 }
 
 // NewStore returns a store rooted at dir (e.g. $OMNIPUS_HOME/notifications).
@@ -207,31 +211,98 @@ func readDoc(path, username string) (doc recipientDoc, bad error, err error) {
 	return parsed, nil, nil
 }
 
-// quarantine renames a bad entries file to <file>.corrupt-<unixnano> so it no
-// longer blocks the recipient, and logs one ERROR (§15.2, §8.5).
-func quarantine(path, username string, reason error) {
-	target := fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
-	if err := os.Rename(path, target); err != nil {
-		logger.ErrorCF("notifications", "unreadable notification file could not be quarantined",
-			map[string]any{"recipient": username, "path": path, "reason": reason.Error(), "error": err.Error()})
-		return
+// quarantine copies a bad entries file to <file>.corrupt-<unixnano> (§15.2,
+// §8.5) and returns the copy's name. The bad file itself stays in place until
+// the recovered document atomically replaces it (recoverBadDoc), so the path
+// is never left empty: a failed save or a crash in between leaves the bad
+// file, which the next attempt recovers again, never a missing file that
+// would read as a fresh document at revision 0.
+func quarantine(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
 	}
-	logger.ErrorCF("notifications", "unreadable notification file quarantined; the recipient starts a fresh list",
-		map[string]any{"recipient": username, "quarantine": filepath.Base(target), "reason": reason.Error()})
+	target := fmt.Sprintf("%s.corrupt-%d", path, time.Now().UnixNano())
+	if err := fileutil.WriteFileAtomic(target, data, 0o600); err != nil {
+		return "", err
+	}
+	return filepath.Base(target), nil
 }
 
-// loadForWrite reads a recipient's document under the lock, quarantining a
-// bad file. Caller holds withFileLock.
-func loadForWrite(path, username string) (recipientDoc, error) {
+// recoveryRevision is the revision a recipient's document restarts at when
+// its file could not be read and is replaced: the current Unix time in
+// milliseconds, and at least floor+1, where floor is the highest revision
+// known to have been published for that file (0 when none is known).
+// Revisions otherwise only count writes up from 0, or from an earlier
+// recovery value, so the time lies above every revision published from the
+// lost file; the floor keeps that true when the clock has stepped back.
+// Restarting at 0 instead would make every open tab, which applies only
+// strictly newer lists (floor B), ignore the recovered list until the counter
+// caught up.
+func recoveryRevision(floor int64) int64 {
+	return max(time.Now().UnixMilli(), floor+1)
+}
+
+// notePublishedLocked raises the recipient's known published revision to rev.
+// Caller holds s.mu.
+func (s *Store) notePublishedLocked(username string, rev int64) {
+	if s.published == nil {
+		s.published = map[string]int64{}
+	}
+	if rev > s.published[username] {
+		s.published[username] = rev
+	}
+}
+
+// recoverBadDoc quarantines a bad entries file (a copy) and then atomically
+// replaces it with an empty document at the recovery revision, so the next
+// read and every later write continue above everything published from the
+// lost file — even when the caller then changes nothing. If the copy cannot
+// be made, nothing is saved over the bad file: it is kept for the next
+// attempt and the read or write fails with ErrStoreUnwritable, so a change
+// makes no entry and pushes nothing (§8.2 step 6). A failure to save the
+// recovered document is ErrStoreUnwritable too, and leaves the bad file and
+// its copy in place. Each outcome logs one ERROR. Caller holds withFileLock.
+func (s *Store) recoverBadDoc(path, username string, reason error) (recipientDoc, error) {
+	copyName, err := quarantine(path)
+	if err != nil {
+		logger.ErrorCF("notifications", "unreadable notification file could not be quarantined; it is kept and nothing is saved over it",
+			map[string]any{"recipient": username, "path": path, "reason": reason.Error(), "error": err.Error()})
+		return recipientDoc{}, fmt.Errorf("%w: quarantine %s: %w", ErrStoreUnwritable, filepath.Base(path), err)
+	}
+	doc := recipientDoc{Username: username, Revision: recoveryRevision(s.published[username])}
+	if err := s.saveDocLocked(path, doc); err != nil {
+		logger.ErrorCF("notifications", "unreadable notification file quarantined, but the fresh list could not be saved; the file is kept",
+			map[string]any{"recipient": username, "quarantine": copyName, "reason": reason.Error(), "error": err.Error()})
+		return recipientDoc{}, err
+	}
+	logger.ErrorCF("notifications", "unreadable notification file quarantined; the recipient starts a fresh list",
+		map[string]any{"recipient": username, "quarantine": copyName, "reason": reason.Error(), "revision": doc.Revision})
+	return doc, nil
+}
+
+// loadForWrite reads a recipient's document under the lock, recovering a bad
+// file (recoverBadDoc). Caller holds withFileLock.
+func (s *Store) loadForWrite(path, username string) (recipientDoc, error) {
 	doc, bad, err := readDoc(path, username)
 	if err != nil {
 		return doc, err
 	}
 	if bad != nil {
-		quarantine(path, username, bad)
-		return recipientDoc{Username: username}, nil
+		return s.recoverBadDoc(path, username, bad)
 	}
+	s.notePublishedLocked(username, doc.Revision)
 	return doc, nil
+}
+
+// saveDocLocked saves doc (saveDoc) and records its revision as published.
+// Caller holds withFileLock.
+func (s *Store) saveDocLocked(path string, doc recipientDoc) error {
+	if err := saveDoc(path, doc); err != nil {
+		return err
+	}
+	s.notePublishedLocked(doc.Username, doc.Revision)
+	return nil
 }
 
 // saveDoc writes a recipient's document atomically. Any failure is
@@ -252,11 +323,16 @@ func saveDoc(path string, doc recipientDoc) error {
 }
 
 // list reads a recipient's entries (newest first) and the store revision. A
-// bad file is quarantined under the lock and reads as empty.
+// bad file is recovered under the lock (recoverBadDoc) and reads as empty, at
+// a revision above everything published from it; a bad file that cannot be
+// recovered is a read failure (ErrStoreUnwritable), never an unsaved list.
 func (s *Store) list(username string) ([]Notification, int64, error) {
 	path := s.userFile(username)
 	s.mu.Lock()
 	doc, bad, err := readDoc(path, username)
+	if err == nil && bad == nil {
+		s.notePublishedLocked(username, doc.Revision)
+	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, 0, err
@@ -269,9 +345,10 @@ func (s *Store) list(username string) ([]Notification, int64, error) {
 			if rerr != nil {
 				return rerr
 			}
-			if stillBad != nil {
-				quarantine(path, username, stillBad)
-				again = recipientDoc{Username: username}
+			if stillBad == nil {
+				s.notePublishedLocked(username, again.Revision)
+			} else if again, rerr = s.recoverBadDoc(path, username, stillBad); rerr != nil {
+				return rerr
 			}
 			doc = again
 			return nil
@@ -352,10 +429,13 @@ type upsertResult struct {
 }
 
 // removal is a set of ids removed in one store change, with the store
-// revision right after it.
+// revision right after it. entries holds the removed entries themselves, set
+// only by the age sweep, so a change can tell whether its own target was
+// swept.
 type removal struct {
 	ids      []string
 	revision int64
+	entries  []Notification
 }
 
 // upsert creates n, or refreshes the recipient's unresolved entry with the
@@ -371,7 +451,7 @@ func (s *Store) upsert(n Notification, now time.Time) (upsertResult, error) {
 	path := s.userFile(n.Recipient)
 	var res upsertResult
 	err := s.withFileLock(path, func() error {
-		doc, err := loadForWrite(path, n.Recipient)
+		doc, err := s.loadForWrite(path, n.Recipient)
 		if err != nil {
 			return err
 		}
@@ -406,7 +486,7 @@ func (s *Store) upsert(n Notification, now time.Time) (upsertResult, error) {
 		}
 		res.evicted = applyCap(&doc)
 		res.revision = doc.Revision
-		return saveDoc(path, doc)
+		return s.saveDocLocked(path, doc)
 	})
 	if err != nil {
 		return upsertResult{}, err
@@ -432,9 +512,11 @@ func sweepAged(doc *recipientDoc, now time.Time) removal {
 	cutoff := now.Add(-retentionAge).UnixMilli()
 	kept := doc.Items[:0:0]
 	var ids []string
+	var gone []Notification
 	for _, it := range doc.Items {
 		if it.CreatedAtMs <= cutoff {
 			ids = append(ids, it.ID)
+			gone = append(gone, it)
 			continue
 		}
 		kept = append(kept, it)
@@ -444,7 +526,7 @@ func sweepAged(doc *recipientDoc, now time.Time) removal {
 	}
 	doc.Items = kept
 	doc.Revision++
-	return removal{ids: ids, revision: doc.Revision}
+	return removal{ids: ids, revision: doc.Revision, entries: gone}
 }
 
 // isWaitingNeedsYou reports an unresolved Needs-you entry — never evicted by
@@ -502,31 +584,68 @@ func applyCap(doc *recipientDoc) removal {
 	return removal{ids: ids, revision: doc.Revision}
 }
 
-// mutate runs a read-modify-write on one recipient's file. change edits the
-// document and reports whether it changed anything; only a change is saved.
-func (s *Store) mutate(username string, change func(doc *recipientDoc) (bool, error)) error {
+// mutate runs a read-modify-write on one recipient's file. Aged entries are
+// swept first (§8.5 "on every write"), so change never sees — and never
+// re-sends — an expired entry. change edits the document and reports whether
+// it changed anything; only a change is saved, together with the sweep, and
+// the sweep's removal is returned only once that save succeeded. A change
+// that fails or changes nothing saves nothing, the sweep included (no write
+// happened; the next write or the scheduled sweep removes the entries).
+func (s *Store) mutate(username string, now time.Time, change func(doc *recipientDoc, swept removal) (bool, error)) (removal, error) {
 	if username == "" {
-		return errors.New("notifications: empty recipient")
+		return removal{}, errors.New("notifications: empty recipient")
 	}
 	path := s.userFile(username)
-	return s.withFileLock(path, func() error {
-		doc, err := loadForWrite(path, username)
+	var out removal
+	err := s.withFileLock(path, func() error {
+		doc, err := s.loadForWrite(path, username)
 		if err != nil {
 			return err
 		}
-		changed, err := change(&doc)
+		swept := sweepAged(&doc, now)
+		changed, err := change(&doc, swept)
 		if err != nil || !changed {
 			return err
 		}
-		return saveDoc(path, doc)
+		if err := s.saveDocLocked(path, doc); err != nil {
+			return err
+		}
+		out = swept
+		return nil
 	})
+	if err != nil {
+		return removal{}, err
+	}
+	return out, nil
 }
 
-// markRead marks one entry read. ErrNotFound for an unknown id; an entry that
-// is already read is no change.
-func (s *Store) markRead(username, id string, nowMs int64) (*Notification, error) {
+// sweptID reports whether id was removed by sweep.
+func sweptID(sweep removal, id string) bool {
+	for _, x := range sweep.ids {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// sweptMatch reports whether sweep removed an unresolved entry of kind
+// carrying key.
+func sweptMatch(sweep removal, kind, key string) bool {
+	for _, it := range sweep.entries {
+		if it.Type == kind && it.CoalesceKey == key && it.ResolvedAtMs == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// markRead marks one entry read. ErrNotFound for an unknown id, an expired
+// one included; an entry that is already read is no change. swept is the
+// age sweep saved with the change.
+func (s *Store) markRead(username, id string, nowMs int64) (*Notification, removal, error) {
 	var out *Notification
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, _ removal) (bool, error) {
 		for i := range doc.Items {
 			it := &doc.Items[i]
 			if it.ID != id {
@@ -544,15 +663,16 @@ func (s *Store) markRead(username, id string, nowMs int64) (*Notification, error
 		return false, ErrNotFound
 	})
 	if err != nil {
-		return nil, err
+		return nil, removal{}, err
 	}
-	return out, nil
+	return out, swept, nil
 }
 
-// markAllRead marks every unread entry read as one store change.
-func (s *Store) markAllRead(username string, nowMs int64) ([]Notification, error) {
+// markAllRead marks every unread entry read as one store change. swept is the
+// age sweep saved with the change.
+func (s *Store) markAllRead(username string, nowMs int64) ([]Notification, removal, error) {
 	var out []Notification
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, _ removal) (bool, error) {
 		next := doc.Revision + 1
 		for i := range doc.Items {
 			it := &doc.Items[i]
@@ -569,16 +689,16 @@ func (s *Store) markAllRead(username string, nowMs int64) ([]Notification, error
 		return true, nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, removal{}, err
 	}
-	return out, nil
+	return out, swept, nil
 }
 
 // MarkRead marks one entry read; an unknown or already-read id is not an
 // error. Kept for store-level callers; the REST surface goes through
 // Store.Read (router.go), which reports an unknown id and pushes the change.
 func (s *Store) MarkRead(username, id string) error {
-	_, err := s.markRead(username, id, time.Now().UnixMilli())
+	_, _, err := s.markRead(username, id, time.Now().UnixMilli())
 	if errors.Is(err, ErrNotFound) {
 		return nil
 	}
@@ -588,14 +708,18 @@ func (s *Store) MarkRead(username, id string) error {
 // MarkAllRead marks every entry of a recipient read. Store-level form of
 // Store.ReadAll (router.go), without the push.
 func (s *Store) MarkAllRead(username string) error {
-	_, err := s.markAllRead(username, time.Now().UnixMilli())
+	_, _, err := s.markAllRead(username, time.Now().UnixMilli())
 	return err
 }
 
 // deleteOne removes one entry (§8.5 delete one: real removal from the file).
-func (s *Store) deleteOne(username, id string) (removal, error) {
-	var out removal
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+// An entry the age sweep just removed counts as deleted: the sweep is saved
+// and its removal (returned as swept) carries the id.
+func (s *Store) deleteOne(username, id string, now time.Time) (out, swept removal, err error) {
+	swept, err = s.mutate(username, now, func(doc *recipientDoc, sweep removal) (bool, error) {
+		if sweptID(sweep, id) {
+			return true, nil
+		}
 		for i := range doc.Items {
 			if doc.Items[i].ID != id {
 				continue
@@ -607,15 +731,19 @@ func (s *Store) deleteOne(username, id string) (removal, error) {
 		}
 		return false, ErrNotFound
 	})
-	return out, err
+	if err != nil {
+		return removal{}, removal{}, err
+	}
+	return out, swept, nil
 }
 
-// clearAll removes every entry of a recipient as one store change.
-func (s *Store) clearAll(username string) (removal, error) {
-	var out removal
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+// clearAll removes every entry of a recipient as one store change, after the
+// age sweep (returned as swept). A list holding only expired entries is
+// cleared by the sweep alone.
+func (s *Store) clearAll(username string, now time.Time) (out, swept removal, err error) {
+	swept, err = s.mutate(username, now, func(doc *recipientDoc, sweep removal) (bool, error) {
 		if len(doc.Items) == 0 {
-			return false, nil
+			return len(sweep.ids) > 0, nil
 		}
 		ids := make([]string, 0, len(doc.Items))
 		for _, it := range doc.Items {
@@ -626,14 +754,20 @@ func (s *Store) clearAll(username string) (removal, error) {
 		out = removal{ids: ids, revision: doc.Revision}
 		return true, nil
 	})
-	return out, err
+	if err != nil {
+		return removal{}, removal{}, err
+	}
+	return out, swept, nil
 }
 
 // resolveIn resolves a recipient's unresolved entries of kind carrying key
 // (§8.3 "resolved": also read, resolved_at_ms set) as one store change.
-func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notification, error) {
+// swept is the age sweep saved with it; an expired entry is never resolved.
+// A resolve whose target was swept is still a write (§8.5): the sweep is
+// saved and its removal sent, as for deleting a swept id.
+func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notification, removal, error) {
 	var out []Notification
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, sweep removal) (bool, error) {
 		next := doc.Revision + 1
 		for i := range doc.Items {
 			it := &doc.Items[i]
@@ -644,12 +778,15 @@ func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notificati
 			out = append(out, *it)
 		}
 		if len(out) == 0 {
-			return false, nil
+			return sweptMatch(sweep, kind, key), nil
 		}
 		doc.Revision = next
 		return true, nil
 	})
-	return out, err
+	if err != nil {
+		return nil, removal{}, err
+	}
+	return out, swept, nil
 }
 
 // recipients lists the usernames that have an entries file, read from the
@@ -696,12 +833,9 @@ func isEntriesFileName(name string) bool {
 
 // sweepUser applies the age rule to one recipient's file as one change.
 func (s *Store) sweepUser(username string, now time.Time) (removal, error) {
-	var out removal
-	err := s.mutate(username, func(doc *recipientDoc) (bool, error) {
-		out = sweepAged(doc, now)
-		return len(out.ids) > 0, nil
+	return s.mutate(username, now, func(_ *recipientDoc, sweep removal) (bool, error) {
+		return len(sweep.ids) > 0, nil
 	})
-	return out, err
 }
 
 // removeOldQuarantines deletes <file>.corrupt-<unixnano> files whose suffix

@@ -9,6 +9,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -23,7 +24,7 @@ func goalPausedNotifier(store *notifications.Store, emitter notificationEmitter,
 			slog.Error("goal: pause notification store unavailable; no centre entry", "session_id", event.SessionID, "goal_id", event.GoalID)
 			return
 		}
-		reason := goalPausedReason(event.Reason)
+		reason := goalPausedReason(maskBeforeShortening(notifications.TypeGoalPaused, event.GoalID, event.Reason))
 		deliverNotifications(emitter, store.Notify(notifications.Event{
 			Kind:        notifications.TypeGoalPaused,
 			Title:       fmt.Sprintf("Goal paused in %s", event.ChatTitle),
@@ -65,7 +66,7 @@ func goalOutcomeNotifier(store *notifications.Store, emitter notificationEmitter
 		deliverNotifications(emitter, store.Notify(notifications.Event{
 			Kind:        kind,
 			Title:       title,
-			Body:        truncateRunes(strings.TrimSpace(event.GoalText), goalOutcomeBodyMaxRunes),
+			Body:        truncateRunes(strings.TrimSpace(maskBeforeShortening(kind, event.GoalID, event.GoalText)), goalOutcomeBodyMaxRunes),
 			Target:      notifications.Target{Screen: notifications.ScreenChat, SessionID: event.SessionID},
 			CoalesceKey: "goal:" + event.GoalID,
 			AgentID:     event.AgentID,
@@ -92,7 +93,20 @@ func truncateRunes(s string, n int) string {
 	if len(r) <= n {
 		return s
 	}
-	return string(r[:n-1]) + "…"
+	return string(r[:markerSafeCut(r, n-1)]) + "…"
+}
+
+// markerSafeCut moves a cut at rune index cut back to the start of a
+// "[redacted]" marker the cut would split, so shortened masked text never
+// shows a broken marker.
+func markerSafeCut(r []rune, cut int) int {
+	marker := []rune(logger.MaskReplacement)
+	for i := max(cut-len(marker)+1, 0); i < cut; i++ {
+		if i+len(marker) <= len(r) && string(r[i:i+len(marker)]) == logger.MaskReplacement {
+			return i
+		}
+	}
+	return cut
 }
 
 // goalPausedReason follows the chief's 160-code-point default. Short reasons
@@ -103,5 +117,5 @@ func goalPausedReason(reason string) string {
 	if len(points) <= 160 {
 		return reason
 	}
-	return strings.TrimRightFunc(string(points[:159]), unicode.IsSpace) + "…"
+	return strings.TrimRightFunc(string(points[:markerSafeCut(points, 159)]), unicode.IsSpace) + "…"
 }

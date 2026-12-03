@@ -205,18 +205,18 @@ func uniqueNonEmpty(in []string) []string {
 // dropped and one ERROR is logged without it: the title falls back to the
 // kind's centre label, the body is left out.
 func maskEventText(info KindInfo, title, body, id string) (string, string) {
-	maskedTitle, ok := logger.MaskSecretText(title)
-	if !ok || maskedTitle == "" {
-		if !ok {
+	maskedTitle, failure := logger.MaskSecretTextOrFailure(title)
+	if failure != nil || maskedTitle == "" {
+		if failure != nil {
 			logger.ErrorCF("notifications", "notification title could not be masked; the catalogue label is shown instead",
-				map[string]any{"kind": info.Kind, "id": id})
+				map[string]any{"kind": info.Kind, "id": id, "panic_type": failure.PanicType, "stack": failure.Stack})
 		}
 		maskedTitle = info.Label
 	}
-	maskedBody, ok := logger.MaskSecretText(body)
-	if !ok {
+	maskedBody, failure := logger.MaskSecretTextOrFailure(body)
+	if failure != nil {
 		logger.ErrorCF("notifications", "notification body could not be masked and was dropped",
-			map[string]any{"kind": info.Kind, "id": id})
+			map[string]any{"kind": info.Kind, "id": id, "panic_type": failure.PanicType, "stack": failure.Stack})
 		maskedBody = ""
 	}
 	return maskedTitle, maskedBody
@@ -289,12 +289,13 @@ func (s *Store) Resolve(kind, key string) []Delivery {
 	nowMs := time.Now().UnixMilli()
 	var out []Delivery
 	for _, user := range users {
-		items, rerr := s.resolveIn(user, kind, key, nowMs)
+		items, swept, rerr := s.resolveIn(user, kind, key, nowMs)
 		if rerr != nil {
 			logger.ErrorCF("notifications", "notification could not be resolved; it stays open",
 				map[string]any{"kind": kind, "key": key, "recipient": user, "error": rerr.Error()})
 			continue
 		}
+		out = append(out, removalDelivery(user, swept)...)
 		for i := range items {
 			item := items[i]
 			out = append(out, Delivery{Recipient: user, Frame: FrameChanged, Change: ChangeResolved, Item: &item})
@@ -307,21 +308,22 @@ func (s *Store) Resolve(kind, key string) []Delivery {
 // an entry already read is no change and no frame. A failed write returns
 // ErrStoreUnwritable and nothing changed.
 func (s *Store) Read(username, id string) ([]Delivery, error) {
-	item, err := s.markRead(username, id, time.Now().UnixMilli())
+	item, swept, err := s.markRead(username, id, time.Now().UnixMilli())
 	if err != nil || item == nil {
 		return nil, err
 	}
-	return []Delivery{{Recipient: username, Frame: FrameChanged, Change: ChangeRead, Item: item}}, nil
+	out := removalDelivery(username, swept)
+	return append(out, Delivery{Recipient: username, Frame: FrameChanged, Change: ChangeRead, Item: item}), nil
 }
 
 // ReadAll marks every unread entry of the user read as one store change, one
 // notification_changed frame per entry.
 func (s *Store) ReadAll(username string) ([]Delivery, error) {
-	items, err := s.markAllRead(username, time.Now().UnixMilli())
+	items, swept, err := s.markAllRead(username, time.Now().UnixMilli())
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Delivery, 0, len(items))
+	out := removalDelivery(username, swept)
 	for i := range items {
 		item := items[i]
 		out = append(out, Delivery{Recipient: username, Frame: FrameChanged, Change: ChangeRead, Item: &item})
@@ -332,21 +334,23 @@ func (s *Store) ReadAll(username string) ([]Delivery, error) {
 // Delete removes one of the user's entries (§8.5, D80: waiting entries too;
 // the underlying request is untouched). ErrNotFound for an unknown id.
 func (s *Store) Delete(username, id string) ([]Delivery, error) {
-	r, err := s.deleteOne(username, id)
+	r, swept, err := s.deleteOne(username, id, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	return removalDeliveryAs(username, r, FrameDeleted), nil
+	return append(removalDelivery(username, swept), removalDeliveryAs(username, r, FrameDeleted)...), nil
 }
 
 // Clear removes every entry of the user as one store change, sent as one
 // notification_cleared frame (§7.2). Clearing an empty list is no change.
+// Every mutation here sweeps aged entries first (§8.5); their removal frame
+// precedes the change's frames.
 func (s *Store) Clear(username string) ([]Delivery, error) {
-	r, err := s.clearAll(username)
+	r, swept, err := s.clearAll(username, time.Now())
 	if err != nil {
 		return nil, err
 	}
-	return removalDeliveryAs(username, r, FrameCleared), nil
+	return append(removalDelivery(username, swept), removalDeliveryAs(username, r, FrameCleared)...), nil
 }
 
 func removalDeliveryAs(recipient string, r removal, frame string) []Delivery {

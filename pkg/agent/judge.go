@@ -53,6 +53,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/security"
@@ -192,6 +193,12 @@ type JudgeCriteriaInput struct {
 	// scope-correlation exclusivity rule below — it is orthogonal enrichment,
 	// not a scope-correlating id.
 	WorkspaceID string
+	// CheckProvenance is the saved origin of the work under review that a
+	// machine check runs under (connected-programs FR-041): the goal path sets
+	// it to goalWakeProvenance, the same origin the goal's own woken turn gets.
+	// The zero value is unresolved, so a check with no confirmable origin
+	// keeps programs withheld. Task and plan checks do not set it yet.
+	CheckProvenance bus.Provenance
 }
 
 // validate enforces JudgeCriteriaInput's scope invariant (7-reviewer gate
@@ -477,7 +484,8 @@ func (jc *agentLoopJudgeCriteria) runDeterministicRungs() (JudgeCriteriaResult, 
 
 	withheld := false
 	for _, c := range jc.machineCriteria {
-		v, ev, nv := jc.al.runMachineCheck(jc.ctx, jc.in.AssigneeAgentID, c, jc.in.Attempt, jc.in.TaskID, jc.in.WorkspaceID)
+		v, ev, nv := jc.al.runMachineCheck(jc.ctx, jc.in.AssigneeAgentID, c, jc.in.Attempt, jc.in.TaskID, jc.in.WorkspaceID,
+			jc.in.CheckProvenance)
 		if ev != nil {
 			jc.evidence = append(jc.evidence, *ev)
 		}
@@ -757,6 +765,7 @@ func (al *AgentLoop) runMachineCheck(
 	attempt int,
 	taskID string,
 	workspaceID string,
+	checkProvenance bus.Provenance,
 ) (task.CriterionVerdict, *task.EvidenceRecord, NonVerdictClass) {
 	verdict := task.CriterionVerdict{CriterionID: c.ID}
 
@@ -817,6 +826,15 @@ func (al *AgentLoop) runMachineCheck(
 	// still finds an out-of-policy escalation for, is denied at once
 	// rather than opening a live approval card nothing here can answer.
 	callCtx = tools.WithAutoDenyAsk(callCtx, true)
+	// FR-041: the check runs under the saved origin of the work under review
+	// (JudgeCriteriaInput.CheckProvenance), so connected programs follow the
+	// same origin rule as the work's own turns. An unresolved origin attaches
+	// nothing: the check stays unresolved and programs stay withheld.
+	if !checkProvenance.IsUnresolved() {
+		origin := tools.NewTurnOrigin()
+		origin.AddProvenance(checkProvenance)
+		callCtx = tools.WithTurnOrigin(callCtx, origin)
+	}
 
 	// S2 UAT fix (MARCUS-P4): the check MUST run in the SAME working
 	// directory the task's own turn ran in, or any relative-path criterion
