@@ -178,7 +178,7 @@ Calculation stops after about three seconds so the preview stays quick. A note t
 
 In the desktop app and on the hosted service, a Word, PowerPoint or Excel preview (`.docx`, `.pptx`, `.xlsx`) has a **Mark & ask** button (a crosshair) in the preview's header row. It lets you point at part of the file and ask the agent to change it, without describing in words where it is. When you run Omnipus yourself (the open-source version) the button is not shown.
 
-1. Press **Mark & ask**. For Word and PowerPoint it works once the file has been drawn. Press it again to stop marking.
+1. Press **Mark & ask**. For Word and PowerPoint it stays grey while the file is still loading. It is not shown for a workbook that cannot be previewed. Press it again to stop marking.
 2. Mark the place:
    - **Word**: select the text with the mouse or the keyboard. Text that is already selected when you press the button is marked at once.
    - **PowerPoint**: click a shape on a slide. If shapes overlap, the smallest one under the pointer is marked. A click where there is no shape says so, and hidden shapes cannot be marked. While you are marking, a click never follows a link in the slide.
@@ -191,20 +191,21 @@ When the ask is sent, the form closes and a line says which chat it went to.
 
 - the file's path in the workspace;
 - the place, for example `Sheet "Sales", cells B2:F11`, `Slide 4, shape id 12` or `Selected text: "…"`;
-- what is in the marked place: for Excel the cell values, for PowerPoint the shape's name and its text when it has them, for Word up to 200 characters of the text on each side of your selection, taken from the same paragraph, list item or table cell;
+- what is in the marked place: for Excel the cell values, for PowerPoint the shape's name and its text when it has them, for Word up to 200 characters of the text on each side of your selection, taken from the same paragraph, heading, list item or table cell, with the selected text marked inside it between `[[` and `]]`;
 - your request;
 - a closing note that names the place again and asks the agent to open the file at that path and find the place before it changes anything.
 
 Marked cell values and shape text longer than 8,000 characters are cut, and the message says so. Marking and asking never change the file themselves; any change is made by the agent after it reads your message.
 
-**One mark at a time.** A new mark replaces the previous one; what you typed in the request stays. **Cancel**, or Esc while you are in the form, discards the mark. Closing the preview or opening another file also discards it, and stops a send that is still running.
+**One mark at a time.** A new mark replaces the previous one; what you typed in the request stays. **Cancel**, or Esc while you are in the form, discards the mark and stops marking. Closing the preview or opening another file also discards it, and stops a send that is still running.
 
 **When the ask is not sent.** The form says why, and Send can be pressed again once the cause is gone:
 
 - no chat is open, or the open chat belongs to a different workspace than the file;
 - the agent is still answering in that chat (wait, then press Send again);
 - you are not connected;
-- the file changed, was renamed or was deleted since you opened it. **Refresh** reloads the file list, so the preview shows the new version (a file that is gone closes), and you mark again. Refresh discards the mark and your typed request;
+- the file changed, was renamed or was deleted since you opened it. **Refresh** reloads the file list, so a changed file shows its new version, and you mark again. If the file was deleted or renamed, the preview may keep showing the old copy until you close it; Send keeps saying the file is no longer here. Refresh discards the mark and your typed request;
+- anything else goes wrong while sending (the form shows the reason);
 - the mark is too large: at most 10,000 cells in Excel, at most 5,000 characters in Word. This is shown as soon as you mark, and Send stays off.
 
 Except after **Refresh**, your typed request is kept when a send is refused or fails.
