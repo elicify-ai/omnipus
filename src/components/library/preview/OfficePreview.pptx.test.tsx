@@ -84,6 +84,7 @@ async function downloadSpy() {
 
 beforeEach(async () => {
   const spy = await downloadSpy()
+  spy.mockClear() // call history must not leak between rows
   spy.mockResolvedValue({
     data: new TextEncoder().encode('OOXML bytes parse inside the frame, never here').buffer as ArrayBuffer,
     version: 'v1:etag',
@@ -147,13 +148,14 @@ describe('OfficePreview PowerPoint — closing aborts an in-flight open (P-9, A8
   it('unmounting while the fetch is in flight aborts the AbortSignal handed to the byte read', async () => {
     const spy = await downloadSpy()
     let handedSignal: AbortSignal | undefined
-    spy.mockImplementation(
-      ((_ws: string, _path: string, signal?: AbortSignal) =>
-        new Promise<never>((_resolve, reject) => {
-          handedSignal = signal
-          signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
-        }) as unknown as typeof spy),
-    )
+    spy.mockImplementation((_ws: string, _path: string, signal?: AbortSignal) => {
+      handedSignal = signal
+      signal?.addEventListener('abort', () => {
+        // The open dies with the pane; the rejection path itself is not
+        // exercised in this row (the test unmounts and checks the flag).
+      })
+      return new Promise<never>(() => {})
+    })
     const { view } = renderOffice(PPTX_ENTRY)
     await vi.waitFor(() => expect(handedSignal).toBeDefined())
     expect(handedSignal?.aborted, 'the open is in flight: not aborted yet').toBe(false)

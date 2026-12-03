@@ -118,6 +118,14 @@ const api = () => import('@/lib/api')
 
 beforeEach(async () => {
   useUiStore.setState({ toasts: [] })
+  // The renderer-path rows mount OfficeRenderFrame, whose effect reads the
+  // byte fetch: hand it a small buffer so the chain never crashes on an
+  // unresolved mock (undefined.then would throw inside the effect).
+  const apiMod = await api()
+  vi.mocked(apiMod.downloadLibraryFileVersioned).mockResolvedValue({
+    data: new TextEncoder().encode('OOXML bytes parse inside the frame, never here').buffer as ArrayBuffer,
+    version: 'v1:etag',
+  })
   const pdfMod = await import('./LibraryPdfPreview')
   pdfMod.__resetPdfAssetProbeForTests()
   vi.stubGlobal(

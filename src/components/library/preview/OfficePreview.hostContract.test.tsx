@@ -94,6 +94,7 @@ function readyFrom(f: HTMLIFrameElement): void {
 
 beforeEach(async () => {
   const apiMod = await api()
+  vi.clearAllMocks() // call history must not leak between rows
   vi.mocked(apiMod.downloadLibraryFileVersioned).mockResolvedValue({
     data: new TextEncoder().encode('OOXML bytes would parse in the frame, not here').buffer as ArrayBuffer,
     version: 'v1:etag',
@@ -178,8 +179,9 @@ describe('OfficeRenderFrame — the bytes go in by postMessage with transfer (ru
     readyFrom(iframe)
     await vi.waitFor(() => expect(postMessage, 'the parent must deliver the bytes into the frame').toHaveBeenCalled())
 
-    const [message, transfer] = postMessage.mock.calls[0] as [
+    const [message, , transfer] = postMessage.mock.calls[0] as [
       { source?: string; type?: string; format?: string; bytes?: unknown },
+      string,
       unknown[],
     ]
     expect(message.source, 'every protocol message is source-marked').toBe(OFFICE_RENDER_SOURCE)

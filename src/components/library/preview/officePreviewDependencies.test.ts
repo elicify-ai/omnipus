@@ -95,8 +95,10 @@ describe('Office preview #2054 — the five new packages are exact-pinned runtim
     // package (not dev/optional).
     const entry = lock.packages?.['node_modules/jszip']
     expect(entry, 'package-lock.json must contain node_modules/jszip (npm i has run with the new pins)').toBeTruthy()
-    expect(entry?.dev, 'jszip must be a runtime install, not a devDependency').toBe(false)
-    expect(entry?.optional, 'jszip must not be an optional skip').toBe(false)
+    // npm omits falsy lock fields: `dev`/`optional` read undefined for a
+    // runtime install, which is the expected shape — assert "not set truthy".
+    expect(entry?.dev ?? false, 'jszip must be a runtime install, not a devDependency').toBe(false)
+    expect(entry?.optional ?? false, 'jszip must not be an optional skip').toBe(false)
   })
 })
 

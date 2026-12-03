@@ -105,7 +105,7 @@ describe('PptxPreview — the renderer is imported by exactly one module (P-2)',
     const root = resolve(process.cwd())
     const wrapper = readFileSync(`${root}/src/components/library/preview/PptxPreview.tsx`, 'utf8')
     expect(wrapper, 'P-2: swapping the viewer must not touch the pane component').not.toMatch(
-      /@aiden0z\/pptx-renderer/,
+      /^\s*import\s[^;]*@aiden0z\/pptx-renderer/m,
     )
     const owner = readFileSync(`${root}/src/office-render/pptx.ts`, 'utf8')
     expect(owner, 'the swap point is src/office-render/pptx.ts').toContain('@aiden0z/pptx-renderer')

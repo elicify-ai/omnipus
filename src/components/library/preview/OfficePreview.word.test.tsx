@@ -47,7 +47,6 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { OfficePreview } from './OfficePreview'
 import {
-  OFFICE_CONTENT_MESSAGE,
   OFFICE_ERROR_HEADING,
   OFFICE_STALL_MESSAGE,
   OFFICE_TOO_LARGE_MESSAGE,
@@ -121,6 +120,7 @@ async function frameFails(): Promise<void> {
 
 beforeEach(async () => {
   const spy = await downloadSpy()
+  spy.mockClear() // call history must not leak between rows
   spy.mockResolvedValue({
     data: new TextEncoder().encode('OOXML bytes parse inside the frame, never here').buffer as ArrayBuffer,
     version: 'v1:etag',
