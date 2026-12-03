@@ -707,6 +707,7 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 	al.applyTurnAttendance(&opts)
 	ts := newTurnState(agent, opts, al.newTurnEventScope(agent.ID, sessionKey))
 	if out != nil {
+		out.ts = ts
 		// A person's Stop claims the cancel on this turn; a steer delivery
 		// interrupts only the CLI run. Read after the run, so it is exact.
 		defer func() { out.stopped = ts.cancelFired.Load() || ts.hardAbortRequested() }()
@@ -830,6 +831,9 @@ type taskExternalOutcome struct {
 	// stopped is true when a person's Stop claimed the turn (as opposed to a
 	// steer delivery interrupting the CLI run so it can be resumed).
 	stopped bool
+	// ts is this invocation's turn, whose live view the task turn ends with
+	// one done (#1994).
+	ts *turnState
 }
 
 // processTaskDirectExternalCLI runs a task assigned to a subagent_3p
@@ -844,7 +848,7 @@ func (al *AgentLoop) processTaskDirectExternalCLI(
 	liveAgent *AgentInstance,
 	prompt, sessionKey, taskChatID string,
 	delegationDepth int,
-) (string, error) {
+) (resp string, err error) {
 	// N6: a task's external-CLI episode ends when this function returns (the
 	// run has exited and any steer continuation has been consumed), so release
 	// the retained driver — and with it the last prompt and the environment
@@ -852,7 +856,14 @@ func (al *AgentLoop) processTaskDirectExternalCLI(
 	// keeps it (the release re-checks the scope).
 	defer al.releaseExternalRunIfIdle(taskChatID)
 	var out taskExternalOutcome
-	resp, err := al.runTaskExternalCLIOnce(ctx, liveAgent, prompt, sessionKey, taskChatID, delegationDepth, false, &out)
+	// #1994: end the task chat's live view with one done once the turn's
+	// last CLI invocation is known (a superseded one never sends its own).
+	defer func() {
+		if liveErr := al.endTaskExternalLiveView(ctx, out.ts, err); liveErr != nil {
+			err = errors.Join(err, fmt.Errorf("processTaskDirect: external-cli done frame: %w", liveErr))
+		}
+	}()
+	resp, err = al.runTaskExternalCLIOnce(ctx, liveAgent, prompt, sessionKey, taskChatID, delegationDepth, false, &out)
 	for ctx.Err() == nil && !out.stopped && al.takeExternalSteerInterrupt(taskChatID) {
 		resumed := false
 		var nextResp string
