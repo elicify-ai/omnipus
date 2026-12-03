@@ -52,10 +52,10 @@ const (
 // starts. The redirect's own Stop is already on the record then; only a Stop
 // that came after it counts as stopping the redirected turn.
 type redirectStopBaseline struct {
-	readable   bool
-	stopped    bool
-	generation int
-	err        error // the read error when not readable
+	readable bool
+	stopped  bool
+	note     *session.StopNote // a copy of the note at the baseline, if any
+	err      error             // the read error when not readable
 }
 
 // readRedirectStopBaseline reads the baseline. A missing store or record is a
@@ -74,15 +74,31 @@ func (al *AgentLoop) readRedirectStopBaseline(mainID string) redirectStopBaselin
 			map[string]any{"session_id": mainID, "error": err.Error()})
 		return redirectStopBaseline{err: err}
 	}
-	return redirectStopBaseline{readable: true, stopped: rec.Stopped(), generation: rec.Generation}
+	base := redirectStopBaseline{readable: true, stopped: rec.Stopped()}
+	if rec.StopNote != nil {
+		note := *rec.StopNote
+		base.note = &note
+	}
+	return base
+}
+
+// sameStopNote reports whether a and b are the same stop note. A revival of a
+// stopped (not terminal) record keeps its generation and clears the note, and
+// every new Stop writes a new note, so the note, not the generation, tells the
+// redirect's own Stop from a later one.
+func sameStopNote(a, b *session.StopNote) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.At.Equal(b.At) && a.By == b.By && a.Seq == b.Seq && a.Cause == b.Cause
 }
 
 // readRedirectStop reads the Main's stop record once, when the redirected turn
 // has ended, and reports who (if anyone) stopped that turn. A record that was
-// already stopped at the baseline and has not moved to a newer generation
-// still shows the redirect's own Stop: the turn never ran past it, so it is
-// "not stopped" here. An unreadable record (now or at the baseline) comes back
-// with its read error.
+// already stopped at the baseline and still carries the same stop note still
+// shows the redirect's own Stop: the turn never ran past it, so it is "not
+// stopped" here. An unreadable record (now or at the baseline) comes back with
+// its read error.
 func (al *AgentLoop) readRedirectStop(mainID string, base redirectStopBaseline) (redirectStopRead, string, error) {
 	if !base.readable {
 		return redirectStopUnreadable, "", base.err
@@ -98,7 +114,7 @@ func (al *AgentLoop) readRedirectStop(mainID string, base redirectStopBaseline) 
 	if err != nil {
 		return redirectStopUnreadable, "", err
 	}
-	if !rec.Stopped() || (base.stopped && rec.Generation <= base.generation) {
+	if !rec.Stopped() || (base.stopped && sameStopNote(rec.StopNote, base.note)) {
 		return redirectNotStopped, "", nil
 	}
 	// FR-032: the retained note names who stopped it; a missing note or any
