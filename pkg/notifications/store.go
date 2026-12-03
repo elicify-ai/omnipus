@@ -291,7 +291,32 @@ func (s *Store) loadForWrite(path, username string) (recipientDoc, error) {
 	if bad != nil {
 		return s.recoverBadDoc(path, username, bad)
 	}
-	s.notePublishedLocked(username, doc.Revision)
+	return s.catchUpLocked(path, username, doc)
+}
+
+// catchUpLocked returns doc unchanged when its revision is at or above the
+// highest revision this store already published for username. A lower
+// revision means the file was deleted or replaced by an older copy outside
+// the store (the store never removes a recipient file); publishing it would
+// take the counter back, and every open tab would ignore the list (floor B).
+// The document then restarts at the recovery revision, keeps whatever entries
+// it holds, and is saved once, with one ERROR. A failure to save is
+// ErrStoreUnwritable. Caller holds withFileLock.
+func (s *Store) catchUpLocked(path, username string, doc recipientDoc) (recipientDoc, error) {
+	floor := s.published[username]
+	if doc.Revision >= floor {
+		s.notePublishedLocked(username, doc.Revision)
+		return doc, nil
+	}
+	fileRevision := doc.Revision
+	doc.Revision = recoveryRevision(floor)
+	if err := s.saveDocLocked(path, doc); err != nil {
+		logger.ErrorCF("notifications", "notification file is behind its published revision and could not be brought forward",
+			map[string]any{"recipient": username, "file_revision": fileRevision, "published": floor, "error": err.Error()})
+		return recipientDoc{}, err
+	}
+	logger.ErrorCF("notifications", "notification file is behind its published revision (deleted or replaced outside the store); it restarts above it",
+		map[string]any{"recipient": username, "file_revision": fileRevision, "published": floor, "revision": doc.Revision})
 	return doc, nil
 }
 
@@ -325,19 +350,22 @@ func saveDoc(path string, doc recipientDoc) error {
 // list reads a recipient's entries (newest first) and the store revision. A
 // bad file is recovered under the lock (recoverBadDoc) and reads as empty, at
 // a revision above everything published from it; a bad file that cannot be
-// recovered is a read failure (ErrStoreUnwritable), never an unsaved list.
+// recovered is a read failure (ErrStoreUnwritable), never an unsaved list. A
+// file behind the revision this store already published is brought forward
+// the same way (catchUpLocked).
 func (s *Store) list(username string) ([]Notification, int64, error) {
 	path := s.userFile(username)
 	s.mu.Lock()
 	doc, bad, err := readDoc(path, username)
-	if err == nil && bad == nil {
+	behind := err == nil && bad == nil && doc.Revision < s.published[username]
+	if err == nil && bad == nil && !behind {
 		s.notePublishedLocked(username, doc.Revision)
 	}
 	s.mu.Unlock()
 	if err != nil {
 		return nil, 0, err
 	}
-	if bad != nil {
+	if bad != nil || behind {
 		// Re-read under the sidecar lock before moving the file aside: a
 		// writer in another process may have replaced it meanwhile.
 		lockErr := s.withFileLock(path, func() error {
@@ -345,9 +373,12 @@ func (s *Store) list(username string) ([]Notification, int64, error) {
 			if rerr != nil {
 				return rerr
 			}
-			if stillBad == nil {
-				s.notePublishedLocked(username, again.Revision)
-			} else if again, rerr = s.recoverBadDoc(path, username, stillBad); rerr != nil {
+			if stillBad != nil {
+				again, rerr = s.recoverBadDoc(path, username, stillBad)
+			} else {
+				again, rerr = s.catchUpLocked(path, username, again)
+			}
+			if rerr != nil {
 				return rerr
 			}
 			doc = again

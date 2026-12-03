@@ -89,6 +89,12 @@ func approvalSummary(approvalID string, args map[string]any) string {
 	return truncateRunes(cmd, approvalSummaryMaxRunes)
 }
 
+// notificationMasker is the masker maskBeforeShortening calls: always
+// logger.MaskSecretTextOrFailure in production. It is a variable only so a
+// test can substitute a failing masker (§15.1's failure path, S-94), which no
+// input can trigger through the real one.
+var notificationMasker = logger.MaskSecretTextOrFailure
+
 // maskBeforeShortening masks a producer's external text whole (§15.1) before
 // the producer shortens or reshapes it. A cut made first can split a secret
 // into a fragment that the router's final masking no longer recognises — a
@@ -99,7 +105,7 @@ func approvalSummary(approvalID string, args map[string]any) string {
 // why masking failed (panic type and stack). A caller that quotes the text
 // uses the no-quote form when it comes back empty (quotedTitle).
 func maskBeforeShortening(kind, id, text string) string {
-	masked, failure := logger.MaskSecretTextOrFailure(text)
+	masked, failure := notificationMasker(text)
 	if failure != nil {
 		slog.Error("notification text could not be masked and was dropped",
 			"kind", kind, "id", id, "panic_type", failure.PanicType, "stack", failure.Stack)

@@ -194,18 +194,32 @@ func TestApprovalNotification_ResolvedEverywhere_T3(t *testing.T) {
 			f.h.handleCancel(f.wc, parent)
 		}},
 		{"timeout", ApprovalStateDeniedTimeout, func(t *testing.T, f *stopHelperApprovalFixture, _ string, entry *approvalEntry) {
+			// CHECK round 3 + gate finding N4 together: this waits on the
+			// REAL registry timer — the time.AfterFunc callback in
+			// approvals.go, whose body is fireTimeout then notifyTimedOut.
+			// Emptying or unwiring that callback (CHECK's mutation) leaves
+			// the entry pending and fails here; driving the pair from the
+			// test could not see that. The pending assertions above ran
+			// inside the 15 s timer window armed by the swap below (the
+			// original 120 ms raced them on loaded runners), and this
+			// deadline comfortably exceeds the timer.
 			require.Eventually(t, func() bool {
 				return f.state(entry.ApprovalID) == ApprovalStateDeniedTimeout
-			}, 5*time.Second, 10*time.Millisecond, "fixture: the real timeout fires")
+			}, 60*time.Second, 100*time.Millisecond,
+				"§6/S-10: the REAL registry timer resolves the request as denied_timeout")
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newStopHelperApprovalFixture(t)
 			if tc.name == "timeout" {
-				// The same real registry with a real (short) timeout: the
-				// timeout path is otherwise the production 600 s default.
-				short := newApprovalRegistryV2(64, 120*time.Millisecond)
+				// A REAL per-test timeout: long enough that the pending
+				// assertions below finish well inside the timer window on a
+				// loaded runner (the original 120 ms raced them — gate
+				// finding N4), short enough that the case genuinely waits
+				// on the registry's time.AfterFunc callback (CHECK round 3:
+				// a swapped-out timer left the proof hollow).
+				short := newApprovalRegistryV2(64, 15*time.Second)
 				short.terminalRetention = time.Hour
 				short.setResolutionListener(f.h.broadcastToolApprovalResolved)
 				f.h.approvalRegV2 = short
