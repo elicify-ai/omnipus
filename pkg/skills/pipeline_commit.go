@@ -425,9 +425,14 @@ func copyRegularFile(src, dst string, exec bool) error {
 // frontmatterName matches the frontmatter `name:` line.
 var frontmatterName = regexp.MustCompile(`(?m)^name:[ \t]*[^\r\n]*`)
 
+// frontmatterDisplayName matches an indented `display_name:` line: the
+// Agent Skills `metadata.display_name` the loader prefers for the label.
+var frontmatterDisplayName = regexp.MustCompile(`(?m)^([ \t]+)display_name:[ \t]*[^\r\n]*`)
+
 // renameInstruction applies the copy's declared transform: the instruction
-// file's frontmatter `name` is rewritten to the destination slug; every other
-// byte is unchanged.
+// file's frontmatter `name` is rewritten to the destination slug, and so is
+// its label (`metadata.display_name`), so a copy shows its own name, never
+// the source's (FR-064, #1576); every other byte is unchanged.
 func renameInstruction(entries []treeEntry, to string) ([]treeEntry, error) {
 	m := entryMapOf(entries)
 	ref := resolveInstructionInEntries(m)
@@ -439,7 +444,7 @@ func renameInstruction(entries []treeEntry, to string) ([]treeEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	rewritten := rewriteFrontmatterName(raw, to)
+	rewritten := rewriteFrontmatterDisplayName(rewriteFrontmatterName(raw, to), to)
 	e.content, e.blob = rewritten, ""
 	e.SHA256, e.Size = sha256Hex(rewritten), int64(len(rewritten))
 	m[ref.rel] = e
@@ -461,6 +466,29 @@ func rewriteFrontmatterName(raw []byte, to string) []byte {
 		return raw
 	}
 	return []byte(s[:loc[0]] + "name: " + to + s[loc[1]:])
+}
+
+// rewriteFrontmatterDisplayName sets an existing metadata.display_name to
+// the copy's slug. The loader labels a skill by display_name, else by its
+// frontmatter name, which the copy already rewrites; so only a source that
+// carries a display_name needs this, and a source without one is copied
+// unchanged here.
+func rewriteFrontmatterDisplayName(raw []byte, to string) []byte {
+	s := string(raw)
+	if !strings.HasPrefix(s, "---") {
+		return raw
+	}
+	end := strings.Index(s[3:], "\n---")
+	if end < 0 {
+		return raw
+	}
+	front := s[:3+end]
+	loc := frontmatterDisplayName.FindStringSubmatchIndex(front)
+	if loc == nil {
+		return raw
+	}
+	indent := front[loc[2]:loc[3]]
+	return []byte(front[:loc[0]] + indent + "display_name: " + to + s[loc[1]:])
 }
 
 var shippedRevisions sync.Map
