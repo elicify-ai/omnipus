@@ -21,9 +21,9 @@ func TestBaseSafeFileName(t *testing.T) {
 		{".", "dot_segment"},
 		{"..", "dot_segment"},
 		{`a\b`, "backslash"},
-		{"a\x00b", "nul"},
-		{"a\nb", "control_character"},
-		{"a\x7fb", "control_character"},
+		{"a\x00b", "control_char"},
+		{"a\nb", "control_char"},
+		{"a\x7fb", "control_char"},
 		{"C:x", "drive_letter"},
 		{"ab:c", "colon"}, // one letter then a colon is the drive form
 		{"notes.", "trailing_dot_or_space"},
@@ -57,7 +57,7 @@ func TestBaseSafePackagePath(t *testing.T) {
 		{"omnipus/ab:c", "colon"},
 		{"omnipus/NUL.txt", "reserved_name"},
 		{"omnipus/a.", "trailing_dot_or_space"},
-		{"omnipus/a\x00", "nul"},
+		{"omnipus/a\x00", "control_char"},
 	} {
 		ok, reason := omnpkg.SafePackagePath(tc.path)
 		require.False(t, ok, "%q must be refused", tc.path)

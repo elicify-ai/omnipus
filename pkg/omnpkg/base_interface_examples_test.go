@@ -289,7 +289,7 @@ func checkDBASE8(t *testing.T) {
 		}
 	}
 	states := func(cps []omnpkg.JournalItem) []string {
-		var out []string
+		out := make([]string, 0, len(cps))
 		for _, cp := range cps {
 			out = append(out, cp.Ref+"="+cp.State)
 		}
