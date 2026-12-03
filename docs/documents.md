@@ -373,13 +373,16 @@ Every completed preview is written to the audit log as the event
 when they apply, `converted_without_sandbox` and `memory_limit_not_enforced`
 with their reasons, so you can find runs that were not fully confined later.
 
-The Library panel uses the same LibreOffice conversion to show `.docx`,
-`.xlsx` and `.pptx` files as pages (see
+The Library panel uses the same LibreOffice conversion to show `.docx` and
+`.pptx` files as pages (see
 [Office documents](library.md#office-documents)), under exactly the limits
 above: 50 MiB input, the 120-second budget including the wait for the single
 LibreOffice slot that agents' previews also use, and the same memory limits,
 which on macOS are best effort. The Library view needs only LibreOffice; it
 does not use the PDF renderer, because your browser draws the pages.
+Excel `.xlsx` files are not converted at all: your browser draws them as a
+sheet grid, with none of these programs and none of these limits except the
+50 MB size limit (see [Excel workbooks](library.md#excel-workbooks)).
 
 ## PDFs you attach to a message
 

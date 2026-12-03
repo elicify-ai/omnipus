@@ -43,10 +43,11 @@ import type { CellPosition, ParserRef, ParserValue, RangePosition } from './fast
  *  stage-1 gate re-measures it on real files (spec X-18). */
 export const FORMULA_BUDGET_MS = 3000
 
-/** Deepest chain of not-yet-calculated formulas one cell may wait on. Each
+/** Deepest chain of not-yet-calculated formulas one parse may wait on. Each
  *  level needs its own parser instance (the parser is not re-entrant), so the
- *  chain is bounded; a deeper chain shows formula text. Ordinary sheets are
- *  calculated top to bottom, so their chains stay a few levels deep. */
+ *  chain is bounded. A deeper chain is not an error: its deepest cell is
+ *  calculated first on its own, and the waiting cell is tried again (see
+ *  calculateDeep), so only the time budget can stop a long chain. */
 export const MAX_DEPENDENCY_DEPTH = 64
 
 /** Largest range one formula reference may read (rows x columns after the
@@ -151,6 +152,10 @@ export interface FormulaFillResult {
 export interface WorkbookCalculation {
   /** Calculates the formula cells of one sheet that store no result. */
   fillSheet(sheetName: string): FormulaFillResult
+  /** True once the workbook's time budget has run out (it reads the clock).
+   *  The budget starts with the first fillSheet; later passes over the
+   *  workbook, such as the colour rules, share it. */
+  outOfTime(): boolean
 }
 
 class Uncomputable extends Error {
@@ -322,6 +327,18 @@ export function fillMissingFormulaResults(
  *  happened; the cell still shows its formula text (X-6). */
 const MAX_LOGGED_FAILURES = 5
 
+/** Reasons a referenced cell passes up unchanged instead of turning the
+ *  waiting cell into a dependency failure. */
+const PASS_THROUGH: ReadonlySet<FormulaTextReason> = new Set<FormulaTextReason>(['cycle', 'budget', 'too-deep'])
+
+/** One formula cell without a stored result, where it is. */
+interface PendingCell {
+  sheet: SheetIndex
+  row: number
+  col: number
+  cell: XlsxCellInput & { formula: string }
+}
+
 /**
  * One calculation for a whole workbook: each missing result is calculated at
  * most once, whichever sheet needs it first, under one budget for all sheets.
@@ -340,15 +357,17 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
   // out, it stays out for every later sheet.
   let start: number | null = null
   let outOfTime = false
+  function budgetSpent(): boolean {
+    if (!outOfTime && start !== null && clock() - start > budgetMs) outOfTime = true
+    return outOfTime
+  }
   function checkBudget(): void {
-    if (outOfTime) throw new Uncomputable('budget')
-    if (start !== null && clock() - start > budgetMs) {
-      outOfTime = true
-      throw new Uncomputable('budget')
-    }
+    if (budgetSpent()) throw new Uncomputable('budget')
   }
 
   let depth = 0
+  // The cell where the last chain grew too deep, for calculateDeep.
+  let tooDeepAt: PendingCell | null = null
 
   function sheetOf(name: string | undefined): SheetIndex {
     const s = name === undefined || name === null ? undefined : sheets.get(String(name).toLowerCase())
@@ -364,8 +383,9 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
         return evaluate(sheet, row, col, cell)
       } catch (err) {
         // A referenced cell that cannot be calculated makes this one a
-        // dependency failure; a cycle and the budget stop keep their reason.
-        if (err instanceof Uncomputable && err.reason !== 'cycle' && err.reason !== 'budget') throw new Uncomputable('dependency')
+        // dependency failure; a cycle, the budget stop and a too-deep chain
+        // (retried by calculateDeep) keep their reason.
+        if (err instanceof Uncomputable && !PASS_THROUGH.has(err.reason)) throw new Uncomputable('dependency')
         throw err
       }
     }
@@ -445,7 +465,12 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
       }
     }
     if (input.date1904 && used.some((fn) => DATE_SYSTEM_FUNCTIONS.includes(fn))) fail('date-system')
-    if (depth >= MAX_DEPENDENCY_DEPTH) fail('too-deep')
+    if (depth >= MAX_DEPENDENCY_DEPTH) {
+      // Not a property of this cell (N1): nothing is cached, so the cell is
+      // calculated when calculateDeep starts it on its own.
+      tooDeepAt ??= { sheet, row, col, cell }
+      throw new Uncomputable('too-deep')
+    }
     checkBudget()
 
     state.set(k, { kind: 'computing' })
@@ -459,9 +484,10 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
       // when it is there.
       const inner = (err as { details?: unknown }).details
       const ours = inner instanceof Uncomputable ? inner : err instanceof Uncomputable ? err : null
-      if (ours?.reason === 'budget') {
-        // Not a property of this cell: it is calculated again by a later
-        // preview, and shows formula text now as past the stop.
+      if (ours?.reason === 'budget' || ours?.reason === 'too-deep') {
+        // Not a property of this cell: after the budget stop it shows
+        // formula text as past the stop; after a too-deep chain calculateDeep
+        // tries it again once the deeper cell has its value.
         state.delete(k)
         throw ours
       }
@@ -494,6 +520,45 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
     return value
   }
 
+  /**
+   * Calculates one cell however long its chain of uncalculated formulas is
+   * (N1). When the chain grows deeper than the parsers allow, the cell where
+   * it stopped is calculated first on its own, then the waiting cell is tried
+   * again; nothing is cached as failed on the way. Coming back to a cell that
+   * is already waiting means the chain loops: that cell fails as a cycle.
+   * Throws the cell's own Uncomputable (its failure is cached in `state`) or
+   * the budget stop.
+   */
+  function calculateDeep(first: PendingCell): void {
+    const waiting: PendingCell[] = [first]
+    const waitingKeys = new Set([stateKey(first.sheet, first.row, first.col)])
+    while (waiting.length > 0) {
+      const next = waiting[waiting.length - 1]
+      tooDeepAt = null
+      try {
+        evaluate(next.sheet, next.row, next.col, next.cell)
+      } catch (err) {
+        if (!(err instanceof Uncomputable) || err.reason === 'budget') throw err
+        if (err.reason === 'too-deep') {
+          const deeper = tooDeepAt as PendingCell | null
+          if (deeper === null) throw new Error('Excel preview: a too-deep chain did not say where it stopped', { cause: err })
+          const k = stateKey(deeper.sheet, deeper.row, deeper.col)
+          if (waitingKeys.has(k)) state.set(k, { kind: 'failed', reason: 'cycle' })
+          else {
+            waiting.push(deeper)
+            waitingKeys.add(k)
+          }
+          continue
+        }
+        // Any other reason is cached for that cell; the cell waiting on it
+        // sees the failure when it is tried again.
+        if (waiting.length === 1) throw err
+      }
+      waitingKeys.delete(stateKey(next.sheet, next.row, next.col))
+      waiting.pop()
+    }
+  }
+
   function fillSheet(sheetName: string): FormulaFillResult {
     const target = sheets.get(sheetName.toLowerCase())
     if (!target) throw new Error(`fillMissingFormulaResults: no sheet named "${sheetName}"`)
@@ -514,7 +579,7 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
     for (const { row, col, cell } of pending) {
       try {
         checkBudget()
-        evaluate(target, row, col, cell)
+        calculateDeep({ sheet: target, row, col, cell })
       } catch (err) {
         // Not swallowed: a failure is in `state` and becomes visible formula
         // text below. Anything that is not our own signal is a bug in this
@@ -545,7 +610,7 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
     return { values, formulaTextRefs, reasons, stoppedAtRow, unsupportedFunctions: [...unsupported].sort() }
   }
 
-  return { fillSheet }
+  return { fillSheet, outOfTime: budgetSpent }
 }
 
 function isSingleCellRange(range: string, self: string): boolean {

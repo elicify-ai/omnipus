@@ -13,7 +13,7 @@ import type { Cell, CellValue, Color, ExcelWarning, Font, Style, Workbook } from
 import { isDataLossWarning, isExcelError, resolveColor } from 'javascript-excel'
 import { FORMULA_BUDGET_MS, createWorkbookCalculation, decodeA1, fillMissingFormulaResults, formulaDisplayText } from './xlsxFormulaFill'
 import type { FormulaTextReason, XlsxCellInput, XlsxWorkbookInput } from './xlsxFormulaFill'
-import { UNAVAILABLE, applyColourRules, areasOf, isDrawnRule } from './xlsxColourRules'
+import { CELLS_PER_BUDGET_CHECK, UNAVAILABLE, applyColourRules, areasOf, isDrawnRule } from './xlsxColourRules'
 import type { Area, CellColours, CellPaint, ColourCell, ColourRule, SkipReason, Value } from './xlsxColourRules'
 import { readPackageParts } from './xlsxPackageParts'
 import type { ChartPlacement, ConditionalRule, DifferentialStyle } from './xlsxPackageParts'
@@ -123,6 +123,9 @@ const SKIP_TEXT: Readonly<Record<SkipReason | 'blanks', string>> = {
   'unsupported-stop': 'Some colour scales use a formula threshold this preview cannot work out, so they are not shown.',
   'unavailable-operand':
     'Some colour rules depend on cells whose value is not known here (errors, or formulas shown as text), so those cells are not coloured.',
+  'style-only':
+    'Some greater-than or less-than rules change only bold, italics, borders or similar, which this preview does not draw, so their cells look unchanged.',
+  budget: 'The preview ran out of time while colouring cells, so colour rules are not shown from that point on.',
   blanks: 'Colour rules on empty cells of very large ranges are not shown.',
 }
 
@@ -291,21 +294,28 @@ function inAreas(areas: readonly Area[], r: number, c: number): boolean {
  *  cells are added only inside greater/less-than rules, up to
  *  MAX_COLOURED_BLANKS. Rule operands that point elsewhere are read through
  *  valueAt, from the sheet itself. */
-function colourInput(rows: Rows, rules: readonly ColourRule[], formulaText: ReadonlySet<string>) {
+function colourInput(rows: Rows, rules: readonly ColourRule[], formulaText: ReadonlySet<string>, outOfTime: () => boolean) {
   const areas = rules.filter(isDrawnRule).flatMap((rule) => areasOf(rule.sqref))
   const cells: ColourCell[] = []
   const seen = new Set<number>()
+  let visited = 0
+  // The workbook's time budget, read every CELLS_PER_BUDGET_CHECK cells.
+  const late = () => ++visited % CELLS_PER_BUDGET_CHECK === 0 && outOfTime()
   const add = (r: number, c: number, cell: Cell | undefined) => {
     const ref = encodeA1(r - 1, c - 1)
     const value = colourValue(cell, ref, formulaText)
     cells.push(value === UNAVAILABLE ? { ref, unavailable: true } : { ref, value })
     seen.add(r * 16_384 + c)
   }
-  rows.forEach((row, ri) => {
-    row?.forEach((cell, ci) => {
+  for (let ri = 0; ri < rows.length; ri++) {
+    const row = rows[ri]
+    if (!row) continue
+    for (let ci = 0; ci < row.length; ci++) {
+      if (late()) return null
+      const cell = row[ci]
       if (cell && inAreas(areas, ri + 1, ci + 1)) add(ri + 1, ci + 1, cell)
-    })
-  })
+    }
+  }
 
   const usedRows = rows.length
   const usedCols = rows.reduce((m, row) => Math.max(m, row?.length ?? 0), 0)
@@ -316,6 +326,7 @@ function colourInput(rows: Rows, rules: readonly ColourRule[], formulaText: Read
     for (const a of areasOf(rule.sqref)) {
       for (let r = a.r1; r <= Math.min(a.r2, usedRows) && !blanksLeftOut; r++) {
         for (let c = a.c1; c <= Math.min(a.c2, usedCols); c++) {
+          if (late()) return null
           if (seen.has(r * 16_384 + c)) continue
           if (++blanks > MAX_COLOURED_BLANKS) {
             blanksLeftOut = true
@@ -439,13 +450,23 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     workbook.sheets.forEach((sheet, si) => {
       const rules = (parts.rules.get(sheet.name) ?? []).map((rule) => toColourRule(rule, parts.dxfs, workbook))
       rules.filter((rule) => !isDrawnRule(rule)).forEach((rule) => undrawn.add(ruleWords(rule)))
-      // Called for every sheet, rules or not, so the order read → piece 1 →
-      // piece 2 holds for each; the cells are only gathered when needed.
-      const given = rules.length > 0 ? colourInput(filledBook.sheets[si].rows, rules, formulaTextBySheet[si]) : null
+      // One time budget for formulas and colours (CA ruling 4.3): once it has
+      // run out, this sheet and the ones after it get no colours.
+      if (skipped.has('budget')) return
+      // Otherwise called for every sheet, rules or not, so the order read →
+      // piece 1 → piece 2 holds for each; the cells are only gathered when
+      // needed.
+      const outOfTime = () => calculation.outOfTime()
+      const given = rules.length > 0 ? colourInput(filledBook.sheets[si].rows, rules, formulaTextBySheet[si], outOfTime) : undefined
+      if (given === null) {
+        skipped.add('budget')
+        return
+      }
       if (given?.blanksLeftOut) skipped.add('blanks')
       const colours: CellColours = applyColourRules(rules, given?.cells ?? [], {
         valueAt: given?.valueAt,
         onSkipped: (_rule, why) => skipped.add(why),
+        outOfTime,
       })
       for (const [ref, paint] of Object.entries(colours)) {
         const at = decodeA1(ref)

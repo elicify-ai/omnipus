@@ -62,7 +62,12 @@ export interface ColourCell {
 export const UNAVAILABLE: unique symbol = Symbol('unavailable cell value')
 
 /** Why a rule, or part of it, was not drawn although its kind is (X-9). */
-export type SkipReason = 'unsupported-operand' | 'unsupported-stop' | 'unavailable-operand'
+export type SkipReason = 'unsupported-operand' | 'unsupported-stop' | 'unavailable-operand' | 'style-only' | 'budget'
+
+/** How many cells the rules visit between two looks at the clock: reading it
+ *  costs more than visiting a cell (the formula calculation's onRange does
+ *  the same). */
+export const CELLS_PER_BUDGET_CHECK = 4096
 
 export interface ColourRuleOptions {
   /** The value of any cell of the sheet (1-based), for rule operands that
@@ -71,6 +76,10 @@ export interface ColourRuleOptions {
   valueAt?: (row: number, col: number) => Value | typeof UNAVAILABLE
   /** Called for each rule that could not be drawn, or not for every cell. */
   onSkipped?: (rule: ColourRule, why: SkipReason) => void
+  /** The workbook's time budget, read every CELLS_PER_BUDGET_CHECK cells.
+   *  Once it says true, the rule being drawn and every rule after it are not
+   *  drawn, and onSkipped hears 'budget' once for that rule. */
+  outOfTime?: () => boolean
 }
 
 export interface CellPaint {
@@ -203,8 +212,10 @@ interface Located {
 }
 
 type Skip = (why: SkipReason) => void
+/** Counts one visited cell; true when the time budget has run out. */
+type Tick = () => boolean
 
-function colourScalePaint(rule: ColourRule, cells: Located[], skip: Skip): Map<string, CellPaint> | null {
+function colourScalePaint(rule: ColourRule, cells: Located[], skip: Skip, tick: Tick): Map<string, CellPaint> | null {
   const stops = rule.cfvo ?? []
   const colours = rule.colours ?? []
   if (stops.length < 2 || colours.length !== stops.length || colours.some((c) => !c.rgb || !HEX6.test(c.rgb))) {
@@ -212,10 +223,17 @@ function colourScalePaint(rule: ColourRule, cells: Located[], skip: Skip): Map<s
     return null
   }
   const areas = areasOf(rule.sqref)
+  const numeric: Array<Located & { value: number }> = []
+  let unavailable = false
+  for (const x of cells) {
+    if (tick()) return null
+    if (!inAreas(areas, x.r, x.c)) continue
+    if (x.unavailable) unavailable = true
+    else if (typeof x.value === 'number') numeric.push(x as Located & { value: number })
+  }
   // A cell whose value is not known may be the scale's lowest or highest
   // value, so every colour of the scale could differ from Excel's.
-  if (cells.some((x) => x.unavailable && inAreas(areas, x.r, x.c))) skip('unavailable-operand')
-  const numeric = cells.filter((x) => typeof x.value === 'number' && inAreas(areas, x.r, x.c)) as Array<Located & { value: number }>
+  if (unavailable) skip('unavailable-operand')
   const out = new Map<string, CellPaint>()
   if (numeric.length === 0) return out
   const sorted = numeric.map((x) => x.value).sort((p, q) => p - q)
@@ -255,6 +273,7 @@ function colourScalePaint(rule: ColourRule, cells: Located[], skip: Skip): Map<s
   }
   const rgbs = colours.map((c) => rgbOf(c.rgb as string))
   for (const { ref, value: v } of numeric) {
+    if (tick()) return null
     let colour: number[]
     if (v <= thresholds[0]) colour = rgbs[0]
     else if (v >= thresholds[thresholds.length - 1]) colour = rgbs[rgbs.length - 1]
@@ -300,7 +319,7 @@ function operandFor(operand: Operand, valueAt: ValueAt, origin: { r: number; c: 
   return valueAt(row, col)
 }
 
-function cellIsPaint(rule: ColourRule, cells: Located[], valueAt: ValueAt, skip: Skip): Map<string, CellPaint> | null {
+function cellIsPaint(rule: ColourRule, cells: Located[], valueAt: ValueAt, skip: Skip, tick: Tick): Map<string, CellPaint> | null {
   const text = rule.formulae?.[0]
   if (!DRAWN_OPERATORS.includes(rule.operator ?? '') || text === undefined) return null
   const operand = parseOperand(text)
@@ -311,12 +330,17 @@ function cellIsPaint(rule: ColourRule, cells: Located[], valueAt: ValueAt, skip:
   const paint: CellPaint = {}
   if (rule.fill && HEX6.test(rule.fill)) paint.fill = rule.fill.toUpperCase()
   if (rule.font && HEX6.test(rule.font)) paint.font = rule.font.toUpperCase()
+  // Its format has no fill or font colour this preview can draw (only bold,
+  // italics, borders and the like): its cells look unchanged, so the notice
+  // names it. It still matches, so its stopIfTrue still applies below.
+  if (paint.fill === undefined && paint.font === undefined) skip('style-only')
   const areas = areasOf(rule.sqref)
   const out = new Map<string, CellPaint>()
   if (areas.length === 0) return out
   const origin = { r: areas[0].r1, c: areas[0].c1 }
   let unavailable = false
   for (const cell of cells) {
+    if (tick()) return null
     if (cell.unavailable || !inAreas(areas, cell.r, cell.c)) continue
     const rhs = operandFor(operand, valueAt, origin, cell)
     if (rhs === undefined) continue
@@ -360,11 +384,23 @@ export function applyColourRules(rules: readonly ColourRule[], cells: readonly C
   const ordered = [...rules].sort((a, b) => a.priority - b.priority)
   const result: CellColours = {}
   const stopped = new Set<string>()
+  let visited = 0
+  let outOfTime = false
+  const tick: Tick = () => {
+    if (!outOfTime && ++visited % CELLS_PER_BUDGET_CHECK === 0 && options.outOfTime?.()) outOfTime = true
+    return outOfTime
+  }
   for (const rule of ordered) {
     const skip: Skip = (why) => options.onSkipped?.(rule, why)
     let paint: Map<string, CellPaint> | null = null
-    if (rule.kind === 'colorScale') paint = colourScalePaint(rule, located, skip)
-    else if (rule.kind === 'cellIs') paint = cellIsPaint(rule, located, valueAt, skip)
+    if (rule.kind === 'colorScale') paint = colourScalePaint(rule, located, skip, tick)
+    else if (rule.kind === 'cellIs') paint = cellIsPaint(rule, located, valueAt, skip, tick)
+    if (outOfTime) {
+      // Rules are drawn in priority order, so the colours so far are right
+      // for the rules before this one; this rule and the rest are not drawn.
+      skip('budget')
+      break
+    }
     if (paint === null) continue
     for (const [ref, p] of paint) {
       if (stopped.has(ref)) continue

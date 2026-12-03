@@ -136,12 +136,12 @@ A `.xlsx` file opens as a grid, drawn in your browser: no conversion and no Libr
 - functions that could reach the internet or other programs, such as `WEBSERVICE`: they never run;
 - a reference to another workbook, a circular reference, or a formula whose result is an error;
 - a formula that uses a date function in a workbook saved with the 1904 date system (some older Mac workbooks), because the result would be a wrong date;
-- a formula over a very large range;
+- a formula over a range of more than 4 million cells (for example a whole-sheet range): reading it would hold up the preview;
 - a cell that depends on any of these.
 
 Calculation stops after about three seconds so the preview stays quick. A note then says on which row of which sheet it stopped; formulas from that row on show their formula text. Excel shows all the results.
 
-**Colours.** Colour scales and "greater than" / "less than" rules (including "or equal to") are shown as cell colours. As in Excel, a text cell counts as greater than any number. A cell whose rule compares it with an error, or with a formula shown as text, is left uncoloured. Other conditional formatting (data bars, icon sets, top and bottom rules, formula rules and the like) is not shown.
+**Colours.** Colour scales and "greater than" / "less than" rules (including "or equal to") are shown as cell colours. As in Excel, a text cell counts as greater than any number. A cell whose rule compares it with an error, or with a formula shown as text, is left uncoloured. A greater-than or less-than rule that changes only bold, italics, borders or the like is not drawn, and the note says so. When a sheet's greater-than and less-than rules cover more than 200,000 empty cells, the empty cells past that number are not coloured, and the note says so. Colouring shares the three-second limit with the formulas: when time runs out, the note says colour rules are not shown from that point on. Other conditional formatting (data bars, icon sets, top and bottom rules, formula rules and the like) is not shown.
 
 **What the preview says it does not show.** A note above the grid lists what is left out: conditional formatting it does not draw, colour rules it could not work out, macros (never run), and parts of the file that could not be read. When parts could not be read, some cells may look empty and calculated results may be wrong; open the file in Excel to see all of it. The viewer's own note may still list conditional formatting even when the colour scales and greater/less-than rules are drawn.
 
