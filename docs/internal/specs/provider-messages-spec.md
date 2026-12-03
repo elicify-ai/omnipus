@@ -123,6 +123,24 @@ model, exactly as any other retriable failure would, and the fallback note fires
 naming both — plus the "pick a new model" hint for the retired one. No fallback
 configured → end the turn with the `model_retired` line, unchanged.
 
+*Amendment 2026-12-04 (founder ruling, after a live Claude Sonnet 5.5 turn
+failed on every request with an HTTP 400 while the configured Fallback model
+was never tried):* "if a provider or model does not work it needs to fallback
+to the configured fallback". A provider rejection (`FailoverFormat`, HTTP 400)
+is now retriable too: `FailoverError.IsRetriable` excludes only
+`context_overflow` (compaction recovers it) and a content-policy refusal (a
+decision about the content, never routed around through another provider);
+cancellation still ends the chain. A format rejection moves on **without** a
+cooldown mark (`FallbackChain.Execute`), because it is about the request, not
+the candidate's health. The effort resend (FR-057) still runs once inside the
+rejected candidate's attempt before the chain moves on. The fallback note and
+`provider_fallback` frame are unchanged and use `unavailable_code`
+`rate_limited` ("… was unavailable."); a rejection-specific wording would need a
+new `unavailable_code` value in the contract. When every candidate rejects the
+request the turn ends with `provider_request_rejected`, as before. Where this
+section and §7.3 say only `format`/`context_overflow` are excluded, read this
+amendment.
+
 **D13 — Turn off the Anthropic SDK's own internal 429 retries (resolves FQ-103; was
 MAJ-110).** So the visible countdown (D3's 3 attempts) is the only retry a user's turn
 makes — no hidden SDK-level retries multiplying the real call count. Audit every other
