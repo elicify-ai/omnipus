@@ -22,6 +22,7 @@ package config_test
 // writes a second line.
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,15 +64,38 @@ func r8OnceSeedHome(t *testing.T, seed string) string {
 
 const r8OnceSeed = `{"version":1,"sandbox":{"skill_trust":"warn_unverified"}}`
 
+// r8OnceTrust reads sandbox.skill_trust straight out of the stored file.
+func r8OnceTrust(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var doc struct {
+		Sandbox struct {
+			SkillTrust string `json:"skill_trust"`
+		} `json:"sandbox"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	return doc.Sandbox.SkillTrust
+}
+
 // TestUnrecognisedValue_LogsOncePerFileAndKey is the ST-11 repetition pin.
 func TestUnrecognisedValue_LogsOncePerFileAndKey(t *testing.T) {
 	t.Run("config.json loaded repeatedly logs the line once", func(t *testing.T) {
 		logPath := r8OnceLog(t)
 		path := r8OnceSeedHome(t, r8OnceSeed)
+
+		// Settle pass: the first load lands the C-2 self-heal (a load-time
+		// repair beside the point of this test) and logs the line once. After
+		// it, the stored bytes are the settled document the repetition rule
+		// is judged on.
+		_, err := config.LoadConfig(path)
+		require.NoError(t, err, "C-3: the load goes on with the value stored in it")
+		require.Len(t, r8OnceLines(t, logPath, "Unrecognised permission value in", "sandbox.skill_trust"), 1,
+			"instrument: the settled load logged the line once")
 		before, err := os.ReadFile(path)
 		require.NoError(t, err)
 
-		const loads = 5 // reads, not loads of the running config: the 10 s SPA poll shape
+		const loads = 4 // reads, not loads of the running config: the 10 s SPA poll shape
 		for i := 0; i < loads; i++ {
 			_, err := config.LoadConfig(path)
 			require.NoError(t, err, "C-3: the load goes on with the value stored in it")
@@ -79,7 +103,7 @@ func TestUnrecognisedValue_LogsOncePerFileAndKey(t *testing.T) {
 
 		lines := r8OnceLines(t, logPath, "Unrecognised permission value in", "sandbox.skill_trust")
 		assert.Len(t, lines, 1,
-			"ST-11, steer 2026-12-03: the line is logged once per process per file and key; %d loads of the same file must not repeat it", loads)
+			"ST-11, steer 2026-12-03: the line is logged once per process per file and key; %d further loads of the same file must not repeat it", loads)
 		if len(lines) > 0 {
 			assert.NotContains(t, lines[0].Raw, "warn_unverified",
 				"C-3: the line never carries the stored text")
@@ -89,12 +113,16 @@ func TestUnrecognisedValue_LogsOncePerFileAndKey(t *testing.T) {
 
 		after, err := os.ReadFile(path)
 		require.NoError(t, err)
-		assert.Equal(t, before, after, "C-3: the file is never rewritten for the value")
+		assert.Equal(t, before, after, "C-3: repeated loads never rewrite the file")
+		stored := r8OnceTrust(t, path)
+		assert.Equal(t, "warn_unverified", stored,
+			"C-3: the file keeps the unrecognised value until that setting is saved")
 	})
 
 	t.Run("an agent record read repeatedly logs its line once", func(t *testing.T) {
 		logPath := r8OnceLog(t)
-		home := r8OnceSeedHome(t, `{"version":1}`)
+		configPath := r8OnceSeedHome(t, `{"version":1}`)
+		home := filepath.Dir(configPath)
 		store := agentstore.New(home)
 		mia := config.AgentConfig{ID: "mia", Home: filepath.Join(home, "agents", "mia")}
 		mia.Tools = &config.AgentToolsCfg{}
