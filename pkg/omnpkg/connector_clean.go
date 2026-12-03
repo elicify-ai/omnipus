@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -84,6 +85,7 @@ type ConnectorCleaning struct {
 	LeftOutDetail  string               `json:"left_out_detail,omitempty"` // which part: url, transport
 	URL            ConnectorURLCleaning `json:"url"`
 	ArgsRemoved    int                  `json:"args_removed,omitempty"`
+	CommandRemoved int                  `json:"command_removed,omitempty"` // words of the command replaced (CA ruling 18.2)
 	EnvFileDropped bool                 `json:"env_file_dropped,omitempty"`
 	AddressCheck   bool                 `json:"address_check,omitempty"` // URL (host included), command or arguments present (B4C-06)
 	RemovedKeys    []string             `json:"removed_keys,omitempty"`  // where REMOVED was written (ConnectorRemovedKeys)
@@ -102,7 +104,7 @@ type ConnectorField struct {
 var ConnectorFieldTable = []ConnectorField{
 	{Field: "Enabled", Rule: "travels as enabled_at_source; import always writes false"},
 	{Field: "Deferred", Rule: "travels; null stays absent"},
-	{Field: "Command", Rule: "stdio only; travels as its program name (base name)"},
+	{Field: "Command", Rule: "stdio only; travels as its program name (base name), its words cleaned by the argument rule"},
 	{Field: "Args", Rule: "stdio only; flagged-name values and token-looking values become REMOVED"},
 	{Field: "Env", Secret: true, Guaranteed: true, Rule: "stdio only; names only (env_names)"},
 	{Field: "EnvRefs", Secret: true, Guaranteed: true, Rule: "stdio only; names only (env_names); ref strings never travel"},
@@ -190,10 +192,12 @@ func flaggedArgName(arg string) bool {
 }
 
 // CleanConnectorArgs applies the argument rule and returns a new slice and
-// the number of values replaced with REMOVED. A flagged option's value
-// (after '=', or the next argument unless it starts with '-') is replaced;
-// a token-looking positional argument, or token-looking value after '=' of
-// any option, is replaced.
+// the number of values replaced. A flagged option's value (after '=', or the
+// next argument unless it starts with '-') becomes REMOVED; a token-looking
+// positional argument, or token-looking value after '=' of any option,
+// becomes REMOVED; the sign-in part of an argument (or option value) that is
+// a web address becomes REMOVED (scheme://user:pw@host -> scheme://REMOVED@host,
+// spec D-B4-1 row 33). The result has one element per input element.
 func CleanConnectorArgs(args []string) ([]string, int) {
 	if len(args) == 0 {
 		return nil, 0
@@ -205,6 +209,11 @@ func CleanConnectorArgs(args []string) ([]string, int) {
 		if !strings.HasPrefix(a, "-") {
 			if LooksLikeToken(a) {
 				out = append(out, RemovedPlaceholder)
+				removed++
+				continue
+			}
+			if cleaned, ok := removeSignIn(a); ok {
+				out = append(out, cleaned)
 				removed++
 				continue
 			}
@@ -231,10 +240,68 @@ func CleanConnectorArgs(args []string) ([]string, int) {
 			removed++
 			continue
 		}
+		if eq >= 0 {
+			if cleaned, ok := removeSignIn(a[eq+1:]); ok {
+				out = append(out, a[:eq+1]+cleaned)
+				removed++
+				continue
+			}
+		}
 		out = append(out, a)
 	}
 	return out, removed
 }
+
+// signInPlaceholder is what removeSignIn leaves in place of a sign-in part.
+const signInPlaceholder = "://" + RemovedPlaceholder + "@"
+
+// removeSignIn replaces the sign-in part of a web address written as
+// scheme://user[:pw]@host... with REMOVED, keeping every other byte as
+// written. ok is false when s has no scheme://...@ before the first '/', '?'
+// or '#' of its address part, or when the sign-in part is REMOVED already.
+func removeSignIn(s string) (string, bool) {
+	i := strings.Index(s, "://")
+	if i <= 0 {
+		return s, false
+	}
+	rest := s[i+3:]
+	authority := rest
+	if end := strings.IndexAny(rest, "/?#"); end >= 0 {
+		authority = rest[:end]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 || authority[:at] == RemovedPlaceholder {
+		return s, false
+	}
+	return s[:i] + signInPlaceholder + rest[at+1:], true
+}
+
+// CleanConnectorCommandWords runs the argument rule over the words of a
+// program name (CA ruling 18.2: a legacy entry may hold options inside the
+// command string). Words are split on whitespace and replaced in place, so
+// the spacing is kept. It returns the cleaned name and the count replaced.
+func CleanConnectorCommandWords(name string) (string, int) {
+	spans := commandWord.FindAllStringIndex(name, -1)
+	words := make([]string, len(spans))
+	for i, sp := range spans {
+		words[i] = name[sp[0]:sp[1]]
+	}
+	cleaned, n := CleanConnectorArgs(words)
+	if n == 0 {
+		return name, 0
+	}
+	var b strings.Builder
+	last := 0
+	for i, sp := range spans {
+		b.WriteString(name[last:sp[0]])
+		b.WriteString(cleaned[i])
+		last = sp[1]
+	}
+	b.WriteString(name[last:])
+	return b.String(), n
+}
+
+var commandWord = regexp.MustCompile(`\S+`)
 
 // CleanConnectorCommand returns the program name of a start command: the
 // part after the last '/' or '\'. The command is a program path, started
@@ -376,11 +443,14 @@ func CleanConnector(name string, c config.MCPServerConfig) (ConnectorRecord, Con
 	var cl ConnectorCleaning
 	switch rec.Type {
 	case ConnectorTypeStdio:
-		cmd, ok := CleanConnectorCommand(c.Command) // empty command: no program name
+		// Words first (CA ruling 18.2), then the program name, so the cut
+		// can only drop text that was already cleaned.
+		words, removedWords := CleanConnectorCommandWords(c.Command)
+		cmd, ok := CleanConnectorCommand(words) // empty command: no program name
 		if !ok {
 			return leftOut(ConnectorLeftOutNotCarried, "transport")
 		}
-		rec.Command = cmd
+		rec.Command, cl.CommandRemoved = cmd, removedWords
 		rec.Args, cl.ArgsRemoved = CleanConnectorArgs(c.Args)
 		rec.EnvNames = sortedNames(c.Env, c.EnvRefs)
 	case ConnectorTypeSSE, ConnectorTypeHTTP:
@@ -398,31 +468,30 @@ func CleanConnector(name string, c config.MCPServerConfig) (ConnectorRecord, Con
 	}
 	cl.EnvFileDropped = c.EnvFile != ""
 	cl.AddressCheck = rec.URL != "" || rec.Command != "" || len(rec.Args) > 0
-	cl.RemovedKeys = ConnectorRemovedKeys(rec.Args, rec.URL)
+	cl.RemovedKeys = ConnectorRemovedKeys(rec.Command, rec.Args, rec.URL)
 	return rec, cl
 }
 
-// ConnectorRemovedKeys names every place of a server's arguments and address
-// that holds the REMOVED placeholder, for the server's missing_secrets list
-// ("Needs a key: ...", CA ruling 17): the option name for a flagged option
-// ("--token" for "--token REMOVED" or "--token=REMOVED"), "argument N"
-// (counting from 1) for any other argument, the query name for a query
-// value, and "address part N" (counting non-empty path segments and bare
-// query parts from 1) for the rest of the address. It reads only the
-// configured entry, so the list stays right after the import and after the
-// person edits the server; a key typed in place of REMOVED drops out.
-func ConnectorRemovedKeys(args []string, rawURL string) []string {
-	var out []string
-	for i, a := range args {
-		switch {
-		case a == RemovedPlaceholder && i > 0 && strings.HasPrefix(args[i-1], "-") && !strings.Contains(args[i-1], "="):
-			out = append(out, args[i-1])
-		case a == RemovedPlaceholder:
-			out = append(out, fmt.Sprintf("argument %d", i+1))
-		case strings.HasPrefix(a, "-") && strings.HasSuffix(a, "="+RemovedPlaceholder):
-			out = append(out, strings.TrimSuffix(a, "="+RemovedPlaceholder))
-		}
-	}
+// ConnectorRemovedKeys names every place of a server's command, arguments
+// and address that still holds the REMOVED placeholder, for the server's
+// missing_secrets list ("Needs a key: ...", CA ruling 17, spec B4C-23 (b)):
+//   - an element equal to REMOVED after an option without '=': that option
+//     ("--token"); an option whose value after '=' is REMOVED or a web
+//     address with a REMOVED sign-in: that option;
+//   - any other element equal to REMOVED or holding a REMOVED sign-in:
+//     "argument N" (1-based position);
+//   - the same for the words of the command, positional ones as
+//     "command word N" (CA ruling 18.2);
+//   - a query value REMOVED: "address: <name>"; a path segment REMOVED:
+//     "address: path segment N" (1-based among non-empty segments); a bare
+//     query part REMOVED: "address: query part N".
+//
+// It reads only the configured entry, so the list stays right after the
+// import and after the person edits the server; a key typed in place of
+// REMOVED drops out. Labels only, never a value.
+func ConnectorRemovedKeys(command string, args []string, rawURL string) []string {
+	out := removedInWords(strings.Fields(command), "command word %d")
+	out = append(out, removedInWords(args, "argument %d")...)
 	if rawURL == "" {
 		return out
 	}
@@ -430,33 +499,56 @@ func ConnectorRemovedKeys(args []string, rawURL string) []string {
 	if err != nil {
 		return out
 	}
-	part := 0
-	for _, seg := range strings.Split(u.EscapedPath(), "/") {
-		if seg == "" {
+	seg := 0
+	for _, s := range strings.Split(u.EscapedPath(), "/") {
+		if s == "" {
 			continue
 		}
-		part++
-		if seg == RemovedPlaceholder {
-			out = append(out, fmt.Sprintf("address part %d", part))
+		seg++
+		if s == RemovedPlaceholder {
+			out = append(out, fmt.Sprintf("address: path segment %d", seg))
 		}
 	}
 	seen := map[string]bool{}
+	part := 0
 	for _, q := range strings.Split(u.RawQuery, "&") {
 		if q == "" {
 			continue
 		}
+		part++
 		name, value, hasValue := strings.Cut(q, "=")
 		switch {
 		case hasValue && value == RemovedPlaceholder:
 			if !seen[name] {
 				seen[name] = true
+				out = append(out, "address: "+name)
+			}
+		case !hasValue && name == RemovedPlaceholder:
+			out = append(out, fmt.Sprintf("address: query part %d", part))
+		}
+	}
+	return out
+}
+
+// holdsPlaceholder: v is REMOVED or a web address whose sign-in is REMOVED.
+func holdsPlaceholder(v string) bool {
+	return v == RemovedPlaceholder || strings.Contains(v, signInPlaceholder)
+}
+
+func removedInWords(words []string, positional string) []string {
+	var out []string
+	for i, a := range words {
+		if strings.HasPrefix(a, "-") {
+			if name, value, ok := strings.Cut(a, "="); ok && holdsPlaceholder(value) {
 				out = append(out, name)
 			}
-		case !hasValue:
-			part++
-			if name == RemovedPlaceholder {
-				out = append(out, fmt.Sprintf("address part %d", part))
-			}
+			continue
+		}
+		switch {
+		case a == RemovedPlaceholder && i > 0 && strings.HasPrefix(words[i-1], "-") && !strings.Contains(words[i-1], "="):
+			out = append(out, words[i-1])
+		case holdsPlaceholder(a):
+			out = append(out, fmt.Sprintf(positional, i+1))
 		}
 	}
 	return out

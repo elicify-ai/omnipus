@@ -185,7 +185,7 @@ func TestB4CleanConnectorScenarios(t *testing.T) {
 		assert.True(t, cl.URL.FragmentRemoved)
 		assert.Equal(t, 1, cl.URL.PathSegmentsRemoved)
 		assert.True(t, cl.AddressCheck)
-		assert.Equal(t, []string{"address part 2", "api_key", "team"}, cl.RemovedKeys)
+		assert.Equal(t, []string{"address: path segment 2", "address: api_key", "address: team"}, cl.RemovedKeys)
 	})
 	t.Run("command with spaces travels as its program name", func(t *testing.T) {
 		rec, cl := omnpkg.CleanConnector("win", config.MCPServerConfig{Command: `C:\Program Files\Srv\srv.exe`, Args: []string{"--port", "8080"}})
@@ -503,12 +503,10 @@ func TestB4Transport(t *testing.T) {
 	}
 }
 
-// TestB4DocumentedCommandLines: proof P6 — the documented start commands
-// (docs/operations/tools-configuration.md MCP examples) travel unchanged.
-// The postgres example's connection string carries a sign-in in a
-// positional argument; the argument rule cannot tell it apart, so it
-// travels and is covered only by the address-check disclosure (limit,
-// reported to the CA).
+// TestB4DocumentedCommandLines: proof P6 and D-B4-1 rows 33 and 44 — the
+// documented start commands (docs/operations/tools-configuration.md at
+// f5fa94e1d) travel unchanged, except the postgres example's sign-in, which
+// is replaced (CA ruling 18.3: it MUST be caught).
 func TestB4DocumentedCommandLines(t *testing.T) {
 	for _, args := range [][]string{
 		{"-y", "@modelcontextprotocol/server-filesystem", "/tmp"},
@@ -517,14 +515,77 @@ func TestB4DocumentedCommandLines(t *testing.T) {
 		{"-y", "@modelcontextprotocol/server-filesystem", "/workspace"},
 		{"-y", "@upstash/context7-mcp"},
 		{"-y", "aws-mcp-server"},
-		{"-y", "@modelcontextprotocol/server-postgres", "postgresql://user:password@localhost/dbname"},
 	} {
 		rec, cl := omnpkg.CleanConnector("doc", config.MCPServerConfig{Command: "npx", Args: args})
 		require.False(t, cl.LeftOut, "%q", args)
 		assert.Equal(t, "npx", rec.Command)
 		assert.Equal(t, args, rec.Args, "documented arguments unchanged")
 		assert.Zero(t, cl.ArgsRemoved)
+		assert.Empty(t, cl.RemovedKeys)
 		assert.True(t, cl.AddressCheck, "disclosed at Review")
+	}
+	rec, cl := omnpkg.CleanConnector("postgres", config.MCPServerConfig{
+		Command: "npx", Args: []string{"-y", "@modelcontextprotocol/server-postgres", "postgresql://user:password@localhost/dbname"},
+	})
+	require.False(t, cl.LeftOut)
+	assert.Equal(t, []string{"-y", "@modelcontextprotocol/server-postgres", "postgresql://REMOVED@localhost/dbname"}, rec.Args)
+	assert.Equal(t, 1, cl.ArgsRemoved)
+	assert.Equal(t, []string{"argument 3"}, cl.RemovedKeys)
+	b, err := json.Marshal(rec)
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "password")
+	assert.NotContains(t, string(b), "user:")
+}
+
+// TestB4ArgumentSignIn: D-B4-1 row 33 — the sign-in part of a web address
+// in an argument or option value; everything else kept as written.
+func TestB4ArgumentSignIn(t *testing.T) {
+	cases := []struct {
+		in      []string
+		want    []string
+		removed int
+	}{
+		{[]string{"postgresql://user:password@localhost/dbname"}, []string{"postgresql://REMOVED@localhost/dbname"}, 1},
+		{[]string{"redis://:CANARYPW9@cache:6379/0"}, []string{"redis://REMOVED@cache:6379/0"}, 1},
+		{[]string{"https://ann@h.example.com"}, []string{"https://REMOVED@h.example.com"}, 1},
+		{[]string{"mongodb://u:p@a,b/db?x=1"}, []string{"mongodb://REMOVED@a,b/db?x=1"}, 1},
+		{[]string{"--db=postgres://u:p@h/db"}, []string{"--db=postgres://REMOVED@h/db"}, 1},
+		{[]string{"https://h/path@with/at"}, []string{"https://h/path@with/at"}, 0}, // '@' after the address part
+		{[]string{"https://h/x?mail=a@b"}, []string{"https://h/x?mail=a@b"}, 0},
+		{[]string{"user@host"}, []string{"user@host"}, 0}, // no scheme
+		{[]string{"://u:p@h"}, []string{"://u:p@h"}, 0},   // no scheme name
+		{[]string{"postgresql://REMOVED@h/db"}, []string{"postgresql://REMOVED@h/db"}, 0},
+	}
+	for _, tc := range cases {
+		got, n := omnpkg.CleanConnectorArgs(tc.in)
+		assert.Equal(t, tc.want, got, "%q", tc.in)
+		assert.Equal(t, tc.removed, n, "%q", tc.in)
+	}
+}
+
+// TestB4CommandWords: CA ruling 18.2 — the argument rule runs over the words
+// of the command's program name; spacing kept; each replacement is named.
+func TestB4CommandWords(t *testing.T) {
+	cases := []struct {
+		cmd, want string
+		removed   int
+		keys      []string
+	}{
+		{"/usr/bin/server --key=CANARYK1 --port=8080", "server --key=REMOVED --port=8080", 1, []string{"--key"}},
+		{"/usr/bin/server  --token\tCANARYT2", "server  --token\tREMOVED", 1, []string{"--token"}},
+		{"srv CANARY1234567890abcd", "srv REMOVED", 1, []string{"command word 2"}},
+		{"srv postgresql://u:CANARYPW3@h/db", "db", 1, nil}, // cleaned, then cut at the last /: nothing left to name
+		{`C:\Program Files\My Server\srv.exe`, "srv.exe", 0, nil},
+		{"my server", "my server", 0, nil},
+		{"AbCd1234EfGh5678Ij", "REMOVED", 1, []string{"command word 1"}},
+	}
+	for _, tc := range cases {
+		rec, cl := omnpkg.CleanConnector("s", config.MCPServerConfig{Command: tc.cmd})
+		require.False(t, cl.LeftOut, tc.cmd)
+		assert.Equal(t, tc.want, rec.Command, tc.cmd)
+		assert.Equal(t, tc.removed, cl.CommandRemoved, tc.cmd)
+		assert.Equal(t, tc.keys, cl.RemovedKeys, tc.cmd)
+		assert.NotContains(t, rec.Command, "CANARY", tc.cmd)
 	}
 }
 
@@ -603,37 +664,41 @@ func TestB4URLSchemeRule(t *testing.T) {
 	}
 }
 
-// TestB4RemovedKeys: CA ruling 17 — every REMOVED place is named for the
-// server's missing_secrets list ("Needs a key: ..."), read from the
-// configured entry alone.
+// TestB4RemovedKeys: CA ruling 17 and spec B4C-23 (b) labels — every
+// REMOVED place is named for the server's missing_secrets list, read from
+// the configured entry alone.
 func TestB4RemovedKeys(t *testing.T) {
 	cases := []struct {
-		name string
-		args []string
-		url  string
-		want []string
+		name    string
+		command string
+		args    []string
+		url     string
+		want    []string
 	}{
-		{"flag then value", []string{"-y", "pkg", "--token", "REMOVED"}, "", []string{"--token"}},
-		{"flag with =", []string{"--api-key=REMOVED", "--port=8080"}, "", []string{"--api-key"}},
-		{"positional", []string{"serve", "x", "REMOVED"}, "", []string{"argument 3"}},
-		{"value after a flag with =", []string{"--a=1", "REMOVED"}, "", []string{"argument 2"}},
-		{"first argument", []string{"REMOVED"}, "", []string{"argument 1"}},
-		{"key typed in place", []string{"--token", "ghp_real"}, "", nil},
-		{"address path and query", nil, "https://h/v1/REMOVED/mcp?api_key=REMOVED&api_key=REMOVED&REMOVED&plain", []string{"address part 2", "api_key", "address part 4"}},
-		{"address without placeholders", nil, "https://h/v1/mcp?team=blue", nil},
-		{"unparseable address ignored", []string{"--token", "REMOVED"}, "https://h/%zz", []string{"--token"}},
+		{"flag then value", "npx", []string{"-y", "pkg", "--token", "REMOVED"}, "", []string{"--token"}},
+		{"flag with =", "npx", []string{"--api-key=REMOVED", "--port=8080"}, "", []string{"--api-key"}},
+		{"positional", "npx", []string{"serve", "x", "REMOVED"}, "", []string{"argument 3"}},
+		{"value after a flag with =", "npx", []string{"--a=1", "REMOVED"}, "", []string{"argument 2"}},
+		{"first argument", "npx", []string{"REMOVED"}, "", []string{"argument 1"}},
+		{"sign-in argument", "npx", []string{"postgresql://REMOVED@h/db"}, "", []string{"argument 1"}},
+		{"sign-in option value", "npx", []string{"--db=postgresql://REMOVED@h/db"}, "", []string{"--db"}},
+		{"key typed in place", "npx", []string{"--token", "ghp_real"}, "", nil},
+		{"command words", "server --key=REMOVED REMOVED", nil, "", []string{"--key", "command word 3"}},
+		{"address path and query", "", nil, "https://h/v1/REMOVED/mcp?api_key=REMOVED&api_key=REMOVED&REMOVED&plain", []string{"address: path segment 2", "address: api_key", "address: query part 3"}},
+		{"address without placeholders", "", nil, "https://h/v1/mcp?team=blue", nil},
+		{"unparseable address ignored", "npx", []string{"--token", "REMOVED"}, "https://h/%zz", []string{"--token"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, omnpkg.ConnectorRemovedKeys(tc.args, tc.url))
+			assert.Equal(t, tc.want, omnpkg.ConnectorRemovedKeys(tc.command, tc.args, tc.url))
 		})
 	}
 	// Round trip: what CleanConnector removes is what the entry it imports names.
 	rec, cl := omnpkg.CleanConnector("gh", config.MCPServerConfig{
-		Command: "npx", Args: []string{"-y", "pkg", "--token", "AbCd1234EfGh5678Ij", "--client_secret=s", "CANARY1234567890abcd"},
+		Command: "npx", Args: []string{"-y", "pkg", "--token", "AbCd1234EfGh5678Ij", "--client_secret=s", "CANARY1234567890abcd", "postgresql://u:p@h/db"},
 	})
 	require.False(t, cl.LeftOut)
 	imported := omnpkg.ConnectorConfigForImport(rec, "gh")
-	assert.Equal(t, []string{"--token", "--client_secret", "argument 6"}, omnpkg.ConnectorRemovedKeys(imported.Args, imported.URL))
-	assert.Equal(t, cl.RemovedKeys, omnpkg.ConnectorRemovedKeys(imported.Args, imported.URL))
+	assert.Equal(t, []string{"--token", "--client_secret", "argument 6", "argument 7"}, omnpkg.ConnectorRemovedKeys(imported.Command, imported.Args, imported.URL))
+	assert.Equal(t, cl.RemovedKeys, omnpkg.ConnectorRemovedKeys(imported.Command, imported.Args, imported.URL))
 }
