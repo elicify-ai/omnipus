@@ -300,6 +300,8 @@ describe('T-48 Zod: LLMError live and persisted fields', () => {
       session_id: 'sess-e',
       entry_id: 'entry-e-1',
       timestamp: '2026-12-03T09:30:00Z',
+      kind: 'error',
+      message: llmError.message,
       payload: replayPayload,
       history_origin: HISTORY_ORIGIN,
     }).success).toBe(true)
@@ -320,6 +322,8 @@ describe('T-48 Zod: LLMError live and persisted fields', () => {
       session_id: 'sess-e',
       entry_id: 'entry-e-2',
       timestamp: '2026-12-03T09:30:00Z',
+      kind: 'error',
+      message: llmError.message,
       payload: replayPayload,
       history_origin: HISTORY_ORIGIN,
     }).success).toBe(false)
@@ -334,6 +338,7 @@ describe('T-48 Zod: Message.system_subtype gains system_line', () => {
   const baseMessage = {
     id: 'msg-sl-1',
     type: 'system',
+    agent_id: 'mia',
     timestamp: '2026-12-03T09:15:00Z',
     history_position: HISTORY_ORIGIN.position,
   }
