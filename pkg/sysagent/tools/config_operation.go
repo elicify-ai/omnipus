@@ -39,6 +39,20 @@ import (
 // and never calls an agent-loop accessor. A credential-store read or write
 // that belongs to the change goes in a config.BeforeRename option.
 func (d *Deps) WithConfigOperation(op func(m map[string]any) error, opts ...config.UpdateOption) error {
+	return d.withConfigOperationCarrying(op, nil, opts...)
+}
+
+// withConfigOperationCarrying is WithConfigOperation for a channel write: on a
+// committed or unchanged save, the channel-order identity of the candidate
+// that writeOrder returns (the decoded document the write prepared and
+// stamped with PreparePairingConfig) is copied onto the published config, as
+// the gateway's channel writer does (pkg/gateway/pairing_config_write.go::
+// publishWrittenConfig). Without it the published config keeps the order
+// identity it had before the write while the pairing store commits the new
+// one, so every later CheckConfigSnapshot of the live config fails and a
+// reload of it is skipped. A nil writeOrder, or one returning nil, copies
+// nothing.
+func (d *Deps) withConfigOperationCarrying(op func(m map[string]any) error, writeOrder func() *config.Config, opts ...config.UpdateOption) error {
 	if d.MutateConfig == nil {
 		return errors.New("config mutation is not wired (Deps.MutateConfig is nil); nothing was saved")
 	}
@@ -81,7 +95,13 @@ func (d *Deps) WithConfigOperation(op func(m map[string]any) error, opts ...conf
 			slog.Error("sysagent: config.json was saved, but an error followed the save",
 				"path", d.ConfigPath, "error", saveErr)
 		}
-		return d.installStoredView(cfg, write.Bytes)
+		if err := d.installStoredView(cfg, write.Bytes); err != nil {
+			return err
+		}
+		if writeOrder != nil {
+			cfg.CopyChannelWriteFrom(writeOrder())
+		}
+		return nil
 	})
 	if err != nil && attempted && (saveErr == nil || !write.Committed) && write.Bytes != nil {
 		if installErr := d.MutateConfig(func(live *config.Config) error {

@@ -138,6 +138,7 @@ export function SkillsToolsPage() {
         )}
       />
       <input
+        tabIndex={0}
         ref={fileInput}
         type="file"
         accept=".md,.zip"
