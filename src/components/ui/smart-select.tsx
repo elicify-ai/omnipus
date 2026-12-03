@@ -47,9 +47,21 @@ interface SmartSelectProps {
    *  identifying the field, which fails for screen-reader users. Name the
    *  field (e.g. "Default agent", "Priority", "Log level"). */
   ariaLabel: string
+  /** How the searchable list (more than 5 items) is sized. `'content'`
+   *  (default, U6-7) sizes it to its longest label. `'field'` keeps it inside
+   *  the field's column and the viewport: exactly as wide as the field (long
+   *  labels wrap), no taller than the room on the side it opens, and clear of
+   *  the screen header. Use `'field'` for long lists in narrow cards (F72). */
+  popupFit?: 'content' | 'field'
 }
 
 const SEARCHABLE_THRESHOLD = 5
+
+// F72: room the `'field'` popup keeps from the viewport edges. The top value
+// is the screen header's height (`--chrome-header-height`, 44px) plus
+// `--space-2` (8px), so a list that opens upward never covers the header;
+// the other sides keep `--space-2`. Radix takes collision padding in pixels.
+const FIELD_POPUP_COLLISION_PADDING = { top: 52, right: 8, bottom: 8, left: 8 }
 
 export function SmartSelect({
   value,
@@ -64,6 +76,7 @@ export function SmartSelect({
   required,
   'aria-describedby': ariaDescribedBy,
   'aria-invalid': ariaInvalid,
+  popupFit = 'content',
 }: SmartSelectProps) {
   if (items.length <= SEARCHABLE_THRESHOLD) {
     return (
@@ -110,6 +123,7 @@ export function SmartSelect({
       required={required}
       aria-describedby={ariaDescribedBy}
       aria-invalid={ariaInvalid}
+      popupFit={popupFit}
     />
   )
 }
@@ -127,6 +141,7 @@ function SearchableSelect({
   required,
   'aria-describedby': ariaDescribedBy,
   'aria-invalid': ariaInvalid,
+  popupFit,
 }: SmartSelectProps) {
   const [open, setOpen] = React.useState(false)
   const [search, setSearch] = React.useState('')
@@ -178,13 +193,21 @@ function SearchableSelect({
           <CaretUpDown size={14} className="ml-[var(--space-2)] shrink-0 opacity-50" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      {/* U6-7: the popup sizes to its longest label (never narrower than the
-          trigger) within the width Radix reports free in the viewport; a label
-          that still does not fit wraps instead of being clipped. */}
+      {/* U6-7 ('content'): the popup sizes to its longest label (never
+          narrower than the trigger) within the width Radix reports free in the
+          viewport; a label that still does not fit wraps instead of being
+          clipped. F72 ('field'): the popup takes the trigger's width and is
+          capped at the height Radix reports free on the side it opens, so the
+          search field and list stay on screen and inside the card. */}
       <PopoverContent
-        className="w-max min-w-[max(8rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] p-0"
+        className={
+          popupFit === 'field'
+            ? 'flex w-[var(--radix-popover-trigger-width)] max-w-[var(--radix-popover-content-available-width)] max-h-[var(--radix-popover-content-available-height)] flex-col p-0'
+            : 'w-max min-w-[max(8rem,var(--radix-popover-trigger-width))] max-w-[var(--radix-popover-content-available-width)] p-0'
+        }
         align="start"
         sideOffset={4}
+        collisionPadding={popupFit === 'field' ? FIELD_POPUP_COLLISION_PADDING : undefined}
       >
         <Command>
           <CommandInput

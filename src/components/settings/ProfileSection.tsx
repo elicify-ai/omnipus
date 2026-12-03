@@ -12,30 +12,26 @@ import { Textarea } from '@/components/ui/textarea'
 import { SmartSelect } from '@/components/ui/smart-select'
 import { Separator } from '@/components/ui/separator'
 import { useUiStore } from '@/store/ui'
-import { fetchUserContext, updateUserContext, changePassword, getErrorMessage } from '@/lib/api'
+import { fetchUserContext, updateUserContext, changePassword, getErrorMessage, isApiError } from '@/lib/api'
 import { usePrimaryVariant } from './SaveBar'
 
-const TIMEZONES = [
-  'UTC',
-  'America/New_York',
-  'America/Chicago',
-  'America/Denver',
-  'America/Los_Angeles',
-  'America/Anchorage',
-  'Pacific/Honolulu',
-  'Europe/London',
-  'Europe/Paris',
-  'Europe/Berlin',
-  'Europe/Moscow',
-  'Asia/Dubai',
-  'Asia/Kolkata',
-  'Asia/Bangkok',
-  'Asia/Shanghai',
-  'Asia/Tokyo',
-  'Asia/Seoul',
-  'Australia/Sydney',
-  'Pacific/Auckland',
-]
+// F72 (#2065): offer every time zone the browser knows, searchable, instead of
+// a hand-picked short list (which had no Africa zone at all). The browser's
+// list leaves out UTC (the default) and may name a zone differently from a
+// value saved earlier (Asia/Calcutta vs Asia/Kolkata), so UTC and the saved
+// value are always offered too.
+function timezoneOptions(current: string): string[] {
+  const zones = Intl.supportedValuesOf('timeZone')
+  const extra = ['UTC', current].filter((tz, i, all) => tz !== '' && all.indexOf(tz) === i && !zones.includes(tz))
+  return [...extra, ...zones]
+}
+
+// F68 (#2064): the change-password call answers 401 when the CURRENT password
+// is wrong (pkg/gateway/rest_auth.go::HandleChangePassword). The session is
+// fine, so this screen reads its own 401 as a wrong password.
+const WRONG_CURRENT_PASSWORD_MESSAGE = 'Current password is incorrect.'
+
+type PasswordChangeOutcome = 'changed' | 'wrong-current-password'
 
 const LS_PREFIX = 'omnipus_pref_'
 
@@ -149,8 +145,24 @@ export function ProfileSection() {
   )
 
   const { mutate: submitPasswordChange, isPending: isChangingPassword } = useMutation({
-    mutationFn: () => changePassword(currentPassword, newPassword),
-    onSuccess: () => {
+    mutationFn: async (): Promise<PasswordChangeOutcome> => {
+      try {
+        await changePassword(currentPassword, newPassword)
+        return 'changed'
+      } catch (err) {
+        // F68: a 401 here is answered as a result, not thrown, so it never
+        // reaches the app-wide 401 handler (src/lib/queryClient.ts), whose
+        // session-expired path does not apply. If the session really did
+        // end, the next session check signs the person out as usual.
+        if (isApiError(err) && err.status === 401) return 'wrong-current-password'
+        throw err
+      }
+    },
+    onSuccess: (outcome) => {
+      if (outcome === 'wrong-current-password') {
+        setPasswordError(WRONG_CURRENT_PASSWORD_MESSAGE)
+        return
+      }
       addToast({ message: 'Password changed successfully', variant: 'success' })
       setCurrentPassword('')
       setNewPassword('')
@@ -183,6 +195,11 @@ export function ProfileSection() {
   useEffect(() => {
     document.documentElement.style.setProperty('--user-font-size', `${fontSize}px`)
   }, [fontSize])
+
+  const timezoneItems = useMemo(
+    () => timezoneOptions(timezone).map((tz) => ({ value: tz, label: tz })),
+    [timezone],
+  )
 
   const prefsData = useMemo(() => ({ name, timezone, fontSize }), [name, timezone, fontSize])
 
@@ -243,7 +260,8 @@ export function ProfileSection() {
               onValueChange={setTimezone}
               triggerClassName="w-[200px] h-8 text-xs font-mono"
               ariaLabel="Timezone"
-              items={TIMEZONES.map((tz) => ({ value: tz, label: tz }))}
+              items={timezoneItems}
+              popupFit="field"
             />
           </div>
 
