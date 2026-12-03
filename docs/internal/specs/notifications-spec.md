@@ -1145,6 +1145,8 @@ A unit test fails if any manifest id has no disposition, if a surviving id has n
 | `resources_low` | Memory is running low / Disk space is running low | memory: Fewer agents run at once until it recovers · disk: Saving files fails until space is freed |
 | `concurrency_reduced` | Fewer agents run at once | Limited to {n} because memory is low |
 
+**2026-12-03, Chief Architect (07:15Z, confirmed #cross-team 15:50Z):** plan notifications stay title-only: the `task_started` / `task_finished` / `task_failed` entries a plan raises (`pkg/gateway/notifications_producers.go::planStateNotifier`) carry the title and no body. The "failed: {cause sentence, neutral}" body applies only to a task run's `task_failed` (`taskNotifier`).
+
 ### 13.7 Per-code facts and where they come from (round-1 MAJ-008)
 
 Slot values are taken at the emit site and baked into the finished sentence; only the facts in the "Wire" column travel as fields.
@@ -1164,6 +1166,8 @@ Slot values are taken at the emit site and baked into the finished sentence; onl
 | every other code | provider/model/provider_says only | failing attempt | `facts.provider`, `facts.model` persisted; `provider_says` persisted |
 
 When a slot's fact is unknown at the emit site, the variant without that slot is used (§11.4). Codes that are non-terminal notices today (e.g. `model_unavailable` reporting a substitution while the reply continues) stay non-terminal: only their wording changes. The exact emit symbol for each code is pinned by the WP-1 RED test for that code (T-45).
+
+**2026-12-03, Chief Architect (07:15Z, confirmed #cross-team 15:50Z):** `model_route_unavailable` has no `{reason}` source at the emit site, so its user row drops "{reason}" and uses the variant without it (§11.4): "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers." The set-up error (the route's cause, masked) goes only to technical details (`LLMError.detail`), never into `message`. The `{reason}` in the `judge_conclusion_failed`, `model_route_unavailable` row above applies to `judge_conclusion_failed` only. Catalogue: `contracts/components/schemas/LLMError.yaml` `x-user-messages.model_route_unavailable`; code: `pkg/agent/translate_error_route.go::translateModelRouteUnavailable`.
 
 ### 13.8 Turn-failure kinds and wording (#1857 amendment — founder exposure answers applied 2026-11-18; wording W1–W21 founder-approved 2026-11-18, see the §13.8.3 status note)
 
