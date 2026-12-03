@@ -50,8 +50,8 @@
 // RED reason (baseline f5fa94e1d): xlsxColourRules.ts does not exist — every
 // test fails on the missing module until A2 lands it.
 
-import { describe, it, expect } from 'vitest'
-import { applyColourRules, resolveThemeColour, resolveIndexedColour } from './xlsxColourRules'
+import { describe, it, expect, vi } from 'vitest'
+import { UNAVAILABLE, applyColourRules, resolveThemeColour, resolveIndexedColour } from './xlsxColourRules'
 import type { ColourRule } from './xlsxColourRules'
 
 type CellIn = { ref: string; value?: number | string | boolean | null }
@@ -337,5 +337,54 @@ describe('applyColourRules — kinds that are not drawn stay undrawn (X-9, X-B8,
     expect(r['G1'], 'top10 draws nothing of its own — its dxf fill must NOT leak').toBeUndefined()
     expect(r['H1'], 'expression rules are outside stage 1 — nothing').toBeUndefined()
     expect(Object.keys(r), 'no rule of an undrawn kind may add any cell to the result').toHaveLength(0)
+  })
+
+  it('rules are applied by PRIORITY, not array order: an out-of-order array still lets priority 1 win (round 2)', () => {
+    // The fixture rows pass their rules already ordered (3,4,5), which cannot
+    // distinguish a sort from plain iteration. This row hands the rules in
+    // REVERSE: without a sort, priority 5 would win and paint FF0000.
+    const r = applyColourRules(
+      rules(
+        { kind: 'cellIs', priority: 5, sqref: 'A1', operator: 'greaterThan', formulae: ['0'], fill: 'FF0000' },
+        { kind: 'cellIs', priority: 1, sqref: 'A1', operator: 'greaterThan', formulae: ['0'], fill: '00B050' },
+      ),
+      cells(['A1', 7]),
+    )
+    expect(r['A1'], 'priority 1 paints first; a lower priority never paints over it').toEqual({ fill: '00B050' })
+  })
+
+  it('a rule whose operand value is not known paints NOTHING and is reported as unavailable-operand (X-9, round 2)', () => {
+    // B1 holds =1/0 or a formula shown as text: prepare maps it to
+    // UNAVAILABLE. Excel would compare with the value we do not have, so no
+    // cell may be coloured from it, and the notice must say so.
+    const onSkipped = vi.fn()
+    const rule: ColourRule = {
+      kind: 'cellIs',
+      priority: 1,
+      sqref: 'C1:C2',
+      operator: 'greaterThan',
+      formulae: ['$B$1'],
+      fill: 'FFC7CE',
+    }
+    const r = applyColourRules(rules(rule), cells(['C1', 10], ['C2', 99]), {
+      valueAt: () => UNAVAILABLE,
+      onSkipped,
+    })
+    expect(r['C1'], 'no colour from an unknown operand').toBeUndefined()
+    expect(r['C2']).toBeUndefined()
+    expect(onSkipped, 'the skip is reported so the notice can name it').toHaveBeenCalledWith(rule, 'unavailable-operand')
+
+    // The formula-text form: the referenced CELL ITSELF is unavailable
+    // (prepare passes unavailable: true for an error or formula-text cell)
+    // and the default valueAt turns it into UNAVAILABLE — same treatment.
+    const onSkipped2 = vi.fn()
+    const r2 = applyColourRules(rules(rule), [
+      { ref: 'C1', value: 10 },
+      { ref: 'C2', value: 99 },
+      { ref: 'B1', unavailable: true },
+    ], { onSkipped: onSkipped2 })
+    expect(r2['C1'], 'no colour when the referenced cell is a formula-text cell').toBeUndefined()
+    expect(r2['C2']).toBeUndefined()
+    expect(onSkipped2).toHaveBeenCalledWith(rule, 'unavailable-operand')
   })
 })

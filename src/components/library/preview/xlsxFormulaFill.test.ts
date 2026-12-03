@@ -45,7 +45,7 @@
 // test fails on the missing module until A2 lands it.
 
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { fillMissingFormulaResults } from './xlsxFormulaFill'
+import { MAX_RANGE_CELLS, createWorkbookCalculation, fillMissingFormulaResults } from './xlsxFormulaFill'
 import type { XlsxWorkbookInput } from './xlsxFormulaFill'
 
 type Cell = { ref: string; formula?: string; value?: number | string | boolean | null }
@@ -358,5 +358,114 @@ describe('xlsxFormulaFill (piece 1) — the calculation budget stops at a row bo
     for (const ref of allFormulas) {
       expect(accounted, `no formula cell (${ref}) may vanish silently at the budget stop`).toContain(ref)
     }
+  })
+})
+
+// Round-2 regression rows (Mac reviewers on f63343f23, lead C's list): the
+// behaviours behind A2's five fixes, as unit rows on the plain-description
+// seam. Oracles: the CA Excel rulings (decisions/2026-12-03-office-preview-
+// excel-rulings.md sections 1-4) and the spec budget/range rules (X-5/X-6/X-18).
+describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () => {
+  it('keeps MAX_RANGE_CELLS at 4,000,000 (CA ruling section 4: keep; the notice is tested at the drawn-sheet level)', () => {
+    expect(MAX_RANGE_CELLS, 'the ruling keeps the cap at exactly 4,000,000 cells').toBe(4_000_000)
+  })
+
+  it('a range read past MAX_RANGE_CELLS is refused: formula text with reason range-too-large (X-5/X-6)', () => {
+    // 200,000 used rows x 25 columns (B..Z) = 5,000,000 clamped cells — over
+    // the 4,000,000 cap. The parser would need the whole range as one array,
+    // so the read must be refused BEFORE it runs (no giant allocation).
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        {
+          name: 'Big',
+          usedRows: 200_000,
+          usedCols: 26,
+          cells: [cell('A1', 1), fcell('B1', 'SUM(B1:Z200000)')],
+        },
+      ],
+    }
+    const r = fillMissingFormulaResults(wb, 'Big')
+    expect(r.values['B1'], 'nothing was computed for the oversized range').toBeUndefined()
+    expect(r.formulaTextRefs, 'the cell falls to formula text').toContain('B1')
+    expect(r.reasons['B1'], 'the named reason is range-too-large').toBe('range-too-large')
+  })
+
+  it('the budget stops INSIDE a big range read (checked every 4,096 cells), not only between formulas (X-18)', () => {
+    // A 10,000-cell range so the mid-read check (read % 4096 === 0) fires.
+    // Fake clock: (1) the budget starts at 0 ms, (2) the per-formula check
+    // reads 50 ms — in budget, (3) the evaluate check reads 60 ms — in
+    // budget, (4) the mid-read check at cell 4,096 reads 500 ms — OUT. An
+    // implementation that only checks between formulas never reads the clock
+    // again and would SUM the 10,000 blanks to 0: this row fails there.
+    const calls: number[] = []
+    const answers = [0, 50, 60, 500]
+    const clock = (): number => {
+      const at = calls.push(1) - 1
+      return answers[at] ?? 500
+    }
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        {
+          name: 'Slow',
+          usedRows: 10_000,
+          usedCols: 1,
+          cells: [fcell('B2', 'SUM(A1:A10000)')],
+        },
+      ],
+    }
+    const r = fillMissingFormulaResults(wb, 'Slow', { budgetMs: 100, clock })
+    expect(r.reasons['B2'], 'the stop came from the budget, mid-read').toBe('budget')
+    expect(r.stoppedAtRow, 'the stop is reported at the formula row').toBe(2)
+    expect(r.values['B2'], 'no value survived the mid-read stop').toBeUndefined()
+  })
+
+  it('a cell another sheet asks first is calculated ONCE: every reader sees the same RAND() draw (X-B1)', () => {
+    // OQ-8: volatile functions calculate to preview-time values; the
+    // workbook-calculation rule makes that value ONE draw, shared. No exact
+    // number is pinned — the property under test is equality of the readers.
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        {
+          name: 'Main',
+          usedRows: 2,
+          usedCols: 1,
+          cells: [fcell('A1', 'Other!A1'), fcell('A2', 'Other!A1*2')],
+        },
+        { name: 'Other', usedRows: 1, usedCols: 1, cells: [fcell('A1', 'RAND()')] },
+      ],
+    }
+    const calc = createWorkbookCalculation(wb)
+    const main = calc.fillSheet('Main')
+    const other = calc.fillSheet('Other')
+    expect(main.values['A2'], 'the doubled cell is exactly twice the draw').toBe((main.values['A1'] as number) * 2)
+    expect(other.values['A1'], 'the second sheet fills to the SAME number — one calculation, not a re-roll').toBe(
+      main.values['A1'],
+    )
+  })
+
+  it('a 1904-system workbook: DATE shows formula text (date-system) and its dependants do too (dependency)', () => {
+    // fast-formula-parser knows the 1900 system only; its DATE answer in a
+    // 1904 book would be a plausible but wrong date (1,462 days off), so the
+    // cell must show its formula text, and anything waiting on it with it.
+    const mk = (date1904: boolean): XlsxWorkbookInput => ({
+      date1904,
+      sheets: [
+        {
+          name: 'S',
+          usedRows: 2,
+          usedCols: 1,
+          cells: [fcell('A1', 'DATE(2026,1,1)'), fcell('A2', 'A1+1')],
+        },
+      ],
+    })
+    const r = fillMissingFormulaResults(mk(true), 'S')
+    expect(r.reasons['A1'], 'the date function is refused in a 1904 book').toBe('date-system')
+    expect(r.reasons['A2'], 'the dependent falls with it').toBe('dependency')
+    expect(r.values['A1']).toBeUndefined()
+    expect(r.values['A2']).toBeUndefined()
+    const control = fillMissingFormulaResults(mk(false), 'S')
+    expect(control.values['A1'], 'the same formulas in a 1900 book calculate — the 1904 flag is the discriminator').toEqual(
+      expect.any(Number),
+    )
   })
 })
