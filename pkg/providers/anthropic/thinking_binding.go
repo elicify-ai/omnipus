@@ -14,16 +14,19 @@ import (
 // thinkingBindingBeta enables thinking.block_binding on the native API.
 const thinkingBindingBeta = "thinking-binding-controls-2026-08-01"
 
-// Preserved thinking (native Anthropic API, Claude Sonnet 5.5 / Opus 5.5 /
-// Fable 5.x): a thinking block's signature is bound to the system prompt, the
-// tools set and every message before it as they were when the block was
-// produced. A replayed block whose prefix changed is a 400 ("The block is
-// bound to a different conversation") unless the request asks the API to drop
-// it. Omnipus's request assembly is not append-only — the request-only clock
-// note after history is rebuilt on every request and the system prompt is
-// rebuilt each turn — so replayed blocks routinely fail that check.
+// Preserved thinking (native Anthropic API): on the models listed in
+// preservedThinkingModels a thinking block's signature is bound to the system
+// prompt, the tools set and every message before it as they were when the
+// block was produced. A replayed block whose prefix changed is a 400 ("The
+// block is bound to a different conversation") unless the request asks the
+// API to drop it. Omnipus's request assembly is not append-only — the
+// request-only clock note after history is rebuilt on every request and the
+// system prompt is rebuilt each turn — so replayed blocks routinely fail that
+// check.
 //
-// The replay rule on the native API:
+// The replay rule on the native API, for a preserved-thinking destination
+// model (the model this request goes to, never the model that wrote the
+// blocks: a mid-turn fallback changes the model and keeps the history):
 //   - earlier turns' thinking is left out (a leading run, which the API allows
 //     outside tool use and which keeps later blocks valid);
 //   - the current tool loop's blocks are replayed (required within a tool-use
@@ -32,14 +35,39 @@ const thinkingBindingBeta = "thinking-binding-controls-2026-08-01"
 //   - block_binding exists only for adaptive thinking: when thinking is off or
 //     withheld, the loop's blocks are left out too.
 //
-// Anthropic-compatible endpoints do not run the check and keep verbatim
-// replay.
+// Every other model, and Anthropic-compatible endpoints, keep verbatim replay
+// with the request exactly as before.
 
-// nativeThinkingBinding reports whether this provider talks to the native
-// Anthropic Messages API (the catalog row, else the endpoint host).
-func (p *Provider) nativeThinkingBinding() bool {
-	if p.providerID != "" {
-		return p.providerID == "anthropic"
+// preservedThinkingModels are the models that run the conversation check on
+// replayed thinking blocks (Anthropic preserved-thinking documentation: Claude
+// Fable 5.1 / 5.2, Claude Mythos 5.1 / 5.2, Claude Opus 5.5, Claude Sonnet
+// 5.5, Claude Haiku 5.5). Each runs adaptive thinking when the request names
+// no thinking configuration, which is what lets a provider-default request
+// state adaptive thinking for block_binding.
+var preservedThinkingModels = []string{
+	"claude-fable-5-1", "claude-fable-5-2",
+	"claude-mythos-5-1", "claude-mythos-5-2",
+	"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+}
+
+// preservedThinkingModel reports whether model is one of
+// preservedThinkingModels, or a dated or suffixed id of one.
+func preservedThinkingModel(model string) bool {
+	model = strings.ToLower(strings.TrimSpace(model))
+	for _, id := range preservedThinkingModels {
+		if model == id || strings.HasPrefix(model, id+"-") || strings.HasPrefix(model, id+"@") {
+			return true
+		}
+	}
+	return false
+}
+
+// nativeEndpoint reports whether this provider talks to the native Anthropic
+// Messages API: the catalog's anthropic row, or any provider (a named custom
+// one included) whose endpoint host is the native one.
+func (p *Provider) nativeEndpoint() bool {
+	if p.providerID == "anthropic" {
+		return true
 	}
 	u, err := url.Parse(p.baseURL)
 	if err != nil {
@@ -48,21 +76,26 @@ func (p *Provider) nativeThinkingBinding() bool {
 	return strings.EqualFold(u.Hostname(), "api.anthropic.com")
 }
 
+// bindsThinking reports whether a request to model through this provider gets
+// the preserved-thinking replay rule.
+func (p *Provider) bindsThinking(model string) bool {
+	return p.nativeEndpoint() && preservedThinkingModel(model)
+}
+
 // withoutEarlierTurnThinking returns messages with the thinking blocks of
-// every assistant message before the current turn's user message removed. An
-// assistant message left with nothing to send is dropped. The input is never
-// mutated.
-func withoutEarlierTurnThinking(messages []Message) []Message {
+// every assistant message before the current turn's user message removed, and
+// how many blocks it removed. An assistant message left with nothing to send
+// is dropped. The input is never mutated.
+func withoutEarlierTurnThinking(messages []Message) ([]Message, int) {
 	start := currentLoopStart(messages)
-	changed := false
+	removed := 0
 	for _, m := range messages[:start] {
-		if m.Role == "assistant" && len(m.ThinkingBlocks) > 0 {
-			changed = true
-			break
+		if m.Role == "assistant" {
+			removed += len(m.ThinkingBlocks)
 		}
 	}
-	if !changed {
-		return messages
+	if removed == 0 {
+		return messages, 0
 	}
 	out := make([]Message, 0, len(messages))
 	for i, m := range messages {
@@ -74,7 +107,7 @@ func withoutEarlierTurnThinking(messages []Message) []Message {
 		}
 		out = append(out, m)
 	}
-	return out
+	return out, removed
 }
 
 // currentLoopStart is the index just after the last real user message (not a
@@ -91,39 +124,51 @@ func currentLoopStart(messages []Message) int {
 
 // bindReplayedThinking applies the replay rule to a built native request whose
 // earlier-turn thinking is already removed. It returns the beta the request
-// needs, "" for none.
-func bindReplayedThinking(params *anthropic.MessageNewParams, options map[string]any) string {
-	if !carriesThinkingBlocks(params.Messages) {
-		return ""
+// needs ("" for none) and, when the loop's blocks had to be left out, how
+// many and why.
+func bindReplayedThinking(params *anthropic.MessageNewParams, options map[string]any) (beta string, withheld int, reason string) {
+	carried := countThinkingBlocks(params.Messages)
+	if carried == 0 {
+		return "", 0, ""
 	}
 	switch {
 	case params.Thinking.OfAdaptive != nil:
 	case params.Thinking.OfEnabled == nil && params.Thinking.OfDisabled == nil && effortdialect.Requested(options) == "":
-		// Provider-default effort sends no thinking config, yet this loop's
-		// blocks show the model thinks by default; the same adaptive
-		// thinking, stated, is what block_binding needs. Thinking and a set
-		// temperature never travel together (as applyEffort).
+		// Provider-default effort sends no thinking config; every
+		// preserved-thinking model then runs adaptive thinking, and the
+		// same adaptive thinking, stated, is what block_binding needs.
+		// Thinking and a set temperature never travel together (as
+		// applyEffort).
 		params.Thinking = anthropic.ThinkingConfigParamUnion{OfAdaptive: &anthropic.ThinkingConfigAdaptiveParam{}}
 		params.Temperature = anthropic.MessageNewParams{}.Temperature
 	default:
 		params.Messages = withoutThinkingBlocks(params.Messages)
-		return ""
+		switch {
+		case params.Thinking.OfDisabled != nil:
+			reason = "thinking_off"
+		case params.Thinking.OfEnabled != nil:
+			reason = "thinking_budget"
+		default:
+			reason = "thinking_withheld"
+		}
+		return "", carried, reason
 	}
 	params.Thinking.OfAdaptive.SetExtraFields(map[string]any{
 		"block_binding": map[string]any{"prefix_mismatch_behavior": "drop_block"},
 	})
-	return thinkingBindingBeta
+	return thinkingBindingBeta, 0, ""
 }
 
-func carriesThinkingBlocks(messages []anthropic.MessageParam) bool {
+func countThinkingBlocks(messages []anthropic.MessageParam) int {
+	n := 0
 	for _, m := range messages {
 		for _, b := range m.Content {
 			if b.OfThinking != nil || b.OfRedactedThinking != nil {
-				return true
+				n++
 			}
 		}
 	}
-	return false
+	return n
 }
 
 // withoutThinkingBlocks removes every thinking block; an assistant message
@@ -146,19 +191,34 @@ func withoutThinkingBlocks(messages []anthropic.MessageParam) []anthropic.Messag
 	return out
 }
 
-// betaHeader joins the request's betas into one anthropic-beta value.
-func betaHeader(betas ...string) string {
-	kept := betas[:0:0]
-	for _, b := range betas {
-		if b != "" {
-			kept = append(kept, b)
-		}
+// logLeftOutThinking makes the request's own omissions visible. Blocks of
+// the current tool loop left out because thinking is off or withheld cost the
+// model its reasoning for this step: a warning. Earlier turns' blocks are left
+// out on every request by design (the API allows it outside tool use): an
+// info line. Counts and the model only, never content.
+func logLeftOutThinking(model string, earlier, withheld int, reason string) {
+	if withheld > 0 {
+		logger.WarnCF("anthropic", "thinking blocks of the current tool turn left out of the request", map[string]any{
+			"model":  model,
+			"count":  withheld,
+			"reason": reason,
+		})
 	}
-	return strings.Join(kept, ",")
+	if earlier > 0 {
+		logger.InfoCF("anthropic", "earlier turns' thinking blocks left out of the request", map[string]any{
+			"model": model,
+			"count": earlier,
+		})
+	}
 }
 
-// logDroppedThinking makes the API's drops visible: input_transformations
-// lists each thinking block the binding check dropped from the request.
+// logDroppedThinking makes the API's binding verdicts visible:
+// input_transformations lists each replayed thinking block the check
+// dropped (thinking_dropped: the model lost that reasoning) or let through
+// unverified (thinking_mismatch_allowed: the block failed the check on a
+// request the API does not enforce, and reached the model). Unknown entry
+// types are ignored, as the API documents. Both are warnings, correlated by
+// model and response id, never by content.
 func logDroppedThinking(resp *anthropic.Message) {
 	field, ok := resp.JSON.ExtraFields["input_transformations"]
 	if !ok {
@@ -170,18 +230,28 @@ func logDroppedThinking(resp *anthropic.Message) {
 		Reason string `json:"reason"`
 	}
 	if err := json.Unmarshal([]byte(field.Raw()), &entries); err != nil {
-		logger.WarnCF("anthropic", "unreadable input_transformations", map[string]any{"error": err.Error()})
+		logger.WarnCF("anthropic", "unreadable input_transformations", map[string]any{
+			"error": err.Error(), "model": resp.Model, "response_id": resp.ID,
+		})
 		return
 	}
-	if len(entries) == 0 {
-		return
-	}
-	reasons := make([]string, 0, len(entries))
+	var dropped, allowed []string
 	for _, e := range entries {
-		reasons = append(reasons, e.Type+":"+e.Reason+"@"+e.Path)
+		switch e.Type {
+		case "thinking_dropped":
+			dropped = append(dropped, e.Reason+"@"+e.Path)
+		case "thinking_mismatch_allowed":
+			allowed = append(allowed, e.Reason+"@"+e.Path)
+		}
 	}
-	logger.InfoCF("anthropic", "API dropped replayed thinking blocks", map[string]any{
-		"count":   len(entries),
-		"entries": reasons,
-	})
+	if len(dropped) > 0 {
+		logger.WarnCF("anthropic", "API dropped replayed thinking blocks", map[string]any{
+			"count": len(dropped), "entries": dropped, "model": resp.Model, "response_id": resp.ID,
+		})
+	}
+	if len(allowed) > 0 {
+		logger.WarnCF("anthropic", "API let unverifiable replayed thinking blocks through", map[string]any{
+			"count": len(allowed), "entries": allowed, "model": resp.Model, "response_id": resp.ID,
+		})
+	}
 }

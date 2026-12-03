@@ -276,22 +276,28 @@ func (p *Provider) prepareRequest(
 		betas = append(betas, anthropicBetaHeader)
 	}
 
-	native := p.nativeThinkingBinding()
-	source := messages
-	if native {
-		source = withoutEarlierTurnThinking(messages)
+	bind := p.bindsThinking(model)
+	source, earlier := messages, 0
+	if bind {
+		source, earlier = withoutEarlierTurnThinking(messages)
 	}
 	params, err := buildParams(source, tools, model, options)
 	if err != nil {
 		return anthropic.MessageNewParams{}, nil, err
 	}
-	if native {
-		betas = append(betas, bindReplayedThinking(&params, options))
+	if bind {
+		beta, withheld, reason := bindReplayedThinking(&params, options)
+		betas = append(betas, beta)
+		logLeftOutThinking(model, earlier, withheld, reason)
 	}
 	effortdialect.ReportProvider(options, p.effortProviderID())
 	p.markCache(&params, source, model)
-	if header := betaHeader(betas...); header != "" {
-		opts = append(opts, option.WithHeader("anthropic-beta", header))
+	// Added, never set: a client built with its own anthropic-beta values
+	// (NewProviderWithClient) keeps them; the API accepts repeated headers.
+	for _, b := range betas {
+		if b != "" {
+			opts = append(opts, option.WithHeaderAdd("anthropic-beta", b))
+		}
 	}
 	return params, opts, nil
 }

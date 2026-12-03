@@ -4,10 +4,14 @@ package anthropicprovider
 // 2026-12-03, korn-ferry-training-designer on claude-sonnet-5-5).
 //
 // Oracle (independent of this adapter): the Anthropic "preserved thinking"
-// rules for Claude Sonnet 5.5 / Opus 5.5 / Fable 5.x. A thinking block's
-// signature is bound to the conversation prefix that produced it: the
-// top-level system prompt, the tools set, and every message before the block
-// (earlier thinking blocks and cache_control markers excluded). When a replayed
+// rules for Claude Fable 5.1 / 5.2, Mythos 5.1 / 5.2, Opus 5.5, Sonnet 5.5
+// and Haiku 5.5. A thinking block's signature is bound to the conversation
+// prefix that produced it: the top-level system prompt, the tools set, every
+// message before the block and the content before it in its own message
+// (earlier thinking blocks and cache_control markers excluded). Each block
+// also records its predecessor in the thinking chain, so blocks may be left
+// out only as a leading run, a trailing run, or all of them — never one in the
+// middle. Older models do not run the check. When a replayed
 // block's prefix changed, the API answers 400 "Invalid `signature` in
 // `thinking` block. The block is bound to a different conversation." unless
 // the request sets thinking.block_binding.prefix_mismatch_behavior =
@@ -17,7 +21,8 @@ package anthropicprovider
 // it. Within a tool-use turn thinking blocks must be passed back; outside tool
 // use the earlier turns' thinking may be left out as a leading run.
 //
-// The fake server below implements exactly those documented rules, so no real
+// The fake server below implements those documented rules, plus the
+// documented per-model thinking configuration rules (fakeModelRejects), so no real
 // Anthropic call is made. The request shapes are the agent loop's: a
 // request-only "## Current Time" note after history that is rebuilt on every
 // request (pkg/agent/prompt_cache_tail.go::appendVolatileNote), and a system
@@ -43,21 +48,58 @@ import (
 
 const bindingBeta = "thinking-binding-controls-2026-08-01"
 
+// fakePreservedThinkingModels are the models that run the conversation check,
+// as the Anthropic preserved-thinking documentation lists them (Claude Fable
+// 5.1 / 5.2, Claude Mythos 5.1 / 5.2, Claude Opus 5.5, Claude Sonnet 5.5,
+// Claude Haiku 5.5). Older models do not check a block's prefix.
+var fakePreservedThinkingModels = map[string]bool{
+	"claude-fable-5-1": true, "claude-fable-5-2": true,
+	"claude-mythos-5-1": true, "claude-mythos-5-2": true,
+	"claude-opus-5-5": true, "claude-sonnet-5-5": true, "claude-haiku-5-5": true,
+}
+
+// fakeModelRejects applies the documented per-model thinking configuration
+// rules (thinking table of the Anthropic API reference): "disabled" is a 400
+// on Sonnet 5.5, Opus 5.5 and Fable / Mythos, and on Haiku 5.5 above effort
+// high; adaptive thinking is a 400 on the pre-4.6 models (Haiku 4.5, Sonnet
+// 4.5), which take only a thinking budget. It returns the 400 text, "" when
+// the configuration is accepted.
+func fakeModelRejects(model string, thinking map[string]any, effort string) string {
+	typ, _ := thinking["type"].(string)
+	switch {
+	case typ == "disabled" && (model == "claude-sonnet-5-5" || model == "claude-opus-5-5" || strings.HasPrefix(model, "claude-fable-") || strings.HasPrefix(model, "claude-mythos-")):
+		return `thinking.type: "disabled" is not supported for this model`
+	case typ == "disabled" && model == "claude-haiku-5-5" && (effort == "xhigh" || effort == "max"):
+		return `thinking.type: "disabled" is only supported at effort high or below`
+	case typ == "adaptive" && (model == "claude-haiku-4-5" || model == "claude-sonnet-4-5"):
+		return "adaptive thinking is not supported on this model"
+	}
+	return ""
+}
+
 // bindingRequest is what the fake saw on one call.
 type bindingRequest struct {
+	model         string
 	betas         []string
 	thinking      map[string]any
-	thinkingCount int // thinking/redacted_thinking blocks on the wire
-	dropped       int // blocks the fake dropped under drop_block
+	thinkingCount int      // thinking/redacted_thinking blocks on the wire
+	signatures    []string // thinking-block signatures on the wire, in order
+	dropped       int      // blocks the fake dropped under drop_block
+	droppedPaths  []string // messages.i.content.j of each dropped block
 	status        int
 	errMessage    string
+	body          map[string]any // the decoded request body
 }
 
 type bindingFake struct {
 	t      *testing.T
 	stream bool
-	mu     sync.Mutex
-	calls  []bindingRequest
+	// transformations, when set, replaces the input_transformations the fake
+	// reports (to exercise entry types the binding check does not produce).
+	transformations []map[string]any
+	base            *url.URL // where the fake listens
+	mu              sync.Mutex
+	calls           []bindingRequest
 }
 
 func (f *bindingFake) last() bindingRequest {
@@ -96,9 +138,21 @@ func stripForPrefix(v any) any {
 	}
 }
 
-// prefixSignature is the fake's stand-in for the encrypted signature: a hash of
-// system, the name-sorted tools set and the messages before the block.
-func prefixSignature(t *testing.T, body map[string]any, messages []any) string {
+// fakeHash is a short content hash for the fake's signatures.
+func fakeHash(t *testing.T, v any) string {
+	t.Helper()
+	canon, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("fake: canonical form: %v", err)
+	}
+	sum := sha256.Sum256(canon)
+	return hex.EncodeToString(sum[:12])
+}
+
+// prefixHash hashes what a block's signature records about its prefix: the
+// system prompt, the name-sorted tools set, the messages before the block's
+// message, and the content before the block inside its own message.
+func prefixHash(t *testing.T, body map[string]any, before []any, role any, contentBefore []any) string {
 	t.Helper()
 	tools, _ := body["tools"].([]any)
 	sorted := append([]any(nil), tools...)
@@ -109,16 +163,35 @@ func prefixSignature(t *testing.T, body map[string]any, messages []any) string {
 		bn, _ := b["name"].(string)
 		return an < bn
 	})
-	canon, err := json.Marshal(map[string]any{
+	return fakeHash(t, map[string]any{
 		"system":   stripForPrefix(body["system"]),
 		"tools":    stripForPrefix(sorted),
-		"messages": stripForPrefix(messages),
+		"messages": stripForPrefix(before),
+		"partial":  map[string]any{"role": role, "content": stripForPrefix(append([]any{}, contentBefore...))},
 	})
-	if err != nil {
-		t.Fatalf("fake: canonical prefix: %v", err)
+}
+
+// fakeSignature is the fake's stand-in for the encrypted signature: the
+// prefix hash plus the thinking chain (a hash of the predecessor block's
+// signature, "root" for the first block the model saw).
+func fakeSignature(t *testing.T, prefix, predecessor string) string {
+	pred := "root"
+	if predecessor != "" {
+		pred = fakeHash(t, predecessor)
 	}
-	sum := sha256.Sum256(canon)
-	return "fake-sig-" + hex.EncodeToString(sum[:])
+	return "fake-sig-" + prefix + "." + pred
+}
+
+// blockValid applies the documented check to one replayed thinking block: its
+// recorded prefix must match, and its recorded predecessor must be the
+// previous block the request keeps — unless no block precedes it, because a
+// leading run of blocks may be left out.
+func blockValid(t *testing.T, sig, prefix, wirePredecessor string) bool {
+	recordedPrefix, recordedPred, ok := strings.Cut(strings.TrimPrefix(sig, "fake-sig-"), ".")
+	if !ok || !strings.HasPrefix(sig, "fake-sig-") || recordedPrefix != prefix {
+		return false
+	}
+	return wirePredecessor == "" || recordedPred == fakeHash(t, wirePredecessor)
 }
 
 func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +213,8 @@ func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	rec := bindingRequest{betas: betas, status: http.StatusOK}
+	model, _ := body["model"].(string)
+	rec := bindingRequest{model: model, betas: betas, status: http.StatusOK, body: body}
 	rec.thinking, _ = body["thinking"].(map[string]any)
 	defer func() {
 		f.mu.Lock()
@@ -156,6 +230,14 @@ func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(out)
 	}
 
+	effort := ""
+	if oc, ok := body["output_config"].(map[string]any); ok {
+		effort, _ = oc["effort"].(string)
+	}
+	if msg := fakeModelRejects(model, rec.thinking, effort); msg != "" {
+		fail(msg)
+		return
+	}
 	behaviour := ""
 	if rec.thinking != nil {
 		if bb, present := rec.thinking["block_binding"]; present {
@@ -176,8 +258,10 @@ func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	checks := fakePreservedThinkingModels[model]
 	messages, _ := body["messages"].([]any)
 	dropping := false
+	lastKept := ""
 	for i, rawMsg := range messages {
 		msg, _ := rawMsg.(map[string]any)
 		content, _ := msg["content"].([]any)
@@ -187,30 +271,45 @@ func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			rec.thinkingCount++
+			sig, _ := block["signature"].(string)
+			if block["type"] == "thinking" {
+				rec.signatures = append(rec.signatures, sig)
+			}
+			path := fmt.Sprintf("messages.%d.content.%d", i, j)
 			if dropping {
 				rec.dropped++
+				rec.droppedPaths = append(rec.droppedPaths, path)
 				continue
 			}
-			sig, _ := block["signature"].(string)
-			if block["type"] == "thinking" && sig != prefixSignature(f.t, body, messages[:i]) {
+			if block["type"] != "thinking" || !checks {
+				continue
+			}
+			if !blockValid(f.t, sig, prefixHash(f.t, body, messages[:i], msg["role"], content[:j]), lastKept) {
 				if behaviour == "drop_block" {
 					dropping = true
 					rec.dropped++
+					rec.droppedPaths = append(rec.droppedPaths, path)
 					continue
 				}
-				fail(fmt.Sprintf("messages.%d.content.%d: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".", i, j))
+				fail(fmt.Sprintf("%s: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \"drop_block\".", path))
 				return
 			}
+			lastKept = sig
 		}
 	}
 
 	// Answer: a signed thinking block (empty text, display omitted) plus a
-	// tool call, bound to this request's full prefix.
-	sig := prefixSignature(f.t, body, messages)
+	// tool call, bound to this request's full prefix and chained to the last
+	// block the model kept.
+	sig := fakeSignature(f.t, prefixHash(f.t, body, messages, "assistant", nil), lastKept)
 	transformations := []map[string]any{}
-	for range rec.dropped {
-		transformations = append(transformations, map[string]any{"type": "thinking_dropped", "reason": "prefix_binding_mismatch"})
+	for _, p := range rec.droppedPaths {
+		transformations = append(transformations, map[string]any{"type": "thinking_dropped", "path": p, "reason": "prefix_binding_mismatch"})
 	}
+	if f.transformations != nil {
+		transformations = f.transformations
+	}
+	report := behaviour != "" || f.transformations != nil
 	if !f.stream {
 		resp := map[string]any{
 			"id": "msg_fake", "type": "message", "role": "assistant", "model": body["model"],
@@ -221,7 +320,7 @@ func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
 			},
 			"usage": map[string]any{"input_tokens": 10, "output_tokens": 5},
 		}
-		if behaviour != "" {
+		if report {
 			resp["input_transformations"] = transformations
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -233,7 +332,7 @@ func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
 		"id": "msg_fake", "type": "message", "role": "assistant", "content": []any{}, "model": body["model"],
 		"stop_reason": nil, "usage": map[string]any{"input_tokens": 10, "output_tokens": 0},
 	}
-	if behaviour != "" {
+	if report {
 		startMessage["input_transformations"] = transformations
 	}
 	start := map[string]any{"type": "message_start", "message": startMessage}
@@ -262,6 +361,16 @@ func (f *bindingFake) handler(w http.ResponseWriter, r *http.Request) {
 // traffic lands on the fake; the catalog base URL keeps its dialect.
 func newBindingProvider(t *testing.T, providerID string, stream bool) (*Provider, *bindingFake) {
 	t.Helper()
+	catalogBase := "https://api.anthropic.com"
+	if providerID != "anthropic" {
+		catalogBase = "https://api.minimax.io/anthropic"
+	}
+	return newBindingProviderAt(t, providerID, catalogBase, stream)
+}
+
+// newBindingServer starts the fake and returns it with its address.
+func newBindingServer(t *testing.T, stream bool) (*bindingFake, *url.URL) {
+	t.Helper()
 	fake := &bindingFake{t: t, stream: stream}
 	srv := httptest.NewServer(http.HandlerFunc(fake.handler))
 	t.Cleanup(srv.Close)
@@ -269,11 +378,16 @@ func newBindingProvider(t *testing.T, providerID string, stream bool) (*Provider
 	if err != nil {
 		t.Fatal(err)
 	}
-	catalogBase := "https://api.anthropic.com"
-	if providerID != "anthropic" {
-		catalogBase = "https://api.minimax.io/anthropic"
-	}
-	p := NewProviderWithBaseURL("token", catalogBase).WithProviderID(providerID)
+	fake.base = base
+	return fake, base
+}
+
+// newBindingProviderAt builds a provider with the given id and configured
+// endpoint whose HTTP traffic lands on the fake.
+func newBindingProviderAt(t *testing.T, providerID, configuredBase string, stream bool) (*Provider, *bindingFake) {
+	t.Helper()
+	fake, base := newBindingServer(t, stream)
+	p := NewProviderWithBaseURL("token", configuredBase).WithProviderID(providerID)
 	client := anthropic.NewClient(
 		option.WithAuthToken("token"),
 		option.WithBaseURL(p.BaseURL()),
@@ -294,14 +408,19 @@ func bindingTools() []ToolDefinition {
 
 func bindingCall(t *testing.T, p *Provider, stream bool, msgs []Message, opts map[string]any) (*LLMResponse, error) {
 	t.Helper()
+	return bindingCallModel(t, p, stream, "claude-sonnet-5-5", msgs, opts)
+}
+
+func bindingCallModel(t *testing.T, p *Provider, stream bool, model string, msgs []Message, opts map[string]any) (*LLMResponse, error) {
+	t.Helper()
 	options := map[string]any{"max_tokens": 1024}
 	for k, v := range opts {
 		options[k] = v
 	}
 	if stream {
-		return p.ChatStream(t.Context(), msgs, bindingTools(), "claude-sonnet-5-5", options, nil, nil)
+		return p.ChatStream(t.Context(), msgs, bindingTools(), model, options, nil, nil)
 	}
-	return p.Chat(t.Context(), msgs, bindingTools(), "claude-sonnet-5-5", options)
+	return p.Chat(t.Context(), msgs, bindingTools(), model, options)
 }
 
 func clockNote(minute int) Message {
@@ -388,11 +507,15 @@ func TestThinkingBinding_PoisonedEarlierTurnRecovers(t *testing.T) {
 		name   string
 		stream bool
 		effort string
+		model  string
 	}{
-		{"chat xhigh", false, "xhigh"},
-		{"stream xhigh", true, "xhigh"},
-		{"chat provider default effort", false, ""},
-		{"chat effort off", false, "off"},
+		{"chat xhigh", false, "xhigh", "claude-sonnet-5-5"},
+		{"stream xhigh", true, "xhigh", "claude-sonnet-5-5"},
+		{"chat provider default effort", false, "", "claude-sonnet-5-5"},
+		// Thinking off is a 400 on Sonnet 5.5 whatever the history
+		// (TestThinkingBinding_ThinkingOffShapeOnSonnet55); Haiku 5.5
+		// accepts it at effort high or below.
+		{"chat effort off", false, "off", "claude-haiku-5-5"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, fake := newBindingProvider(t, "anthropic", tc.stream)
@@ -400,7 +523,7 @@ func TestThinkingBinding_PoisonedEarlierTurnRecovers(t *testing.T) {
 			if tc.effort != "" {
 				opts["reasoning_effort"] = tc.effort
 			}
-			if _, err := bindingCall(t, p, tc.stream, history, opts); err != nil {
+			if _, err := bindingCallModel(t, p, tc.stream, tc.model, history, opts); err != nil {
 				t.Fatalf("poisoned session still fails: %v", err)
 			}
 			got := fake.last()
@@ -419,12 +542,14 @@ func TestThinkingBinding_PoisonedEarlierTurnRecovers(t *testing.T) {
 	}
 }
 
-// Thinking switched off (or withheld by the continuation guard) cannot carry
-// block_binding (a 400 on every model), so the tool loop's blocks are left out
-// rather than replayed unverifiable.
+// Thinking switched off cannot carry block_binding (a 400 on every model), so
+// the tool loop's blocks are left out rather than replayed unverifiable.
+// Claude Haiku 5.5 accepts thinking off at effort high or below, so the
+// request is a valid one and the test checks filtering only.
 func TestThinkingBinding_ThinkingOffLeavesLoopBlocksOut(t *testing.T) {
+	const model = "claude-haiku-5-5"
 	p, fake := newBindingProvider(t, "anthropic", false)
-	first, err := bindingCall(t, p, false, []Message{{Role: "user", Content: "Go."}, clockNote(30)}, map[string]any{"reasoning_effort": "xhigh"})
+	first, err := bindingCallModel(t, p, false, model, []Message{{Role: "user", Content: "Go."}, clockNote(30)}, map[string]any{"reasoning_effort": "high"})
 	if err != nil {
 		t.Fatalf("iteration 1: %v", err)
 	}
@@ -434,15 +559,41 @@ func TestThinkingBinding_ThinkingOffLeavesLoopBlocksOut(t *testing.T) {
 		{Role: "tool", ToolCallID: first.ToolCalls[0].ID, Content: "done"},
 		clockNote(31),
 	}
-	if _, err := bindingCall(t, p, false, second, map[string]any{"reasoning_effort": "off"}); err != nil {
+	if _, err := bindingCallModel(t, p, false, model, second, map[string]any{"reasoning_effort": "off"}); err != nil {
 		t.Fatalf("iteration 2 with thinking off: %v", err)
 	}
 	got := fake.last()
-	if got.thinking["type"] != "disabled" {
-		t.Fatalf("thinking = %v, want the requested disabled config untouched", got.thinking)
+	if got.thinking["type"] != "disabled" || len(got.thinking) != 1 {
+		t.Fatalf("thinking = %v, want the requested {type: disabled} untouched", got.thinking)
 	}
 	if got.thinkingCount != 0 {
 		t.Errorf("wire carried %d thinking blocks with thinking off, want 0", got.thinkingCount)
+	}
+}
+
+// What production sends today for effort "off" on Claude Sonnet 5.5 (pta-F1):
+// thinking {type: disabled}, which the API documents as a 400 on Sonnet 5.5
+// and Opus 5.5 (thinking cannot be switched off there; between_tools is the
+// Sonnet 5.5 way). This pins the shape and the documented rejection; it claims
+// no acceptance. The effort mapping itself is unchanged by this fix.
+func TestThinkingBinding_ThinkingOffShapeOnSonnet55(t *testing.T) {
+	p, fake := newBindingProvider(t, "anthropic", false)
+	first, err := bindingCall(t, p, false, []Message{{Role: "user", Content: "Go."}}, map[string]any{"reasoning_effort": "high"})
+	if err != nil {
+		t.Fatalf("iteration 1: %v", err)
+	}
+	second := []Message{
+		{Role: "user", Content: "Go."},
+		{Role: "assistant", ThinkingBlocks: first.ThinkingBlocks, ToolCalls: first.ToolCalls},
+		{Role: "tool", ToolCallID: first.ToolCalls[0].ID, Content: "done"},
+	}
+	_, err = bindingCall(t, p, false, second, map[string]any{"reasoning_effort": "off"})
+	got := fake.last()
+	if got.thinking["type"] != "disabled" || got.thinkingCount != 0 {
+		t.Errorf("wire = thinking %v with %d blocks; want {type: disabled} and none", got.thinking, got.thinkingCount)
+	}
+	if err == nil || got.status != http.StatusBadRequest || !strings.Contains(got.errMessage, "disabled") {
+		t.Errorf("err = %v (fake status %d %q); want the documented 400 for disabled thinking on Sonnet 5.5", err, got.status, got.errMessage)
 	}
 }
 
@@ -463,8 +614,8 @@ func TestThinkingBinding_CompatibleEndpointUnchanged(t *testing.T) {
 	// inspect what was sent.
 	_, _ = bindingCall(t, p, false, msgs, map[string]any{"reasoning_effort": "high"})
 	got := fake.last()
-	if got.thinkingCount != 1 {
-		t.Errorf("compatible endpoint wire carried %d thinking blocks, want the 1 stored block verbatim", got.thinkingCount)
+	if got.thinkingCount != 1 || len(got.signatures) != 1 || got.signatures[0] != "minimax-sig" {
+		t.Errorf("compatible endpoint wire carried %d thinking blocks with signatures %v, want the 1 stored block verbatim (minimax-sig)", got.thinkingCount, got.signatures)
 	}
 	if _, has := got.thinking["block_binding"]; has {
 		t.Errorf("compatible endpoint got block_binding: %v", got.thinking)

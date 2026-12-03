@@ -385,27 +385,42 @@ call/result groups ahead of the notes. Removing old history from the live window
 does not remove the original system instructions.
 
 On thinking-enabled Anthropic tool turns, the original signed thinking and
-redacted-thinking blocks are retained in private model history and replayed
-before the tool call on the continuation request. Their signatures and redacted
-data are not rewritten or included in the accounting log. A synthesized answer
-assembled from several truncated replies does not inherit one reply's signature.
+redacted-thinking blocks are retained in private model history. Within the
+current tool turn they are replayed before each tool call on the continuation
+request. Their signatures and redacted data are not rewritten or included in
+the accounting log. A synthesized answer assembled from several truncated
+replies does not inherit one reply's signature.
 
-On the native Anthropic API (the `anthropic` provider), newer Claude models
-accept a replayed thinking block only when everything before it is unchanged
-since the block was written. Because the clock and tool-summary notes above are
-rebuilt on every request, Omnipus applies three rules there:
+On the native Anthropic API, the preserved-thinking models (Claude Fable 5.1
+and 5.2, Claude Mythos 5.1 and 5.2, Claude Opus 5.5, Claude Sonnet 5.5 and
+Claude Haiku 5.5) accept a replayed thinking block only when everything before
+it is unchanged since the block was written: the system prompt, the tools and
+the earlier messages. Omnipus rebuilds parts of that on every request — the
+clock and tool-summary notes above, and the dynamic parts of the system prompt
+on each new turn — so it applies these rules to those models. "Native" means
+the `anthropic` provider or any provider whose address is `api.anthropic.com`.
+The rules follow the model the request goes to, so a turn that falls back to
+an older model mid-way sends that model the request it always got.
 
-- thinking blocks from earlier turns are not sent again;
-- the current tool turn's blocks are sent with the API's "drop what you cannot
-  verify" setting, so an unverifiable block is dropped instead of failing the
-  turn — the gateway log records each drop as
-  `API dropped replayed thinking blocks`;
-- when thinking is switched off for the request, the current turn's blocks are
-  not sent either.
+- Thinking blocks from earlier turns are not sent again. The gateway log notes
+  this at info level as `earlier turns' thinking blocks left out of the request`.
+- The current tool turn's blocks are sent with adaptive thinking and the
+  setting `thinking.block_binding.prefix_mismatch_behavior: "drop_block"`
+  (beta header `thinking-binding-controls-2026-08-01`). A block the API cannot
+  verify is then dropped instead of failing the turn. The gateway log records
+  each drop at warning level as `API dropped replayed thinking blocks`, with
+  the model, the response id, the number of blocks and the position of each.
+  A block the API let through without checking it is logged at warning level
+  as `API let unverifiable replayed thinking blocks through`.
+- When thinking is switched off or withheld for the request, the current
+  turn's blocks are not sent either, because the drop setting needs adaptive
+  thinking. The gateway log records this at warning level as
+  `thinking blocks of the current tool turn left out of the request`, with the
+  model, the count and the reason.
 
 A dropped block costs the model its earlier reasoning for that step, not the
-turn. Anthropic-compatible providers (for example MiniMax) keep receiving every
-stored block unchanged.
+turn. Other Claude models, and Anthropic-compatible providers (for example
+MiniMax), keep receiving every stored block unchanged.
 
 ### Stored accounting for each call
 
