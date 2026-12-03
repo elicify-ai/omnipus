@@ -424,11 +424,6 @@ export function SandboxSection(): React.ReactElement {
   const [ssrfAddError, setSsrfAddError] = useState<string | null>(null)
   // A refusal of the whole write that names no single row.
   const [saveError, setSaveError] = useState<string | null>(null)
-  // U10-F6: true once the person cleared the add box or removed an entry
-  // after a refused Save; the Save's refusal line then no longer applies.
-  const [refusalCorrected, setRefusalCorrected] = useState(false)
-  const lastSaveRefusedRef = useRef(false)
-  const markRefusalCorrected = () => { if (lastSaveRefusedRef.current) setRefusalCorrected(true) }
 
   // ── Modal state ───────────────────────────────────────────────────────────
   // Both confirms run when the value is picked (wireframe: "asks you to
@@ -647,9 +642,6 @@ export function SandboxSection(): React.ReactElement {
       return result
     },
     onOutcome: (outcome) => {
-      // Every Save outcome is current until the person corrects a refusal (U10-F6).
-      setRefusalCorrected(false)
-      lastSaveRefusedRef.current = outcome.kind === 'not-saved'
       if (outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use') {
         const body = outcome.body as SandboxConfigResponse | undefined
         if (body && typeof body === 'object' && 'mode' in body) queryClient.setQueryData(['sandbox-config'], body)
@@ -761,7 +753,6 @@ export function SandboxSection(): React.ReactElement {
     setPathRowErrors({})
     // U10-F6: the person removed the entry; its refusal no longer applies.
     setSaveError(null)
-    markRefusalCorrected()
   }
 
   function handleAddPath() {
@@ -799,7 +790,6 @@ export function SandboxSection(): React.ReactElement {
   function handleDeleteSsrfEntry(idx: number) {
     applySsrf(ssrfList.filter((_, i) => i !== idx))
     setSaveError(null)
-    markRefusalCorrected()
   }
 
   function handleAddSsrfEntry() {
@@ -1357,7 +1347,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 restartedRows={pathRestartedRows}
                 onDelete={handleDeletePath}
                 newPath={newPath}
-                onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null) }}
                 onAdd={handleAddPath}
                 addError={pathAddError}
                 badges={
@@ -1377,7 +1367,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 advancedErrors={ssrfAdvancedErrors}
                 onDeleteAdvanced={handleDeleteSsrfEntry}
                 newSsrfEntry={newSsrfEntry}
-                onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null) }}
                 onAddSsrfEntry={handleAddSsrfEntry}
                 ssrfAddError={ssrfAddError}
                 badges={<PasswordBadge />}
@@ -1388,7 +1378,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   {saveError}
                 </p>
               )}
-              {!refusalCorrected && sandboxOutcome}
+              {sandboxOutcome}
             </>
           </div>
         </Card>
