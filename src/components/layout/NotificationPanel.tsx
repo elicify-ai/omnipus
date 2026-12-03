@@ -271,7 +271,9 @@ function useLiveAnnouncement(): string {
 /** The optimistic writes of §8.6, each restoring on failure (no optimistic loss). */
 function useCentreMutations() {
   const store = useNotificationsStore
-  const [deleteFailure, setDeleteFailure] = useState<string | null>(null)
+  // Review gate U5: one failure per row, so overlapping failed deletes each
+  // keep their own "Could not delete." and Retry.
+  const [deleteFailures, setDeleteFailures] = useState<ReadonlySet<string>>(() => new Set())
   const [clearFailed, setClearFailed] = useState(false)
 
   // Each REST call is awaited inside an async callback, so the call itself is
@@ -298,13 +300,16 @@ function useCentreMutations() {
   }, [store])
 
   const remove = useCallback(async (id: string) => {
-    setDeleteFailure((current) => (current === id ? null : current))
+    setDeleteFailures((current) => withoutId(current, id))
     const snapshot = store.getState().removeLocal([id])
     try {
       await deleteNotification(id)
+      store.getState().settleRemoval(snapshot)
     } catch {
-      store.getState().restore(snapshot)
-      setDeleteFailure(id)
+      // Put back only what no newer removal took away (U6); a row another
+      // tab deleted meanwhile stays gone and shows no failure.
+      const restored = store.getState().restore(snapshot)
+      if (restored.includes(id)) setDeleteFailures((current) => new Set(current).add(id))
     }
   }, [store])
 
@@ -313,13 +318,21 @@ function useCentreMutations() {
     const snapshot: RemovedSnapshot = store.getState().removeLocal([...store.getState().order])
     try {
       await clearNotifications()
+      store.getState().settleRemoval(snapshot)
     } catch {
       store.getState().restore(snapshot)
       setClearFailed(true)
     }
   }, [store])
 
-  return { markRead, markAllRead, remove, clearAll, deleteFailure, clearFailed }
+  return { markRead, markAllRead, remove, clearAll, deleteFailures, clearFailed }
+}
+
+function withoutId(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  if (!ids.has(id)) return ids
+  const next = new Set(ids)
+  next.delete(id)
+  return next
 }
 
 function CentreSkeleton() {
@@ -463,7 +476,7 @@ export function NotificationPanel() {
               <CentreRow
                 key={item.id}
                 item={item}
-                failure={mutations.deleteFailure === item.id}
+                failure={mutations.deleteFailures.has(item.id)}
                 onOpen={handleOpen}
                 onDelete={(id) => void mutations.remove(id)}
                 onFocusRow={focus.onFocusRow}

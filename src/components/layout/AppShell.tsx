@@ -73,8 +73,20 @@ export function AppShell() {
     queryFn: async () => {
       const store = useNotificationsStore.getState()
       try {
-        const list = await fetchNotifications()
-        store.hydrate(list)
+        // Review gate U8: the list is ready only when the store applied it.
+        // A list older than what the tab holds (a frame overtook the request)
+        // is ignored by rule 3; one fresh request then normally catches up.
+        // If that one is older too, the centre says it could not refresh
+        // (or load) and offers Retry instead of calling an unapplied list
+        // ready.
+        let list = await fetchNotifications()
+        if (!store.hydrate(list)) {
+          list = await fetchNotifications()
+          if (!store.hydrate(list)) {
+            store.setListLoad('failed', retryNotifications)
+            return list
+          }
+        }
         store.setListLoad('ready', retryNotifications)
         return list
       } catch (err) {

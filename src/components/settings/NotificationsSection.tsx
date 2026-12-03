@@ -134,16 +134,22 @@ export function UnreadableBanner({ onRetry }: { onRetry: () => void }) {
 }
 
 /**
- * Where the last save's failure lines go: next to the row changed last, or at
- * the section top when no shown row was changed. Returns the slot to render
- * for one row (`forRow`) and for the top (`atTop`).
+ * Where the last save's failure lines go: next to a row the failed save
+ * carried (`failedKinds`; the one changed last when it is among them, so a
+ * rejected edit's reason never lands on a later, unrelated row), or at the
+ * section top when no shown row matches. Returns the slot to render for one
+ * row (`forRow`) and for the top (`atTop`).
  */
-export function useFailurePlacement(failure: ReactNode, shownKinds: readonly string[]) {
+export function useFailurePlacement(failure: ReactNode, shownKinds: readonly string[], failedKinds: readonly string[] = []) {
   const [changedKind, setChangedKind] = useState<string | null>(null)
-  const inRow = changedKind !== null && shownKinds.includes(changedKind)
+  let rowKind: string | null = changedKind
+  if (failedKinds.length > 0 && (changedKind === null || !failedKinds.includes(changedKind))) {
+    rowKind = [...failedKinds].reverse().find((kind) => shownKinds.includes(kind)) ?? null
+  }
+  const inRow = rowKind !== null && shownKinds.includes(rowKind)
   return {
     markChanged: setChangedKind,
-    forRow: (kind: string) => (inRow && kind === changedKind ? failure : null),
+    forRow: (kind: string) => (inRow && kind === rowKind ? failure : null),
     atTop: inRow ? null : failure,
   }
 }
@@ -219,6 +225,7 @@ export function NotificationsSection() {
   const placement = useFailurePlacement(
     <PreferencesSaveFailure saver={saver} />,
     prefs?.catalogue.map((row) => row.kind) ?? [],
+    saver.failedKinds,
   )
 
   if (saver.query.isPending) return <SectionSkeleton />

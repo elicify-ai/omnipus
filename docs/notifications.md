@@ -24,12 +24,12 @@ The centre opens on the right side of the page. **Escape** closes it and puts fo
 | The entry is about | Selecting it opens |
 |---|---|
 | A chat (approvals, questions, paused goals, goal results) | That chat |
-| A task or a scheduled task | The workspace's Tasks panel with that task open |
+| A task or a scheduled task | The chat of the run the entry is about; when the entry has no run, or the run is gone, the workspace's Tasks panel with that task open |
 | A plan | The workspace's Tasks panel with that plan selected |
 | An agent (a scheduled check that failed before any chat existed) | That agent's profile |
-| A knowledge base | The workspace's Library at that folder |
+| A knowledge base | The workspace's Library at that folder, if that folder is still the same knowledge base |
 
-Before it opens a chat or an agent, Omnipus checks that it still exists. If it was deleted since, a message says "This chat no longer exists." or "This agent no longer exists." and you stay where you are. If a task or plan was deleted since, the workspace's Tasks panel opens and says "This task no longer exists." or "This plan no longer exists."
+Before it opens a chat or an agent, Omnipus checks that it still exists. If it was deleted since, a message says "This chat no longer exists." or "This agent no longer exists." and you stay where you are. If a task or plan was deleted since, the workspace's Tasks panel opens and says "This task no longer exists." or "This plan no longer exists." For a knowledge base it checks that the folder is still the same knowledge base; if the folder is gone, is no longer a knowledge base, or now holds a different one, a message says "This knowledge base is no longer available here." and you stay where you are.
 
 On a narrow screen, where the sidebar lies over the page, the sidebar closes when an entry takes you somewhere.
 
@@ -84,7 +84,7 @@ Keyboard: pop-ups are in the normal Tab order after the page content. **Escape**
 | Grey placeholder rows | The list is loading for the first time. |
 | "Notifications could not be loaded." with **Retry** | The list could not be fetched. Nothing is shown rather than an empty list that may be wrong. |
 | "Could not refresh — showing the last loaded list." with **Retry** | The last list you saw stays, but it may be out of date until **Retry** succeeds. |
-| "Could not delete." or "Could not clear.", with a **Retry** button | The delete or clear was not saved. The entries come back; **Retry** repeats the same action. |
+| "Could not delete." or "Could not clear.", with a **Retry** button | The delete or clear was not saved. The entries come back; **Retry** repeats the same action. Each entry whose delete failed shows its own message and **Retry**. An entry that was deleted in another tab meanwhile does not come back. |
 | An entry stays unread after you opened it | Marking it read could not be saved, so it stays unread. |
 
 ## Choose what notifies you

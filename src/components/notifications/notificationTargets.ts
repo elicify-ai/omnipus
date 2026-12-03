@@ -8,7 +8,7 @@ import type { useNavigate } from '@tanstack/react-router'
 
 import type { NotificationKind } from '@/lib/api/generated/openapi-types'
 import type { Notification, NotificationTarget } from '@/lib/api/generated/asyncapi-types'
-import { fetchAgent, fetchSessionDetail } from '@/lib/api'
+import { fetchAgent, fetchKnowledgeBaseInfo, fetchSessionDetail, fetchTaskRuns } from '@/lib/api'
 import { isApiError } from '@/lib/api-error'
 import { useUiStore } from '@/store/ui'
 import { isSidebarOverlayOpen, useSidebarStore } from '@/store/sidebar'
@@ -63,7 +63,21 @@ export function targetActionLabel(target: NotificationTarget, severity: Notifica
 export const GONE_TEXT = {
   chat: 'This chat no longer exists.',
   agent: 'This agent no longer exists.',
+  knowledge_base: 'This knowledge base is no longer available here.',
 } as const
+
+/** Thrown by a target check when the object is there but is not the one the
+ * entry named (a different collection at the same path, §7.6 line 697). */
+class TargetGoneError extends Error {
+  constructor() {
+    super('notification target is gone')
+    this.name = 'TargetGoneError'
+  }
+}
+
+function isGone(err: unknown): boolean {
+  return err instanceof TargetGoneError || (isApiError(err) && err.status === 404)
+}
 
 /**
  * Visual check rerun M4: on a narrow screen the sidebar is an overlay; leaving
@@ -84,13 +98,42 @@ function openAfterCheck(check: () => Promise<unknown>, gone: string, go: () => v
   check().then(
     () => go(),
     (err: unknown) => {
-      if (isApiError(err) && err.status === 404) {
+      if (isGone(err)) {
         useUiStore.getState().addToast({ message: gone, variant: 'error' })
         return
       }
       go()
     },
   )
+}
+
+/** The workspace Tasks panel with this task or plan opened (lines 692-693):
+ * the destination checks it and says "This task/plan no longer exists." */
+function openTaskOrPlan(focus: { workspaceId: string; taskId: string } | { workspaceId: string; planId: string }, navigate: Navigate): void {
+  useUiStore.getState().setNotificationTaskFocus(focus)
+  leaveOverlaySidebar()
+  void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId: focus.workspaceId }, search: { panel: 'tasks' } })
+}
+
+/**
+ * §7.6 line 692, review gate U7: a task target that names a run opens that
+ * run (its chat, as the task's Run history "Open in Chat" does). The run is
+ * looked up in the task's run history first; when the run or its chat is
+ * gone, the task opens without the run. Any other failure of the lookup also
+ * opens the task, whose screen shows its own load state.
+ */
+function openTaskRun(workspaceId: string, taskId: string, runId: string, sessionId: string, navigate: Navigate): void {
+  const openTask = () => openTaskOrPlan({ workspaceId, taskId }, navigate)
+  fetchTaskRuns(taskId)
+    .then((runs) => {
+      const run = runs.find((r) => r.run_id === runId)
+      if (!run) return openTask()
+      return fetchSessionDetail(sessionId).then(() => {
+        leaveOverlaySidebar()
+        void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
+      })
+    })
+    .catch(() => openTask())
 }
 
 /**
@@ -111,18 +154,22 @@ export function openNotificationTarget(target: NotificationTarget, navigate: Nav
       })
       return true
     }
-    case 'task':
+    case 'task': {
+      const workspaceId = target.workspace_id
+      const taskId = target.task_id
+      if (!workspaceId || !taskId) return false
+      if (target.run_id && target.session_id) {
+        openTaskRun(workspaceId, taskId, target.run_id, target.session_id, navigate)
+      } else {
+        openTaskOrPlan({ workspaceId, taskId }, navigate)
+      }
+      return true
+    }
     case 'plan': {
       const workspaceId = target.workspace_id
-      const objectId = target.screen === 'task' ? target.task_id : target.plan_id
-      if (!workspaceId || !objectId) return false
-      // §7.6 lines 692-693: the destination checks the task or plan and says
-      // "This task/plan no longer exists." (useNotificationTaskFocus).
-      useUiStore.getState().setNotificationTaskFocus(
-        target.screen === 'task' ? { workspaceId, taskId: objectId } : { workspaceId, planId: objectId },
-      )
-      leaveOverlaySidebar()
-      void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId }, search: { panel: 'tasks' } })
+      const planId = target.plan_id
+      if (!workspaceId || !planId) return false
+      openTaskOrPlan({ workspaceId, planId }, navigate)
       return true
     }
     case 'agent': {
@@ -145,13 +192,24 @@ export function openNotificationTarget(target: NotificationTarget, navigate: Nav
     case 'knowledge_base': {
       const workspaceId = target.workspace_id
       const path = target.root_path
-      if (!workspaceId || !path) return false
-      leaveOverlaySidebar()
-      void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId } })
-      // Loaded on demand: the Library opener pulls in the panel registry,
-      // which the centre and the pop-up host do not otherwise need.
-      void import('@/components/library/openLibraryAt').then(({ openLibraryAt }) => {
-        openLibraryAt({ workspaceId, path })
+      const collectionId = target.collection_id
+      if (!workspaceId || !path || !collectionId) return false
+      // §7.6 line 697, review gate U9: the knowledge base at that path must
+      // still be the collection the entry named. A 404, an ordinary folder or
+      // another collection says "This knowledge base is no longer available
+      // here." and stays.
+      const check = () =>
+        fetchKnowledgeBaseInfo(workspaceId, path).then((info) => {
+          if (!info.is_knowledge_base || info.collection_id !== collectionId) throw new TargetGoneError()
+        })
+      openAfterCheck(check, GONE_TEXT.knowledge_base, () => {
+        leaveOverlaySidebar()
+        void navigate({ to: '/workspaces/$workspaceId/chat', params: { workspaceId } })
+        // Loaded on demand: the Library opener pulls in the panel registry,
+        // which the centre and the pop-up host do not otherwise need.
+        void import('@/components/library/openLibraryAt').then(({ openLibraryAt }) => {
+          openLibraryAt({ workspaceId, path })
+        })
       })
       return true
     }
