@@ -105,7 +105,7 @@ func TestPackageImportRemoveImportedSkill(t *testing.T) {
 		require.NotEmpty(t, gen)
 		grants := &importGrantRecorder{}
 
-		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, grants)
+		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, grants, nil)
 		require.NoError(t, err)
 		assert.True(t, res.Removed)
 		_, statErr := os.Lstat(dir)
@@ -115,7 +115,7 @@ func TestPackageImportRemoveImportedSkill(t *testing.T) {
 		assert.Equal(t, manifestDeleteSkill, kind, "the deletion is a recorded version; history kept")
 		assert.Equal(t, []string{"notes"}, grants.names, "grants removed with the existing editor")
 
-		again, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, grants)
+		again, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, grants, nil)
 		require.NoError(t, err, "running it again changes nothing")
 		assert.False(t, again.Removed)
 	})
@@ -124,7 +124,7 @@ func TestPackageImportRemoveImportedSkill(t *testing.T) {
 		dir := installForTest(t, root, "notes")
 		gen, err := ReadGeneration(dir)
 		require.NoError(t, err)
-		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", "00000000-0000-4000-8000-000000000000", importActor, nil)
+		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", "00000000-0000-4000-8000-000000000000", importActor, nil, nil)
 		require.NoError(t, err)
 		assert.False(t, res.Removed)
 		after, err := ReadGeneration(dir)
@@ -133,21 +133,21 @@ func TestPackageImportRemoveImportedSkill(t *testing.T) {
 	})
 	t.Run("missing folder counts as removed", func(t *testing.T) {
 		root := t.TempDir()
-		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "gone", "g", importActor, nil)
+		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "gone", "g", importActor, nil, nil)
 		require.NoError(t, err)
 		assert.False(t, res.Removed)
 	})
 	t.Run("an unstamped folder never matches", func(t *testing.T) {
 		root := t.TempDir()
 		dir := writeSkillFixture(t, root, "plain")
-		_, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "plain", "", importActor, nil)
+		_, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "plain", "", importActor, nil, nil)
 		require.Error(t, err, "an empty generation is refused, never matched")
 		_, statErr := os.Lstat(dir)
 		assert.NoError(t, statErr)
 	})
 	t.Run("an invalid slug is refused without touching the disk", func(t *testing.T) {
 		root := t.TempDir()
-		_, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "../x", "g", importActor, nil)
+		_, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "../x", "g", importActor, nil, nil)
 		require.Error(t, err)
 	})
 	t.Run("grant removal failure is reported as a warning", func(t *testing.T) {
@@ -155,7 +155,7 @@ func TestPackageImportRemoveImportedSkill(t *testing.T) {
 		dir := installForTest(t, root, "notes")
 		gen, err := ReadGeneration(dir)
 		require.NoError(t, err)
-		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, &importGrantRecorder{err: errors.New("roster down")})
+		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, &importGrantRecorder{err: errors.New("roster down")}, nil)
 		require.NoError(t, err)
 		assert.True(t, res.Removed)
 		assert.Contains(t, res.Warning, "roster down")
@@ -179,7 +179,7 @@ func TestPackageImportRemoveImportedSkill(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, gen, afterEdit, "an edit keeps the generation")
 
-		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil)
+		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil, nil)
 		require.NoError(t, err)
 		assert.True(t, res.Removed, "the automatic undo removes an edited skill (CA ruling 1 A)")
 
@@ -207,7 +207,7 @@ func TestPackageImportRemoveSettlesSwap(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(root, ".swap"), 0o700))
 		require.NoError(t, os.Rename(dir, filepath.Join(root, ".swap", "notes")))
 
-		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil)
+		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil, nil)
 		require.NoError(t, err)
 		assert.True(t, res.Removed, "the swapped-out folder is ours and is removed")
 		_, kind, err := NewestVersion(root, "notes")
@@ -233,14 +233,14 @@ func TestPackageImportRemoveSettlesSwap(t *testing.T) {
 			}
 			return nil
 		}
-		_, err = RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil)
+		_, err = RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil, nil)
 		FaultForwardRename = nil
 		require.True(t, fired)
 		require.Error(t, err, "a failed delete is an error, never a silent not-removed")
 		_, statErr := os.Lstat(dir)
 		require.NoError(t, statErr, "the folder is still live")
 
-		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil)
+		res, err := RemoveImportedSkill(root, SkillHistoryRoot(root), "notes", gen, importActor, nil, nil)
 		require.NoError(t, err)
 		assert.True(t, res.Removed)
 	})
