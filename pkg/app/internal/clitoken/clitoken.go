@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 )
 
@@ -161,9 +162,9 @@ func hasCLIToken(configPath string) bool {
 	return hash != ""
 }
 
-// upsertCLIToken reads config.json, writes the gateway.cli_token entry with
-// the given bcrypt tokenHash, and writes it back atomically (mode 0600).
-// It mirrors the map-mutate pattern used in onboard.mutateConfigFile. The
+// upsertCLIToken writes the gateway.cli_token entry with the given bcrypt
+// tokenHash through config.UpdateConfigFile, the one config.json writer
+// (Skills & Tools C-19). A missing config.json is an error, as before. The
 // written shape matches config.TokenEntry's JSON tags (id/hash/created_at)
 // so config.VerifyTokenAgainst can verify it directly once decoded into
 // Gateway.CLIToken. The id is left empty: the CLI token is always a single
@@ -171,32 +172,26 @@ func hasCLIToken(configPath string) bool {
 // there is no SEC-1 multi-token set requiring ID-indexed lookup — the
 // legacy no-ID verification path (whole-token bcrypt scan) applies.
 func upsertCLIToken(configPath, tokenHash string) error {
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
+	if _, err := os.Stat(configPath); err != nil {
 		return fmt.Errorf("read config.json: %w", err)
 	}
-	var m map[string]any
-	if unmarshalErr := json.Unmarshal(raw, &m); unmarshalErr != nil {
-		return fmt.Errorf("parse config.json: %w", unmarshalErr)
+	createdAt := time.Now().UTC().Format(time.RFC3339)
+	if _, err := config.UpdateConfigFile(configPath, func(m map[string]any) error {
+		gatewayMap, _ := m["gateway"].(map[string]any)
+		if gatewayMap == nil {
+			gatewayMap = map[string]any{}
+		}
+		gatewayMap["cli_token"] = map[string]any{
+			"id":         "",
+			"hash":       tokenHash,
+			"created_at": createdAt,
+		}
+		m["gateway"] = gatewayMap
+		return nil
+	}); err != nil {
+		return fmt.Errorf("write config.json: %w", err)
 	}
-
-	gatewayMap, _ := m["gateway"].(map[string]any)
-	if gatewayMap == nil {
-		gatewayMap = map[string]any{}
-	}
-
-	gatewayMap["cli_token"] = map[string]any{
-		"id":         "",
-		"hash":       tokenHash,
-		"created_at": time.Now().UTC().Format(time.RFC3339),
-	}
-	m["gateway"] = gatewayMap
-
-	out, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return fmt.Errorf("serialize config.json: %w", err)
-	}
-	return fileutil.WriteFileAtomic(configPath, out, 0o600)
+	return nil
 }
 
 // GenerateBearerToken returns a new random bearer token of the form

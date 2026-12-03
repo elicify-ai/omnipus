@@ -147,6 +147,13 @@ type approvalEntry struct {
 	// the member's work (FR-169) and is not cancelled by those room events.
 	RoomPreAdmission bool
 
+	// Skill is the skill a Skill-load or install_skill card is about
+	// (Skills & Tools C-9); nil on every other card. skillRecheck re-reads
+	// its facts when the card is answered (C-24); nil when nothing can
+	// change (an install binds its staged copy). Immutable after creation.
+	Skill        *generated.ToolApprovalSkill
+	skillRecheck func() string
+
 	// Mutable — protected by the registry's mu.
 	state ApprovalState
 
@@ -163,6 +170,10 @@ type approvalExtras struct {
 	RoomRef          *generated.RoomRef
 	OriginLabel      string
 	RoomPreAdmission bool
+	// Skill and SkillRecheck: the skill the card is about and its
+	// answer-time re-check (Skills & Tools C-9, C-24).
+	Skill        *generated.ToolApprovalSkill
+	SkillRecheck func() string
 }
 
 // ApprovalOutcome is the result delivered to the blocked agent loop goroutine.
@@ -186,6 +197,20 @@ type ApprovalOutcome struct {
 	// D7/D8 call sites no way to see which one the human actually clicked,
 	// so they recorded a persistent grant unconditionally on any approval.
 	RecordGrant bool
+
+	// Allowance is the timed allowance an "allow_for" answer recorded
+	// before the release (C-26); nil otherwise, also when the shell tool
+	// records the narrow allowance itself after the release.
+	Allowance *timedAllowanceAnswer
+
+	// AllowFor is the time an "allow_for" answer chose (C-26), zero for
+	// every other answer. The shell file and network pre-flight cards store
+	// their narrow allowance for this long when the call is released.
+	AllowFor time.Duration
+
+	// Stale is true when a skill card's answer was refused by its re-check
+	// (C-24); Reason then holds the sentence the waiting call is given.
+	Stale bool
 
 	// ApproverUserID is the authenticated person who made an explicit
 	// decision (approve, deny, cancel through the decision route); empty for
@@ -543,6 +568,7 @@ func (r *approvalRegistryV2) requestApproval(
 		CreatedAt:  now,
 		ExpiresAt:  expiresAt,
 		RoomRef:    extra.RoomRef, OriginLabel: extra.OriginLabel, RoomPreAdmission: extra.RoomPreAdmission,
+		Skill: extra.Skill, skillRecheck: extra.SkillRecheck,
 		state:    ApprovalStatePending,
 		resultCh: make(chan ApprovalOutcome, 1),
 	}
@@ -637,6 +663,31 @@ func (r *approvalRegistryV2) resolveBy(
 	recordGrant bool,
 	approverUserID string,
 ) (resolveOK bool, gone bool) {
+	return r.resolveAnswer(approvalID, action, recordGrant, approverUserID, nil, 0)
+}
+
+// timedAllowanceAnswer is the timed allowance a card answer recorded before
+// the call was released (C-26): its wire length and wall-clock end. Carried
+// on the outcome for the consent audit record.
+type timedAllowanceAnswer struct {
+	Duration string
+	EndsAt   time.Time
+	// Action is the wire answer when it is not "allow_for" (a skill
+	// card's "approve_version_allow_for", C-24).
+	Action string
+}
+
+// resolveAnswer is resolveBy with the timed allowance the answer recorded
+// (nil for every other answer) and the time an "allow_for" answer chose
+// (zero for every other answer).
+func (r *approvalRegistryV2) resolveAnswer(
+	approvalID string,
+	action ApprovalAction,
+	recordGrant bool,
+	approverUserID string,
+	allowance *timedAllowanceAnswer,
+	allowFor time.Duration,
+) (resolveOK bool, gone bool) {
 	r.mu.Lock()
 	e, ok := r.entries[approvalID]
 	if !ok {
@@ -653,7 +704,7 @@ func (r *approvalRegistryV2) resolveBy(
 	switch action {
 	case ApprovalActionApprove:
 		newState = ApprovalStateApproved
-		outcome = ApprovalOutcome{Approved: true, Reason: "approved", RecordGrant: recordGrant}
+		outcome = ApprovalOutcome{Approved: true, Reason: "approved", RecordGrant: recordGrant, Allowance: allowance, AllowFor: allowFor}
 	case ApprovalActionDeny:
 		newState = ApprovalStateDeniedUser
 		outcome = ApprovalOutcome{Approved: false, Reason: denialReasonUser}
@@ -711,6 +762,14 @@ func (r *approvalRegistryV2) cancelBatchShortCircuit(approvalID string) bool {
 		listener(e, ApprovalStateDeniedBatchShortCircuit)
 	}
 	return true
+}
+
+// isPending reports whether the approval is still waiting for an answer.
+func (r *approvalRegistryV2) isPending(approvalID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e, ok := r.entries[approvalID]
+	return ok && !e.state.isTerminal()
 }
 
 // get looks up an entry by approval ID.  Thread-safe; returns nil if not found.

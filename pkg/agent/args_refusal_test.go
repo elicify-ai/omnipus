@@ -79,6 +79,10 @@ func runArgsTurn(t *testing.T, capChars int, argsJSON string) argsTurn {
 	stub := &argsRecordingTool{}
 	mia.Tools.Register(stub)
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{"args_tool": "allow"}})
+	// Skills & Tools C-6, D7 row 9: the probe is offered on turn 1 (the
+	// subject is argument-pairing, not tool discovery); a catalog-external
+	// name with no stored level resolves Hidden and the offer gate refuses.
+	offerToolLevels(al.GetConfig(), "args_tool")
 
 	meta, err := al.GetSessionStore().NewScheduledSession("mia")
 	require.NoError(t, err)

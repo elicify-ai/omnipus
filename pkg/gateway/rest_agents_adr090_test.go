@@ -111,6 +111,10 @@ func TestADR090UpdateAgentToolsPersistsOnlyOverrideNames(t *testing.T) {
 		}
 		complete[name] = policy
 	}
+	// C-21: `Skill` has no per-agent permission; a complete map leaves it out
+	// (spec: "a map that leaves `Skill` out is complete too"). The ceiling echo
+	// above would otherwise carry the fixed `Skill: allow` row into the body.
+	delete(complete, "Skill")
 	complete["bash"] = "deny"
 	raw, _ := json.Marshal(map[string]any{"revision": state.Revision, "override_names": []string{"bash"}, "builtin": map[string]any{"policies": complete}})
 	w := httptest.NewRecorder()

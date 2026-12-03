@@ -601,7 +601,10 @@ func TestAgentLoop_Steering_SkipsRemainingTools(t *testing.T) {
 	msgBus := bus.NewMessageBus()
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(tool1)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), tool1.Name())
 	al.RegisterTool(tool2)
+	offerToolLevels(al.GetConfig(), tool2.Name())
 	defaultAgent := al.registry.primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -1204,7 +1207,9 @@ func TestAgentLoop_InterruptGraceful_UsesTerminalNoToolCall(t *testing.T) {
 	msgBus := bus.NewMessageBus()
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(tool1)
+	offerToolLevels(al.GetConfig(), tool1.Name())
 	al.RegisterTool(tool2)
+	offerToolLevels(al.GetConfig(), tool2.Name())
 	sessionKey := routing.BuildAgentMainSessionKey("mia")
 	defaultAgent := al.registry.primaryChatAgentForTest()
 	if defaultAgent == nil {
@@ -1382,6 +1387,7 @@ func TestAgentLoop_InterruptHard_RestoresSession(t *testing.T) {
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	started := make(chan struct{})
 	al.RegisterTool(&interruptibleTool{name: "cancel_tool", started: started})
+	offerToolLevels(al.GetConfig(), "cancel_tool")
 	sessionKey := routing.BuildAgentMainSessionKey("mia")
 
 	defaultAgent := al.registry.primaryChatAgentForTest()
@@ -1592,7 +1598,9 @@ func TestAgentLoop_Steering_SkippedToolsHaveErrorResults(t *testing.T) {
 	msgBus := bus.NewMessageBus()
 	al := mustNewAgentLoop(t, cfg, msgBus, wrappedProvider)
 	al.RegisterTool(tool1)
+	offerToolLevels(al.GetConfig(), tool1.Name())
 	al.RegisterTool(tool2)
+	offerToolLevels(al.GetConfig(), tool2.Name())
 	defaultAgent := al.registry.primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")

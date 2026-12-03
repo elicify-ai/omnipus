@@ -107,9 +107,31 @@ describe('updatePerformanceSettings — 500 mapping after the review gate', () =
   it('a malformed body names every setting the request carried, and nothing it did not (confirmed_lowering is not a setting)', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     fetchMock.mockResolvedValue(jsonResponse(500, { error: '', code: 'performance_reload_failed', details: 'garbage' }))
-    const e = (await putError({ max_parallel_agents: 4, tools_on_demand: false, goal_max_rounds: 9 })) as PerformanceReloadFailedError
-    expect(e.changedFields).toEqual(['max_parallel_agents', 'tools_on_demand', 'goal_max_rounds'])
-    expect(e.userMessage).toBe('Saved, but not applied yet — saved to the settings file; takes effect after a restart or reload: the new agents running at once, on-demand tool loading, goal tries will be used after a restart or reload')
+    // tools_on_demand left the request shape with C-22 row 2 (spec line 508:
+    // the member is removed from PerformanceSettingsUpdate and a request
+    // still carrying it gets the schema's 400), so the every-carried-setting
+    // case now uses retained members only.
+    const e = (await putError({
+      max_parallel_agents: 4,
+      goal_reminder_quiet_seconds: 90,
+      goal_max_rounds: 9,
+      confirmed_lowering: [{ agent_id: 'a1', old_value: 5 }],
+    })) as PerformanceReloadFailedError
+    // FR-019's property is the SET of named settings — every setting the
+    // request carried, and nothing it did not. The spec fixes no order, so
+    // the assertion is order-insensitive (the client walks its canonical
+    // label map, config.ts reloadFailedError; request order is not the
+    // oracle and neither is that map's order).
+    expect([...e.changedFields].sort()).toEqual(['goal_max_rounds', 'goal_reminder_quiet_seconds', 'max_parallel_agents'].sort())
+    expect(e.userMessage).toMatch(
+      /^Saved, but not applied yet — saved to the settings file; takes effect after a restart or reload: the new /,
+    )
+    for (const label of ['agents running at once', 'idle reminder quiet window', 'goal tries']) {
+      expect(e.userMessage).toContain(label)
+    }
+    // confirmed_lowering was carried but is not a setting — never named;
+    // neither is the uncarried tool-call limit.
+    expect(e.changedFields).not.toContain('confirmed_lowering')
     expect(e.userMessage).not.toMatch(/tool-call/)
   })
 

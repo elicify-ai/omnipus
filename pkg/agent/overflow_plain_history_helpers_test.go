@@ -89,7 +89,6 @@ func newPlainHistoryLoop(t *testing.T, provider providers.LLMProvider) (*AgentLo
 	}}
 	cfg.Context = config.DefaultContextSettings()
 	cfg.Context.DefaultContextWindow = intPtr(100000) // wide: rejection, not proactive pressure, must trigger relief (§3).
-	cfg.Tools.Manifest.Compressed = true
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)

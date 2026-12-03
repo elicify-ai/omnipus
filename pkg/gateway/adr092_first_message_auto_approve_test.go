@@ -141,6 +141,11 @@ func newFirstMessageAutoApproveHarness(t *testing.T, globalAutoApprove bool) (*W
 
 	probe := &adr092FirstMsgProbeTool{ran: make(chan struct{})}
 	al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the probe rides the catalog name
+	// browser_navigate, which starts Hidden on a fresh install — the fixture's
+	// subject is the first-message auto-approve decision, not discovery, so
+	// the stored levels gain the name at Full.
+	offerToolLevels(al.GetConfig(), "browser_navigate")
 
 	approver := &adr092FirstMsgApprover{calls: make(chan agent.PolicyApprovalReq, 4), approve: true}
 	al.SetToolApprover(approver)

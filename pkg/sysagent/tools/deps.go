@@ -80,8 +80,8 @@ type Deps struct {
 	// are visible to system tools without restarting. The returned pointer must
 	// not be retained across calls.
 	//
-	// NOTE: callers must not mutate the returned config outside of WithConfig.
-	// All mutations must go through WithConfig to be serialized with al.mu.
+	// NOTE: callers must not mutate the returned config. Every config.json
+	// change goes through WithConfigOperation.
 	GetCfg func() *config.Config
 	// MutateConfig acquires the agent loop write lock and calls fn with the
 	// live *config.Config pointer. This serializes sysagent mutations with
@@ -89,20 +89,13 @@ type Deps struct {
 	// wires this to AgentLoop.MutateConfig. In tests without an AgentLoop,
 	// provide a simple mutex-based implementation.
 	MutateConfig func(fn func(*config.Config) error) error
-	// SaveConfigLocked persists cfg to disk. The caller MUST already hold
-	// al.mu via MutateConfig — this function does NOT acquire any mutex.
-	// Keeping it lock-free breaks the AB-BA deadlock:
-	//
-	//   REST path (old):     gatewayConfigMu → al.mu
-	//   Sysagent path (old): al.mu → gatewayConfigMu
-	//
-	// With SaveConfigLocked, the sysagent path never acquires gatewayConfigMu,
-	// so there is no second mutex and therefore no deadlock.
-	//
-	// The gateway wires this to a closure that calls config.SaveConfig directly.
-	// Tests that do not need real persistence can set it to a no-op or leave it
-	// nil (WithConfig will return an error in that case).
-	SaveConfigLocked func(cfg *config.Config) error
+	// UpdateConfigLocked runs one config.UpdateConfigFile call on
+	// config.json (Skills & Tools C-19 one writer rule). It is called from
+	// WithConfigOperation inside MutateConfig, so the agent-loop lock is held
+	// and the config.json lock, a leaf, is taken inside it. It acquires no
+	// other mutex. The gateway wires it to config.UpdateConfigFile on
+	// ConfigPath; nil (unit tests) makes every system-agent save refuse.
+	UpdateConfigLocked func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error)
 	// LockConfigWrites takes the gateway config write lock (restAPI.configMu,
 	// the lock every Settings config write holds) and returns its unlock.
 	// Tool writes to the install-wide shared resources — providers, MCP
@@ -310,6 +303,10 @@ type Deps struct {
 	// non-empty summary when the session could not be stopped, which keeps the
 	// session and the agent record. Nil means no stop is available (tests).
 	StopSessionForDelete func(sessionID string) string
+	// EndAgentAllowances drops a deleted agent's timed allowances and
+	// revokes its live egress tokens (Skills & Tools C-26). Nil means the
+	// loop is not wired (tests).
+	EndAgentAllowances func(agentID string)
 	// MCPStatus reports live per-server connection status so mcp tool results
 	// can be honest about whether a server actually connected rather than
 	// just echoing the config write. status is one of "connected", "error",
@@ -504,80 +501,6 @@ func restoreConfig(cfg *config.Config, snapshotJSON []byte) error {
 	return nil
 }
 
-// WithConfig acquires the agent loop write lock via MutateConfig, takes a
-// full-config snapshot, calls fn to apply the mutation, persists via
-// SaveConfigLocked (or SaveConfig as fallback), and rolls back the entire
-// config on either fn error or save error.
-//
-// Serialization: MutateConfig holds al.mu (write lock) for the duration of
-// the call. REST readers acquire al.mu as RLock via AgentLoop.GetConfig, so
-// reads and writes are never concurrent — eliminating the data race on
-// cfg.Agents.List reported in Blocker 1.
-//
-// Rollback: a JSON-encoded snapshot is taken before fn runs. On failure,
-// restoreConfig zeroes JSON-serialized fields then Unmarshals so omitempty
-// scalars (e.g. default_agent_id) and maps both revert.
-//
-// Use this for all sysagent tool paths that mutate any part of the config.
-func (d *Deps) WithConfig(fn func(*config.Config) error) error {
-	// An unwired mutator is a wiring fault: refuse with the reason, never a
-	// nil-func panic that crashes the calling tool (same rule as the
-	// SaveConfigLocked check below).
-	if d.MutateConfig == nil {
-		return errors.New("config mutation is not wired (Deps.MutateConfig is nil); nothing was saved")
-	}
-	store := d.pairingStore()
-	return d.MutateConfig(func(cfg *config.Config) error {
-		if store != nil {
-			if err := store.CheckConfigSnapshot(cfg); err != nil {
-				return err
-			}
-		}
-		// Snapshot the JSON-serializable fields before mutation so any mutation
-		// can be rolled back without copying the sync.RWMutex field.
-		var snapshotBuf bytes.Buffer
-		if err := json.NewEncoder(&snapshotBuf).Encode(cfg); err != nil {
-			return fmt.Errorf("WithConfig: failed to snapshot config: %w", err)
-		}
-		snapshotJSON := snapshotBuf.Bytes()
-		// FR-018: the outbound guard's "before" is the config this tool
-		// write started from; no tool writes outbound (dedicated = false).
-		beforeOutbound := outboundSnapshot(cfg)
-
-		fnErr := fn(cfg)
-		if fnErr == nil {
-			_, fnErr = config.GuardOutbound(beforeOutbound, cfg, false)
-		}
-		if fnErr != nil {
-			// Roll back in-memory state to pre-mutation snapshot.
-			if restoreErr := restoreConfig(cfg, snapshotJSON); restoreErr != nil {
-				return fmt.Errorf("fn error: %w; also: restore failed: %w", fnErr, restoreErr)
-			}
-			return fnErr
-		}
-
-		// Persist. The caller MUST have wired SaveConfigLocked (the
-		// gateway does this at boot; tests must wire it explicitly).
-		// Returning an error here surfaces the misconfiguration loudly
-		// rather than silently no-op'ing the write.
-		if d.SaveConfigLocked == nil {
-			if restoreErr := restoreConfig(cfg, snapshotJSON); restoreErr != nil {
-				return fmt.Errorf("sysagent: SaveConfigLocked not wired; also: restore failed: %w", restoreErr)
-			}
-			return fmt.Errorf("sysagent: SaveConfigLocked not wired on Deps — gateway must call WithDeps() at boot")
-		}
-		saveErr := d.SaveConfigLocked(cfg)
-		if saveErr != nil {
-			// Roll back in-memory state on disk write failure.
-			if restoreErr := restoreConfig(cfg, snapshotJSON); restoreErr != nil {
-				return fmt.Errorf("save error: %w; also: restore failed: %w", saveErr, restoreErr)
-			}
-			return saveErr
-		}
-		return nil
-	})
-}
-
 // outboundSnapshot copies the channel instances of cfg with their outbound
 // settings deep-copied, as the "before" side of config.GuardOutbound.
 func outboundSnapshot(cfg *config.Config) *config.Config {
@@ -709,16 +632,23 @@ func successJSON(v any) string {
 
 // errorJSON returns a consistent error response per D.10.1.
 func errorJSON(code, message, suggestion string) string {
-	b, err := json.MarshalIndent(map[string]any{
+	// The text is read by the model and shown to a person: keep "&", "<"
+	// and ">" as written (no HTML escaping), so a pinned refusal such as
+	// "Skills & Tools" arrives verbatim.
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	err := enc.Encode(map[string]any{
 		"success": false,
 		"error": map[string]any{
 			"code":       code,
 			"message":    message,
 			"suggestion": suggestion,
 		},
-	}, "", "  ")
+	})
 	if err != nil {
 		return `{"success":false,"error":{"code":"` + code + `","message":"` + message + `"}}`
 	}
-	return string(b)
+	return strings.TrimSuffix(buf.String(), "\n")
 }

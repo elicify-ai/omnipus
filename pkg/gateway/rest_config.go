@@ -19,7 +19,6 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
@@ -627,12 +626,29 @@ func (a *restAPI) safeUpdateConfigJSON(mutate func(m map[string]any) error) erro
 // fixed callback type for the existing authenticated session-cookie writers.
 func (a *restAPI) safeUpdateConfigWithDeletedChannels(mutate func(m map[string]any) error, exclusiveDeletes ...string) error {
 	// configMu serializes concurrent REST config writes (read-modify-write cycles).
-	// Sysagent mutations go through MutateConfig (al.mu) with SaveConfigLocked,
-	// which does not acquire configMu — so there is no lock ordering conflict.
+	// System-agent shared-resource writes take configMu first too
+	// (LockConfigWrites), then al.mu, then the config.json lock — the one
+	// order (Skills & Tools C-19).
 	store := a.pairingOrderStore()
 	a.configMu.Lock()
 	defer a.configMu.Unlock()
 	return a.orderedConfigJSONLocked(store, nil, nil, mutate, exclusiveDeletes...)
+}
+
+// safeUpdateConfigJSONWithSteps is safeUpdateConfigJSON with
+// config.BeforeRename steps: the credential-store work of a write runs
+// inside the config.json lock after mutate and the skill-list check, and
+// its error means not saved (Skills & Tools C-19, W5-01). Nothing undoes a
+// step.
+func (a *restAPI) safeUpdateConfigJSONWithSteps(mutate func(m map[string]any) error, steps ...func(final map[string]any) error) error {
+	opts := make([]config.UpdateOption, 0, len(steps))
+	for _, step := range steps {
+		opts = append(opts, config.BeforeRename(step))
+	}
+	store := a.pairingOrderStore()
+	a.configMu.Lock()
+	defer a.configMu.Unlock()
+	return a.orderedConfigJSONLockedWith(store, nil, nil, mutate, opts)
 }
 
 // updateConfigJSONLocked is safeUpdateConfigJSON's body with the configMu
@@ -650,65 +666,93 @@ func (a *restAPI) updateConfigJSONLocked(mutate func(m map[string]any) error) er
 	return a.orderedConfigJSONLocked(a.pairingOrderStore(), nil, nil, mutate)
 }
 
-// writeConfigJSONLocked is updateConfigJSONLocked's write phase: read
-// config.json, apply mutate, stamp the version, write it atomically and
-// return the bytes written. Its errors are the mutate function's own or a
-// read / parse / serialize / write failure of config.json — never a
-// refresh or credential-resolution failure, which only
+// writeConfigJSONLocked is updateConfigJSONLocked's write phase: one
+// config.UpdateConfigFile call (Skills & Tools C-19 one writer rule) whose
+// change applies mutate and stamps the version, returning the stored bytes
+// after the call. Its errors are the mutate function's own, or a read /
+// parse / write failure of config.json — never a refresh or credential-resolution failure, which only
 // applyWrittenConfigLocked can return. PUT /performance (#904) relies on
 // that split to log a write failure's real cause without ever logging
-// credential-derived text. Called while a.configMu is held.
-func (a *restAPI) writeConfigJSONLocked(mutate func(m map[string]any) error) ([]byte, error) {
-	return a.writeRefusableConfigJSONLocked(a.refuseNewProgramAccess, mutate)
+// credential-derived text. Called while a.configMu is held; mutate must not
+// call an agent-loop accessor (B14b). The live config the office preview
+// check (D9) measures against is read here, before the config.json lock.
+func (a *restAPI) writeConfigJSONLocked(mutate func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
+	var published *config.Config
+	if a.agentLoop != nil {
+		published = a.agentLoop.GetConfig()
+	}
+	return a.writeRefusableConfigJSONLocked(published, mutate, opts...)
 }
 
 // writeConfigJSONInMutationLocked is writeConfigJSONLocked for a caller inside
 // AgentLoop.MutateConfig. published is the configuration that call handed its
 // callback: it stands in for GetConfig, which would wait forever on the lock
 // MutateConfig holds. The office preview check still runs.
-func (a *restAPI) writeConfigJSONInMutationLocked(published *config.Config, mutate func(m map[string]any) error) ([]byte, error) {
-	return a.writeRefusableConfigJSONLocked(func(candidate *config.Config) error {
-		return a.refuseProgramAccessAgainst(published, candidate)
-	}, mutate)
+func (a *restAPI) writeConfigJSONInMutationLocked(published *config.Config, mutate func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
+	return a.writeRefusableConfigJSONLocked(published, mutate, opts...)
 }
 
-func (a *restAPI) writeRefusableConfigJSONLocked(refuse func(*config.Config) error, mutate func(m map[string]any) error) ([]byte, error) {
-	raw, err := os.ReadFile(a.configPath())
-	if err != nil {
-		return nil, fmt.Errorf("read config: %w", err)
+// writeRefusableConfigJSONLocked runs the guarded mutation, stamps the
+// version and refuses new program access (office preview D9) inside one
+// config.UpdateConfigFile change, so a refused write saves nothing.
+func (a *restAPI) writeRefusableConfigJSONLocked(published *config.Config, mutate func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
+	return commitConfigUpdate(a.configPath(), func(m map[string]any) error {
+		if err := guardedProgramsMutate(guardedConfigMutate(mutate, a.outboundDedicatedWrite), a.programsDedicatedWrite)(m); err != nil {
+			return err
+		}
+		stampConfigVersion(m)
+		candidate, err := decodeConfigDocument(m)
+		if err != nil {
+			return fmt.Errorf("parse candidate config: %w", err)
+		}
+		return a.refuseProgramAccessAgainst(published, candidate)
+	}, opts...)
+}
+
+// stampConfigVersion makes sure "version" is stamped before writing back,
+// mirroring the struct-based save's own version stamping. Without this, a
+// config.json that reached a raw-map read-modify-write cycle without a
+// "version" key (hand-edited, restored from an old backup, or a stale test
+// fixture) would permanently fail every later reload with "unsupported
+// config version: 0", since there is no v0 fallback any more.
+func stampConfigVersion(m map[string]any) {
+	// The writer's document holds numbers as json.Number (exact); a change
+	// may have put in a Go number.
+	var v float64
+	ok := false
+	switch n := m["version"].(type) {
+	case json.Number:
+		f, err := n.Float64()
+		v, ok = f, err == nil
+	case float64:
+		v, ok = n, true
+	case int:
+		v, ok = float64(n), true
 	}
-	var m map[string]any
-	if unmarshalErr := json.Unmarshal(raw, &m); unmarshalErr != nil {
-		return nil, fmt.Errorf("parse config: %w", unmarshalErr)
-	}
-	if mutateErr := guardedProgramsMutate(guardedConfigMutate(mutate, a.outboundDedicatedWrite), a.programsDedicatedWrite)(m); mutateErr != nil {
-		return nil, mutateErr
-	}
-	// Ensure "version" is always stamped before writing back, mirroring
-	// config.SaveConfig's own version-stamping for the struct-based save path.
-	// Without this, a config.json that reached this raw-map read-modify-write
-	// cycle without a "version" key (e.g. hand-edited, restored from an old
-	// backup, or — as this exact bug once did — a stale test fixture) would
-	// permanently fail every subsequent reload with "unsupported config
-	// version: 0", since there is no more v0 migration fallback to bail it out.
-	if v, ok := m["version"].(float64); !ok || int(v) < config.CurrentVersion {
+	if !ok || int(v) < config.CurrentVersion {
 		m["version"] = config.CurrentVersion
 	}
-	out, err := json.MarshalIndent(m, "", "  ")
+}
+
+// commitConfigUpdate runs one config.UpdateConfigFile call and applies the
+// C-19 commit point: a missing config.json is an error (as before the one
+// writer); an error after the rename replaced the file (Committed) is logged
+// at Error and the write stands, with no rollback; any other error means not
+// saved. It returns the stored bytes after the call.
+func commitConfigUpdate(path string, change func(m map[string]any) error, opts ...config.UpdateOption) ([]byte, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	res, err := config.UpdateConfigFile(path, change, opts...)
 	if err != nil {
-		return nil, fmt.Errorf("serialize config: %w", err)
+		if res.Committed {
+			slog.Error("rest: config.json was saved, but an error followed the save",
+				"path", path, "error", err)
+			return res.Bytes, nil
+		}
+		return nil, err
 	}
-	var candidate config.Config
-	if parseErr := json.Unmarshal(out, &candidate); parseErr != nil {
-		return nil, fmt.Errorf("parse candidate config: %w", parseErr)
-	}
-	if refused := refuse(&candidate); refused != nil {
-		return nil, refused
-	}
-	if writeErr := fileutil.WriteFileAtomic(a.configPath(), out, 0o600); writeErr != nil {
-		return nil, writeErr
-	}
-	return out, nil
+	return res.Bytes, nil
 }
 
 // applyWrittenConfigLocked is updateConfigJSONLocked's apply phase, run
@@ -1119,8 +1163,10 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// #1519 FR-044 / FR-100: refuse, by effect, any merged result that
-		// does not decode or that changes a retention or Performance value.
-		if err := checkConfigEffectUnchanged(effectBefore, m); err != nil {
+		// does not decode or that changes a retention or Performance value;
+		// Skills & Tools C-22: refuse a body that names a retired
+		// tool-loading key.
+		if err := checkConfigEffectUnchanged(effectBefore, m, typedBody); err != nil {
 			return err
 		}
 		changed = changedConfigKeys(stored, m)

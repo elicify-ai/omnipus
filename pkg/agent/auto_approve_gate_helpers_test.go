@@ -130,6 +130,12 @@ func newAutoTestLoop(t *testing.T, provider providers.LLMProvider, autoApprove b
 
 // installAutoStubs replaces each named tool on agentID with a stub and sets
 // the agent's policy to "ask" for every stub plus every extra real tool.
+// Each stub also gets a stored Full level (Skills & Tools C-6, Dataset D7
+// row 9 via offerToolLevels: the subject is the approval path, not
+// discovery, so the stubs are offered on turn 1). Without a stored level
+// the fresh-install starting level leaves a catalog-external stub Hidden —
+// not listed and not offered — and the C-6 offer gate refuses the call with
+// tool_not_offered before the approval path this fixture exists to exercise.
 func installAutoStubs(t *testing.T, al *AgentLoop, agentID string, names []string, extraAsk ...string) map[string]*autoStubTool {
 	t.Helper()
 	inst, ok := al.GetRegistry().GetAgent(agentID)
@@ -150,6 +156,7 @@ func installAutoStubs(t *testing.T, al *AgentLoop, agentID string, names []strin
 		policies[name] = config.ToolPolicyAsk
 	}
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: policies})
+	offerToolLevels(al.GetConfig(), names...)
 	return stubs
 }
 

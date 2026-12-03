@@ -74,7 +74,7 @@ func TestWU4B_ProviderConfigFailureAfterCardSubmitRetainsValueWithoutSelection(t
 	require.NoError(t, os.Mkdir(f.d.ConfigPath, 0o700))
 	result := systools.NewProviderConfigureTool(f.d).Execute(context.Background(), map[string]any{"name": "openai", "api_key_ref": ref, "expected_revision": "absent"})
 	require.True(t, result.IsError, result.ForLLM)
-	assert.Equal(t, 1, f.saves, "instrument: valid reference selection actually attempted the failing config publication")
+	assert.Equal(t, 1, f.attempts, "instrument: the failing publication still enters the one writer exactly once (spec line 429); f.saves counts commits (spec line 439) and stays zero below")
 	body := wu3Outcome(t, result, "failed: nothing saved")
 	assert.Equal(t, []any{}, body["changed_fields"])
 	assert.Empty(t, f.cfg.Providers, "failed publication leaves no selected consumer")

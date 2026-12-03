@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -69,7 +70,7 @@ func runSkillAuthoringLoop(t *testing.T, home string, provider *testutil.Scenari
 	policies["edit_skill"] = config.ToolPolicyAsk
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia", Home: filepath.Join(home, "agents", "mia"), Tools: &config.AgentToolsCfg{Builtin: config.AgentBuiltinToolsCfg{Policies: policies}}}}
 	require.NoError(t, agentstore.New(home).Create("mia", &cfg.Agents.List[0]))
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	// NewAgentLoop does not seed workspace membership; persist the real fixture.
 	require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{ID: "authoring", Name: "Authoring", Status: "active", CoreTeam: []string{"mia"}}))
 	mb := bus.NewMessageBus()

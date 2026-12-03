@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -64,7 +65,7 @@ func ck2Loop(t *testing.T, home string, granted []string, provider *testutil.Sce
 	bound, err := store.Get("mia") // the persisted record carries the identity-bound grants
 	require.NoError(t, err)
 	cfg.Agents.List[0] = *bound
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	msgBus := bus.NewMessageBus()
 	t.Cleanup(msgBus.Close)
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)

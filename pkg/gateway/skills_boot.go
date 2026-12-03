@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/skillperm"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
@@ -299,4 +300,22 @@ func removeGrantInMemory(a *config.AgentConfig, key string) bool {
 		delete(a.SkillGrants, key)
 	}
 	return changed
+}
+
+// healSkillPolicyMaps runs the C-2 skill-map self-heal through the one
+// config.json writer (after the built-in sync) and adds the healed keys to
+// the in-memory config. It never stops the gateway: a failure is logged at error
+// level and the heal runs again at the next start (its record of known
+// built-ins is only grown after config.json is written).
+func healSkillPolicyMaps(cfg *config.Config, _, configPath string) {
+	policies, visibility, err := skillperm.HealConfigFile(configPath)
+	if err != nil {
+		slog.Error("gateway: skill permission self-heal did not finish; it runs again at the next start", "error", err)
+		return
+	}
+	if cfg == nil {
+		return
+	}
+	cfg.Sandbox.SkillPolicies = config.ApplyHealedSkillKeys(cfg.Sandbox.SkillPolicies, policies)
+	cfg.Sandbox.SkillVisibility = config.ApplyHealedSkillKeys(cfg.Sandbox.SkillVisibility, visibility)
 }

@@ -97,6 +97,8 @@ func TestRunTurn_HardAbortViaInterruptSessionHard_RecordsCancelMethodHard(t *tes
 
 	started := make(chan struct{})
 	al.RegisterTool(&interruptibleTool{name: "hard_abort_test_tool", started: started})
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), "hard_abort_test_tool")
 
 	defaultAgent := al.registry.primaryChatAgentForTest()
 	require.NotNil(t, defaultAgent, "expected default agent")

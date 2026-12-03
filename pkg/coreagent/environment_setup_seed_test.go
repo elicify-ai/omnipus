@@ -206,13 +206,21 @@ func TestEnvironmentSetup_CustomConstructorStampsAsk(t *testing.T) {
 // TestEnvironmentSetup_ConstructorOtherDefaultsUnchanged guards against
 // scope creep: adding the environment_setup ask must not silently change any
 // other custom-agent default.
+//
+// Reconciled for the Skills & Tools redesign (#1963, spec C-21: "The
+// core-agent seeds no longer write it"): the constructor no longer stores a
+// per-agent Skill value, so "Skill" leaves the unchanged-defaults set and its
+// absence is asserted instead (Skill has no permission of its own; it
+// resolves through the global ceiling).
 func TestEnvironmentSetup_ConstructorOtherDefaultsUnchanged(t *testing.T) {
 	policies := NewCustomAgentToolsCfg().Builtin.Policies
+	if _, stored := policies["Skill"]; stored {
+		t.Errorf("custom constructor stores a per-agent %q value; C-21 says no seed writes one", "Skill")
+	}
 	unchanged := map[string]config.ToolPolicy{
 		"bash":          config.ToolPolicyDeny,
 		"grep":          config.ToolPolicyAllow,
 		"ToolSearch":    config.ToolPolicyAllow,
-		"Skill":         config.ToolPolicyAllow,
 		"request_mount": config.ToolPolicyAsk,
 		"read_file":     config.ToolPolicyAllow,
 		"create_agent":  config.ToolPolicyDeny,

@@ -59,7 +59,7 @@ const SETTINGS: PerformanceSettings = {
   max_parallel_agents: 4,
   effective_max_parallel_agents: 4,
   max_parallel_agents_configured: true,
-  tools_on_demand: true,
+  // tools_on_demand left PerformanceSettings with C-22 row 2 (spec line 508).
   goal_max_rounds: 20,
   max_tool_iterations: 300,
   max_tool_iterations_saved_state: 'ok',

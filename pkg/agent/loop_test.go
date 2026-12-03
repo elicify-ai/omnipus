@@ -558,6 +558,8 @@ func TestToolRegistry_ToolRegistration(t *testing.T) {
 	// Register a custom tool
 	customTool := &mockCustomTool{}
 	al.RegisterTool(customTool)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), customTool.Name())
 
 	// Verify tool is registered by checking it doesn't panic on GetStartupInfo
 	// (actual tool retrieval is tested in tools package tests)
@@ -631,6 +633,7 @@ func TestToolRegistry_GetDefinitions(t *testing.T) {
 	// Register a test tool and verify it shows up in startup info
 	testTool := &mockCustomTool{}
 	al.RegisterTool(testTool)
+	offerToolLevels(al.GetConfig(), testTool.Name())
 
 	info := al.GetStartupInfo()
 	toolsInfo, ok := info["tools"].(map[string]any)
@@ -681,6 +684,7 @@ func TestProcessMessage_MediaToolDeliveryEmitsMediaAndCallsFollowUp(t *testing.T
 		store: store,
 		path:  imagePath,
 	})
+	offerToolLevels(al.GetConfig(), "handled_media_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -787,6 +791,7 @@ func TestProcessMessage_HandledToolProcessesQueuedSteeringBeforeReturning(t *tes
 		path:  imagePath,
 		loop:  al,
 	})
+	offerToolLevels(al.GetConfig(), "handled_media_with_steering_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -832,18 +837,18 @@ func TestProcessMessage_MediaArtifactCanBeForwardedBySendFile(t *testing.T) {
 	// implicit "main" sentinel (ADR-064), so with an empty list there is no
 	// agent to resolve as the default and no tools/skills to report.
 	cfg.Agents.List = []config.AgentConfig{{ID: "mia", Home: tmpDir}}
-	// Tools-on-demand OFF for this fixture. DefaultConfig ships it ON, where
-	// only full-tier and already-loaded tools are offered to the model; the
-	// test-registered media_artifact_tool is not full-tier, so on a compressed
-	// request it is offered only after ToolSearch loads it (ADR-071: a lazy
-	// tool is "callable only after load_tool promotes it"). The scripted
-	// provider calls it directly, which the offered-tool gate
+	// Every tool stored Full for this fixture. DefaultConfig stores no levels, so
+	// only the Full-level tools and already-loaded tools are offered to the
+	// model; the test-registered media_artifact_tool is not in the catalog, so it
+	// reads Hidden and is offered only after ToolSearch loads it (ADR-071: a tool
+	// that is not Full is "callable only after ToolSearch promotes it"). The
+	// scripted provider calls it directly, which the offered-tool gate
 	// (tool_offer_gate.go) correctly refuses. This test is about forwarding a
-	// media artifact through send_file, not about tools-on-demand, and it pins
-	// the exact provider-call count — so it runs with tools-on-demand off, a
-	// supported operator setting under which every allowed tool is offered,
-	// rather than scripting an extra load step.
-	cfg.Tools.Manifest.Compressed = false
+	// media artifact through send_file, not about discovery, and it pins the exact
+	// provider-call count — so every tool is stored Full (the shape the upgrade
+	// gives an install whose old loading switch was off, D7 row 9), under which
+	// every allowed tool is offered, rather than scripting an extra load step.
+	everyToolFull(cfg, "media_artifact_tool")
 
 	msgBus := bus.NewMessageBus()
 	provider := &artifactThenSendProvider{}
@@ -867,6 +872,7 @@ func TestProcessMessage_MediaArtifactCanBeForwardedBySendFile(t *testing.T) {
 		store: store,
 		path:  imagePath,
 	})
+	offerToolLevels(al.GetConfig(), "media_artifact_tool")
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	if defaultAgent == nil {
 		t.Fatal("expected default agent")
@@ -2368,6 +2374,7 @@ func TestAgentLoop_ToolLimitUsesDedicatedFallback(t *testing.T) {
 	provider := &toolLimitOnlyProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(&toolLimitTestTool{})
+	offerToolLevels(al.GetConfig(), "tool_limit_test_tool")
 
 	response, err := al.processDirectWithChannelPrimaryForTest(context.Background(), "hello", "tool-limit", "test", "chat1")
 	if err != nil {

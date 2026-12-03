@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/url"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -134,6 +135,9 @@ type mcpAddToolExecute struct {
 	unchanged           bool
 	flippedGlobalEnable bool
 	gatedGlobalDisabled bool
+	// deferRefCheck makes boundEntry skip the credential-store reference
+	// check; inside the config.json write it runs as a BeforeRename step.
+	deferRefCheck bool
 }
 
 func (t *MCPAddTool) Execute(ctx context.Context, args map[string]any) (res *tools.ToolResult) {
@@ -149,19 +153,19 @@ func (t *MCPAddTool) Execute(ctx context.Context, args map[string]any) (res *too
 	if missing != nil {
 		return missing
 	}
-	writeErr := t.deps.withSharedResourceWrite(sharedMCPServer, mat.name, expected, func() error {
+	writeErr := t.deps.withSharedResourceWrite(sharedMCPServer, mat.name, expected, func(checkRevision func(*config.Config) error) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		// A validated identical attachment has no publication or runtime side
-		// effect. All other writes re-derive under the agent-loop lock too.
+		// effect. All other writes re-derive inside the config.json write.
 		if err := mat.prepareEntry(t.deps.GetCfg()); err != nil {
 			return err
 		}
 		if mat.unchanged {
 			return nil
 		}
-		return mat.persistConfig()
+		return mat.persistConfig(checkRevision)
 	})
 	if r, ok := revisionConflictResult(writeErr, "list_mcp_servers"); ok {
 		return r
@@ -233,23 +237,121 @@ func (mat *mcpAddToolExecute) prepareEntry(cfg *config.Config) error {
 	return nil
 }
 
-func (mat *mcpAddToolExecute) persistConfig() error {
-	return mat.t.deps.WithConfig(func(cfg *config.Config) error {
+// persistConfig is add_mcp_server's named operation (Skills & Tools C-19):
+// on the document read inside the config.json lock it re-derives the entry
+// from the decoded view, writes tools.mcp.servers.<name>, and on creation
+// turns MCP on for a fresh install and covers the new service. The
+// reference check reads the credential store and runs as a BeforeRename
+// step.
+func (mat *mcpAddToolExecute) persistConfig(checkRevision func(*config.Config) error) error {
+	return mat.t.deps.WithConfigOperation(func(m map[string]any) error {
 		if err := mat.ctx.Err(); err != nil {
 			return err
 		}
-		if err := mat.prepareEntry(cfg); err != nil {
+		view, err := config.DecodeDocument(m)
+		if err != nil {
 			return err
 		}
-		if cfg.Tools.MCP.Servers == nil {
-			cfg.Tools.MCP.Servers = make(map[string]config.MCPServerConfig)
+		if err = checkRevision(view); err != nil {
+			return err
 		}
-		cfg.Tools.MCP.Servers[mat.name] = mat.entry
-		if !mat.attachment {
-			mat.enableNewServerIfFresh(cfg)
+		mat.deferRefCheck = true
+		err = mat.prepareEntry(view)
+		mat.deferRefCheck = false
+		if err != nil {
+			return err
 		}
+		if err := writeMCPServerEntry(m, mat.name, mat.entry); err != nil {
+			return err
+		}
+		if mat.attachment {
+			return nil
+		}
+		if view.Tools.MCP.Servers == nil {
+			view.Tools.MCP.Servers = make(map[string]config.MCPServerConfig)
+		}
+		view.Tools.MCP.Servers[mat.name] = mat.entry
+		mat.enableNewServerIfFresh(view)
+		if mat.flippedGlobalEnable {
+			mcp, err := docEnsureObject(m, "tools", "mcp")
+			if err != nil {
+				return err
+			}
+			mcp["enabled"] = true
+		}
+		return coverNewMCPService(m, view.Sandbox.ToolPolicies, mat.name)
+	}, config.BeforeRename(func(map[string]any) error {
+		return mat.checkEntryRefs(mat.entry)
+	}))
+}
+
+// writeMCPServerEntry writes every member config.MCPServerConfig marshals
+// on tools.mcp.servers.<name>, removes the members of that type that now
+// marshal absent, and keeps members the type does not know (an old
+// "deferred" member included); it creates the entry and its parents when
+// absent (C-19 add_mcp_server).
+func writeMCPServerEntry(m map[string]any, name string, entry config.MCPServerConfig) error {
+	servers, err := docEnsureObject(m, "tools", "mcp", "servers")
+	if err != nil {
+		return err
+	}
+	encoded, err := toDocValue(entry)
+	if err != nil {
+		return fmt.Errorf("encode MCP server %q: %w", name, err)
+	}
+	next, _ := encoded.(map[string]any)
+	stored, _ := servers[name].(map[string]any)
+	if stored == nil {
+		servers[name] = next
 		return nil
-	})
+	}
+	for _, member := range jsonMemberNames(reflect.TypeOf(entry)) {
+		if v, ok := next[member]; ok {
+			stored[member] = v
+		} else {
+			delete(stored, member)
+		}
+	}
+	return nil
+}
+
+// jsonMemberNames lists the JSON member names of struct type t.
+func jsonMemberNames(t reflect.Type) []string {
+	var out []string
+	for i := 0; i < t.NumField(); i++ {
+		f := t.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		name := jsonFieldName(f.Tag.Get("json"))
+		if name == "-" {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// coverNewMCPService writes mcp_<server>_* = ask on the global map when no
+// global key covers the new service yet (Skills & Tools C-7, C-18). Under a
+// broader operator rule such as mcp_*: deny nothing is written. policies is
+// the decoded view of the stored map.
+func coverNewMCPService(m map[string]any, policies map[string]string, server string) error {
+	plan := config.PlanMCPServiceCoverage(policies, []string{server})
+	if len(plan) == 0 {
+		return nil
+	}
+	stored, err := docEnsureObject(m, "sandbox", "tool_policies")
+	if err != nil {
+		return err
+	}
+	for key, policy := range plan {
+		stored[key] = policy
+	}
+	return nil
 }
 
 // Only creation retains the existing fresh-install enable behavior. Attachment
@@ -440,17 +542,31 @@ func (t *MCPRemoveTool) Execute(ctx context.Context, args map[string]any) (res *
 	// write is confirmed would risk destroying secrets for a removal that
 	// then fails to persist.
 	var removedEnvRefs map[string]string
-	if err := t.deps.withSharedResourceWrite(sharedMCPServer, name, expected, func() error {
-		return t.deps.WithConfig(func(cfg *config.Config) error {
-			if cfg.Tools.MCP.Servers == nil {
-				return fmt.Errorf("NOT_FOUND")
+	if err := t.deps.withSharedResourceWrite(sharedMCPServer, name, expected, func(checkRevision func(*config.Config) error) error {
+		// C-19 remove_mcp_server: delete tools.mcp.servers.<name>, and a
+		// servers object left empty, from the document read inside the lock.
+		return t.deps.WithConfigOperation(func(m map[string]any) error {
+			view, err := config.DecodeDocument(m)
+			if err != nil {
+				return err
 			}
-			existing, exists := cfg.Tools.MCP.Servers[name]
-			if !exists {
+			if err = checkRevision(view); err != nil {
+				return err
+			}
+			existing, exists := view.Tools.MCP.Servers[name]
+			servers, err := docObject(m, "tools", "mcp", "servers")
+			if err != nil {
+				return err
+			}
+			if _, stored := servers[name]; !exists || !stored {
 				return fmt.Errorf("NOT_FOUND")
 			}
 			removedEnvRefs = existing.EnvRefs
-			delete(cfg.Tools.MCP.Servers, name)
+			delete(servers, name)
+			if len(servers) == 0 {
+				mcp, _ := docObject(m, "tools", "mcp")
+				delete(mcp, "servers")
+			}
 			return nil
 		})
 	}); err != nil {

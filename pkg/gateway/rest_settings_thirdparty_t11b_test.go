@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/fixtures/t11combined"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -39,7 +40,7 @@ func t11bSettingsAPI(t *testing.T) (*restAPI, *t8SettingsFixture, string) {
 	hash := mustBcryptHash(t, t11bCLIToken)
 	require.NoError(t, f.api.agentLoop.MutateConfig(func(cfg *config.Config) error {
 		cfg.Gateway.CLIToken = &config.TokenEntry{Hash: hash}
-		return config.SaveConfig(f.api.configPath(), cfg)
+		return cfgfile.Save(f.api.configPath(), cfg)
 	}))
 	require.NoError(t, f.api.agentLoop.GetConfig().Gateway.VerifyCLIToken(t11bCLIToken),
 		"instrument: the negative probe presents a valid configured CLI token")

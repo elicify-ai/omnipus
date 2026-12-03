@@ -10,6 +10,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -76,7 +77,7 @@ func TestChannelsQ2B13_RefusalResultsNeverDiscloseStoredState(t *testing.T) {
 					inst := cfg.Channels[tc.platform]
 					inst.Identity = &config.ChannelIdentity{Kind: "agent", ID: "mia"}
 					cfg.Channels[tc.platform] = inst
-					return config.SaveConfig(f.f1277.configPath, cfg)
+					return cfgfile.Save(f.f1277.configPath, cfg)
 				}))
 				revision = t14Read(t, f, tc.platform).Revision
 				args["expected_revision"] = revision
@@ -181,7 +182,7 @@ func TestChannelsQ2B15_GodModeAndAutoStillPrepareAndAsk(t *testing.T) {
 		inst := cfg.Channels["discord"]
 		inst.Enabled = true
 		cfg.Channels["discord"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	adapter := cq2DiscordEdge(f, true, "")
 	args := q7Args("discord", "agent_may_start", t14Read(t, f, "discord").Revision, []string{"222"})
@@ -209,7 +210,7 @@ func TestChannelsQ2B16_HeadlessOrGlobalDenyNeverPreview(t *testing.T) {
 				if kind == "global_deny" {
 					cfg.Sandbox.ToolPolicies["set_channel_outbound"] = "deny"
 				}
-				return config.SaveConfig(f.f1277.configPath, cfg)
+				return cfgfile.Save(f.f1277.configPath, cfg)
 			}))
 			_, err := f.al.UpsertAgentFast(f.al.GetConfig(), "mia")
 			require.NoError(t, err)
@@ -235,16 +236,35 @@ func TestChannelsQ2B16_HeadlessOrGlobalDenyNeverPreview(t *testing.T) {
 			require.Zero(t, cq2RequestCount(f, sid, callID))
 			require.Contains(t, f.provider.lastToolResult(), "denied", "instrument: the scripted call was attempted and refused")
 			rows := q7AuditRead(t, f, sid, "set_channel_outbound", false)
-			denials := 0
+			// Both denial gates write the same event/tool/agent row; the
+			// Details.context note says which gate refused (spec line 125: a
+			// hidden tool is loaded through ToolSearch). The script loads the
+			// tool through ToolSearch before calling it, so under global_deny
+			// the load itself is refused and audited (D-84, context
+			// "tool_load"), and the call attempt is refused again at dispatch
+			// with its own row. Headless denies only the call — its policy
+			// load still succeeds — so no tool_load row may exist there.
+			loadDenials, callDenials := 0, 0
 			for _, row := range rows {
-				// Generic policy denials use audit.Entry's top-level tool/agent,
-				// unlike channel.outbound.write's structured fields object.
-				if row["event"] == audit.EventToolPolicyDenyAttempted && row["tool"] == "set_channel_outbound" && row["agent_id"] == "mia" {
-					denials++
-					require.NotEmpty(t, row["session_id"], "Q2-B: actual denial audit has a session identity")
+				// Generic policy denials use audit.Entry's top-level tool/agent
+				// and details map, unlike channel.outbound.write's fields object.
+				if row["event"] != audit.EventToolPolicyDenyAttempted || row["tool"] != "set_channel_outbound" || row["agent_id"] != "mia" {
+					continue
+				}
+				require.NotEmpty(t, row["session_id"], "Q2-B: actual denial audit has a session identity")
+				details, _ := row["details"].(map[string]any)
+				if details["context"] == "tool_load" {
+					loadDenials++
+				} else {
+					callDenials++
 				}
 			}
-			require.Equal(t, 1, denials, "Q2-B: this isolated denied no-card call has exactly one real policy-denial audit")
+			require.Equal(t, 1, callDenials, "Q2-B: this isolated denied no-card call has exactly one real dispatch-time policy-denial audit")
+			if kind == "global_deny" {
+				require.Equal(t, 1, loadDenials, "Q2-B: the refused ToolSearch load of the denied tool is itself audited (D-84 tool_load)")
+			} else {
+				require.Zero(t, loadDenials, "Q2-B: headless refuses the call, not the load; no tool_load denial may exist")
+			}
 			t13Unchanged(t, f, before)
 		})
 	}

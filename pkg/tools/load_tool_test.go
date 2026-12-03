@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
 // fakeResolver builds a canLoad + markLoaded pair for testing.
@@ -347,20 +349,38 @@ func TestToolsTool_NameIsRenamed(t *testing.T) {
 }
 
 func TestToolsTool_TierIsInfra(t *testing.T) {
-	if ToolManifestTier("ToolSearch") != ManifestInfra {
-		t.Error("'ToolSearch' must have ManifestInfra tier")
+	// A surface with no stored levels (fresh install, Dataset D7 row 18).
+	if got := (ToolSurface{}).TierOf("ToolSearch"); got != ManifestInfra {
+		t.Errorf("'ToolSearch' tier on a fresh-install surface = %v, want ManifestInfra", got)
+	}
+	// C-6 / Dataset D7 row 16: ToolSearch is locked, so no stored value can
+	// move it out of the infrastructure tier (a hand-edited file included).
+	for _, level := range []string{config.VisibilityHidden, config.VisibilityNameOnly, config.VisibilityNameAndDescription} {
+		surface := ToolSurface{Levels: map[string]string{"ToolSearch": level}}
+		if got := surface.TierOf("ToolSearch"); got != ManifestInfra {
+			t.Errorf("'ToolSearch' tier with stored level %q = %v, want ManifestInfra (locked)", level, got)
+		}
 	}
 }
 
 func TestToolsTool_NotInManifest(t *testing.T) {
-	// A manifest built with the 'ToolSearch' infra tool present should not list it as an entry.
+	// A manifest built with the 'ToolSearch' infra tool present should not list it as an entry,
+	// even when a stored level would list any other tool: the control line proves the
+	// surface lists tools at all, so the absence of ToolSearch is not vacuous.
+	surface := ToolSurface{Levels: map[string]string{
+		"ToolSearch":   config.VisibilityNameAndDescription,
+		"create_agent": config.VisibilityNameAndDescription,
+	}}
 	toolList := []Tool{
 		NewToolsTool(nil, 5, 10),
 		&fakeManifestTool{name: "create_agent", desc: "Create.", cat: CategoryAgents},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := surface.BuildManifest(toolList, nil)
+	if !strings.Contains(got, "  - create_agent — Create.") {
+		t.Fatalf("control: the manifest must list create_agent at name_and_description; got %q", got)
+	}
 	if strings.Contains(got, "  - ToolSearch") {
-		t.Error("BuildCompressedManifest must NOT include 'ToolSearch' (infra) as a manifest entry")
+		t.Error("BuildManifest must NOT include 'ToolSearch' (infra) as a manifest entry")
 	}
 }
 

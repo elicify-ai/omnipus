@@ -9,7 +9,12 @@ package gateway
 // its own dedicated write path (Settings redesign #1519):
 //
 //   - retention (C-3 / FR-044): only PUT /api/v1/settings/retention;
-//   - Performance values (C-7 / #936 / FR-100): only PUT /api/v1/performance.
+//   - Performance values (C-7 / #936 / FR-100): only PUT /api/v1/performance;
+//   - the three retired tool-loading keys (Skills & Tools C-22 row 3, C-21):
+//     tools.manifest.compressed, tools.manifest.preview_all_lazy and
+//     tools.mcp.servers.<id>.deferred have no write path at all. The refusal
+//     is by key name only: a body that names one of them is refused, whatever
+//     the value; no struct field holds them, so nothing compares values.
 //
 // It is also refused when it changes the saved gateway.log_level while
 // OMNIPUS_LOG_LEVEL is set (S-01): the variable outranks the saved value, so
@@ -34,6 +39,8 @@ import (
 const (
 	retentionGuardRefusal   = "retention settings can only be changed through PUT /api/v1/settings/retention"
 	performanceGuardRefusal = "performance settings can only be changed through PUT /api/v1/performance"
+	// retiredToolLoadingRefusal is C-22 row 3's text, character for character.
+	retiredToolLoadingRefusal = "This setting was replaced by levels in Skills & Tools."
 )
 
 // retentionEffect is the four effective retention values FR-044 protects.
@@ -52,7 +59,51 @@ type performanceEffect struct {
 	goalReminderQuietSeconds  int
 	goalStalledCheckinEnabled bool
 	goalStalledCheckinMinutes int
-	manifestCompressed        bool
+}
+
+// namesRetiredToolLoadingKey reports whether body names a retired
+// tool-loading key, walking it the way encoding/json binds it (field names
+// case-folded with jsonFoldKey). The body is read on its own, not through
+// the merge: a case variant of a section key is stored as its own top-level
+// key and would take effect later, so it counts as named.
+func namesRetiredToolLoadingKey(body map[string]any) bool {
+	for _, tools := range foldedObjects(body, "tools") {
+		for _, manifest := range foldedObjects(tools, "manifest") {
+			for k := range manifest {
+				switch jsonFoldKey(k) {
+				case jsonFoldKey("compressed"), jsonFoldKey("preview_all_lazy"):
+					return true
+				}
+			}
+		}
+		for _, mcp := range foldedObjects(tools, "mcp") {
+			for _, servers := range foldedObjects(mcp, "servers") {
+				for _, v := range servers {
+					server, _ := v.(map[string]any)
+					for k := range server {
+						if jsonFoldKey(k) == jsonFoldKey("deferred") {
+							return true
+						}
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+// foldedObjects returns every object value of m whose key folds to name.
+func foldedObjects(m map[string]any, name string) []map[string]any {
+	var out []map[string]any
+	for k, v := range m {
+		if jsonFoldKey(k) != jsonFoldKey(name) {
+			continue
+		}
+		if obj, ok := v.(map[string]any); ok {
+			out = append(out, obj)
+		}
+	}
+	return out
 }
 
 // configEffect is what the guards compare before and after a merge.
@@ -94,7 +145,6 @@ func decodeConfigEffect(m map[string]any) (configEffect, error) {
 			goalReminderQuietSeconds:  cfg.Planning.EffectiveGoalReminderQuietSeconds(),
 			goalStalledCheckinEnabled: cfg.Planning.EffectiveGoalStalledCheckinEnabled(),
 			goalStalledCheckinMinutes: cfg.Planning.EffectiveGoalStalledCheckinMinutes(),
-			manifestCompressed:        cfg.Tools.Manifest.Compressed,
 		},
 		logLevel: cfg.Gateway.LogLevel,
 	}, nil
@@ -113,8 +163,9 @@ func storedConfigEffect(m map[string]any) (configEffect, error) {
 
 // checkConfigEffectUnchanged refuses (400, nothing written) a merged result
 // that does not decode, that changes an effective retention or Performance
-// value, or that changes the saved log level while OMNIPUS_LOG_LEVEL is set.
-func checkConfigEffectUnchanged(before configEffect, merged map[string]any) error {
+// value, whose body names a retired tool-loading key, or that changes the
+// saved log level while OMNIPUS_LOG_LEVEL is set.
+func checkConfigEffectUnchanged(before configEffect, merged, body map[string]any) error {
 	after, err := decodeConfigEffect(merged)
 	if err != nil {
 		return &requestRefusalError{msg: "this write does not decode: " + err.Error()}
@@ -124,6 +175,9 @@ func checkConfigEffectUnchanged(before configEffect, merged map[string]any) erro
 	}
 	if after.performance != before.performance {
 		return &requestRefusalError{msg: performanceGuardRefusal}
+	}
+	if namesRetiredToolLoadingKey(body) {
+		return &requestRefusalError{msg: retiredToolLoadingRefusal}
 	}
 	if after.logLevel != before.logLevel && config.LogLevelEnvLocked() {
 		return &requestRefusalError{msg: config.LogLevelEnvRefusal}
