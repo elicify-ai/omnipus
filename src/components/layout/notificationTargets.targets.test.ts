@@ -5,24 +5,40 @@
 //   - task row: required ids `workspace_id`, `task_id`; `run_id` + `session_id`
 //     when a run exists; "Opens the task without the run when the run is gone"
 //     — so WITH a run the destination is the run's session (a run lives in a
-//     session; the store's own NotifItem.sessionId shortcut reads
-//     "chat targets and task runs"), and WITHOUT one the fallback opens the
-//     task itself;
-//   - knowledge_base row: required ids include `collection_id` — the carried
-//     identity the destination must check against the collection the path now
-//     holds (the destination half lives in openLibraryAt.kb-identity.test.ts).
+//     session; the developer's round-6 fix looks the run up in the task's run
+//     history and opens the run's chat, the same route Run history's
+//     "Open in Chat" uses), and WITHOUT one (or when the run or its chat is
+//     gone) the fallback opens the task itself;
+//   - knowledge_base row: required ids `workspace_id`, `root_path`,
+//     `collection_id` — a target missing one does not open. The identity
+//     CHECK's user-visible outcome (exact "no longer available here." text,
+//     stays put, does not open) is pinned end-to-end in
+//     src/components/library/notificationTarget.kb-gone.test.ts through the
+//     real opener chain.
 // Never the code under test.
 //
-// MOCK BOUNDARY: only the Library opener module is replaced — it owns the
-// panel-store side effects and is itself under test in
-// src/components/library/openLibraryAt.kb-identity.test.ts. The navigate
-// double is a plain vi.fn(): openNotificationTarget takes the router's
-// navigate as a parameter, so the router needs no mocking at all. The ui
-// store is real.
+// MOCK BOUNDARY: '@/lib/api' (the REST client: the run-history lookup and the
+// session detail check live behind it) and the Library opener module (it owns
+// the panel-store side effects). The navigate double is a plain vi.fn(): the
+// unit takes the router's navigate as a parameter, so the router needs no
+// mocking at all. The ui store is real.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const openLibraryAtMock = vi.hoisted(() => vi.fn())
+const apiMocks = vi.hoisted(() => ({
+  fetchTaskRuns: vi.fn<(taskId: string) => Promise<unknown[]>>(),
+  fetchSessionDetail: vi.fn<(sessionId: string) => Promise<unknown>>(),
+}))
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchTaskRuns: (taskId: string) => apiMocks.fetchTaskRuns(taskId),
+    fetchSessionDetail: (sessionId: string) => apiMocks.fetchSessionDetail(sessionId),
+  }
+})
 
 vi.mock('@/components/library/openLibraryAt', () => ({
   openLibraryAt: openLibraryAtMock,
@@ -32,13 +48,30 @@ import { openNotificationTarget } from '@/components/notifications/notificationT
 import { useUiStore } from '@/store/ui'
 import type { NotificationTarget } from '@/lib/api/generated/asyncapi-types'
 
+/** One TaskRun record (generated TaskRun shape) for the run-history lookup. */
+function runRecord(runId: string, sessionId: string) {
+  return {
+    run_id: runId,
+    task_id: 'task-9',
+    status: 'failed' as const,
+    session_id: sessionId,
+    started_at: '2026-01-01T00:00:00Z',
+    ended_at: null,
+  }
+}
+
 beforeEach(() => {
   openLibraryAtMock.mockClear()
+  apiMocks.fetchTaskRuns.mockReset()
+  apiMocks.fetchSessionDetail.mockReset()
+  // Happy defaults: the run history holds the run, its chat answers.
+  apiMocks.fetchTaskRuns.mockResolvedValue([runRecord('run-4', 'sess-run-4')])
+  apiMocks.fetchSessionDetail.mockResolvedValue({})
   useUiStore.setState({ notificationTaskFocus: null })
 })
 
 describe('§7.6 task target — run present opens the run, run absent falls back (gate1 U7)', () => {
-  it("a target carrying run_id + session_id opens the run's session", () => {
+  it("a target carrying run_id + session_id opens the run's session", async () => {
     const navigate = vi.fn()
     const target: NotificationTarget = {
       screen: 'task',
@@ -50,19 +83,85 @@ describe('§7.6 task target — run present opens the run, run absent falls back
 
     const opened = openNotificationTarget(target, navigate)
     expect(opened, '§7.6: the target carries every required id, so it opens').toBe(true)
-    expect(
-      navigate,
-      "BLOCKED: gate1 U7 not implemented — a task target with run_id + session_id must open the run's session, not fall back to the task list",
-    ).toHaveBeenCalledWith(
-      expect.objectContaining({ to: '/sessions/$sessionId', params: { sessionId: 'sess-run-4' } }),
-    )
+    await vi.waitFor(() => {
+      expect(
+        navigate,
+        "§7.6 line 692: a task target with run_id + session_id opens the run's session (the run's chat)",
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ to: '/sessions/$sessionId', params: { sessionId: 'sess-run-4' } }),
+      )
+    })
     expect(
       navigate,
       '§7.6: the run-present target must not take the task fallback route',
     ).not.toHaveBeenCalledWith(expect.objectContaining({ to: '/workspaces/$workspaceId/chat' }))
+    expect(
+      apiMocks.fetchTaskRuns,
+      '§7.6 line 708: the run is looked up through the normal authenticated REST call, never trusted from the carried id alone',
+    ).toHaveBeenCalledWith('task-9')
   })
 
-  it('a task-only target falls back to the task itself ("Opens the task without the run when the run is gone")', () => {
+  it('the run no longer in the task history falls back to the task ("Opens the task without the run when the run is gone")', async () => {
+    // The target names run-4, but the run history no longer holds it.
+    apiMocks.fetchTaskRuns.mockResolvedValue([runRecord('run-OTHER', 'sess-other')])
+    const navigate = vi.fn()
+    const target: NotificationTarget = {
+      screen: 'task',
+      workspace_id: 'ws-1',
+      task_id: 'task-9',
+      run_id: 'run-4',
+      session_id: 'sess-run-4',
+    }
+
+    const opened = openNotificationTarget(target, navigate)
+    expect(opened, '§7.6: the target carries the task rows required ids, so it opens').toBe(true)
+    await vi.waitFor(() => {
+      expect(
+        navigate,
+        '§7.6: the gone run falls back to the task in its workspace',
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ to: '/workspaces/$workspaceId/chat', params: { workspaceId: 'ws-1' } }),
+      )
+    })
+    expect(
+      useUiStore.getState().notificationTaskFocus,
+      '§7.6: the fallback carries the task identity to its destination',
+    ).toEqual({ workspaceId: 'ws-1', taskId: 'task-9' })
+    expect(
+      navigate,
+      '§7.6: the gone run must not open a session',
+    ).not.toHaveBeenCalledWith(expect.objectContaining({ to: '/sessions/$sessionId' }))
+  })
+
+  it('the run chat 404 falls back to the task too (§7.6 line 708: navigation never trusts a carried id)', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    apiMocks.fetchSessionDetail.mockRejectedValue(new ApiError(404, 'session gone'))
+    const navigate = vi.fn()
+    const target: NotificationTarget = {
+      screen: 'task',
+      workspace_id: 'ws-1',
+      task_id: 'task-9',
+      run_id: 'run-4',
+      session_id: 'sess-run-4',
+    }
+
+    const opened = openNotificationTarget(target, navigate)
+    expect(opened, '§7.6: the target carries the task rows required ids, so it opens').toBe(true)
+    await vi.waitFor(() => {
+      expect(
+        navigate,
+        '§7.6: the gone chat falls back to the task in its workspace',
+      ).toHaveBeenCalledWith(
+        expect.objectContaining({ to: '/workspaces/$workspaceId/chat', params: { workspaceId: 'ws-1' } }),
+      )
+    })
+    expect(
+      useUiStore.getState().notificationTaskFocus,
+      '§7.6: the fallback carries the task identity to its destination',
+    ).toEqual({ workspaceId: 'ws-1', taskId: 'task-9' })
+  })
+
+  it('a task-only target falls back to the task itself, with no run lookup (§7.6)', () => {
     const navigate = vi.fn()
     const target: NotificationTarget = {
       screen: 'task',
@@ -82,30 +181,29 @@ describe('§7.6 task target — run present opens the run, run absent falls back
       useUiStore.getState().notificationTaskFocus,
       '§7.6: the fallback carries the task identity to its destination',
     ).toEqual({ workspaceId: 'ws-1', taskId: 'task-9' })
+    expect(
+      apiMocks.fetchTaskRuns,
+      '§7.6: a target without run ids does not consult the run history',
+    ).not.toHaveBeenCalled()
   })
 })
 
-describe('§7.6 knowledge_base target — the carried collection identity (gate1 U9)', () => {
-  it('hands the carried collection_id to the Library opener', async () => {
+describe('§7.6 knowledge_base target — required ids (gate1 U9)', () => {
+  it('a KB target missing the required collection_id does not open and nothing moves', () => {
     const navigate = vi.fn()
     const target: NotificationTarget = {
       screen: 'knowledge_base',
       workspace_id: 'ws-1',
       root_path: 'kb-folder',
-      collection_id: 'collection-A',
+      // no collection_id — §7.6 lists it among the KB row's required ids.
     }
 
     const opened = openNotificationTarget(target, navigate)
-    expect(opened, '§7.6: the target carries every required id, so it opens').toBe(true)
-
-    // The opener is imported lazily by the production code — wait for the
-    // dynamic import to resolve, then pin the whole request shape.
-    await vi.waitFor(() => expect(openLibraryAtMock).toHaveBeenCalledTimes(1))
     expect(
-      openLibraryAtMock,
-      'BLOCKED: gate1 U9 not implemented — the KB opener is called without the carried collection_id, so it cannot tell a replaced collection from the target one (§7.6: collection_id is a required KB id)',
-    ).toHaveBeenCalledWith(
-      expect.objectContaining({ workspaceId: 'ws-1', path: 'kb-folder', collectionId: 'collection-A' }),
-    )
+      opened,
+      'BLOCKED: §7.6 required ids not enforced — a knowledge_base target without collection_id must not open',
+    ).toBe(false)
+    expect(navigate, '§7.6: nothing moves for a target missing a required id').not.toHaveBeenCalled()
+    expect(openLibraryAtMock, '§7.6: the Library is not opened').not.toHaveBeenCalled()
   })
 })

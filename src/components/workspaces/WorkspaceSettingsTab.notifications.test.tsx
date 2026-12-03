@@ -91,11 +91,49 @@ function renderTabWithClient(): { client: QueryClient; view: RenderResult } {
   return { client, view }
 }
 
+// §7.3 line 626 (red10, item 2): a save answers with the STORED record — the
+// update applied, not a bare revision bump. §7.3 line 637: a field set to
+// `inherit` removes that one field's override; a workspace whose fields are
+// all `inherit` is dropped. The round-6 fake answered without the accepted
+// override, which no real server does (the developer's r6 red test).
+function applyUpdate(prefs: NotificationPreferences, u: NotificationPreferencesUpdate): NotificationPreferences {
+  const global = { ...prefs.global }
+  for (const [kind, fields] of Object.entries(u.global ?? {})) {
+    const key = kind as keyof typeof global
+    global[key] = { ...(global[key] ?? {}), ...fields }
+  }
+  const workspaces: NotificationPreferences['workspaces'] = {}
+  for (const [wsId, kinds] of Object.entries(prefs.workspaces)) workspaces[wsId] = { ...kinds }
+  for (const [wsId, kinds] of Object.entries(u.workspaces ?? {})) {
+    const merged: Record<string, Record<string, string>> = {}
+    for (const [kind, fields] of Object.entries(workspaces[wsId] ?? {})) {
+      merged[kind] = { ...(fields as Record<string, string>) }
+    }
+    for (const [kind, fields] of Object.entries(kinds)) {
+      const row = { ...(merged[kind] ?? {}), ...(fields as Record<string, string>) }
+      for (const field of Object.keys(row)) {
+        if (row[field] === 'inherit') delete row[field] // §7.3: inherit removes the override
+      }
+      if (Object.keys(row).length > 0) merged[kind] = row
+      else delete merged[kind]
+    }
+    if (Object.keys(merged).length > 0) workspaces[wsId] = merged as NotificationPreferences['workspaces'][string]
+    else delete workspaces[wsId] // §7.3 line 637: the workspace is dropped from the record
+  }
+  return { ...prefs, revision: prefs.revision + 1, global, workspaces }
+}
+
+let storedPreferences: NotificationPreferences
+
 beforeEach(() => {
   vi.clearAllMocks()
   apiMocks.fetchWorkspaceInstructions.mockResolvedValue({ content: '', revision: 'a'.repeat(64) })
-  apiMocks.getNotificationPreferences.mockResolvedValue(makePreferences())
-  apiMocks.updateNotificationPreferences.mockImplementation(async (u) => makePreferences({ revision: (u.base_revision ?? 0) + 1 }))
+  storedPreferences = makePreferences()
+  apiMocks.getNotificationPreferences.mockImplementation(async () => storedPreferences)
+  apiMocks.updateNotificationPreferences.mockImplementation(async (u) => {
+    storedPreferences = applyUpdate(storedPreferences, u)
+    return storedPreferences
+  })
 })
 
 describe('§9.3 — Notifications for this workspace', () => {
@@ -218,6 +256,15 @@ describe('§9.3 — Notifications for this workspace', () => {
     const fieldA = Object.keys(overridesA[kindA] ?? {})[0]
     expect(Object.keys(overridesA).length, '§9.1: exactly one field override is set for this workspace').toBe(1)
 
+    // §7.3 line 626: the save answers with the STORED record — the override
+    // it accepted is in the answer. (Red10 item 2: the fake models this; the
+    // round-6 fake answered a bare revision bump.)
+    const answerA = (await apiMocks.updateNotificationPreferences.mock.results[0]?.value) as NotificationPreferences | undefined
+    expect(
+      answerA?.workspaces?.[WORKSPACE_ID]?.[kindA]?.[fieldA as 'notify' | 'popup'],
+      '§7.3 line 626: the answer is the stored record — it holds the override the save accepted',
+    ).toBe('off')
+
     // Field B: a SECOND, different unlocked Off — so the revert below can
     // prove it is per-field (§9.2: "a field set to inherit removes THAT
     // override"), and an implementation that clears the whole workspace map
@@ -231,15 +278,21 @@ describe('§9.3 — Notifications for this workspace', () => {
     })
     const second = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
     const overridesB = second?.workspaces?.[WORKSPACE_ID] ?? {}
-    const bFieldCount = Object.values(overridesB).flatMap((f) => Object.keys(f as object)).length
+    // The section PATCHes this workspace's override map AS HELD (the saved
+    // record's overrides + the new edit), so the second PATCH carries both
+    // fields — the record-level drop semantics are pinned on the ANSWER
+    // below (§7.3 line 637), and the per-field revert below proves the map
+    // is not wiped wholesale.
     expect(
-      bFieldCount,
+      Object.values(overridesB).flatMap((f) => Object.keys(f as object)).length,
       '§9.1: two field overrides are now set for this workspace (whatever kind groups them)',
     ).toBe(2)
 
     // Back to "Use global" on field A — THE field that was just set. Within
     // one tri-state control the three options render together, so the equal
-    // index in the Use-global array is field A's own control.
+    // index in the Use-global array is field A's own control. (The stored
+    // record holds field A, so its control reads Off — the click is a real
+    // change.)
     apiMocks.updateNotificationPreferences.mockClear()
     const useGlobalA = screen.getAllByRole('button', { name: 'Use global' })[indexA]
     expect(useGlobalA, 'setup: field A\'s Use global option exists').toBeDefined()
@@ -259,11 +312,9 @@ describe('§9.3 — Notifications for this workspace', () => {
       after[kindA]?.[fieldA as 'notify' | 'popup'] ?? 'inherit',
       '§9.2: field A is back to inherit — the override is gone (explicit `inherit` or the field absent)',
     ).toBe('inherit')
-    // Field B's override MUST survive — the revert is per field, not a map
-    // wipe (this is the assertion that kills the whole-map-clearing mutant).
     expect(
       Object.values(after).some((f) => Object.keys(f as object).length > 0),
-      '§9.2: field B\'s override is untouched by field A\'s Use global',
+      "§9.2: field B's override survives in the same PATCH — the revert is per field, not a map wipe",
     ).toBe(true)
     expect(indexB, 'setup sanity: fields A and B are different controls').not.toBe(indexA)
   })
@@ -476,11 +527,16 @@ describe('gate1 — workspace-scoped edits and the §7.3 all-inherit drop rule',
     ).toBeUndefined()
   })
 
-  // U11 (pr-test-analyzer F4): §7.3 line 637 — "a workspace whose fields are
-  // all `inherit` is dropped". Setting a workspace's only override back to
-  // Use global must DROP the workspace from the PATCH's workspaces map, not
-  // send `{ kind: { notify: 'inherit' } }` (an all-inherit member).
-  it('gate1 U11: a workspace whose fields are all inherit is dropped from the PATCH (§7.3)', async () => {
+  // U11 (pr-test-analyzer F4), re-aimed in red10: §7.3 line 637 — "a
+  // workspace whose fields are all `inherit` is dropped". The round-9 test
+  // pinned this as a WIRE rule (the PATCH must omit the workspace); that
+  // over-pinned — the sentence describes the STORED RECORD (§9.1's GET shape:
+  // "only workspaces with at least one non-inherit field"), and this file's
+  // W8 oracle already accepts the explicit `inherit` expression on the wire.
+  // The honest observable: after the workspace's only override goes back to
+  // Use global, the STORED record no longer holds the workspace, and the
+  // screen resolves the field to Use global again.
+  it('gate1 U11: a workspace whose fields are all inherit is dropped from the stored record (§7.3)', async () => {
     renderTab()
     const off = await firstUnlockedOff()
     const index = screen.getAllByRole('button', { name: 'Off' }).indexOf(off)
@@ -501,10 +557,17 @@ describe('gate1 — workspace-scoped edits and the §7.3 all-inherit drop rule',
     await waitFor(() => {
       expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
     })
-    const patch = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
+    const answer = (await apiMocks.updateNotificationPreferences.mock.results[1]?.value) as NotificationPreferences | undefined
     expect(
-      patch?.workspaces?.[WORKSPACE_ID],
-      'BLOCKED: gate1 U11 not implemented — the all-inherit workspace is sent as an {inherit} member instead of being dropped (§7.3: "a workspace whose fields are all `inherit` is dropped")',
+      answer?.workspaces?.[WORKSPACE_ID],
+      'BLOCKED: §7.3 line 637 not modelled — a workspace whose fields are all `inherit` must be dropped from the stored record',
     ).toBeUndefined()
+    // The screen resolves the field from the stored record: Use global again.
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole('button', { name: 'Use global' })[index],
+        '§9.1: the field resolves to Use global once the stored record holds no override',
+      ).toHaveAttribute('aria-pressed', 'true')
+    })
   })
 })

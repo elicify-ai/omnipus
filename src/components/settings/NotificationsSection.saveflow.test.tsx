@@ -458,6 +458,83 @@ describe('§9.3 save flows', () => {
       '§9.2: the queued edit is sent alone — the rejected edit is not re-sent with it',
     ).toEqual({ task_started: { notify: true } })
   })
+
+  // Red10 item 3 (developer U4 extra): the §9.3 line-879 row is "Save failed
+  // (network, 5xx) → AutoSaveIndicator 'Not saved.' with Retry" — and the
+  // revert language ("the switch returns to its saved value") belongs ONLY to
+  // the line-880 400 row. So on a 5xx every unsaved edit — the failed save's
+  // own edit AND the edit queued behind it — stays visibly edited; nothing
+  // auto-sends on the failure (Retry is the offered path, §1509), and the
+  // Retry send carries the queued edits coalesced (§9.2: "later edits are
+  // queued and coalesced") with the stored revision as base_revision.
+  it('any other failure (5xx): "Not saved." with Retry keeps every unsaved edit visible, and Retry re-sends them coalesced (§9.3 line 879, §9.2)', async () => {
+    let rejectFirst: (err: unknown) => void = () => {}
+    apiMocks.updateNotificationPreferences.mockImplementationOnce(
+      () => new Promise<NotificationPreferences>((_, reject) => (rejectFirst = reject)),
+    )
+    renderScreen()
+    const switches = await openNotificationsSection()
+    const target = firstUnlockedOn(switches) // task_failed, §6 default ON
+    const started = switchIn(rowOf('Task or plan started')) // §6 default OFF
+
+    fireEvent.click(target)
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(1)
+    })
+    // The second edit queues while the first save is in flight (§9.2).
+    fireEvent.click(started)
+    expect(apiMocks.updateNotificationPreferences, 'setup: the second edit is queued, not sent').toHaveBeenCalledTimes(1)
+    // Absent-before guard (gate1 U13's discipline): both edits ARE on the
+    // screen while the save is in flight, so the kept-edit assertions below
+    // can only be satisfied by the failure path preserving them.
+    expect(isChecked(target), 'setup: the first edit shows optimistically (task_failed flipped off)').toBe(false)
+    expect(isChecked(started), 'setup: the queued edit shows optimistically (task_started flipped on)').toBe(true)
+
+    // The in-flight save fails the §9.3 line-879 way (a 5xx).
+    await act(async () => {
+      rejectFirst(Object.assign(new Error('server exploded'), { status: 500 }))
+    })
+
+    expect(
+      await screen.findByText('Not saved.', {}, { timeout: 2000 }).catch(() => null),
+      'BLOCKED: §9.3 line 879 save-failure not implemented — a 5xx must show the "Not saved." indicator state',
+    ).not.toBeNull()
+    expect(
+      screen.queryByRole('button', { name: 'Retry' }),
+      '§9.3 line 879: the failure offers its Retry button',
+    ).not.toBeNull()
+    // The failure auto-sends nothing: Retry is the offered path, not a
+    // background resend.
+    expect(
+      apiMocks.updateNotificationPreferences,
+      '§9.3/§9.2: the failure does not auto-send the queued edit — the user drives Retry',
+    ).toHaveBeenCalledTimes(1)
+    // Line 880's revert belongs to the 400 row only: on a 5xx BOTH edits
+    // keep their edited values (§9.3 line 879 names no revert).
+    expect(
+      isChecked(target),
+      '§9.3 line 879: the failed save\'s own edit stays visibly edited (no revert — that is the 400 row)',
+    ).toBe(false)
+    expect(
+      isChecked(started),
+      '§9.3 line 879: the queued edit stays visibly edited through the failure',
+    ).toBe(true)
+
+    // Retry: the queued edits go out COALESCED (§9.2), base_revision is the
+    // stored revision (§9.2: the GET document — makePreferences revision 0).
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => {
+      expect(apiMocks.updateNotificationPreferences).toHaveBeenCalledTimes(2)
+    })
+    const retried = apiMocks.updateNotificationPreferences.mock.calls[1]?.[0]
+    expect(
+      retried?.global,
+      'BLOCKED: §9.2 coalescing on Retry not implemented — Retry must re-send BOTH unsaved edits in the one PATCH',
+    ).toEqual({ task_failed: { notify: false }, task_started: { notify: true } })
+    expect(retried?.base_revision, '§9.2: base_revision is the stored revision (0)').toBe(0)
+    // §1509: Retry succeeds → "Saved".
+    expect(await screen.findByText('Saved', {}, { timeout: 2000 }), '§1509: the Retry lands on "Saved"').not.toBeNull()
+  })
 })
 
 describe('§9.1 unreadable file — confirm before replacing', () => {
