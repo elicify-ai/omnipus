@@ -10,11 +10,11 @@
 
 import { detectFormat, read } from 'javascript-excel/read'
 import type { Cell, CellValue, Color, ExcelWarning, Font, Style, Workbook } from 'javascript-excel'
-import { isExcelError, resolveColor } from 'javascript-excel'
-import { FORMULA_BUDGET_MS, decodeA1, fillMissingFormulaResults, formulaDisplayText } from './xlsxFormulaFill'
+import { isDataLossWarning, isExcelError, resolveColor } from 'javascript-excel'
+import { FORMULA_BUDGET_MS, createWorkbookCalculation, decodeA1, formulaDisplayText } from './xlsxFormulaFill'
 import type { FormulaTextReason, XlsxCellInput, XlsxWorkbookInput } from './xlsxFormulaFill'
-import { applyColourRules, isDrawnRule } from './xlsxColourRules'
-import type { CellColours, CellPaint, ColourCell, ColourRule } from './xlsxColourRules'
+import { UNAVAILABLE, applyColourRules, areasOf, isDrawnRule } from './xlsxColourRules'
+import type { Area, CellColours, CellPaint, ColourCell, ColourRule, SkipReason, Value } from './xlsxColourRules'
 import { readPackageParts } from './xlsxPackageParts'
 import type { ChartPlacement, ConditionalRule, DifferentialStyle } from './xlsxPackageParts'
 
@@ -76,7 +76,8 @@ export function problemForCode(code: string): XlsxProblem {
   return 'unknown'
 }
 
-/** Maps what javascript-excel's `read` threw to one honest problem. */
+/** Maps what javascript-excel's `read` threw to one honest problem. 'unknown'
+ *  means the error says nothing about the file (prepareXlsx rethrows it). */
 export async function classifyReadError(err: unknown, bytes: Uint8Array): Promise<XlsxProblem> {
   if (bytes.byteLength === 0) return 'empty'
   if (!isExcelError(err)) return 'unknown'
@@ -90,6 +91,7 @@ export async function classifyReadError(err: unknown, bytes: Uint8Array): Promis
 }
 
 const RULE_WORDS: Readonly<Record<string, string>> = {
+  colorScale: 'colour scales',
   dataBar: 'data bars',
   iconSet: 'icon sets',
   top10: 'top and bottom rules',
@@ -109,8 +111,35 @@ const RULE_WORDS: Readonly<Record<string, string>> = {
 }
 
 function ruleWords(rule: Pick<ColourRule, 'kind' | 'operator'>): string {
-  if (rule.kind === 'cellIs') return `"${rule.operator ?? 'cell value'}" rules`
-  return RULE_WORDS[rule.kind] ?? `${rule.kind} rules`
+  // "dataBar (extension)", "colorScale (unreadable)": the words of the kind.
+  const kind = rule.kind.replace(/ \(.*\)$/, '')
+  if (kind === 'cellIs') return `"${rule.operator ?? 'cell value'}" rules`
+  return RULE_WORDS[kind] ?? `${kind} rules`
+}
+
+/** Notice lines for colour rules that are drawn in kind but not in full. */
+const SKIP_TEXT: Readonly<Record<SkipReason | 'blanks', string>> = {
+  'unsupported-operand': 'Some colour rules compare with a formula this preview cannot work out, so they are not shown.',
+  'unsupported-stop': 'Some colour scales use a formula threshold this preview cannot work out, so they are not shown.',
+  'unavailable-operand':
+    'Some colour rules depend on cells whose value is not known here (errors, or formulas shown as text), so those cells are not coloured.',
+  blanks: 'Colour rules on empty cells of very large ranges are not shown.',
+}
+
+/** Notice text for warnings that mean the reader lost data (javascript-excel's
+ *  isDataLossWarning), by code. UNSUPPORTED_PART has its own lines. */
+const DATA_LOSS_WORDS: Readonly<Partial<Record<string, string>>> = {
+  INVALID_SHARED_STRING: 'text',
+  MISSING_PART: 'parts of the file',
+  BROKEN_OPTIONAL_PART: 'parts of the file',
+  CELL_OUT_OF_BOUNDS: 'cells',
+  INVALID_CELL_REF: 'cells',
+  DUPLICATE_CELL: 'cells',
+  SHARED_FORMULA_UNRESOLVED: 'formulas',
+  ROWS_TRUNCATED: 'rows',
+  NON_FINITE_NUMBER: 'numbers',
+  HYPERLINK_RANGE_REDUCED: 'links',
+  HYPERLINK_DROPPED: 'links',
 }
 
 export interface FormulaSummary {
@@ -187,6 +216,7 @@ export function toFormulaInput(workbook: Workbook<Cell>): XlsxWorkbookInput {
       })
       return { name: sheet.name, cells, usedRows: sheet.rows.length, usedCols, definedNames: local[si] }
     }),
+    date1904: workbook.date1904 === true,
   }
 }
 
@@ -235,22 +265,70 @@ export function toColourRule(rule: ConditionalRule, dxfs: readonly DifferentialS
   return base
 }
 
-/** One sheet's cells for piece 2: every cell of the used range with a value
- *  (blank ones as null), except formula cells that show their formula text:
- *  their value is not known, so no rule colours them. */
-function colourCells(rows: ReadonlyArray<ReadonlyArray<Cell | undefined> | undefined>, formulaText: ReadonlySet<string>): ColourCell[] {
-  const out: ColourCell[] = []
-  const width = rows.reduce((m, row) => Math.max(m, row?.length ?? 0), 0)
-  for (let r = 0; r < rows.length; r++) {
-    for (let c = 0; c < width; c++) {
-      const ref = encodeA1(r, c)
-      if (formulaText.has(ref)) continue
-      const { value, error, opaque } = scalarOf(rows[r]?.[c]?.value)
-      if (error !== undefined || opaque) continue
-      out.push({ ref, value: value ?? null })
+/** Most empty cells one sheet's greater/less-than rules may colour. Empty
+ *  cells compare as 0, so a rule over a big empty range would otherwise make
+ *  one colour entry per empty cell. Past it, the notice says so. */
+export const MAX_COLOURED_BLANKS = 200_000
+
+type Rows = ReadonlyArray<ReadonlyArray<Cell | undefined> | undefined>
+
+/** A cell's value for piece 2: null for a blank, UNAVAILABLE when it is not
+ *  known (an error value, an object value, or a formula showing its text). */
+function colourValue(cell: Cell | undefined, ref: string, formulaText: ReadonlySet<string>): Value | typeof UNAVAILABLE {
+  if (!cell) return null
+  if (formulaText.has(ref)) return UNAVAILABLE
+  const { value, error, opaque } = scalarOf(cell.value)
+  if (error !== undefined || opaque) return UNAVAILABLE
+  return value ?? null
+}
+
+function inAreas(areas: readonly Area[], r: number, c: number): boolean {
+  return areas.some((a) => r >= a.r1 && r <= a.r2 && c >= a.c1 && c <= a.c2)
+}
+
+/** One sheet's cells for piece 2: only the cells the rules cover. Cells the
+ *  sheet holds are visited sparsely (never the whole used rectangle); empty
+ *  cells are added only inside greater/less-than rules, up to
+ *  MAX_COLOURED_BLANKS. Rule operands that point elsewhere are read through
+ *  valueAt, from the sheet itself. */
+function colourInput(rows: Rows, rules: readonly ColourRule[], formulaText: ReadonlySet<string>) {
+  const areas = rules.filter(isDrawnRule).flatMap((rule) => areasOf(rule.sqref))
+  const cells: ColourCell[] = []
+  const seen = new Set<number>()
+  const add = (r: number, c: number, cell: Cell | undefined) => {
+    const ref = encodeA1(r - 1, c - 1)
+    const value = colourValue(cell, ref, formulaText)
+    cells.push(value === UNAVAILABLE ? { ref, unavailable: true } : { ref, value })
+    seen.add(r * 16_384 + c)
+  }
+  rows.forEach((row, ri) => {
+    row?.forEach((cell, ci) => {
+      if (cell && inAreas(areas, ri + 1, ci + 1)) add(ri + 1, ci + 1, cell)
+    })
+  })
+
+  const usedRows = rows.length
+  const usedCols = rows.reduce((m, row) => Math.max(m, row?.length ?? 0), 0)
+  let blanks = 0
+  let blanksLeftOut = false
+  for (const rule of rules) {
+    if (rule.kind !== 'cellIs' || !isDrawnRule(rule)) continue
+    for (const a of areasOf(rule.sqref)) {
+      for (let r = a.r1; r <= Math.min(a.r2, usedRows) && !blanksLeftOut; r++) {
+        for (let c = a.c1; c <= Math.min(a.c2, usedCols); c++) {
+          if (seen.has(r * 16_384 + c)) continue
+          if (++blanks > MAX_COLOURED_BLANKS) {
+            blanksLeftOut = true
+            break
+          }
+          add(r, c, undefined)
+        }
+      }
     }
   }
-  return out
+
+  const valueAt = (row: number, col: number) => colourValue(rows[row - 1]?.[col - 1], encodeA1(row - 1, col - 1), formulaText)
+  return { cells, valueAt, blanksLeftOut }
 }
 
 // The writer of the file's colours into the workbook model. The colours are
@@ -280,25 +358,33 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
   let workbook: Workbook<Cell>
   let warnings: ExcelWarning[]
   try {
-    ;({ workbook, warnings } = await read(bytes, READ_OPTIONS))
+    ;({ workbook, warnings } = await read(bytes, { ...READ_OPTIONS, signal: options.signal }))
   } catch (err) {
-    throw new XlsxPreviewError(await classifyReadError(err, bytes), { cause: err })
+    if (options.signal?.aborted) throw err
+    const problem = await classifyReadError(err, bytes)
+    // An error that says nothing about the file goes on as itself, so the
+    // preview logs it and offers Retry.
+    if (problem === 'unknown') throw err
+    throw new XlsxPreviewError(problem, { cause: err })
   }
 
   options.signal?.throwIfAborted()
 
-  // Piece 1, sheet by sheet, under one budget for the whole workbook.
-  const clock = options.clock ?? (() => performance.now())
-  const budgetMs = options.budgetMs ?? FORMULA_BUDGET_MS
+  // Piece 1, sheet by sheet, as one calculation: a cell another sheet needed
+  // is calculated once and shows the same value everywhere, and one budget
+  // covers the whole workbook (it starts with the calculation, not with
+  // turning the workbook into its input).
   const input = toFormulaInput(workbook)
-  // The budget covers calculation, not turning the workbook into its input.
-  const started = clock()
+  const calculation = createWorkbookCalculation(input, {
+    budgetMs: options.budgetMs ?? FORMULA_BUDGET_MS,
+    clock: options.clock ?? (() => performance.now()),
+  })
   const out = cowWriter(workbook)
   const summary: FormulaSummary = { calculated: 0, formulaText: {}, stoppedAt: null, unsupportedFunctions: [] }
   const unsupported = new Set<string>()
   const formulaTextBySheet: Array<Set<string>> = []
   workbook.sheets.forEach((sheet, si) => {
-    const filled = fillMissingFormulaResults(input, sheet.name, { budgetMs: budgetMs - (clock() - started), clock })
+    const filled = calculation.fillSheet(sheet.name)
     for (const [ref, value] of Object.entries(filled.values)) {
       const at = decodeA1(ref)
       if (!at) continue
@@ -321,10 +407,22 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
   summary.unsupportedFunctions = [...unsupported].sort()
 
   const notShown: string[] = []
+  const lost = new Set<string>()
   for (const w of warnings) {
-    if (w.code !== 'UNSUPPORTED_PART') continue
-    const line = /VBA|macro/i.test(w.message) ? 'Macros in this workbook are not run.' : w.message
-    if (!notShown.includes(line)) notShown.push(line)
+    if (w.code === 'UNSUPPORTED_PART') {
+      const line = /VBA|macro/i.test(w.message) ? 'Macros in this workbook are not run.' : w.message
+      if (!notShown.includes(line)) notShown.push(line)
+    } else if (isDataLossWarning(w)) {
+      lost.add(DATA_LOSS_WORDS[w.code] ?? 'some content')
+    }
+  }
+  if (lost.size > 0) {
+    // Said first, and plainly: what looks empty may not be, and results
+    // calculated here may have used the missing values.
+    console.error('Excel preview: the reader lost data from this workbook', warnings.filter((w) => isDataLossWarning(w)))
+    notShown.unshift(
+      `Parts of this workbook could not be read (${[...lost].join(', ')}), so some cells may look empty and results calculated in this preview may be wrong. Open the file in Excel to see all of it.`,
+    )
   }
 
   options.signal?.throwIfAborted()
@@ -337,13 +435,18 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
     charts = parts.charts
     const filledBook = out.result()
     const undrawn = new Set<string>()
+    const skipped = new Set<SkipReason | 'blanks'>()
     workbook.sheets.forEach((sheet, si) => {
       const rules = (parts.rules.get(sheet.name) ?? []).map((rule) => toColourRule(rule, parts.dxfs, workbook))
       rules.filter((rule) => !isDrawnRule(rule)).forEach((rule) => undrawn.add(ruleWords(rule)))
       // Called for every sheet, rules or not, so the order read → piece 1 →
       // piece 2 holds for each; the cells are only gathered when needed.
-      const cells = rules.length > 0 ? colourCells(filledBook.sheets[si].rows, formulaTextBySheet[si]) : []
-      const colours: CellColours = applyColourRules(rules, cells)
+      const given = rules.length > 0 ? colourInput(filledBook.sheets[si].rows, rules, formulaTextBySheet[si]) : null
+      if (given?.blanksLeftOut) skipped.add('blanks')
+      const colours: CellColours = applyColourRules(rules, given?.cells ?? [], {
+        valueAt: given?.valueAt,
+        onSkipped: (_rule, why) => skipped.add(why),
+      })
       for (const [ref, paint] of Object.entries(colours)) {
         const at = decodeA1(ref)
         if (!at) continue
@@ -351,6 +454,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
       }
     })
     if (undrawn.size > 0) notShown.push(`Some conditional formatting is not shown: ${[...undrawn].join(', ')}.`)
+    for (const why of skipped) notShown.push(SKIP_TEXT[why])
   } catch (err) {
     // A closed preview is not a file problem.
     if (options.signal?.aborted) throw err

@@ -52,6 +52,25 @@ export interface ColourRule {
 export interface ColourCell {
   ref: string
   value?: number | string | boolean | null
+  /** The value is not known here (an error value, or a formula that shows its
+   *  text): the cell is never coloured, and a rule comparing with it matches
+   *  nothing. A blank is different: it compares as 0. */
+  unavailable?: boolean
+}
+
+/** What valueAt returns for a cell whose value is not known. */
+export const UNAVAILABLE: unique symbol = Symbol('unavailable cell value')
+
+/** Why a rule, or part of it, was not drawn although its kind is (X-9). */
+export type SkipReason = 'unsupported-operand' | 'unsupported-stop' | 'unavailable-operand'
+
+export interface ColourRuleOptions {
+  /** The value of any cell of the sheet (1-based), for rule operands that
+   *  refer to cells not passed in `cells`: null for a blank, UNAVAILABLE for a
+   *  value not known here. Default: looked up in `cells`. */
+  valueAt?: (row: number, col: number) => Value | typeof UNAVAILABLE
+  /** Called for each rule that could not be drawn, or not for every cell. */
+  onSkipped?: (rule: ColourRule, why: SkipReason) => void
 }
 
 export interface CellPaint {
@@ -84,9 +103,9 @@ export function resolveIndexedColour(index: number, indexedColors?: readonly str
   return resolveColor({ indexed: index }, { indexedColors }).slice(2)
 }
 
-type Value = number | string | boolean | null
+export type Value = number | string | boolean | null
 
-interface Area {
+export interface Area {
   r1: number
   c1: number
   r2: number
@@ -111,7 +130,7 @@ function decode(ref: string): { r: number; c: number } | null {
 
 /** The areas of an sqref. Whole columns ("B:B") and whole rows ("3:5") reach
  *  to the end of the sheet; only cells passed in are ever coloured. */
-function areasOf(sqref: string): Area[] {
+export function areasOf(sqref: string): Area[] {
   const out: Area[] = []
   for (const part of sqref.trim().split(/\s+/)) {
     const ref = part.replace(/\$/g, '').toUpperCase()
@@ -180,13 +199,22 @@ interface Located {
   r: number
   c: number
   value: Value
+  unavailable: boolean
 }
 
-function colourScalePaint(rule: ColourRule, cells: Located[]): Map<string, CellPaint> | null {
+type Skip = (why: SkipReason) => void
+
+function colourScalePaint(rule: ColourRule, cells: Located[], skip: Skip): Map<string, CellPaint> | null {
   const stops = rule.cfvo ?? []
   const colours = rule.colours ?? []
-  if (stops.length < 2 || colours.length !== stops.length || colours.some((c) => !c.rgb || !HEX6.test(c.rgb))) return null
+  if (stops.length < 2 || colours.length !== stops.length || colours.some((c) => !c.rgb || !HEX6.test(c.rgb))) {
+    skip('unsupported-stop')
+    return null
+  }
   const areas = areasOf(rule.sqref)
+  // A cell whose value is not known may be the scale's lowest or highest
+  // value, so every colour of the scale could differ from Excel's.
+  if (cells.some((x) => x.unavailable && inAreas(areas, x.r, x.c))) skip('unavailable-operand')
   const numeric = cells.filter((x) => typeof x.value === 'number' && inAreas(areas, x.r, x.c)) as Array<Located & { value: number }>
   const out = new Map<string, CellPaint>()
   if (numeric.length === 0) return out
@@ -194,6 +222,10 @@ function colourScalePaint(rule: ColourRule, cells: Located[]): Map<string, CellP
   const min = sorted[0]
   const max = sorted[sorted.length - 1]
   const thresholds: number[] = []
+  const unsupportedStop = () => {
+    skip('unsupported-stop')
+    return null
+  }
   for (const stop of stops) {
     const val = numberOf(stop.val)
     switch (stop.type) {
@@ -206,19 +238,19 @@ function colourScalePaint(rule: ColourRule, cells: Located[]): Map<string, CellP
       case 'num':
       case 'formula':
         // A formula stop is drawn only when it is a plain number.
-        if (val === undefined) return null
+        if (val === undefined) return unsupportedStop()
         thresholds.push(val)
         break
       case 'percent':
-        if (val === undefined) return null
+        if (val === undefined) return unsupportedStop()
         thresholds.push(min + ((max - min) * val) / 100)
         break
       case 'percentile':
-        if (val === undefined) return null
+        if (val === undefined) return unsupportedStop()
         thresholds.push(percentileInc(sorted, val))
         break
       default:
-        return null
+        return unsupportedStop()
     }
   }
   const rgbs = colours.map((c) => rgbOf(c.rgb as string))
@@ -240,25 +272,42 @@ function colourScalePaint(rule: ColourRule, cells: Located[]): Map<string, CellP
   return out
 }
 
-/** The operand of a cellIs rule for one cell: a constant or one cell
- *  reference on the same sheet, whose relative parts move with the cell,
- *  measured from the rule's first cell. */
-function operandFor(text: string, byKey: Map<number, Located>, origin: { r: number; c: number }, at: { r: number; c: number }): Value | undefined {
+type ValueAt = (row: number, col: number) => Value | typeof UNAVAILABLE
+
+/** A cellIs operand the preview understands: a constant, or one cell
+ *  reference on the same sheet whose relative parts move with the cell,
+ *  measured from the rule's first cell. Anything else (a function, a range,
+ *  another sheet) is null: the rule is not drawn and the notice says so. */
+type Operand = { constant: Value } | { ref: RegExpExecArray }
+
+function parseOperand(text: string): Operand | null {
   const t = text.trim().replace(/^=/, '')
-  if (NUMBER.test(t)) return Number(t)
-  if (/^"(?:[^"]|"")*"$/.test(t)) return t.slice(1, -1).replace(/""/g, '"')
-  if (/^(TRUE|FALSE)$/i.test(t)) return t.toUpperCase() === 'TRUE'
+  if (NUMBER.test(t)) return { constant: Number(t) }
+  if (/^"(?:[^"]|"")*"$/.test(t)) return { constant: t.slice(1, -1).replace(/""/g, '"') }
+  if (/^(TRUE|FALSE)$/i.test(t)) return { constant: t.toUpperCase() === 'TRUE' }
   const m = OPERAND_REF.exec(t)
-  if (!m) return undefined
+  return m ? { ref: m } : null
+}
+
+/** The operand's value for one cell; undefined when the reference moves off
+ *  the sheet, UNAVAILABLE when the referenced value is not known. */
+function operandFor(operand: Operand, valueAt: ValueAt, origin: { r: number; c: number }, at: { r: number; c: number }): Value | typeof UNAVAILABLE | undefined {
+  if ('constant' in operand) return operand.constant
+  const m = operand.ref
   const col = colNumber(m[2]) + (m[1] === '$' ? 0 : at.c - origin.c)
   const row = Number(m[4]) + (m[3] === '$' ? 0 : at.r - origin.r)
   if (row < 1 || col < 1) return undefined
-  return byKey.get(row * 16_384 + col)?.value ?? null
+  return valueAt(row, col)
 }
 
-function cellIsPaint(rule: ColourRule, cells: Located[], byKey: Map<number, Located>): Map<string, CellPaint> | null {
-  const operand = rule.formulae?.[0]
-  if (!DRAWN_OPERATORS.includes(rule.operator ?? '') || operand === undefined) return null
+function cellIsPaint(rule: ColourRule, cells: Located[], valueAt: ValueAt, skip: Skip): Map<string, CellPaint> | null {
+  const text = rule.formulae?.[0]
+  if (!DRAWN_OPERATORS.includes(rule.operator ?? '') || text === undefined) return null
+  const operand = parseOperand(text)
+  if (operand === null) {
+    skip('unsupported-operand')
+    return null
+  }
   const paint: CellPaint = {}
   if (rule.fill && HEX6.test(rule.fill)) paint.fill = rule.fill.toUpperCase()
   if (rule.font && HEX6.test(rule.font)) paint.font = rule.font.toUpperCase()
@@ -266,15 +315,23 @@ function cellIsPaint(rule: ColourRule, cells: Located[], byKey: Map<number, Loca
   const out = new Map<string, CellPaint>()
   if (areas.length === 0) return out
   const origin = { r: areas[0].r1, c: areas[0].c1 }
+  let unavailable = false
   for (const cell of cells) {
-    if (!inAreas(areas, cell.r, cell.c)) continue
-    const rhs = operandFor(operand, byKey, origin, cell)
+    if (cell.unavailable || !inAreas(areas, cell.r, cell.c)) continue
+    const rhs = operandFor(operand, valueAt, origin, cell)
     if (rhs === undefined) continue
+    if (rhs === UNAVAILABLE) {
+      // Excel compares with a value we do not have: no colour, and the
+      // notice says some cells are not coloured.
+      unavailable = true
+      continue
+    }
     const d = compare(cell.value, rhs)
     const match =
       rule.operator === 'greaterThan' ? d > 0 : rule.operator === 'greaterThanOrEqual' ? d >= 0 : rule.operator === 'lessThan' ? d < 0 : d <= 0
     if (match) out.set(cell.ref, paint)
   }
+  if (unavailable) skip('unavailable-operand')
   return out
 }
 
@@ -282,24 +339,32 @@ function cellIsPaint(rule: ColourRule, cells: Located[], byKey: Map<number, Loca
  * The cell colours the sheet's colour-scale and greater/less-than rules give,
  * in priority order with stopIfTrue. Pure.
  */
-export function applyColourRules(rules: readonly ColourRule[], cells: readonly ColourCell[]): CellColours {
+export function applyColourRules(rules: readonly ColourRule[], cells: readonly ColourCell[], options: ColourRuleOptions = {}): CellColours {
   const located: Located[] = []
   const byKey = new Map<number, Located>()
   for (const cell of cells) {
     const at = decode(cell.ref)
     if (!at) continue
-    const entry = { ref: cell.ref, r: at.r, c: at.c, value: cell.value ?? null }
+    const unavailable = cell.unavailable === true
+    const entry = { ref: cell.ref, r: at.r, c: at.c, value: unavailable ? null : (cell.value ?? null), unavailable }
     located.push(entry)
     byKey.set(at.r * 16_384 + at.c, entry)
   }
+  const valueAt: ValueAt =
+    options.valueAt ??
+    ((row, col) => {
+      const entry = byKey.get(row * 16_384 + col)
+      return entry?.unavailable ? UNAVAILABLE : (entry?.value ?? null)
+    })
 
   const ordered = [...rules].sort((a, b) => a.priority - b.priority)
   const result: CellColours = {}
   const stopped = new Set<string>()
   for (const rule of ordered) {
+    const skip: Skip = (why) => options.onSkipped?.(rule, why)
     let paint: Map<string, CellPaint> | null = null
-    if (rule.kind === 'colorScale') paint = colourScalePaint(rule, located)
-    else if (rule.kind === 'cellIs') paint = cellIsPaint(rule, located, byKey)
+    if (rule.kind === 'colorScale') paint = colourScalePaint(rule, located, skip)
+    else if (rule.kind === 'cellIs') paint = cellIsPaint(rule, located, valueAt, skip)
     if (paint === null) continue
     for (const [ref, p] of paint) {
       if (stopped.has(ref)) continue

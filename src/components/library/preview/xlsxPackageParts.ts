@@ -293,8 +293,16 @@ function parseRules(sheetXml: string): ConditionalRule[] {
   const rules: ConditionalRule[] = []
   for (const cf of byLocalName(doc, 'conditionalFormatting')) {
     // x14 extension blocks (Excel 2010 data bars and the like) use another
-    // namespace and another shape; they are not drawn (X-9).
-    if (cf.namespaceURI !== mainNs) continue
+    // namespace and another shape. They are not drawn, but they are listed,
+    // so the "not shown" notice names them (X-9).
+    if (cf.namespaceURI !== mainNs) {
+      const extSqref = byLocalName(cf, 'sqref')[0]?.textContent ?? ''
+      for (const rule of childrenByLocalName(cf, 'cfRule')) {
+        const priority = Number(rule.getAttribute('priority') ?? Number.MAX_SAFE_INTEGER)
+        rules.push({ type: `${rule.getAttribute('type') ?? 'unknown'} (extension)`, priority, sqref: extSqref })
+      }
+      continue
+    }
     const sqref = cf.getAttribute('sqref') ?? ''
     for (const rule of childrenByLocalName(cf, 'cfRule')) {
       const type = rule.getAttribute('type') ?? ''
