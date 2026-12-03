@@ -61,8 +61,12 @@ type ItemKind interface {
 	// Catalog lists the exportable items of this kind on this install.
 	Catalog(h Host) ([]CatalogItem, error)
 	// Dependencies lists the optional dependencies of chosen items (skills and
-	// MCP servers follow agents; a workspace's team members). The resolver
-	// resolves returned refs again until nothing new appears (B6 R1).
+	// MCP servers follow agents; a workspace's team members). I24: chosen is
+	// the whole frontier (every ref added in the last round, of any kind,
+	// agents included) and every registered kind is asked; a kind answers
+	// only for the refs it knows how to consume and ignores the rest. The
+	// resolver asks again with the refs returned until nothing new appears
+	// (B6 R1, R2 closure).
 	Dependencies(h Host, chosen []ElementRef) ([]ElementRef, error)
 	// Owned lists the owned parts of owner for the include options in types
 	// (memory of an agent; files, knowledge of a workspace).
@@ -82,7 +86,7 @@ type ItemKind interface {
 	// preview line and plan (upload preview and apply prepare; writes nothing)
 
 	// Plan plans the import of this kind's elements: journal items with
-	// Identity, Fingerprint, Target, TargetRevision and Added filled in (W1),
+	// Identity, Fingerprint, Target, TargetRevision and Receipts filled in (W1),
 	// preview rows, warnings, this kind's part of the rename map and of the
 	// join targets, disclosures. It runs after the agents' plan, in Order,
 	// and reads h.Run() for Mode, Decisions and TargetOf.
@@ -99,13 +103,16 @@ type ItemKind interface {
 	// Publish makes the item visible; a no-op when Write already published.
 	Publish(ctx context.Context, h Host, it *JournalItem) error
 	// Undo is the ONE undo, used live and at start-up; idempotent; it
-	// checkpoints undone (W6). It acts only on an item the import owns
-	// (S8 O1–O3), whatever was edited since: under UndoAutomatic every owned
-	// item is removed (add) or restored from its before-image (replace,
-	// merge); under UndoPerson ("Undo this import", founder Q128: the whole
-	// import, never one item) an owned item whose
-	// content differs from WrittenFingerprint is kept and listed. An item the
-	// import does not own is never touched (r3 I4).
+	// checkpoints undone (W6). It acts only on an item the import owns (S8
+	// P1–P4). Under UndoAutomatic (U1) every owned item is removed (add) or
+	// restored from its before-image (replace, in-place merge), whatever was
+	// edited since; a merge removes only its receipt log's done entries.
+	// Under UndoPerson ("Undo this import", founder Q128: the whole import,
+	// never one item) the loop has already decided undo or kept (U2), and
+	// h.Run().Guard is set: every destructive call runs CheckUndoParts, Mark
+	// and the call inside the store's own lock in one hold (U2a); a
+	// difference returns ErrChangedSinceApproval with nothing removed. An
+	// item the import does not own is never touched (r3 I4).
 	Undo(ctx context.Context, h Host, it JournalItem) error
 	// Present reports that the item is owned by the import and its step is
 	// complete (for a phase item: that phase's result) (r3 I5).
@@ -123,8 +130,27 @@ type BatchWriter interface {
 // owners whether or not an item of it travelled (r3 I7; agent memory). The
 // loop calls CleanOwned for every owner the import created whose type is in
 // the kind's OwnerTypes, right before that owner is undone; idempotent.
+// guard is nil under UndoAutomatic; under UndoPerson the cleaner runs the
+// U2a steps with it inside its store's lock before removing anything (I38).
 type OwnedCleaner interface {
-	CleanOwned(ctx context.Context, h Host, owner ElementRef, ownerTarget string) error
+	CleanOwned(ctx context.Context, h Host, owner ElementRef, ownerTarget string, guard *UndoGuard) error
+}
+
+// ChangeChecker is implemented by a kind whose owned items person undo may
+// remove (I30). Changed is read-only: it builds the item's current footprint
+// parts (U2f) and compares them with the owner's Baseline (U2g). It returns
+// the parts it saw, which the decide pass persists as the item's Approved
+// (I37), and a plain reason when something changed.
+//
+// I39: the footprint of an owner (workspace, agent) covers everything the
+// real inverse cascade deletes, stores outside the owner's directory included
+// (tasks, channel bindings, cron jobs, sessions, mailboxes, profile, media for
+// a workspace; sessions, cron jobs, grants for an agent), built from the same
+// matcher functions the cascade stages use; a parity test keeps the two in
+// step (U2b). A kind without ChangeChecker is kept by person undo, never
+// silently destroyed.
+type ChangeChecker interface {
+	Changed(ctx context.Context, h Host, it JournalItem) (changed bool, reason string, parts UndoParts, err error)
 }
 
 // AfterCommitter is implemented by a kind that has a best-effort step after
@@ -142,7 +168,7 @@ type KindInfo struct {
 	Prefix        string   // package path prefix, e.g. "omnipus/skills/"
 	MaxFileBytes  int64    // per-file cap for the files of an element of this kind (r3 I10; agent files keep 1 MiB)
 	MaxPerBundle  int      // most elements of this kind in one bundle; 0 = no own limit (B6 R7; too_many_elements)
-	OwnerTypes    []string // non-empty = owned kind
+	OwnerTypes    []string // non-empty = owned kind (I36: agent_memory is owned by agent and workspace); empty = root-eligible (R1)
 	Order         int      // display and manifest order group
 	WritePhase    int      // phase of Write (table S9)
 	Phases        []int    // B6 R2: every phase Write runs in, one JournalItem per phase with the same Ref; empty = [WritePhase]

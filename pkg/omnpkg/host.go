@@ -10,6 +10,7 @@ package omnpkg
 import (
 	"context"
 	"errors"
+	"io"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -25,14 +26,17 @@ type Host interface {
 	// D-E4 layer 1).
 	RunningConfig() *config.Config
 	// UpdateConfig changes the config through the gateway's one config
-	// writer (safeUpdateConfigJSON under configMu).
-	UpdateConfig(fn func(*config.Config) error) error
+	// writer (safeUpdateConfigJSON under configMu). The result says whether
+	// the save happened (I29, B4 R8): done when saved even if the in-memory
+	// refresh failed, none when the file was left as it was, else unknown.
+	UpdateConfig(fn func(*config.Config) error) (WriteResult, error)
 	// ReconcileMCP applies the MCP server config to the running servers.
 	ReconcileMCP() error
 	// CredentialNames lists the stored credential names (never values).
 	CredentialNames() ([]string, error)
-	// DeleteCredentials removes the named credentials.
-	DeleteCredentials(names []string) error
+	// DeleteCredentials removes the named credentials (I29: Persistence of
+	// the credential store write).
+	DeleteCredentials(names []string) (WriteResult, error)
 	// AgentRecord returns the stored record JSON of agent id (as
 	// ExportSource.AgentRecord).
 	AgentRecord(id string) ([]byte, error)
@@ -45,8 +49,8 @@ type Host interface {
 	// copy (B6 r4 RQ1).
 	IsCoreAgent(id string) bool
 	// RemoveSkillGrants removes slug from every agent's skill grants (the
-	// existing delete grant editor).
-	RemoveSkillGrants(slug string) error
+	// existing delete grant editor; I29: Persistence of that config write).
+	RemoveSkillGrants(slug string) (WriteResult, error)
 	// Workspaces holds the workspace services only the gateway can run.
 	Workspaces() WorkspaceAccess
 	// Run is the facts of this request (r3 I1); never nil. The gateway
@@ -56,6 +60,25 @@ type Host interface {
 	// Checkpoint persists it in the import journal: the journal file written
 	// atomically, the file and its folder synced (r3 I2, write-ahead W4/W6).
 	Checkpoint(it *JournalItem) error
+}
+
+// Persistence is what a Host method that writes install state reports about
+// its own write (I29; base S4 "write evidence comes from the operation"). A
+// kind records it and never reads running state to decide whether its own
+// write persisted.
+type Persistence string
+
+const (
+	PersistenceNone    Persistence = "none"    // nothing was written (E2)
+	PersistenceDone    Persistence = "done"    // the write is on disk (E1); a refresh error after the save is still done
+	PersistenceUnknown Persistence = "unknown" // the method cannot say (E3)
+)
+
+// WriteResult is the outcome of a Host write: its Persistence and the
+// revision (or entry hash) the write produced, "" when there is none.
+type WriteResult struct {
+	Persistence Persistence
+	Revision    string
 }
 
 // Operations a RunContext describes (RunContext.Op).
@@ -83,7 +106,52 @@ type RunContext struct {
 	Mode       string              // import side: new, replace, merge
 	Decisions  map[string]Decision // import side: by bundle ref
 	Targets    TargetLookup        // import side: every planned item and agent
-	UndoPolicy string              // UndoAutomatic or UndoPerson
+	UndoPolicy string              // UndoAutomatic or UndoPerson; on recovery read from the journal (J3)
+	// Private is this run's private folder (I23); never nil. Import: the
+	// staging folder's private/ (the boot Host reopens it from the journal);
+	// review and export: a per-request temp folder the loop removes.
+	Private PrivateStore
+	// Guard is the person-undo guard (I38, U2a) for the item being undone;
+	// nil under UndoAutomatic and outside undo. Undo keeps its signature and
+	// reads it here.
+	Guard *UndoGuard
+}
+
+// Receipts is the ReceiptLog of it, named by it.Receipts in r.Private (I29).
+func (r *RunContext) Receipts(it *JournalItem) ReceiptLog {
+	return receiptLog{store: r.Private, base: it.Receipts}
+}
+
+// PrivateStore is a run-bound private folder (I23, I29). Names are one safe
+// segment (SafeFileName). Its files are never served, logged, audited or put
+// into a bundle or a row.
+type PrivateStore interface {
+	// Create makes a new file, mode 0600, in the run's 0700 folder; it fails
+	// when the name exists. Close syncs the file and the folder.
+	Create(name string) (io.WriteCloser, error)
+	Open(name string) (io.ReadCloser, error)
+	// Remove deletes name; a missing name is not an error.
+	Remove(name string) error
+	// List returns the names that start with prefix, sorted.
+	List(prefix string) ([]string, error)
+}
+
+// ReceiptLog is the one store for anything that grows (I29): an immutable
+// plan file and numbered immutable done chunks over PrivateStore, never an
+// append. Entries are opaque strings to the log; each kind defines them.
+type ReceiptLog interface {
+	// Plan writes the plan (merge candidates; never proof) once, at W1, as
+	// one immutable file of any size.
+	Plan(entries []string) error
+	// Done writes one immutable numbered chunk of at most
+	// MaxReceiptChunkEntries entries, created AFTER those additions
+	// succeeded, so a chunk on disk is proof even with no checkpoint after it.
+	Done(entries []string) error
+	// Planned returns the plan; nil when no plan was written.
+	Planned() ([]string, error)
+	// Completed returns every done entry, chunks in order. It lists the
+	// store, so a chunk is found even if no checkpoint followed it.
+	Completed() ([]string, error)
 }
 
 // Decision is the person's choice for one bundle item (PackageImportDecision).
