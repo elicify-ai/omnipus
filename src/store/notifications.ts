@@ -17,11 +17,12 @@ import type {
 // and the four §7.2 frames (created, changed, deleted, cleared) both land
 // here, reconciled by ONE ordering rule on `revision`:
 //
-//   1. An upsert (created / changed) applies unless it is older than the
-//      revision the tab holds for that item. An EQUAL revision is the same
-//      saved change (the server bumps the store revision once per change,
-//      §8.4.1), so re-applying it is a no-op in content; only an OLDER
-//      upsert could roll an item back, and that one is refused.
+//   1. An upsert (created / changed) applies only when its revision is
+//      newer than the revision the tab holds for that item. An EQUAL
+//      revision is the same saved change again (the server bumps the store
+//      revision once per change, §8.4.1), a replay, so it changes nothing:
+//      it must not overwrite local state such as an optimistic read
+//      (review gate U12b).
 //   2. A removal (deleted, each id of cleared) removes the item only when the
 //      removal's revision is newer than the item's, so a late old delete
 //      never removes a re-created item; an absent id is a no-op.
@@ -240,8 +241,9 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
       if (s.accepting === false) return s
       const n = frame.notification
       const existing = wireOf(s, n.id)
-      // Rule 1: an upsert older than what the tab holds is refused.
-      if (existing && n.revision < existing.revision) return s
+      // Rule 1: an upsert applies only when newer than what the tab holds;
+      // an older or equal one (a replay) is refused.
+      if (existing && n.revision <= existing.revision) return s
       const item = fromWire(n)
       const byId = { ...s.byId, [n.id]: item }
       const wire = { ...s.wire, [n.id]: n }
