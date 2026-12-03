@@ -232,7 +232,13 @@ export function handleFirstSendFrame(context: FirstSendFrameContext): boolean {
       const abandoned = get().abandonedFirstSendIds.includes(clientId)
       const user = findFirstSendMessage(get().sessionsById[frame.session_id], clientId)
       // Only this tab's abandoned or confirmed first sends bypass normal binding.
-      if (!abandoned && !user?.firstSendStatus) return false
+      // #1836 (team-lead's recommendation pending the founder's answer): a
+      // receipt for another first send never takes over a new chat whose own
+      // first send is still waiting. Falling through, the legacy ack tail
+      // would delete its '__pending' bucket and orphan its pending record, so
+      // its own receipt could no longer confirm it or bind its follow-ups.
+      const waitingNewChat = pending !== null && !pending.sessionId
+      if (!abandoned && !user?.firstSendStatus && !waitingNewChat) return false
       queryClient.invalidateQueries({ queryKey: ['sessions'] })
       return true
     }
