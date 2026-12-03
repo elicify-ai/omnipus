@@ -72,13 +72,25 @@ func splitValuePattern(v string) *regexp.Regexp {
 	return regexp.MustCompile(b.String())
 }
 
+// maskSecretKeys are the JSON and query key names whose values M3 masks.
+const maskSecretKeys = `(?:api_key|apikey|key|token|access_token|refresh_token|secret|password|x-api-key)`
+
 var (
 	// M3 — authentication carriers.
-	maskAuthHeader  = regexp.MustCompile(`(?i)((?:proxy-)?authorization\s*:\s*)[^\r\n]+`)
-	maskAuthScheme  = regexp.MustCompile(`(?i)\b(bearer|basic)(\s+)([A-Za-z0-9._~+/=-]{8,})`)
-	maskJSONSecret  = regexp.MustCompile(`(?i)("(?:api_key|apikey|key|token|access_token|refresh_token|secret|password|x-api-key)"\s*:\s*")[^"]*(")`)
-	maskQuerySecret = regexp.MustCompile(
-		`(?i)(^|[^A-Za-z0-9_-])((?:api_key|apikey|key|token|access_token|refresh_token|secret|password|x-api-key)=)[^&\s"']+`)
+	maskAuthHeader = regexp.MustCompile(`(?i)((?:proxy-)?authorization\s*:\s*)[^\r\n]+`)
+	// The whole token after "Bearer", whatever its length or characters; it
+	// ends at whitespace, a quote or a backslash (so a JSON string stays valid).
+	maskBearer = regexp.MustCompile(`(?i)\b(bearer\s+)[^\s"'\\]+`)
+	// A base64 word after "Basic"; maskBasicToken decides whether it is a
+	// credential or prose.
+	maskBasic = regexp.MustCompile(`(?i)\b(basic)(\s+)([A-Za-z0-9+/]+={0,2})`)
+	// A JSON string value, escapes included (\" does not end it).
+	maskJSONSecret = regexp.MustCompile(`(?i)("` + maskSecretKeys + `"\s*:\s*")(?:[^"\\]|\\.)*(")`)
+	// The same value inside a JSON text that is itself escaped once, as when
+	// a body is quoted inside another string: {\"password\":\"...\"}.
+	maskEscapedJSONSecret = regexp.MustCompile(`(?i)(\\"` + maskSecretKeys + `\\"\s*:\s*\\")(?:[^"\\]|\\[^"])*(\\")`)
+	maskQuerySecret       = regexp.MustCompile(
+		`(?i)(^|[^A-Za-z0-9_-])(` + maskSecretKeys + `=)[^&\s"']+`)
 	// M4 — key-shaped tokens: the existing sk- shape and the JWT shape.
 	maskKeyShaped = regexp.MustCompile(`sk-[A-Za-z0-9][A-Za-z0-9_-]{4,}`)
 	maskJWT       = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
@@ -96,8 +108,9 @@ var (
 //	M1 every registered credential value;
 //	M2 a registered value split by whitespace or a line break;
 //	M3 authentication carriers (Authorization / Proxy-Authorization header
-//	   values, Bearer and Basic tokens, the values of the named JSON and query
-//	   keys);
+//	   values, the whole token after Bearer, a credential-shaped word after
+//	   Basic (maskBasicToken), the values of the named JSON keys — escapes
+//	   included, also inside once-escaped JSON — and query keys);
 //	M4 sk- key shapes and JWTs;
 //	M5 partial echoes anchored on a known key prefix;
 //	M6 runs of 24 or more [A-Za-z0-9_-] characters mixing letters and digits.
@@ -130,8 +143,10 @@ func MaskSecretText(s string) (masked string, ok bool) {
 		}
 	}
 	s = maskAuthHeader.ReplaceAllString(s, "${1}"+maskReplacement)
-	s = maskAuthScheme.ReplaceAllStringFunc(s, maskAuthToken)
+	s = maskBearer.ReplaceAllString(s, "${1}"+maskReplacement)
+	s = maskBasic.ReplaceAllStringFunc(s, maskBasicToken)
 	s = maskJSONSecret.ReplaceAllString(s, "${1}"+maskReplacement+"${2}")
+	s = maskEscapedJSONSecret.ReplaceAllString(s, "${1}"+maskReplacement+"${2}")
 	s = maskQuerySecret.ReplaceAllString(s, "${1}${2}"+maskReplacement)
 	s = maskKeyShaped.ReplaceAllString(s, maskReplacement)
 	s = maskJWT.ReplaceAllString(s, maskReplacement)
@@ -145,15 +160,37 @@ func MaskSecretText(s string) (masked string, ok bool) {
 	return s, true
 }
 
-// maskAuthToken masks the token after "Bearer" or "Basic". A word that only
-// follows the scheme name in prose ("Basic settings") has no digit or token
-// punctuation and is kept, so ordinary sentences are not rewritten.
-func maskAuthToken(match string) string {
-	parts := maskAuthScheme.FindStringSubmatch(match)
-	if len(parts) != 4 || !strings.ContainsAny(parts[3], "0123456789._~+/=-") {
+// maskBasicToken masks the base64 word after "Basic" unless it reads as
+// prose. The narrow rule: the word is masked when it contains a digit, "+",
+// "/" or "=", or mixes lower case with an upper-case letter after its first
+// character (dXNlcjpwYXNz). A lower-case, capitalised or all-capitals word
+// ("Basic settings", "Basic Plan", "Basic HTTP") is kept, so ordinary
+// sentences are not rewritten. A Basic credential in an Authorization or
+// Proxy-Authorization header is masked whole by the header rule before this
+// runs; the residual is an all-letters credential written as prose.
+func maskBasicToken(match string) string {
+	parts := maskBasic.FindStringSubmatch(match)
+	if len(parts) != 4 || !basicCredentialShaped(parts[3]) {
 		return match
 	}
 	return parts[1] + parts[2] + maskReplacement
+}
+
+func basicCredentialShaped(word string) bool {
+	if strings.ContainsAny(word, "0123456789+/=") {
+		return true
+	}
+	lower, innerUpper := false, false
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		switch {
+		case c >= 'a' && c <= 'z':
+			lower = true
+		case c >= 'A' && c <= 'Z' && i > 0:
+			innerUpper = true
+		}
+	}
+	return lower && innerUpper
 }
 
 func hasLetterAndDigit(s string) bool {
