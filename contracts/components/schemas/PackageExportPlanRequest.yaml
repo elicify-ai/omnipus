@@ -1,9 +1,19 @@
 title: PackageExportPlanRequest
 description: >
   Request body of POST /api/v1/packages/export/plan (the export review, epic
-  #1094 slices B1 and B2). Scope "agents" with 1 to 50 distinct agent IDs; no
-  ID, more than 50 or the same ID twice is refused by the server with 400
-  export_selection_invalid (not by this schema).
+  #1094 slices B1 and B2, landing 1 base S5). One selection shape for every
+  entry point (Everything, one workspace, Quick Export, Backup, a hand-picked
+  list). Scope "agents": 1 to 50 distinct agent_ids, no roots. Scope "pick":
+  agent_ids (0 to 50) plus roots of any exportable kind, 1 to 500 in total.
+  Scope "workspace": the same rules as "pick" (a label, so the manifest and
+  the audit say "one workspace"; the page sends one workspace root). Scope
+  "everything": no agent_ids and no roots; every exportable item. Chosen items
+  pull in the items they use; exclude always wins; types turns on owned parts
+  (memory, knowledge, files) of the chosen owners. Refusals are 400
+  export_selection_invalid with details.reason (no_roots, too_many_agents,
+  duplicate_root, too_many_roots, scope_roots_mismatch,
+  root_type_not_exportable, exclude_not_in_selection, owner_missing,
+  built_in_skill), checked by the server, not by this schema.
 type: object
 required:
   - scope
@@ -14,12 +24,41 @@ properties:
     type: string
     enum:
       - agents
-    description: What to review. B1 knows only "agents".
+      - pick
+      - workspace
+      - everything
+    description: What to review (see the schema description).
     example: agents
   agent_ids:
     type: array
-    description: IDs of the agents to review (1 to 50, distinct).
+    description: >
+      IDs of the agents chosen as roots: 1 to 50 for scope agents, 0 to 50 for
+      pick or workspace; must be empty for everything.
     items:
       type: string
     example:
       - 5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c
+  roots:
+    type: array
+    maxItems: 500
+    description: Further chosen items of any exportable kind (pick and workspace only).
+    items:
+      $ref: './PackageElementRef.yaml'
+      x-go-type: PackageElementRef
+  exclude:
+    type: array
+    maxItems: 500
+    description: Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts.
+    items:
+      $ref: './PackageElementRef.yaml'
+      x-go-type: PackageElementRef
+  types:
+    type: array
+    uniqueItems: true
+    description: Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none.
+    items:
+      type: string
+      enum:
+        - memory
+        - knowledge
+        - files

@@ -1,0 +1,612 @@
+package omnpkg_test
+
+// base_interface_shape_test.go — BASE-T00 (epic #1094 landing 1, base spec
+// Part 5 "INTERFACE DONE" item 4; BASE-04, BASE-05, BASE-13). It pins the
+// interface every lane builds against: the Go declarations of Part 1 (by
+// compile-time use and reflection) and the members of the frozen contract of
+// Part 2 in the generated Go and TypeScript types (DBASE-7 examples decode
+// strictly into the generated Go types).
+//
+// Oracle: the spec text (/workspace/logs/1094/spec-base.md r3: Parts 1 and 2
+// and the interface changes I1–I21), with the B6 requests R2, R3, R4, R6, R7,
+// the B3/B5 requests accepted in the interface report, the Chief Architect's
+// base spec check and the ruling of 09:52Z (plan download link) folded in;
+// never read off the implementation. The DBASE-8 consumer examples are Go
+// values built against the declarations (base_interface_examples_test.go).
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+)
+
+// Compile-time use: these assignments fail to compile when a name or a
+// signature of Part 1 changes.
+var (
+	_ func(string) (bool, string)                                                                   = omnpkg.SafeFileName
+	_ func(string) (bool, string)                                                                   = omnpkg.SafePackagePath
+	_ func(omnpkg.ItemKind)                                                                         = omnpkg.RegisterKind
+	_ func() []omnpkg.ItemKind                                                                      = omnpkg.Kinds
+	_ func(string) (omnpkg.ItemKind, bool)                                                          = omnpkg.KindOf
+	_ func(omnpkg.Host, omnpkg.ExportSource, omnpkg.Selection) (*omnpkg.ResolvedSelection, error)   = omnpkg.ResolveSelection
+	_ func([]byte, string, omnpkg.ImportTarget, ...omnpkg.ImportRenames) (*omnpkg.AgentPlan, error) = omnpkg.MapAgentForImport
+	_ func(omnpkg.Host, string, string, int64) (omnpkg.BundleFile, error)                           = omnpkg.CaptureFile
+	_ func(omnpkg.Host, string, []byte, int64) omnpkg.BundleFile                                    = omnpkg.CaptureBytes
+	_ func(string, string) string                                                                   = omnpkg.OwnedSourceID
+)
+
+// methodSet returns "Name signature" for every method of the interface I.
+func methodSet(t *testing.T, iface reflect.Type) []string {
+	t.Helper()
+	require.Equal(t, reflect.Interface, iface.Kind(), "%s must be an interface", iface)
+	out := make([]string, 0, iface.NumMethod())
+	for i := 0; i < iface.NumMethod(); i++ {
+		m := iface.Method(i)
+		out = append(out, m.Name+" "+m.Type.String())
+	}
+	sort.Strings(out)
+	return out
+}
+
+// fieldSet returns "Name type `tag`" for every field of struct s.
+func fieldSet(t *testing.T, s reflect.Type) []string {
+	t.Helper()
+	require.Equal(t, reflect.Struct, s.Kind(), "%s must be a struct", s)
+	out := make([]string, 0, s.NumField())
+	for i := 0; i < s.NumField(); i++ {
+		f := s.Field(i)
+		entry := f.Name + " " + f.Type.String()
+		if tag, ok := f.Tag.Lookup("json"); ok {
+			entry += " json:" + tag
+		}
+		out = append(out, entry)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sorted(in ...string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return out
+}
+
+func TestBaseInterfaceShape(t *testing.T) {
+	t.Run("ItemKind_S3", func(t *testing.T) {
+		require.Equal(t, sorted(
+			"Info func() omnpkg.KindInfo",
+			"Catalog func(omnpkg.Host) ([]omnpkg.CatalogItem, error)",
+			"Dependencies func(omnpkg.Host, []omnpkg.ElementRef) ([]omnpkg.ElementRef, error)",
+			"Owned func(omnpkg.Host, omnpkg.ElementRef, []string) ([]omnpkg.ElementRef, error)",
+			"Collect func(context.Context, omnpkg.Host, []omnpkg.ElementRef) (omnpkg.KindCapture, error)",
+			"Check func(omnpkg.ManifestElement, *omnpkg.Manifest, omnpkg.PayloadSource) error",
+			"Plan func(context.Context, omnpkg.Host, []omnpkg.ManifestElement, omnpkg.PayloadSource, bool) (omnpkg.KindPlan, error)",
+			"Write func(context.Context, omnpkg.Host, *omnpkg.JournalItem, omnpkg.PayloadSource) error",
+			"Publish func(context.Context, omnpkg.Host, *omnpkg.JournalItem) error",
+			"Undo func(context.Context, omnpkg.Host, omnpkg.JournalItem) error",
+			"Present func(context.Context, omnpkg.Host, omnpkg.JournalItem) (bool, error)",
+		), methodSet(t, reflect.TypeOf((*omnpkg.ItemKind)(nil)).Elem()))
+		require.Equal(t, []string{"AfterCommit func(context.Context, omnpkg.Host, omnpkg.JournalItem) error"},
+			methodSet(t, reflect.TypeOf((*omnpkg.AfterCommitter)(nil)).Elem()), "B6 R3 after-commit hook")
+		require.Equal(t, []string{"WriteBatch func(context.Context, omnpkg.Host, []*omnpkg.JournalItem, omnpkg.PayloadSource) error"},
+			methodSet(t, reflect.TypeOf((*omnpkg.BatchWriter)(nil)).Elem()), "r3 I6")
+		require.Equal(t, []string{"CleanOwned func(context.Context, omnpkg.Host, omnpkg.ElementRef, string) error"},
+			methodSet(t, reflect.TypeOf((*omnpkg.OwnedCleaner)(nil)).Elem()), "r3 I7")
+		require.Equal(t, "w1/notes", omnpkg.OwnedSourceID("w1", "notes"), "r3 I14: <owner id>/<local id>")
+	})
+
+	t.Run("KindInfo_KindPlan_KindCapture_S3", func(t *testing.T) {
+		require.Equal(t, sorted(
+			"Type string", "Schema int", "Prefix string", "MaxFileBytes int64",
+			"MaxPerBundle int", // B6 R7
+			"OwnerTypes []string", "Order int", "WritePhase int",
+			"Phases []int", // B6 R2
+			"PublishPhase int", "LabelOne string", "LabelMany string",
+			"IncludeOption string", "ClaimsLeftOut []string", "FreeTextNoun string",
+		), fieldSet(t, reflect.TypeOf(omnpkg.KindInfo{})))
+		require.Equal(t, sorted(
+			"Items []omnpkg.JournalItem", "Rows []omnpkg.ItemRow", "Warnings []omnpkg.Warning",
+			"Renames omnpkg.ImportRenames", "Disclosures []omnpkg.PlanDisclosure",
+			"JoinTargets map[string]string", // B6 R6
+		), fieldSet(t, reflect.TypeOf(omnpkg.KindPlan{})))
+		require.Equal(t, sorted(
+			"Elements []omnpkg.BundleElement", "LeftOut []omnpkg.LeftOutItem",
+			"NeedsSecret []omnpkg.NeedsSecret", "Disclosures []omnpkg.PlanDisclosure",
+			"Rows []omnpkg.ItemRow",
+		), fieldSet(t, reflect.TypeOf(omnpkg.KindCapture{})))
+		require.Equal(t, sorted("Type string", "ID string"), fieldSet(t, reflect.TypeOf(omnpkg.ElementRef{})))
+	})
+
+	t.Run("Host_S4_and_WorkspaceAccess", func(t *testing.T) {
+		require.Equal(t, sorted(
+			"Home func() string",
+			"Actor func() string",
+			"RunningConfig func() *config.Config",
+			"UpdateConfig func(func(*config.Config) error) error",
+			"ReconcileMCP func() error",
+			"CredentialNames func() ([]string, error)",
+			"DeleteCredentials func([]string) error",
+			"AgentRecord func(string) ([]uint8, error)",
+			"AgentHomeDir func(string) (string, error)",
+			"IsBuiltinSkill func(string) bool",
+			"IsCoreAgent func(string) bool", // B6 r4 RQ1
+			"RemoveSkillGrants func(string) error",
+			"Workspaces func() omnpkg.WorkspaceAccess",
+			"Run func() *omnpkg.RunContext",              // r3 I1
+			"Checkpoint func(*omnpkg.JournalItem) error", // r3 I2
+		), methodSet(t, reflect.TypeOf((*omnpkg.Host)(nil)).Elem()))
+		require.Equal(t, sorted(
+			"Op string", "Selection *omnpkg.ResolvedSelection", "Mode string",
+			"Decisions map[string]omnpkg.Decision", "Targets omnpkg.TargetLookup", "UndoPolicy string",
+		), fieldSet(t, reflect.TypeOf(omnpkg.RunContext{})), "r3 I1")
+		require.Equal(t, sorted("Action string", "TargetID string"), fieldSet(t, reflect.TypeOf(omnpkg.Decision{})))
+		require.Equal(t, []string{"TargetOf func(string) (string, bool)"},
+			methodSet(t, reflect.TypeOf((*omnpkg.TargetLookup)(nil)).Elem()))
+		require.Equal(t, "automatic", omnpkg.UndoAutomatic)
+		require.Equal(t, "person", omnpkg.UndoPerson)
+		for got, want := range map[string]string{
+			omnpkg.RunOpReview: "review", omnpkg.RunOpExport: "export", omnpkg.RunOpCatalog: "catalog",
+			omnpkg.RunOpPreview: "preview", omnpkg.RunOpReplan: "replan", omnpkg.RunOpApply: "apply",
+			omnpkg.RunOpUndo: "undo", omnpkg.RunOpRecover: "recover",
+		} {
+			require.Equal(t, want, got)
+		}
+		require.Equal(t, sorted(
+			"TeamMemberCheck func(string) error",
+			"IsWorkerAgent func(string) bool",
+			"DelegationDepthCeiling func() int",
+			"ValidateDelegation func(map[string]bool, []workspace.DelegationEdge) ([]workspace.DelegationEdge, error)",
+			"DeleteWorkspace func(context.Context, string, string) (omnpkg.WorkspaceDeleteOutcome, error)",
+			"WorkspaceCreated func(context.Context, string) error",
+		), methodSet(t, reflect.TypeOf((*omnpkg.WorkspaceAccess)(nil)).Elem()), "B6 R3, BE4 report 1")
+		require.Equal(t, sorted("NotFound bool", "TasksRemoved int", "ChatsRemoved int"),
+			fieldSet(t, reflect.TypeOf(omnpkg.WorkspaceDeleteOutcome{})))
+		// B6 r4 RQ2: the two DeleteWorkspace sentinels are distinct errors.
+		require.Error(t, omnpkg.ErrWorkspaceCleanupIncomplete)
+		require.Error(t, omnpkg.ErrNeedsRunningGateway)
+		require.NotErrorIs(t, omnpkg.ErrWorkspaceCleanupIncomplete, omnpkg.ErrNeedsRunningGateway)
+		require.Equal(t, "instructions_unreadable", omnpkg.WorkspaceReasonInstructionsUnreadable)
+		var _ *config.Config // keeps the config import tied to the Host signature above
+	})
+
+	t.Run("Selection_S5", func(t *testing.T) {
+		require.Equal(t, sorted(
+			"Scope string", "AgentIDs []string", "Roots []omnpkg.ElementRef",
+			"Exclude []omnpkg.ElementRef", "Types []string",
+			"TypesGiven bool", // r3 I11
+		), fieldSet(t, reflect.TypeOf(omnpkg.Selection{})))
+		require.Equal(t, "agents", omnpkg.ScopeAgents)
+		require.Equal(t, "pick", omnpkg.ScopePick)
+		require.Equal(t, "workspace", omnpkg.ScopeWorkspace)
+		require.Equal(t, "everything", omnpkg.ScopeEverything)
+		require.Equal(t, 500, omnpkg.MaxSelectionRoots)
+		require.Equal(t, 50, omnpkg.MaxBundleAgents)
+		reasons := map[string]string{
+			omnpkg.SelectionReasonNoRoots:              "no_roots",
+			omnpkg.SelectionReasonTooManyAgents:        "too_many_agents",
+			omnpkg.SelectionReasonDuplicateRoot:        "duplicate_root",
+			omnpkg.SelectionReasonTooManyRoots:         "too_many_roots",
+			omnpkg.SelectionReasonScopeRootsMismatch:   "scope_roots_mismatch",
+			omnpkg.SelectionReasonRootTypeNotExport:    "root_type_not_exportable",
+			omnpkg.SelectionReasonExcludeNotInSelected: "exclude_not_in_selection",
+			omnpkg.SelectionReasonOwnerMissing:         "owner_missing",
+			omnpkg.SelectionReasonBuiltInSkill:         "built_in_skill",
+		}
+		for got, want := range reasons {
+			require.Equal(t, want, got)
+		}
+		require.Len(t, reasons, 9, "nine distinct reasons")
+	})
+
+	t.Run("Journal_S8", func(t *testing.T) {
+		require.Equal(t, sorted(
+			"Ref string json:ref",
+			"Kind string json:kind",
+			"Target string json:target",
+			"Action string json:action",
+			"Fingerprint string json:fingerprint,omitempty",
+			"Before string json:before,omitempty",
+			"State string json:state",
+			"Phase int json:phase,omitempty",                 // B6 R2
+			"Owner string json:owner,omitempty",              // B6 R4
+			"OwnerTarget string json:owner_target,omitempty", // B6 R4
+			// r3 I3:
+			"Identity string json:identity,omitempty",
+			"WrittenFingerprint string json:written_fingerprint,omitempty",
+			"TargetRevision string json:target_revision,omitempty",
+			"Added []string json:added,omitempty",
+		), fieldSet(t, reflect.TypeOf(omnpkg.JournalItem{})))
+		jf := fieldSet(t, reflect.TypeOf(omnpkg.JournalFile{}))
+		for _, want := range []string{
+			"Version int json:version,omitempty",
+			"Mode string json:mode,omitempty",
+			"Items []omnpkg.JournalItem json:items,omitempty",
+			"AgentIDs []string json:new_agent_ids,omitempty",
+		} {
+			require.Contains(t, jf, want)
+		}
+		// A B2 journal encodes exactly as before: the new members are omitted.
+		raw, err := json.Marshal(omnpkg.NewImportJournal(omnpkg.JournalStarted, "s", "ws", []string{"a", "b"}))
+		require.NoError(t, err)
+		require.JSONEq(t, `{"state":"started","new_agent_ids":["a","b"],"staging_id":"s","workspace_id":"ws"}`, string(raw))
+	})
+
+	t.Run("Renames_S7", func(t *testing.T) {
+		require.Equal(t, sorted("Skills map[string]string", "Connectors map[string]string"),
+			fieldSet(t, reflect.TypeOf(omnpkg.ImportRenames{})))
+	})
+
+	t.Run("Streaming_S6", func(t *testing.T) {
+		require.Equal(t, sorted("Element omnpkg.ManifestElement", "Files []omnpkg.BundleFile"),
+			fieldSet(t, reflect.TypeOf(omnpkg.BundleElement{})))
+		require.Equal(t, sorted("Path string", "Mode int64", "Size int64", "SHA256 string", "Open func() (io.ReadCloser, error)"),
+			fieldSet(t, reflect.TypeOf(omnpkg.BundleFile{})))
+		require.Equal(t, sorted(
+			"Open func(string) (io.ReadCloser, error)",
+			"Size func(string) (int64, bool)",
+			"Paths func() []string",
+		), methodSet(t, reflect.TypeOf((*omnpkg.PayloadSource)(nil)).Elem()))
+		var _ io.ReadCloser
+	})
+
+	t.Run("Manifest_fields_S2", func(t *testing.T) {
+		el := fieldSet(t, reflect.TypeOf(omnpkg.ManifestElement{}))
+		for _, want := range []string{
+			"Ref string json:ref,omitempty",
+			"Owner string json:owner,omitempty",
+			"Requires []string json:requires,omitempty",
+			"Executable []string json:executable,omitempty",
+		} {
+			require.Contains(t, el, want)
+		}
+		require.Contains(t, fieldSet(t, reflect.TypeOf(omnpkg.NeedsSecret{})), "UsedByRef string json:used_by_ref,omitempty")
+		require.Contains(t, fieldSet(t, reflect.TypeOf(omnpkg.LeftOutItem{})), "Ref string json:ref,omitempty")
+		require.Equal(t, 3, omnpkg.FormatVersionItems, "S1: landing 1 writes format 3")
+	})
+
+	t.Run("ItemRow_S10_mirrors_PackageItemRow", func(t *testing.T) {
+		// Every wire member of PackageItemRow has an engine field (names in
+		// Go form) so the gateway mapping is total.
+		require.Equal(t, sorted(
+			"Ref string", "Kind string", "KindLabel string", "SourceID string", "Name string",
+			"Action string", "AgentKind string", "Owner string", "ProposedName string",
+			"FinalName string", "Renamed bool", "NewID string", "WorkspaceID string",
+			"TargetID string", "TargetName string", "TargetChoices []omnpkg.ItemTargetChoice",
+			"Bytes int64", "Files []omnpkg.PlanFileEntry", "FileCount int",
+			"Counts map[string]int", "Details []string", "RequiredBy []string",
+			"Requires []string", "SecretNames []string", "AddressCheck bool", "OpenTarget string",
+			"ExcludeEffect string", // r3 I12
+		), fieldSet(t, reflect.TypeOf(omnpkg.ItemRow{})))
+		require.Equal(t, sorted(
+			"Ref string", "Kind string", "ID string", "Name string", "Exportable bool",
+			"Reason string", "AgentKind string", "Requires []string", "Owner string",
+			"ExcludeEffect string", "Bytes int64", // r3 I12, I13
+		), fieldSet(t, reflect.TypeOf(omnpkg.CatalogItem{})))
+	})
+
+	t.Run("Registry_S3", func(t *testing.T) {
+		// The interface commit registers no kind: agents stay on the landed
+		// path (Q-BASE-3 A), every new kind registers from its own file.
+		require.Empty(t, omnpkg.Kinds(), "no kind is registered by the base")
+		_, ok := omnpkg.KindOf("agent")
+		require.False(t, ok, "agents are the landed path, not a registered kind")
+	})
+
+	t.Run("Error_codes_2_4", func(t *testing.T) {
+		codes := map[string]string{
+			omnpkg.CodeExportSelectionInvalid:  "export_selection_invalid",
+			omnpkg.CodeAgentNotFound:           "agent_not_found",
+			omnpkg.CodeWorkspaceNotFound:       "workspace_not_found",
+			omnpkg.CodeSkillNotFound:           "skill_not_found",
+			omnpkg.CodeConnectorNotFound:       "connector_not_found",
+			omnpkg.CodeSkillNotExportable:      "skill_not_exportable",
+			omnpkg.CodeWorkspaceNotExportable:  "workspace_not_exportable",
+			omnpkg.CodeTooManyConnectors:       "too_many_connectors",
+			omnpkg.CodeTooManyElements:         "too_many_elements",
+			omnpkg.CodeExportTooLarge:          "export_too_large",
+			omnpkg.CodeInvalidElement:          "invalid_element",
+			omnpkg.CodeElementNotCreatable:     "element_not_creatable",
+			omnpkg.CodeManifestMismatch:        "manifest_mismatch",
+			omnpkg.CodeElementTypeNotSupported: "element_type_not_supported",
+			omnpkg.CodeNameSuffixExhausted:     "name_suffix_exhausted",
+			omnpkg.CodeTargetAmbiguous:         "target_ambiguous",
+			omnpkg.CodePlanDigestMismatch:      "plan_digest_mismatch",
+			omnpkg.CodeNotBuilt:                "not_built",
+			omnpkg.CodePlanDigestRequired:      "plan_digest_required",
+			omnpkg.CodeTargetNotAllowed:        "target_not_allowed",
+			omnpkg.CodeTargetChanged:           "target_changed",
+			omnpkg.CodePlanStale:               "plan_stale",
+			omnpkg.CodePayloadChanged:          "payload_changed",
+			omnpkg.CodeMemoryNotExportable:     "memory_not_exportable",
+		}
+		for got, want := range codes {
+			require.Equal(t, want, got)
+		}
+		require.Len(t, codes, 24, "twenty-four distinct frozen codes")
+		require.Equal(t, "owner_mismatch", omnpkg.ManifestReasonOwnerMismatch, "B5 R-B5-3")
+		require.Equal(t, "name_not_rewritable", omnpkg.CreateReasonNameNotRewritable, "B3 R-4")
+		require.Equal(t, "target_changed", omnpkg.UndoneReasonTargetChanged)
+		for got, want := range map[string]string{
+			omnpkg.ManifestReasonRefMismatch:      "ref_mismatch",
+			omnpkg.ManifestReasonDuplicateRef:     "duplicate_ref",
+			omnpkg.ManifestReasonDanglingOwner:    "dangling_owner",
+			omnpkg.ManifestReasonDanglingRequires: "dangling_requires",
+			omnpkg.ManifestReasonOwnerNotAllowed:  "owner_not_allowed",
+			omnpkg.WarnSkillRenamed:               "skill_renamed",
+			omnpkg.WarnConnectorRenamed:           "connector_renamed",
+			omnpkg.SkippedReasonTypeNotSupported:  "type_not_supported",
+		} {
+			require.Equal(t, want, got)
+		}
+		// The B6 mounted-folder members must not exist (CA base spec check).
+		require.Equal(t, "mounted_folder", omnpkg.ElementTypeMountedFolder, "reserved type name only")
+	})
+
+	t.Run("Generated_Go_carries_Part2", func(t *testing.T) {
+		checkGeneratedGo(t)
+	})
+
+	t.Run("Generated_TS_carries_Part2", func(t *testing.T) {
+		checkGeneratedTS(t)
+	})
+
+	t.Run("DBASE7_examples_decode_strictly", func(t *testing.T) {
+		checkDBASE7(t)
+	})
+
+	t.Run("DBASE8_consumer_examples", func(t *testing.T) {
+		checkDBASE8(t)
+	})
+
+	_ = context.Background
+}
+
+// jsonMembers returns the JSON member names of struct s (pointers dereferenced).
+func jsonMembers(s reflect.Type) map[string]reflect.Type {
+	for s.Kind() == reflect.Pointer || s.Kind() == reflect.Slice {
+		s = s.Elem()
+	}
+	out := map[string]reflect.Type{}
+	if s.Kind() != reflect.Struct {
+		return out
+	}
+	for i := 0; i < s.NumField(); i++ {
+		f := s.Field(i)
+		name := strings.Split(f.Tag.Get("json"), ",")[0]
+		if name != "" && name != "-" {
+			out[name] = f.Type
+		}
+	}
+	return out
+}
+
+func requireMembers(t *testing.T, what string, s reflect.Type, members ...string) {
+	t.Helper()
+	got := jsonMembers(s)
+	for _, m := range members {
+		_, ok := got[m]
+		require.True(t, ok, "%s: generated Go type has no member %q", what, m)
+	}
+}
+
+func member(t *testing.T, s reflect.Type, name string) reflect.Type {
+	t.Helper()
+	typ, ok := jsonMembers(s)[name]
+	require.True(t, ok, "no member %q in %s", name, s)
+	return typ
+}
+
+var rowMembers = []string{
+	"ref", "kind", "kind_label", "source_id", "name", "action", "agent_kind", "owner",
+	"proposed_name", "final_name", "renamed", "new_id", "workspace_id", "target_id",
+	"target_name", "target_choices", "bytes", "files", "file_count", "counts", "details",
+	"required_by", "requires", "secret_names", "address_check", "open_target",
+	"exclude_effect", // r3 I18
+}
+
+func checkGeneratedGo(t *testing.T) {
+	requireMembers(t, "PackageElementRef", reflect.TypeOf(gen.PackageElementRef{}), "type", "id")
+	requireMembers(t, "PackageImportDecision", reflect.TypeOf(gen.PackageImportDecision{}), "ref", "action", "target_id")
+	requireMembers(t, "PackageItemRow", reflect.TypeOf(gen.PackageItemRow{}), rowMembers...)
+	require.Len(t, jsonMembers(reflect.TypeOf(gen.PackageItemRow{})), len(rowMembers), "PackageItemRow has exactly the Part 2 members")
+	requireMembers(t, "PackageItemRow.target_choices", member(t, reflect.TypeOf(gen.PackageItemRow{}), "target_choices"), "id", "name")
+	requireMembers(t, "PackageItemRow.files", member(t, reflect.TypeOf(gen.PackageItemRow{}), "files"), "path", "size")
+
+	cat := reflect.TypeOf(gen.PackageCatalog{})
+	requireMembers(t, "PackageCatalog", cat, "scopes", "kinds", "items", "options")
+	requireMembers(t, "PackageCatalog.scopes", member(t, cat, "scopes"), "scope", "label", "available", "unavailable_reason")
+	requireMembers(t, "PackageCatalog.kinds", member(t, cat, "kinds"), "kind", "label_one", "label_many", "available", "unavailable_reason")
+	requireMembers(t, "PackageCatalog.items", member(t, cat, "items"), "ref", "kind", "id", "name", "exportable", "reason", "agent_kind", "requires", "owner",
+		"exclude_effect", "bytes") // r3 I18
+	requireMembers(t, "PackageImportPlanRequest", reflect.TypeOf(gen.PackageImportPlanRequest{}), "mode", "decisions") // r3 I15
+	requireMembers(t, "PackageExportRequest", reflect.TypeOf(gen.PackageExportRequest{}), "plan_id")                   // r3 I17
+	requireMembers(t, "PackageCatalog.options", member(t, cat, "options"), "type", "label", "description", "available", "unavailable_reason", "owner_kinds")
+
+	sel := []string{"scope", "agent_ids", "roots", "exclude", "types"}
+	requireMembers(t, "PackageExportPlanRequest", reflect.TypeOf(gen.PackageExportPlanRequest{}), sel...)
+	requireMembers(t, "PackageExportRequest", reflect.TypeOf(gen.PackageExportRequest{}), sel...)
+	for _, tt := range []reflect.Type{reflect.TypeOf(gen.PackageExportPlanRequest{}), reflect.TypeOf(gen.PackageExportRequest{}), reflect.TypeOf(gen.PackageImportApplyRequest{})} {
+		_, has := jsonMembers(tt)["mounts"]
+		require.False(t, has, "%s must not carry mounts (B6 R5, CA base spec check)", tt)
+	}
+	_, has := jsonMembers(reflect.TypeOf(gen.PackageElementRef{}))["scope_id"]
+	require.False(t, has, "PackageElementRef must not carry scope_id (B6 R5)")
+
+	plan := reflect.TypeOf(gen.PackageExportPlan{})
+	requireMembers(t, "PackageExportPlan", plan, "items", "size_estimate_bytes", "entry_count")
+	requireMembers(t, "PackageExportPlan.left_out", member(t, plan, "left_out"), "ref", "exclude_effect")
+	requireMembers(t, "PackageExportPlan.needs_secrets", member(t, plan, "needs_secrets"), "used_by_ref")
+	requireMembers(t, "PackageExportPlan.disclosures", member(t, plan, "disclosures"), "items", "refs")
+
+	pv := reflect.TypeOf(gen.PackageImportPreview{})
+	requireMembers(t, "PackageImportPreview", pv, "items", "needs_target_workspace", "disclosures", "mode", "plan_digest")
+	requireMembers(t, "PackageImportPreview.warnings", member(t, pv, "warnings"), "ref")
+	requireMembers(t, "PackageImportPreview.skipped_elements", member(t, pv, "skipped_elements"), "ref", "reason")
+	requireMembers(t, "PackageImportPreview.needs_secrets", member(t, pv, "needs_secrets"), "used_by_ref")
+
+	requireMembers(t, "PackageImportApplyRequest", reflect.TypeOf(gen.PackageImportApplyRequest{}), "mode", "workspace_id", "plan_digest", "decisions")
+	requireMembers(t, "PackageImportResult", reflect.TypeOf(gen.PackageImportResult{}), "items", "disclosures")
+	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "removed_items", "failed_ref", "reason")
+	requireMembers(t, "McpServer", reflect.TypeOf(gen.McpServer{}), "missing_secrets")
+
+	man := reflect.TypeOf(gen.PackageManifest{})
+	requireMembers(t, "PackageManifest.needs_secrets", member(t, man, "needs_secrets"), "used_by_ref")
+	requireMembers(t, "PackageManifest.left_out", member(t, man, "left_out"), "ref")
+	requireMembers(t, "PackageManifest.selection", member(t, man, "selection"), "scope", "agent_ids", "roots", "exclude", "types")
+	requireMembers(t, "PackageManifest.elements", member(t, man, "elements"), "ref", "owner", "requires", "executable")
+}
+
+// repoRoot is the repository root (two levels above this file's package).
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	require.True(t, ok)
+	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
+}
+
+// tsBlock returns the body of `<name>: {` in the generated openapi-types.ts
+// components block (brace-matched).
+func tsBlock(t *testing.T, src, name string) string {
+	t.Helper()
+	re := regexp.MustCompile(`\n\s+` + regexp.QuoteMeta(name) + `: \{`)
+	loc := re.FindStringIndex(src)
+	require.NotNil(t, loc, "generated TS has no type %s", name)
+	depth := 0
+	for i := loc[1] - 1; i < len(src); i++ {
+		switch src[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return src[loc[1]:i]
+			}
+		}
+	}
+	t.Fatalf("unbalanced braces after %s", name)
+	return ""
+}
+
+func requireTSMembers(t *testing.T, block, what string, members ...string) {
+	t.Helper()
+	for _, m := range members {
+		re := regexp.MustCompile(`(?m)^\s+(?:/\*\*[^\n]*\*/\s*)?` + regexp.QuoteMeta(m) + `\??: `)
+		require.True(t, re.MatchString(block), "generated TS %s has no member %q", what, m)
+	}
+}
+
+func checkGeneratedTS(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "src", "lib", "api", "generated", "openapi-types.ts"))
+	require.NoError(t, err)
+	src := string(raw)
+	requireTSMembers(t, tsBlock(t, src, "PackageElementRef"), "PackageElementRef", "type", "id")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportDecision"), "PackageImportDecision", "ref", "action", "target_id")
+	requireTSMembers(t, tsBlock(t, src, "PackageItemRow"), "PackageItemRow", rowMembers...)
+	requireTSMembers(t, tsBlock(t, src, "PackageCatalog"), "PackageCatalog", "scopes", "kinds", "items", "options",
+		"label_one", "label_many", "exportable", "owner_kinds", "unavailable_reason")
+	requireTSMembers(t, tsBlock(t, src, "PackageExportPlanRequest"), "PackageExportPlanRequest", "scope", "agent_ids", "roots", "exclude", "types")
+	requireTSMembers(t, tsBlock(t, src, "PackageExportRequest"), "PackageExportRequest", "scope", "agent_ids", "roots", "exclude", "types")
+	requireTSMembers(t, tsBlock(t, src, "PackageExportPlan"), "PackageExportPlan", "items", "size_estimate_bytes", "entry_count", "used_by_ref", "refs")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportPreview"), "PackageImportPreview", "items", "needs_target_workspace", "disclosures", "mode", "plan_digest", "used_by_ref", "reason")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportApplyRequest"), "PackageImportApplyRequest", "plan_digest", "decisions")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportResult"), "PackageImportResult", "items", "disclosures")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoneDetails"), "PackageImportUndoneDetails", "removed_items", "failed_ref", "reason")
+	requireTSMembers(t, tsBlock(t, src, "McpServer"), "McpServer", "missing_secrets")
+	requireTSMembers(t, tsBlock(t, src, "PackageImportPlanRequest"), "PackageImportPlanRequest", "mode", "decisions")
+	requireTSMembers(t, tsBlock(t, src, "PackageExportRequest"), "PackageExportRequest", "plan_id")
+	require.Contains(t, src, `"/packages/catalog"`, "TS paths carry GET /packages/catalog")
+	require.Contains(t, src, `"/packages/import/{staging_id}/preview"`, "TS paths carry the replan (r3 I15)")
+	require.Contains(t, src, `"/packages/export/plan/{plan_id}/file"`, "TS paths carry the plan download link (CA 09:52Z)")
+	require.Contains(t, src, "replanPackageImport", "r3 I15 operationId")
+	require.NotContains(t, src, "getPackageImportPreview", "r3 I15: the GET mode preview is replaced")
+	require.Contains(t, src, "downloadPackageExportPlanFile", "plan download operationId")
+}
+
+// decodeStrict decodes raw into dst refusing unknown members.
+func decodeStrict(raw string, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
+}
+
+// checkDBASE7: one example per new or changed schema decodes strictly into the
+// generated Go type (every member exists), and the negatives fail.
+func checkDBASE7(t *testing.T) {
+	row := `{"ref":"skill:notes","kind":"skill","kind_label":"Skills","source_id":"notes","name":"notes",` +
+		`"action":"add","owner":"agent:a","proposed_name":"notes-imported","final_name":"notes-imported",` +
+		`"renamed":true,"new_id":"n2","workspace_id":"ws","target_id":"t","target_name":"T",` +
+		`"target_choices":[{"id":"t","name":"T"}],"bytes":10,"files":[{"path":"omnipus/skills/notes/SKILL.md","size":10}],` +
+		`"file_count":1,"counts":{"notes":3},"details":["Will be added."],"required_by":["agent:a"],` +
+		`"requires":[],"secret_names":["API_KEY"],"address_check":false,"open_target":"skills","agent_kind":"main"}`
+	var r gen.PackageItemRow
+	require.NoError(t, decodeStrict(row, &r))
+
+	cases := []struct {
+		name string
+		raw  string
+		dst  any
+	}{
+		{"PackageElementRef", `{"type":"skill","id":"notes"}`, &gen.PackageElementRef{}},
+		{"PackageImportDecision", `{"ref":"skill:notes","action":"replace","target_id":"notes"}`, &gen.PackageImportDecision{}},
+		{"PackageCatalog", `{"scopes":[{"scope":"everything","label":"Everything","available":true}],` +
+			`"kinds":[{"kind":"skill","label_one":"skill","label_many":"Skills","available":false,"unavailable_reason":"Later."}],` +
+			`"items":[{"ref":"agent:a","kind":"agent","id":"a","name":"A","exportable":true,"agent_kind":"main","requires":[]}],` +
+			`"options":[{"type":"chat_history","label":"Chat history","description":"d","available":false,` +
+			`"unavailable_reason":"Chat history comes in a later version.","owner_kinds":["agent"]}]}`, &gen.PackageCatalog{}},
+		{"PackageExportPlanRequest", `{"scope":"pick","agent_ids":[],"roots":[{"type":"skill","id":"notes"}],` +
+			`"exclude":[{"type":"connector","id":"github"}],"types":["memory","knowledge","files"]}`, &gen.PackageExportPlanRequest{}},
+		{"PackageExportRequest", `{"scope":"everything","agent_ids":[],"types":["memory"]}`, &gen.PackageExportRequest{}},
+		{"PackageImportApplyRequest", `{"mode":"replace","workspace_id":"ws","plan_digest":"` + strings.Repeat("a", 64) +
+			`","decisions":[{"ref":"skill:notes","action":"merge"}]}`, &gen.PackageImportApplyRequest{}},
+		{"PackageImportUndoneDetails", `{"staging_id":"s","removed_items":[` + row + `],"failed_ref":"skill:notes",` +
+			`"reason":"step_failed","failed_step":"skill","leftovers":["skill_folder"]}`, &gen.PackageImportUndoneDetails{}},
+	}
+	for _, c := range cases {
+		require.NoError(t, decodeStrict(c.raw, c.dst), "DBASE-7 example %s", c.name)
+	}
+
+	// Negatives: an unknown member of PackageItemRow is refused by the strict
+	// decode (the schema's additionalProperties: false).
+	require.Error(t, decodeStrict(strings.Replace(row, `"ref":`, `"colour":"x","ref":`, 1), &gen.PackageItemRow{}),
+		"unknown member in PackageItemRow")
+	// Enum checks: the generated enums do not list out-of-contract values.
+	require.False(t, gen.PackageItemRowAction("export_all").Valid(), "action outside the enum")
+	require.True(t, gen.PackageItemRowAction("restore").Valid(), "restore is in the enum")
+	require.False(t, gen.PackageItemRowAction("skip").Valid(), "r3 I16: no skip row action")
+	require.False(t, gen.PackageImportDecisionAction("skip").Valid(), "r3 I16: no skip decision")
+	require.NoError(t, decodeStrict(`{"mode":"merge","decisions":[{"ref":"skill:notes","action":"merge","target_id":"notes"}]}`,
+		&gen.PackageImportPlanRequest{}), "DBASE-7 PackageImportPlanRequest")
+	require.NoError(t, decodeStrict(`{"agent_ids":[],"scope":"everything","plan_id":"5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"}`,
+		&gen.PackageExportRequest{}), "DBASE-7 export with plan_id")
+	var req gen.PackageExportPlanRequest
+	require.NoError(t, decodeStrict(`{"scope":"agents","agent_ids":["a"],"types":["chat_history"]}`, &req))
+	require.NotNil(t, req.Types)
+	for _, ty := range *req.Types {
+		require.False(t, ty.Valid(), "chat_history is not a types value (B9)")
+	}
+	// PackageElementRef.type "Skill" is refused by the contract's pattern
+	// (the generated Go type carries no pattern; the schema file does).
+	refYAML, err := os.ReadFile(filepath.Join(repoRoot(t), "contracts", "components", "schemas", "PackageElementRef.yaml"))
+	require.NoError(t, err)
+	m := regexp.MustCompile(`(?m)^\s+pattern: '([^']+)'`).FindSubmatch(refYAML)
+	require.NotNil(t, m, "PackageElementRef.type has a pattern")
+	pattern := regexp.MustCompile(string(m[1]))
+	require.True(t, pattern.MatchString("skill"))
+	require.True(t, pattern.MatchString("agent_memory"))
+	require.False(t, pattern.MatchString("Skill"), "PackageElementRef.type pattern refuses Skill")
+}

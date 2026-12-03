@@ -37,6 +37,14 @@ const (
 	ScopeAgents      = "agents"
 )
 
+// FormatVersionItems is the format number every bundle of landing 1 writes
+// (base S1: refs, owners, requires, executable, the new kinds). FormatVersion
+// stays 2 in the interface commit: the reader and the writer (reader.go,
+// export.go; BE2 from INTERFACE DONE, Chief Architect base spec check point
+// 1) switch to it together with the format 3 reader rules, so no build writes
+// a format 3 bundle the reader rules do not check.
+const FormatVersionItems = 3
+
 // Manifest mirrors contracts/components/schemas/PackageManifest.yaml as written
 // into the package's first entry (unknown manifest fields are ignored, FR-004).
 //
@@ -64,6 +72,11 @@ type Manifest struct {
 type ManifestSelection struct {
 	Scope    string   `json:"scope"`
 	AgentIDs []string `json:"agent_ids"`
+	// Format 3 (landing 1 base): the request's roots and exclude as refs and
+	// its include options.
+	Roots   []string `json:"roots,omitempty"`
+	Exclude []string `json:"exclude,omitempty"`
+	Types   []string `json:"types,omitempty"`
 }
 
 // ManifestElement is one elements[] row.
@@ -75,6 +88,13 @@ type ManifestElement struct {
 	Files    []string `json:"files"`
 	// Bytes is the sum of the element's file sizes (format 2, B2A-06).
 	Bytes int64 `json:"bytes,omitempty"`
+	// Format 3 (landing 1 base S2): Ref is "<type>:<source_id>"; Owner the
+	// ref of the owning element (owned kinds); Requires the refs of the
+	// bundle elements it uses; Executable the paths written with mode 0755.
+	Ref        string   `json:"ref,omitempty"`
+	Owner      string   `json:"owner,omitempty"`
+	Requires   []string `json:"requires,omitempty"`
+	Executable []string `json:"executable,omitempty"`
 }
 
 // FileInfo is the per-file SHA-256 and size (FR-003).
@@ -88,6 +108,8 @@ type NeedsSecret struct {
 	Name   string `json:"name"`
 	UsedBy string `json:"used_by"`
 	Kind   string `json:"kind"`
+	// UsedByRef is the ref of the element that uses the secret (format 3).
+	UsedByRef string `json:"used_by_ref,omitempty"`
 }
 
 // agentRecordPath / agentSoulPath / agentInstructionsPath are the agent

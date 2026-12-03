@@ -213,6 +213,9 @@ func (a *restAPI) registerPackageRoutes(cm httpHandlerRegistrar) {
 	cm.RegisterHTTPHandler("/api/v1/packages/import",
 		a.withAuthAndBodyLimit(middleware.RequireNotBypass(a.handlePackageImport), packageUploadBodyLimit))
 	cm.RegisterHTTPHandler("/api/v1/packages/import/", a.adminWrap(a.handlePackageImportApply))
+	// Landing 1 base (BASE-19): the catalog, with B1's guards from the
+	// interface commit on.
+	cm.RegisterHTTPHandler("/api/v1/packages/catalog", a.adminWrap(a.handlePackageCatalog))
 }
 
 // packageMessages are the human messages per code. A code with no entry uses
@@ -251,6 +254,7 @@ var packageMessages = map[string]string{
 	packageCodeModeNotAvailable:           "only mode \"new\" is available",
 	packageCodeWorkspaceNotFound:          "workspace not found",
 	packageCodeDefaultWSMissing:           "there is no default workspace; name a workspace to import into",
+	omnpkg.CodeNotBuilt:                   "this part of export and import is not built yet in this version",
 }
 
 func packageMessage(code string) string {
@@ -265,15 +269,22 @@ func packageStatus(pe *omnpkg.PackageError) int {
 	switch pe.Code {
 	case omnpkg.CodeExportSelectionInvalid:
 		return http.StatusBadRequest
-	case packageCodeAgentNotFound, omnpkg.CodeStagingNotFound, packageCodeWorkspaceNotFound, packageCodePlanNotFound:
+	case packageCodeAgentNotFound, omnpkg.CodeStagingNotFound, packageCodeWorkspaceNotFound, packageCodePlanNotFound,
+		omnpkg.CodeSkillNotFound, omnpkg.CodeConnectorNotFound:
 		return http.StatusNotFound
+	case omnpkg.CodeNotBuilt:
+		return http.StatusNotImplemented
+	case omnpkg.CodePlanDigestRequired:
+		return http.StatusBadRequest
+	case omnpkg.CodeTargetChanged, omnpkg.CodePlanStale:
+		return http.StatusConflict
 	case omnpkg.CodePackageTooLarge:
 		if pe.Detail["limit"] == omnpkg.LimitWindow {
 			return http.StatusUnprocessableEntity
 		}
 		return http.StatusRequestEntityTooLarge
 	case omnpkg.CodeTooManyStagedImports, omnpkg.CodeImportInProgress, omnpkg.CodeNameSuffixExhausted,
-		packageCodeDefaultWSMissing, omnpkg.CodeStagingBusy:
+		packageCodeDefaultWSMissing, omnpkg.CodeStagingBusy, omnpkg.CodePlanDigestMismatch:
 		return http.StatusConflict
 	case omnpkg.CodeImportRolledBack, omnpkg.CodeImportRollbackIncomplete, packageCodeAuditFailed,
 		omnpkg.CodeStagingCleanupFailed:
