@@ -7,7 +7,9 @@
 // proves nothing) is read back with GET /packages/import/{staging_id} and
 // never resent: undone shows the undone notice, committed offers Undo again,
 // applying and a failed readback offer "Check again" (a GET only), expired
-// says Undo is no longer offered.
+// says Undo is no longer offered. A plain 500 without a code changed nothing
+// and keeps Undo offered (CA ruling 45); 500 import_rollback_incomplete
+// finishes at the next start and hides it (B8R-22).
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
@@ -111,6 +113,12 @@ export function ImportResultWithUndo({
       setPhase({ kind: 'outcome', outcome })
     },
     onFailed: (err) => {
+      // A plain 500 without a code on a person undo: the policy write failed,
+      // nothing changed and nothing was recorded (CA ruling 45).
+      if (isApiError(err) && err.status === 500 && !err.code) {
+        setPhase({ kind: 'result', offered: true, notice: UNDO_READBACK_TEXT.notUndone })
+        return
+      }
       const kind = undoAnswerKind(err)
       if (kind === 'unknown') {
         readBack()
