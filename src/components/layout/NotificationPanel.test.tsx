@@ -305,6 +305,13 @@ describe('NotificationPanel (#264)', () => {
 
       useNotificationsStore.getState().apply(frame({ id: 'nav', title: 'Navigate away', session_id: 'sess-nav' }))
       render(<NotificationPanel />)
+      // CHECK round-6 residual: the overlay is STILL open after the centre
+      // rendered and before the click — the click's navigation is what closes
+      // it, so a render that closed the overlay itself cannot pass here.
+      expect(
+        isSidebarOverlayOpen(),
+        'CHECK r6 residual: the overlay is still open after the centre rendered — the click, not the render, closes it',
+      ).toBe(true)
       fireEvent.click(screen.getByText('Navigate away'))
 
       await waitFor(() => expect(mockNavigate).toHaveBeenCalled())

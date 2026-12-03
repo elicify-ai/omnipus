@@ -1,0 +1,40 @@
+// accountEpoch.ts — which signed-in user this tab serves (#1604 S1; Chief
+// Architect fit, founder Q88 A).
+//
+// Per-user state in a tab belongs to one signed-in user. The user changes in
+// exactly one place, the auth store (src/store/auth.ts): sign-out
+// (`clearAuth`) and a sign-in as a different user (`setUsername`) call
+// `accountChanged`. Each sign-out moves the epoch on, so work started for the
+// previous user (a list fetch, a save, a delete, a target check) can tell,
+// when it answers, that its user is gone and must not write into the next
+// user's state. State owners subscribe with `onAccountChange` to clear
+// themselves.
+//
+// It is a module of its own, not part of the auth store, so per-user state
+// owners can read it without loading the auth store.
+
+let epoch = 0
+
+type AccountListener = (signedIn: boolean) => void
+
+const listeners = new Set<AccountListener>()
+
+/** The account this tab serves now; compare before writing a late answer. */
+export function getAccountEpoch(): number {
+  return epoch
+}
+
+/** `signedIn` false: the previous user is gone (clear their state).
+ * `signedIn` true: a user signed in (state may load for them). */
+export function onAccountChange(listener: AccountListener): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/** Called only by the auth store when the signed-in user changes. */
+export function accountChanged(signedIn: boolean): void {
+  if (!signedIn) epoch += 1
+  for (const listener of [...listeners]) listener(signedIn)
+}

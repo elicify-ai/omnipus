@@ -53,7 +53,10 @@ describe('notifications store (#264)', () => {
   it('apply() coalesces a re-emitted id without duplicating order or double-counting unread', () => {
     const store = useNotificationsStore.getState()
     store.apply(frame({ id: 'a', title: 'first', created_at_ms: 1 }))
-    store.apply(frame({ id: 'a', title: 'updated', created_at_ms: 5 }))
+    // §8.4.3 rule 1 (red9 U12): upserts are strictly newer — the re-emitted
+    // change is a NEWER revision, not a replay of the same one. (The fixture
+    // previously reused revision 1, which contradicts the rule it pins.)
+    store.apply(frame({ id: 'a', title: 'updated', created_at_ms: 5, revision: 2 }))
 
     const s = useNotificationsStore.getState()
     expect(s.order).toEqual(['a'])

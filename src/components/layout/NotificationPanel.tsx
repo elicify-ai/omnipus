@@ -13,6 +13,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia } from '@/components/ui/empty'
 import { useUiStore } from '@/store/ui'
+import { getAccountEpoch } from '@/lib/accountEpoch'
 import {
   subscribeNotificationCreated,
   useNotificationsStore,
@@ -271,55 +272,88 @@ function useLiveAnnouncement(): string {
 /** The optimistic writes of §8.6, each restoring on failure (no optimistic loss). */
 function useCentreMutations() {
   const store = useNotificationsStore
-  const [deleteFailure, setDeleteFailure] = useState<string | null>(null)
+  // Review gate U5: one failure per row, so overlapping failed deletes each
+  // keep their own "Could not delete." and Retry.
+  const [deleteFailures, setDeleteFailures] = useState<ReadonlySet<string>>(() => new Set())
   const [clearFailed, setClearFailed] = useState(false)
 
   // Each REST call is awaited inside an async callback, so the call itself is
   // made synchronously on the click and its rejection is always handled.
+  // #1604 S1: an answer that arrives after the user signed out belongs to
+  // that user; it neither restores nor settles anything in the next user's
+  // list (`sameUser` is checked after every await).
   const markRead = useCallback(async (id: string) => {
+    const sameUser = sameUserCheck()
     store.getState().markRead(id)
     try {
       await markNotificationRead(id)
     } catch {
       // §8.6: a rejected mark read leaves the item unread.
-      store.getState().unmarkRead([id])
+      if (sameUser()) store.getState().unmarkRead([id])
     }
   }, [store])
 
   const markAllRead = useCallback(async () => {
+    const sameUser = sameUserCheck()
     const s = store.getState()
     const unread = s.order.filter((id) => s.byId[id] && !s.byId[id].read)
     s.markAllRead()
     try {
       await markAllNotificationsRead()
     } catch {
-      store.getState().unmarkRead(unread)
+      if (sameUser()) store.getState().unmarkRead(unread)
     }
   }, [store])
 
   const remove = useCallback(async (id: string) => {
-    setDeleteFailure((current) => (current === id ? null : current))
+    const sameUser = sameUserCheck()
+    setDeleteFailures((current) => withoutId(current, id))
     const snapshot = store.getState().removeLocal([id])
     try {
       await deleteNotification(id)
+      if (sameUser()) store.getState().settleRemoval(snapshot)
     } catch {
-      store.getState().restore(snapshot)
-      setDeleteFailure(id)
+      if (!sameUser()) return
+      // Put back only what no newer removal took away (U6); a row another
+      // tab deleted meanwhile stays gone and shows no failure.
+      const restored = store.getState().restore(snapshot)
+      if (restored.includes(id)) setDeleteFailures((current) => new Set(current).add(id))
+      // CA ruling 3 Dec 2026 (choice B): upserts for the item were dropped
+      // while the delete was in flight; the refetched list brings them in.
+      store.getState().retryList?.()
     }
   }, [store])
 
   const clearAll = useCallback(async () => {
+    const sameUser = sameUserCheck()
     setClearFailed(false)
     const snapshot: RemovedSnapshot = store.getState().removeLocal([...store.getState().order])
     try {
       await clearNotifications()
+      if (sameUser()) store.getState().settleRemoval(snapshot)
     } catch {
+      if (!sameUser()) return
       store.getState().restore(snapshot)
       setClearFailed(true)
+      // CA ruling 3 Dec 2026 (choice B): see remove() above.
+      store.getState().retryList?.()
     }
   }, [store])
 
-  return { markRead, markAllRead, remove, clearAll, deleteFailure, clearFailed }
+  return { markRead, markAllRead, remove, clearAll, deleteFailures, clearFailed }
+}
+
+/** True while the user who started an action is still the signed-in one. */
+function sameUserCheck(): () => boolean {
+  const account = getAccountEpoch()
+  return () => getAccountEpoch() === account
+}
+
+function withoutId(ids: ReadonlySet<string>, id: string): ReadonlySet<string> {
+  if (!ids.has(id)) return ids
+  const next = new Set(ids)
+  next.delete(id)
+  return next
 }
 
 function CentreSkeleton() {
@@ -463,7 +497,7 @@ export function NotificationPanel() {
               <CentreRow
                 key={item.id}
                 item={item}
-                failure={mutations.deleteFailure === item.id}
+                failure={mutations.deleteFailures.has(item.id)}
                 onOpen={handleOpen}
                 onDelete={(id) => void mutations.remove(id)}
                 onFocusRow={focus.onFocusRow}

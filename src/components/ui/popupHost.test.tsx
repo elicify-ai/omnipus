@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 
 import { ToastContainer } from '@/components/ui/toast-container'
+import { useAuthStore } from '@/store/auth'
 import { useNotificationsStore } from '@/store/notifications'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
@@ -244,7 +245,12 @@ describe('§10.1 cap — ≤ 3 visible, "+N more", freed slot with full duration
 
     act(() => {
       useChatStore.getState().handleFrame(
-        makeChangedFrame('resolved', makeNotification({ id: 'p-slot-2', type: 'task_finished', severity: 'success', title: 'Slot 2', read: true, resolved_at_ms: 1 })),
+        // RED11 fixture fix (team-lead item 2): a resolve is a saved change
+        // that raises the store revision (§8.4.1 line ~797), so the resolved
+        // frame must carry revision 2 — the old default (1) equals the
+        // created frame's revision and is now refused as a replay
+        // (§8.4.3 line ~809 "only when its revision is newer", U12b).
+        makeChangedFrame('resolved', makeNotification({ id: 'p-slot-2', type: 'task_finished', severity: 'success', title: 'Slot 2', read: true, resolved_at_ms: 1, revision: 2 })),
       )
     })
     expectShown(
@@ -268,7 +274,10 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
     expectShown('Remove resolved', 'BLOCKED: §10.1 pop-up host not implemented')
     act(() => {
       useChatStore.getState().handleFrame(
-        makeChangedFrame('resolved', makeNotification({ id: 'p-r', type: 'task_finished', severity: 'success', title: 'Remove resolved', read: true, resolved_at_ms: 1 })),
+        // RED11 fixture fix (team-lead item 2): the resolved frame carries
+        // revision 2 — a resolve raises the store revision (§8.4.1 line ~797);
+        // the old default (1) was refused as a replay (§8.4.3 line ~809).
+        makeChangedFrame('resolved', makeNotification({ id: 'p-r', type: 'task_finished', severity: 'success', title: 'Remove resolved', read: true, resolved_at_ms: 1, revision: 2 })),
       )
     })
     expect(popupsShowing('Remove resolved').length, '§10.1: resolved removes the pop-up').toBe(0)
@@ -474,5 +483,37 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
       screen.queryAllByRole('alert').filter((el) => el.textContent?.includes('A11y notice')).length,
       '§10.1: announced once when it appears, never again on re-render',
     ).toBe(1)
+  })
+})
+
+// #1604 S1 (CA fit, founder Q88 A; coordination decision 2026-11-30
+// "01:45Z 3 Dec"): the founder scenario's pop-up half — a pop-up of the user
+// who signed out must not survive into the next user's tab. The host reaps
+// pop-ups on every store change (§10.1 Remove); the sign-out clears the
+// store, so the pop-up leaves with its user. The brief orders this pin;
+// the spec's §10.1 Remove names resolved/deleted/cleared only — the sign-out
+// case rides the account-switch ruling, and the report says so.
+describe('S1: a sign-out takes the signed-out user’s pop-ups with them (founder Q88 A scenario)', () => {
+  it('Alice’s pop-up is showing, she signs out, Bob signs in — Alice’s pop-up is gone, Bob’s own frame pops', () => {
+    render(<ToastContainer />)
+    act(() => {
+      useChatStore.getState().handleFrame(popup('p-s1-alice', { title: 'Alice pop-up' }))
+    })
+    expectShown('Alice pop-up', 'setup: Alice’s created frame shows as a pop-up')
+
+    act(() => {
+      useAuthStore.getState().clearAuth()
+    })
+    expect(
+      popupsShowing('Alice pop-up').length,
+      'BLOCKED: S1 not implemented — Alice’s pop-up survives her sign-out (the store clear must reap it)',
+    ).toBe(0)
+
+    act(() => {
+      useAuthStore.getState().setUsername('bob')
+      useChatStore.getState().handleFrame(popup('p-s1-bob', { title: 'Bob pop-up' }))
+    })
+    expectShown('Bob pop-up', 'the now signed-in user’s own created frame pops up')
+    expect(popupsShowing('Alice pop-up').length, 'and Alice’s pop-up never returns').toBe(0)
   })
 })

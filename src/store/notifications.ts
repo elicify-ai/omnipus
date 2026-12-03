@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 
+import { onAccountChange } from '@/lib/accountEpoch'
+
 import type { NotificationList } from '@/lib/api/generated/openapi-types'
 import type {
   Notification,
@@ -15,11 +17,16 @@ import type {
 // and the four §7.2 frames (created, changed, deleted, cleared) both land
 // here, reconciled by ONE ordering rule on `revision`:
 //
-//   1. An upsert (created / changed) applies unless it is older than the
-//      revision the tab holds for that item. An EQUAL revision is the same
-//      saved change (the server bumps the store revision once per change,
-//      §8.4.1), so re-applying it is a no-op in content; only an OLDER
-//      upsert could roll an item back, and that one is refused.
+//   1. An upsert (created / changed) applies only when its revision is
+//      newer than the revision the tab holds for that item. An EQUAL
+//      revision is the same saved change again (the server bumps the store
+//      revision once per change, §8.4.1), a replay, so it changes nothing:
+//      it must not overwrite local state such as an optimistic read
+//      (review gate U12b). An upsert for an id whose delete is in flight
+//      (`pendingRemovals`) is dropped too: no apply, no pop-up, no
+//      announcement; a failed delete restores the item and refetches the
+//      list, so a change dropped meanwhile is not lost (CA ruling, 3 Dec
+//      2026, choice B).
 //   2. A removal (deleted, each id of cleared) removes the item only when the
 //      removal's revision is newer than the item's, so a late old delete
 //      never removes a re-created item; an absent id is a no-op.
@@ -139,6 +146,14 @@ interface NotificationsStore {
    * from outside this module (a store reset) starts a fresh tab history. */
   floorRevision: number
   floorList: Record<string, NotifItem> | null
+  /** Rows taken away by an optimistic delete or clear whose call has not
+   * answered yet: id → the revision the row had, or 'gone' once a newer
+   * removal (a frame, or a list without it) showed the server removed it
+   * anyway. A failed call puts back only the rows still held here (U6). */
+  pendingRemovals: Record<string, number | 'gone'>
+  /** False between a sign-out and the next sign-in (#1604 S1): the list
+   * belongs to no user then, so frames, lists and restores are refused. */
+  accepting: boolean
   /** The shell's GET /notifications state; `ready` when no shell drives it. */
   listLoad: NotificationListLoad
   /** Re-runs the shell's list query (the Retry of the §8.6 failure states). */
@@ -148,8 +163,9 @@ interface NotificationsStore {
   apply: (frame: NotificationCreatedFrame | NotificationChangedFrame) => void
   /** Apply a deleted or cleared frame (rule 2). */
   applyRemoval: (frame: NotificationDeletedFrame | NotificationClearedFrame) => void
-  /** Replace state from a REST list unless it is older than the floor (rule 3). */
-  hydrate: (list: NotificationList) => void
+  /** Replace state from a REST list unless it is older than the floor (rule 3).
+   * Returns false when the list was ignored as older. */
+  hydrate: (list: NotificationList) => boolean
   /** Optimistically mark one read; idempotent. */
   markRead: (id: string) => void
   /** Optimistically mark all read. */
@@ -158,10 +174,17 @@ interface NotificationsStore {
   unmarkRead: (ids: string[]) => void
   /** Optimistically remove ids; returns what to put back if the call fails. */
   removeLocal: (ids: string[]) => RemovedSnapshot
-  /** Put back items an optimistic removal took away (no optimistic loss). */
-  restore: (snapshot: RemovedSnapshot) => void
+  /** Put back items an optimistic removal took away (no optimistic loss),
+   * except those a newer removal deleted meanwhile; returns the ids put back. */
+  restore: (snapshot: RemovedSnapshot) => string[]
+  /** The removal call succeeded: forget the snapshot's pending ids. */
+  settleRemoval: (snapshot: RemovedSnapshot) => void
   /** The shell reports its list query state. */
   setListLoad: (load: NotificationListLoad, retry: (() => void) | null) => void
+  /** #1604 S1: the signed-in user changed. `signedIn` false clears the
+   * list, its revision floor and pending removals and refuses input until
+   * `signedIn` true opens the store for the next user. */
+  setAccount: (signedIn: boolean) => void
 }
 
 type State = Pick<NotificationsStore, 'byId' | 'wire' | 'floorList' | 'floorRevision'>
@@ -181,6 +204,24 @@ export function entryOf(s: Pick<NotificationsStore, 'byId' | 'wire'>, id: string
   return item && wire ? toEntry(item, wire) : undefined
 }
 
+/** Pending removals with `ids` marked gone (a newer removal reached them). */
+function markGone(pending: Record<string, number | 'gone'> | undefined, gone: (id: string, revision: number) => boolean) {
+  if (!pending) return pending
+  let next: Record<string, number | 'gone'> | undefined
+  for (const [id, revision] of Object.entries(pending)) {
+    if (revision === 'gone' || !gone(id, revision)) continue
+    next = next ?? { ...pending }
+    next[id] = 'gone'
+  }
+  return next ?? pending
+}
+
+function withoutPending(pending: Record<string, number | 'gone'> | undefined, ids: Iterable<string>) {
+  const next = { ...(pending ?? {}) }
+  for (const id of ids) delete next[id]
+  return next
+}
+
 /** After a row-only change, keep the floor tied to the new row map. */
 function keepFloor(s: State, byId: Record<string, NotifItem>) {
   return { floorList: s.floorList === s.byId ? byId : s.floorList }
@@ -193,16 +234,24 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
   unreadCount: 0,
   floorRevision: 0,
   floorList: null,
+  pendingRemovals: {},
+  accepting: true,
   listLoad: 'ready',
   retryList: null,
 
   apply: (frame) => {
     let created: NotificationCreatedEvent | null = null
     set((s) => {
+      if (s.accepting === false) return s
       const n = frame.notification
+      // CA ruling 3 Dec 2026 (choice B): this tab is deleting the item; an
+      // upsert for it would bring it back (and a replayed created frame
+      // would pop up). Dropped; a failed delete refetches the list.
+      if (s.pendingRemovals?.[n.id] !== undefined) return s
       const existing = wireOf(s, n.id)
-      // Rule 1: an upsert older than what the tab holds is refused.
-      if (existing && n.revision < existing.revision) return s
+      // Rule 1: an upsert applies only when newer than what the tab holds;
+      // an older or equal one (a replay) is refused.
+      if (existing && n.revision <= existing.revision) return s
       const item = fromWire(n)
       const byId = { ...s.byId, [n.id]: item }
       const wire = { ...s.wire, [n.id]: n }
@@ -227,6 +276,7 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
 
   applyRemoval: (frame) =>
     set((s) => {
+      if (s.accepting === false) return s
       const ids = frame.type === 'notification_deleted' ? [frame.id] : frame.cleared_ids
       // Rule 2: remove only when the removal is newer than the item.
       const gone = ids.filter((id) => {
@@ -234,8 +284,13 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
         return w !== undefined && frame.revision > w.revision
       })
       const floorRevision = Math.max(floorOf(s), frame.revision)
+      // U6: a row this tab took away optimistically is removed on the server
+      // too when the removal is newer than the row; a failed call must not
+      // bring it back.
+      const removedIds = new Set(ids)
+      const pendingRemovals = markGone(s.pendingRemovals, (id, revision) => removedIds.has(id) && frame.revision > revision)
       if (gone.length === 0) {
-        return { floorRevision, floorList: s.byId }
+        return { floorRevision, floorList: s.byId, pendingRemovals }
       }
       const byId = { ...s.byId }
       const wire = { ...s.wire }
@@ -251,13 +306,16 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
         unreadCount: countUnread(byId),
         floorRevision,
         floorList: byId,
+        pendingRemovals,
       }
     }),
 
-  hydrate: (list) =>
+  hydrate: (list) => {
+    let applied = false
     set((s) => {
       // Rule 3: a late, older list is ignored entirely.
-      if (list.revision < floorOf(s)) return s
+      if (s.accepting === false || list.revision < floorOf(s)) return s
+      applied = true
       const byId: Record<string, NotifItem> = {}
       const wire: Record<string, Notification> = {}
       const order: string[] = []
@@ -267,6 +325,9 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
         wire[n.id] = n
         order.push(n.id)
       }
+      // U6: a newer list without a row this tab is deleting says the server
+      // removed it; a failed call must not bring it back.
+      const pendingRemovals = markGone(s.pendingRemovals, (id, revision) => !byId[id] && list.revision > revision)
       return {
         byId,
         wire,
@@ -274,8 +335,11 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
         unreadCount: countUnread(byId),
         floorRevision: list.revision,
         floorList: byId,
+        pendingRemovals,
       }
-    }),
+    })
+    return applied
+  },
 
   markRead: (id) =>
     set((s) => {
@@ -324,21 +388,30 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
         delete wire[id]
       }
       const goneSet = new Set(present)
+      const pendingRemovals = { ...(s.pendingRemovals ?? {}) }
+      for (const id of present) pendingRemovals[id] = s.wire[id].revision
       return {
         byId,
         wire,
         order: s.order.filter((id) => !goneSet.has(id)),
         unreadCount: countUnread(byId),
+        pendingRemovals,
         ...keepFloor(s, byId),
       }
     })
     return snapshot
   },
 
-  restore: (snapshot) =>
+  restore: (snapshot) => {
+    const restored: string[] = []
     set((s) => {
-      const back = snapshot.items.filter(({ item }) => !s.byId[item.id])
-      if (back.length === 0) return s
+      if (s.accepting === false) return s
+      const ids = snapshot.items.map(({ item }) => item.id)
+      const pendingRemovals = withoutPending(s.pendingRemovals, ids)
+      // A row already back (a newer upsert) or removed by a newer removal
+      // meanwhile (U6) is not put back.
+      const back = snapshot.items.filter(({ item }) => !s.byId[item.id] && s.pendingRemovals?.[item.id] !== 'gone')
+      if (back.length === 0) return { pendingRemovals }
       const byId = { ...s.byId }
       const wire = { ...s.wire }
       const order = [...s.order]
@@ -347,15 +420,43 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
         byId[item.id] = item
         wire[item.id] = w
         order.splice(Math.min(snapshot.positions[item.id], order.length), 0, item.id)
+        restored.push(item.id)
       }
       return {
         byId,
         wire,
         order,
         unreadCount: countUnread(byId),
+        pendingRemovals,
         ...keepFloor(s, byId),
       }
-    }),
+    })
+    return restored
+  },
+
+  settleRemoval: (snapshot) =>
+    set((s) => ({ pendingRemovals: withoutPending(s.pendingRemovals, snapshot.items.map(({ item }) => item.id)) })),
 
   setListLoad: (listLoad, retryList) => set({ listLoad, retryList }),
+
+  setAccount: (signedIn) =>
+    set(signedIn
+      ? { accepting: true }
+      : {
+          byId: {},
+          wire: {},
+          order: [],
+          unreadCount: 0,
+          floorRevision: 0,
+          floorList: null,
+          pendingRemovals: {},
+          accepting: false,
+          listLoad: 'loading',
+          retryList: null,
+        }),
 }))
+
+// #1604 S1: the one place the list follows the signed-in user. Sign-out (or a
+// sign-in as someone else) clears this tab's list and floor; open pop-ups
+// leave with their entries (NotificationPopups removes ids no longer held).
+onAccountChange((signedIn) => useNotificationsStore.getState().setAccount(signedIn))

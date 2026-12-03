@@ -815,6 +815,7 @@ One module, `src/store/notifications.ts`. For every id the browser keeps the rev
 
 Applied to each input:
 1. **Upsert** (`notification_created`, `notification_changed`): applies by the rule.
+   **3 Dec 2026 (Chief Architect ruling, choice B, #1604 landing 1):** An upsert for an id whose delete is in flight is dropped (no apply, no pop-up, no announcement). On a failed delete the item is restored and the list is refetched.
 2. **Removal** (`notification_deleted`, each id of a `notification_cleared` frame): removes the local item if the removal's revision is newer than the item's (so a late old delete never removes a re-created item); an absent id is a no-op.
 3. **Snapshot** (`GET /notifications`): ignored when its `revision` is lower than the newest revision the tab has applied (a late, older list); otherwise it replaces the list.
 4. **Refetch** on every successful WebSocket (re-)authentication and on window focus; the unread badge is recomputed from the list after every frame and every snapshot.
