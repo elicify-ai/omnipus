@@ -23,10 +23,13 @@ import {
   PackageImportResult as PackageImportResultSchema,
   PackageExportPlan as PackageExportPlanSchema,
   PackageImportUndoneDetails as PackageImportUndoneDetailsSchema,
+  PackageImportUndoResult as PackageImportUndoResultSchema,
+  PackageImportState as PackageImportStateSchema,
 } from './generated/schemas'
 import type { ZodType } from 'zod'
 import { request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
+import { REAUTH_HEADER } from './auth'
 
 export type {
   PackageImportPreview,
@@ -279,9 +282,20 @@ export async function refreshSession(): Promise<void> {
 export type ApplyOutcomeClass = 'known_refusal' | 'cleanup_pending' | 'unknown'
 
 const APPLY_KNOWN_CODES: Record<number, readonly string[]> = {
+  // Landing 1 (base 2.4, GBR2-09): the password refusal is coded, so an
+  // uncoded 403 (a proxy answer) stays unknown.
+  403: ['reauth_required'],
   404: ['staging_not_found', 'workspace_not_found'],
-  409: ['import_in_progress', 'name_suffix_exhausted', 'default_workspace_missing'],
+  409: [
+    'import_in_progress',
+    'name_suffix_exhausted',
+    'default_workspace_missing',
+    'staging_busy',
+    'plan_digest_mismatch',
+    'target_changed',
+  ],
   500: ['import_rolled_back'],
+  507: ['insufficient_disk'],
 }
 
 export function classifyApplyOutcome(err: unknown): ApplyOutcomeClass {
@@ -363,13 +377,20 @@ export async function uploadPackageImport(file: File): Promise<PackageImportPrev
   )
 }
 
+// Replace and Merge send the preview's plan_digest in the body and a fresh,
+// single-use password token in X-Reauth-Token (D8-4); mode new needs neither.
 export async function applyPackageImport(
   stagingId: string,
   body: PackageImportApplyRequest,
+  reauthToken?: string,
 ): Promise<PackageImportResult> {
   return request<PackageImportResult>(
     `/packages/import/${encodeURIComponent(stagingId)}/apply`,
-    { method: 'POST', body: JSON.stringify(body) },
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+      headers: reauthToken ? { [REAUTH_HEADER]: reauthToken } : undefined,
+    },
     PackageImportResultSchema as ZodType<PackageImportResult>,
     undefined,
     NO_REPLAY,
@@ -399,36 +420,97 @@ export function fileNameFromDisposition(header: string | null): string {
 
 // ---------------------------------------------------------------------------
 // Landing 1 (epic #1094, base r7 2.3): replan, apply consent, undo, readback
-// and the sorting of their answers. RED stubs.
+// and the sorting of their answers.
 // ---------------------------------------------------------------------------
 
 export type PackageImportPlanRequest = components['schemas']['PackageImportPlanRequest']
 export type PackageImportState = components['schemas']['PackageImportState']
 export type PackageImportUndoResult = components['schemas']['PackageImportUndoResult']
 
+/**
+ * Where the page goes after a failed apply (base Part 3 rows, GBR2-09):
+ * - reauth: the password was refused before any write; back to Confirm with
+ *   "Enter your password again." (BASE-S-34)
+ * - plan_changed: plan_digest_mismatch; back to Mode with a fresh replan and
+ *   the notice
+ * - replan: plan_digest_required, target_ambiguous, target_not_allowed; back
+ *   to Mode with a fresh replan and the code's text
+ * - undone: target_changed or import_rolled_back; the Result step with what
+ *   was undone
+ * - cleanup_pending: import_rollback_incomplete
+ * - refused: any other known refusal before a write (B1 rules)
+ * - unknown: classifyApplyOutcome found no known answer; never resent
+ */
 export type ApplyAnswerKind = 'reauth' | 'replan' | 'plan_changed' | 'undone' | 'cleanup_pending' | 'refused' | 'unknown'
+
+/** The undo answers (B8R-22). `unknown` is read back with GET, never resent. */
 export type UndoAnswerKind = 'reauth' | 'refused' | 'cleanup_pending' | 'unknown'
 
-export function isReauthRequired(_err: unknown): boolean {
-  throw new Error('not implemented')
+/** True only for the coded 403 `reauth_required` (base I27). */
+export function isReauthRequired(err: unknown): boolean {
+  return isApiError(err) && err.status === 403 && err.code === 'reauth_required'
 }
 
-export function applyAnswerKind(_err: unknown): ApplyAnswerKind {
-  throw new Error('not implemented')
+const REPLAN_CODES: readonly string[] = ['plan_digest_required', 'target_ambiguous', 'target_not_allowed']
+const UNDONE_CODES: readonly string[] = ['target_changed', 'import_rolled_back']
+
+export function applyAnswerKind(err: unknown): ApplyAnswerKind {
+  const cls = classifyApplyOutcome(err)
+  if (cls === 'unknown') return 'unknown'
+  if (cls === 'cleanup_pending') return 'cleanup_pending'
+  const code = isApiError(err) ? err.code : undefined
+  if (isReauthRequired(err)) return 'reauth'
+  if (code === 'plan_digest_mismatch') return 'plan_changed'
+  if (code !== undefined && REPLAN_CODES.includes(code)) return 'replan'
+  if (code !== undefined && UNDONE_CODES.includes(code)) return 'undone'
+  return 'refused'
 }
 
-export function undoAnswerKind(_err: unknown): UndoAnswerKind {
-  throw new Error('not implemented')
+const UNDO_REFUSED: Record<number, readonly string[]> = {
+  404: ['import_not_found'],
+  409: ['import_in_progress', 'import_already_undone'],
 }
 
-export async function replanPackageImport(_stagingId: string, _body: PackageImportPlanRequest): Promise<PackageImportPreview> {
-  throw new Error('not implemented')
+export function undoAnswerKind(err: unknown): UndoAnswerKind {
+  if (!isApiError(err)) return 'unknown'
+  if (isReauthRequired(err)) return 'reauth'
+  if (err.status === 500 && err.code === 'import_rollback_incomplete') return 'cleanup_pending'
+  if (isSessionRefusal(err)) return 'refused'
+  const codes = UNDO_REFUSED[err.status]
+  if (codes && err.code !== undefined && codes.includes(err.code)) return 'refused'
+  return 'unknown'
 }
 
-export async function undoPackageImport(_stagingId: string, _reauthToken: string): Promise<PackageImportUndoResult> {
-  throw new Error('not implemented')
+/** Re-plans a staged upload for a mode and decisions; writes nothing (I15). */
+export async function replanPackageImport(stagingId: string, body: PackageImportPlanRequest): Promise<PackageImportPreview> {
+  return request<PackageImportPreview>(
+    `/packages/import/${encodeURIComponent(stagingId)}/preview`,
+    { method: 'POST', body: JSON.stringify(body) },
+    PackageImportPreviewSchema as ZodType<PackageImportPreview>,
+    undefined,
+    NO_REPLAY,
+  )
 }
 
-export async function getPackageImport(_stagingId: string): Promise<PackageImportState> {
-  throw new Error('not implemented')
+/**
+ * "Undo this import" (Q128): no body, a fresh single-use password token.
+ * Never resent; a lost answer is read back with getPackageImport.
+ */
+export async function undoPackageImport(stagingId: string, reauthToken: string): Promise<PackageImportUndoResult> {
+  return request<PackageImportUndoResult>(
+    `/packages/import/${encodeURIComponent(stagingId)}/undo`,
+    { method: 'POST', headers: { [REAUTH_HEADER]: reauthToken } },
+    PackageImportUndoResultSchema as ZodType<PackageImportUndoResult>,
+    undefined,
+    NO_REPLAY,
+  )
+}
+
+/** The readback of one import (I33): its state and, while committed, undo_until. Writes nothing. */
+export async function getPackageImport(stagingId: string): Promise<PackageImportState> {
+  return request<PackageImportState>(
+    `/packages/import/${encodeURIComponent(stagingId)}`,
+    undefined,
+    PackageImportStateSchema as ZodType<PackageImportState>,
+  )
 }
