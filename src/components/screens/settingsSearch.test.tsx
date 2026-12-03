@@ -16,7 +16,8 @@
  *     These replace D-13 row 3 under Q1 A in
  *     /workspace/omnipus-coordination/decisions/2026-11-23-founder-q1-q2.md
  *     and team-lead ruling 2026-11-23 implementing Q1 A (part 32).
- *     "backup"/"restore" → "Backup and restore were removed.";
+ *     "backup"/"restore" → one row "Backup and restore" in Data & retention
+ *     (D-13 row 4 amended 2026-12-03, founder Q109 A);
  *     "pair" → "Device pairing is not available in Settings
  *     at the moment."; "retention" → Data & retention → both settings;
  *     "zzqx" → empty "No settings match"; whitespace → full section list, no
@@ -30,7 +31,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, cleanup, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import userEvent from '@testing-library/user-event'
@@ -144,21 +145,22 @@ describe('D-13 — search answers', () => {
     expect.soft(row, 'Q1 A: Settings cannot say these controls moved').not.toHaveTextContent(/moved to/i)
   })
 
-  it('D-13 row 4: "backup" and "restore" answer the removal notice', async () => {
+  // D-13 row 4 as amended 2026-12-03 (FR-007 amendment, founder Q109 A,
+  // Export / Import #1094 B7S-06): "backup" and "restore" answer ONE row,
+  // "Backup and restore" in Data & retention, linking to its setting row.
+  it.each(['backup', 'restore'])('D-13 row 4 (amended): "%s" answers the one Backup and restore row in Data & retention', async (query) => {
     await openSettings()
-    await typeQuery('backup')
-    // "backup" matches BOTH the Backup and the Restore index rows and the
-    // notice is the removal answer under each — assert at least one notice,
-    // in the results panel (locator fix; the notice text is D-13's verbatim).
+    await typeQuery(query)
     const panel = await screen.findByTestId('settings-search-results')
-    expect(within(panel).getAllByText('Backup and restore were removed.').length).toBeGreaterThan(0)
-    cleanup()
-    await openSettings()
-    await typeQuery('restore')
-    // "restore" matches both rows the same way (Backup's description and the
-    // Restore label) — same at-least-one notice assertion, panel-scoped.
-    const panel2 = await screen.findByTestId('settings-search-results')
-    expect(within(panel2).getAllByText('Backup and restore were removed.').length).toBeGreaterThan(0)
+    const links = within(panel).getAllByRole('link').filter((l) => /backup|restore/i.test(l.textContent ?? ''))
+    expect(links, 'exactly one backup/restore answer').toHaveLength(1)
+    expect(within(links[0]).getByText('Backup and restore', { exact: true })).toBeInTheDocument()
+    expect(within(links[0]).getByText('Data & retention')).toBeInTheDocument()
+    const target = new URL(links[0].getAttribute('href')!, window.location.origin)
+    expect(target.pathname).toBe('/settings')
+    expect(target.searchParams.get('tab')).toBe('data')
+    expect(target.searchParams.get('row')).toBe('backup-and-restore')
+    expect(within(panel).queryByText('Backup and restore were removed.')).not.toBeInTheDocument()
   })
 
   it('D-13 row 5: "pair" answers that device pairing is not available', async () => {

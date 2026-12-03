@@ -24,8 +24,9 @@
  *     has no God Mode control).
  *   - D-9 row 12 / S-Q3: the tool-loading switch stays in Limits → Agents
  *     and goals.
- *   - D-9 rows 10-11 / FR-055 / FR-061: no Backup/Restore; no Devices even
- *     when the pairing flag is on.
+ *   - D-9 rows 10-11 / FR-055 / FR-061: no Devices even when the pairing
+ *     flag is on; Backup/Restore only as the two buttons of FR-061's
+ *     2026-12-03 amendment (founder Q109 A).
  *   - FR-108 rider: the Danger zone row says "Clear all chat history".
  *
  * Harness: the REAL routeTree in a REAL router (row-18 pattern). Reads that
@@ -42,6 +43,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { routeTree } from '@/routeTree.gen'
 import { rotateGatewayToken } from '@/lib/api'
+import { rememberIdentityMode } from '@/lib/api/identityMode'
 import userEvent from '@testing-library/user-event'
 import { appG1, jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 import { useUiStore } from '@/store/ui'
@@ -318,11 +320,24 @@ describe('D-9 rows 5-6, row 8 — Providers voice, moved-out skills, God Mode', 
 })
 
 describe('D-9 rows 10-11 + FR-108 rider — removals, hidden devices, wording', () => {
-  it('Data & retention has no Backup/Restore and says "Clear all chat history" (FR-061, FR-108)', async () => {
-    await openSettings('?tab=data')
-    expect(await screen.findByText(/Clear all chat history/)).toBeInTheDocument()
-    expect(screen.queryByText(/Backup/i)).not.toBeInTheDocument()
-    expect(screen.queryByText(/Restore/i)).not.toBeInTheDocument()
+  // FR-061 as amended 2026-12-03 (founder Q109 A, Export / Import #1094 B7):
+  // the self-hosted edition shows exactly two Backup and restore buttons that
+  // open Export / Import; no other backup or restore control.
+  it('Data & retention shows only the two Backup and restore buttons and says "Clear all chat history" (FR-061 amended, FR-108)', async () => {
+    rememberIdentityMode('local')
+    try {
+      await openSettings('?tab=data')
+      expect(await screen.findByText(/Clear all chat history/)).toBeInTheDocument()
+      expect(await screen.findByRole('button', { name: 'Back up everything' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Restore from a backup' })).toBeInTheDocument()
+      const backupControls = screen
+        .getAllByRole('button')
+        .map((b) => b.textContent?.trim() ?? '')
+        .filter((name) => /backup|back up|restore/i.test(name))
+      expect(backupControls).toEqual(['Back up everything', 'Restore from a backup'])
+    } finally {
+      rememberIdentityMode(undefined)
+    }
   })
 
   it('the About build row shows the build sha (rider #1560)', async () => {
