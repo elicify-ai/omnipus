@@ -1,11 +1,10 @@
 // settingsSections.ts — the Settings structure (Settings redesign #1519):
-// 12 sections in 3 groups (FR-001), the `?tab=` link rules for new and old
+// 13 sections in 3 groups (FR-001), the `?tab=` link rules for new and old
 // section names (FR-002 to FR-005, Dataset D-3), and the search index with
 // its moved, removed and hidden items (FR-006/FR-007, Dataset D-13).
 //
-// Sign-in is hidden in this package (signed-in-browsers-spec.md), so it has
-// no entry; `signin` and `devices` fall back to Providers like any unknown
-// value.
+// Sign-in (signed-in-browsers-spec.md, #1096) is the 13th section, in the
+// Security group after Programs; the old `devices` link opens it too.
 
 export type SettingsSectionId =
   | 'providers'
@@ -17,6 +16,7 @@ export type SettingsSectionId =
   | 'sandbox'
   | 'keys'
   | 'programs'
+  | 'signin'
   | 'gateway'
   | 'data'
   | 'about'
@@ -44,6 +44,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionInfo[] = [
   // paste and disconnect act at once; its web-chat switch also saves at once
   // (the spec's named exception to the Save bar rule).
   { id: 'programs', label: 'Programs', group: 1, description: 'Command-line programs such as GitHub that your agents can use. Connect one, paste its token or disconnect it here. Tokens are stored on this server.' },
+  { id: 'signin', label: 'Sign-in', group: 1, description: 'Browsers signed in to your account. End one you no longer use.' },
   { id: 'gateway', label: 'Gateway', group: 2, description: 'How this server listens for the app and browsers.' },
   { id: 'data', label: 'Data & retention', group: 2, description: 'What Omnipus stores on this server, and how long it keeps chats and memory.' },
   { id: 'about', label: 'About', group: 2, description: '' },
@@ -64,6 +65,7 @@ const LEGACY_TABS: Record<string, SettingsSectionId> = {
   backup: 'data',
   backups: 'data',
   restore: 'data',
+  devices: 'signin',
 }
 
 export const BACKUP_TABS = new Set(['backup', 'backups', 'restore'])
@@ -82,8 +84,8 @@ export interface ResolvedSettingsLink { // not-wire-format: screen-side resoluti
 
 /**
  * Resolves `?tab=&provider=&model=&focus=` (FR-003 to FR-005). Ids are exact
- * and lower-case; anything unknown (including the hidden `signin` and
- * `devices`, and a differently cased id) opens Providers without an error.
+ * and lower-case; anything unknown (including a differently cased id)
+ * opens Providers without an error.
  */
 export function resolveSettingsLink(search: {
   tab?: string
@@ -218,7 +220,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { label: 'Backup', description: 'Create or restore a backup.', note: 'Backup and restore were removed.' },
   { label: 'Restore', description: 'Restore a backup.', note: 'Backup and restore were removed.' },
   { label: 'Device pairing', description: 'Pair a device.', note: 'Device pairing is not available in Settings at the moment.' },
-  { label: 'Signed-in browsers', description: 'Browsers signed in to your account.', note: 'Signed-in browsers are not in Settings yet.' },
+  S('signin', 'Signed-in browsers', 'Browsers signed in to your account.'),
+  S('signin', 'Sign out other browsers', 'End every sign-in except this browser.'),
 ]
 
 /** Plain case-insensitive substring match over label and description (FR-006). */
