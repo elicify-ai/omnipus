@@ -376,10 +376,13 @@ type upsertResult struct {
 }
 
 // removal is a set of ids removed in one store change, with the store
-// revision right after it.
+// revision right after it. entries holds the removed entries themselves, set
+// only by the age sweep, so a change can tell whether its own target was
+// swept.
 type removal struct {
 	ids      []string
 	revision int64
+	entries  []Notification
 }
 
 // upsert creates n, or refreshes the recipient's unresolved entry with the
@@ -454,9 +457,11 @@ func sweepAged(doc *recipientDoc, now time.Time) removal {
 	cutoff := now.Add(-retentionAge).UnixMilli()
 	kept := doc.Items[:0:0]
 	var ids []string
+	var gone []Notification
 	for _, it := range doc.Items {
 		if it.CreatedAtMs <= cutoff {
 			ids = append(ids, it.ID)
+			gone = append(gone, it)
 			continue
 		}
 		kept = append(kept, it)
@@ -466,7 +471,7 @@ func sweepAged(doc *recipientDoc, now time.Time) removal {
 	}
 	doc.Items = kept
 	doc.Revision++
-	return removal{ids: ids, revision: doc.Revision}
+	return removal{ids: ids, revision: doc.Revision, entries: gone}
 }
 
 // isWaitingNeedsYou reports an unresolved Needs-you entry — never evicted by
@@ -563,6 +568,17 @@ func (s *Store) mutate(username string, now time.Time, change func(doc *recipien
 func sweptID(sweep removal, id string) bool {
 	for _, x := range sweep.ids {
 		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
+// sweptMatch reports whether sweep removed an unresolved entry of kind
+// carrying key.
+func sweptMatch(sweep removal, kind, key string) bool {
+	for _, it := range sweep.entries {
+		if it.Type == kind && it.CoalesceKey == key && it.ResolvedAtMs == 0 {
 			return true
 		}
 	}
@@ -692,9 +708,11 @@ func (s *Store) clearAll(username string, now time.Time) (out, swept removal, er
 // resolveIn resolves a recipient's unresolved entries of kind carrying key
 // (§8.3 "resolved": also read, resolved_at_ms set) as one store change.
 // swept is the age sweep saved with it; an expired entry is never resolved.
+// A resolve whose target was swept is still a write (§8.5): the sweep is
+// saved and its removal sent, as for deleting a swept id.
 func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notification, removal, error) {
 	var out []Notification
-	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, _ removal) (bool, error) {
+	swept, err := s.mutate(username, time.UnixMilli(nowMs), func(doc *recipientDoc, sweep removal) (bool, error) {
 		next := doc.Revision + 1
 		for i := range doc.Items {
 			it := &doc.Items[i]
@@ -705,7 +723,7 @@ func (s *Store) resolveIn(username, kind, key string, nowMs int64) ([]Notificati
 			out = append(out, *it)
 		}
 		if len(out) == 0 {
-			return false, nil
+			return sweptMatch(sweep, kind, key), nil
 		}
 		doc.Revision = next
 		return true, nil

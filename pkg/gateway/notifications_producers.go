@@ -158,20 +158,23 @@ func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCf
 			return
 		}
 		kind := string(ev.Kind)
+		// %q rewrites line breaks as \n, which hides a registered value split
+		// across lines from the router's masking; mask the whole title first.
+		taskTitle := maskBeforeShortening(kind, ev.TaskTitle)
 		var title, key string
 		switch ev.Kind {
 		case generated.NotificationKindTaskStarted:
-			title = fmt.Sprintf("Task %q started", ev.TaskTitle)
+			title = fmt.Sprintf("Task %q started", taskTitle)
 		case generated.NotificationKindTaskFinished:
-			title, key = fmt.Sprintf("Task %q finished", ev.TaskTitle), "task:"+ev.TaskID
+			title, key = fmt.Sprintf("Task %q finished", taskTitle), "task:"+ev.TaskID
 			deliverNotifications(emitter, store.Resolve(notifications.TypeTaskFailed, key))
 		case generated.NotificationKindTaskFailed:
-			title, key = fmt.Sprintf("Task %q failed", ev.TaskTitle), "task:"+ev.TaskID
+			title, key = fmt.Sprintf("Task %q failed", taskTitle), "task:"+ev.TaskID
 		case generated.NotificationKindScheduleFinished:
-			title, key = fmt.Sprintf("Scheduled task %q finished", ev.TaskTitle), "schedule:"+ev.TaskID
+			title, key = fmt.Sprintf("Scheduled task %q finished", taskTitle), "schedule:"+ev.TaskID
 			deliverNotifications(emitter, store.Resolve(notifications.TypeScheduleFailed, key))
 		case generated.NotificationKindScheduleFailed:
-			title, key = fmt.Sprintf("Scheduled task %q failed", ev.TaskTitle), "schedule:"+ev.TaskID
+			title, key = fmt.Sprintf("Scheduled task %q failed", taskTitle), "schedule:"+ev.TaskID
 		default:
 			slog.Error("task: notification kind has no task producer; no centre entry", "task_id", ev.TaskID, "kind", kind)
 			return
