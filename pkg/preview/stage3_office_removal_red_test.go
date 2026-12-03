@@ -25,6 +25,7 @@ package preview
 // workflows), R3.12 (root constraint text), T3.1.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -179,7 +180,10 @@ func goFilesUnder(t *testing.T, repoRoot, root string) []string {
 
 func TestStage3_ConverterSymbolsRemovedFromProductionGo(t *testing.T) {
 	root := repoRootFromWorkdir(t)
-	type hit struct{ file, symbol string }
+	// One entry per matching LINE (any banned symbol on it), file:line
+	// first — the same unit the stage-3 plan measures with rg, so the red
+	// list here and the plan's counts can be checked against each other.
+	type hit struct{ where, symbol string }
 	var hits []hit
 	for _, dir := range []string{"pkg", "cmd", "internal", "tests"} {
 		for _, file := range goFilesUnder(t, root, dir) {
@@ -187,20 +191,23 @@ func TestStage3_ConverterSymbolsRemovedFromProductionGo(t *testing.T) {
 			if err != nil {
 				t.Fatalf("read %s: %v", file, err)
 			}
-			for _, symbol := range stage3GoneSymbols {
-				if strings.Contains(string(data), symbol) {
-					hits = append(hits, hit{file, symbol})
+			for i, line := range strings.Split(string(data), "\n") {
+				for _, symbol := range stage3GoneSymbols {
+					if strings.Contains(line, symbol) {
+						hits = append(hits, hit{fmt.Sprintf("%s:%d", file, i+1), symbol})
+						break
+					}
 				}
 			}
 		}
 	}
 	if len(hits) > 0 {
-		sort.Slice(hits, func(i, j int) bool { return hits[i].file+hits[i].symbol < hits[j].file+hits[j].symbol })
+		sort.Slice(hits, func(i, j int) bool { return hits[i].where+hits[i].symbol < hits[j].where+hits[j].symbol })
 		listed := make([]string, 0, len(hits))
 		for _, h := range hits {
-			listed = append(listed, h.file+" :: "+h.symbol)
+			listed = append(listed, h.where+" :: "+h.symbol)
 		}
-		t.Fatalf("stage 3 is not landed: %d LibreOffice-converter references remain in production Go (R3.1–R3.6; every entry must be deleted with the converter, never behind a flag):\n%s",
+		t.Fatalf("stage 3 is not landed: %d LibreOffice-converter matching lines remain in production Go (R3.1–R3.6; every entry must be deleted with the converter, never behind a flag):\n%s",
 			len(hits), strings.Join(listed, "\n"))
 	}
 }
