@@ -116,6 +116,15 @@ const (
 // rewrite the item's name to a free one (B3 R-4).
 const CreateReasonNameNotRewritable = "name_not_rewritable"
 
+// invalid_element details.reason values of the workspace kinds (CA ruling on
+// B6, 3 Dec 2026; contract ErrorResponse text).
+const (
+	InvalidReasonBuiltinClaim    = "builtin_claim"
+	InvalidReasonDelegationCycle = "delegation_cycle"
+	InvalidReasonOwnerPrefix     = "owner_prefix"
+	InvalidReasonMarker          = "marker"
+)
+
 // Values of details.reason on skill_not_exportable.
 const (
 	SkillReasonLink        = "link"

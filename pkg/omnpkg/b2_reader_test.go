@@ -12,18 +12,18 @@ import (
 )
 
 func TestB2ReaderCaps(t *testing.T) {
-	t.Run("agents_0_1_2_49_50_51", func(t *testing.T) {
+	t.Run("agents_0_1_2_499_500_501", func(t *testing.T) {
 		// FR-018 max ±1, plus zero and min ±1. At zero the package has no
 		// supported element, not an invalid upper-bound refusal.
-		for _, n := range []int{0, 1, 2, 49, 50, 51} {
+		for _, n := range []int{0, 1, 2, 499, 500, 501} {
 			_, err := omnpkg.Verify(bytes.NewReader(b2Bundle(t, n, 1)))
 			switch n {
 			case 0:
 				b2WantError(t, err, "no_supported_element", nil)
-			case 51:
-				b2WantError(t, err, "too_many_agents", map[string]string{"count": "51", "limit": "50"})
+			case 501:
+				b2WantError(t, err, "too_many_agents", map[string]string{"count": "501", "limit": "500"})
 			default:
-				require.NoError(t, err, "B2-S-036: %d agents are within 1–50", n)
+				require.NoError(t, err, "B2-S-036: %d agents are within 1–500 (founder Q125)", n)
 			}
 		}
 	})

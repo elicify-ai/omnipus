@@ -150,7 +150,7 @@ func TestS1bExternalImportMapping_DropsAllRuntimeValues(t *testing.T) {
 	}))
 	require.NoError(t, err)
 	before := append([]byte(nil), raw...)
-	plan, err := omnpkg.MapAgentForImport(raw, testSourceID, newFakeTarget())
+	plan, err := omnpkg.MapAgentForImport(raw, testSourceID, newFakeTarget(), omnpkg.ImportRenames{})
 	require.NoError(t, err)
 	var record map[string]any
 	require.NoError(t, json.Unmarshal(plan.Record, &record))

@@ -23,10 +23,8 @@ const (
 	AgentInstructionsNm = "AGENT.md"
 	// MaxBundleAgents is the most agents one bundle carries: the export
 	// selection and the reader share it (B2A-03, B2A-10). Founder Q125 (3 Dec
-	// 2026) raises it to 500; the frozen contract already says 500. The
-	// value changes with the format-3 writer and reader switch (BE2), which
-	// re-points the landed 50/51 boundary tests in the same commit.
-	MaxBundleAgents = 50
+	// 2026, I28): 500; too_many_agents fires at 501.
+	MaxBundleAgents = 500
 	// MaxExportBundleBytes is the largest bundle the synchronous export sends
 	// (B2A-07): the upload body cap, so every exported file can be imported.
 	MaxExportBundleBytes = 64 << 20

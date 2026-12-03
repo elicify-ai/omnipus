@@ -36,13 +36,17 @@ func (h *packageHost) Actor() string { return h.actor }
 
 func (h *packageHost) RunningConfig() *config.Config { return nil }
 
-func (h *packageHost) UpdateConfig(fn func(*config.Config) error) error { return errPackageNotBuilt }
+func (h *packageHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
+}
 
 func (h *packageHost) ReconcileMCP() error { return errPackageNotBuilt }
 
 func (h *packageHost) CredentialNames() ([]string, error) { return nil, errPackageNotBuilt }
 
-func (h *packageHost) DeleteCredentials(names []string) error { return errPackageNotBuilt }
+func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, error) {
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
+}
 
 func (h *packageHost) AgentRecord(id string) ([]byte, error) { return nil, errPackageNotBuilt }
 
@@ -56,7 +60,9 @@ func (h *packageHost) IsCoreAgent(id string) bool {
 	return (&packageExportSource{a: h.a}).IsCoreAgent(id)
 }
 
-func (h *packageHost) RemoveSkillGrants(slug string) error { return errPackageNotBuilt }
+func (h *packageHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error) {
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
+}
 
 // Run returns the facts of this request; never nil (r3 I1). Interface
 // commit: an empty run.
