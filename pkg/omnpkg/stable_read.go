@@ -59,14 +59,7 @@ func (osSource) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) 
 func (osSource) Open(name string) (*os.File, error)     { return os.Open(name) }
 
 func readStable(src stableSource, path string, o StableReadOptions, consume func(r io.Reader) error) (present bool, err error) {
-	refuse := func(check string) error {
-		code := o.Code
-		if code == "" {
-			code = CodeAgentFileUnreadable
-		}
-		kv := append([]string{"file", o.File, "check", check}, o.Detail...)
-		return newErr(code, kv...)
-	}
+	refuse := func(check string) error { return stableRefusal(o, check) }
 	for attempt := 0; attempt < 2; attempt++ {
 		stable, err := copyOnce(src, path, o.MaxBytes, attempt, refuse, consume)
 		if err != nil {
@@ -80,6 +73,16 @@ func readStable(src stableSource, path string, o StableReadOptions, consume func
 		}
 	}
 	return true, refuse(CheckChangedWhileReading)
+}
+
+// stableRefusal is the refusal of o with details.check check.
+func stableRefusal(o StableReadOptions, check string) *PackageError {
+	code := o.Code
+	if code == "" {
+		code = CodeAgentFileUnreadable
+	}
+	kv := append([]string{"file", o.File, "check", check}, o.Detail...)
+	return newErr(code, kv...)
 }
 
 var errAbsent = errors.New("omnpkg: source file absent")

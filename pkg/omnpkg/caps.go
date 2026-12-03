@@ -88,3 +88,20 @@ func SetEntryCapForTest(prefix string, maxBytes int64, typ string) (restore func
 		}
 	}
 }
+
+// Capture memory rule (base S6 GBR2-07, spec-large-files-jobs.md DLJ-3 and
+// LJ2-04): a capture of at most CaptureMemoryFileMax bytes stays in memory
+// only while the run's in-memory captures total at most CaptureMemoryBudget;
+// every other capture goes to the run's private store.
+const (
+	CaptureMemoryFileMax = 1 << 20
+	CaptureMemoryBudget  = 8 << 20
+)
+
+// Named limit L-V of person undo (base r7 U2f, CA 14:38Z): a part list over
+// UndoPartsPerItem parts for one item, or UndoPartsPerImport for the whole
+// import, is not removed; the rest is kept and listed. One constant each.
+const (
+	UndoPartsPerItem   = 5000
+	UndoPartsPerImport = 20000
+)

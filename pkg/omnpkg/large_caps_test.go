@@ -24,6 +24,16 @@ func TestLJCapsBundleWide(t *testing.T) {
 	if omnpkg.CapManifestBytes != 32*1024*1024 {
 		t.Errorf("manifest cap %d, want 32 MiB", omnpkg.CapManifestBytes)
 	}
+	// Base S6 and DLJ-3: 1 MiB per in-memory capture, 8 MiB per run.
+	if omnpkg.CaptureMemoryFileMax != 1048576 || omnpkg.CaptureMemoryBudget != 8388608 {
+		t.Errorf("capture memory rule %d/%d, want 1 MiB per file and 8 MiB per run",
+			omnpkg.CaptureMemoryFileMax, omnpkg.CaptureMemoryBudget)
+	}
+	// Base r7 U2f, named limit L-V: 5,000 parts per item, 20,000 per import.
+	if omnpkg.UndoPartsPerItem != 5000 || omnpkg.UndoPartsPerImport != 20000 {
+		t.Errorf("undo part limits %d/%d, want 5,000 and 20,000",
+			omnpkg.UndoPartsPerItem, omnpkg.UndoPartsPerImport)
+	}
 }
 
 func TestLJCapsEntryLookup(t *testing.T) {

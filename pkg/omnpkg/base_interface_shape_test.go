@@ -46,7 +46,7 @@ var (
 	_ func(omnpkg.Host, omnpkg.ExportSource, omnpkg.Selection) (*omnpkg.ResolvedSelection, error)   = omnpkg.ResolveSelection
 	_ func([]byte, string, omnpkg.ImportTarget, ...omnpkg.ImportRenames) (*omnpkg.AgentPlan, error) = omnpkg.MapAgentForImport
 	_ func(omnpkg.Host, string, string, int64) (omnpkg.BundleFile, error)                           = omnpkg.CaptureFile
-	_ func(omnpkg.Host, string, []byte, int64) omnpkg.BundleFile                                    = omnpkg.CaptureBytes
+	_ func(omnpkg.Host, string, []byte, int64) (omnpkg.BundleFile, error)                           = omnpkg.CaptureBytes
 	_ func(string, string) string                                                                   = omnpkg.OwnedSourceID
 )
 

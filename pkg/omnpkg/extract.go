@@ -305,6 +305,10 @@ func checkEntryName(name string, isDir bool) (ok bool, reason string) {
 // deleted (no second name function survives the landing, LJT-31).
 var safePackagePath = localSafePackagePath
 
+// safeFileName is the one-segment name check (the private store's names); it
+// points at BE1's SafeFileName once paths.go has it (CA F6).
+var safeFileName = localSafeFileName
+
 // localSafePackagePath is the temporary stand-in for BE1's SafePackagePath:
 // the LJ-15 refused-name list with its reasons.
 func localSafePackagePath(p string) (bool, string) {
