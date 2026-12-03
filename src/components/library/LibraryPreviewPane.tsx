@@ -63,6 +63,7 @@ import { LibraryImagePreview } from './preview/LibraryImagePreview'
 import { LibraryVideoPreview } from './preview/LibraryVideoPreview'
 import { LibraryAudioPreview } from './preview/LibraryAudioPreview'
 import { LibraryPdfPreview } from './preview/LibraryPdfPreview'
+import { OfficePreview } from './preview/OfficePreview'
 import { LibraryMarkdownPreview } from './preview/LibraryMarkdownPreview'
 import { LibraryMermaidPreview } from './preview/LibraryMermaidPreview'
 import { LibraryCodePreview } from './preview/LibraryCodePreview'
@@ -189,9 +190,9 @@ export function LibraryPreviewPane({
       case 'pdf':
         return <LibraryPdfPreview workspaceId={workspaceId} entry={liveEntry} />
       case 'office':
-        // Epic #2034: no content fetch (needsContent excludes it) — the viewer
-        // reads its own bytes from the office-pdf route.
-        return <LibraryPdfPreview workspaceId={workspaceId} entry={liveEntry} source="office-pdf" />
+        // No content fetch (needsContent excludes it): OfficePreview picks the
+        // viewer per format (#2054) and each viewer reads its own bytes.
+        return <OfficePreview workspaceId={workspaceId} entry={liveEntry} onDownload={onDownload} />
       case 'html': {
         // Wait for the content read to SETTLE before mounting the body, even
         // though the render itself needs none of those bytes. Without this the
