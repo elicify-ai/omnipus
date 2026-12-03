@@ -163,10 +163,11 @@ func TestPackageExportToolsSkill(t *testing.T) {
 	sawInstruction := false
 	for _, p := range seen {
 		assert.True(t, strings.HasPrefix(p, skillDir), "opened %s outside skills/tools/", p)
-		assert.NotContains(t, p, ".versions")
-		assert.NotContains(t, p, ".omnipus-identity")
-		assert.NotContains(t, p, ".skill-origin.json")
-		assert.NotContains(t, p, ".cache")
+		rel := strings.TrimPrefix(p, skillDir) // the temp folder itself may hold ".cache"
+		assert.NotContains(t, rel, ".versions")
+		assert.NotContains(t, rel, ".omnipus-identity")
+		assert.NotContains(t, rel, ".skill-origin.json")
+		assert.NotContains(t, rel, ".cache")
 		if filepath.Base(p) == "SKILL.md" {
 			sawInstruction = true
 		}
@@ -276,8 +277,10 @@ func TestPackageExportHiddenFilesListed(t *testing.T) {
 	seen := opens()
 	require.NotEmpty(t, seen, "positive control: the probe sees the capture's opens")
 	for _, p := range seen {
-		assert.NotContains(t, p, ".hidden")
-		assert.NotContains(t, p, ".git")
+		require.True(t, strings.HasPrefix(p, dir+string(filepath.Separator)), "opened %s outside the skill", p)
+		rel := strings.TrimPrefix(p, dir)
+		assert.NotContains(t, rel, ".hidden")
+		assert.NotContains(t, rel, ".git")
 	}
 }
 
