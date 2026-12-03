@@ -2995,6 +2995,16 @@ type PackageImportState = {
   result?: PackageImportResult | undefined;
   undo_until?: string | undefined;
 };
+type PackageImportList = {
+  imports: Array<PackageImportSummary>;
+};
+type PackageImportSummary = {
+  id: string;
+  imported_at: string;
+  undo_until: string;
+  state: "applying" | "committed" | "undone";
+  counts: {};
+};
 type OperationResult = {
   success: boolean;
   error?: string | undefined;
@@ -6413,6 +6423,16 @@ export const PackageImportPreview: z.ZodType<PackageImportPreview> = z.object({
     .string()
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
+});
+export const PackageImportSummary: z.ZodType<PackageImportSummary> = z.object({
+  id: z.string(),
+  imported_at: z.string().datetime({ offset: true }),
+  undo_until: z.string().datetime({ offset: true }),
+  state: z.enum(["applying", "committed", "undone"]),
+  counts: z.record(z.number().int().gte(0)),
+});
+export const PackageImportList: z.ZodType<PackageImportList> = z.object({
+  imports: z.array(PackageImportSummary),
 });
 export const PackageImportResult: z.ZodType<PackageImportResult> = z.object({
   mode: z.enum(["replace", "merge", "new"]),
@@ -14888,6 +14908,37 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 500,
         description: `The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/packages/imports",
+    alias: "listPackageImports",
+    description: `Lists the imports still inside the 7 days &quot;Undo this import&quot; is offered (founder Q139), newest first, read from their journals (CA ruling 3 Dec 2026, wireframe Q2), so the Import page can find a finished import and offer Undo from a new tab or another browser. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    response: PackageImportList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (GET only).`,
         schema: ErrorResponse,
       },
       {

@@ -69,12 +69,11 @@ const (
 	NameReasonDotSegment         = "dot_segment"   // "." or ".."
 	NameReasonEmptySegment       = "empty_segment" // "a//b", trailing "/"
 	NameReasonBackslash          = "backslash"
-	NameReasonNUL                = "nul"
-	NameReasonControlCharacter   = "control_character"
+	NameReasonControlChar        = "control_char" // NUL and every other control character (CA 3 Dec 2026, large-files A3)
 	NameReasonColon              = "colon"
 	NameReasonReservedName       = "reserved_name" // Windows reserved names in any case, with or without an extension
 	NameReasonTrailingDotOrSpace = "trailing_dot_or_space"
-	NameReasonDriveLetter        = "drive_letter"   // "C:x" (S16)
+	NameReasonDriveLetter        = "drive_letter"   // SafePackagePath only: "C:x/a" (S16, CA ruling 32)
 	NameReasonTrailingSlash      = "trailing_slash" // "a/" (S16)
 	NameReasonSeparator          = "separator"      // SafeFileName only: a "/" inside one name
 )
@@ -96,10 +95,8 @@ func SafeFileName(name string) (ok bool, reason string) {
 	switch {
 	case name == "":
 		return false, NameReasonEmpty
-	case strings.ContainsRune(name, 0):
-		return false, NameReasonNUL
 	case strings.ContainsFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }):
-		return false, NameReasonControlCharacter
+		return false, NameReasonControlChar
 	case strings.Contains(name, `\`):
 		return false, NameReasonBackslash
 	case strings.HasPrefix(name, "/"):
@@ -110,8 +107,6 @@ func SafeFileName(name string) (ok bool, reason string) {
 		return false, NameReasonSeparator
 	case name == "." || name == "..":
 		return false, NameReasonDotSegment
-	case hasDriveLetter(name):
-		return false, NameReasonDriveLetter
 	case strings.Contains(name, ":"):
 		return false, NameReasonColon
 	case strings.HasSuffix(name, ".") || strings.HasSuffix(name, " "):
