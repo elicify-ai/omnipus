@@ -1558,8 +1558,15 @@ func (a *restAPI) postProviderTestHTTP(w http.ResponseWriter, r *http.Request, s
 }
 
 // placeholderModelID is the model a new row saved without one stores
-// when the catalog offers it no model (a custom endpoint). It is not a model
-// of any host: no key check ever probes it.
+// when the catalog offers it no model (a custom endpoint). What is and is
+// not probed with it:
+//   - Save (providerPutResolveExisting / providerPutValidateKey): the
+//     GENERATED placeholder is never probed (newRowPlaceholderModel). A
+//     request that explicitly sends the model "default" is treated as a real
+//     model name and is probed like any other.
+//   - /test (storedProbeModels): a stored "default" cannot be told apart from
+//     the generated placeholder, so it is never passed as the probe model;
+//     ValidateKey resolves its candidates the usual way instead.
 const placeholderModelID = "default"
 
 // storedProbeModels returns the probe candidates /test passes for a saved
