@@ -442,3 +442,46 @@ func TestPackageImportNewGeneration(t *testing.T) {
 	assert.NotEmpty(t, a)
 	assert.NotEqual(t, a, b)
 }
+
+// TestPackageImportInstallWithGeneration: B3R-05 — an undo that re-installs
+// a deleted replace target uses the recorded generation, so agents' grants
+// bind again; only an install may carry one.
+func TestPackageImportInstallWithGeneration(t *testing.T) {
+	const recorded = "22222222-2222-4222-8222-222222222222"
+	t.Run("install carries the recorded generation", func(t *testing.T) {
+		root := t.TempDir()
+		staged := writeSkillFixture(t, t.TempDir(), "notes")
+		_, err := ApplyChange(root, ChangeRequest{
+			Kind: KindInstall, Slug: "notes", StagedDir: staged, Generation: recorded,
+			Expect: Expectation{Absent: true}, Actor: importActor,
+		})
+		require.NoError(t, err)
+		gen, err := ReadGeneration(filepath.Join(root, "notes"))
+		require.NoError(t, err)
+		assert.Equal(t, recorded, gen)
+	})
+	t.Run("install without one gets a fresh generation", func(t *testing.T) {
+		root := t.TempDir()
+		gen, err := ReadGeneration(installForTest(t, root, "notes"))
+		require.NoError(t, err)
+		assert.NotEmpty(t, gen)
+		assert.NotEqual(t, recorded, gen)
+	})
+	t.Run("only an install may carry one", func(t *testing.T) {
+		root := t.TempDir()
+		dir := installForTest(t, root, "notes")
+		before, err := ReadGeneration(dir)
+		require.NoError(t, err)
+		rev, err := ContentRevision(dir)
+		require.NoError(t, err)
+		staged := writeSkillFixture(t, t.TempDir(), "notes")
+		_, err = ApplyChange(root, ChangeRequest{
+			Kind: KindInstallReplace, Slug: "notes", StagedDir: staged, Generation: recorded,
+			ReplaceLocalChanges: true, Expect: Expectation{Revision: rev}, Actor: importActor,
+		})
+		require.Error(t, err, "a replace keeps the live generation; carrying one is refused")
+		after, err := ReadGeneration(dir)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+	})
+}
