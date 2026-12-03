@@ -126,13 +126,15 @@ func opencodeR5AssertCauseLogged(t *testing.T, output *bytes.Buffer, cause error
 	assert.True(t, found, "SFH-R5: preserve the full storage cause in an error-level log; cause=%q logs=%s", cause, output.String())
 }
 
-// Literal oracle: prompt-r4/TEXT.md section 4, external-task-chat variant.
-// Neither the refused task input nor the refusal was saved; this is not a
-// catalogue sentence, and must not use the helper-chat variant.
+// Literal oracle: prompt-r4/TEXT.md section 4, external-task-chat variant,
+// re-aimed 2026-12-03 (#1993 fix, be-report.md): refuseTaskChat never saves
+// the person's message, so the warning must name only the refusal. The old
+// text ("your message or the refusal … both may be missing") claimed a save
+// that never happened. Byte-exact per be-report.md "New, byte-exact".
 func opencodeR5AssertUnsavedWarning(t *testing.T, text string) {
 	t.Helper()
-	const want = "I couldn't save your message or the refusal above, so both may be missing after a reload. Copy them before reloading."
-	assert.Equal(t, want, text, "SFH-R5-1: show the exact approved task-chat save warning separately")
+	const want = "I couldn't save the refusal above, so it may be missing after a reload. Copy your message before reloading."
+	assert.Equal(t, want, text, "SFH-R5-1: show the exact approved task-chat save warning separately (#1993: the refusal only)")
 }
 
 func opencodeR5ErrorRows(entries []session.TranscriptEntry) []session.TranscriptEntry {
