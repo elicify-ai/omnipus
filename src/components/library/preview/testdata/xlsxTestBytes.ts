@@ -43,6 +43,8 @@ export interface TestSheet {
   rows: Array<Array<string | number | boolean | null | undefined>>
   /** Rules injected into THIS sheet's XML (sqref is sheet-local). */
   rules?: TestCellIsRule[]
+  /** Extra <c> elements for THIS sheet's rows (formulas the writer cannot write). */
+  extraCells?: Record<string, string>
 }
 
 export interface TestWorkbook {
@@ -111,9 +113,12 @@ export async function buildXlsxBytes(spec: TestWorkbook): Promise<Uint8Array> {
   if (!sheetEntry) throw new Error(`xlsxTestBytes: the writer wrote no ${sheetPath} (parts: ${Object.keys(zip.files).join(', ')})`)
   let sheetXml = await sheetEntry.async('string')
 
-  // Extra cells (formulas, far-column values), grouped by row.
+  // Extra cells (formulas, far-column values), grouped by row. The FIRST
+  // sheet's per-sheet extras fold in here too (the per-sheet loop below
+  // starts at sheet 2).
   const byRow = new Map<number, string>()
-  for (const [ref, inner] of Object.entries(spec.extraCells ?? {})) {
+  const sheet0Cells = { ...(spec.extraCells ?? {}), ...(spec.sheets[0]?.extraCells ?? {}) }
+  for (const [ref, inner] of Object.entries(sheet0Cells)) {
     const m = /^([A-Z]+)(\d+)$/.exec(ref)
     if (!m) throw new Error(`xlsxTestBytes: bad extra-cell ref ${ref}`)
     const rowNo = Number(m[2])
@@ -123,16 +128,27 @@ export async function buildXlsxBytes(spec: TestWorkbook): Promise<Uint8Array> {
 
   if (spec.rules?.length) sheetXml = sheetXml.replace('</sheetData>', `</sheetData>${spec.rules.map(ruleXml).join('')}`)
   zip.file(sheetPath, sheetXml)
-  // Per-sheet rules: every OTHER sheet with its own rules gets the same
-  // treatment on its own worksheet part.
+  // Per-sheet rules and extra cells: every OTHER sheet with its own gets the
+  // same treatment on its own worksheet part.
   for (let si = 1; si < spec.sheets.length; si++) {
     const sheetRules = spec.sheets[si].rules
-    if (!sheetRules?.length) continue
+    const sheetCells = spec.sheets[si].extraCells
+    if (!sheetRules?.length && !sheetCells) continue
     const partPath = `xl/worksheets/sheet${si + 1}.xml`
     const partEntry = zip.file(partPath)
     if (!partEntry) throw new Error(`xlsxTestBytes: the writer wrote no ${partPath}`)
-    const partXml = await partEntry.async('string')
-    zip.file(partPath, partXml.replace('</sheetData>', `</sheetData>${sheetRules.map(ruleXml).join('')}`))
+    let partXml = await partEntry.async('string')
+    if (sheetCells) {
+      const byRow = new Map<number, string>()
+      for (const [ref, inner] of Object.entries(sheetCells)) {
+        const m = /^([A-Z]+)(\d+)$/.exec(ref)
+        if (!m) throw new Error(`xlsxTestBytes: bad extra-cell ref ${ref}`)
+        byRow.set(Number(m[2]), (byRow.get(Number(m[2])) ?? '') + cellXml(ref, inner))
+      }
+      for (const [rowNo, xml] of byRow) partXml = injectCells(partXml, rowNo, xml)
+    }
+    if (sheetRules?.length) partXml = partXml.replace('</sheetData>', `</sheetData>${sheetRules.map(ruleXml).join('')}`)
+    zip.file(partPath, partXml)
   }
 
   if (spec.dxfs?.length) {

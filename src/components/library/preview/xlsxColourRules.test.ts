@@ -431,4 +431,46 @@ describe('applyColourRules — kinds that are not drawn stay undrawn (X-9, X-B8,
     expect(onSkipped, 'one budget skip, naming the rule that was being drawn').toHaveBeenCalledTimes(1)
     expect(onSkipped).toHaveBeenCalledWith(second, 'budget')
   })
+
+  it('a value EXACTLY at the middle num stop gets the middle colour, not a further blend (3c, round 3)', () => {
+    // Stops min / num 5 / max 10 with black-white-black: the mid cell sits
+    // exactly on thresholds[1], so the blend reaches the middle colour with
+    // t = 1 and must not run past it into the third stop.
+    const r = applyColourRules(
+      rules({
+        kind: 'colorScale',
+        priority: 1,
+        sqref: 'A1:A3',
+        cfvo: [{ type: 'min' }, { type: 'num', val: 5 }, { type: 'max' }],
+        colours: [{ rgb: '000000' }, { rgb: 'FFFFFF' }, { rgb: '000000' }],
+      }),
+      cells(['A1', 0], ['A2', 5], ['A3', 10]),
+    )
+    expect(r['A2'], 'the mid stop value is exactly the mid colour').toEqual({ fill: 'FFFFFF' })
+    expect(r['A1'], 'the min stop value is the first colour').toEqual({ fill: '000000' })
+    expect(r['A3'], 'the max stop value is the last colour').toEqual({ fill: '000000' })
+  })
+
+  it('a percentile stop between array items interpolates the threshold itself (3c, round 3)', () => {
+    // Six values 1..6, percentile 50: rank = 0.5 * (6-1) = 2.5, so the
+    // threshold is sorted[2] + (sorted[3]-sorted[2]) * 0.5 = 3 + 1 * 0.5 =
+    // 3.5 (the documented PERCENTILE.INC interpolation, ECMA context). The
+    // boundary cells land on either side of a NON-INTEGER threshold, and a
+    // mid-span cell's blend is derived exactly: 4 -> t = 0.2 over
+    // 00B050 -> FF0000 gives 338D40 (channels 51/141/64, rounded).
+    const scale = {
+      kind: 'colorScale' as const,
+      priority: 1,
+      sqref: 'A1:A6',
+      cfvo: [{ type: 'percentile' as const, val: 50 }, { type: 'max' as const }],
+      colours: [{ rgb: '00B050' }, { rgb: 'FF0000' }],
+    }
+    const r = applyColourRules(
+      rules(scale),
+      cells(['A1', 1], ['A2', 2], ['A3', 3], ['A4', 4], ['A5', 5], ['A6', 6]),
+    )
+    expect(r['A3'], '3 is below the 3.5 threshold: the first colour').toEqual({ fill: '00B050' })
+    expect(r['A4'], '4 sits 0.2 into the span: the exact blend 338D40').toEqual({ fill: '338D40' })
+    expect(r['A6'], '6 is the max stop: the last colour').toEqual({ fill: 'FF0000' })
+  })
 })

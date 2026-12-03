@@ -35,12 +35,13 @@ describe('prepareXlsx — sparse used range with a wide rule (round 2)', () => {
     sparse = await buildXlsxBytes(sparseRuleSpec())
   })
 
-  it('prepares 60,000 rows within a few seconds (no full-rectangle walk)', async () => {
-    const started = Date.now()
+  it('prepares 60,000 rows without walking the full rectangle (round 3: no stopwatch)', async () => {
+    // Round 3 (reviewer 7): no wall-clock stopwatch — completion is bounded
+    // by the vitest timeout, and the budget seams are proven deterministically
+    // by the fake-clock rows. What is asserted here is the SHAPE: the sparse
+    // file reads through and the far column survives.
     const prepared = await prepareXlsx(sparse)
-    const elapsed = Date.now() - started
     expect(prepared.workbook.sheets, 'the workbook itself came through').toHaveLength(1)
-    expect(elapsed, `prepare took ${elapsed} ms; the sparse file must not walk the 60,000 x 16,384 rectangle`).toBeLessThan(10_000)
     // The far-column value survived the read: sparse columns are not dropped.
     expect(prepared.workbook.sheets[0].rows[0]?.[16_383]?.value, 'XFD1 keeps its value (42)').toBe(42)
   })
@@ -74,9 +75,9 @@ describe('prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling sectio
   })
 
   it('a rule over 570,000 blanks still finishes, and the notice says blanks past the cap are not shown', async () => {
-    const started = Date.now()
+    // Completion is bounded by the vitest timeout; the cap's work-bounding is
+    // proven by the exact notice (no wall-clock stopwatch, round 3).
     const prepared = await prepareXlsx(blanks)
-    expect(Date.now() - started, 'the cap bounds the blank walk; prepare finishes').toBeLessThan(10_000)
     expect(
       prepared.notShown,
       `the blanks notice must be present; got: ${JSON.stringify(prepared.notShown)}`,
@@ -179,5 +180,36 @@ describe('prepareXlsx — data loss, pictures and unreadable packages (round 2)'
       prepared.notShown.some((line) => /could not be read/.test(line)),
       'the package failure is said on screen, never dropped',
     ).toBe(true)
+  })
+
+  it('a stored (but stale) formula result passes through preparation untouched (X-B2; r3 item 1d/9)', async () => {
+    // A1..A9 sum to 1360, but the file stores A10's result as the stale 999
+    // (the Excel-saved shape). The rule the spec keeps: a stored result is
+    // what the person sees — never recomputed in the preview.
+    const rows: Array<Array<string | number | null>> = [
+      [100], [80], [10], [34], [20], [1000], [12], [100], [4],
+    ]
+    const bytes = await buildXlsxBytes({
+      sheets: [{ name: 'Stored', rows }],
+      extraCells: { A10: '<f>SUM(A1:A9)</f><v>999</v>' },
+    })
+    const prepared = await prepareXlsx(bytes)
+    expect(prepared.workbook.sheets[0].rows[9]?.[0]?.value, 'the stale stored 999 shows, exactly as the file stored it').toBe(999)
+  })
+
+  it('ONE calculation across sheets through preparation: cross-sheet formulas resolve (r3)', async () => {
+    // The writer cannot write formulas, so the volatile draw property lives
+    // on the plain-description seam (xlsxFormulaFill.test.ts). What this row
+    // pins is the PIPELINE wiring: prepare builds one calculation over the
+    // whole workbook, so a formula on sheet One reaches sheet Two's cells.
+    const wb = await buildXlsxBytes({
+      sheets: [
+        { name: 'One', rows: [[41]], extraCells: { A2: '<f>Two!A1*2</f>' } },
+        { name: 'Two', rows: [[1]], extraCells: { B1: '<f>One!A1+1</f>' } },
+      ],
+    })
+    const prepared = await prepareXlsx(wb)
+    expect(prepared.workbook.sheets[0].rows[1]?.[0]?.value, 'One!A2 = Two!A1 * 2, cross-sheet through one calculation').toBe(2)
+    expect(prepared.workbook.sheets[1].rows[0]?.[1]?.value, 'Two!B1 = One!A1 + 1 = 42').toBe(42)
   })
 })

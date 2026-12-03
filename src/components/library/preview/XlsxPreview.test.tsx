@@ -43,7 +43,7 @@
 // file fails on the missing module until then.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -440,8 +440,11 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
     // the old version released the same fixture, so a wrong draw of the old
     // file was indistinguishable from the kept sheet). The component must
     // drop them (signal.aborted): the late workbook's 888 never appears.
+    // Round 3 (N3): the drop is awaited deterministically (act flushes the
+    // aborted promise's microtasks), never by a wall-clock sleep.
     releaseA({ data: alt.buffer.slice(0) as ArrayBuffer, version: 'v1:etag' })
-    await new Promise((r) => setTimeout(r, 30))
+    await act(async () => {})
+    await act(async () => {})
     expect(screen.queryByTestId('office-preview-error'), 'no error from a dropped late read').toBeNull()
     expect(screen.queryByText('888'), 'the late workbook never draws').toBeNull()
     expect(screen.getAllByText('1360'), 'the new sheet is the only content').toHaveLength(1)
@@ -483,6 +486,33 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
         'Pictures and shapes are not shown.',
       )
     })
+  })
+
+  it('the SAME filename in a different folder draws its own bytes (N2, round 3)', async () => {
+    // Two entries named one.xlsx under books/a and books/b with different
+    // content: only the PATH disambiguates them, so a name-keyed read or
+    // cache would draw the first file again. The second file holds 777.
+    const alt = await buildXlsxBytes({ sheets: [{ name: 'SameName', rows: [[777]] }] })
+    const spy = await downloadSpy()
+    spy.mockImplementation(((_wsId: string, path: string) => {
+      if (path === 'books/b/one.xlsx') return Promise.resolve({ data: alt.buffer.slice(0) as ArrayBuffer, version: 'v1:etag' })
+      return Promise.resolve({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' })
+    }) as typeof import('@/lib/api').downloadLibraryFileVersioned)
+    const { view } = renderXlsx({ ...XLSX_ENTRY, name: 'one.xlsx', path: 'books/a/one.xlsx' })
+    await screen.findByText('1360', undefined, { timeout: 10_000 })
+    view.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <XlsxPreview
+          workspaceId="ws-1"
+          entry={{ ...XLSX_ENTRY, name: 'one.xlsx', path: 'books/b/one.xlsx' }}
+          onDownload={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+    const drawn = await screen.findAllByText('777', undefined, { timeout: 10_000 })
+    expect(drawn.some((el) => el.closest('[role="gridcell"]')), 'books/b/one.xlsx draws its own 777 sheet').toBe(true)
+    expect(screen.queryByText('1360'), 'the other folder sheet is gone').toBeNull()
+    expect(screen.queryByTestId('office-preview-error')).toBeNull()
   })
 
   it('a fetch failure keeps Try again; pressing it re-reads and the sheet appears', async () => {
