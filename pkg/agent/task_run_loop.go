@@ -122,6 +122,12 @@ type taskRunState struct {
 	reasoningOnlyStreak int
 	// turns counts worker turns dispatched in this run.
 	turns int
+	// externalCLI is executeTaskRun's own externalCLI for this run: the worker
+	// dispatches to an external CLI. Its turn already saves every answer as it
+	// streams, so finishRunTurn does not save the answer a second time (#1999,
+	// Chief Architect ruling C, decision 46d467c). False (the zero value)
+	// keeps the save for native runs.
+	externalCLI bool
 }
 
 // judgeUnavailableRetryBound bounds how many times one claim is re-sent to a
@@ -153,6 +159,7 @@ func (te *TaskExecutor) executeTaskRun(
 	firstPrompt := te.buildPrompt(t)
 	prompt := firstPrompt
 	externalCLI := te.dispatchesExternalCLI(t.AgentID)
+	state.externalCLI = externalCLI
 	for {
 		state.turns++
 		resp, err := turn(prompt)
@@ -327,7 +334,10 @@ func (te *TaskExecutor) finishRunTurn(
 		return te.failedRunStep(ctx, t, taskSessionID, "execution error: "+plain, run)
 	}
 
-	if taskSessionID != "" && resp != "" && sessStore != nil {
+	// #1999 (ruling C): an external-CLI turn already saved its answer, one row
+	// per output segment (external_dispatch.go::drainExternalRun); saving it
+	// again here showed it twice after a reload. Native runs are unchanged.
+	if taskSessionID != "" && resp != "" && sessStore != nil && !state.externalCLI {
 		if appendErr := sessStore.AppendTranscriptStrict(taskSessionID, session.TranscriptEntry{
 			ID:        fmt.Sprintf("%s-response-%d", t.ID, state.turns),
 			Role:      "assistant",
