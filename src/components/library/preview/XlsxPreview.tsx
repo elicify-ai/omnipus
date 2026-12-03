@@ -135,10 +135,11 @@ export function XlsxPreview({ workspaceId, entry, onDownload }: XlsxPreviewProps
   if (refused !== null || state.status === 'error') {
     const message = refused !== null ? namedProblem(refused, entry.name) : state.status === 'error' ? state.message : ''
     const retry = refused === null && state.status === 'error' && state.retry
-    // The download card's sentence: "too large" for a size refusal; the
-    // card's only other fitting sentence is the general one.
+    // The download card's sentence: "too large" for a size refusal; for any
+    // other failure (network, damaged, protected) the neutral one, since the
+    // callout above already says what went wrong (F7).
     const problem = refused ?? (state.status === 'error' ? state.problem : undefined)
-    const downloadReason = problem === 'too-large' || problem === 'limit' ? 'too_large' : 'unsupported'
+    const downloadReason = problem === 'too-large' || problem === 'limit' ? 'too_large' : 'preview_failed'
     body = (
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         <div className="flex shrink-0 justify-center px-[var(--space-4)] pt-[var(--space-4)]" data-testid="office-preview-error">
