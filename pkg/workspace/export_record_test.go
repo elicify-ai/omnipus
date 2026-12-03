@@ -14,9 +14,9 @@ import (
 
 func b6IsBuiltin(id string) bool { return id == "jim" || id == "omnipus" }
 
-func b6Capture() ExportCapture {
+func b6Capture() ExportState {
 	d3 := 3
-	return ExportCapture{
+	return ExportState{
 		Workspace: Workspace{
 			ID: "src-id", Name: "Acme", Description: "client work", Status: "active",
 			Pinned: true, PinOrder: 4, Owner: "CANARY_OWNER", IsDefault: true, SetupPending: true,
@@ -197,5 +197,15 @@ func TestB6DelegationCycleNode(t *testing.T) {
 		if got := DelegationCycleNode(loop); got != first {
 			t.Fatalf("cycle node not deterministic: %q then %q", first, got)
 		}
+	}
+}
+
+// D6-2: builtin_members is sorted and unique whatever the stored order.
+func TestB6ProjectForExport_BuiltinMembersSortedUnique(t *testing.T) {
+	c := ExportState{Workspace: Workspace{CoreTeam: []string{"zed", "lead", "ava", "zed"}}}
+	isB := func(id string) bool { return id == "zed" || id == "ava" }
+	p := ProjectForExport(c, isB, func(string) bool { return true })
+	if got := strings.Join(p.Record.BuiltinMembers, ","); got != "ava,zed" {
+		t.Fatalf("builtin_members = %q, want ava,zed", got)
 	}
 }

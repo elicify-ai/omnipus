@@ -59,7 +59,7 @@ type ExportProjection struct {
 // setting of an agent that does not stay is dropped, and so is every line
 // with an end that does not stay, including ends outside core_team. The
 // result shares no memory with c.
-func ProjectForExport(c ExportCapture, isBuiltin, travels func(agentID string) bool) ExportProjection {
+func ProjectForExport(c ExportState, isBuiltin, travels func(agentID string) bool) ExportProjection {
 	var p ExportProjection
 	stays := map[string]bool{}
 	for _, id := range c.Workspace.CoreTeam {
@@ -80,7 +80,7 @@ func ProjectForExport(c ExportCapture, isBuiltin, travels func(agentID string) b
 		Description:    c.Workspace.Description,
 		Status:         c.Workspace.Status,
 		CoreTeam:       append(append([]string{}, p.Travelling...), p.Builtins...),
-		BuiltinMembers: append([]string(nil), p.Builtins...),
+		BuiltinMembers: sortedUnique(p.Builtins),
 	}
 	for id, mc := range c.Workspace.MemberConfigs {
 		if !stays[id] {
@@ -105,6 +105,24 @@ func ProjectForExport(c ExportCapture, isBuiltin, travels func(agentID string) b
 		p.Delegation = append(p.Delegation, copyEdge(e))
 	}
 	return p
+}
+
+// sortedUnique returns ids sorted with repeats removed (D6-2: builtin_members
+// is sorted and unique); nil for none.
+func sortedUnique(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := append([]string(nil), ids...)
+	sort.Strings(out)
+	n := 1
+	for i := 1; i < len(out); i++ {
+		if out[i] != out[n-1] {
+			out[n] = out[i]
+			n++
+		}
+	}
+	return out[:n]
 }
 
 func copyEdge(e DelegationEdge) DelegationEdge {

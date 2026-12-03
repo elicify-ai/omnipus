@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path"
 	"sort"
 
@@ -29,46 +28,39 @@ type WorkspaceKnowledgeBase struct {
 // workspaces/<id>/work, in path order, by the same rule as DetectUsing: a
 // folder with a marker FOLDER (never a link or a file of that name) at its
 // root. A knowledge base is one folder, so it is not searched further (a
-// nested marker is not a second base, FR-026). Links are never followed, so a
-// folder linked into work/ (a mounted folder) is never listed, and .git
-// folders are not searched. No depth or count limit: an export must
-// see the whole tree. A folder that cannot be listed is an error, not a quiet
-// "no". A workspace whose work tree was never made has none.
-func ListWorkspaceKnowledgeBases(home, workspaceID string) ([]WorkspaceKnowledgeBase, error) {
-	work, err := workspace.SafeWorkDir(home, workspaceID)
+// nested marker is not a second base, FR-026). Every folder comes from list,
+// which must not follow links (in production the no-follow listing of base
+// S6, B6 D6-4): this function opens nothing, a link is never entered and .git
+// folders are not searched. No depth or count limit: an export must see the
+// whole tree. A folder that cannot be listed is an error, not a quiet "no". A
+// workspace whose work tree was never made has none.
+func ListWorkspaceKnowledgeBases(workspaceID string, list workspace.ListFunc) ([]WorkspaceKnowledgeBase, error) {
+	work, err := workspace.WorkRel(workspaceID)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(work)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+	if list == nil {
+		return nil, errors.New("knowledge: ListWorkspaceKnowledgeBases needs a lister")
 	}
-	if err != nil {
-		return nil, fmt.Errorf("knowledge: list knowledge bases of workspace %s: %w", workspaceID, err)
-	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("knowledge: list knowledge bases of workspace %s: work folder is not a folder", workspaceID)
-	}
-	root, err := os.OpenRoot(work)
-	if err != nil {
-		return nil, fmt.Errorf("knowledge: list knowledge bases of workspace %s: %w", workspaceID, err)
-	}
-	defer root.Close()
-
 	var out []WorkspaceKnowledgeBase
 	var walk func(dir string) error
 	walk = func(dir string) error {
-		entries, err := readDirSorted(root, dir)
+		entries, err := list(path.Join(work, dir))
 		if err != nil {
+			if dir == "." && errors.Is(err, fs.ErrNotExist) {
+				return errNoWorkTree
+			}
 			return fmt.Errorf("knowledge: list knowledge bases of workspace %s: %s: %w", workspaceID, dir, err)
 		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 		var kb WorkspaceKnowledgeBase
 		for _, e := range entries {
+			isDir := e.IsDir() && e.Type()&fs.ModeSymlink == 0
 			switch e.Name() {
 			case MarkerDirName:
-				kb.Omnipus = e.IsDir()
+				kb.Omnipus = isDir
 			case ObsidianMarkerDirName:
-				kb.Obsidian = e.IsDir()
+				kb.Obsidian = isDir
 			}
 		}
 		if kb.Omnipus || kb.Obsidian {
@@ -79,7 +71,7 @@ func ListWorkspaceKnowledgeBases(home, workspaceID string) ([]WorkspaceKnowledge
 			return nil
 		}
 		for _, e := range entries {
-			if !e.IsDir() || e.Name() == ".git" {
+			if !e.IsDir() || e.Type()&fs.ModeSymlink != 0 || e.Name() == ".git" {
 				continue
 			}
 			if err := walk(path.Join(dir, e.Name())); err != nil {
@@ -89,23 +81,13 @@ func ListWorkspaceKnowledgeBases(home, workspaceID string) ([]WorkspaceKnowledge
 		return nil
 	}
 	if err := walk("."); err != nil {
+		if errors.Is(err, errNoWorkTree) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	return out, nil
 }
 
-// readDirSorted lists dir inside root by name. Entry types come from the
-// listing itself, so a link is reported as a link and never followed.
-func readDirSorted(root *os.Root, dir string) ([]os.DirEntry, error) {
-	f, err := root.Open(dir)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	entries, err := f.ReadDir(-1)
-	if err != nil {
-		return nil, err
-	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
-	return entries, nil
-}
+// errNoWorkTree marks a workspace whose work folder was never made.
+var errNoWorkTree = errors.New("knowledge: no work tree")
