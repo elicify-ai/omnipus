@@ -226,11 +226,12 @@ func decodesToUserPass(word string) bool {
 // in its escaped form at the key's depth (skipJSONSpace). A string value is
 // masked up to its own closing quote — the first quote escaped at the key's
 // depth, never a quote escaped deeper inside the value — so neighbouring
-// fields stay intact and the text stays valid at that depth. A number, true,
-// false, null or other bare literal is masked up to the next delimiter. An
-// unterminated string value (the text was cut) is masked to the end. A value
-// that already starts with the marker is left as it is, so masking twice
-// changes nothing.
+// fields stay intact and the text stays valid at that depth. An array or
+// object value is masked whole, brackets included. A number, true, false,
+// null or other bare literal is masked up to the next delimiter. An
+// unterminated string or container (the text was cut) is masked to the end.
+// A value that already starts with the marker is left as it is, so masking
+// twice changes nothing.
 func maskJSONSecretValues(s string) string {
 	locs := maskJSONKey.FindAllStringSubmatchIndex(s, -1)
 	if len(locs) == 0 {
@@ -316,8 +317,8 @@ func skipJSONSpace(s string, i, depth int) int {
 var escapedJSONSpaceHex = map[string]bool{"0009": true, "000a": true, "000d": true, "0020": true}
 
 // jsonValueSpan returns the byte span of the JSON value starting at i, at
-// escaping depth depth: the content of a string value (without its quotes)
-// or a bare literal.
+// escaping depth depth: the content of a string value (without its quotes),
+// a whole array or object (jsonContainerEnd), or a bare literal.
 func jsonValueSpan(s string, i, depth int) (start, end int) {
 	quote := 1<<depth - 1 // backslashes before a quote at this depth
 	run := 0
@@ -345,11 +346,48 @@ func jsonValueSpan(s string, i, depth int) (start, end int) {
 	if strings.HasPrefix(s[i:], maskReplacement) {
 		return i, i // already masked
 	}
+	if i < len(s) && (s[i] == '[' || s[i] == '{') {
+		return i, jsonContainerEnd(s, i, quote)
+	}
 	end = i
 	for end < len(s) && !strings.ContainsRune(" \t\r\n,}]\\\"", rune(s[end])) {
 		end++
 	}
 	return i, end
+}
+
+// jsonContainerEnd returns the index just past the array or object opening at
+// i, whose quotes carry quote backslashes: brackets are counted outside
+// strings only, and a string opens and closes on a quote escaped at the
+// container's depth (the string path's rule), so brackets and deeper-escaped
+// quotes inside a string are skipped. A container that never closes (the
+// text was cut) runs to the end of the text.
+func jsonContainerEnd(s string, i, quote int) int {
+	period := 2 * (quote + 1)
+	level, n, inString := 0, 0, false
+	for j := i; j < len(s); j++ {
+		c := s[j]
+		if c == '\\' {
+			n++
+			continue
+		}
+		switch {
+		case c == '"':
+			if n%period == quote {
+				inString = !inString
+			}
+		case inString:
+		case c == '[' || c == '{':
+			level++
+		case c == ']' || c == '}':
+			level--
+			if level == 0 {
+				return j + 1
+			}
+		}
+		n = 0
+	}
+	return len(s)
 }
 
 func hasLetterAndDigit(s string) bool {
