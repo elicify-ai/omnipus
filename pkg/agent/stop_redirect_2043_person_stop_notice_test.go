@@ -66,7 +66,14 @@ func TestStopRedirect2043_PersonStopIsNotANotAppliedNotice(t *testing.T) {
 		out, got = addrDrainOutbound(f.bus)
 		return got
 	}, 10*time.Second, 20*time.Millisecond, "the chat must still hear about the stopped instruction")
-	assert1931Notice(t, out, m.ID)
+	// Routing guard, wording-neutral: the notice still reaches the chat that
+	// typed the redirect. assert1931Notice cannot be used here — it requires
+	// the old "Redirect was not applied" wording that this defect's fix
+	// replaces, and the stopped notice's own wording is not pinned (the Stop
+	// design may still change).
+	require.Equal(t, [3]string{connInst, chat1931, m.ID}, [3]string{out.Channel, out.ChatID, out.SessionID},
+		"the stopped redirect's notice must still reach the chat that typed it")
+	require.NotEmpty(t, out.Content, "the chat must be told something about its stopped instruction")
 
 	require.NotContains(t, out.Content, "Redirect was not applied",
 		"#2043: a person's Stop on a redirected turn must not be reported as not applied")
