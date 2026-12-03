@@ -483,7 +483,26 @@ func TestRegisteredSplitLinePlanTitleMaskedOnAllTransitions_Row15Plan(t *testing
 				FailedReason: tc.failedReason,
 			}
 			notifier(p, tc.state, tc.prevStartedAt)
-			s2AssertEntryAndFrame(t, f, tc.kind, tc.key, s2Secret, true)
+			// Plan notifications carry a TITLE only: §13.6 defines no body
+			// for task started/finished (the grouped row's body column
+			// belongs to task_failed) and planStateNotifier sets none. The
+			// marker is therefore required in the persisted and delivered
+			// TITLE; every fragment check stays on title and body
+			// (team-lead test-side fix, 2026-12-03).
+			entry := s2EntryFor(t, f, "dana", tc.kind, tc.key)
+			s2AssertNoSecretWindow(t, entry.Title, s2Secret, tc.kind+" persisted title")
+			s2AssertNoSecretWindow(t, entry.Body, s2Secret, tc.kind+" persisted body")
+			require.Contains(t, entry.Title, "[redacted]",
+				"§15.1: the masked title's replacement is present — plan notifications carry a title only")
+			frame := s2WaitCreatedFrame(t, f, entry.ID)
+			require.Equal(t, entry.ID, frame.Notification.Id,
+				"the frame carries the stored entry, not a rebuilt one")
+			s2AssertNoSecretWindow(t, frame.Notification.Title, s2Secret, tc.kind+" delivered title")
+			require.Contains(t, frame.Notification.Title, "[redacted]",
+				"§15.1: the delivered frame carries the masked title")
+			if frame.Notification.Body != nil {
+				s2AssertNoSecretWindow(t, *frame.Notification.Body, s2Secret, tc.kind+" delivered body")
+			}
 		})
 	}
 }
