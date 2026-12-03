@@ -9,7 +9,6 @@
 // import_already_undone, insufficient_disk on apply, not_built) carry FE2
 // wording written to the omnipus-voice rules, named in the FE2 report.
 
-import { isApiError } from '@/lib/api'
 
 const CHANGED_SINCE_PREVIEW = 'Something changed since your preview. Check it again.'
 
@@ -94,10 +93,7 @@ export function importErrorTextFor(
   return Object.prototype.hasOwnProperty.call(importErrorText, code) ? importErrorText[code] : undefined
 }
 
-/**
- * True only for the coded password refusal on apply or undo (403
- * reauth_required). An uncoded 403 (a proxy answer) or a CSRF 403 is not one.
- */
-export function isReauthRefusal(err: unknown): boolean {
-  return isApiError(err) && err.status === 403 && err.code === 'reauth_required'
-}
+// One reauth check for the whole page: FE1's isReauthRequired (packages.ts),
+// re-exported under this file's name (lead, 3 Dec 2026). True only for a 403
+// with the code reauth_required; an uncoded 403 or a CSRF 403 is not one.
+export { isReauthRequired as isReauthRefusal } from '@/lib/api/packages'
