@@ -44,6 +44,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
@@ -142,6 +143,50 @@ func t2RunDayFile(t *testing.T, al *AgentLoop, taskID string) string {
 		time.Now().UTC().Format("2006-01-02")+".jsonl")
 }
 
+// t2WaitTerminal polls the REAL terminal signal — the task store's terminal
+// status AND the session's mirrored final status (the lifecycle mirror of
+// the task's outcome) — with a deadline generous enough for loaded machines
+// and -race runs. The shared completion-contract helper caps that wait at
+// 5 s, and a loaded machine outruns it: the judge writes the terminal status
+// just after the deadline, failing a correct run. Nothing here relaxes any
+// assertion — every caller still pins the exact terminal state it expects.
+func t2WaitTerminal(t *testing.T, al *AgentLoop, taskID string) *task.Task {
+	t.Helper()
+	var got *task.Task
+	require.Eventually(t, func() bool {
+		cur, err := al.taskStore.Get(taskID)
+		if err != nil {
+			return false
+		}
+		if !task.IsTerminal(cur.Status) {
+			return false
+		}
+		if cur.SessionID == "" {
+			got = cur
+			return true
+		}
+		sessStore := al.GetSessionStore()
+		if sessStore == nil {
+			got = cur
+			return true
+		}
+		wantStatus := session.StatusArchived
+		if cur.Status == task.StatusFailed {
+			wantStatus = session.StatusFailed
+		}
+		meta, merr := sessStore.GetMeta(cur.SessionID)
+		if merr == nil && meta.Status == wantStatus {
+			got = cur
+			return true
+		}
+		// Terminal, but the session's final status write hasn't landed yet —
+		// keep polling rather than returning early.
+		return false
+	}, 60*time.Second, 20*time.Millisecond,
+		"the task reaches its real terminal signal (store status + mirrored session status) within 60 s — generous for load and -race")
+	return got
+}
+
 // TestTaskOutcomeIntegration_RunOpenFails_OneOutcomeNoRunID_T2 — §8.1 rule 1
 // and rule 4: openRun fails, execution completes, and exactly ONE task_finished
 // outcome is published with NO invented run id.
@@ -162,7 +207,7 @@ func TestTaskOutcomeIntegration_RunOpenFails_OneOutcomeNoRunID_T2(t *testing.T) 
 	require.NoError(t, al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil),
 		"the dispatch is accepted even though its run record cannot open")
 
-	final := waitForCompletionContractTerminal(t, al, tk.ID)
+	final := t2WaitTerminal(t, al, tk.ID)
 	require.Equal(t, task.StatusDone, final.Status, "the execution completes normally")
 
 	outcomes := t2WaitOutcome(t, log, 1)
@@ -213,7 +258,7 @@ func TestTaskOutcomeIntegration_RunCloseFails_OneOutcomeRunIDCarried_T2(t *testi
 	t.Cleanup(func() { _ = os.Chmod(runsDir, 0o700) })
 
 	close(release)
-	final := waitForCompletionContractTerminal(t, al, tk.ID)
+	final := t2WaitTerminal(t, al, tk.ID)
 	require.Equal(t, task.StatusDone, final.Status, "the close failure does not fail the task")
 
 	outcomes := t2WaitOutcome(t, log, 1)
@@ -243,7 +288,7 @@ func TestTaskOutcomeIntegration_DuplicateCompletion_NoExtraOutcome_T2(t *testing
 	al.SetTaskNotificationHook(log.record)
 
 	require.NoError(t, al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil))
-	final := waitForCompletionContractTerminal(t, al, tk.ID)
+	final := t2WaitTerminal(t, al, tk.ID)
 	require.Equal(t, task.StatusDone, final.Status)
 	t2WaitOutcome(t, log, 1)
 
@@ -286,7 +331,7 @@ func TestTaskOutcomeIntegration_ManualRunNowOfCalendarTask_OrdinaryOutcome_T2(t 
 	require.NoError(t, al.taskExecutor.StartOccurrenceRun(context.Background(), tk.ID, &occurrenceMs),
 		"the Calendar Run-now entry dispatches the task")
 
-	final := waitForCompletionContractTerminal(t, al, tk.ID)
+	final := t2WaitTerminal(t, al, tk.ID)
 	require.Equal(t, task.StatusDone, final.Status)
 
 	runs, err := al.taskStore.ListRuns(tk.ID)
@@ -359,7 +404,7 @@ func TestTaskOutcomeIntegration_TriggerEditedMidRun_OriginalClassification_T2(t 
 	require.Nil(t, updated.Trigger, "fixture truth: the task no longer carries any trigger")
 
 	close(release)
-	final := waitForCompletionContractTerminal(t, al, tk.ID)
+	final := t2WaitTerminal(t, al, tk.ID)
 	require.Equal(t, task.StatusDone, final.Status)
 
 	outcomes := t2WaitOutcome(t, log, 1)
