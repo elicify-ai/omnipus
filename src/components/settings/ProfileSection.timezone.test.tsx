@@ -187,31 +187,69 @@ describe('F72: the Profile timezone list', () => {
     expect(rows()).toContain('Europe/Berlin')
   })
 
-  it('round 4: the input\'s active row (aria-activedescendant) is always the highlighted row, also after no matches and back', async () => {
+  // Strict active-row check (re-review round 4, F1): for the search field AND
+  // the list, the active-row reference is absent when no row is highlighted;
+  // when present it must resolve to a live element that IS the highlighted row.
+  function expectActiveRowResolves(step: string) {
+    const input = document.querySelector('[cmdk-input]') as HTMLInputElement
+    const list = document.querySelector('[cmdk-list]') as HTMLElement
+    const row = document.querySelector('[cmdk-item][aria-selected="true"]') as HTMLElement | null
+    for (const [name, el] of [['search field', input], ['list', list]] as const) {
+      const ref = el.getAttribute('aria-activedescendant')
+      if (row === null) {
+        expect(ref, `${step}: ${name} must not reference a row when none is highlighted`).toBeNull()
+      } else {
+        expect(ref, `${step}: ${name} references the highlighted row`).toBe(row.id)
+        expect(document.getElementById(ref as string), `${step}: ${name} reference resolves to the highlighted row`).toBe(row)
+      }
+    }
+  }
+
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
+  const highlightedRow = () => document.querySelector('[cmdk-item][aria-selected="true"]') as HTMLElement | null
+
+  it('round 4: the active row reference always resolves to the highlighted row: open, search, no matches, matches again', async () => {
     openTimezoneList()
     const input = document.querySelector('[cmdk-input]') as HTMLInputElement
-    const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)) })
-    const highlighted = () => document.querySelector('[cmdk-item][aria-selected="true"]') as HTMLElement | null
     await settle()
-    expect(highlighted()).toHaveTextContent(/^UTC$/)
-    expect(input.getAttribute('aria-activedescendant')).toBe(highlighted()?.id)
+    expect(highlightedRow()).toHaveTextContent(/^UTC$/)
+    expectActiveRowResolves('open')
 
     fireEvent.change(input, { target: { value: 'Tok' } })
     await settle()
-    expect(highlighted()).toHaveTextContent(/^Asia\/Tokyo$/)
-    expect(input.getAttribute('aria-activedescendant')).toBe(highlighted()?.id)
+    expect(highlightedRow()).toHaveTextContent(/^Asia\/Tokyo$/)
+    expectActiveRowResolves('"Tok"')
 
     fireEvent.change(input, { target: { value: 'Tokxq' } })
     await settle()
     expect(document.querySelectorAll('[cmdk-item]')).toHaveLength(0)
-    expect(highlighted()).toBeNull()
-    const active = input.getAttribute('aria-activedescendant')
-    expect(active === null || document.getElementById(active) === null ? 'no live active row' : active).toBe('no live active row')
+    expect(highlightedRow()).toBeNull()
+    expectActiveRowResolves('no matches')
 
     fireEvent.change(input, { target: { value: 'Tok' } })
     await settle()
-    expect(highlighted()).toHaveTextContent(/^Asia\/Tokyo$/)
-    expect(input.getAttribute('aria-activedescendant')).toBe(highlighted()?.id)
+    expect(highlightedRow()).toHaveTextContent(/^Asia\/Tokyo$/)
+    expectActiveRowResolves('"Tok" again')
+  })
+
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document.querySelector('[cmdk-input]') as HTMLElement, { key: 'Escape' })],
+    ['a click outside', () => { fireEvent.pointerDown(document.body); fireEvent.mouseDown(document.body); fireEvent.pointerUp(document.body); fireEvent.click(document.body) }],
+  ])('round 5: after closing with %s and reopening without typing, the active row reference resolves to the highlighted row', async (_how, close) => {
+    openTimezoneList()
+    await settle()
+    expect(highlightedRow()).toHaveTextContent(/^UTC$/)
+    expectActiveRowResolves('first open')
+
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)) }) // Radix registers its outside-click listener on a timer
+    close()
+    await settle()
+    expect(document.querySelector('[cmdk-list]'), 'the list closed').toBeNull()
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Timezone' }))
+    await settle()
+    expect(highlightedRow()).toHaveTextContent(/^UTC$/)
+    expectActiveRowResolves('reopen')
   })
 
   it('keyboard still works with the search: Arrow Down then Enter picks the second match and saves it', async () => {

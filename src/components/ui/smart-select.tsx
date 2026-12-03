@@ -96,6 +96,40 @@ function rankFieldMatches(items: SmartSelectItem[], search: string): SmartSelect
   return ranked.map((entry) => entry.item)
 }
 
+// F72 rounds 4-5 ('field' only): with the highlighted row controlled by
+// SearchableSelect, cmdk does not update the row it reports as active to
+// assistive technology (`aria-activedescendant`), so the search field pointed
+// at no row. This points the field and the list at the highlighted row, or at
+// nothing when there is no match. It is rendered INSIDE the popup, after the
+// field and the list, so its layout effect runs each time the popup's DOM
+// mounts (including a reopen after Escape or a click outside), once the
+// field's and list's refs are attached and the rows carry their values.
+function FieldActiveRowSync({
+  inputRef,
+  listRef,
+  highlighted,
+  shownItems,
+}: {
+  inputRef: React.RefObject<HTMLInputElement | null>
+  listRef: React.RefObject<HTMLDivElement | null>
+  highlighted: string
+  shownItems: SmartSelectItem[]
+}) {
+  React.useLayoutEffect(() => {
+    const input = inputRef.current
+    const list = listRef.current
+    if (!input || !list) return
+    const row = highlighted
+      ? Array.from(list.querySelectorAll<HTMLElement>('[cmdk-item]')).find((el) => el.getAttribute('data-value') === highlighted) ?? null
+      : null
+    for (const el of [input, list]) {
+      if (row) el.setAttribute('aria-activedescendant', row.id)
+      else el.removeAttribute('aria-activedescendant')
+    }
+  }, [inputRef, listRef, highlighted, shownItems])
+  return null
+}
+
 export function SmartSelect({
   value,
   onValueChange,
@@ -207,25 +241,6 @@ function SearchableSelect({
     [fieldFit, items, search],
   )
 
-  // F72 round 4 ('field' only): with the highlighted row controlled here, cmdk
-  // does not update the row it reports as active to assistive technology
-  // (`aria-activedescendant`), so the search field pointed at no row or at a
-  // row that no longer exists. Point the field and the list at the highlighted
-  // row ourselves, or at nothing when there is no match.
-  React.useLayoutEffect(() => {
-    if (!fieldFit || !open) return
-    const list = listRef.current
-    const input = inputRef.current
-    if (!list || !input) return
-    const row = highlighted
-      ? Array.from(list.querySelectorAll<HTMLElement>('[cmdk-item]')).find((el) => el.getAttribute('data-value') === highlighted) ?? null
-      : null
-    for (const el of [input, list]) {
-      if (row) el.setAttribute('aria-activedescendant', row.id)
-      else el.removeAttribute('aria-activedescendant')
-    }
-  }, [fieldFit, open, highlighted, shownItems])
-
   function handleSearchChange(next: string) {
     setSearch(next)
     if (fieldFit) setHighlighted(rankFieldMatches(items, next)[0]?.label ?? '')
@@ -318,6 +333,9 @@ function SearchableSelect({
               ))}
             </CommandGroup>
           </CommandList>
+          {fieldFit && (
+            <FieldActiveRowSync inputRef={inputRef} listRef={listRef} highlighted={highlighted} shownItems={shownItems} />
+          )}
         </Command>
       </PopoverContent>
     </Popover>
