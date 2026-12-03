@@ -1865,6 +1865,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/packages/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the imports that can still be undone
+         * @description Lists the imports still inside the 7 days "Undo this import" is offered (founder Q139), newest first, read from their journals (CA ruling 3 Dec 2026, wireframe Q2), so the Import page can find a finished import and offer Undo from a new tab or another browser. Writes nothing. Local mode only; refused while developer bypass mode is on.
+         */
+        get: operations["listPackageImports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/packages/import/{staging_id}": {
         parameters: {
             query?: never;
@@ -15832,6 +15852,40 @@ export interface components {
             undo_until?: string;
         };
         /**
+         * PackageImportSummary
+         * @description One import in GET /api/v1/packages/imports. The full result is read with GET /api/v1/packages/import/{id}; Undo is POST /api/v1/packages/import/{id}/undo.
+         */
+        PackageImportSummary: {
+            /** @description The import's staging_id, as used by the other import routes. */
+            id: string;
+            /**
+             * Format: date-time
+             * @description When the import was committed.
+             */
+            imported_at: string;
+            /**
+             * Format: date-time
+             * @description Until when "Undo this import" is offered (7 days after imported_at).
+             */
+            undo_until: string;
+            /**
+             * @description Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+             * @enum {string}
+             */
+            state: "applying" | "committed" | "undone";
+            /** @description How many items the import added or changed, per element type (for example agent, skill, connector, workspace). A type with no items is left out. */
+            counts: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * PackageImportList
+         * @description Response of GET /api/v1/packages/imports (epic #1094 landing 1, CA ruling 3 Dec 2026 on wireframe Q2): the imports that are still inside the 7 days "Undo this import" is offered, newest first, read from their journals, so the Import page can find a finished import and offer Undo from a new tab or another browser. Uploads that were never applied are not listed.
+         */
+        PackageImportList: {
+            imports: components["schemas"]["PackageImportSummary"][];
+        };
+        /**
          * OnboardingStatusResponse
          * @description Response from PATCH /api/v1/state when marking onboarding complete. Confirms that onboarding has been completed.
          */
@@ -25828,6 +25882,54 @@ export interface operations {
             };
         };
     };
+    listPackageImports: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The imports, newest first (an empty list when there are none). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageImportList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description Method not allowed (GET only). */
+            405: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not built yet in this build (not_built). */
+            501: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Developer bypass mode is on. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     getPackageImport: {
         parameters: {
             query?: never;
@@ -32307,6 +32409,8 @@ export type PackageImportDecision = components["schemas"]["PackageImportDecision
 export type PackageImportPlanRequest = components["schemas"]["PackageImportPlanRequest"];
 export type PackageImportUndoResult = components["schemas"]["PackageImportUndoResult"];
 export type PackageImportState = components["schemas"]["PackageImportState"];
+export type PackageImportSummary = components["schemas"]["PackageImportSummary"];
+export type PackageImportList = components["schemas"]["PackageImportList"];
 export type OnboardingStatusResponse = components["schemas"]["OnboardingStatusResponse"];
 export type OperationResult = components["schemas"]["OperationResult"];
 export type ToolApprovalResponse = components["schemas"]["ToolApprovalResponse"];
