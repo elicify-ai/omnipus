@@ -19,8 +19,15 @@
 // The 10-second vitest timeout absorbs the same slack.
 
 import { describe, it, expect, beforeAll } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { prepareXlsx } from './xlsxPrepare'
-import { buildXlsxBytes, manyBlanksSpec, sparseRuleSpec } from './testdata/xlsxTestBytes'
+import { buildXlsxBytes, buildXlsxBytesWithChart, manyBlanksSpec, patchXlsxPart, sparseRuleSpec } from './testdata/xlsxTestBytes'
+
+/** The committed fixtures, read as bytes (same shape as the component suite's helper). */
+function fixtureBytes(name: string): Uint8Array {
+  return readFileSync(resolve(__dirname, 'testdata', name))
+}
 
 describe('prepareXlsx — sparse used range with a wide rule (round 2)', () => {
   let sparse: Uint8Array
@@ -93,5 +100,57 @@ describe('prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling sectio
       `the budget notice must be present; got: ${JSON.stringify(prepared.notShown)}`,
     ).toContain('The preview ran out of time while colouring cells, so colour rules are not shown from that point on.')
     expect(prepared.workbook.sheets[0].rows[5]?.[0]?.style?.fill, 'A6 gets no colour once time is out').toBeUndefined()
+  })
+})
+
+describe('prepareXlsx — data loss, pictures and unreadable packages (round 2)', () => {
+  it('a data-loss warning is the FIRST notice line, and the lost cell is honestly empty (data-loss.xlsx)', async () => {
+    // Manifest pin: Sheet1!A3 points at shared string 99, which does not
+    // exist (INVALID_SHARED_STRING, noticeWords "text"); A2 keeps "North".
+    const prepared = await prepareXlsx(fixtureBytes('data-loss.xlsx'))
+    expect(
+      prepared.notShown[0],
+      `the data-loss sentence is FIRST; got: ${JSON.stringify(prepared.notShown)}`,
+    ).toMatch(/^Parts of this workbook could not be read \(text\)/)
+    expect(prepared.notShown[0]).toContain('Open the file in Excel')
+    expect(prepared.workbook.sheets[0].rows[1]?.[0]?.value, 'A2 still holds North').toBe('North')
+    const a3 = prepared.workbook.sheets[0].rows[2]?.[0]?.value
+    expect(a3 === undefined || a3 === null || a3 === '', 'A3, the lost string, is empty — not a fabricated value').toBe(true)
+  })
+
+  it('charts.xlsx (charts AND a picture sheet) shows the pictures line, never the reader raw line', async () => {
+    const prepared = await prepareXlsx(fixtureBytes('charts.xlsx'))
+    expect(prepared.notShown, `got: ${JSON.stringify(prepared.notShown)}`).toContain('Pictures and shapes are not shown.')
+    for (const line of prepared.notShown) {
+      expect(line, 'the reader raw line must be replaced, not echoed').not.toContain('drawings (charts, images, shapes)')
+    }
+    expect(
+      prepared.charts.map((c) => c.sheet).sort(),
+      'the charts themselves are still reported for their own notice (manifest: Sales, Costs)',
+    ).toEqual(['Costs', 'Sales'])
+  })
+
+  it('a charts-only workbook reports the chart but NO pictures line', async () => {
+    // One chart drawing, no pictures or shapes: the reader warns about the
+    // drawing, the package says the drawing is a chart — so the pictures
+    // sentence must NOT appear (the chart notice belongs to the component).
+    const bytes = await buildXlsxBytesWithChart({ sheets: [{ name: 'Sheet1', rows: [[1], [2]] }] }, 0)
+    const prepared = await prepareXlsx(bytes)
+    expect(prepared.charts, 'the chart is found on Sheet1').toHaveLength(1)
+    expect(prepared.notShown, `got: ${JSON.stringify(prepared.notShown)}`).not.toContain('Pictures and shapes are not shown.')
+  })
+
+  it('when the package cannot be read, the pictures line STAYS (the drawings were seen)', async () => {
+    // Corrupt the first drawing part to malformed XML: javascript-excel
+    // already accepted the workbook (it only warns about drawings), while
+    // readPackageParts refuses a malformed part — the catch must keep the
+    // pictures line, because nobody knows the drawings were only charts.
+    const corrupted = await patchXlsxPart(fixtureBytes('charts.xlsx'), 'xl/drawings/drawing1.xml', () => '<broken-drawing')
+    const prepared = await prepareXlsx(corrupted)
+    expect(prepared.notShown, `got: ${JSON.stringify(prepared.notShown)}`).toContain('Pictures and shapes are not shown.')
+    expect(
+      prepared.notShown.some((line) => /could not be read/.test(line)),
+      'the package failure is said on screen, never dropped',
+    ).toBe(true)
   })
 })

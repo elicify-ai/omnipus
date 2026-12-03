@@ -72,17 +72,6 @@ function ruleXml(rule: TestCellIsRule): string {
   return `<conditionalFormatting sqref="${rule.sqref}"><cfRule ${attrs}>${formulae}</cfRule></conditionalFormatting>`
 }
 
-/** "1" -> A1-style letters (1=A). Test-side only; production has its own. */
-function colLetters(n: number): string {
-  let out = ''
-  while (n > 0) {
-    const m = (n - 1) % 26
-    out = String.fromCharCode(65 + m) + out
-    n = Math.floor((n - 1) / 26)
-  }
-  return out
-}
-
 /** Injects extra <c> elements into row `rowNo` of the sheet XML, creating the
  *  row right after <sheetData> when the writer did not write it (trimmed). */
 function injectCells(sheetXml: string, rowNo: number, cellsXml: string): string {
@@ -170,6 +159,87 @@ export async function buildXlsxBytes(spec: TestWorkbook): Promise<Uint8Array> {
   return zip.generateAsync({ type: 'uint8array', compression: 'STORE' })
 }
 
+/** Rewrites one part of a built package (test-side surgery on committed or
+ *  built bytes: malformed drawings for the unreadable-package case, and the
+ *  like). */
+export async function patchXlsxPart(bytes: Uint8Array, path: string, edit: (xml: string) => string): Promise<Uint8Array> {
+  const zip = await JSZip.loadAsync(bytes)
+  const entry = zip.file(path)
+  if (!entry) throw new Error(`patchXlsxPart: the package has no ${path}`)
+  zip.file(path, edit(await entry.async('string')))
+  return zip.generateAsync({ type: 'uint8array', compression: 'STORE' })
+}
+
+const CHART_DRAWING_XML =
+  '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" ' +
+  'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ' +
+  'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+  '<xdr:twoCellAnchor><xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>0</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>' +
+  '<xdr:to><xdr:col>3</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>7</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>' +
+  '<xdr:graphicFrame><xdr:nvGraphicFramePr><xdr:cNvPr id="1" name="Chart 1"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>' +
+  '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>' +
+  '<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">' +
+  '<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId1"/>' +
+  '</a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor></xdr:wsDr>'
+
+const CHART_XML =
+  '<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ' +
+  'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart><c:plotArea>' +
+  '<c:barChart><c:barDir val="col"/><c:ser><c:val><c:numRef><c:f>Sheet1!$A$1:$A$2</c:f></c:numRef></c:val></c:ser>' +
+  '</c:barChart></c:plotArea></c:chart></c:chartSpace>'
+
+/** Builds the workbook with ONE chart drawing on `sheetIndex` (0-based) and
+ *  no pictures or shapes: the reader warns about drawings, the package says
+ *  the drawing is a chart — the charts-only case (no pictures line).
+ *  Relationship ids and content-type overrides follow the writer's shape. */
+export async function buildXlsxBytesWithChart(spec: TestWorkbook, sheetIndex: number): Promise<Uint8Array> {
+  const bytes = await buildXlsxBytes(spec)
+  const zip = await JSZip.loadAsync(bytes)
+
+  zip.file('xl/drawings/drawing1.xml', CHART_DRAWING_XML)
+  zip.file(
+    'xl/drawings/_rels/drawing1.xml.rels',
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>' +
+      '</Relationships>',
+  )
+  zip.file('xl/charts/chart1.xml', CHART_XML)
+
+  const sheetPath = `xl/worksheets/sheet${sheetIndex + 1}.xml`
+  const relsPath = `xl/worksheets/_rels/sheet${sheetIndex + 1}.xml.rels`
+  const drawingRel =
+    '<Relationship Id="rIdDr1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>'
+  const existingRels = zip.file(relsPath)
+  if (existingRels) {
+    const rels = await existingRels.async('string')
+    zip.file(relsPath, rels.replace('</Relationships>', `${drawingRel}</Relationships>`))
+  } else {
+    zip.file(
+      relsPath,
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + drawingRel + '</Relationships>',
+    )
+  }
+  const sheetEntry = zip.file(sheetPath)
+  if (!sheetEntry) throw new Error(`buildXlsxBytesWithChart: no ${sheetPath}`)
+  const sheetXml = await sheetEntry.async('string')
+  zip.file(sheetPath, sheetXml.replace('<pageMargins', '<drawing r:id="rIdDr1"/><pageMargins'))
+
+  const ctEntry = zip.file('[Content_Types].xml')
+  if (!ctEntry) throw new Error('buildXlsxBytesWithChart: no [Content_Types].xml')
+  const ct = await ctEntry.async('string')
+  zip.file(
+    '[Content_Types].xml',
+    ct.replace(
+      '</Types>',
+      '<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>' +
+        '<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' +
+        '</Types>',
+    ),
+  )
+
+  return zip.generateAsync({ type: 'uint8array', compression: 'STORE' })
+}
+
 /** The sparse workbook of the round-2 check: 60,000 filled rows in column A
  *  (A5 = 5, A6 = 6), one value at the last column (XFD1), a greaterThan-5
  *  rule over A1:A60000, an error formula at B1 and a rule on C1 comparing
@@ -208,6 +278,3 @@ export function manyBlanksSpec(): TestWorkbook {
     rules: [{ sqref: 'A1:T30000', operator: 'greaterThan', formulae: ['0'], priority: 1 }],
   }
 }
-
-/** The letter range of an sqref, for assertions ("T" -> 20). */
-export { colLetters }

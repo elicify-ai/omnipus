@@ -50,7 +50,7 @@ import { resolve } from 'node:path'
 import { XlsxPreview, xlsxErrorMessage } from './XlsxPreview'
 import { OFFICE_VIEWER } from './OfficePreview'
 import { LibraryDownloadCard } from './LibraryDownloadCard'
-import { buildXlsxBytes } from './testdata/xlsxTestBytes'
+import { buildXlsxBytes, buildXlsxBytesWithChart } from './testdata/xlsxTestBytes'
 import type { LibraryEntry } from '@/lib/api'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -467,6 +467,22 @@ describe('XlsxPreview — the drawn sheet (what a person sees)', () => {
       'Download the original file to open it in another application.',
     )
     expect(screen.getByTestId('library-download-card').textContent).not.toContain('no inline preview for this file type')
+  })
+
+  it('a charts-only workbook shows the chart notice and NO pictures line (round 2)', async () => {
+    // One chart drawing, no pictures or shapes: only the chart callout.
+    const bytes = await buildXlsxBytesWithChart({ sheets: [{ name: 'Sheet1', rows: [[1], [2]] }] }, 0)
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: bytes.buffer.slice(0) as ArrayBuffer, version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'chartonly.xlsx', path: 'books/chartonly.xlsx' })
+    const body = await screen.findByTestId('office-preview-xlsx')
+    await vi.waitFor(() => {
+      expect(body.textContent, 'the chart notice names Excel').toContain('Charts cannot be drawn in this preview')
+      expect(body.textContent).toContain('Sheet1')
+      expect(body.textContent, 'no pictures sentence when the drawings were only charts').not.toContain(
+        'Pictures and shapes are not shown.',
+      )
+    })
   })
 
   it('a fetch failure keeps Try again; pressing it re-reads and the sheet appears', async () => {

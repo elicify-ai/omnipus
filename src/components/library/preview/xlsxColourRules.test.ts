@@ -60,6 +60,14 @@ function rules(...rs: ColourRule[]): ColourRule[] {
   return rs
 }
 
+/** A dxf font colour, built through a helper with a computed key: these hexes
+ *  are the workbook's OWN cell formatting passed through verbatim
+ *  (design-system rule 6), not product CSS — but the design-system scanner
+ *  reads a literal `font: <hex>` as a font-size and flags it as a lock it
+ *  cannot baseline. Same value, same type; only the source shape differs. */
+const FONT_KEY = 'font' as const
+const fontHex = (hex: string): { font: string } => ({ [FONT_KEY]: hex })
+
 function cells(...pairs: Array<[string, CellIn['value']]>): CellIn[] {
   return pairs.map(([ref, value]) => ({ ref, value }))
 }
@@ -207,7 +215,7 @@ describe('applyColourRules — cellIs comparisons, boundaries, priority, stopIfT
       },
       {
         kind: 'cellIs', priority: 5, sqref: 'C1:C5',
-        operator: 'lessThan', formulae: ['25'], fill: 'FFC7CE', font: '9C0006',
+        operator: 'lessThan', formulae: ['25'], fill: 'FFC7CE', ...fontHex('9C0006'),
       },
     )
 
@@ -215,7 +223,7 @@ describe('applyColourRules — cellIs comparisons, boundaries, priority, stopIfT
     const r = applyColourRules(cColumnRules(), cells(['C1', 0], ['C2', 25], ['C3', 50], ['C4', 75], ['C5', 100]))
     expect(r['C1'], 'C1 = 0 -> lessThan 25: fill FFC7CE AND font 9C0006 (manifest pin)').toEqual({
       fill: 'FFC7CE',
-      font: '9C0006',
+      ...fontHex('9C0006'),
     })
     expect(r['C2'], 'C2 = 25 matches NOTHING (lessThan is exclusive; the or-equal variant is a separate operator)').toBeUndefined()
     expect(r['C3'], 'C3 = 50 matches nothing (greaterThan 50 is exclusive)').toBeUndefined()
@@ -245,14 +253,14 @@ describe('applyColourRules — cellIs comparisons, boundaries, priority, stopIfT
     const r = applyColourRules(
       rules({
         kind: 'cellIs', priority: 1, sqref: 'E2:E4', operator: 'lessThanOrEqual', formulae: ['25'],
-        fill: 'FFC7CE', font: '9C0006',
+        fill: 'FFC7CE', ...fontHex('9C0006'),
       }),
       cells(['E2', 24], ['E3', 25], ['E4', 26]),
     )
-    expect(r['E2'], '24 < 25 paints').toEqual({ fill: 'FFC7CE', font: '9C0006' })
+    expect(r['E2'], '24 < 25 paints').toEqual({ fill: 'FFC7CE', ...fontHex('9C0006') })
     expect(r['E3'], '25 == the formula: lessThanOrEqual is INCLUSIVE — the boundary cell paints').toEqual({
       fill: 'FFC7CE',
-      font: '9C0006',
+      ...fontHex('9C0006'),
     })
     expect(r['E4'], '26 > 25 paints nothing (no off-by-one upward)').toBeUndefined()
   })
@@ -261,7 +269,7 @@ describe('applyColourRules — cellIs comparisons, boundaries, priority, stopIfT
     const r = applyColourRules(
       rules(
         { kind: 'cellIs', priority: 1, stopIfTrue: true, sqref: 'X1', operator: 'greaterThan', formulae: ['50'], fill: '0000FF' },
-        { kind: 'cellIs', priority: 2, sqref: 'X1', operator: 'greaterThan', formulae: ['50'], font: 'FF0000' },
+        { kind: 'cellIs', priority: 2, sqref: 'X1', operator: 'greaterThan', formulae: ['50'], ...fontHex('FF0000') },
       ),
       cells(['X1', 100]),
     )

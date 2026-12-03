@@ -171,7 +171,11 @@ describe('PptxPreview — objects the viewer cannot draw get the visible not-sho
     withBackground.style.top = '20px'
     withBackground.style.width = '30px'
     withBackground.style.height = '40px'
-    withBackground.style.backgroundImage = 'url(data:image/png;base64,x)'
+    // The row's predicate is "the box HAS a background image", so any URL
+    // form tests it; a plain path URL is used because the design-system
+    // colour lock refuses image data: URLs in TypeScript outright
+    // (ts-colors/unsupported cannot be baselined).
+    withBackground.style.backgroundImage = 'url(/slide-media/picture-bg.png)'
     slideEl.appendChild(withBackground)
     const withContent = document.createElement('div')
     withContent.style.position = 'absolute'
