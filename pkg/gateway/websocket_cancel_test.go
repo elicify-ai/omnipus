@@ -3,16 +3,20 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -274,17 +278,17 @@ func TestHandleCancel_SecondClickOnAlreadyClaimedTurn_SendsNoAckFrame(t *testing
 //     A's now-expired latch and asynchronously invokes A's ORIGINAL
 //     OnLatchExpired hook (captured from THIS SAME connection when A was
 //     canceled in step 1).
-//  4. Assert a non-terminal stop_notice arrives for session A, stating the
-//     cancel did not take effect — never a second "graceful" (which would
-//     claim progress that never happened).
-//
-// This is also this fix's MUTATION TARGET: reverting the OnLatchExpired
-// field in buildCancelHooks (websocket.go) makes step 4 time out (the base
-// agent-level Warn log in notifyLatchExpired still fires, unconditionally,
-// but no stop_notice is sent because notifyLatchExpired nil-checks the
-// hook before calling it) — a clean, real RED, not a panic.
+//  4. Assert the honest Stop notice arrives for session A: one
+//     notification_created carrying a stop_notice entry whose body says the
+//     cancel did not take effect (CA ruling on D68: the notice stays until
+//     landing 2; spec §1.6 Out) — never a second "graceful" cancel_stage
+//     (which would claim progress that never happened) and never a terminal
+//     chat error.
 func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	// Not t.Parallel(): waits out a real multi-second timer (cancelPreArmTTL).
+	prevLog := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(latchExpiryLog, nil)))
+	t.Cleanup(func() { slog.SetDefault(prevLog) })
 	handler, _, al := newTestWSHandler(t)
 	configureStopNoticeTestUser(t, handler)
 	t.Cleanup(handler.Wait)
@@ -339,11 +343,16 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, conn.WriteMessage(websocket.TextMessage, dataB))
 
-	// Step 4: find A's honest notification among whatever else arrives (B's
-	// graceful ack may interleave). The scope and exact body remain asserted.
+	// Step 4 (CA ruling on D68; spec §1.6 Out): across the sweep window the
+	// expired latch produces the honest Stop notice for its person — exactly
+	// one notification_created carrying a stop_notice entry whose body says
+	// the cancel did not take effect — and no OTHER frame: no second
+	// "graceful" cancel_stage claiming progress, no terminal chat error. The
+	// expiry path's own WARN is the instrument check: it proves the hook
+	// really fired, so a silent window cannot pass as success.
+	var honest *generated.NotificationCreatedFrame
 	deadline := time.Now().Add(3 * time.Second)
-	var found *genericWSTestFrame
-	for time.Now().Before(deadline) && found == nil {
+	for time.Now().Before(deadline) {
 		conn.SetReadDeadline(deadline) // errcheck rationale (out of errcheck scope; kept as documentation): test websocket conn deadline; a failure here only affects test timing, not correctness
 		_, raw, readErr := conn.ReadMessage()
 		if readErr != nil {
@@ -353,19 +362,63 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 		if json.Unmarshal(raw, &f) != nil {
 			continue
 		}
-		if f.Type == "notification" && f.SessionID == sessionA {
-			found = &f
+		switch f.Type {
+		case "notification_created":
+			var notice generated.NotificationCreatedFrame
+			require.NoError(t, json.Unmarshal(raw, &notice), "the notice rides the notification_created carrier")
+			require.NotNil(t, notice.Notification)
+			require.Equal(t, "stop_notice", notice.Notification.Type,
+				"§1.6 Out: the latch expiry is a stop_notice entry, got %s", notice.Notification.Type)
+			if honest == nil {
+				honest = &notice
+			} else {
+				assert.Equal(t, honest.Notification.Id, notice.Notification.Id,
+					"the same expiry must not open two entries")
+			}
+		case "cancel_stage":
+			// B's own Armed-ack is a legitimate "graceful" for B and lands in
+			// this window; only A may never be told "graceful" — nothing
+			// registered for A, so no progress ever happened there.
+			if f.SessionID == sessionA {
+				assert.NotEqual(t, "graceful", f.Stage,
+					"the expiry must not be reported as progress that never happened")
+			}
+		case "error":
+			assert.Failf(t, "terminal error",
+				"a stop outcome is never a terminal chat error, got %q", f.Body)
 		}
 	}
+	require.NotNil(t, honest, "the expired latch must still reach its person through the centre")
+	require.NotNil(t, honest.Notification.Target.SessionId)
+	assert.Equal(t, sessionA, *honest.Notification.Target.SessionId,
+		"the notice opens the chat it concerns — session A, not B")
+	require.NotNil(t, honest.Notification.Body)
+	assert.Contains(t, *honest.Notification.Body, cancelLatchExpiredMessageSubstring,
+		"the notice says the cancel did not take effect, got %q", *honest.Notification.Body)
+	assert.False(t, honest.Popup, "the Stop notice has no pop-up")
+	assert.Contains(t, latchExpiryLog.String(), "an armed cancel latch expired",
+		"instrument check: the OnLatchExpired path must have run for this window")
+}
 
-	require.NotNil(t, found,
-		"an expired-unfired pre-registration cancel latch must produce an honest "+
-			"stop_notice for the session it stood in for — silence here means the "+
-			"user was told 'acknowledged' and never told it didn't happen")
-	assert.Equal(t, "stop_notice", found.NotificationType)
-	assert.Contains(t, found.Body, cancelLatchExpiredMessageSubstring,
-		"the message must honestly state the cancel did NOT take effect")
-	assert.Equal(t, "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.", found.Body)
+// latchExpiryLog captures the default slog output for the expiry window so the
+// test can prove the trigger fired even though it now asserts frame absence.
+var latchExpiryLog = &syncBuffer{}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // TestHandleCancel_FiredImmediately_NoLatchExpiredFalseAlarm is the
@@ -476,13 +529,28 @@ func TestHandleCancel_FiredImmediately_NoLatchExpiredFalseAlarm(t *testing.T) {
 		if f.Type == "cancel_stage" && f.Stage == "graceful" {
 			sawGraceful = true
 		}
-		if f.Type == "error" || f.Type == "notification" {
-			for _, text := range []string{f.Message, f.Body} {
-				assert.NotContains(t, text, cancelLatchExpiredMessageSubstring,
-					"a real, immediately-fired cancel (no latch ever armed) must "+
-						"never emit the OnLatchExpired 'did not take effect' message — "+
-						"doing so would be a false alarm on every successful Stop click")
+		// The false-alarm oracle is the WORDING, wherever it appears: no frame
+		// of any type — chat error, centre entry body, title — may carry the
+		// OnLatchExpired "did not take effect" text, because no latch was ever
+		// armed on this path. A clean cancel produces no stop notice at all
+		// (nothing failed), but the guard does not need that: any appearance of
+		// the expiry wording here would be the false alarm itself.
+		assert.NotContains(t, f.Message, cancelLatchExpiredMessageSubstring,
+			"a real, immediately-fired cancel (no latch ever armed) must never "+
+				"carry the OnLatchExpired 'did not take effect' wording in any frame message")
+		if f.Notification != nil {
+			assert.NotContains(t, f.Notification.Title, cancelLatchExpiredMessageSubstring,
+				"a centre entry on a clean cancel must not be the latch-expiry notice")
+			if f.Notification.Body != nil {
+				assert.NotContains(t, *f.Notification.Body, cancelLatchExpiredMessageSubstring,
+					"a centre entry on a clean cancel must not say the Stop did not take effect")
 			}
+		}
+		if f.Type == "error" {
+			assert.NotContains(t, f.Message, cancelLatchExpiredMessageSubstring,
+				"a real, immediately-fired cancel (no latch ever armed) must "+
+					"never emit the OnLatchExpired 'did not take effect' message — "+
+					"doing so would be a false alarm on every successful Stop click")
 		}
 	}
 	assert.True(t, sawGraceful,

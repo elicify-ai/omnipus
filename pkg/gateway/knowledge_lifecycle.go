@@ -440,6 +440,7 @@ func NewKnowledgeLifecycle(opts KnowledgeLifecycleOptions) (*KnowledgeLifecycle,
 		return nil, fmt.Errorf("gateway: knowledge health checker: %w", err)
 	}
 	kl.health = health
+	trackLiveKnowledgeLifecycle(kl, true)
 	return kl, nil
 }
 
@@ -1058,6 +1059,7 @@ func (kl *KnowledgeLifecycle) Stop() {
 	}
 	kl.closed = true
 	kl.mu.Unlock()
+	trackLiveKnowledgeLifecycle(kl, false)
 
 	kl.attachWG.Wait()
 	kl.health.Stop()

@@ -8873,6 +8873,30 @@
       "lane": 4
     },
     {
+      "source": "src/components/notifications/NotificationPopups.tsx",
+      "lane": 7
+    },
+    {
+      "source": "src/components/notifications/notificationTargets.ts",
+      "lane": 7
+    },
+    {
+      "source": "src/components/settings/NotificationsSection.tsx",
+      "lane": 6
+    },
+    {
+      "source": "src/components/settings/useNotificationPreferences.ts",
+      "lane": 6
+    },
+    {
+      "source": "src/components/workspaces/WorkspaceNotificationsSection.tsx",
+      "lane": 6
+    },
+    {
+      "source": "src/components/workspaces/useNotificationTaskFocus.ts",
+      "lane": 1
+    },
+    {
       "source": "src/components/agents/AgentProgramsSection.tsx",
       "lane": 5
     },

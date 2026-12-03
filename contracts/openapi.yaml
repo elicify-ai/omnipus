@@ -2058,10 +2058,23 @@ components:
       $ref: ./components/schemas/ScheduleList.yaml
     ScheduleRunResult:
       $ref: ./components/schemas/ScheduleRunResult.yaml
-    Notification:
-      $ref: ./components/schemas/Notification.yaml
+    # Notification and NotificationTarget are generated as named Go/WS types by
+    # their inline AsyncAPI copies (the notification frames carry them);
+    # NotificationList reaches Notification through a cross-file x-go-type ref
+    # so neither is declared twice. NotificationKind and FailureReason are
+    # OpenAPI-owned; the AsyncAPI copies carry their values inline.
     NotificationList:
       $ref: ./components/schemas/NotificationList.yaml
+    NotificationKind:
+      $ref: ./components/schemas/NotificationKind.yaml
+    FailureReason:
+      $ref: ./components/schemas/FailureReason.yaml
+    NotificationPreferences:
+      $ref: ./components/schemas/NotificationPreferences.yaml
+    NotificationPreferencesUpdate:
+      $ref: ./components/schemas/NotificationPreferencesUpdate.yaml
+    NotificationPreferencesConflict:
+      $ref: ./components/schemas/NotificationPreferencesConflict.yaml
     Workspace:
       $ref: ./components/schemas/Workspace.yaml
     WorkspaceMemberConfig:
@@ -10250,13 +10263,16 @@ paths:
     get:
       operationId: listNotifications
       summary: List the authenticated user's notifications
+      description: >
+        A snapshot of the caller's notification centre: each id once, plus
+        the store revision at read time (notifications spec §7.1, §8.4).
       tags:
       - notifications
       security:
       - BearerAuth: []
       responses:
         '200':
-          description: Notifications + unread count.
+          description: Notifications, unread count and the snapshot revision.
           content:
             application/json:
               schema:
@@ -10265,10 +10281,41 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '500':
           $ref: '#/components/responses/500InternalServerError'
+    delete:
+      operationId: clearNotifications
+      summary: Clear all of the user's notifications
+      description: >
+        Removes every entry of the caller, waiting Needs-you entries
+        included (D80) — clearing never approves, denies or cancels a
+        request. One store change, pushed as one `notification_cleared`
+        frame with all its ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when
+        the file could not be written: nothing is removed and nothing is
+        pushed.
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      responses:
+        '204':
+          description: Cleared. No response body.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            `notification_store_unwritable` — the notification file could not
+            be written; nothing was removed or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /notifications/read-all:
     post:
       operationId: markAllNotificationsRead
       summary: Mark all of the user's notifications read
+      description: >
+        Each change is pushed to every connection of the caller (FR-007).
+        500 with code `notification_store_unwritable` when the file could
+        not be written: nothing is marked read and nothing is pushed.
       tags:
       - notifications
       security:
@@ -10278,6 +10325,48 @@ paths:
           description: All marked read. No response body.
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '500':
+          description: >
+            `notification_store_unwritable` — the notification file could not
+            be written; nothing was marked read or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /notifications/{id}:
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema:
+        type: string
+    delete:
+      operationId: deleteNotification
+      summary: Delete one notification
+      description: >
+        Removes one entry. A waiting Needs-you entry may be
+        deleted (D80) — there is no 409, and deleting never approves, denies
+        or cancels the request. The removal is pushed as
+        `notification_deleted` (notifications spec §7.2, §7.3).
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      responses:
+        '204':
+          description: Deleted. No response body.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '500':
+          description: >
+            `notification_store_unwritable` — the removal could not be
+            written; nothing was removed or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /notifications/{id}/read:
     parameters:
     - name: id
@@ -10288,6 +10377,11 @@ paths:
     post:
       operationId: markNotificationRead
       summary: Mark one notification read
+      description: >
+        The change is pushed to every connection of the caller (FR-007).
+        404 when the caller has no entry with this id. 500 with code
+        `notification_store_unwritable` when the file could not be written:
+        nothing is marked read and nothing is pushed.
       tags:
       - notifications
       security:
@@ -10299,6 +10393,85 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '500':
+          description: >
+            `notification_store_unwritable` — the read state could not be
+            written; nothing was marked read or pushed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /notification-preferences:
+    get:
+      operationId: getNotificationPreferences
+      summary: Get the user's notification preferences
+      description: >
+        The catalogue (read-only, every kind this server produces), the global switches and
+        the per-workspace overrides (notifications spec §7.3, §9.1).
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The current preferences.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferences'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+    patch:
+      operationId: updateNotificationPreferences
+      summary: Update the user's notification preferences
+      description: >
+        Field-level partial update guarded by `base_revision`
+        (notifications spec §9.2). Any 400 rejects the whole update.
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NotificationPreferencesUpdate'
+      responses:
+        '200':
+          description: The preferences after the update.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferences'
+        '400':
+          description: >
+            The update was rejected and nothing was written. `code` is one of
+            `unknown_notification_kind`, `notification_switch_locked`,
+            `system_wide_kind_global_only` or `unknown_workspace`.
+            `unknown_notification_kind` also answers a kind that is absent
+            from this server's catalogue (the one GET returns), even when the
+            NotificationKind enum lists it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '409':
+          description: >
+            `preferences_changed` (stale `base_revision`; `current` carries
+            the current preferences) or `preferences_unreadable` (the stored
+            file could not be read and `replace_unreadable` was not true).
+            Nothing was written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationPreferencesConflict'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
 
   /workspaces:
     get:

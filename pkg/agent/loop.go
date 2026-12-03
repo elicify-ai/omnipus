@@ -242,6 +242,13 @@ type AgentLoop struct {
 	// reply (clear_held.go). Set once by the gateway's WS handler.
 	clearHeldHook  atomic.Pointer[ClearHeldFunc]
 	goalPausedHook atomic.Pointer[GoalPausedFunc]
+	// goalOutcomeHook and goalResumedHook feed the notification centre
+	// (goal_outcome_notify.go). Set once by the gateway at boot.
+	goalOutcomeHook atomic.Pointer[GoalOutcomeFunc]
+	goalResumedHook atomic.Pointer[GoalResumedFunc]
+	// taskNotifyHook feeds task and Calendar outcomes to the notification
+	// centre (task_notify.go). Set once by the gateway at boot.
+	taskNotifyHook atomic.Pointer[TaskNotificationFunc]
 
 	// clearReleasedHook receives a held /clear once the stop has settled and the
 	// /clear is queued (clear_held.go). Set once by the gateway's WS handler.

@@ -170,13 +170,14 @@
       "key_slot": "c",
       "port": 6077,
       "specs": [
+        "tests/e2e/chat-history-paging.cancelled-tool-reload.spec.ts",
+        "tests/e2e/chat-history-paging.reconnect-retention-retry.spec.ts",
         "tests/e2e/mcp-add.spec.ts",
+        "tests/e2e/notifications-centre.spec.ts",
         "tests/e2e/onboarding.spec.ts",
         "tests/e2e/profile-fontsize.spec.ts",
-        "tests/e2e/providers.spec.ts",
         "tests/e2e/providers-toast.spec.ts",
-        "tests/e2e/chat-history-paging.reconnect-retention-retry.spec.ts",
-        "tests/e2e/chat-history-paging.cancelled-tool-reload.spec.ts",
+        "tests/e2e/providers.spec.ts",
         "tests/e2e/trace-secret-canary.spec.ts"
       ]
     },
@@ -185,15 +186,16 @@
       "key_slot": "a",
       "port": 6078,
       "specs": [
+        "tests/e2e/chat-history-paging.large-output-preview.spec.ts",
+        "tests/e2e/chat-history-paging.soft-budget-screen-coverage.spec.ts",
+        "tests/e2e/chat-history-paging.usage-reload.spec.ts",
+        "tests/e2e/helper-model-notices.spec.ts",
+        "tests/e2e/memory-scripted.spec.ts",
+        "tests/e2e/notifications-preferences.spec.ts",
         "tests/e2e/settings-gateway.spec.ts",
         "tests/e2e/version-drift.spec.ts",
         "tests/e2e/web-serve-canonical.spec.ts",
-        "tests/e2e/web-serve-malformed.spec.ts",
-        "tests/e2e/chat-history-paging.soft-budget-screen-coverage.spec.ts",
-        "tests/e2e/chat-history-paging.usage-reload.spec.ts",
-        "tests/e2e/chat-history-paging.large-output-preview.spec.ts",
-        "tests/e2e/helper-model-notices.spec.ts",
-        "tests/e2e/memory-scripted.spec.ts"
+        "tests/e2e/web-serve-malformed.spec.ts"
       ]
     },
     {
@@ -201,14 +203,15 @@
       "key_slot": "b",
       "port": 6079,
       "specs": [
-        "tests/e2e/whatsapp-qr.spec.ts",
+        "tests/e2e/agent-parity-approval.spec.ts",
         "tests/e2e/channel-instance-crud.spec.ts",
         "tests/e2e/channel-routing.spec.ts",
         "tests/e2e/channels-outbound.spec.ts",
-        "tests/e2e/tool-iteration-limit.spec.ts",
         "tests/e2e/chat-history-paging.unavailable-history-live-controls.spec.ts",
-        "tests/e2e/agent-parity-approval.spec.ts",
-        "tests/e2e/sidebar-session-backdrop.spec.ts"
+        "tests/e2e/notifications-popups.spec.ts",
+        "tests/e2e/sidebar-session-backdrop.spec.ts",
+        "tests/e2e/tool-iteration-limit.spec.ts",
+        "tests/e2e/whatsapp-qr.spec.ts"
       ]
     },
     {

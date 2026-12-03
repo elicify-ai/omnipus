@@ -6,8 +6,6 @@ package config
 
 import (
 	"log/slog"
-
-	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // SetAgentEnvSensitiveSource binds the read of every stored external-worker
@@ -41,7 +39,7 @@ func (c *Config) RefreshAgentEnvSensitiveValues() {
 		c.agentEnvValues = unique(values)
 	}
 	c.sensitiveCache = nil
-	logger.SetSensitiveValueReplacer(newSensitiveReplacer(c.publishedSensitiveValues()))
+	publishSensitiveValues(c.publishedSensitiveValues())
 }
 
 // agentEnvSensitiveValues is the env part of the masking set: the last read

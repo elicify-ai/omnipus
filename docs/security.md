@@ -783,6 +783,24 @@ On Windows the path must be a full drive or network (UNC) path to an `.exe`, `.c
 
 When the check passes, Omnipus runs exactly the file it checked, by the same path, with no further lookup — on Linux, macOS and Windows alike. An empty or whitespace-only path is reported as **missing-binary** and nothing starts; any other path is checked exactly as given, surrounding spaces included. Passing the check does not sandbox the program: external command-line workers run outside the Omnipus sandbox (see [sandbox limitations](operations/sandbox-limitations.md#external-command-line-workers-run-outside-the-omnipus-sandbox)).
 
+## Notifications
+
+Notification titles and bodies are masked before they are saved and before they are sent to your browser. Masking replaces each recognised secret with `[redacted]`. It recognises:
+
+- every secret value saved in Omnipus that is longer than 3 bytes, also when it appears split across lines or by spaces (a saved value of 3 bytes or fewer is too short to mask without hiding ordinary words, so it is not masked as a saved value);
+- authentication carriers: an `Authorization:` header, a `Bearer` or `Basic` token, and secret-named fields such as `"api_key": "…"` or `token=…`;
+- key-shaped tokens such as `sk-…` keys and JSON Web Tokens;
+- partial key echoes that start with a known key prefix (`sk-`, `sk-ant-`, `sk-proj-`, `sk-or-`, `xai-`, `gsk_`, `AIza`, `ghp_`, `github_pat_`, `hf_`);
+- long opaque values: 24 or more letters, digits, `-` or `_` that mix letters and digits.
+
+If masking fails, the text is left out rather than shown unmasked: the title falls back to the kind's plain label and the body is dropped.
+
+**Limit.** Masking recognises known key shapes only. A short fragment with no known prefix — for example the last few characters of a key, such as `…a1b2c3` — cannot be told apart from ordinary text, so it is not masked and is shown as it was received.
+
+**Deletion.** Notifications are deleted for real, not hidden: an entry is removed from disk when you delete it, when you clear all, and when it is 30 days old. Each account keeps at most 50 entries; when there are more, the oldest handled or informational entries are removed first, and an approval, question or paused goal that is still waiting for you is never removed this way. Deleting an entry does not answer the request behind it: a waiting approval keeps waiting in its chat.
+
+Each account's notifications are stored in a file named from a one-way hash of the username, inside the `notifications` folder of your Omnipus data folder.
+
 ## Limits and things to watch
 
 - Security controls reduce risk but do not make every agent action safe. Read approval details before allowing a request.
