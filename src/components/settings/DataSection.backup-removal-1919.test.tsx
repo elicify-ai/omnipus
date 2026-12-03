@@ -121,10 +121,11 @@ async function renderSettled() {
 // ── Fixtures (B7 spec, "Screen text") ────────────────────────────────────────
 
 const GROUP_HEADING = 'Backup and restore'
-// B7 r3 "Screen text" (grill B7-01: the no-keys promise names the stored
-// carriers and states the free-text exception beside it, ADR D-E4).
+// B7 r7 "Screen text" (grill B7-01: the no-keys promise names the stored
+// carriers and states the free-text exception beside it, ADR D-E4; r5: the
+// text no longer promises a complete copy).
 const GROUP_TEXT =
-  'Save your agents, workspaces, skills, MCP servers, memory and files to one file, or restore them from one. The file never holds stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key pasted into it goes too. For a complete copy, including keys, copy the Omnipus data folder.'
+  'Save your agents, workspaces, skills, MCP servers, memory and files to one file, or restore them from one. The file holds no stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key pasted into it goes too. This file is not a complete copy of the install. For a complete copy, stop Omnipus, then copy the data folder and any key file or channel database that is kept somewhere else. The steps are in Backup and restore in the Docker guide.'
 const BACKUP_BUTTON = 'Back up everything'
 const RESTORE_BUTTON = 'Restore from a backup'
 
@@ -155,7 +156,12 @@ describe('Data & retention — Backup and restore buttons (B7S-01, FR-061 amende
     await renderSettled()
 
     expect(screen.getByRole('heading', { name: GROUP_HEADING })).toBeInTheDocument()
-    expect(screen.getByText(GROUP_TEXT)).toBeInTheDocument()
+    const text = screen.getByText(GROUP_TEXT)
+    expect(text).toBeInTheDocument()
+    // B7 r7 test row: the caveats a person needs before trusting the file.
+    for (const caveat of ['stop Omnipus', 'data folder', 'key file', 'is copied as it is', 'holds no stored keys']) {
+      expect(text.textContent, caveat).toContain(caveat)
+    }
     expect(screen.getByRole('button', { name: BACKUP_BUTTON })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: RESTORE_BUTTON })).toBeInTheDocument()
 

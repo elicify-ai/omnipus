@@ -156,7 +156,7 @@ export function DataSection() {
             <div>
               <h3 className="font-headline font-bold text-base text-[var(--color-secondary)]">Backup and restore</h3>
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
-                Save your agents, workspaces, skills, MCP servers, memory and files to one file, or restore them from one. The file never holds stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key pasted into it goes too. For a complete copy, including keys, copy the Omnipus data folder.
+                Save your agents, workspaces, skills, MCP servers, memory and files to one file, or restore them from one. The file holds no stored keys, passwords or sign-ins. Text you wrote, such as instructions, notes and files, is copied as it is, so a key pasted into it goes too. This file is not a complete copy of the install. For a complete copy, stop Omnipus, then copy the data folder and any key file or channel database that is kept somewhere else. The steps are in Backup and restore in the Docker guide.
               </p>
             </div>
             <div className="flex flex-wrap gap-[var(--space-2)]">
