@@ -88,5 +88,31 @@ export async function renderDocx(bytes: ArrayBuffer, container: HTMLElement): Pr
   const notShown = markUndrawnObjects(body)
   const nodes = await renderDocument(doc, DOCX_PREVIEW_OPTIONS)
   container.replaceChildren(...nodes)
+  markPages(container)
   return notShown
+}
+
+/**
+ * Marks each drawn page for the document-picture capture (#2054 stage 2,
+ * pkg/tools/browser/office_render.go::readOfficeBoxes): data-office-page is
+ * the 1-based page number, data-page-aspect the page's height divided by its
+ * width, from the page size docx-preview writes (width and min-height in one
+ * unit). A page without a usable size gets no aspect.
+ */
+export function markPages(container: HTMLElement): number {
+  const pages = Array.from(container.querySelectorAll<HTMLElement>('section.docx'))
+  pages.forEach((page, i) => {
+    page.dataset.officePage = String(i + 1)
+    const aspect = pageAspect(page.style.width, page.style.minHeight)
+    if (aspect !== null) page.dataset.pageAspect = String(aspect)
+  })
+  return pages.length
+}
+
+function pageAspect(width: string, height: string): number | null {
+  const unit = (v: string) => v.replace(/[0-9.]/g, '')
+  const w = Number.parseFloat(width)
+  const h = Number.parseFloat(height)
+  if (!(w > 0) || !(h > 0) || unit(width) !== unit(height)) return null
+  return h / w
 }

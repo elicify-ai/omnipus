@@ -21,6 +21,12 @@ body {
   overflow-y: auto;
 }
 
+/* Capture mode (a top-level tab, main.ts): the slides spill into the
+   document's own scroll, so their positions are document positions. */
+#office-render-root[data-format='pptx'][data-mode='capture'] {
+  overflow: visible;
+}
+
 .omnipus-not-shown {
   display: flex;
   align-items: center;

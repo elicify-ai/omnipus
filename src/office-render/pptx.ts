@@ -119,13 +119,24 @@ export function markRendererPlaceholders(root: HTMLElement): number {
   return count
 }
 
+/** How long capture mode waits for every slide to mount before it fails. */
+const MOUNT_ALL_TIMEOUT_MS = 60_000
+
 /** Opens and draws the deck into `container`; resolves with the viewer and
- *  the number of marks placed so far (slides mounted later, as the reader
- *  scrolls, are marked when they mount). Throws when the file cannot be
- *  read. */
+ *  the number of marks placed so far. Throws when the file cannot be read.
+ *
+ *  Every mounted slide carries data-office-page (its 1-based number), which
+ *  the document-picture capture reads (#2054 stage 2,
+ *  pkg/tools/browser/office_render.go::readOfficeBoxes).
+ *
+ *  - Library mode (mountAll false): slides mount as the reader scrolls and
+ *    are marked when they mount.
+ *  - Capture mode (mountAll true): every slide is mounted, and this resolves
+ *    only once all of them are, so the capture never counts a partial deck. */
 export async function renderPptx(
   bytes: ArrayBuffer,
   container: HTMLElement,
+  { mountAll = false }: { mountAll?: boolean } = {},
 ): Promise<{ viewer: PptxViewer; notShown: number }> {
   let notShown = 0
   const marked = new WeakSet<HTMLElement>()
@@ -142,6 +153,7 @@ export async function renderPptx(
     fitMode: 'contain',
     scrollContainer: container,
     onSlideRendered: (index, element) => {
+      element.dataset.officePage = String(index + 1)
       afterPaint(() => {
         if (marked.has(element)) return
         marked.add(element)
@@ -151,7 +163,7 @@ export async function renderPptx(
     onSlideError: () => afterPaint(() => count(markRendererPlaceholders(container))),
   })
   try {
-    await viewer.open(bytes, { renderMode: 'list', listOptions: LIST_OPTIONS })
+    await viewer.open(bytes, { renderMode: 'list', listOptions: mountAll ? { windowed: false } : LIST_OPTIONS })
   } catch (err) {
     viewer.destroy()
     throw err
@@ -161,8 +173,32 @@ export async function renderPptx(
     viewer.destroy()
     throw new Error('pptx: no slides')
   }
+  if (mountAll) {
+    try {
+      await waitForMarkedSlides(container, presentation.slides.length)
+    } catch (err) {
+      viewer.destroy()
+      throw err
+    }
+  }
   // The marks of the first slides are placed two frames after they mount;
   // wait the same two frames so the count reported includes them.
   await new Promise<void>((resolve) => afterPaint(resolve))
   return { viewer, notShown }
+}
+
+/** Resolves once `expected` distinct slides carry data-office-page; rejects
+ *  after MOUNT_ALL_TIMEOUT_MS, so a deck that never finishes mounting fails
+ *  instead of being captured short. */
+function waitForMarkedSlides(container: HTMLElement, expected: number): Promise<void> {
+  const counted = () => new Set(Array.from(container.querySelectorAll<HTMLElement>('[data-office-page]'), (el) => el.dataset.officePage)).size
+  return new Promise((resolve, reject) => {
+    const deadline = Date.now() + MOUNT_ALL_TIMEOUT_MS
+    const check = () => {
+      if (counted() >= expected) resolve()
+      else if (Date.now() > deadline) reject(new Error(`pptx: ${counted()} of ${expected} slides mounted`))
+      else requestAnimationFrame(check)
+    }
+    check()
+  })
 }
