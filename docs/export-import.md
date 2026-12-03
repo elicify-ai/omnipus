@@ -1,6 +1,6 @@
 # Export & Import
 
-Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 50 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds every agent in a bundle as a **new** agent in one workspace you choose. Nothing that already exists is changed.
+Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 500 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds every agent in a bundle as a **new** agent in one workspace you choose. Nothing that already exists is changed.
 
 The page is in the sidebar under **Assets → Export & Import**. It is available in the self-hosted edition only. In any other edition, and while the app has not yet learned which edition it runs, the sidebar entry is hidden and the page says "Export & Import is not available in this edition."
 
@@ -20,7 +20,7 @@ flowchart LR
 ## How to export agents
 
 1. Open **Export & Import** and select **Start export**.
-2. **Choose agents.** The list holds only your own agents, sorted by name, each with a checkbox, its kind (Main, Worker or External worker) and description. Tick 1 to 50 agents; the step shows how many you chose. Type in the filter field to narrow the list. Built-in agents (Omnipus, Mia, Jim, the shipped workers and the internal agents) are on every install and are not listed. Two agents with the same name both appear; the first eight characters of each agent's id tell them apart.
+2. **Choose agents.** The list holds only your own agents, sorted by name, each with a checkbox, its kind (Main, Worker or External worker) and description. Tick 1 to 500 agents; the step shows how many you chose. Type in the filter field to narrow the list. Built-in agents (Omnipus, Mia, Jim, the shipped workers and the internal agents) are on every install and are not listed. Two agents with the same name both appear; the first eight characters of each agent's id tell them apart.
 3. Select **Review**. Omnipus checks every chosen agent and prepares the review. If an agent cannot be exported (for example it has no prompt, or a file of it cannot be read safely), the reason is shown above **Review**, starting with that agent's name, and you stay on this step. Nothing is exported until every chosen agent can be.
 4. **Review** shows what goes into the bundle, as Omnipus measured it:
    - each agent's name and kind, in name order;
@@ -108,7 +108,7 @@ An upload can be imported for 30 minutes. Its temporary files stay on disk until
 
 | Limit | Value |
 |---|---|
-| Agents per bundle | 1 to 50 |
+| Agents per bundle | 1 to 500 |
 | Import mode | Add as new only; nothing existing is changed |
 | Bundle size | 64 MB on export and import (256 MB unpacked) |
 | Review valid for | 30 minutes |
@@ -125,9 +125,9 @@ An upload can be imported for 30 minutes. Its temporary files stay on disk until
 | This agent has no prompt, so it cannot be exported. | The agent's prompt is empty. | Write a prompt in the agent's edit sheet, then export. |
 | A file of this agent could not be read safely (SOUL.md). It is over 1 MB. | The prompt or instructions file is too large or not a plain file. | Shorten or fix the file. |
 | This agent no longer exists. | The agent was deleted after the review. | Select **Back to review** and choose another agent. |
-| Choose between 1 and 50 agents. | None, or more than 50 agents, or the same agent twice, was chosen. | Change your choice. |
+| Choose between 1 and 500 agents. | None, or more than 500 agents, or the same agent twice, was chosen. | Change your choice. |
 | This bundle would be more than the 64 MB an import accepts. Choose fewer agents, or remove large files from their instructions. | The chosen agents together are too large for one bundle. | Export them in smaller groups. |
-| This bundle holds more than 50 agents. This version imports up to 50 agents per bundle. | The file holds more agents than an import allows. | Export fewer agents at a time on the first install. |
+| This bundle holds more than 500 agents. This version imports up to 500 agents per bundle. | The file holds more agents than an import allows. | Export fewer agents at a time on the first install. |
 | The export was stopped because the audit log could not be written. Nothing was downloaded. | Omnipus could not record the export. | Check the disk and the audit log, then export again. |
 | This file is not an Omnipus bundle. | The file is not a bundle. | Choose the `.omnpkg` file you exported. |
 | This bundle was made by a newer Omnipus. Update this install to import it. | The bundle format is newer than this install. | Update Omnipus. |
