@@ -101,6 +101,8 @@ To review grants, open the **+** menu and choose **Manage mounted folders**: eac
 
 The preview pane picks its surface by file type.
 
+**Where the preview appears.** In a full Library tab the preview sits to the right of the file list; in the side panel it sits below the list. On a phone, or any window narrower than 680 pixels, the Library shows one thing at a time: select a file and its preview fills the Library, with a **Back to files** arrow at the left of the preview header in place of the close button. Back returns you to the list exactly as you left it, including the folder you were in and any search you typed. Making a wide window narrow while a file is open switches to this one-at-a-time view straight away.
+
 | File type | What you see | What you can do |
 |---|---|---|
 | Images (PNG, JPEG, GIF, WebP, SVG, and more) | The picture | Download |

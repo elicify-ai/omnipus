@@ -44,7 +44,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { X, SpinnerGap, ShieldWarning, ArrowClockwise, WarningCircle } from '@phosphor-icons/react'
+import { X, ArrowLeft, SpinnerGap, ShieldWarning, ArrowClockwise, WarningCircle } from '@phosphor-icons/react'
 import { QueryErrorState } from '@/components/shared/QueryErrorState'
 import {
   fetchLibraryContent,
@@ -128,6 +128,14 @@ export interface LibraryPreviewPaneProps {
    * simply do not swap the pane.
    */
   onOpenNote?: (workspacePath: string) => void
+  /**
+   * Phone width (#2054): the explorer shows ONE pane at a time, so the
+   * preview replaces the file list instead of sitting beside it. True puts a
+   * "Back to files" control at the start of the header in place of Close —
+   * it calls the same `onClose`, and two controls doing one thing in a 375 px
+   * header would only cost room.
+   */
+  backToList?: boolean
 }
 
 export function LibraryPreviewPane({
@@ -137,6 +145,7 @@ export function LibraryPreviewPane({
   onDownload,
   mintPreviewToken = PREVIEW_TOKEN_MINTER,
   onOpenNote,
+  backToList = false,
 }: LibraryPreviewPaneProps) {
   const kind = classifyLibraryEntry(entry)
   // HTML is in this set for its EDIT side only — the rendered view comes from
@@ -309,6 +318,17 @@ export function LibraryPreviewPane({
           The middle slot is filled by whichever body mounts an editor — see
           previewHeaderSlot for why that is a portal and not lifted state. */}
       <div className="flex h-9 shrink-0 items-center gap-[var(--space-2)] border-b border-[var(--color-border)] bg-[var(--color-surface-1)] px-[var(--space-2)]">
+        {backToList && (
+          <IconButton
+            onClick={onClose}
+            aria-label="Back to files"
+            title="Back to files"
+            data-testid="library-preview-back"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-secondary)] pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+          >
+            <ArrowLeft size={15} />
+          </IconButton>
+        )}
         <p
           className="min-w-0 flex-1 truncate text-[length:var(--type-utility-xs-size)] font-medium text-[var(--color-secondary)]"
           title={liveEntry.name}
@@ -317,15 +337,17 @@ export function LibraryPreviewPane({
           {liveEntry.name}
         </p>
         <div ref={setHeaderSlot} className="flex shrink-0 items-center gap-[var(--space-0-5)]" />
-        <IconButton
-          onClick={onClose}
-          aria-label="Close preview"
-          title="Close preview"
-          data-testid="library-preview-close"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-secondary)] disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
-        >
-          <X size={15} />
-        </IconButton>
+        {!backToList && (
+          <IconButton
+            onClick={onClose}
+            aria-label="Close preview"
+            title="Close preview"
+            data-testid="library-preview-close"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded transition-colors text-[var(--color-muted)] hover:bg-[var(--color-surface-2)] hover:text-[var(--color-secondary)] disabled:cursor-not-allowed disabled:opacity-40 pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]"
+          >
+            <X size={15} />
+          </IconButton>
+        )}
       </div>
 
       {/* FR-007 — the untrusted-content boundary. It lives HERE, in the pane's
