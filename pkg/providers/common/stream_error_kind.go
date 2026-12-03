@@ -46,6 +46,10 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 			return StreamErrorAuth
 		case n == 429:
 			return StreamErrorRateLimit
+		case (n == 400 || n == 422) && IsContentPolicyMessage(e.Message):
+			// A numeric code says only that the request was refused; a
+			// message naming the content policy says why (content_policy.go).
+			return StreamErrorContentPolicy
 		case n == 400 || n == 404 || n == 413 || n == 422:
 			return StreamErrorInvalidRequest
 		case n == 408 || n == 409 || n >= 500:
@@ -65,7 +69,7 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 		return StreamErrorBilling
 	case has("invalid_api_key", "authentication", "unauthorized", "permission_denied", "permission_error", "invalid api key", "forbidden"):
 		return StreamErrorAuth
-	case has("content_policy", "content_filter", "moderation", "safety", "policy violation"):
+	case IsContentPolicyCode(code) || IsContentPolicyMessage(e.Message):
 		return StreamErrorContentPolicy
 	case has("rate_limit", "rate limit", "too many requests"):
 		return StreamErrorRateLimit

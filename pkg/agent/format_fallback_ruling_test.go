@@ -14,10 +14,18 @@ package agent
 // note and translation are the production code.
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -102,4 +110,170 @@ func TestFormatRuling_EveryCandidateRejectedKeepsClearError(t *testing.T) {
 	llm := TranslateTurnError(err)
 	require.Equal(t, CodeProviderRequestRejected, llm.Code, "the user still reads the provider-rejected message: %+v", llm)
 	require.False(t, llm.Retryable)
+}
+
+// scriptedEndpoint answers request i with replies[i] (status and body) and
+// every later request with a 200 "ok"; it records each request body.
+type scriptedEndpoint struct {
+	mu      sync.Mutex
+	replies []scriptedReply
+	bodies  []map[string]any
+}
+
+type scriptedReply struct {
+	status int
+	body   string
+}
+
+func newScriptedEndpoint(t *testing.T, replies ...scriptedReply) (*scriptedEndpoint, string) {
+	t.Helper()
+	e := &scriptedEndpoint{replies: replies}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		e.mu.Lock()
+		i := len(e.bodies)
+		e.bodies = append(e.bodies, body)
+		e.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if i < len(e.replies) {
+			w.WriteHeader(e.replies[i].status)
+			_, _ = w.Write([]byte(e.replies[i].body))
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+	}))
+	t.Cleanup(srv.Close)
+	return e, srv.URL
+}
+
+func (e *scriptedEndpoint) snapshot() []map[string]any {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]map[string]any(nil), e.bodies...)
+}
+
+const (
+	effortFieldRejected = `{"error":{"type":"invalid_request_error","message":"Unsupported parameter: 'reasoning_effort' is not supported with this model."}}`
+	genericRejection    = `{"error":{"type":"invalid_request_error","message":"Invalid 'messages[0].content': expected a string."}}`
+	policyRefusal       = `{"error":{"code":"content_policy_violation","message":"Your request was rejected by our safety system."}}`
+	contextOverflow     = `{"error":{"type":"invalid_request_error","message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 210000 tokens."}}`
+)
+
+// Review round 2 (cr R2-1 = sfh-R2-2 = pta R2-2), FR-057 as amended
+// 2026-12-04: when the effort-free resend fails with a stopping error (a
+// content-policy refusal, context overflow, or an error nothing classifies),
+// that error decides the routing — the configured fallback is not asked and
+// the turn's own recovery for that error runs; when the resend fails with an
+// ordinary rejection the original error is kept (S-25) and the fallback
+// answers. Rows are cr R2-1's table, at the real call site.
+func TestFormatRuling_EffortResendErrorRouting(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		first        string
+		resend       string
+		fallbackUsed bool
+		wantReason   providers.FailoverReason
+		wantCode     LLMErrorCode
+	}{
+		{"refusal on the resend stops", effortFieldRejected, policyRefusal, false, providers.FailoverFormat, CodeContentPolicy},
+		{"context overflow on the resend enters context recovery", effortFieldRejected, contextOverflow, false, providers.FailoverContextOverflow, CodeContextTooLong},
+		{"ordinary rejection twice moves to the fallback", genericRejection, genericRejection, true, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary, primaryURL := newScriptedEndpoint(t,
+				scriptedReply{http.StatusBadRequest, tc.first},
+				scriptedReply{http.StatusBadRequest, tc.resend},
+			)
+			fallback, fallbackURL := newRejectionEndpoint(t, 0, 0)
+			f := newFormatRulingFixture(t, primaryURL, fallbackURL)
+			captureFileLog(t)
+
+			resp, err := f.rt.callProviderOnce(f.rf.callMessages, nil)
+			p := primary.snapshot()
+			require.Len(t, p, 2, "the primary gets its request and one effort-free resend")
+			require.True(t, bodyHasEffort(p[0]))
+			require.False(t, bodyHasEffort(p[1]))
+			if tc.fallbackUsed {
+				require.NoError(t, err)
+				require.Equal(t, "ok", resp.Content)
+				require.Len(t, fallback.snapshot(), 1, "an ordinary rejection moves to the configured fallback")
+				return
+			}
+			require.Error(t, err)
+			require.Empty(t, fallback.snapshot(), "a stopping error on the resend is never routed to the fallback")
+			require.Empty(t, formatRulingFallbackEvents(f), "no fallback line")
+			fe := providers.ClassifyError(err, "openrouter", "primary-m")
+			require.NotNil(t, fe, "err = %v", err)
+			require.Equal(t, tc.wantReason, fe.Reason, "the resend's error decides the turn's recovery: %v", err)
+			require.False(t, fe.IsRetriable())
+			require.Equal(t, tc.wantCode, TranslateTurnError(err).Code, "the user reads the resend's cause")
+			// The original rejection is kept for diagnostics: one warning
+			// with both statuses and classifications, no body text.
+			var diag []string
+			for _, line := range strings.Split(slogBufForTest.String(), "\n") {
+				if strings.Contains(line, "effort resend failed with a stopping error") {
+					diag = append(diag, line)
+				}
+			}
+			require.Len(t, diag, 1)
+			for _, want := range []string{"original_status=400", "original_reason=format", "resend_status=400", "resend_reason=" + string(tc.wantReason)} {
+				require.Contains(t, diag[0], want)
+			}
+			require.NotContains(t, diag[0], "reasoning_effort", "no provider body text in the diagnostic")
+		})
+	}
+}
+
+// captureAgentWarnLog routes the application log to a file at the shipped level
+// (warn) and returns a reader for it.
+func captureAgentWarnLog(t *testing.T) func() string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "gateway.log")
+	prev := logger.GetLevel()
+	t.Cleanup(logger.DisableConsole())
+	logger.SetLevel(logger.WARN)
+	require.NoError(t, logger.EnableFileLogging(path))
+	t.Cleanup(func() {
+		logger.DisableFileLogging()
+		logger.SetLevel(prev)
+	})
+	return func() string {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return string(raw)
+	}
+}
+
+// Review round 2 (sfh-R2-3): a rejection the fallback recovered from stays
+// visible to the operator at the shipped warn level — failed provider and
+// model, status, classification, turn id and the provider's safe error code —
+// with no body text. No effort is set, so no resend is involved.
+func TestFormatRuling_RecoveredRejectionWarned(t *testing.T) {
+	readLog := captureAgentWarnLog(t)
+	const secret = "private-body-text-4471"
+	primary, primaryURL := newScriptedEndpoint(t, scriptedReply{http.StatusBadRequest,
+		`{"error":{"code":"invalid_tool_schema","type":"invalid_request_error","message":"` + secret + `"}}`})
+	fallback, fallbackURL := newRejectionEndpoint(t, 0, 0)
+	f := newRejectionFixture(t, primaryURL, fallbackURL, "fallback-m", "")
+	f.rt.ts.al = f.al
+	f.rt.ts.turnID = "turn-4471"
+
+	resp, err := f.rt.callProviderOnce(f.rf.callMessages, nil)
+	require.NoError(t, err)
+	require.Equal(t, "ok", resp.Content)
+	require.Len(t, primary.snapshot(), 1, "no effort, so no resend")
+	require.Len(t, fallback.snapshot(), 1)
+
+	var lines []string
+	for _, line := range strings.Split(readLog(), "\n") {
+		if strings.Contains(line, "provider rejected the request; the fallback answered") {
+			lines = append(lines, line)
+		}
+	}
+	require.Len(t, lines, 1, "one warning per recovered rejected attempt")
+	for _, want := range []string{`"provider":"openrouter"`, `"model":"primary-m"`, `"status":400`, `"reason":"format"`, `"turn_id":"turn-4471"`, `"error_code":"invalid_tool_schema"`, `"answered_model":"fallback-m"`} {
+		require.Contains(t, lines[0], want)
+	}
+	require.NotContains(t, readLog(), secret, "the provider's body never reaches the log line")
 }

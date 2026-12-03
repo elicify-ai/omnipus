@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/providers/protocoltypes"
@@ -136,15 +135,10 @@ func (e *FailoverError) IsRetriable() bool {
 	return true
 }
 
-// contentPolicyMarkers name a provider's moderation or safety refusal in an
-// HTTP error body; they match the stream-error vocabulary
-// (common.StreamProviderError.Kind).
-var contentPolicyMarkers = []string{
-	"content_policy", "content policy", "content_filter", "moderation", "policy violation", "safety system",
-}
-
 // isContentPolicyRefusal reports whether a rejection is a content-policy
-// refusal: a stream error of that kind, or an HTTP error body naming it.
+// refusal: a stream error of that kind, or an HTTP error whose structured
+// code/type or message names it (common.IsContentPolicyRefusal — the
+// vocabulary the user's message shares).
 func isContentPolicyRefusal(err error) bool {
 	if err == nil {
 		return false
@@ -157,13 +151,7 @@ func isContentPolicyRefusal(err error) bool {
 	if !errors.As(err, &pe) {
 		return false
 	}
-	body := strings.ToLower(pe.Body)
-	for _, m := range contentPolicyMarkers {
-		if strings.Contains(body, m) {
-			return true
-		}
-	}
-	return false
+	return common.IsContentPolicyRefusal(pe.Body)
 }
 
 // ModelConfig holds primary model and fallback list.

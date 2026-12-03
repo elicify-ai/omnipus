@@ -149,7 +149,7 @@ When the lifetime accounting baseline is known, the response also includes `sess
 
 The response entries keep `history_position` and their recorded `id`. `next_before` and `next_after` exist exactly when their corresponding continuation flag is true and equal the selected first and last positions. Empty and exactly-full terminal pages have no phantom cursor. URL-encode the returned position when using it as a query value.
 
-A saved `provider_fallback` note appears in `entries` — and in available detail's `messages` — as an ordinary entry with `type=provider_fallback`: its `content` is the saved note text verbatim, `model` names the fallback model that actually answered, and the optional `unavailable_model` / `unavailable_code` facts (`rate_limited` or `model_retired`) carry what was recorded when the note was written. Facts an older note never recorded stay omitted (unknown); they are never reconstructed from current settings, and only `model_retired` signals the existing pick-a-new-model hint. The same note replays over WebSocket as a `replay_provider_fallback` frame and was announced live by the separate `provider_fallback` event. A valid saved note is never replaced by the malformed-message placeholder; that placeholder still applies to a genuinely malformed record while its valid neighbours stay intact.
+A saved `provider_fallback` note appears in `entries` — and in available detail's `messages` — as an ordinary entry with `type=provider_fallback`: its `content` is the saved note text verbatim, `model` names the fallback model that actually answered, and the optional `unavailable_model` / `unavailable_code` facts (`rate_limited`, `model_retired` or `model_not_found`) carry what was recorded when the note was written. `model_not_found` marks a model the provider said was not found or not offered; `rate_limited` is also the value a note carries when the first model rejected the request (an HTTP 400) and the fallback answered. Facts an older note never recorded stay omitted (unknown); they are never reconstructed from current settings, and only `model_retired` signals the existing pick-a-new-model hint. The same note replays over WebSocket as a `replay_provider_fallback` frame and was announced live by the separate `provider_fallback` event. A valid saved note is never replaced by the malformed-message placeholder; that placeholder still applies to a genuinely malformed record while its valid neighbours stay intact.
 
 `page_info` preserves effective sizing, logical `row_count`, `source_group_count`, mode, positions, clear/context boundaries, retention generation and bounded public dependencies. Source groups and drawn rows are different: a `turn_canceled` metadata entry keeps its occurrence identity but adds no narration row; a visible clear divider is a system row. The browser normalizes payloads but preserves metadata keys. It validates metadata before committing rows or flags: an invalid individual message with a usable position gets a stable visible placeholder, while contradictory page metadata fails the read.
 
@@ -410,8 +410,9 @@ an older model mid-way sends that model the request it always got.
   verify is then dropped instead of failing the turn. The gateway log records
   each drop at warning level as `API dropped replayed thinking blocks`, with
   the model, the response id, the number of blocks and the position of each.
-  A block the API let through without checking it is logged at warning level
-  as `API let unverifiable replayed thinking blocks through`.
+  A block that failed the check on a request where the API does not enforce
+  it, and therefore reached the model anyway, is logged at warning level as
+  `API let unverifiable replayed thinking blocks through`.
 - When thinking is switched off or withheld for the request, the current
   turn's blocks are not sent either, because the drop setting needs adaptive
   thinking. The gateway log records this at warning level as

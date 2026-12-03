@@ -141,6 +141,30 @@ request the turn ends with `provider_request_rejected`, as before. Where this
 section and §7.3 say only `format`/`context_overflow` are excluded, read this
 amendment.
 
+*Amendment 2026-12-04, review round 2:*
+
+- **Refusal vocabulary.** Whether a rejection is a content-policy refusal is
+  decided from the provider's structured error code or type first, then from
+  the provider's own message — never from a word elsewhere in the body (a tool
+  or parameter named `moderation` is not a refusal). One vocabulary,
+  `pkg/providers/common/content_policy.go`, serves routing
+  (`FailoverError.IsRetriable`), the stream kind table
+  (`StreamProviderError.Kind`, where a numeric 400/422 whose message names the
+  policy is a refusal) and the user's message
+  (`pkg/agent/translate_error.go::isContentPolicyMessage`).
+- **FR-057 amended (effort-levels spec).** OLD: when the effort-free resend
+  also fails, the original error is surfaced. NEW: still so when the resend
+  fails with an error the chain would route on (S-25 unchanged); when the
+  resend fails with a stopping error — a content-policy refusal, context
+  overflow, or an error nothing classifies — the resend's error is returned,
+  so the turn stops or enters context recovery and the fallback is not asked.
+  The original rejection stays in a warning (statuses and classifications,
+  no body). `pkg/agent/effort_request.go::effortResendFailure`.
+- **Recovered rejections stay visible.** When a fallback answers after a
+  rejection, `callProviderOnce` logs one warning per rejected attempt
+  (provider, model, status, classification, turn id, the provider's error
+  code; never a body, thinking or signature).
+
 **D13 — Turn off the Anthropic SDK's own internal 429 retries (resolves FQ-103; was
 MAJ-110).** So the visible countdown (D3's 3 attempts) is the only retry a user's turn
 makes — no hidden SDK-level retries multiplying the real call count. Audit every other

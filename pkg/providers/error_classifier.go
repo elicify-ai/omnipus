@@ -310,7 +310,10 @@ func ClassifyError(err error, provider, model string) *FailoverError {
 
 	msg := strings.ToLower(err.Error())
 
-	// Image dimension/size errors: non-retriable, non-fallback.
+	// Image dimension/size errors: a request rejection (format). Since the
+	// founder ruling of 2026-12-04 a format rejection moves to the configured
+	// fallback (FailoverError.IsRetriable), whose own image limits may accept
+	// the request; it is never retried in place.
 	if IsImageDimensionError(msg) || IsImageSizeError(msg) {
 		return &FailoverError{
 			Reason:   FailoverFormat,

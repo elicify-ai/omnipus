@@ -1745,6 +1745,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 			// §7.4 fallback note: emit the provider_fallback frame and
 			// queue the once-per-(session, pair) transcript note (written
 			// at turn end, after the assistant answer — MIN-103).
+			rt.ts.logRecoveredRejections(fbResult)
 			rt.ts.queueProviderFallbackNote(fbResult.Model, fbResult.Attempts)
 		}
 		rt.noteProviderRecovered(fbResult.Retries) // #1280: "reconnected after N retries"

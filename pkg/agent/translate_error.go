@@ -608,29 +608,14 @@ func isCapabilityAbsenceMessage(body string) bool {
 	return false
 }
 
-// contentPolicySubstrings mark a provider's content-moderation / safety
-// rejection. These phrases go to CodeContentPolicy — they typically CANNOT
-// be retried (the same content will be rejected again).
-var contentPolicySubstrings = []string{
-	"content policy",
-	"content_policy",
-	"safety",
-	"moderation",
-	"harmful",
-	"refused to",
-	"refusal",
-}
-
-// isContentPolicyMessage reports whether body carries any content-policy
-// substring.
+// isContentPolicyMessage reports whether body is a content-policy refusal,
+// in the vocabulary the routing classifier shares
+// (pkg/providers/common/content_policy.go): the structured code or type
+// first, then the provider's message — never a word that only names a tool
+// or parameter. A refusal cannot be retried: the same content is refused
+// again.
 func isContentPolicyMessage(body string) bool {
-	lower := strings.ToLower(body)
-	for _, s := range contentPolicySubstrings {
-		if strings.Contains(lower, s) {
-			return true
-		}
-	}
-	return false
+	return common.IsContentPolicyRefusal(body)
 }
 
 // contextOverflowSubstrings match "the conversation is too long for the
