@@ -107,7 +107,8 @@ The preview pane picks its surface by file type.
 | Video (MP4, WebM, MOV, and more) | Plays inline | Download |
 | Audio (MP3, M4A, WAV, FLAC, and more) | Plays inline | Download |
 | PDF | The rendered document | Fill fields, sign, save into the file |
-| Word, Excel, PowerPoint (`.docx`, `.xlsx`, `.pptx`) | The document's pages, converted to PDF | View pages and zoom; download the original from the row menu |
+| Word, PowerPoint (`.docx`, `.pptx`) | The document's pages, converted to PDF | View pages and zoom; download the original from the row menu |
+| Excel (`.xlsx`) | The workbook as a sheet grid, with sheet tabs and a formula bar | Scroll, switch sheets, select cells; download the original from the row menu |
 | HTML page | The page running live, in a sandbox | Edit shows the markup source |
 | Text and code | Highlighted text | Edit and save in place |
 | Notes, records, views | The knowledge surface | See the knowledge base page |
@@ -115,15 +116,44 @@ The preview pane picks its surface by file type.
 
 ### Office documents
 
-A `.docx`, `.xlsx` or `.pptx` file opens as pages. Omnipus converts it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and draws the pages in the same viewer as a PDF. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu still gives you the original document, not the PDF.
+A `.docx` or `.pptx` file opens as pages. Omnipus converts it to a PDF with the Office preview component (LibreOffice, see [What previews need](documents.md#what-previews-need)) and draws the pages in the same viewer as a PDF. The view is read-only: there is no Edit, no form filling and no signing, and nothing is ever written back to your file. **Download** in the file's row menu still gives you the original document, not the PDF.
 
 Converted PDFs share a 64 MiB cache in memory. Opening an unchanged file again can reuse its conversion while it is still in the cache and the Office preview component is available, which is quick. Older conversions are removed to make room for new ones, and a converted PDF larger than 64 MiB is not kept. A changed file is always converted again. When the file cannot be shown, the preview shows one card with the reason and **Try again**:
 
 - **Office preview is not set up.** Re-run the Omnipus installer, or register LibreOffice with `omnipus office register <folder>`. On Linux in confined mode, stop and start Omnipus after changing the setup. Most installs include the component already.
-- **Not a supported file.** Only `.docx`, `.xlsx` and `.pptx` open this way; a file with one of those extensions whose content is not really such a document, including a password-protected one, shows this card. Older `.doc`, `.xls` and `.ppt` files do not open this way; they show the download card instead.
+- **Not a supported file.** Only `.docx` and `.pptx` open this way; a file with one of those extensions whose content is not really such a document, including a password-protected one, shows this card. Older `.doc`, `.xls` and `.ppt` files do not open this way; they show the download card instead.
 - **Too large.** Files over 50 MiB are not converted.
 - **Timed out.** A conversion, including any wait while another conversion runs, may take at most 120 seconds.
 - **Conversion failed.** The conversion could not be completed. The card gives a short reason, for example that Omnipus could not prepare the conversion or that it used too much memory; when no specific reason is known, it says LibreOffice could not convert the file.
+
+### Excel workbooks
+
+A `.xlsx` file opens as a grid, drawn in your browser: no conversion and no LibreOffice. You see the sheet tabs, the cells with their formatting, and a formula bar that shows the selected cell's formula. The view is read-only: you can scroll, switch sheets and select cells, but there is no Edit, sort or filter, and nothing is ever written back to your file. **Download** in the file's row menu gives you the original workbook.
+
+**Formulas.** A result saved in the file is shown exactly as saved. Files written by agents or other programs often store formulas without results; the preview calculates those when it opens, so you see numbers instead of empty cells. `NOW`, `TODAY`, `RAND` and `RANDBETWEEN` are calculated each time you open the file and are never saved. A formula the preview cannot calculate shows its formula text instead, for example `=XLOOKUP(A2,…)`. That happens for:
+
+- a function the preview does not know;
+- functions that could reach the internet or other programs, such as `WEBSERVICE`: they never run;
+- a reference to another workbook, a circular reference, or a formula whose result is an error;
+- a formula that uses a date function in a workbook saved with the 1904 date system (some older Mac workbooks), because the result would be a wrong date;
+- a formula over a very large range;
+- a cell that depends on any of these.
+
+Calculation stops after about three seconds so the preview stays quick. A note then says on which row of which sheet it stopped; formulas from that row on show their formula text. Excel shows all the results.
+
+**Colours.** Colour scales and "greater than" / "less than" rules (including "or equal to") are shown as cell colours. As in Excel, a text cell counts as greater than any number. A cell whose rule compares it with an error, or with a formula shown as text, is left uncoloured. Other conditional formatting (data bars, icon sets, top and bottom rules, formula rules and the like) is not shown.
+
+**What the preview says it does not show.** A note above the grid lists what is left out: conditional formatting it does not draw, colour rules it could not work out, macros (never run), and parts of the file that could not be read. When parts could not be read, some cells may look empty and calculated results may be wrong; open the file in Excel to see all of it. The viewer's own note may still list conditional formatting even when the colour scales and greater/less-than rules are drawn.
+
+**Charts.** Charts are not drawn. A note names each sheet with charts, how many, and the cell each one starts at, and names chart sheets; open the file in Excel to see them.
+
+**When the workbook cannot be shown.** The preview says why and keeps **Download**:
+
+- **Too large.** Workbooks over 50 MB are not previewed. This is checked before anything is downloaded.
+- **Password-protected, or the old `.xls` format.** Not previewed.
+- **Damaged, empty, or not really a workbook** (for example a CSV file renamed to `.xlsx`). Not previewed, with a sentence saying which.
+- **Safety limits.** A workbook with too many cells or parts is not previewed.
+- **The file could not be loaded** (for example a network problem). **Try again** loads it again.
 
 ## Mail attachments: temporary previews
 
@@ -131,7 +161,7 @@ Opening an attachment from [Mail](mail.md#attachments) previews it here **tempor
 
 ## Limits and things to watch
 
-- **Office files are view-only.** Word, Excel and PowerPoint files (`.docx`, `.xlsx`, `.pptx`) open as pages (see [Office documents](#office-documents)); edit them in the applications you already use. Older `.doc`, `.xls` and `.ppt` files and other binaries such as ZIP archives show the download card.
+- **Office files are view-only.** Word and PowerPoint files (`.docx`, `.pptx`) open as pages (see [Office documents](#office-documents)) and Excel files (`.xlsx`) as a sheet grid (see [Excel workbooks](#excel-workbooks)); edit them in the applications you already use. Older `.doc`, `.xls` and `.ppt` files and other binaries such as ZIP archives show the download card.
 - **Chat attachments are capped** at 100 MB per file.
 - **Mail attachment previews are capped** at 25 MB per file; larger attachments download from Mail instead.
 - **Saved mail HTML keeps its guard.** An HTML file saved from mail keeps its original bytes and renders with scripts off, with a notice saying so; **Allow scripts** turns scripts on for that one file only. An ordinary workspace HTML file is unaffected.
