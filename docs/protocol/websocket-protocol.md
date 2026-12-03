@@ -532,7 +532,7 @@ The notification centre sends four frame types. Each is delivered only to the co
 
 **The entry.** `notification` carries `id`, `type` (the kind), `category` (`needs_you`, `tasks_plans` or `system_wide`), `title`, an optional `body`, `severity`, `read`, `created_at_ms`, optional `updated_at_ms` and `resolved_at_ms`, `revision`, optional `workspace_id` and `agent_id`, and `target`. Title and body are masked before they are saved (see [Security for users](../security.md#notifications)).
 
-**The target.** `target.screen` names where the entry leads, and the ids that screen needs come with it: `chat` with `session_id`; `task` with `workspace_id` and `task_id` (plus `run_id` when a run record exists); `plan` with `workspace_id` and `plan_id`; `agent` with `agent_id`; `knowledge_base` with `workspace_id`, `root_path` and `collection_id`.
+**The target.** `target.screen` names where the entry leads, and the ids that screen needs come with it: `chat` with `session_id`; `task` with `workspace_id` and `task_id` (plus `run_id` and the run's `session_id` when a run record exists); `plan` with `workspace_id` and `plan_id`; `agent` with `agent_id`; `knowledge_base` with `workspace_id`, `root_path` and `collection_id`.
 
 **Ordering.** Each account's entries have one `revision` counter that goes up by one for every saved change. An entry carries the revision of its last change; `notification_deleted`, `notification_cleared` and the `GET /api/v1/notifications` list carry the current revision. A client applies a pushed frame and replaces its list with a fetched one unless the fetched list's `revision` is lower than the newest revision it has already applied.
 
