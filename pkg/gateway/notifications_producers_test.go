@@ -244,6 +244,34 @@ func TestProducers_RemainingKinds(t *testing.T) {
 		assert.Len(t, producersEntryFor(t, store, "bob"), 1, "§8.1 R2: every configured account holds the entry")
 	})
 
+	t.Run("task_without_a_run_carries_neither_run_nor_session_id", func(t *testing.T) {
+		// §7.6, gate finding N5: "run_id + session_id when a run exists" —
+		// the pair travels together or not at all. §8.1's dispatch origin
+		// always knows the task's session id but carries the run id only when
+		// openRun succeeded, so an event with a session id and no run id is
+		// the real no-run shape; its target must carry NEITHER id.
+		_, store, _ := newNotificationsRESTAPI(t)
+		cfg := producersConfig()
+		notify := taskNotifier(store, nil, func() *config.Config { return cfg })
+		producersEnable(t, store, "dana", "task_failed")
+		producersEnable(t, store, "bob", "task_failed")
+
+		notify(agent.TaskNotificationEvent{
+			Kind: generated.NotificationKindTaskFailed, TaskID: "t-norun", TaskTitle: "No run",
+			WorkspaceID: "ws-1", SessionID: "sess-origin-7", AgentID: "mia", Cause: "the model refused",
+		})
+
+		entries := producersEntryFor(t, store, "dana")
+		require.Len(t, entries, 1, "§8.1 R2: the entry is stored")
+		assert.Equal(t, "task", entries[0].Target.Screen, "§7.6")
+		assert.Equal(t, "ws-1", entries[0].Target.WorkspaceID, "§7.6: workspace_id is required")
+		assert.Equal(t, "t-norun", entries[0].Target.TaskID, "§7.6: task_id is required")
+		assert.Empty(t, entries[0].Target.RunID,
+			"§7.6: no run record exists — no run_id on the target")
+		assert.Empty(t, entries[0].Target.SessionID,
+			"§7.6: run_id and session_id travel together, only when a run exists — the origin's session id alone must not leak onto the target")
+	})
+
 	t.Run("task_finished_resolves_the_open_failure", func(t *testing.T) {
 		_, store, _ := newNotificationsRESTAPI(t)
 		cfg := producersConfig()

@@ -194,24 +194,23 @@ func TestApprovalNotification_ResolvedEverywhere_T3(t *testing.T) {
 			f.h.handleCancel(f.wc, parent)
 		}},
 		{"timeout", ApprovalStateDeniedTimeout, func(t *testing.T, f *stopHelperApprovalFixture, _ string, entry *approvalEntry) {
-			require.Eventually(t, func() bool {
-				return f.state(entry.ApprovalID) == ApprovalStateDeniedTimeout
-			}, 5*time.Second, 10*time.Millisecond, "fixture: the real timeout fires")
+			// Gate finding N4: the real timer callback pair, driven directly.
+			// The registry's timer goroutine calls exactly these two calls
+			// when a timeout fires (approvals.go, the time.AfterFunc callback:
+			// fireTimeout then notifyTimedOut); the fixture's registry uses
+			// the production timeout, so no timer fires inside the test and
+			// the case is deterministic. The behaviour under test — pending →
+			// denied_timeout, the outcome delivery, terminal retention and
+			// the resolution broadcast — is the callback's own body, not the
+			// scheduler; the earlier 120 ms real timer raced the pending
+			// assertions below on loaded runners.
+			f.reg.fireTimeout(entry.ApprovalID)
+			f.reg.notifyTimedOut(entry)
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newStopHelperApprovalFixture(t)
-			if tc.name == "timeout" {
-				// The same real registry with a real (short) timeout: the
-				// timeout path is otherwise the production 600 s default.
-				short := newApprovalRegistryV2(64, 120*time.Millisecond)
-				short.terminalRetention = time.Hour
-				short.setResolutionListener(f.h.broadcastToolApprovalResolved)
-				f.h.approvalRegV2 = short
-				f.al.SetToolApprover(newPolicyApproverAdapter(short, f.h))
-				f.reg = short
-			}
 			parent := t3StartParentChat(t, f, "ASK:parent.txt")
 			entry := f.awaitApproval(t, parent)
 			key := "approval:" + entry.ApprovalID
