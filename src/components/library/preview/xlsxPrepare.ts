@@ -11,7 +11,7 @@
 import { detectFormat, read } from 'javascript-excel/read'
 import type { Cell, CellValue, Color, ExcelWarning, Font, Style, Workbook } from 'javascript-excel'
 import { isDataLossWarning, isExcelError, resolveColor } from 'javascript-excel'
-import { FORMULA_BUDGET_MS, createWorkbookCalculation, decodeA1, fillMissingFormulaResults, formulaDisplayText } from './xlsxFormulaFill'
+import { FORMULA_BUDGET_MS, MAX_RANGE_CELLS, createWorkbookCalculation, decodeA1, fillMissingFormulaResults, formulaDisplayText } from './xlsxFormulaFill'
 import type { FormulaTextReason, XlsxCellInput, XlsxWorkbookInput } from './xlsxFormulaFill'
 import { CELLS_PER_BUDGET_CHECK, UNAVAILABLE, applyColourRules, areasOf, isDrawnRule } from './xlsxColourRules'
 import type { Area, CellColours, CellPaint, ColourCell, ColourRule, SkipReason, Value } from './xlsxColourRules'
@@ -141,6 +141,10 @@ const SKIP_TEXT: Readonly<Record<NoticeReason, string>> = {
   budget: 'The preview ran out of time while colouring cells, so colour rules are not shown from that point on.',
   blanks: `Colour rules are checked on the first ${MAX_COLOURED_BLANKS.toLocaleString('en-US')} empty cells of a sheet only; the remaining empty cells are not coloured, even where Excel colours them.`,
 }
+
+/** Notice line for formulas piece 1 refuses because they read a range over
+ *  MAX_RANGE_CELLS cells (formula text reason 'range-too-large'). */
+const RANGE_CAP_LINE = `Formulas that read a range of more than ${MAX_RANGE_CELLS.toLocaleString('en-US')} cells are not calculated in this preview, so they show their formula text; Excel shows their results.`
 
 /** Notice line for pictures, shapes and text boxes on a sheet (charts have
  *  their own notice). */
@@ -430,6 +434,7 @@ export async function prepareXlsx(data: ArrayBuffer | Uint8Array, options: Prepa
   summary.unsupportedFunctions = [...unsupported].sort()
 
   const notShown: string[] = []
+  if ((summary.formulaText['range-too-large'] ?? 0) > 0) notShown.push(RANGE_CAP_LINE)
   const lost = new Set<string>()
   // The reader's own drawings line also covers charts, which have their own
   // notice; it is replaced below once the package says what else is there.

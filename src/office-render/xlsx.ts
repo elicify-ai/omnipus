@@ -69,16 +69,26 @@ function measure(page: HTMLElement, rowsTotal: number, colsTotal: number): { row
 
 /** The lines written under one sheet's grid: the workbook's notices on every
  *  page (a picture may be seen on its own, so each one says what the preview
- *  leaves out), and this sheet's charts and calculation stop on its own. */
-function captionLines(prepared: PreparedWorkbook, sheetName: string): string[] {
+ *  leaves out), this sheet's charts, and the calculation stop on the sheet
+ *  where it happened and on every sheet after it (one budget covers the
+ *  whole workbook, so later sheets' formulas show their formula text too).
+ *  `sheetIndex` is the sheet's position in the workbook. */
+function captionLines(prepared: PreparedWorkbook, sheetName: string, sheetIndex: number): string[] {
   const lines: string[] = [...prepared.notShown]
   for (const chart of prepared.charts) {
     if (chart.sheet !== sheetName || chart.kind === 'chartsheet') continue
     lines.push(chart.count === 1 ? 'This sheet has a chart, not drawn in this preview.' : `This sheet has ${chart.count} charts, not drawn in this preview.`)
   }
   const stopped = prepared.formulas.stoppedAt
-  if (stopped && stopped.sheet === sheetName) {
-    lines.push(`Calculation stopped early at row ${stopped.row}; formulas from there on show their formula text.`)
+  const stoppedIndex = stopped ? prepared.workbook.sheets.findIndex((s) => s.name === stopped.sheet) : -1
+  if (stopped && sheetIndex === stoppedIndex) {
+    lines.push(
+      `Calculation stopped early at row ${stopped.row} to keep the preview quick. Formulas from there on, including those on any later sheets, show their formula text; Excel shows their results.`,
+    )
+  } else if (stopped && stoppedIndex >= 0 && sheetIndex > stoppedIndex) {
+    lines.push(
+      `Calculation stopped early at row ${stopped.row} of “${stopped.sheet}” to keep the preview quick, so formulas on this sheet show their formula text too; Excel shows their results.`,
+    )
   }
   return lines
 }
@@ -151,7 +161,7 @@ export async function renderXlsxPages(bytes: ArrayBuffer, target: HTMLElement): 
     page.dataset.rowsTotal = String(size.rowsTotal)
     page.dataset.colsTotal = String(size.colsTotal)
 
-    const lines = captionLines(prepared, sheet.name)
+    const lines = captionLines(prepared, sheet.name, index)
     if (lines.length > 0) page.append(caption(lines))
   }
 
