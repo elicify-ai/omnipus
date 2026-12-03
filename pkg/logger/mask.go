@@ -2,12 +2,12 @@ package logger
 
 import (
 	"encoding/base64"
-	"math/bits"
 	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
@@ -89,12 +89,10 @@ var (
 	// A base64 word after "Basic"; maskBasicToken decides whether it is a
 	// credential or prose.
 	maskBasic = regexp.MustCompile(`(?i)\b(basic)(\s+)([A-Za-z0-9+/]+={0,2})`)
-	// A secret-named JSON key at an escaping depth up to maxJSONEscapeDepth:
-	// its two quotes carry the same run of backslashes — none in plain JSON,
-	// one once escaped ({\"password\":…}), three twice escaped, and so on.
-	// The colon and the value after it are found by maskJSONSecretValues.
-	maskJSONKey     = regexp.MustCompile(`(?i)(\\*)"` + maskSecretKeys + `(\\*)"`)
-	maskQuerySecret = regexp.MustCompile(
+	// A whole JSON key name (escapes decoded) that is secret-named; the key
+	// and its value are found by maskJSONSecretValues.
+	maskSecretKeyName = regexp.MustCompile(`(?i)^` + maskSecretKeys + `$`)
+	maskQuerySecret   = regexp.MustCompile(
 		`(?i)(^|[^A-Za-z0-9_-])(` + maskSecretKeys + `=)[^&\s"']+`)
 	// M4 — key-shaped tokens: the existing sk- shape and the JWT shape.
 	maskKeyShaped = regexp.MustCompile(`sk-[A-Za-z0-9][A-Za-z0-9_-]{4,}`)
@@ -115,8 +113,8 @@ var (
 //	M3 authentication carriers (Authorization / Proxy-Authorization header
 //	   values, the whole token after Bearer, a credential-shaped word after
 //	   Basic (maskBasicToken), the values of the named JSON keys — strings,
-//	   numbers and other literals, at an escaping depth up to 16
-//	   (maskJSONSecretValues) — and query keys);
+//	   numbers, other literals, lists and objects, quoted up to 16 levels
+//	   deep in any escape spelling (maskJSONSecretValues) — and query keys);
 //	M4 sk- key shapes and JWTs;
 //	M5 partial echoes anchored on a known key prefix;
 //	M6 runs of 24 or more [A-Za-z0-9_-] characters mixing letters and digits.
@@ -220,40 +218,48 @@ func decodesToUserPass(word string) bool {
 }
 
 // maskJSONSecretValues masks the value of every secret-named JSON key
-// (maskSecretKeys), at an escaping depth up to maxJSONEscapeDepth (16): plain
-// JSON, JSON quoted once inside a string ({\"password\":\"…\"}), twice, and
-// so on. JSON whitespace around the colon is skipped in its physical form and
-// in its escaped form at the key's depth (skipJSONSpace). A string value is
-// masked up to its own closing quote — the first quote escaped at the key's
-// depth, never a quote escaped deeper inside the value — so neighbouring
-// fields stay intact and the text stays valid at that depth. An array or
-// object value is masked whole, brackets included. A number, true, false,
-// null or other bare literal is masked up to the next delimiter. An
-// unterminated string or container (the text was cut) is masked to the end.
-// A value that already starts with the marker is left as it is, so masking
-// twice changes nothing.
+// (maskSecretKeys): in plain JSON, and in JSON quoted inside strings up to
+// maxJSONEscapeDepth levels deep ({\"password\":\"…\"}, quoted twice, and so
+// on), however each level spells its escapes.
+//
+// It reads the text level by level. Level 0 is the text itself. Each next
+// level decodes the previous one's JSON string escapes (\" \\ \/ \b \f \n \r
+// \t and \uXXXX, surrogate pairs included); every character keeps the source
+// bytes it was spelled with. A quote that was not escaped one level up ended
+// the string holding this level's text, so it becomes a barrier: no scan
+// crosses it, and an escape that is plain string data at one level is only
+// ever structure at the next. At every level a small tokenizer finds
+// "key": value pairs whose key, escapes decoded, is secret-named and marks the
+// value's source span: a string's content, a whole array or object (brackets
+// inside strings skipped), or a bare literal up to the next delimiter. A value
+// that runs into a barrier or the end of the text (it was cut) is marked up to
+// there. A value already reading [redacted] is left alone, so masking twice
+// changes nothing. Overlapping spans from different levels are merged and
+// each is replaced by the marker once; every other byte is kept as it was.
 func maskJSONSecretValues(s string) string {
-	locs := maskJSONKey.FindAllStringSubmatchIndex(s, -1)
-	if len(locs) == 0 {
+	if !strings.ContainsAny(s, `"\`) {
 		return s
 	}
+	units := jsonLevelZero(s)
+	var spans [][2]int
+	for level := 0; level <= maxJSONEscapeDepth; level++ {
+		spans = append(spans, jsonSecretSpans(units)...)
+		next, decoded := jsonDecodeLevel(units)
+		if !decoded {
+			break
+		}
+		units = next
+	}
+	if len(spans) == 0 {
+		return s
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i][0] < spans[j][0] })
 	var b strings.Builder
 	last := 0
-	for _, m := range locs {
-		if m[0] < last {
-			continue // inside a value already masked
-		}
-		depth := jsonEscapeDepth(m[3] - m[2])
-		if depth < 0 || jsonEscapeDepth(m[5]-m[4]) != depth {
-			continue
-		}
-		i := skipJSONSpace(s, m[1], depth)
-		if i >= len(s) || s[i] != ':' {
-			continue
-		}
-		start, end := jsonValueSpan(s, skipJSONSpace(s, i+1, depth), depth)
-		if end <= start {
-			continue
+	for i := 0; i < len(spans); {
+		start, end := spans[i][0], spans[i][1]
+		for i++; i < len(spans) && spans[i][0] < end; i++ {
+			end = max(end, spans[i][1])
 		}
 		b.WriteString(s[last:start])
 		b.WriteString(maskReplacement)
@@ -263,120 +269,261 @@ func maskJSONSecretValues(s string) string {
 	return b.String()
 }
 
-// maxJSONEscapeDepth bounds the escaping depth maskJSONSecretValues follows;
-// depth d puts 2^d-1 backslashes before each quote.
+// maxJSONEscapeDepth bounds how many quoting levels maskJSONSecretValues
+// decodes.
 const maxJSONEscapeDepth = 16
 
-// jsonEscapeDepth is the escaping depth whose quote is preceded by a run of n
-// backslashes: a quote at depth d carries 2^d-1 of them, and literal
-// backslashes in front add multiples of 2^(d+1), so d is the number of
-// trailing one bits of n. -1 past maxJSONEscapeDepth.
-func jsonEscapeDepth(n int) int {
-	d := bits.TrailingZeros(uint(n + 1))
-	if d > maxJSONEscapeDepth {
-		return -1
-	}
-	return d
+// maxJSONKeyRunes bounds the length of a key name read as a candidate, which
+// keeps the scan linear in quote-heavy text; every secret key name is shorter.
+const maxJSONKeyRunes = 64
+
+// jsonUnit is one character of the text at one JSON quoting level, with the
+// source bytes [start, end) that spell it. barrier marks a quote left
+// unescaped one level up: the end of the string holding this level's text.
+type jsonUnit struct {
+	r          rune
+	start, end int
+	barrier    bool
 }
 
-// skipJSONSpace returns the index of the first byte at or after i that is not
-// JSON whitespace at escaping depth depth. Physical space, tab, CR and LF are
-// skipped at every depth; from depth 1 on, so are their escaped forms at that
-// depth: 2^(depth-1) backslashes then n, r or t, or u0009, u000a, u000d or
-// u0020.
-func skipJSONSpace(s string, i, depth int) int {
-	for i < len(s) {
-		switch s[i] {
-		case ' ', '\t', '\r', '\n':
-			i++
-			continue
-		}
-		if depth == 0 {
-			return i
-		}
-		esc := 1 << (depth - 1)
-		j := i
-		for j < len(s) && s[j] == '\\' {
-			j++
-		}
-		if j-i != esc || j >= len(s) {
-			return i
-		}
+func jsonLevelZero(s string) []jsonUnit {
+	units := make([]jsonUnit, 0, len(s))
+	for i := 0; i < len(s); {
+		r, w := utf8.DecodeRuneInString(s[i:])
+		units = append(units, jsonUnit{r: r, start: i, end: i + w})
+		i += w
+	}
+	return units
+}
+
+// jsonDecodeLevel returns the next level: escapes decoded, unescaped quotes
+// turned into barriers. decoded reports whether any escape was found; with
+// none there is no deeper JSON to read.
+func jsonDecodeLevel(units []jsonUnit) (next []jsonUnit, decoded bool) {
+	next = make([]jsonUnit, 0, len(units))
+	for i := 0; i < len(units); i++ {
+		u := units[i]
 		switch {
-		case s[j] == 'n' || s[j] == 'r' || s[j] == 't':
-			i = j + 1
-		case s[j] == 'u' && j+5 <= len(s) && escapedJSONSpaceHex[strings.ToLower(s[j+1:j+5])]:
-			i = j + 5
-		default:
-			return i
+		case u.barrier:
+		case u.r == '"':
+			u.barrier = true
+		case u.r == '\\':
+			if r, n := jsonEscapeAt(units, i); n > 0 {
+				u = jsonUnit{r: r, start: u.start, end: units[i+n-1].end}
+				i += n - 1
+				decoded = true
+			}
 		}
+		next = append(next, u)
 	}
-	return i
+	return next, decoded
 }
 
-var escapedJSONSpaceHex = map[string]bool{"0009": true, "000a": true, "000d": true, "0020": true}
-
-// jsonValueSpan returns the byte span of the JSON value starting at i, at
-// escaping depth depth: the content of a string value (without its quotes),
-// a whole array or object (jsonContainerEnd), or a bare literal.
-func jsonValueSpan(s string, i, depth int) (start, end int) {
-	quote := 1<<depth - 1 // backslashes before a quote at this depth
-	run := 0
-	for i+run < len(s) && s[i+run] == '\\' {
-		run++
+// jsonEscapeAt decodes the escape whose backslash is units[i], returning the
+// character and the number of units it spans (0: not a valid escape, which
+// stays plain data).
+func jsonEscapeAt(units []jsonUnit, i int) (rune, int) {
+	c, ok := jsonDataAt(units, i+1)
+	if !ok {
+		return 0, 0
 	}
-	if run == quote && i+run < len(s) && s[i+run] == '"' {
-		start = i + run + 1
-		period := 2 * (quote + 1)
-		n := 0
-		for j := start; j < len(s); j++ {
-			switch s[j] {
-			case '\\':
-				n++
-				continue
-			case '"':
-				if n%period == quote {
-					return start, j - quote
+	switch c {
+	case '"', '\\', '/':
+		return c, 2
+	case 'b':
+		return '\b', 2
+	case 'f':
+		return '\f', 2
+	case 'n':
+		return '\n', 2
+	case 'r':
+		return '\r', 2
+	case 't':
+		return '\t', 2
+	case 'u':
+	default:
+		return 0, 0
+	}
+	r, ok := jsonHex4(units, i+2)
+	if !ok {
+		return 0, 0
+	}
+	if !utf16.IsSurrogate(r) {
+		return r, 6
+	}
+	if a, okA := jsonDataAt(units, i+6); okA && a == '\\' {
+		if b, okB := jsonDataAt(units, i+7); okB && b == 'u' {
+			if lo, okLo := jsonHex4(units, i+8); okLo {
+				if pair := utf16.DecodeRune(r, lo); pair != unicode.ReplacementChar {
+					return pair, 12
 				}
 			}
-			n = 0
 		}
-		return start, len(s)
 	}
-	if strings.HasPrefix(s[i:], maskReplacement) {
-		return i, i // already masked
-	}
-	if i < len(s) && (s[i] == '[' || s[i] == '{') {
-		return i, jsonContainerEnd(s, i, quote)
-	}
-	end = i
-	for end < len(s) && !strings.ContainsRune(" \t\r\n,}]\\\"", rune(s[end])) {
-		end++
-	}
-	return i, end
+	return unicode.ReplacementChar, 6
 }
 
-// jsonContainerEnd returns the index just past the array or object opening at
-// i, whose quotes carry quote backslashes: brackets are counted outside
-// strings only, and a string opens and closes on a quote escaped at the
-// container's depth (the string path's rule), so brackets and deeper-escaped
-// quotes inside a string are skipped. A container that never closes (the
-// text was cut) runs to the end of the text.
-func jsonContainerEnd(s string, i, quote int) int {
-	period := 2 * (quote + 1)
-	level, n, inString := 0, 0, false
-	for j := i; j < len(s); j++ {
-		c := s[j]
-		if c == '\\' {
-			n++
-			continue
+func jsonHex4(units []jsonUnit, i int) (rune, bool) {
+	var v rune
+	for k := i; k < i+4; k++ {
+		c, ok := jsonDataAt(units, k)
+		if !ok {
+			return 0, false
 		}
 		switch {
+		case c >= '0' && c <= '9':
+			v = v<<4 | (c - '0')
+		case c >= 'a' && c <= 'f':
+			v = v<<4 | (c - 'a' + 10)
+		case c >= 'A' && c <= 'F':
+			v = v<<4 | (c - 'A' + 10)
+		default:
+			return 0, false
+		}
+	}
+	return v, true
+}
+
+// jsonDataAt returns the character at i unless i is past the end or a
+// barrier.
+func jsonDataAt(units []jsonUnit, i int) (rune, bool) {
+	if i < 0 || i >= len(units) || units[i].barrier {
+		return 0, false
+	}
+	return units[i].r, true
+}
+
+func jsonIs(units []jsonUnit, i int, r rune) bool {
+	c, ok := jsonDataAt(units, i)
+	return ok && c == r
+}
+
+// jsonSecretSpans returns the source spans of the secret-named keys' values
+// at one level.
+func jsonSecretSpans(units []jsonUnit) [][2]int {
+	var spans [][2]int
+	for i := 0; i < len(units); i++ {
+		if !jsonIs(units, i, '"') || jsonEscaped(units, i) {
+			continue
+		}
+		after, ok := jsonSecretKeyAt(units, i)
+		if !ok {
+			continue
+		}
+		j := jsonSkipSpace(units, after)
+		if !jsonIs(units, j, ':') {
+			continue
+		}
+		a, b := jsonValueSpan(units, jsonSkipSpace(units, j+1))
+		if b > a {
+			spans = append(spans, [2]int{units[a].start, units[b-1].end})
+			i = b - 1
+		}
+	}
+	return spans
+}
+
+// jsonEscaped reports whether the character at i is escaped at this level:
+// an odd run of backslashes right before it.
+func jsonEscaped(units []jsonUnit, i int) bool {
+	n := 0
+	for k := i - 1; jsonIs(units, k, '\\'); k-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+// jsonSecretKeyAt reads the string opening at units[i] as a key: it returns
+// the index after its closing quote and whether its name, escapes decoded,
+// is secret-named.
+func jsonSecretKeyAt(units []jsonUnit, i int) (int, bool) {
+	key := make([]rune, 0, 16)
+	for j := i + 1; j < len(units) && len(key) <= maxJSONKeyRunes; j++ {
+		c, ok := jsonDataAt(units, j)
+		switch {
+		case !ok:
+			return 0, false
 		case c == '"':
-			if n%period == quote {
-				inString = !inString
+			return j + 1, maskSecretKeyName.MatchString(string(key))
+		case c == '\\':
+			r, n := jsonEscapeAt(units, j)
+			if n == 0 {
+				return 0, false
 			}
-		case inString:
+			key = append(key, r)
+			j += n - 1
+		default:
+			key = append(key, c)
+		}
+	}
+	return 0, false
+}
+
+func jsonSkipSpace(units []jsonUnit, i int) int {
+	for {
+		c, ok := jsonDataAt(units, i)
+		if !ok || (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+			return i
+		}
+		i++
+	}
+}
+
+// jsonValueSpan returns the unit range [a, b) to mask for the value starting
+// at i: a string's content, a whole array or object, or a bare literal. An
+// empty range means nothing to mask (no value, or one already masked).
+func jsonValueSpan(units []jsonUnit, i int) (a, b int) {
+	c, ok := jsonDataAt(units, i)
+	switch {
+	case !ok:
+		return i, i
+	case c == '"':
+		return i + 1, jsonStringEnd(units, i+1)
+	case jsonHasMarker(units, i):
+		return i, i
+	case c == '[' || c == '{':
+		return i, jsonContainerEnd(units, i)
+	}
+	b = i
+	for {
+		c, ok := jsonDataAt(units, b)
+		if !ok || strings.ContainsRune(" \t\r\n,}]\\\"", c) {
+			return i, b
+		}
+		b++
+	}
+}
+
+// jsonStringEnd returns the index of the quote closing the string whose
+// content starts at i, or of the barrier or end the string runs into.
+func jsonStringEnd(units []jsonUnit, i int) int {
+	for ; i < len(units); i++ {
+		c, ok := jsonDataAt(units, i)
+		switch {
+		case !ok, c == '"':
+			return i
+		case c == '\\' && !units[min(i+1, len(units)-1)].barrier:
+			i++
+		}
+	}
+	return len(units)
+}
+
+// jsonContainerEnd returns the index just past the array or object opening
+// at i, counting brackets outside strings only; a container that runs into a
+// barrier or the end of the text ends there.
+func jsonContainerEnd(units []jsonUnit, i int) int {
+	level := 0
+	for j := i; j < len(units); j++ {
+		c, ok := jsonDataAt(units, j)
+		switch {
+		case !ok:
+			return j
+		case c == '"':
+			j = jsonStringEnd(units, j+1)
+			if !jsonIs(units, j, '"') {
+				return j
+			}
 		case c == '[' || c == '{':
 			level++
 		case c == ']' || c == '}':
@@ -385,9 +532,18 @@ func jsonContainerEnd(s string, i, quote int) int {
 				return j + 1
 			}
 		}
-		n = 0
 	}
-	return len(s)
+	return len(units)
+}
+
+// jsonHasMarker reports whether the value at i already reads [redacted].
+func jsonHasMarker(units []jsonUnit, i int) bool {
+	for k, r := range maskReplacement {
+		if !jsonIs(units, i+k, r) {
+			return false
+		}
+	}
+	return true
 }
 
 func hasLetterAndDigit(s string) bool {
