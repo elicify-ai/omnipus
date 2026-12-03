@@ -26,8 +26,9 @@ properties:
   kept_items:
     type: array
     description: >
-      Items the import wrote that were changed after the import; they are
-      kept as they are now.
+      Items the undo did not remove or put back, each with its reason; they
+      are kept as they are now. Every item the undo cut short is listed
+      here (named limit L-V).
     items:
       type: object
       required:
@@ -49,12 +50,29 @@ properties:
         target_id:
           type: string
           description: The item's ID on this install.
+        holds:
+          type: string
+          description: holds_changed_item only. Bundle ref of the kept item this item holds.
         reason:
           type: string
           enum:
             - changed_since_import
+            - changed_during_undo
+            - holds_changed_item
+            - final_state_not_recorded
+            - removal_interrupted
+            - too_many_parts
+            - no_change_check
             - unverified_item
           description: >
-            Why the item was kept: changed_since_import (edited after the
-            import) or unverified_item (the import cannot prove it made the
-            item).
+            Why the item was kept. changed_since_import: changed, or has data
+            created, after the import. changed_during_undo: changed while the
+            undo was running. holds_changed_item: it holds the item named in
+            holds, which changed. final_state_not_recorded: the import's
+            final state was not recorded. removal_interrupted: removal was
+            interrupted, the rest is kept. too_many_parts: too many parts to
+            check (more than 5,000 in the item or 20,000 in the import), so
+            it is kept. no_change_check: this kind of item cannot be checked
+            for changes, so it is kept. unverified_item: the import may have
+            changed it but cannot prove it; it is kept as it is and may now
+            be the imported version.

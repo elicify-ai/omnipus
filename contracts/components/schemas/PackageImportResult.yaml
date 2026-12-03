@@ -112,6 +112,12 @@ properties:
   activation_message:
     type: string
     description: Plain-language guidance when activation is pending.
+  undo_until:
+    type: string
+    format: date-time
+    description: >
+      Until when "Undo this import" is offered: the apply time plus the
+      server's UndoWindow of 7 days (founder Q139).
   items:
     type: array
     description: >

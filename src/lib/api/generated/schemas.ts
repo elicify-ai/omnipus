@@ -2933,6 +2933,7 @@ type PackageImportResult = {
   }>;
   activation: "active" | "pending";
   activation_message?: string | undefined;
+  undo_until?: string | undefined;
   items?: Array<PackageItemRow> | undefined;
   disclosures?:
     | Array<{
@@ -2952,6 +2953,7 @@ type PackageImportUndoneDetails = {
   removed_items?: Array<PackageItemRow> | undefined;
   failed_ref?: string | undefined;
   reason?: string | undefined;
+  deferred?: boolean | undefined;
 } & {
   [key: string]: any;
 };
@@ -2976,8 +2978,22 @@ type PackageImportUndoResult = {
     kind: string;
     name: string;
     target_id?: string | undefined;
-    reason: "changed_since_import" | "unverified_item";
+    holds?: string | undefined;
+    reason:
+      | "changed_since_import"
+      | "changed_during_undo"
+      | "holds_changed_item"
+      | "final_state_not_recorded"
+      | "removal_interrupted"
+      | "too_many_parts"
+      | "no_change_check"
+      | "unverified_item";
   }>;
+};
+type PackageImportState = {
+  state: "staging" | "applying" | "committed" | "undone" | "expired";
+  result?: PackageImportResult | undefined;
+  undo_until?: string | undefined;
 };
 type OperationResult = {
   success: boolean;
@@ -6398,23 +6414,6 @@ export const PackageImportPreview: z.ZodType<PackageImportPreview> = z.object({
     .regex(/^[0-9a-f]{64}$/)
     .optional(),
 });
-export const PackageImportDecision: z.ZodType<PackageImportDecision> = z.object(
-  {
-    ref: z.string().min(3).max(545),
-    action: z.enum(["add", "replace", "merge"]),
-    target_id: z.string().min(1).max(512).optional(),
-  }
-);
-export const PackageImportApplyRequest: z.ZodType<PackageImportApplyRequest> =
-  z.object({
-    mode: z.enum(["replace", "merge", "new"]),
-    workspace_id: z.string().optional(),
-    plan_digest: z
-      .string()
-      .regex(/^[0-9a-f]{64}$/)
-      .optional(),
-    decisions: z.array(PackageImportDecision).max(2000).optional(),
-  });
 export const PackageImportResult: z.ZodType<PackageImportResult> = z.object({
   mode: z.enum(["replace", "merge", "new"]),
   created: z.array(
@@ -6439,6 +6438,7 @@ export const PackageImportResult: z.ZodType<PackageImportResult> = z.object({
   ),
   activation: z.enum(["active", "pending"]),
   activation_message: z.string().optional(),
+  undo_until: z.string().datetime({ offset: true }).optional(),
   items: z.array(PackageItemRow).optional(),
   disclosures: z
     .array(
@@ -6451,6 +6451,28 @@ export const PackageImportResult: z.ZodType<PackageImportResult> = z.object({
     )
     .optional(),
 });
+export const PackageImportState: z.ZodType<PackageImportState> = z.object({
+  state: z.enum(["staging", "applying", "committed", "undone", "expired"]),
+  result: PackageImportResult.optional(),
+  undo_until: z.string().datetime({ offset: true }).optional(),
+});
+export const PackageImportDecision: z.ZodType<PackageImportDecision> = z.object(
+  {
+    ref: z.string().min(3).max(545),
+    action: z.enum(["add", "replace", "merge"]),
+    target_id: z.string().min(1).max(512).optional(),
+  }
+);
+export const PackageImportApplyRequest: z.ZodType<PackageImportApplyRequest> =
+  z.object({
+    mode: z.enum(["replace", "merge", "new"]),
+    workspace_id: z.string().optional(),
+    plan_digest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    decisions: z.array(PackageImportDecision).max(2000).optional(),
+  });
 export const PackageImportUndoResult: z.ZodType<PackageImportUndoResult> =
   z.object({
     staging_id: z.string(),
@@ -6461,7 +6483,17 @@ export const PackageImportUndoResult: z.ZodType<PackageImportUndoResult> =
         kind: z.string(),
         name: z.string(),
         target_id: z.string().optional(),
-        reason: z.enum(["changed_since_import", "unverified_item"]),
+        holds: z.string().optional(),
+        reason: z.enum([
+          "changed_since_import",
+          "changed_during_undo",
+          "holds_changed_item",
+          "final_state_not_recorded",
+          "removal_interrupted",
+          "too_many_parts",
+          "no_change_check",
+          "unverified_item",
+        ]),
       })
     ),
   });
@@ -6472,6 +6504,9 @@ export const PackageCatalog = z.object({
       label: z.string(),
       available: z.boolean(),
       unavailable_reason: z.string().optional(),
+      default_types: z
+        .array(z.enum(["memory", "knowledge", "files"]))
+        .optional(),
     })
   ),
   kinds: z.array(
@@ -6481,6 +6516,8 @@ export const PackageCatalog = z.object({
       label_many: z.string(),
       available: z.boolean(),
       unavailable_reason: z.string().optional(),
+      root_eligible: z.boolean().optional(),
+      include_option: z.string().optional(),
     })
   ),
   items: z.array(
@@ -6506,6 +6543,7 @@ export const PackageCatalog = z.object({
       available: z.boolean(),
       unavailable_reason: z.string().optional(),
       owner_kinds: z.array(z.string()),
+      default_on: z.boolean().optional(),
     })
   ),
 });
@@ -9183,6 +9221,7 @@ export const PackageImportUndoneDetails: z.ZodType<PackageImportUndoneDetails> =
       removed_items: z.array(PackageItemRow).optional(),
       failed_ref: z.string().optional(),
       reason: z.string().optional(),
+      deferred: z.boolean().optional(),
     })
     .passthrough();
 export const OnboardingStatusResponse = z
@@ -14364,6 +14403,11 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         description: `Developer bypass mode is on.`,
         schema: ErrorResponse,
       },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
+        schema: ErrorResponse,
+      },
     ],
   },
   {
@@ -14415,6 +14459,11 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 503,
         description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
         schema: ErrorResponse,
       },
     ],
@@ -14556,6 +14605,54 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         description: `Developer bypass mode is on.`,
         schema: ErrorResponse,
       },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "get",
+    path: "/packages/import/:staging_id",
+    alias: "getPackageImport",
+    description: `Returns the state of one import from its journal (I33), so a reload or a lost answer can show the result and whether &quot;Undo this import&quot; is still offered (undo_until, 7 days after the import, founder Q139). Never sends or repeats an apply. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "staging_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: PackageImportState,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Unknown upload or import (staging_not_found).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (GET and DELETE on this path).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
     ],
   },
   {
@@ -14586,7 +14683,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 405,
-        description: `Method not allowed (only DELETE on this path; POST on /apply).`,
+        description: `Method not allowed (GET and DELETE on this path; POST on /apply).`,
         schema: ErrorResponse,
       },
       {
@@ -14638,6 +14735,11 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
         schema: ErrorResponse,
       },
       {
+        status: 403,
+        description: `The password confirmation (X-Reauth-Token) for replace or merge was refused (reauth_required). Nothing was written; the staged upload stays ready.`,
+        schema: ErrorResponse,
+      },
+      {
         status: 404,
         description: `Staging unknown, expired or used (staging_not_found), or the workspace is unknown (workspace_not_found).`,
         schema: ErrorResponse,
@@ -14659,12 +14761,17 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).`,
+        description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id; deferred true when the journal could not be written when the undo had to start, so the import is undone at the next start).`,
         schema: ErrorResponse,
       },
       {
         status: 503,
         description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 507,
+        description: `Not enough free disk space (insufficient_disk; details.needed_bytes, details.free_bytes). Nothing was written.`,
         schema: ErrorResponse,
       },
     ],
@@ -14760,7 +14867,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 403,
-        description: `Insufficient permissions or CSRF validation failed.`,
+        description: `The password confirmation (X-Reauth-Token) was refused (reauth_required). Nothing was changed.`,
         schema: ErrorResponse,
       },
       {
@@ -14780,7 +14887,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref). It is finished at the next gateway start.`,
+        description: `The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start.`,
         schema: ErrorResponse,
       },
       {
