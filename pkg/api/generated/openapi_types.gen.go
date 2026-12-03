@@ -8129,6 +8129,27 @@ func (e PackageImportStateState) Valid() bool {
 	}
 }
 
+// Defines values for PackageImportSummaryState.
+const (
+	PackageImportSummaryStateApplying  PackageImportSummaryState = "applying"
+	PackageImportSummaryStateCommitted PackageImportSummaryState = "committed"
+	PackageImportSummaryStateUndone    PackageImportSummaryState = "undone"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportSummaryState enum.
+func (e PackageImportSummaryState) Valid() bool {
+	switch e {
+	case PackageImportSummaryStateApplying:
+		return true
+	case PackageImportSummaryStateCommitted:
+		return true
+	case PackageImportSummaryStateUndone:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageImportUndoResultKeptItemsReason.
 const (
 	PackageImportUndoResultKeptItemsReasonChangedDuringUndo     PackageImportUndoResultKeptItemsReason = "changed_during_undo"
@@ -23839,6 +23860,11 @@ type PackageImportDecision struct {
 // PackageImportDecisionAction What to do with the item (add means add as new; there is no skip).
 type PackageImportDecisionAction string
 
+// PackageImportList Response of GET /api/v1/packages/imports (epic #1094 landing 1, CA ruling 3 Dec 2026 on wireframe Q2): the imports that are still inside the 7 days "Undo this import" is offered, newest first, read from their journals, so the Import page can find a finished import and offer Undo from a new tab or another browser. Uploads that were never applied are not listed.
+type PackageImportList struct {
+	Imports []PackageImportSummary `json:"imports"`
+}
+
 // PackageImportPlanRequest Request body of POST /api/v1/packages/import/{staging_id}/preview (epic #1094 landing 1, B8): re-plan a staged upload in a mode with the person's per-item choices. The answer is the preview of exactly this plan with its plan_digest, which the apply sends back.
 type PackageImportPlanRequest struct {
 	// Decisions Per-item choices (bundle ref, action, target).
@@ -24219,6 +24245,27 @@ type PackageImportState struct {
 
 // PackageImportStateState staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. expired: committed, but older than the 7 days Undo is offered.
 type PackageImportStateState string
+
+// PackageImportSummary One import in GET /api/v1/packages/imports. The full result is read with GET /api/v1/packages/import/{id}; Undo is POST /api/v1/packages/import/{id}/undo.
+type PackageImportSummary struct {
+	// Counts How many items the import added or changed, per element type (for example agent, skill, connector, workspace). A type with no items is left out.
+	Counts map[string]int `json:"counts"`
+
+	// Id The import's staging_id, as used by the other import routes.
+	Id string `json:"id"`
+
+	// ImportedAt When the import was committed.
+	ImportedAt time.Time `json:"imported_at"`
+
+	// State Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+	State PackageImportSummaryState `json:"state"`
+
+	// UndoUntil Until when "Undo this import" is offered (7 days after imported_at).
+	UndoUntil time.Time `json:"undo_until"`
+}
+
+// PackageImportSummaryState Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+type PackageImportSummaryState string
 
 // PackageImportUndoResult Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the whole import with the same steps as the automatic undo, newest first: every item the import added is removed and every item it replaced or merged into is put back. An item changed after the import is kept and listed in kept_items. There is no per-item undo. Undo is offered for 7 days after the import (founder Q139).
 type PackageImportUndoResult struct {
