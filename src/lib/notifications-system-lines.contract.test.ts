@@ -42,6 +42,7 @@ import { describe, it, expect } from 'vitest'
 import {
   SystemLine,
   SystemLineFrame,
+  ReplayErrorFrame,
   WsFrame,
   WsFrameType,
 } from '@/lib/api/generated/ws-schemas'
@@ -50,7 +51,8 @@ import { Message, Notification, NotificationCreatedFrame } from '@/lib/api/gener
 // ── Shared fixture atoms (values from §13.2's N2 lines and §7.5) ───────────
 
 const HISTORY_ORIGIN = {
-  position: 'hp1_abcdefghijklmnopqrstuvwxyz0123456789ABCD', // 47 chars, hp1_ + 43
+  // HistoryEntryOrigin.position: exactly hp1_ + 43 chars of [A-Za-z0-9_-] (47 total).
+  position: 'hp1_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG',
 }
 
 const systemLine = {
@@ -327,12 +329,12 @@ describe('T-48 Zod: LLMError live and persisted fields', () => {
 // ── Message.system_line REST history projection (§7.5 item 4) ──────────────
 
 describe('T-48 Zod: Message.system_subtype gains system_line', () => {
+  // §7.5 item 1: the persisted transcript entry is `type: system` with
+  // `system_subtype: system_line` and the SystemLine content.
   const baseMessage = {
     id: 'msg-sl-1',
-    role: 'assistant',
-    content: '',
+    type: 'system',
     timestamp: '2026-12-03T09:15:00Z',
-    status: 'done',
     history_position: HISTORY_ORIGIN.position,
   }
 
