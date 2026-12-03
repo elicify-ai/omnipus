@@ -43,9 +43,13 @@ export interface MarkAskProps {
   workspaceId: string
   entry: LibraryEntry
   format: MarkAskFormat
-  /** Word / PowerPoint: the render frame's window once the document is
-   *  drawn; null while it is not. */
-  frameWindow?: Window | null
+  /** Word / PowerPoint: true once the render frame has drawn the document. */
+  frameReady?: boolean
+  /** Word / PowerPoint: reads the render frame's window. A getter, never the
+   *  Window itself as a prop: the frame is cross-origin (opaque), and React's
+   *  development prop diff reads `$$typeof` on object props, which throws on
+   *  a cross-origin Window and breaks the render. */
+  getFrameWindow?: () => Window | null
   /** Excel: the viewer's current selection (onSelectionChange) and the
    *  displayed values of its cells, row by row (the marked content sent as
    *  text; Chief Architect, Q136). Keep `values` stable per selection. */
@@ -80,7 +84,7 @@ function sessionTitle(queryClient: ReturnType<typeof useQueryClient>, sessionId:
   return title ? `“${title}”` : 'the open chat'
 }
 
-export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelSelection = null }: MarkAskProps) {
+export function MarkAsk({ workspaceId, entry, format, frameReady: frameDrawn = false, getFrameWindow, excelSelection = null }: MarkAskProps) {
   const enabled = useMarkAskEnabled()
   const queryClient = useQueryClient()
   const [marking, setMarking] = useState(false)
@@ -91,14 +95,19 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
   const [announcement, setAnnouncement] = useState('')
   const abortRef = useRef<AbortController | null>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const getFrameWindowRef = useRef(getFrameWindow)
+  useEffect(() => {
+    getFrameWindowRef.current = getFrameWindow
+  })
+  const hasFrame = format !== 'xlsx' && frameDrawn
 
   const postToFrame = useCallback(
     (type: ParentMarkMessage['type']) => {
       // The frame's origin is opaque and cannot be named; the receiver is
       // the frame element of this preview (stage-1 posture).
-      frameWindow?.postMessage({ source: MARK_BRIDGE_SOURCE, type } satisfies ParentMarkMessage, '*')
+      getFrameWindowRef.current?.()?.postMessage({ source: MARK_BRIDGE_SOURCE, type } satisfies ParentMarkMessage, '*')
     },
-    [frameWindow],
+    [],
   )
 
   const takeMark = useCallback((place: string, context: string, content: string, limit: string | null) => {
@@ -137,9 +146,10 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
 
   // Word / PowerPoint: marks reported by the render host.
   useEffect(() => {
-    if (!marking || format === 'xlsx' || !frameWindow) return
+    if (!marking || !hasFrame) return
     const onMessage = (event: MessageEvent) => {
-      if (event.source !== frameWindow) return
+      const frameWindow = getFrameWindowRef.current?.() ?? null
+      if (!frameWindow || event.source !== frameWindow) return
       const message = parseHostMarkMessage(event.data)
       if (!message) return
       if (message.type === 'no-shape') {
@@ -153,7 +163,7 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
     }
     window.addEventListener('message', onMessage)
     return () => window.removeEventListener('message', onMessage)
-  }, [marking, format, frameWindow, takeMark])
+  }, [marking, hasFrame, takeMark])
 
   // Excel: the viewer's selection is the mark; a new selection replaces it.
   const sheet = excelSelection?.sheet
@@ -167,11 +177,11 @@ export function MarkAsk({ workspaceId, entry, format, frameWindow = null, excelS
 
   // The frame went away (reload, Try again): marking cannot continue there.
   useEffect(() => {
-    if (format !== 'xlsx' && !frameWindow && marking) stopMarking(false)
-  }, [format, frameWindow, marking, stopMarking])
+    if (format !== 'xlsx' && !frameDrawn && marking) stopMarking(false)
+  }, [format, frameDrawn, marking, stopMarking])
 
   if (!enabled) return null
-  const frameReady = format === 'xlsx' || frameWindow !== null
+  const frameReady = format === 'xlsx' || frameDrawn
 
   const toggle = () => {
     if (marking) {
