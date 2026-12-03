@@ -21,6 +21,7 @@ import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { fetchAgents, fetchSessionDetail, fetchSessions, fetchWorkspaces, type Session } from '@/lib/api'
 import { ApiError } from '@/lib/api-error'
+import { ApiSchemaError } from '@/lib/api/http'
 import { logDiagnostic } from '@/lib/telemetry'
 import { sessionDisplayTitle } from '@/lib/nav/sessionDisplayTitle'
 import { SEND_TEXT, currentSendCapability } from '@/lib/bound-send'
@@ -39,11 +40,13 @@ import {
   mirrorOpenDraft,
   removeUnsentItem,
   updateDraft,
+  useDraftStore,
   useDrafts,
   type UnsentItem,
 } from '@/store/chat/drafts'
 import { useOpenDraftKey } from './useSessionDraftBinding'
 import { openNewChatItem, openSavedChat } from './openUnsentChat'
+import { navigationIntentCurrent, supersedeNavigationIntent } from '@/store/session/workspaceEntryFlow'
 
 type Action = 'open' | 'openAndSend' | 'copy' | 'discard' | 'move'
 
@@ -177,7 +180,47 @@ const OPEN_FAILED_TEXT = {
   unreachable: 'This chat could not be opened: the server could not be reached. Try again.',
   refused: 'This chat could not be opened: the server answered with an error. Try again.',
   notConnected: 'This chat could not be opened: not connected. Try again when connected.',
+  signedOut: 'This chat could not be opened: sign-in has expired. Sign in again, then open this item.',
+  forbidden: 'This chat could not be opened: this account may not open it. Copy the text, or discard it.',
+  busy: 'This chat could not be opened: the server is busy. Try again in a moment.',
+  unexpected: 'This chat could not be opened: the server sent an answer this app could not read. Try again.',
 } as const
+
+/** 429 with a known wait: says how long to wait (SFH-5). */
+function busyText(retryAfterMs: number | undefined): string {
+  if (typeof retryAfterMs !== 'number' || retryAfterMs <= 0) return OPEN_FAILED_TEXT.busy
+  const seconds = Math.ceil(retryAfterMs / 1000)
+  return `This chat could not be opened: the server is busy. Try again in ${seconds} ${seconds === 1 ? 'second' : 'seconds'}.`
+}
+
+/**
+ * SFH-5: the Open check's failure by what was observed, so the person gets
+ * the recovery that fits (sign in again, wait, copy) instead of one generic
+ * line. Every failure except a deleted chat is logged with its kind and
+ * status, never with chat content.
+ */
+function openFailureText(error: unknown, chatId: string): string {
+  if (error instanceof ApiError) {
+    if (error.status === 404) return OPEN_FAILED_TEXT.deleted
+    const kind = error.status === 0 ? 'unreachable'
+      : error.status === 401 ? 'signedOut'
+      : error.status === 403 ? 'forbidden'
+      : error.status === 429 ? 'busy'
+      : 'refused'
+    logDiagnostic('unsentOpenCheckFailed', { kind, status: error.status, code: error.code ?? null, chatId })
+    if (kind === 'busy') return busyText(error.retryAfterMs)
+    return OPEN_FAILED_TEXT[kind]
+  }
+  const kind = error instanceof ApiSchemaError ? 'schema' : 'unexpected'
+  logDiagnostic('unsentOpenCheckFailed', {
+    kind,
+    status: null,
+    errorName: error instanceof Error ? error.name : typeof error,
+    endpoint: error instanceof ApiSchemaError ? error.endpoint : null,
+    chatId,
+  })
+  return OPEN_FAILED_TEXT.unexpected
+}
 
 /** #1936: why Open did not open the chat, on its own line under the buttons, announced once. */
 function OpenFailure({ message }: { message: string | null }) {
@@ -231,18 +274,25 @@ function savedChatKey(row: Row): string | null {
  * #1936 (spec 4.9): Open on a saved chat's item first checks that the chat
  * still exists, so a deleted chat shows its inline failure on the item (which
  * is kept) instead of an error inside a chat that is gone. Then it attaches
- * and navigates. Resolves to null on success, else the inline failure text.
+ * and navigates. The person may choose something else while the check runs
+ * (another chat, another Open, Discard): the Open is then dropped and changes
+ * nothing, because it is no longer the newest navigation intent or its item
+ * is gone (#1936 review).
  */
-async function openSavedChatRow(row: Row & { item: UnsentItem }, key: string, sessionOf: (id: string) => Session | undefined): Promise<string | null> {
+type SavedOpenResult = { kind: 'opened' } | { kind: 'failed'; message: string } | { kind: 'superseded' }
+
+async function openSavedChatRow(row: Row & { item: UnsentItem }, key: string, sessionOf: (id: string) => Session | undefined): Promise<SavedOpenResult> {
+  const intent = supersedeNavigationIntent()
+  const itemId = row.item.id
+  const stillWanted = () => navigationIntentCurrent(intent) && useDraftStore.getState().unsent.some((item) => item.id === itemId)
   let detail: Awaited<ReturnType<typeof fetchSessionDetail>>
   try {
     detail = await fetchSessionDetail(key)
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return OPEN_FAILED_TEXT.deleted
-    if (error instanceof ApiError && error.status === 0) return OPEN_FAILED_TEXT.unreachable
-    logDiagnostic('unsentOpenCheckFailed', { status: error instanceof ApiError ? error.status : null, errorName: error instanceof Error ? error.name : 'unknown' })
-    return OPEN_FAILED_TEXT.refused
+    if (!stillWanted()) return { kind: 'superseded' }
+    return { kind: 'failed', message: openFailureText(error, key) }
   }
+  if (!stillWanted()) return { kind: 'superseded' }
   const saved = detail.session ?? sessionOf(key)
   const opened = openSavedChat({
     sessionId: key,
@@ -250,7 +300,7 @@ async function openSavedChatRow(row: Row & { item: UnsentItem }, key: string, se
     type: saved?.type,
     title: saved?.title,
   }, row.item.agentId ?? useSessionStore.getState().activeAgentId ?? undefined)
-  return opened ? null : OPEN_FAILED_TEXT.notConnected
+  return opened ? { kind: 'opened' } : { kind: 'failed', message: OPEN_FAILED_TEXT.notConnected }
 }
 
 function discardRow(row: Row): void {
@@ -338,13 +388,13 @@ export function UnsentNotice({ focusComposer }: { focusComposer: () => void }) {
     }
     // Spec 4.9: loading disables Open with "Loading…"; a failure keeps the item with an inline error.
     setOpenState(row.id, { status: 'loading' })
-    const failure = await openSavedChatRow(row as Row & { item: UnsentItem }, key, sessionOf)
-    if (failure) {
-      setOpenState(row.id, { status: 'failed', message: failure })
+    const result = await openSavedChatRow(row as Row & { item: UnsentItem }, key, sessionOf)
+    if (result.kind === 'failed') {
+      setOpenState(row.id, { status: 'failed', message: result.message })
       return
     }
     setOpenState(row.id, null)
-    focusComposer()
+    if (result.kind === 'opened') focusComposer()
   }
 
   function renderAction(row: Row, action: Action, first: boolean) {
