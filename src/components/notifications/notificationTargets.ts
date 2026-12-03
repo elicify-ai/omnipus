@@ -10,6 +10,7 @@ import type { NotificationKind } from '@/lib/api/generated/openapi-types'
 import type { Notification, NotificationTarget } from '@/lib/api/generated/asyncapi-types'
 import { fetchAgent, fetchKnowledgeBaseInfo, fetchSessionDetail, fetchTaskRuns } from '@/lib/api'
 import { isApiError } from '@/lib/api-error'
+import { getAccountEpoch } from '@/lib/accountEpoch'
 import { useUiStore } from '@/store/ui'
 import { isSidebarOverlayOpen, useSidebarStore } from '@/store/sidebar'
 
@@ -95,9 +96,14 @@ function leaveOverlaySidebar(): void {
  * shows its own load error if the call fails there too.
  */
 function openAfterCheck(check: () => Promise<unknown>, gone: string, go: () => void): void {
+  // #1604 S1: a check that answers after its user signed out moves nobody.
+  const account = getAccountEpoch()
   check().then(
-    () => go(),
+    () => {
+      if (getAccountEpoch() === account) go()
+    },
     (err: unknown) => {
+      if (getAccountEpoch() !== account) return
       if (isGone(err)) {
         useUiStore.getState().addToast({ message: gone, variant: 'error' })
         return
@@ -123,12 +129,18 @@ function openTaskOrPlan(focus: { workspaceId: string; taskId: string } | { works
  * opens the task, whose screen shows its own load state.
  */
 function openTaskRun(workspaceId: string, taskId: string, runId: string, sessionId: string, navigate: Navigate): void {
-  const openTask = () => openTaskOrPlan({ workspaceId, taskId }, navigate)
+  // #1604 S1: lookups that answer after their user signed out move nobody.
+  const account = getAccountEpoch()
+  const sameUser = () => getAccountEpoch() === account
+  const openTask = () => {
+    if (sameUser()) openTaskOrPlan({ workspaceId, taskId }, navigate)
+  }
   fetchTaskRuns(taskId)
     .then((runs) => {
       const run = runs.find((r) => r.run_id === runId)
       if (!run) return openTask()
       return fetchSessionDetail(sessionId).then(() => {
+        if (!sameUser()) return
         leaveOverlaySidebar()
         void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
       })

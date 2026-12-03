@@ -1,5 +1,7 @@
 import { create } from 'zustand'
 
+import { accountChanged } from '@/lib/accountEpoch'
+
 // Auth is browser-managed via the `omnipus-session` HttpOnly cookie (US-5 /
 // FR-010) — the SPA never reads or writes a JS-visible auth token. This store
 // only tracks the display-only `username` (e.g. the Sidebar profile row's
@@ -49,15 +51,22 @@ export function onSignOut(listener: () => void): () => void {
   return () => { signOutListeners.delete(listener) }
 }
 
-export const useAuthStore = create<AuthStore>((set) => ({
+export const useAuthStore = create<AuthStore>((set, get) => ({
   username: getStoredUsername(),
   setUsername: (username) => {
+    const previous = get().username
     localStorage.setItem('omnipus_auth_username', username)
     set({ username })
+    // #1604 S1: per-user state follows the signed-in user. A sign-in as
+    // someone else without a sign-out first drops the previous user's state.
+    if (previous === username) return
+    if (previous !== null) accountChanged(false)
+    accountChanged(true)
   },
   clearAuth: () => {
     localStorage.removeItem('omnipus_auth_username')
     set({ username: null })
+    accountChanged(false)
     for (const listener of signOutListeners) listener()
   },
 }))
