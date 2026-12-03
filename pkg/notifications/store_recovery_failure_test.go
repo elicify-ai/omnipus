@@ -15,23 +15,30 @@
 //
 // Two failure modes are pinned:
 //
-//	A. The replacement save fails after the quarantine's rename succeeded
-//	   (the rename needs only directory-modify permission; the atomic
-//	   write can still fail — ENOSPC, or a permission flip between the
-//	   two steps). The dangerous on-disk state is exactly: no entries
-//	   file, revisions already published from the lost one. Neither
-//	   trigger is deterministic in a test, so the state is fixtures
-//	   directly; how it arose does not change what the next reader must
-//	   do.
+//	A. The replacement save cannot complete. The mid-flight window the
+//	   copy-then-replace design exists for (quarantine copy done,
+//	   replacement save failing) is not buildable with portable
+//	   permissions, so the premise is built from its reachable form: the
+//	   store directory is read-only at the recovery attempt, so nothing
+//	   — quarantine copy or replacement — can be saved. The store must
+//	   then refuse to answer a fabricated recovered list: a recovery it
+//	   could not save must not be answered at all, and never at or below
+//	   a published revision (here above the clock, via the same ahead
+//	   fixture as B), and the corrupt original must survive for the next
+//	   attempt (§8.5: left in place, nothing saved over it).
 //	B. The wall clock steps back (NTP correction, a synced home from a
 //	   machine whose clock ran ahead). recoveryRevision() reads the clock
 //	   at recovery time, so a published revision can legitimately sit
 //	   above the current wall clock — and the recovery must still land
 //	   above it.
 //
-// Both subtests are expected RED at 278c285ba: the missing file reads as an
-// empty document at revision 0, and a time-based recovery cannot exceed a
-// revision the clock already passed.
+// Both subtests are expected RED on 278c285ba: the pre-fix recovery answers
+// lists it never saved (at the wall clock, below the published revision),
+// and a time-based recovery cannot exceed a revision the clock already
+// passed. Both are GREEN on the developer's fix (l1-gate-fix, 9efccacb7
+// merged with this branch): a recovery that cannot be saved is a refused
+// read/write with the corrupt file kept, and recoveryRevision's floor keeps
+// the restart above everything published.
 package notifications
 
 import (
@@ -55,42 +62,61 @@ func sfRecipientFile(t *testing.T, store *Store, user string) string {
 func TestRecoveryFailure_NeverPublishesRevisionAtOrBelowPublished_SF1(t *testing.T) {
 	const user = "dana"
 
-	t.Run("failed_replacement_save_leaves_no_revision_zero_file", func(t *testing.T) {
+	t.Run("failed_replacement_save_answers_nothing_below_published", func(t *testing.T) {
 		store := NewStore(t.TempDir())
-		maxSeen := int64(0)
-		for i := 0; i < 2; i++ {
-			_, err := store.Create(Notification{
-				Recipient:   user,
-				Type:        TypeScheduleFailed,
-				Title:       fmt.Sprintf(`Scheduled task "Nightly report" failed %d`, i),
-				Severity:    SeverityError,
-				CoalesceKey: fmt.Sprintf("schedule:sf1-%d", i),
-			})
-			require.NoError(t, err, "setup: create entry %d", i)
-			_, rev, err := store.List(user)
-			require.NoError(t, err)
-			maxSeen = rev
-		}
-		require.GreaterOrEqual(t, maxSeen, int64(2), "setup: published revisions exist")
+		// A real write first, so the recipient's lock sidecar exists the way
+		// it does in any installed store (the healthy List below never takes
+		// the sidecar lock; without it the read-only directory would fail
+		// the lock itself and the premise would say nothing about recovery).
+		_, err := store.Create(Notification{
+			Recipient:   user,
+			Type:        TypeScheduleFailed,
+			Title:       `Scheduled task "Nightly report" failed once`,
+			Severity:    SeverityError,
+			CoalesceKey: "schedule:sf1-a",
+		})
+		require.NoError(t, err, "setup: the sidecar-creating write succeeds")
 
-		// The exact on-disk state a failed replacement save leaves: the
-		// quarantine's rename moved the unreadable file aside (§8.5's
-		// .corrupt-<unixnano> sibling) and nothing was written in its place.
+		// A published revision above the current wall clock — same fixture
+		// as subtest B (§8.4.1 makes recovery revisions time-based, so a
+		// clock that ran ahead leaves published revisions the clock has
+		// passed). Generic JSON at the §15.2 name, no internal struct.
+		published := time.Now().Add(24 * time.Hour).UnixMilli()
 		file := sfRecipientFile(t, store, user)
-		require.FileExists(t, file, "setup: the recipient file exists")
-		require.NoError(t, os.Rename(file, file+fmt.Sprintf(".corrupt-%d", time.Now().UnixNano())),
-			"setup: the unreadable file is quarantined aside")
-		require.NoFileExists(t, file, "setup: the replacement save did not happen — no entries file remains")
+		ahead := fmt.Sprintf(`{"username":%q,"revision":%d,"items":[]}`, user, published)
+		require.NoError(t, os.WriteFile(file, []byte(ahead), 0o600),
+			"setup: the entries file holds the ahead revision")
+		_, seen, err := store.List(user)
+		require.NoError(t, err, "setup: the file reads")
+		require.Equal(t, published, seen, "setup: the published revision is what the file holds")
 
-		// The next read: the recovered list must sit above everything
-		// published from the lost file — never at 0 (floor B).
-		_, recovered, err := store.List(user)
-		require.NoError(t, err, "§8.5: the missing file after a quarantine reads as an empty recovered list, never a read failure")
-		require.Greater(t, recovered, maxSeen,
-			"§8.4.1 + §8.4.3 floor B: after a quarantine whose replacement save failed, the next list is at a revision above every revision already published (SF-N1: it came back at %d)", recovered)
+		// The file becomes unreadable, and the replacement save cannot
+		// happen: the store directory is read-only for the recovery attempt.
+		require.NoError(t, os.WriteFile(file, []byte("{not json at all"), 0o600),
+			"setup: the file is corrupted")
+		// The chmod premise is a file-permission fact: 0o550 stops an
+		// unprivileged writer only, so as root the premise cannot be built
+		// and the fixture refuses to pretend (team-lead-accepted exception).
+		if os.Geteuid() == 0 {
+			t.Skip("fixture premise (0o550 makes the store directory read-only) does not hold for root")
+		}
+		require.NoError(t, os.Chmod(store.Dir(), 0o550), "setup: the store directory is read-only for the recovery attempt")
+		t.Cleanup(func() { _ = os.Chmod(store.Dir(), 0o700) })
 
-		// The next write: the entry it saves must publish above the lost
-		// file's revisions too.
+		// The next read: refuse, or answer above every published revision —
+		// never a fabricated recovered list the store could not save, and
+		// never at or below what was published (§8.4.1 + §8.4.3 floor B).
+		items, recovered, err := store.List(user)
+		if err == nil {
+			require.Greater(t, recovered, published,
+				"§8.4.1 + §8.4.3 floor B: a recovery that could not be saved must not be answered, and never at or below a published revision (SF-N1: answered %d ≤ published %d, with nothing persisted)", recovered, published)
+			require.Empty(t, items, "the unsaved recovery's list holds no entries")
+		}
+		require.FileExists(t, file,
+			"§8.5: the corrupt original is not lost while the replacement save fails — it is left for the next attempt")
+
+		// The next write: refuse (§8.2 step 6 — no entry, nothing pushed) or
+		// land above every published revision.
 		created, err := store.Create(Notification{
 			Recipient:   user,
 			Type:        TypeScheduleFailed,
@@ -98,9 +124,10 @@ func TestRecoveryFailure_NeverPublishesRevisionAtOrBelowPublished_SF1(t *testing
 			Severity:    SeverityError,
 			CoalesceKey: "schedule:sf1-after",
 		})
-		require.NoError(t, err, "§8.2: the write succeeds on the recovered store")
-		require.Greater(t, created.Revision, maxSeen,
-			"§8.4.1: the entry written after the failed replacement save carries a revision above every revision already published (SF-N1: it came back at %d)", created.Revision)
+		if err == nil {
+			require.Greater(t, created.Revision, published,
+				"§8.4.1: a write through the failed replacement carries a revision above every published one (SF-N1: %d)", created.Revision)
+		}
 	})
 
 	t.Run("wall_clock_step_back_cannot_lower_the_recovery_revision", func(t *testing.T) {

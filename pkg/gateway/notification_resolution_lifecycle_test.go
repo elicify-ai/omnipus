@@ -194,23 +194,38 @@ func TestApprovalNotification_ResolvedEverywhere_T3(t *testing.T) {
 			f.h.handleCancel(f.wc, parent)
 		}},
 		{"timeout", ApprovalStateDeniedTimeout, func(t *testing.T, f *stopHelperApprovalFixture, _ string, entry *approvalEntry) {
-			// Gate finding N4: the real timer callback pair, driven directly.
-			// The registry's timer goroutine calls exactly these two calls
-			// when a timeout fires (approvals.go, the time.AfterFunc callback:
-			// fireTimeout then notifyTimedOut); the fixture's registry uses
-			// the production timeout, so no timer fires inside the test and
-			// the case is deterministic. The behaviour under test — pending →
-			// denied_timeout, the outcome delivery, terminal retention and
-			// the resolution broadcast — is the callback's own body, not the
-			// scheduler; the earlier 120 ms real timer raced the pending
-			// assertions below on loaded runners.
-			f.reg.fireTimeout(entry.ApprovalID)
-			f.reg.notifyTimedOut(entry)
+			// CHECK round 3 + gate finding N4 together: this waits on the
+			// REAL registry timer — the time.AfterFunc callback in
+			// approvals.go, whose body is fireTimeout then notifyTimedOut.
+			// Emptying or unwiring that callback (CHECK's mutation) leaves
+			// the entry pending and fails here; driving the pair from the
+			// test could not see that. The pending assertions above ran
+			// inside the 15 s timer window armed by the swap below (the
+			// original 120 ms raced them on loaded runners), and this
+			// deadline comfortably exceeds the timer.
+			require.Eventually(t, func() bool {
+				return f.state(entry.ApprovalID) == ApprovalStateDeniedTimeout
+			}, 60*time.Second, 100*time.Millisecond,
+				"§6/S-10: the REAL registry timer resolves the request as denied_timeout")
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newStopHelperApprovalFixture(t)
+			if tc.name == "timeout" {
+				// A REAL per-test timeout: long enough that the pending
+				// assertions below finish well inside the timer window on a
+				// loaded runner (the original 120 ms raced them — gate
+				// finding N4), short enough that the case genuinely waits
+				// on the registry's time.AfterFunc callback (CHECK round 3:
+				// a swapped-out timer left the proof hollow).
+				short := newApprovalRegistryV2(64, 15*time.Second)
+				short.terminalRetention = time.Hour
+				short.setResolutionListener(f.h.broadcastToolApprovalResolved)
+				f.h.approvalRegV2 = short
+				f.al.SetToolApprover(newPolicyApproverAdapter(short, f.h))
+				f.reg = short
+			}
 			parent := t3StartParentChat(t, f, "ASK:parent.txt")
 			entry := f.awaitApproval(t, parent)
 			key := "approval:" + entry.ApprovalID

@@ -262,8 +262,10 @@ func TestTaskOutcomeIntegration_RunCloseFails_OneOutcomeRunIDCarried_T2(t *testi
 	// Break ONLY the close write: the atomic record write creates its temp
 	// file in the runs directory, so a read-only runs directory fails the
 	// close with a real EACCES while reads (ListRuns, the fold) keep working.
-	// N6: root bypasses file permissions, so the premise cannot be built
-	// there — the fixture refuses instead of pretending.
+	// N6: that premise is a file-permission fact — 0o550 yields a real
+	// EACCES only for a non-root writer (root bypasses file permissions), so
+	// as root the fixture refuses to pretend (team-lead-accepted exception;
+	// CI runs non-root).
 	if os.Geteuid() == 0 {
 		t.Skip("fixture premise (0o550 makes the runs directory read-only) does not hold for root")
 	}

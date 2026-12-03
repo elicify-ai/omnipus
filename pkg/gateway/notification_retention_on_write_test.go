@@ -404,11 +404,12 @@ func TestRetention_SweepRunsOnEveryWrite_S4(t *testing.T) {
 		x := f.s4Create(t, `Scheduled task "Nightly report" failed X`, "s4-x6")
 		f.s4AgeEntry(t, x.ID)
 
-		// N6: the premise "0o550 makes the store directory unwritable" is a
-		// file-permission fact; root bypasses it, so the fixture must refuse
-		// to run rather than pretend. The mode is restored in t.Cleanup so a
-		// failed assertion mid-subtest cannot leave the directory unwritable
-		// for the rest of the run.
+		// N6: the chmod premise is a file-permission fact — 0o550 yields a
+		// real EACCES only for a non-root writer (root bypasses file
+		// permissions), so as root the premise cannot be built and the
+		// fixture refuses to pretend (team-lead-accepted exception; CI runs
+		// non-root). The mode is restored in t.Cleanup so a failed assertion
+		// mid-subtest cannot leave the directory unwritable for the run.
 		if os.Geteuid() == 0 {
 			t.Skip("fixture premise (0o550 makes the store directory unwritable) does not hold for root")
 		}
