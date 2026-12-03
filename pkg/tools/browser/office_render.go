@@ -355,7 +355,7 @@ func waitOfficeState(ctx context.Context, want string) (string, error) {
 				if reason == "" {
 					reason = "no reason given"
 				}
-				return "", fmt.Errorf("the render page could not draw the file: %s", truncateRunes(reason, 300))
+				return "", fmt.Errorf("the render page could not draw the file: %s", clipRunesEllipsis(reason, 300))
 			case state[0] == want, want == "listening" && state[0] == "ready":
 				return state[0], nil
 			}
@@ -483,7 +483,7 @@ func scaledClip(x, y, w, h, limit float64) page.Viewport {
 func excelSheetNote(n int, b officePageBox) string {
 	name := ""
 	if b.Sheet != "" {
-		name = " (" + truncateRunes(b.Sheet, 80) + ")"
+		name = " (" + clipRunesEllipsis(b.Sheet, 80) + ")"
 	}
 	if b.RowsShown > 0 && b.ColsShown > 0 {
 		return fmt.Sprintf("sheet %d%s: first %d rows and %d columns shown; read_file has all cells", n, name, b.RowsShown, b.ColsShown)
@@ -491,7 +491,7 @@ func excelSheetNote(n int, b officePageBox) string {
 	return fmt.Sprintf("sheet %d%s: top-left area shown; read_file has all cells", n, name)
 }
 
-func truncateRunes(s string, n int) string {
+func clipRunesEllipsis(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
 		return s
