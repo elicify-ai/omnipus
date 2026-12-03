@@ -1,0 +1,60 @@
+title: PackageImportUndoResult
+description: >
+  Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one
+  "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the
+  whole import with the same steps as the automatic undo, newest first:
+  every item the import added is removed and every item it replaced or
+  merged into is put back. An item changed after the import is kept and
+  listed in kept_items. There is no per-item undo. Undo is offered for 7
+  days after the import (founder Q139).
+type: object
+required:
+  - staging_id
+  - removed_items
+  - kept_items
+additionalProperties: false
+properties:
+  staging_id:
+    type: string
+    description: The staged upload the import was applied from (the import's ID).
+  removed_items:
+    type: array
+    description: Every item the undo removed or put back, newest first (action removed or restore).
+    items:
+      $ref: './PackageItemRow.yaml'
+      x-go-type: PackageItemRow
+  kept_items:
+    type: array
+    description: >
+      Items the import wrote that were changed after the import; they are
+      kept as they are now.
+    items:
+      type: object
+      required:
+        - ref
+        - kind
+        - name
+        - reason
+      additionalProperties: false
+      properties:
+        ref:
+          type: string
+          description: Bundle ref of the item ("<type>:<source_id>").
+        kind:
+          type: string
+          description: Element type of the item.
+        name:
+          type: string
+          description: The item's name on this install.
+        target_id:
+          type: string
+          description: The item's ID on this install.
+        reason:
+          type: string
+          enum:
+            - changed_since_import
+            - unverified_item
+          description: >
+            Why the item was kept: changed_since_import (edited after the
+            import) or unverified_item (the import cannot prove it made the
+            item).
