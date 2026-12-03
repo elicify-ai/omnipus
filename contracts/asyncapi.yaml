@@ -2542,7 +2542,10 @@ components:
             - renderer_damaged
             - renderer_failed
             - storage_failed
-          description: Present iff outcome is "unavailable".
+            - browser_missing
+          description: >
+            Present iff outcome is "unavailable". browser_missing: no usable
+            built-in Chrome on this machine for Office page pictures (text only).
     RoomEntry:
       title: RoomEntry
       description: >
