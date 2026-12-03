@@ -216,7 +216,7 @@ func TestLJStableReadInRoot(t *testing.T) {
 
 	var got bytes.Buffer
 	calls := 0
-	present, err := omnpkg.ReadStableIn(root, filepath.Join("notes", "a.md"), ljOpts(), func(r io.Reader) error {
+	present, err := omnpkg.ReadStableIn(root, "notes/a.md", ljOpts(), func(r io.Reader) error {
 		calls++
 		got.Reset()
 		if _, cerr := io.Copy(&got, r); cerr != nil {
@@ -231,7 +231,7 @@ func TestLJStableReadInRoot(t *testing.T) {
 		t.Fatalf("present=%v err=%v calls=%d body=%q, want the re-read edited text", present, err, calls, got.String())
 	}
 
-	_, err = omnpkg.ReadStableIn(root, filepath.Join("..", "secret.md"), ljOpts(), func(io.Reader) error {
+	_, err = omnpkg.ReadStableIn(root, "../secret.md", ljOpts(), func(io.Reader) error {
 		t.Fatal("a file outside the root was opened")
 		return nil
 	})

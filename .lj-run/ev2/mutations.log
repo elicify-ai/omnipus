@@ -1,0 +1,5 @@
+R01 TestLJRootedSwapNeverOpensTarget pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R02 SETUP-ERROR: pattern occurs 2 times in pkg/omnpkg/stable_open_unix.go
+R03 TestLJRootedFIFOSwappedBeforeOpen pkg/omnpkg/stable_open_unix.go: exit=1 KILLED
+R05 TestLJRootedBadNames pkg/omnpkg/stable_read.go: exit=1 KILLED
+R06 TestLJRootedFolderLinkRefused pkg/omnpkg/stable_open_unix.go: exit=1 KILLED

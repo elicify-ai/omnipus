@@ -1,0 +1,26 @@
+C01 TestLJCaptureMemoryBudget pkg/omnpkg/capture.go: exit=1 KILLED
+C02 TestLJCaptureFileOverOneMiBSpills pkg/omnpkg/capture.go: exit=1 KILLED
+C03 TestLJCaptureRetryKeepsOnlySecondCopy pkg/omnpkg/capture.go: exit=1 KILLED
+C04 TestLJCaptureFailureLeavesNothing pkg/omnpkg/capture.go: exit=1 KILLED
+C05 TestLJCaptureStoreRefuses pkg/omnpkg/capture.go: exit=1 KILLED
+C06 TestLJCaptureStoreWriteFails pkg/omnpkg/capture.go: exit=1 KILLED
+C07 TestLJCaptureRefusals pkg/omnpkg/capture.go: exit=1 KILLED
+C08 TestLJCaptureRefusals pkg/omnpkg/capture.go: exit=1 KILLED
+C09 TestLJCaptureFileKindCodeAndCap pkg/omnpkg/capture.go: exit=1 KILLED
+C10 TestLJCaptureRefusals pkg/omnpkg/capture.go: exit=1 KILLED
+C11 TestLJCaptureFailureLeavesNothing pkg/omnpkg/capture.go: exit=1 KILLED
+C12 TestLJCaptureBudgetPerRun pkg/omnpkg/capture.go: exit=1 KILLED
+C13 TestLJCaptureBytesImmutable pkg/omnpkg/capture.go: exit=0 SURVIVED
+ok  	github.com/elicify-ai/omnipus/pkg/omnpkg	0.007s
+
+C14 TestLJCaptureFileSmallStaysInMemory pkg/omnpkg/capture.go: exit=1 KILLED
+C15 TestLJPrivateStoreWriteReopenRemove pkg/omnpkg/private_store.go: exit=1 KILLED
+C16 TestLJPrivateStoreWriteReopenRemove pkg/omnpkg/private_store.go: exit=1 KILLED
+C17 TestLJPrivateStoreWriteReopenRemove pkg/omnpkg/private_store.go: exit=1 KILLED
+C18 TestLJPrivateStoreWriteReopenRemove pkg/omnpkg/private_store.go: exit=1 KILLED
+C19 TestLJPrivateStoreNames pkg/omnpkg/private_store.go: exit=1 KILLED
+C20 TestLJPrivateStoreWriteReopenRemove pkg/omnpkg/private_store.go: exit=1 KILLED
+C21 TestLJCapsBundleWide pkg/omnpkg/caps.go: exit=1 KILLED
+C22 TestLJCapsBundleWide pkg/omnpkg/caps.go: exit=1 KILLED
+mutations: 22 run, 21 killed, 1 not killed: [('C13', 'SURVIVED')]
+exit=1
