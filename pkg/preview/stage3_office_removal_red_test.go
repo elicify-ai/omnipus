@@ -183,7 +183,7 @@ func TestStage3_ConverterSymbolsRemovedFromProductionGo(t *testing.T) {
 	}
 	if len(hits) > 0 {
 		sort.Slice(hits, func(i, j int) bool { return hits[i].file+hits[i].symbol < hits[j].file+hits[j].symbol })
-		var listed []string
+		listed := make([]string, 0, len(hits))
 		for _, h := range hits {
 			listed = append(listed, h.file+" :: "+h.symbol)
 		}
@@ -272,7 +272,7 @@ func TestStage3_NoLibreOfficeWordsInProductionSurfaces(t *testing.T) {
 
 	if len(hits) > 0 {
 		sort.Slice(hits, func(i, j int) bool { return hits[i].file < hits[j].file })
-		var listed []string
+		listed := make([]string, 0, minInt(41, len(hits)))
 		for i, h := range hits {
 			if i >= 40 {
 				listed = append(listed, "… and "+itoaStage3(len(hits)-40)+" more")
@@ -321,4 +321,13 @@ func itoaStage3(n int) string {
 		n /= 10
 	}
 	return digits
+}
+
+// minInt caps the failure-message slice at the 40 printed lines plus the
+// "and N more" trailer.
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
