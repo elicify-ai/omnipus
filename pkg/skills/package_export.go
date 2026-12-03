@@ -15,6 +15,7 @@ package skills
 // secret check (D3-12).
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // Export refusal reasons (D3-5, B3S-04; the 422 skill_not_exportable
@@ -34,6 +36,10 @@ const (
 	ExportRefusalSpecialFile = "special_file"
 	ExportRefusalFileName    = "file_name"
 	ExportRefusalTooLarge    = "too_large"
+	// ExportRefusalInvalidSkill: the instruction fails the install's check
+	// (for example frontmatter name not equal to the folder). Not in the
+	// frozen reason list yet: requested from BE1/CA in the BE3 report.
+	ExportRefusalInvalidSkill = "invalid_skill"
 )
 
 // ErrSkillNotExportable marks a built-in skill (by key or by the built-in
@@ -49,6 +55,7 @@ type ExportRefusalError struct {
 	Slug   string
 	File   string // path inside the skill folder ("" when no single file)
 	Reason string // one of the ExportRefusal* constants
+	Detail string // the install check's own reason text (invalid_skill only)
 }
 
 func (e *ExportRefusalError) Error() string {
@@ -70,7 +77,8 @@ type ExportCapture struct {
 	Revision    string // the skill's content revision at capture
 	Files       []ExportFile
 	Bytes       int64
-	root        string
+	Hidden      []string // dot-named paths left out (left_out not_carried)
+	dir         string
 }
 
 // ExportableSkill is one row of ExportableSkills.
@@ -82,8 +90,10 @@ type ExportableSkill struct {
 // CaptureForExport captures the installed skill whose key equals slug's key,
 // under root's mutation lock. It returns ErrNotFound when no such skill is
 // installed (or slug is not a valid name), ErrSkillNotExportable for a
-// built-in, and *ExportRefusalError for a link, a special file, a file name the
-// receiving install's pipeline refuses, or a folder over the skills limits.
+// built-in, and *ExportRefusalError for a link, a special file, a file name
+// the receiving install refuses, a folder over the skills limits, or an
+// instruction the install's check refuses. Hidden (dot-named) paths are left
+// out and listed in Hidden (spec Q-B3-1 A).
 func CaptureForExport(root, slug string) (*ExportCapture, error) {
 	root = filepath.Clean(root)
 	var out *ExportCapture
@@ -121,20 +131,27 @@ func captureForExportLocked(root, slug string) (*ExportCapture, error) {
 		}
 		return nil, fmt.Errorf("export skill %q: %w", onDisk, err)
 	}
-	r, err := os.OpenRoot(root)
+	// Every read goes through a root at the skill folder: no path, link or
+	// replaced parent folder can lead outside it (spec D3-12).
+	r, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("export skill %q: %w", onDisk, err)
 	}
 	defer r.Close()
 
-	c := &ExportCapture{Slug: onDisk, root: root}
+	c := &ExportCapture{Slug: onDisk, dir: dir}
 	var instruction []byte
 	var entries []treeEntry
+	folded := map[string]string{}
 	count := 0
 	refuse := func(rel, reason string) error {
 		return &ExportRefusalError{Slug: onDisk, File: rel, Reason: reason}
 	}
 	err = walkSkillTree(dir, func(rel, abs string, _ fs.DirEntry, fi os.FileInfo) error {
+		if hiddenPath(rel) {
+			c.Hidden = append(c.Hidden, rel)
+			return nil
+		}
 		switch {
 		case fi.Mode()&os.ModeSymlink != 0:
 			return refuse(rel, ExportRefusalLink)
@@ -142,75 +159,103 @@ func captureForExportLocked(root, slug string) (*ExportCapture, error) {
 			return refuse(rel, ExportRefusalSpecialFile)
 		}
 		// The receiving install publishes through the pipeline's save check,
-		// which refuses these names (captureStaged → validateRelPath).
+		// which refuses these names (captureStaged → validateRelPath); two
+		// paths equal but for letter case cannot both exist on every system.
 		if validateRelPath(rel, true) != nil {
 			return refuse(rel, ExportRefusalFileName)
 		}
-		count++
-		if count > MaxSkillFiles {
-			return refuse(rel, ExportRefusalTooLarge)
+		if _, dup := folded[strings.ToLower(rel)]; dup {
+			return refuse(rel, ExportRefusalFileName)
 		}
+		folded[strings.ToLower(rel)] = rel
+		count++
+		size := fi.Size()
 		limit := MaxSkillFileBytes
 		isInstr := rel == "SKILL.md"
 		if isInstr {
 			limit = MaxSkillMarkdownBytes
 		}
+		if count > MaxSkillFiles || size > limit || c.Bytes+size > MaxSkillFolderBytes {
+			return refuse(rel, ExportRefusalTooLarge)
+		}
 		probeOpen("export", abs)
-		sum, n, kept, overLimit, readErr := hashRootFile(r, onDisk+"/"+rel, limit, MaxSkillFolderBytes-c.Bytes, isInstr)
+		sum, kept, readErr := hashRootFile(r, rel, size, isInstr)
 		if readErr != nil {
 			return fmt.Errorf("export skill %q: read %s: %w", onDisk, rel, readErr)
-		}
-		if overLimit {
-			return refuse(rel, ExportRefusalTooLarge)
 		}
 		if isInstr {
 			instruction = kept
 		}
 		exec := fi.Mode().Perm()&0o111 != 0
-		c.Bytes += n
-		c.Files = append(c.Files, ExportFile{Path: rel, Size: n, Executable: exec, SHA256: sum})
-		entries = append(entries, treeEntry{Path: rel, Exec: exec, Size: n, SHA256: sum})
+		c.Bytes += size
+		c.Files = append(c.Files, ExportFile{Path: rel, Size: size, Executable: exec, SHA256: sum})
+		entries = append(entries, treeEntry{Path: rel, Exec: exec, Size: size, SHA256: sum})
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 	sort.Slice(c.Files, func(i, j int) bool { return c.Files[i].Path < c.Files[j].Path })
+	sort.Strings(c.Hidden)
+	// The one admission check (spec D3-5): what install accepts, minus the
+	// secret check.
+	files := make([]PackageSkillFile, 0, len(c.Files))
+	for _, f := range c.Files {
+		files = append(files, PackageSkillFile{Path: f.Path, Size: f.Size})
+	}
+	if vErr := ValidatePackageSkill(onDisk, instruction, files); vErr != nil {
+		var pe *PackageSkillError
+		if errors.As(vErr, &pe) {
+			return nil, &ExportRefusalError{Slug: onDisk, File: pe.File, Reason: ExportRefusalInvalidSkill, Detail: pe.Reason}
+		}
+		return nil, vErr
+	}
 	c.Revision = revisionOfEntries(entries)
 	c.DisplayName = skillDisplayName(dir, onDisk, instruction)
 	return c, nil
 }
 
-// hashRootFile reads name through r with a bounded buffer. overLimit is true
-// when the file passes limit or the remaining folder budget; keep returns the
-// bytes as well (the instruction file only).
-func hashRootFile(r *os.Root, name string, limit, budget int64, keep bool) (sum string, n int64, kept []byte, overLimit bool, err error) {
+// hiddenPath reports a path with a dot-named component (control entries are
+// already skipped by walkSkillTree).
+func hiddenPath(rel string) bool {
+	for _, comp := range strings.Split(rel, "/") {
+		if strings.HasPrefix(comp, ".") {
+			return true
+		}
+	}
+	return false
+}
+
+// hashRootFile reads name through r, after checking the open handle is a
+// regular file, expecting exactly size bytes (the size the walk recorded).
+// Fewer or more bytes fail with ErrSkillChangedDuringExport; at most size+1
+// bytes are read. keep returns the bytes as well (the instruction only).
+func hashRootFile(r *os.Root, name string, size int64, keep bool) (sum string, kept []byte, err error) {
 	f, err := r.Open(filepath.FromSlash(name))
 	if err != nil {
-		return "", 0, nil, false, err
+		return "", nil, errors.Join(ErrSkillChangedDuringExport, err)
 	}
 	defer f.Close()
-	h := sha256.New()
-	buf := make([]byte, captureBufferSize)
-	for {
-		k, rErr := f.Read(buf)
-		if k > 0 {
-			n += int64(k)
-			if n > limit || n > budget {
-				return "", n, nil, true, nil
-			}
-			h.Write(buf[:k])
-			if keep {
-				kept = append(kept, buf[:k]...)
-			}
-		}
-		if rErr == io.EOF {
-			return hex.EncodeToString(h.Sum(nil)), n, kept, false, nil
-		}
-		if rErr != nil {
-			return "", n, nil, false, rErr
-		}
+	if info, statErr := f.Stat(); statErr != nil || !info.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("%s is no longer a regular file: %w", name, ErrSkillChangedDuringExport)
 	}
+	h := sha256.New()
+	var w io.Writer = h
+	var buf bytes.Buffer
+	if keep {
+		w = io.MultiWriter(h, &buf)
+	}
+	n, err := io.Copy(w, io.LimitReader(f, size+1))
+	if err != nil {
+		return "", nil, err
+	}
+	if n != size {
+		return "", nil, fmt.Errorf("%s has %d bytes, expected %d: %w", name, n, size, ErrSkillChangedDuringExport)
+	}
+	if keep {
+		kept = buf.Bytes()
+	}
+	return hex.EncodeToString(h.Sum(nil)), kept, nil
 }
 
 // skillDisplayName is the loader's label rule (loader.go, SkillInfo.Name):
@@ -241,13 +286,15 @@ func (c *ExportCapture) Open(path string) (io.ReadCloser, error) {
 	if file == nil {
 		return nil, fmt.Errorf("skill %q: %q is not a captured file", c.Slug, path)
 	}
-	r, err := os.OpenRoot(c.root)
+	if info, err := os.Lstat(c.dir); err != nil || !info.IsDir() {
+		return nil, fmt.Errorf("skill %q: folder replaced: %w", c.Slug, ErrSkillChangedDuringExport)
+	}
+	r, err := os.OpenRoot(c.dir)
 	if err != nil {
 		return nil, err
 	}
-	name := c.Slug + "/" + file.Path
-	probeOpen("export", filepath.Join(c.root, filepath.FromSlash(name)))
-	f, err := r.Open(filepath.FromSlash(name))
+	probeOpen("export", filepath.Join(c.dir, filepath.FromSlash(file.Path)))
+	f, err := r.Open(filepath.FromSlash(file.Path))
 	if err != nil {
 		_ = r.Close()
 		return nil, fmt.Errorf("skill %q: open %s: %w", c.Slug, file.Path, errors.Join(ErrSkillChangedDuringExport, err))
