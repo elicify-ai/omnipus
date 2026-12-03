@@ -21,7 +21,7 @@
 import { describe, it, expect, beforeAll } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { prepareXlsx } from './xlsxPrepare'
+import { MAX_COLOURED_BLANKS, prepareXlsx } from './xlsxPrepare'
 import { buildXlsxBytes, buildXlsxBytesWithChart, manyBlanksSpec, patchXlsxPart, sparseRuleSpec } from './testdata/xlsxTestBytes'
 
 /** The committed fixtures, read as bytes (same shape as the component suite's helper). */
@@ -78,13 +78,18 @@ describe('prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling sectio
     // Completion is bounded by the vitest timeout; the cap's work-bounding is
     // proven by the exact notice (no wall-clock stopwatch, round 3).
     const prepared = await prepareXlsx(blanks)
-    // Round 3 (N4): the exact old wording is what the review rules wrong (it
-    // claims ALL empty-cell colours are missing); this row keeps the notice's
-    // PRESENCE, the N4 row below pins the new remainder wording.
+    // Round 3 (N4, fix 5cd1ba71d): the notice is pinned EXACTLY, character
+    // for character. The number is built from MAX_COLOURED_BLANKS so the row
+    // cannot drift from the cap; the literal sentence is pinned as well, so a
+    // change to the constant's formatting or the words fails here too.
+    const expectedBlanksLine = `Colour rules are checked on the first ${MAX_COLOURED_BLANKS.toLocaleString('en-US')} empty cells of a sheet only; the remaining empty cells are not coloured, even where Excel colours them.`
+    expect(expectedBlanksLine, 'the constant-built sentence is the ruled literal').toBe(
+      'Colour rules are checked on the first 200,000 empty cells of a sheet only; the remaining empty cells are not coloured, even where Excel colours them.',
+    )
     expect(
-      prepared.notShown.some((line) => /empty cells/.test(line)),
-      `the blanks notice must be present; got: ${JSON.stringify(prepared.notShown)}`,
-    ).toBe(true)
+      prepared.notShown,
+      `the blanks notice must be present with its exact wording; got: ${JSON.stringify(prepared.notShown)}`,
+    ).toContain(expectedBlanksLine)
     // The filled cells the rule does match still paint (the cap costs the
     // blanks, not the rule).
     expect(prepared.workbook.sheets[0].rows[0]?.[0]?.style?.fill, 'A1 (1 > 0) still paints').toBe('FFEB9C')
