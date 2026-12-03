@@ -27,11 +27,10 @@
 //   H2 = B2*2 = 20; I2 = H2+1 = 21; H17 = F11*TaxRate = 1360*21 = 28560
 //   (defined name TaxRate = 'Other Data'!$B$2 = 21); H16 = 'Other Data'!B2*2
 //   = 42; H19 = IF(F11>1000,"big","small") = "big"; H20 = "North-South".
-// One deliberate disagreement with the fixture manifest (fixtures.json says
-// Sales!H10 = 179): in Excel, SUM(B:B) includes B11's own computed value, so
-// the Excel-correct total is 179 + 179 = 358. This file asserts the
-// Excel-semantics value and the discrepancy is reported to the lead as a
-// spec/manifest ambiguity (chief question, not silently resolved).
+// Sales!H10 = SUM(B:B) = 358: in Excel, SUM(B:B) includes B11's own computed
+// value, so the total is 179 + 179 = 358 (H10 is outside column B, so there is
+// no circular reference). Chief Architect ruling, 3 Dec 2026; the fixture
+// manifest (dev/fixtures/fixtures.json) also says 358.
 //
 // Assumed seam (reported to the lead; lane A2 owns the file):
 //   xlsxFormulaFill.ts exports fillMissingFormulaResults(workbook, sheetName,
@@ -292,9 +291,8 @@ describe('xlsxFormulaFill (piece 1) — whole-column ranges are bounded by the u
     const start = Date.now()
     const r = fill()
     expect(Date.now() - start, 'a whole-column formula must not iterate the 1,048,576-row space (X-5)').toBeLessThan(2000)
-    // Excel semantics: SUM(B:B) includes B11's own computed 179 -> 358.
-    // fixtures.json's manifest says 179; that disagreement is REPORTED to the
-    // lead as an ambiguity (chief question) — not silently resolved here.
+    // Excel semantics: SUM(B:B) includes B11's own computed 179 -> 358
+    // (Chief Architect ruling, 3 Dec 2026; the fixture manifest agrees).
     expect(r.values['H10'], 'SUM(B:B) = raw 179 + B11 computed 179 (Excel semantics; see header note)').toBe(358)
   })
 })
