@@ -38,23 +38,27 @@ import (
 // host page — the same page and viewers the Library uses — hands it the file
 // bytes, and takes one picture per page, slide or sheet.
 //
-// Render page contract (agreed with A1, who owns the host page):
+// Render page contract (A1's host page, src/office-render/protocol.ts):
 //
 //   - URL: the SPA's office-render.html, loaded at officeRenderOrigin. Every
 //     request the page makes is answered in process by the gateway's own SPA
 //     handler (same file, same headers, including the host page's strict
 //     policy), so nothing reaches the network; any other origin is refused.
-//   - Listening: the page sets <html data-office-render="listening"> once its
-//     message listener is installed.
-//   - Input: window.postMessage({type: "omnipus:office-render", mode:
-//     "capture", format: "docx"|"xlsx"|"pptx", name, maxLongEdge, bytes:
-//     ArrayBuffer}, "*", [bytes]).
-//   - Ready: <html data-office-render="ready">, or "error" with the reason in
-//     data-office-render-error. Each page, slide or sheet is an element with
-//     data-office-page (document order). Optional per element:
-//     data-page-aspect (Word page height/width), and for Excel
-//     data-sheet-name, data-rows-shown, data-cols-shown, data-rows-total,
-//     data-cols-total (the top-left area drawn to fit maxLongEdge CSS px).
+//   - Messages: the page posts {source: "omnipus-office-render", type:
+//     "ready"} to its parent once it listens, then "rendered" or "failed".
+//     Opened as a top-level tab its parent is itself, so a recorder installed
+//     before the page's own scripts sees every message.
+//   - Input: {source: "omnipus-office-render", type: "render", format:
+//     "docx"|"pptx", bytes: ArrayBuffer}, posted with the buffer transferred
+//     (the same message the Library frame sends).
+//   - Pages: every element with data-office-page, in document order, with the
+//     optional data-page-aspect (Word page height/width) and, for Excel,
+//     data-sheet-name, data-rows-shown, data-cols-shown, data-rows-total and
+//     data-cols-total. Until the page marks its pages, Word falls back to
+//     docx-preview's page sections (section.docx, aspect from their page
+//     size). PowerPoint needs the markers (the Library list mounts slides
+//     lazily, so counting mounted slides would be wrong), and the page does
+//     not draw Excel yet: both fail with that reason instead of guessing.
 //
 // One render at a time per renderer (the preview admission's Office slot
 // already serialises calls; this lock keeps a second caller honest).
@@ -82,6 +86,29 @@ const OfficeRenderHostFile = "office-render.html"
 // officeRenderReadyTimeout bounds the wait for the page to draw the file,
 // inside the call's own deadline.
 const officeRenderReadyTimeout = 90 * time.Second
+
+// officeRenderSource marks every message of the host page's protocol.
+const officeRenderSource = "omnipus-office-render"
+
+// officeRenderPageFormats are the formats the host page draws today.
+var officeRenderPageFormats = map[string]bool{"docx": true, "pptx": true}
+
+// officeRenderViewport is the window size the page is drawn at: wider than a
+// Word page, so the page's fit-to-width never scales pages down.
+const officeRenderViewportW, officeRenderViewportH = 1600, 1200
+
+// officeRenderRecorder runs before the page's own scripts and records the
+// protocol messages the page posts to its parent (itself, in a tab).
+const officeRenderRecorder = `(() => {
+  const st = { ready: false, outcome: "" };
+  Object.defineProperty(window, "__omnipusOfficeRender", { value: st });
+  window.addEventListener("message", (e) => {
+    const d = e.data;
+    if (!d || typeof d !== "object" || d.source !== "omnipus-office-render") return;
+    if (d.type === "ready") st.ready = true;
+    else if (d.type === "rendered" || d.type === "failed") st.outcome = d.type;
+  });
+})()`
 
 // NewOfficeRenderer builds the renderer. cfg returns the current browser
 // configuration (exec path, profile folder, packaged/PATH trust); host
@@ -138,6 +165,9 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 	format := strings.TrimPrefix(req.Ext, ".")
 	if format != "docx" && format != "xlsx" && format != "pptx" {
 		return nil, fmt.Errorf("unsupported Office format %q", req.Ext)
+	}
+	if !officeRenderPageFormats[format] {
+		return nil, fmt.Errorf("the render page cannot draw .%s files yet", format)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -227,27 +257,38 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 	})
 	if err := chromedp.Run(tab,
 		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: "*", RequestStage: fetch.RequestStageRequest}}),
+		chromedp.EmulateViewport(officeRenderViewportW, officeRenderViewportH),
+		chromedp.ActionFunc(func(c context.Context) error {
+			_, err := page.AddScriptToEvaluateOnNewDocument(officeRenderRecorder).Do(c)
+			return err
+		}),
 		chromedp.Navigate(officeRenderOrigin+"/"+OfficeRenderHostFile),
 	); err != nil {
 		return nil, fmt.Errorf("the render page did not open: %w", err)
 	}
 	waitCtx, cancel := context.WithTimeout(tab, officeRenderReadyTimeout)
 	defer cancel()
-	if _, err := waitOfficeState(waitCtx, "listening"); err != nil {
+	if err := waitOfficeState(waitCtx, false); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		return nil, fmt.Errorf("the render page did not start: %w", err)
 	}
 	if err := postOfficeBytes(tab, req, format); err != nil {
 		return nil, fmt.Errorf("the file could not be handed to the render page: %w", err)
 	}
-	if _, err := waitOfficeState(waitCtx, "ready"); err != nil {
+	if err := waitOfficeState(waitCtx, true); err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, err
 	}
-	boxes, err := readOfficeBoxes(tab)
+	boxes, err := readOfficeBoxes(tab, format)
 	if err != nil {
 		return nil, err
+	}
+	if len(boxes) == 0 && format == "pptx" {
+		return nil, errors.New("the render page does not mark its slides (data-office-page) yet")
 	}
 	shots, approximate := planOfficeShots(boxes, format, req.MaxLongEdge)
 	if len(shots) == 0 {
@@ -341,28 +382,25 @@ func (w *officeResponse) Write(p []byte) (int, error) {
 	return w.body.Write(p)
 }
 
-// waitOfficeState polls the page's data-office-render state until it is
-// want (or "ready" while waiting for "listening") and returns it. "error"
-// ends the wait with the page's reason.
-func waitOfficeState(ctx context.Context, want string) (string, error) {
-	const expr = `[document.documentElement.dataset.officeRender || "", document.documentElement.dataset.officeRenderError || ""]`
+// waitOfficeState polls the recorder until the page said "ready"
+// (outcome=false) or until it reported its outcome (outcome=true). A
+// "failed" report carries no reason by design (the page never sends text
+// from the file).
+func waitOfficeState(ctx context.Context, outcome bool) error {
+	const expr = `(() => { const s = window.__omnipusOfficeRender; return s ? [String(s.ready), s.outcome] : ["false", ""]; })()`
 	for {
 		var state []string
 		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &state)); err == nil && len(state) == 2 {
 			switch {
-			case state[0] == "error":
-				reason := strings.TrimSpace(state[1])
-				if reason == "" {
-					reason = "no reason given"
-				}
-				return "", fmt.Errorf("the render page could not draw the file: %s", clipRunesEllipsis(reason, 300))
-			case state[0] == want, want == "listening" && state[0] == "ready":
-				return state[0], nil
+			case state[1] == "failed":
+				return errors.New("the render page could not draw the file")
+			case outcome && state[1] == "rendered", !outcome && state[0] == "true":
+				return nil
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return "", fmt.Errorf("the render page did not finish within %s", officeRenderReadyTimeout)
+			return fmt.Errorf("the render page did not finish within %s", officeRenderReadyTimeout)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -387,11 +425,9 @@ func postOfficeBytes(tab context.Context, req preview.OfficeRenderRequest, forma
 		}
 	}
 	meta, err := json.Marshal(map[string]any{
-		"type":        "omnipus:office-render",
-		"mode":        "capture",
-		"format":      format,
-		"name":        req.Name,
-		"maxLongEdge": req.MaxLongEdge,
+		"source": officeRenderSource,
+		"type":   "render",
+		"format": format,
 	})
 	if err != nil {
 		return err
@@ -402,13 +438,29 @@ func postOfficeBytes(tab context.Context, req preview.OfficeRenderRequest, forma
 }
 
 // readOfficeBoxes reads every page element's position (document
-// coordinates) and its optional attributes.
-func readOfficeBoxes(tab context.Context) ([]officePageBox, error) {
-	const expr = `[...document.querySelectorAll("[data-office-page]")].map((e) => {
-  const r = e.getBoundingClientRect(); const d = e.dataset;
-  return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height,
-    d.pageAspect || "", d.sheetName || "", d.rowsShown || "", d.colsShown || "", d.rowsTotal || "", d.colsTotal || ""].map(String);
-})`
+// coordinates) and its optional attributes. Word falls back to
+// docx-preview's page sections when the page marks none; their aspect comes
+// from the page size docx-preview writes (width and min-height, same unit).
+func readOfficeBoxes(tab context.Context, format string) ([]officePageBox, error) {
+	fallback := ""
+	if format == "docx" {
+		fallback = "section.docx"
+	}
+	expr := fmt.Sprintf(`(() => {
+  let els = [...document.querySelectorAll("[data-office-page]")];
+  const fb = %q;
+  if (els.length === 0 && fb) els = [...document.querySelectorAll(fb)];
+  return els.map((e) => {
+    const r = e.getBoundingClientRect(); const d = e.dataset;
+    let aspect = d.pageAspect || "";
+    if (!aspect && e.style.width && e.style.minHeight) {
+      const w = parseFloat(e.style.width), h = parseFloat(e.style.minHeight);
+      if (w > 0 && h > 0 && e.style.width.replace(/[0-9.]/g, "") === e.style.minHeight.replace(/[0-9.]/g, "")) aspect = h / w;
+    }
+    return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height,
+      aspect, d.sheetName || "", d.rowsShown || "", d.colsShown || "", d.rowsTotal || "", d.colsTotal || ""].map(String);
+  });
+})()`, fallback)
 	var raw [][]string
 	if err := chromedp.Run(tab, chromedp.Evaluate(expr, &raw)); err != nil {
 		return nil, fmt.Errorf("the page layout could not be read: %w", err)
