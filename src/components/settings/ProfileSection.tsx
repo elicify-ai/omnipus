@@ -13,6 +13,7 @@ import { SmartSelect } from '@/components/ui/smart-select'
 import { Separator } from '@/components/ui/separator'
 import { useUiStore } from '@/store/ui'
 import { fetchUserContext, updateUserContext, changePassword, getErrorMessage, isApiError } from '@/lib/api'
+import { parseServerErrorField } from '@/lib/api-error'
 import { usePrimaryVariant } from './SaveBar'
 
 // F72 (#2065): offer every time zone the browser knows, searchable, instead of
@@ -26,10 +27,18 @@ function timezoneOptions(current: string): string[] {
   return [...extra, ...zones]
 }
 
-// F68 (#2064): the change-password call answers 401 when the CURRENT password
-// is wrong (pkg/gateway/rest_auth.go::HandleChangePassword). The session is
-// fine, so this screen reads its own 401 as a wrong password.
+// F68 (#2064): the change-password call answers 401 with exactly this error
+// text when the CURRENT password is wrong
+// (pkg/gateway/rest_auth.go::HandleChangePassword); the session is fine. Other
+// 401s on the same call are real session rejections (checkBearerAuth's
+// missing/expired session, the handler's own "not authenticated") and must
+// keep the app-wide signed-out path, so only this exact answer is matched.
+const SERVER_WRONG_CURRENT_PASSWORD = 'current password is incorrect'
 const WRONG_CURRENT_PASSWORD_MESSAGE = 'Current password is incorrect.'
+
+function isWrongCurrentPassword(err: unknown): boolean {
+  return isApiError(err) && err.status === 401 && parseServerErrorField(err.body) === SERVER_WRONG_CURRENT_PASSWORD
+}
 
 type PasswordChangeOutcome = 'changed' | 'wrong-current-password'
 
@@ -150,11 +159,11 @@ export function ProfileSection() {
         await changePassword(currentPassword, newPassword)
         return 'changed'
       } catch (err) {
-        // F68: a 401 here is answered as a result, not thrown, so it never
-        // reaches the app-wide 401 handler (src/lib/queryClient.ts), whose
-        // session-expired path does not apply. If the session really did
-        // end, the next session check signs the person out as usual.
-        if (isApiError(err) && err.status === 401) return 'wrong-current-password'
+        // F68: the confirmed wrong-password answer is returned as a result,
+        // not thrown, so it never reaches the app-wide 401 handler
+        // (src/lib/queryClient.ts). Every other error, including a session
+        // rejection 401, is rethrown and takes the normal path.
+        if (isWrongCurrentPassword(err)) return 'wrong-current-password'
         throw err
       }
     },

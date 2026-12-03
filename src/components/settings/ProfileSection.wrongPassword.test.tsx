@@ -113,6 +113,55 @@ describe('F68: a wrong current password is reported as a wrong password, not an 
     expect(forceLogout).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['the auth middleware (expired or revoked session)', 'unauthorized: missing Bearer token'],
+    ['the change-password handler itself', 'not authenticated'],
+  ])('a session rejection 401 from %s is NOT called a wrong password and still reaches the signed-out path', async (_source, serverText) => {
+    // Session rejections answer 401 before the password is ever checked
+    // (pkg/gateway/auth.go::checkBearerAuth, rest_auth.go::HandleChangePassword).
+    vi.mocked(changePassword).mockRejectedValue(new ApiError(401, undefined, { body: JSON.stringify({ error: serverText }) }))
+    // The session re-check confirms the session is gone.
+    vi.mocked(validateToken).mockRejectedValue(new ApiError(401))
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProfileSection />
+      </QueryClientProvider>,
+    )
+    fillAndSubmit()
+
+    await waitFor(() => expect(validateToken).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(forceLogout).toHaveBeenCalledTimes(1))
+    expect(screen.queryByText(/current password is incorrect/i)).toBeNull()
+  })
+
+  it('after a wrong-password answer, correcting the current password changes it: one success notice, no error, fields cleared, no logout', async () => {
+    vi.mocked(changePassword)
+      .mockRejectedValueOnce(wrongPasswordError())
+      .mockResolvedValueOnce({ success: true })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProfileSection />
+      </QueryClientProvider>,
+    )
+    fillAndSubmit()
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Current password is incorrect\.$/)
+
+    fireEvent.change(screen.getByLabelText('Current password'), { target: { value: 'my-real-password' } })
+    fireEvent.click(screen.getByRole('button', { name: /change password/i }))
+
+    await waitFor(() => expect(addToast).toHaveBeenCalledTimes(1))
+    expect(addToast).toHaveBeenCalledWith({ message: 'Password changed successfully', variant: 'success' })
+    expect(changePassword).toHaveBeenCalledTimes(2)
+    expect(changePassword).toHaveBeenLastCalledWith('my-real-password', 'brand-new-pass')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByLabelText('Current password')).toHaveValue('')
+    expect(screen.getByLabelText('New password')).toHaveValue('')
+    expect(screen.getByLabelText('Confirm new password')).toHaveValue('')
+    await settle()
+    expect(validateToken).not.toHaveBeenCalled()
+    expect(forceLogout).not.toHaveBeenCalled()
+  })
+
   it('other failures keep their own message (a rejected request is not called a wrong password)', async () => {
     vi.mocked(changePassword).mockRejectedValue(new ApiError(400, 'new password must be at least 8 characters'))
     render(
