@@ -207,7 +207,10 @@ export function useNotificationPreferences<E extends PreferenceEdits>(
       // unreadable asks again.
       unreadableSeen.current = false
       replaceConfirmed.current = false
-      setFailedKinds([])
+      // A follow-up save after a 400 keeps that refusal's reason visible
+      // (keepRejected), so it also keeps where the reason belongs: beside the
+      // refused row, not the row saved now (round 9 N2).
+      if (!keepRejected) setFailedKinds([])
       setAllEdits(withoutSent(editsRef.current, sent))
       queryClient.setQueryData(NOTIFICATION_PREFERENCES_KEY, next)
       setStatus('saved')

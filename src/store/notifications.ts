@@ -319,15 +319,22 @@ export const useNotificationsStore = create<NotificationsStore>((set) => ({
       const byId: Record<string, NotifItem> = {}
       const wire: Record<string, Notification> = {}
       const order: string[] = []
-      // REST returns newest-first; preserve that order.
+      // REST returns newest-first; preserve that order. A row whose delete is
+      // still in flight stays hidden, as an upsert for it is dropped (CA
+      // ruling 3 Dec 2026, choice B; round 9 N1): the delete's answer decides
+      // (success: gone; failure: restored with its "Could not delete." and a
+      // refetch).
+      const listed = new Set<string>()
       for (const n of list.items) {
+        listed.add(n.id)
+        if (s.pendingRemovals?.[n.id] !== undefined) continue
         byId[n.id] = fromWire(n)
         wire[n.id] = n
         order.push(n.id)
       }
       // U6: a newer list without a row this tab is deleting says the server
       // removed it; a failed call must not bring it back.
-      const pendingRemovals = markGone(s.pendingRemovals, (id, revision) => !byId[id] && list.revision > revision)
+      const pendingRemovals = markGone(s.pendingRemovals, (id, revision) => !listed.has(id) && list.revision > revision)
       return {
         byId,
         wire,

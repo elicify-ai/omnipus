@@ -317,7 +317,10 @@ function useCentreMutations() {
       // Put back only what no newer removal took away (U6); a row another
       // tab deleted meanwhile stays gone and shows no failure.
       const restored = store.getState().restore(snapshot)
-      if (restored.includes(id)) setDeleteFailures((current) => new Set(current).add(id))
+      // The row shows its failure whenever it is in the list after the
+      // failed call (restored now, or already back); only a row another tab
+      // deleted meanwhile (marked gone, U6) shows none.
+      if (restored.includes(id) || store.getState().byId[id]) setDeleteFailures((current) => new Set(current).add(id))
       // CA ruling 3 Dec 2026 (choice B): upserts for the item were dropped
       // while the delete was in flight; the refetched list brings them in.
       store.getState().retryList?.()
