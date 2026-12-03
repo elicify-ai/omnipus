@@ -395,6 +395,50 @@ func TestRetention_SweepRunsOnEveryWrite_S4(t *testing.T) {
 			"§8.5: exactly one removal frame announces the id — the sweep's own; the delete adds no second removal and sends no error")
 	})
 
+	t.Run("mark_read_of_an_expired_entry_saves_the_sweep", func(t *testing.T) {
+		// Architect gate M1 (§8.5 Age): the sweep runs before every store
+		// change and removes everything due in ONE store change, so a
+		// mark-read whose target the sweep just removed still saves that
+		// sweep and sends its removal frame — the entry counts as removed,
+		// the way deleteOne and Resolve already treat a swept id (N3).
+		// Today Store.markRead returns ErrNotFound for the just-swept
+		// target, mutate saves nothing, REST answers 404, and the row and
+		// badge stay until the timed sweep.
+		//
+		// Status-code note (open question, reported to team-lead): §9's
+		// mark-read row says "204 …; 404 unknown id" and does not name the
+		// swept-in-the-same-change id, so this row pins the saved sweep and
+		// the frame — deliberately NOT a specific answer code.
+		f := s4NewFixture(t)
+		x := f.s4Create(t, `Scheduled task "Nightly report" failed X`, "s4-x8")
+		f.s4AgeEntry(t, x.ID)
+
+		notifRESTRequest(t, f.api, http.MethodPost, "/api/v1/notifications/"+x.ID+"/read", nil)
+
+		// §8.5: the sweep is saved — gone from the next list and from the
+		// file itself, not merely unserved.
+		list := s4List(t, f)
+		require.False(t, s4HasEntry(list, x.ID),
+			"§8.5: the mark-read's sweep of the aged entry is saved — M1: it is still stored, the row and badge stay until the timed sweep")
+		sum := sha256.Sum256([]byte("dana"))
+		file := filepath.Join(f.dir, "u_"+hex.EncodeToString(sum[:])+".json")
+		raw, err := os.ReadFile(file)
+		require.NoError(t, err, "§8.5: the recipient file reads back")
+		var doc struct {
+			Items []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &doc), "the recipient file decodes")
+		for _, it := range doc.Items {
+			require.NotEqual(t, x.ID, it.ID,
+				"§8.5: the swept entry is gone from the file itself, not only from the list")
+		}
+
+		// And the removal reaches the recipient's connection (§8.5/§7.2).
+		s4WaitRemoval(t, f, x.ID, "the aged entry swept by the mark-read")
+	})
+
 	t.Run("save_failure_delivers_nothing", func(t *testing.T) {
 		// Ordering guard: a mutation whose persistence fails removes
 		// nothing and delivers no frame — neither its own change nor a
