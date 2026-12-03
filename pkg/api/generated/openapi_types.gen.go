@@ -7733,6 +7733,51 @@ func (e OperationResultValidationOutcome) Valid() bool {
 	}
 }
 
+// Defines values for PackageCatalogItemsAgentKind.
+const (
+	PackageCatalogItemsAgentKindExternalWorker PackageCatalogItemsAgentKind = "external_worker"
+	PackageCatalogItemsAgentKindMain           PackageCatalogItemsAgentKind = "main"
+	PackageCatalogItemsAgentKindWorker         PackageCatalogItemsAgentKind = "worker"
+)
+
+// Valid indicates whether the value is a known member of the PackageCatalogItemsAgentKind enum.
+func (e PackageCatalogItemsAgentKind) Valid() bool {
+	switch e {
+	case PackageCatalogItemsAgentKindExternalWorker:
+		return true
+	case PackageCatalogItemsAgentKindMain:
+		return true
+	case PackageCatalogItemsAgentKindWorker:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageCatalogScopesScope.
+const (
+	PackageCatalogScopesScopeAgents     PackageCatalogScopesScope = "agents"
+	PackageCatalogScopesScopeEverything PackageCatalogScopesScope = "everything"
+	PackageCatalogScopesScopePick       PackageCatalogScopesScope = "pick"
+	PackageCatalogScopesScopeWorkspace  PackageCatalogScopesScope = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the PackageCatalogScopesScope enum.
+func (e PackageCatalogScopesScope) Valid() bool {
+	switch e {
+	case PackageCatalogScopesScopeAgents:
+		return true
+	case PackageCatalogScopesScopeEverything:
+		return true
+	case PackageCatalogScopesScopePick:
+		return true
+	case PackageCatalogScopesScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageExportPlanElementsKind.
 const (
 	PackageExportPlanElementsKindExternalWorker PackageExportPlanElementsKind = "external_worker"
@@ -7756,13 +7801,22 @@ func (e PackageExportPlanElementsKind) Valid() bool {
 
 // Defines values for PackageExportPlanScope.
 const (
-	PackageExportPlanScopeAgents PackageExportPlanScope = "agents"
+	PackageExportPlanScopeAgents     PackageExportPlanScope = "agents"
+	PackageExportPlanScopeEverything PackageExportPlanScope = "everything"
+	PackageExportPlanScopePick       PackageExportPlanScope = "pick"
+	PackageExportPlanScopeWorkspace  PackageExportPlanScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageExportPlanScope enum.
 func (e PackageExportPlanScope) Valid() bool {
 	switch e {
 	case PackageExportPlanScopeAgents:
+		return true
+	case PackageExportPlanScopeEverything:
+		return true
+	case PackageExportPlanScopePick:
+		return true
+	case PackageExportPlanScopeWorkspace:
 		return true
 	default:
 		return false
@@ -7771,13 +7825,88 @@ func (e PackageExportPlanScope) Valid() bool {
 
 // Defines values for PackageExportPlanRequestScope.
 const (
-	PackageExportPlanRequestScopeAgents PackageExportPlanRequestScope = "agents"
+	PackageExportPlanRequestScopeAgents     PackageExportPlanRequestScope = "agents"
+	PackageExportPlanRequestScopeEverything PackageExportPlanRequestScope = "everything"
+	PackageExportPlanRequestScopePick       PackageExportPlanRequestScope = "pick"
+	PackageExportPlanRequestScopeWorkspace  PackageExportPlanRequestScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageExportPlanRequestScope enum.
 func (e PackageExportPlanRequestScope) Valid() bool {
 	switch e {
 	case PackageExportPlanRequestScopeAgents:
+		return true
+	case PackageExportPlanRequestScopeEverything:
+		return true
+	case PackageExportPlanRequestScopePick:
+		return true
+	case PackageExportPlanRequestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageExportPlanRequestTypes.
+const (
+	PackageExportPlanRequestTypesFiles     PackageExportPlanRequestTypes = "files"
+	PackageExportPlanRequestTypesKnowledge PackageExportPlanRequestTypes = "knowledge"
+	PackageExportPlanRequestTypesMemory    PackageExportPlanRequestTypes = "memory"
+)
+
+// Valid indicates whether the value is a known member of the PackageExportPlanRequestTypes enum.
+func (e PackageExportPlanRequestTypes) Valid() bool {
+	switch e {
+	case PackageExportPlanRequestTypesFiles:
+		return true
+	case PackageExportPlanRequestTypesKnowledge:
+		return true
+	case PackageExportPlanRequestTypesMemory:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageExportRequestScope.
+const (
+	PackageExportRequestScopeAgents     PackageExportRequestScope = "agents"
+	PackageExportRequestScopeEverything PackageExportRequestScope = "everything"
+	PackageExportRequestScopePick       PackageExportRequestScope = "pick"
+	PackageExportRequestScopeWorkspace  PackageExportRequestScope = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the PackageExportRequestScope enum.
+func (e PackageExportRequestScope) Valid() bool {
+	switch e {
+	case PackageExportRequestScopeAgents:
+		return true
+	case PackageExportRequestScopeEverything:
+		return true
+	case PackageExportRequestScopePick:
+		return true
+	case PackageExportRequestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageExportRequestTypes.
+const (
+	PackageExportRequestTypesFiles     PackageExportRequestTypes = "files"
+	PackageExportRequestTypesKnowledge PackageExportRequestTypes = "knowledge"
+	PackageExportRequestTypesMemory    PackageExportRequestTypes = "memory"
+)
+
+// Valid indicates whether the value is a known member of the PackageExportRequestTypes enum.
+func (e PackageExportRequestTypes) Valid() bool {
+	switch e {
+	case PackageExportRequestTypesFiles:
+		return true
+	case PackageExportRequestTypesKnowledge:
+		return true
+	case PackageExportRequestTypesMemory:
 		return true
 	default:
 		return false
@@ -7805,6 +7934,48 @@ func (e PackageImportApplyRequestMode) Valid() bool {
 	}
 }
 
+// Defines values for PackageImportDecisionAction.
+const (
+	PackageImportDecisionActionAdd     PackageImportDecisionAction = "add"
+	PackageImportDecisionActionMerge   PackageImportDecisionAction = "merge"
+	PackageImportDecisionActionReplace PackageImportDecisionAction = "replace"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportDecisionAction enum.
+func (e PackageImportDecisionAction) Valid() bool {
+	switch e {
+	case PackageImportDecisionActionAdd:
+		return true
+	case PackageImportDecisionActionMerge:
+		return true
+	case PackageImportDecisionActionReplace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageImportPlanRequestMode.
+const (
+	PackageImportPlanRequestModeMerge   PackageImportPlanRequestMode = "merge"
+	PackageImportPlanRequestModeNew     PackageImportPlanRequestMode = "new"
+	PackageImportPlanRequestModeReplace PackageImportPlanRequestMode = "replace"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportPlanRequestMode enum.
+func (e PackageImportPlanRequestMode) Valid() bool {
+	switch e {
+	case PackageImportPlanRequestModeMerge:
+		return true
+	case PackageImportPlanRequestModeNew:
+		return true
+	case PackageImportPlanRequestModeReplace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageImportPreviewManifestFormat.
 const (
 	PackageImportPreviewManifestFormatOmnpkg PackageImportPreviewManifestFormat = "omnpkg"
@@ -7822,10 +7993,12 @@ func (e PackageImportPreviewManifestFormat) Valid() bool {
 
 // Defines values for PackageImportPreviewManifestScope.
 const (
-	PackageImportPreviewManifestScopeAgents    PackageImportPreviewManifestScope = "agents"
-	PackageImportPreviewManifestScopeCustom    PackageImportPreviewManifestScope = "custom"
-	PackageImportPreviewManifestScopeSystem    PackageImportPreviewManifestScope = "system"
-	PackageImportPreviewManifestScopeWorkspace PackageImportPreviewManifestScope = "workspace"
+	PackageImportPreviewManifestScopeAgents     PackageImportPreviewManifestScope = "agents"
+	PackageImportPreviewManifestScopeCustom     PackageImportPreviewManifestScope = "custom"
+	PackageImportPreviewManifestScopeEverything PackageImportPreviewManifestScope = "everything"
+	PackageImportPreviewManifestScopePick       PackageImportPreviewManifestScope = "pick"
+	PackageImportPreviewManifestScopeSystem     PackageImportPreviewManifestScope = "system"
+	PackageImportPreviewManifestScopeWorkspace  PackageImportPreviewManifestScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageImportPreviewManifestScope enum.
@@ -7835,9 +8008,34 @@ func (e PackageImportPreviewManifestScope) Valid() bool {
 		return true
 	case PackageImportPreviewManifestScopeCustom:
 		return true
+	case PackageImportPreviewManifestScopeEverything:
+		return true
+	case PackageImportPreviewManifestScopePick:
+		return true
 	case PackageImportPreviewManifestScopeSystem:
 		return true
 	case PackageImportPreviewManifestScopeWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageImportPreviewMode.
+const (
+	PackageImportPreviewModeMerge   PackageImportPreviewMode = "merge"
+	PackageImportPreviewModeNew     PackageImportPreviewMode = "new"
+	PackageImportPreviewModeReplace PackageImportPreviewMode = "replace"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportPreviewMode enum.
+func (e PackageImportPreviewMode) Valid() bool {
+	switch e {
+	case PackageImportPreviewModeMerge:
+		return true
+	case PackageImportPreviewModeNew:
+		return true
+	case PackageImportPreviewModeReplace:
 		return true
 	default:
 		return false
@@ -7883,6 +8081,99 @@ func (e PackageImportResultMode) Valid() bool {
 	}
 }
 
+// Defines values for PackageImportUndoResultKeptItemsReason.
+const (
+	PackageImportUndoResultKeptItemsReasonChangedSinceImport PackageImportUndoResultKeptItemsReason = "changed_since_import"
+	PackageImportUndoResultKeptItemsReasonUnverifiedItem     PackageImportUndoResultKeptItemsReason = "unverified_item"
+)
+
+// Valid indicates whether the value is a known member of the PackageImportUndoResultKeptItemsReason enum.
+func (e PackageImportUndoResultKeptItemsReason) Valid() bool {
+	switch e {
+	case PackageImportUndoResultKeptItemsReasonChangedSinceImport:
+		return true
+	case PackageImportUndoResultKeptItemsReasonUnverifiedItem:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageItemRowAction.
+const (
+	PackageItemRowActionAdd     PackageItemRowAction = "add"
+	PackageItemRowActionExport  PackageItemRowAction = "export"
+	PackageItemRowActionMerge   PackageItemRowAction = "merge"
+	PackageItemRowActionRemoved PackageItemRowAction = "removed"
+	PackageItemRowActionReplace PackageItemRowAction = "replace"
+	PackageItemRowActionRestore PackageItemRowAction = "restore"
+)
+
+// Valid indicates whether the value is a known member of the PackageItemRowAction enum.
+func (e PackageItemRowAction) Valid() bool {
+	switch e {
+	case PackageItemRowActionAdd:
+		return true
+	case PackageItemRowActionExport:
+		return true
+	case PackageItemRowActionMerge:
+		return true
+	case PackageItemRowActionRemoved:
+		return true
+	case PackageItemRowActionReplace:
+		return true
+	case PackageItemRowActionRestore:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageItemRowAgentKind.
+const (
+	PackageItemRowAgentKindExternalWorker PackageItemRowAgentKind = "external_worker"
+	PackageItemRowAgentKindMain           PackageItemRowAgentKind = "main"
+	PackageItemRowAgentKindWorker         PackageItemRowAgentKind = "worker"
+)
+
+// Valid indicates whether the value is a known member of the PackageItemRowAgentKind enum.
+func (e PackageItemRowAgentKind) Valid() bool {
+	switch e {
+	case PackageItemRowAgentKindExternalWorker:
+		return true
+	case PackageItemRowAgentKindMain:
+		return true
+	case PackageItemRowAgentKindWorker:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PackageItemRowOpenTarget.
+const (
+	PackageItemRowOpenTargetAgent      PackageItemRowOpenTarget = "agent"
+	PackageItemRowOpenTargetMcpServers PackageItemRowOpenTarget = "mcp_servers"
+	PackageItemRowOpenTargetSkills     PackageItemRowOpenTarget = "skills"
+	PackageItemRowOpenTargetWorkspace  PackageItemRowOpenTarget = "workspace"
+)
+
+// Valid indicates whether the value is a known member of the PackageItemRowOpenTarget enum.
+func (e PackageItemRowOpenTarget) Valid() bool {
+	switch e {
+	case PackageItemRowOpenTargetAgent:
+		return true
+	case PackageItemRowOpenTargetMcpServers:
+		return true
+	case PackageItemRowOpenTargetSkills:
+		return true
+	case PackageItemRowOpenTargetWorkspace:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for PackageManifestFormat.
 const (
 	PackageManifestFormatOmnpkg PackageManifestFormat = "omnpkg"
@@ -7900,10 +8191,12 @@ func (e PackageManifestFormat) Valid() bool {
 
 // Defines values for PackageManifestScope.
 const (
-	PackageManifestScopeAgents    PackageManifestScope = "agents"
-	PackageManifestScopeCustom    PackageManifestScope = "custom"
-	PackageManifestScopeSystem    PackageManifestScope = "system"
-	PackageManifestScopeWorkspace PackageManifestScope = "workspace"
+	PackageManifestScopeAgents     PackageManifestScope = "agents"
+	PackageManifestScopeCustom     PackageManifestScope = "custom"
+	PackageManifestScopeEverything PackageManifestScope = "everything"
+	PackageManifestScopePick       PackageManifestScope = "pick"
+	PackageManifestScopeSystem     PackageManifestScope = "system"
+	PackageManifestScopeWorkspace  PackageManifestScope = "workspace"
 )
 
 // Valid indicates whether the value is a known member of the PackageManifestScope enum.
@@ -7912,6 +8205,10 @@ func (e PackageManifestScope) Valid() bool {
 	case PackageManifestScopeAgents:
 		return true
 	case PackageManifestScopeCustom:
+		return true
+	case PackageManifestScopeEverything:
+		return true
+	case PackageManifestScopePick:
 		return true
 	case PackageManifestScopeSystem:
 		return true
@@ -18664,7 +18961,7 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); not_built (501, an operation of this build that is not built yet). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
 	Code *string `json:"code,omitempty"`
 
 	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
@@ -21912,6 +22209,9 @@ type McpServer struct {
 	// Id Unique MCP server identifier.
 	Id string `json:"id"`
 
+	// MissingSecrets Names (never values) of the secrets this server needs that are not set on this install, for example after an import. The Skills screen shows "Needs a key" when the list is not empty.
+	MissingSecrets *[]string `json:"missing_secrets,omitempty"`
+
 	// Name Human-readable server name.
 	Name string `json:"name"`
 
@@ -23152,21 +23452,135 @@ type OperationResult struct {
 // OperationResultValidationOutcome Classified result of the key probe. "valid" — the key was accepted by the upstream provider. "invalid_key" — the upstream confirmed the key is wrong or revoked; this is the only outcome that blocks a save. "no_credit" — the key is valid but the account has insufficient credit or quota. "unreachable" — the upstream could not be reached (transport error, timeout, 5xx, 404, pre-auth 429); transient. "restricted" — the key works but the request was blocked by a region or permission policy on the provider side.
 type OperationResultValidationOutcome string
 
-// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2 (1 to 50 agents). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
+// PackageCatalog Response of GET /api/v1/packages/catalog (epic #1094 landing 1, base S15): what this install can export. scopes and kinds list every planned choice, including ones not built yet (available false with a plain reason; founder Q93). items lists the exportable items here (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason). options are the "Include" choices for owned parts. Names and plain text only; never a secret, a path or a value.
+type PackageCatalog struct {
+	// Items The items of this install that can be chosen, in display order.
+	Items []struct {
+		// AgentKind Agent items only.
+		AgentKind *PackageCatalogItemsAgentKind `json:"agent_kind,omitempty"`
+
+		// Bytes Size in bytes, when cheap to know.
+		Bytes *int64 `json:"bytes,omitempty"`
+
+		// ExcludeEffect Plain text saying what happens on the other install when this item is left out.
+		ExcludeEffect *string `json:"exclude_effect,omitempty"`
+
+		// Exportable Whether the item can be exported now.
+		Exportable bool `json:"exportable"`
+
+		// Id The item's ID on this install.
+		Id string `json:"id"`
+
+		// Kind Element type.
+		Kind string `json:"kind"`
+
+		// Name Display name.
+		Name string `json:"name"`
+
+		// Owner Ref of the owning item, for owned parts (owned items are never offered as roots).
+		Owner *string `json:"owner,omitempty"`
+
+		// Reason Plain-English reason when exportable is false.
+		Reason *string `json:"reason,omitempty"`
+
+		// Ref "<kind>:<id>" with this install's ID.
+		Ref string `json:"ref"`
+
+		// Requires Refs of the items this item uses (optional dependencies).
+		Requires []string `json:"requires"`
+	} `json:"items"`
+
+	// Kinds Every planned top-level kind in display order, including unbuilt ones.
+	Kinds []struct {
+		// Available Whether this build exports the kind.
+		Available bool `json:"available"`
+
+		// Kind Element type (open string).
+		Kind string `json:"kind"`
+
+		// LabelMany Plural label.
+		LabelMany string `json:"label_many"`
+
+		// LabelOne Singular label.
+		LabelOne string `json:"label_one"`
+
+		// UnavailableReason Plain-English reason when available is false.
+		UnavailableReason *string `json:"unavailable_reason,omitempty"`
+	} `json:"kinds"`
+
+	// Options The "Include" choices (owned parts).
+	Options []struct {
+		// Available Whether the option can be chosen in this build.
+		Available bool `json:"available"`
+
+		// Description Plain-English explanation of what the option adds.
+		Description string `json:"description"`
+
+		// Label Display label.
+		Label string `json:"label"`
+
+		// OwnerKinds Kinds whose items own the parts this option adds; the option is enabled once one of them is chosen.
+		OwnerKinds []string `json:"owner_kinds"`
+
+		// Type The value sent in the request's types list (open string: memory, knowledge, files; chat_history is listed but never available in this version).
+		Type string `json:"type"`
+
+		// UnavailableReason Plain-English reason when available is false.
+		UnavailableReason *string `json:"unavailable_reason,omitempty"`
+	} `json:"options"`
+
+	// Scopes The export scopes in display order.
+	Scopes []struct {
+		// Available Whether the scope can be chosen in this build.
+		Available bool `json:"available"`
+
+		// Label Display label.
+		Label string `json:"label"`
+
+		// Scope The scope value to send in the export request.
+		Scope PackageCatalogScopesScope `json:"scope"`
+
+		// UnavailableReason Plain-English reason when available is false.
+		UnavailableReason *string `json:"unavailable_reason,omitempty"`
+	} `json:"scopes"`
+}
+
+// PackageCatalogItemsAgentKind Agent items only.
+type PackageCatalogItemsAgentKind string
+
+// PackageCatalogScopesScope The scope value to send in the export request.
+type PackageCatalogScopesScope string
+
+// PackageElementRef One item named in an export request (epic #1094 landing 1, base S11): a root of the selection (roots) or an item left out on purpose (exclude). type is the element type (agent, skill, connector, workspace, ...; the catalog lists the types this install can export) and id is the item's ID on this install. Request side only.
+type PackageElementRef struct {
+	// Id The item's ID on this install (agent ID, skill slug, MCP server name, workspace ID).
+	Id string `json:"id"`
+
+	// Type Element type, lower case (for example agent, skill, connector, workspace).
+	Type string `json:"type"`
+}
+
+// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2; landing 1 allows up to 500 agents (founder Q125). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
 type PackageExportPlan struct {
 	// CreatedAt When the review was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Disclosures Notices the person must see before downloading. B1 always carries exactly one, free_text_copied.
+	// Disclosures Notices the person must see before downloading. Always free_text_copied; kinds add memory_copied and connector_address_check.
 	Disclosures []struct {
 		// Code Disclosure code.
 		Code string `json:"code"`
 
+		// Items Names the disclosure is about. Never values.
+		Items *[]string `json:"items,omitempty"`
+
 		// Message Plain-English text of the disclosure.
 		Message string `json:"message"`
+
+		// Refs Refs of the items the disclosure is about.
+		Refs *[]string `json:"refs,omitempty"`
 	} `json:"disclosures"`
 
-	// Elements The reviewed elements, one per agent (1 to 50), ordered by name with letter case ignored, then source ID.
+	// Elements The reviewed agents only (unchanged since slice B2), one per agent, ordered by name with letter case ignored, then source ID. Every kind, agents included, is in items.
 	Elements []struct {
 		// Bytes Sum of the element's file sizes in bytes.
 		Bytes int64 `json:"bytes"`
@@ -23193,14 +23607,23 @@ type PackageExportPlan struct {
 		Type string `json:"type"`
 	} `json:"elements"`
 
+	// EntryCount Number of entries the bundle would hold.
+	EntryCount *int `json:"entry_count,omitempty"`
+
 	// ExpiresAt created_at plus 30 minutes; the review is readable while now is before it.
 	ExpiresAt time.Time `json:"expires_at"`
 
 	// FileName The download file name the export will use (same rule as the export's Content-Disposition): for one agent its safe name plus .omnpkg, for several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
 	FileName string `json:"file_name"`
 
-	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored.
+	// Items Every reviewed item of every kind (action export), agents first in element order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
+	Items *[]PackageItemRow `json:"items,omitempty"`
+
+	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting, workspace, knowledge. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored, excluded_by_user, builtin_skill, builtin_agent, not_installed, not_configured, query_removed, path_segment_removed, arg_removed, chat_history_not_chosen, version_history, link, special_file, too_large, unreadable, wrong_format, agent_not_in_bundle. A row about one item carries its ref.
 	LeftOut []struct {
+		// ExcludeEffect For an excluded_by_user row, plain text saying what happens on the other install without the item.
+		ExcludeEffect *string `json:"exclude_effect,omitempty"`
+
 		// Items Names concerned (skill names, connector IDs, environment variable names). Never values.
 		Items *[]string `json:"items,omitempty"`
 
@@ -23209,6 +23632,9 @@ type PackageExportPlan struct {
 
 		// Reason Why it is left out.
 		Reason string `json:"reason"`
+
+		// Ref Ref ("<kind>:<id>", this install's ID) of the item the row is about; absent on bundle-wide rows.
+		Ref *string `json:"ref,omitempty"`
 
 		// SourceId The agent the row is about (its source ID); absent on bundle-wide rows.
 		SourceId *string `json:"source_id,omitempty"`
@@ -23219,7 +23645,7 @@ type PackageExportPlan struct {
 
 	// NeedsSecrets Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only).
 	NeedsSecrets []struct {
-		// Kind Kind of secret.
+		// Kind Kind of secret (executor_env, program, connector_env, connector_header).
 		Kind string `json:"kind"`
 
 		// Name Secret name, for example an environment variable name.
@@ -23227,6 +23653,9 @@ type PackageExportPlan struct {
 
 		// UsedBy Source ID of the element that uses the secret.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Ref ("<kind>:<id>") of the item that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
 
 	// PlanId Handle for reading this review back (UUID v4).
@@ -23234,6 +23663,9 @@ type PackageExportPlan struct {
 
 	// Scope Echo of the request's scope.
 	Scope PackageExportPlanScope `json:"scope"`
+
+	// SizeEstimateBytes Estimated bundle size in bytes before compression.
+	SizeEstimateBytes *int64 `json:"size_estimate_bytes,omitempty"`
 }
 
 // PackageExportPlanElementsKind Agent kind.
@@ -23242,43 +23674,130 @@ type PackageExportPlanElementsKind string
 // PackageExportPlanScope Echo of the request's scope.
 type PackageExportPlanScope string
 
-// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2). Scope "agents" with 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused by the server with 400 export_selection_invalid (not by this schema).
+// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2, landing 1 base S5). One selection shape for every entry point (Everything, one workspace, Quick Export, Backup, a hand-picked list). Scope "agents": 1 to 500 distinct agent_ids, no roots. Scope "pick": agent_ids (0 to 500) plus roots of any exportable kind, 1 to 500 in total. Scope "workspace": the same rules as "pick" (a label, so the manifest and the audit say "one workspace"; the page sends one workspace root). Scope "everything": no agent_ids and no roots; every exportable item. Chosen items pull in the items they use; exclude always wins; types turns on owned parts (memory, knowledge, files) of the chosen owners. Refusals are 400 export_selection_invalid with details.reason (no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill), checked by the server, not by this schema.
 type PackageExportPlanRequest struct {
-	// AgentIds IDs of the agents to review (1 to 50, distinct).
+	// AgentIds IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; must be empty for everything.
 	AgentIds []string `json:"agent_ids"`
 
-	// Scope What to review. B1 knows only "agents".
+	// Exclude Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts.
+	Exclude *[]PackageElementRef `json:"exclude,omitempty"`
+
+	// Roots Further chosen items of any exportable kind (pick and workspace only).
+	Roots *[]PackageElementRef `json:"roots,omitempty"`
+
+	// Scope What to review (see the schema description).
 	Scope PackageExportPlanRequestScope `json:"scope"`
+
+	// Types Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none.
+	Types *[]PackageExportPlanRequestTypes `json:"types,omitempty"`
 }
 
-// PackageExportPlanRequestScope What to review. B1 knows only "agents".
+// PackageExportPlanRequestScope What to review (see the schema description).
 type PackageExportPlanRequestScope string
 
-// PackageExportRequest Request body of POST /api/v1/packages/export. 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused with 400 export_selection_invalid.
+// PackageExportPlanRequestTypes defines model for PackageExportPlanRequest.Types.
+type PackageExportPlanRequestTypes string
+
+// PackageExportRequest Request body of POST /api/v1/packages/export. The same selection shape and refusals as PackageExportPlanRequest (epic #1094 landing 1, base S5); scope absent means "agents" (1 to 500 distinct agent IDs; founder Q125). Refusals are 400 export_selection_invalid with details.reason.
 type PackageExportRequest struct {
-	// AgentIds IDs of the agents to export (1 to 50, distinct).
+	// AgentIds IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; may be empty for pick with other roots, workspace or everything.
 	AgentIds []string `json:"agent_ids"`
+
+	// Exclude Items left out on purpose; always wins over a dependency.
+	Exclude *[]PackageElementRef `json:"exclude,omitempty"`
+
+	// PlanId The review this export follows (the page always sends it). When the resolved selection no longer has the reviewed shape the export is refused with 409 plan_stale.
+	PlanId *openapi_types.UUID `json:"plan_id,omitempty"`
+
+	// Roots Further chosen items of any exportable kind (pick and workspace only).
+	Roots *[]PackageElementRef `json:"roots,omitempty"`
+
+	// Scope What to export; absent means agents.
+	Scope *PackageExportRequestScope `json:"scope,omitempty"`
+
+	// Types Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none.
+	Types *[]PackageExportRequestTypes `json:"types,omitempty"`
 }
 
-// PackageImportApplyRequest Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default; S1 accepts only "new" (replace and merge are refused with 422 import_mode_not_available).
+// PackageExportRequestScope What to export; absent means agents.
+type PackageExportRequestScope string
+
+// PackageExportRequestTypes defines model for PackageExportRequest.Types.
+type PackageExportRequestTypes string
+
+// PackageImportApplyRequest Request body of POST /api/v1/packages/import/{staging_id}/apply. mode is required and has no default. Until Replace and Merge are built (epic #1094 B8) only "new" is accepted (replace and merge are refused with 422 import_mode_not_available). For replace and merge the server requires plan_digest (the preview's) and takes the person's per-item choices from decisions.
 type PackageImportApplyRequest struct {
-	// Mode How to import; S1 supports new (add as new items) only.
+	// Decisions Per-item choices for replace and merge.
+	Decisions *[]PackageImportDecision `json:"decisions,omitempty"`
+
+	// Mode How to import.
 	Mode PackageImportApplyRequestMode `json:"mode"`
 
-	// WorkspaceId Workspace the imported agent joins. Absent: the default workspace (409 default_workspace_missing when there is none).
+	// PlanDigest The preview's plan_digest. Required by the server for replace and merge (400 plan_digest_required when absent); checked when sent with new. 409 plan_digest_mismatch when the plan changed (the staged upload stays usable).
+	PlanDigest *string `json:"plan_digest,omitempty"`
+
+	// WorkspaceId Workspace that the imported agents join when no bundled workspace takes them in. Absent: the default workspace (409 default_workspace_missing when there is none).
 	WorkspaceId *string `json:"workspace_id,omitempty"`
 }
 
-// PackageImportApplyRequestMode How to import; S1 supports new (add as new items) only.
+// PackageImportApplyRequestMode How to import.
 type PackageImportApplyRequestMode string
+
+// PackageImportDecision The person's choice for one bundle item in a Replace or Merge import (epic #1094 landing 1, B8; founder rule of 22 Nov: Replace and Merge are chosen per item). ref is the bundle ref of the item ("<type>:<source_id>"); target_id names the existing item on this install that replace or merge acts on, when the preview offered several (target_choices).
+type PackageImportDecision struct {
+	// Action What to do with the item (add means add as new; there is no skip).
+	Action PackageImportDecisionAction `json:"action"`
+
+	// Ref Bundle ref of the item, "<type>:<source_id>".
+	Ref string `json:"ref"`
+
+	// TargetId ID of the existing item on this install that replace or merge acts on.
+	TargetId *string `json:"target_id,omitempty"`
+}
+
+// PackageImportDecisionAction What to do with the item (add means add as new; there is no skip).
+type PackageImportDecisionAction string
+
+// PackageImportPlanRequest Request body of POST /api/v1/packages/import/{staging_id}/preview (epic #1094 landing 1, B8): re-plan a staged upload in a mode with the person's per-item choices. The answer is the preview of exactly this plan with its plan_digest, which the apply sends back.
+type PackageImportPlanRequest struct {
+	// Decisions Per-item choices (bundle ref, action, target).
+	Decisions *[]PackageImportDecision `json:"decisions,omitempty"`
+
+	// Mode The import mode to plan.
+	Mode PackageImportPlanRequestMode `json:"mode"`
+}
+
+// PackageImportPlanRequestMode The import mode to plan.
+type PackageImportPlanRequestMode string
 
 // PackageImportPreview Response of POST /api/v1/packages/import (201). The upload was checked in full and kept in a staging folder until expires_at (30 minutes after it became ready). Everything in the preview is provisional: apply re-runs the checks on the current state and lists each difference as the warning changed_since_preview (FR-021, FR-042).
 type PackageImportPreview struct {
+	// Disclosures Notices about what the bundle carries (same item shape as the export review's disclosures).
+	Disclosures *[]struct {
+		// Code Disclosure code (free_text_copied, memory_copied, connector_address_check).
+		Code string `json:"code"`
+
+		// Items Names the disclosure is about. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English text of the disclosure.
+		Message string `json:"message"`
+
+		// Refs Refs of the items the disclosure is about.
+		Refs *[]string `json:"refs,omitempty"`
+	} `json:"disclosures,omitempty"`
+
 	// ExpiresAt When the staged upload expires (ready time + 30 minutes).
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
+	// Items Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
+	Items *[]PackageItemRow `json:"items,omitempty"`
+
+	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
 	Manifest PackageImportPreview_Manifest `json:"manifest"`
+
+	// Mode Echo of the preview's mode (the upload previews new; POST .../preview replans in a mode).
+	Mode *PackageImportPreviewMode `json:"mode,omitempty"`
 
 	// NeedsSecrets Secrets an external worker needs entered again after the import (environment variable names, never values).
 	NeedsSecrets []struct {
@@ -23290,12 +23809,27 @@ type PackageImportPreview struct {
 
 		// UsedBy Source ID of the element that uses it.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Bundle ref of the item that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
+
+	// NeedsTargetWorkspace Whether at least one agent is taken in by no bundled workspace, so the Confirm step asks for a workspace. Optional in the schema; always written by this build.
+	NeedsTargetWorkspace *bool `json:"needs_target_workspace,omitempty"`
+
+	// PlanDigest Digest of exactly this preview's plan (sha256 over the canonical package_sha256, mode and rows sorted by ref: ref, action, target_id, target_revision, proposed_name). Always written by this build; sent back on the apply (required for replace and merge).
+	PlanDigest *string `json:"plan_digest,omitempty"`
 
 	// SkippedElements Elements that would not be imported (unknown element types, from S1b).
 	SkippedElements []struct {
 		// Name The element's name in the package.
 		Name *string `json:"name,omitempty"`
+
+		// Reason Why it is skipped (type_not_supported).
+		Reason *string `json:"reason,omitempty"`
+
+		// Ref Format 3. The element's bundle ref.
+		Ref *string `json:"ref,omitempty"`
 
 		// SourceId The element's ID in the package.
 		SourceId string `json:"source_id"`
@@ -23320,9 +23854,12 @@ type PackageImportPreview struct {
 
 		// Message Plain-language explanation.
 		Message string `json:"message"`
+
+		// Ref Bundle ref of the item the warning is about, when it is about one.
+		Ref *string `json:"ref,omitempty"`
 	} `json:"warnings"`
 
-	// WillAdd The elements New mode would add (1 to 50 agents, manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle.
+	// WillAdd Agents only (unchanged since slice B2): the agents New mode would add (manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle. Every kind, agents included, is in items.
 	WillAdd []struct {
 		// ProposedName The name the element would get now (a suffix is added on a name clash).
 		ProposedName string `json:"proposed_name"`
@@ -23346,11 +23883,23 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 	// Bytes Sum of the sizes of the element's files in bytes (format 2).
 	Bytes *int64 `json:"bytes,omitempty"`
 
+	// Executable Format 3. Package paths of this element's files that are written executable (mode 0755).
+	Executable *[]string `json:"executable,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
 	// Name The element's display name (equals the agent record's name).
 	Name string `json:"name"`
+
+	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+	Owner *string `json:"owner,omitempty"`
+
+	// Ref Format 3. "<type>:<source_id>", unique in the bundle.
+	Ref *string `json:"ref,omitempty"`
+
+	// Requires Format 3. Refs of the elements of this bundle that this element uses.
+	Requires *[]string `json:"requires,omitempty"`
 
 	// Schema Version of the element's record format; agent records are 1.
 	Schema int `json:"schema"`
@@ -23358,7 +23907,7 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 	// SourceId The element's ID on the install it was exported from.
 	SourceId string `json:"source_id"`
 
-	// Type Element type. Open string: S1 knows "agent"; later Omnipus versions add more types.
+	// Type Element type. Open string; later Omnipus versions add more types. Top-level kinds: agent, skill, connector, workspace. Owned kinds (always with an owner): agent_memory (owner an agent), work_files and knowledge (owner a workspace). Reserved, not written by this build: workspace_memory, session.
 	Type                 string                 `json:"type"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
@@ -23366,28 +23915,37 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 // PackageImportPreviewManifestFormat Always "omnpkg".
 type PackageImportPreviewManifestFormat string
 
-// PackageImportPreviewManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+// PackageImportPreviewManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 type PackageImportPreviewManifestScope string
 
-// PackageImportPreview_Manifest_Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+// PackageImportPreview_Manifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
 type PackageImportPreview_Manifest_Selection struct {
 	// AgentIds The selected agents' source IDs.
 	AgentIds *[]string `json:"agent_ids,omitempty"`
 
-	// Scope The selection scope (agents).
-	Scope                *string                `json:"scope,omitempty"`
+	// Exclude Format 3. The items left out on purpose as refs.
+	Exclude *[]string `json:"exclude,omitempty"`
+
+	// Roots Format 3. The chosen roots as "<type>:<id>" refs.
+	Roots *[]string `json:"roots,omitempty"`
+
+	// Scope The selection scope (agents, pick, workspace or everything).
+	Scope *string `json:"scope,omitempty"`
+
+	// Types Format 3. The owned parts turned on (memory, knowledge, files).
+	Types                *[]string              `json:"types,omitempty"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
 
-// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
+// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
 type PackageImportPreview_Manifest struct {
-	// Counts Number of elements per element type.
+	// Counts Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
 	Counts map[string]int `json:"counts"`
 
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID).
+	// Elements The elements in the package (1 to 50 agents in format 2, up to 500 in format 3 per founder Q125; ordered by name with letter case ignored, then source ID).
 	Elements []PackageImportPreview_Manifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23402,7 +23960,7 @@ type PackageImportPreview_Manifest struct {
 	// Format Always "omnpkg".
 	Format PackageImportPreviewManifestFormat `json:"format"`
 
-	// FormatVersion Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
+	// FormatVersion Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
@@ -23419,6 +23977,9 @@ type PackageImportPreview_Manifest struct {
 		// Reason Why it is left out.
 		Reason string `json:"reason"`
 
+		// Ref Format 3. Ref of the item the row is about; absent on bundle-wide rows.
+		Ref *string `json:"ref,omitempty"`
+
 		// SourceId The agent the row is about; absent on bundle-wide rows.
 		SourceId *string `json:"source_id,omitempty"`
 
@@ -23428,7 +23989,7 @@ type PackageImportPreview_Manifest struct {
 
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
-		// Kind Kind of secret (S1b writes executor_env).
+		// Kind Kind of secret (executor_env, program, connector_env, connector_header).
 		Kind string `json:"kind"`
 
 		// Name Secret name, for example an environment variable name.
@@ -23436,18 +23997,24 @@ type PackageImportPreview_Manifest struct {
 
 		// UsedBy Source ID of the element that uses the secret.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Format 3. Ref of the element that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 	Scope PackageImportPreviewManifestScope `json:"scope"`
 
-	// Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
 	Selection *PackageImportPreview_Manifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
 	SourceBuild          string                 `json:"source_build"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
+
+// PackageImportPreviewMode Echo of the preview's mode (the upload previews new; POST .../preview replans in a mode).
+type PackageImportPreviewMode string
 
 // PackageImportRemovedAgent One row of removed_with_work in the 500 details of an undone multi-agent import (epic #1094 slice B2, B2A-18 to B2A-21): an agent the import had already published and the undo removed, with the counts of the work made with it in the meantime that went with it (the agent delete cascade's counters). IDs, names and counts only; never chat content.
 type PackageImportRemovedAgent struct {
@@ -23481,7 +24048,7 @@ type PackageImportResult struct {
 	// ActivationMessage Plain-language guidance when activation is pending.
 	ActivationMessage *string `json:"activation_message,omitempty"`
 
-	// Created The elements the import created, one row per added agent in manifest order.
+	// Created Agents only (unchanged since slice B2): one row per added agent in manifest order. Every kind, agents included, is in items.
 	Created []struct {
 		// Name The final name, including any clash suffix.
 		Name string `json:"name"`
@@ -23499,6 +24066,24 @@ type PackageImportResult struct {
 		WorkspaceId string `json:"workspace_id"`
 	} `json:"created"`
 
+	// Disclosures Notices about what the bundle carries (same item shape as the export review's disclosures).
+	Disclosures *[]struct {
+		// Code Disclosure code (free_text_copied, memory_copied, connector_address_check).
+		Code string `json:"code"`
+
+		// Items Names the disclosure is about. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English text of the disclosure.
+		Message string `json:"message"`
+
+		// Refs Refs of the items the disclosure is about.
+		Refs *[]string `json:"refs,omitempty"`
+	} `json:"disclosures,omitempty"`
+
+	// Items Every item of every kind (action add, replace, merge or skip), agents first in manifest order, then the other kinds in display order, owned parts right after their owner. Optional in the schema; always written by this build.
+	Items *[]PackageItemRow `json:"items,omitempty"`
+
 	// Mode The mode that was applied (new in S1).
 	Mode PackageImportResultMode `json:"mode"`
 
@@ -23514,7 +24099,7 @@ type PackageImportResult struct {
 		UsedBy string `json:"used_by"`
 	} `json:"needs_secrets"`
 
-	// Warnings Items the import changed or left out, including changed_since_preview, main_chat_pending and audit_failed.
+	// Warnings Items the import changed or left out, including changed_since_preview, main_chat_pending, audit_failed, skill_renamed, connector_renamed and memory_kept_yours.
 	Warnings []struct {
 		// Code Machine-readable warning code.
 		Code string `json:"code"`
@@ -23536,16 +24121,55 @@ type PackageImportResultActivation string
 // PackageImportResultMode The mode that was applied (new in S1).
 type PackageImportResultMode string
 
+// PackageImportUndoResult Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the whole import with the same steps as the automatic undo, newest first: every item the import added is removed and every item it replaced or merged into is put back. An item changed after the import is kept and listed in kept_items. There is no per-item undo. Undo is offered for 7 days after the import (founder Q139).
+type PackageImportUndoResult struct {
+	// KeptItems Items the import wrote that were changed after the import; they are kept as they are now.
+	KeptItems []struct {
+		// Kind Element type of the item.
+		Kind string `json:"kind"`
+
+		// Name The item's name on this install.
+		Name string `json:"name"`
+
+		// Reason Why the item was kept: changed_since_import (edited after the import) or unverified_item (the import cannot prove it made the item).
+		Reason PackageImportUndoResultKeptItemsReason `json:"reason"`
+
+		// Ref Bundle ref of the item ("<type>:<source_id>").
+		Ref string `json:"ref"`
+
+		// TargetId The item's ID on this install.
+		TargetId *string `json:"target_id,omitempty"`
+	} `json:"kept_items"`
+
+	// RemovedItems Every item the undo removed or put back, newest first (action removed or restore).
+	RemovedItems []PackageItemRow `json:"removed_items"`
+
+	// StagingId The staged upload the import was applied from (the import's ID).
+	StagingId string `json:"staging_id"`
+}
+
+// PackageImportUndoResultKeptItemsReason Why the item was kept: changed_since_import (edited after the import) or unverified_item (the import cannot prove it made the item).
+type PackageImportUndoResultKeptItemsReason string
+
 // PackageImportUndoneDetails details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
 type PackageImportUndoneDetails struct {
 	// AgentId The new ID of the agent the failure is about, when it is about one.
 	AgentId *string `json:"agent_id,omitempty"`
 
-	// FailedStep import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, or remove for an agent that was already published.
+	// FailedRef import_rolled_back: the bundle ref of the item whose step failed. import_rollback_incomplete: the bundle ref of the item whose undo failed (with failed_step naming its kind).
+	FailedRef *string `json:"failed_ref,omitempty"`
+
+	// FailedStep import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, remove for an agent that was already published, or the kind whose undo failed (skill, connector, memory, workspace, work_files, knowledge, edges, restore; failed_ref names the item).
 	FailedStep *string `json:"failed_step,omitempty"`
 
-	// Leftovers import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record or agent_folder (names, never values).
+	// Leftovers import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files or unverified_addition:<ref> (a merge addition whose ownership could not be proven; kept) (names, never values).
 	Leftovers *[]string `json:"leftovers,omitempty"`
+
+	// Reason Why the import was undone (step_failed, changed_since_preview, target_changed).
+	Reason *string `json:"reason,omitempty"`
+
+	// RemovedItems Every item the undo removed or put back, newest first (action removed or restore).
+	RemovedItems *[]PackageItemRow `json:"removed_items,omitempty"`
 
 	// RemovedWithWork The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet.
 	RemovedWithWork *[]PackageImportRemovedAgent `json:"removed_with_work,omitempty"`
@@ -23555,15 +24179,120 @@ type PackageImportUndoneDetails struct {
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
 
-// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
+// PackageItemRow One item line of the export review, the import preview, the import result and the undone details (epic #1094 landing 1, base S10: one generic row for every kind of item). The server writes every text: the screen groups rows by kind in arrival order under kind_label, nests a row with an owner under its owner, and shows name, the action word, the size and the details lines. A new kind of item therefore needs no screen change. Names, counts, sizes and plain text only; never a secret value or a host path. Documented counts keys: agent_memory notes, retrospectives; workspace members, builtin_members, delegation_lines, heartbeats_off; work_files files; knowledge notes.
+type PackageItemRow struct {
+	// Action export in the review; add, replace or merge in the preview and the result (add means added as new; there is no skip); removed or restore in the undone details.
+	Action PackageItemRowAction `json:"action"`
+
+	// AddressCheck Review and result. The MCP server address-check disclosure applies to this item.
+	AddressCheck *bool `json:"address_check,omitempty"`
+
+	// AgentKind Agent rows only.
+	AgentKind *PackageItemRowAgentKind `json:"agent_kind,omitempty"`
+
+	// Bytes Review and preview. Size of the item's files in bytes.
+	Bytes *int64 `json:"bytes,omitempty"`
+
+	// Counts Numbers per part (see the schema description for the keys); the screen shows details instead.
+	Counts *map[string]int `json:"counts,omitempty"`
+
+	// Details Plain-English lines written by the server. Never a value.
+	Details *[]string `json:"details,omitempty"`
+
+	// ExcludeEffect Review and catalog. Plain, true text written by the item's kind saying what happens on the other install when this item is left out.
+	ExcludeEffect *string `json:"exclude_effect,omitempty"`
+
+	// FileCount Review and preview. Number of files of the item.
+	FileCount *int `json:"file_count,omitempty"`
+
+	// Files Review only. The item's files in bundle order; omitted above 200 files (file_count is then set).
+	Files *[]struct {
+		// Path Path of the file inside the bundle.
+		Path string `json:"path"`
+
+		// Size Size in bytes.
+		Size int64 `json:"size"`
+	} `json:"files,omitempty"`
+
+	// FinalName Result only. The name the item got.
+	FinalName *string `json:"final_name,omitempty"`
+
+	// Kind Element type, the same values as the manifest's element type (agent, skill, connector, agent_memory, workspace, work_files, knowledge). Open string: later versions add kinds.
+	Kind string `json:"kind"`
+
+	// KindLabel Plural group heading, written by the server (for example "Skills", "MCP servers").
+	KindLabel string `json:"kind_label"`
+
+	// Name Display name.
+	Name string `json:"name"`
+
+	// NewId Result only. The item's ID on this install.
+	NewId *string `json:"new_id,omitempty"`
+
+	// OpenTarget Result only. Where the "Open" action goes; absent means no action.
+	OpenTarget *PackageItemRowOpenTarget `json:"open_target,omitempty"`
+
+	// Owner Ref of the owning row (owned parts such as an agent's memory); the row is shown nested under it.
+	Owner *string `json:"owner,omitempty"`
+
+	// ProposedName Preview only. The provisional name the item would get now.
+	ProposedName *string `json:"proposed_name,omitempty"`
+
+	// Ref "<kind>:<id>", split at the first colon. On the export side (catalog, review, left-out rows) the id is this install's ID; on the import side (preview, result, undone details) it is the bundle source_id.
+	Ref string `json:"ref"`
+
+	// Renamed Preview and result. Whether the name differs from the bundle's name.
+	Renamed *bool `json:"renamed,omitempty"`
+
+	// RequiredBy Review only. Refs of the chosen rows that pulled this item in.
+	RequiredBy *[]string `json:"required_by,omitempty"`
+
+	// Requires Review and preview. Refs of the items this item needs.
+	Requires *[]string `json:"requires,omitempty"`
+
+	// SecretNames Names of secrets to enter again after import. Names only.
+	SecretNames *[]string `json:"secret_names,omitempty"`
+
+	// SourceId The id part of ref. For an owned kind whose local ID is unique only inside its owner (work files, knowledge) it is owner-qualified, "<owner id>/<local id>".
+	SourceId string `json:"source_id"`
+
+	// TargetChoices Preview only. Several existing items match; the person picks one (sent back as a decision's target_id).
+	TargetChoices *[]struct {
+		// Id ID of the existing item.
+		Id string `json:"id"`
+
+		// Name Name of the existing item.
+		Name string `json:"name"`
+	} `json:"target_choices,omitempty"`
+
+	// TargetId Preview and result. ID of the existing item Replace or Merge acts on.
+	TargetId *string `json:"target_id,omitempty"`
+
+	// TargetName Preview and result. Name of the existing item Replace or Merge acts on.
+	TargetName *string `json:"target_name,omitempty"`
+
+	// WorkspaceId Result only. The workspace an agent joined.
+	WorkspaceId *string `json:"workspace_id,omitempty"`
+}
+
+// PackageItemRowAction export in the review; add, replace or merge in the preview and the result (add means added as new; there is no skip); removed or restore in the undone details.
+type PackageItemRowAction string
+
+// PackageItemRowAgentKind Agent rows only.
+type PackageItemRowAgentKind string
+
+// PackageItemRowOpenTarget Result only. Where the "Open" action goes; absent means no action.
+type PackageItemRowOpenTarget string
+
+// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection. Format 3 (epic #1094 landing 1, base S1 and S2) adds ref, owner, requires and executable on each element and the kinds skill, connector, agent_memory, workspace, work_files and knowledge. Readers check ref, owner and requires on format 3 only (manifest_mismatch with details.reason ref_mismatch, duplicate_ref, dangling_owner, owner_not_allowed or dangling_requires).
 type PackageManifest struct {
-	// Counts Number of elements per element type.
+	// Counts Number of elements per element type (keys are element types, for example agent, skill, connector, agent_memory, workspace, work_files, knowledge).
 	Counts map[string]int `json:"counts"`
 
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID).
+	// Elements The elements in the package (1 to 50 agents in format 2, up to 500 in format 3 per founder Q125; ordered by name with letter case ignored, then source ID).
 	Elements []PackageManifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23578,7 +24307,7 @@ type PackageManifest struct {
 	// Format Always "omnpkg".
 	Format PackageManifestFormat `json:"format"`
 
-	// FormatVersion Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
+	// FormatVersion Package format version, 1, 2 or 3. Format 3 (items of every kind) is written and read once the landing-1 writer and reader switch together; until then this build writes 2. Readers refuse a version higher than they know (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
@@ -23595,6 +24324,9 @@ type PackageManifest struct {
 		// Reason Why it is left out.
 		Reason string `json:"reason"`
 
+		// Ref Format 3. Ref of the item the row is about; absent on bundle-wide rows.
+		Ref *string `json:"ref,omitempty"`
+
 		// SourceId The agent the row is about; absent on bundle-wide rows.
 		SourceId *string `json:"source_id,omitempty"`
 
@@ -23604,7 +24336,7 @@ type PackageManifest struct {
 
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
-		// Kind Kind of secret (S1b writes executor_env).
+		// Kind Kind of secret (executor_env, program, connector_env, connector_header).
 		Kind string `json:"kind"`
 
 		// Name Secret name, for example an environment variable name.
@@ -23612,12 +24344,15 @@ type PackageManifest struct {
 
 		// UsedBy Source ID of the element that uses the secret.
 		UsedBy string `json:"used_by"`
+
+		// UsedByRef Format 3. Ref of the element that uses the secret.
+		UsedByRef *string `json:"used_by_ref,omitempty"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 	Scope PackageManifestScope `json:"scope"`
 
-	// Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+	// Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
 	Selection *PackageManifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
@@ -23630,11 +24365,23 @@ type PackageManifest_Elements_Item struct {
 	// Bytes Sum of the sizes of the element's files in bytes (format 2).
 	Bytes *int64 `json:"bytes,omitempty"`
 
+	// Executable Format 3. Package paths of this element's files that are written executable (mode 0755).
+	Executable *[]string `json:"executable,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
 	// Name The element's display name (equals the agent record's name).
 	Name string `json:"name"`
+
+	// Owner Format 3. Ref of the owning element, for owned kinds; the owner's type must be one the kind allows.
+	Owner *string `json:"owner,omitempty"`
+
+	// Ref Format 3. "<type>:<source_id>", unique in the bundle.
+	Ref *string `json:"ref,omitempty"`
+
+	// Requires Format 3. Refs of the elements of this bundle that this element uses.
+	Requires *[]string `json:"requires,omitempty"`
 
 	// Schema Version of the element's record format; agent records are 1.
 	Schema int `json:"schema"`
@@ -23642,7 +24389,7 @@ type PackageManifest_Elements_Item struct {
 	// SourceId The element's ID on the install it was exported from.
 	SourceId string `json:"source_id"`
 
-	// Type Element type. Open string: S1 knows "agent"; later Omnipus versions add more types.
+	// Type Element type. Open string; later Omnipus versions add more types. Top-level kinds: agent, skill, connector, workspace. Owned kinds (always with an owner): agent_memory (owner an agent), work_files and knowledge (owner a workspace). Reserved, not written by this build: workspace_memory, session.
 	Type                 string                 `json:"type"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
@@ -23650,16 +24397,25 @@ type PackageManifest_Elements_Item struct {
 // PackageManifestFormat Always "omnpkg".
 type PackageManifestFormat string
 
-// PackageManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+// PackageManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents; format 3 writes agents, pick, workspace or everything.
 type PackageManifestScope string
 
-// PackageManifest_Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+// PackageManifest_Selection Format 2 and 3: what was selected for export, written as scope and agent_ids (in element order); format 3 adds roots, exclude and types (the request's values). Readers ignore it.
 type PackageManifest_Selection struct {
 	// AgentIds The selected agents' source IDs.
 	AgentIds *[]string `json:"agent_ids,omitempty"`
 
-	// Scope The selection scope (agents).
-	Scope                *string                `json:"scope,omitempty"`
+	// Exclude Format 3. The items left out on purpose as refs.
+	Exclude *[]string `json:"exclude,omitempty"`
+
+	// Roots Format 3. The chosen roots as "<type>:<id>" refs.
+	Roots *[]string `json:"roots,omitempty"`
+
+	// Scope The selection scope (agents, pick, workspace or everything).
+	Scope *string `json:"scope,omitempty"`
+
+	// Types Format 3. The owned parts turned on (memory, knowledge, files).
+	Types                *[]string              `json:"types,omitempty"`
 	AdditionalProperties map[string]interface{} `json:"-"`
 }
 
@@ -31711,6 +32467,9 @@ type CreatePackageExportPlanJSONRequestBody = PackageExportPlanRequest
 // ApplyPackageImportJSONRequestBody defines body for ApplyPackageImport for application/json ContentType.
 type ApplyPackageImportJSONRequestBody = PackageImportApplyRequest
 
+// ReplanPackageImportJSONRequestBody defines body for ReplanPackageImport for application/json ContentType.
+type ReplanPackageImportJSONRequestBody = PackageImportPlanRequest
+
 // UpdatePerformanceSettingsJSONRequestBody defines body for UpdatePerformanceSettings for application/json ContentType.
 type UpdatePerformanceSettingsJSONRequestBody = PerformanceSettingsUpdate
 
@@ -32627,6 +33386,14 @@ func (a *PackageImportPreview_Manifest_Elements_Item) UnmarshalJSON(b []byte) er
 		delete(object, "bytes")
 	}
 
+	if raw, found := object["executable"]; found {
+		err = json.Unmarshal(raw, &a.Executable)
+		if err != nil {
+			return fmt.Errorf("error reading 'executable': %w", err)
+		}
+		delete(object, "executable")
+	}
+
 	if raw, found := object["files"]; found {
 		err = json.Unmarshal(raw, &a.Files)
 		if err != nil {
@@ -32641,6 +33408,30 @@ func (a *PackageImportPreview_Manifest_Elements_Item) UnmarshalJSON(b []byte) er
 			return fmt.Errorf("error reading 'name': %w", err)
 		}
 		delete(object, "name")
+	}
+
+	if raw, found := object["owner"]; found {
+		err = json.Unmarshal(raw, &a.Owner)
+		if err != nil {
+			return fmt.Errorf("error reading 'owner': %w", err)
+		}
+		delete(object, "owner")
+	}
+
+	if raw, found := object["ref"]; found {
+		err = json.Unmarshal(raw, &a.Ref)
+		if err != nil {
+			return fmt.Errorf("error reading 'ref': %w", err)
+		}
+		delete(object, "ref")
+	}
+
+	if raw, found := object["requires"]; found {
+		err = json.Unmarshal(raw, &a.Requires)
+		if err != nil {
+			return fmt.Errorf("error reading 'requires': %w", err)
+		}
+		delete(object, "requires")
 	}
 
 	if raw, found := object["schema"]; found {
@@ -32693,6 +33484,13 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 		}
 	}
 
+	if a.Executable != nil {
+		object["executable"], err = json.Marshal(a.Executable)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'executable': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -32703,6 +33501,27 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	object["name"], err = json.Marshal(a.Name)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'name': %w", err)
+	}
+
+	if a.Owner != nil {
+		object["owner"], err = json.Marshal(a.Owner)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'owner': %w", err)
+		}
+	}
+
+	if a.Ref != nil {
+		object["ref"], err = json.Marshal(a.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'ref': %w", err)
+		}
+	}
+
+	if a.Requires != nil {
+		object["requires"], err = json.Marshal(a.Requires)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'requires': %w", err)
+		}
 	}
 
 	object["schema"], err = json.Marshal(a.Schema)
@@ -32762,12 +33581,36 @@ func (a *PackageImportPreview_Manifest_Selection) UnmarshalJSON(b []byte) error 
 		delete(object, "agent_ids")
 	}
 
+	if raw, found := object["exclude"]; found {
+		err = json.Unmarshal(raw, &a.Exclude)
+		if err != nil {
+			return fmt.Errorf("error reading 'exclude': %w", err)
+		}
+		delete(object, "exclude")
+	}
+
+	if raw, found := object["roots"]; found {
+		err = json.Unmarshal(raw, &a.Roots)
+		if err != nil {
+			return fmt.Errorf("error reading 'roots': %w", err)
+		}
+		delete(object, "roots")
+	}
+
 	if raw, found := object["scope"]; found {
 		err = json.Unmarshal(raw, &a.Scope)
 		if err != nil {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["types"]; found {
+		err = json.Unmarshal(raw, &a.Types)
+		if err != nil {
+			return fmt.Errorf("error reading 'types': %w", err)
+		}
+		delete(object, "types")
 	}
 
 	if len(object) != 0 {
@@ -32796,10 +33639,31 @@ func (a PackageImportPreview_Manifest_Selection) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.Exclude != nil {
+		object["exclude"], err = json.Marshal(a.Exclude)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'exclude': %w", err)
+		}
+	}
+
+	if a.Roots != nil {
+		object["roots"], err = json.Marshal(a.Roots)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'roots': %w", err)
+		}
+	}
+
 	if a.Scope != nil {
 		object["scope"], err = json.Marshal(a.Scope)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
+	}
+
+	if a.Types != nil {
+		object["types"], err = json.Marshal(a.Types)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'types': %w", err)
 		}
 	}
 
@@ -33066,6 +33930,14 @@ func (a *PackageImportUndoneDetails) UnmarshalJSON(b []byte) error {
 		delete(object, "agent_id")
 	}
 
+	if raw, found := object["failed_ref"]; found {
+		err = json.Unmarshal(raw, &a.FailedRef)
+		if err != nil {
+			return fmt.Errorf("error reading 'failed_ref': %w", err)
+		}
+		delete(object, "failed_ref")
+	}
+
 	if raw, found := object["failed_step"]; found {
 		err = json.Unmarshal(raw, &a.FailedStep)
 		if err != nil {
@@ -33080,6 +33952,22 @@ func (a *PackageImportUndoneDetails) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'leftovers': %w", err)
 		}
 		delete(object, "leftovers")
+	}
+
+	if raw, found := object["reason"]; found {
+		err = json.Unmarshal(raw, &a.Reason)
+		if err != nil {
+			return fmt.Errorf("error reading 'reason': %w", err)
+		}
+		delete(object, "reason")
+	}
+
+	if raw, found := object["removed_items"]; found {
+		err = json.Unmarshal(raw, &a.RemovedItems)
+		if err != nil {
+			return fmt.Errorf("error reading 'removed_items': %w", err)
+		}
+		delete(object, "removed_items")
 	}
 
 	if raw, found := object["removed_with_work"]; found {
@@ -33124,6 +34012,13 @@ func (a PackageImportUndoneDetails) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.FailedRef != nil {
+		object["failed_ref"], err = json.Marshal(a.FailedRef)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'failed_ref': %w", err)
+		}
+	}
+
 	if a.FailedStep != nil {
 		object["failed_step"], err = json.Marshal(a.FailedStep)
 		if err != nil {
@@ -33135,6 +34030,20 @@ func (a PackageImportUndoneDetails) MarshalJSON() ([]byte, error) {
 		object["leftovers"], err = json.Marshal(a.Leftovers)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'leftovers': %w", err)
+		}
+	}
+
+	if a.Reason != nil {
+		object["reason"], err = json.Marshal(a.Reason)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'reason': %w", err)
+		}
+	}
+
+	if a.RemovedItems != nil {
+		object["removed_items"], err = json.Marshal(a.RemovedItems)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'removed_items': %w", err)
 		}
 	}
 
@@ -33413,6 +34322,14 @@ func (a *PackageManifest_Elements_Item) UnmarshalJSON(b []byte) error {
 		delete(object, "bytes")
 	}
 
+	if raw, found := object["executable"]; found {
+		err = json.Unmarshal(raw, &a.Executable)
+		if err != nil {
+			return fmt.Errorf("error reading 'executable': %w", err)
+		}
+		delete(object, "executable")
+	}
+
 	if raw, found := object["files"]; found {
 		err = json.Unmarshal(raw, &a.Files)
 		if err != nil {
@@ -33427,6 +34344,30 @@ func (a *PackageManifest_Elements_Item) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'name': %w", err)
 		}
 		delete(object, "name")
+	}
+
+	if raw, found := object["owner"]; found {
+		err = json.Unmarshal(raw, &a.Owner)
+		if err != nil {
+			return fmt.Errorf("error reading 'owner': %w", err)
+		}
+		delete(object, "owner")
+	}
+
+	if raw, found := object["ref"]; found {
+		err = json.Unmarshal(raw, &a.Ref)
+		if err != nil {
+			return fmt.Errorf("error reading 'ref': %w", err)
+		}
+		delete(object, "ref")
+	}
+
+	if raw, found := object["requires"]; found {
+		err = json.Unmarshal(raw, &a.Requires)
+		if err != nil {
+			return fmt.Errorf("error reading 'requires': %w", err)
+		}
+		delete(object, "requires")
 	}
 
 	if raw, found := object["schema"]; found {
@@ -33479,6 +34420,13 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.Executable != nil {
+		object["executable"], err = json.Marshal(a.Executable)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'executable': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -33489,6 +34437,27 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	object["name"], err = json.Marshal(a.Name)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'name': %w", err)
+	}
+
+	if a.Owner != nil {
+		object["owner"], err = json.Marshal(a.Owner)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'owner': %w", err)
+		}
+	}
+
+	if a.Ref != nil {
+		object["ref"], err = json.Marshal(a.Ref)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'ref': %w", err)
+		}
+	}
+
+	if a.Requires != nil {
+		object["requires"], err = json.Marshal(a.Requires)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'requires': %w", err)
+		}
 	}
 
 	object["schema"], err = json.Marshal(a.Schema)
@@ -33548,12 +34517,36 @@ func (a *PackageManifest_Selection) UnmarshalJSON(b []byte) error {
 		delete(object, "agent_ids")
 	}
 
+	if raw, found := object["exclude"]; found {
+		err = json.Unmarshal(raw, &a.Exclude)
+		if err != nil {
+			return fmt.Errorf("error reading 'exclude': %w", err)
+		}
+		delete(object, "exclude")
+	}
+
+	if raw, found := object["roots"]; found {
+		err = json.Unmarshal(raw, &a.Roots)
+		if err != nil {
+			return fmt.Errorf("error reading 'roots': %w", err)
+		}
+		delete(object, "roots")
+	}
+
 	if raw, found := object["scope"]; found {
 		err = json.Unmarshal(raw, &a.Scope)
 		if err != nil {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["types"]; found {
+		err = json.Unmarshal(raw, &a.Types)
+		if err != nil {
+			return fmt.Errorf("error reading 'types': %w", err)
+		}
+		delete(object, "types")
 	}
 
 	if len(object) != 0 {
@@ -33582,10 +34575,31 @@ func (a PackageManifest_Selection) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if a.Exclude != nil {
+		object["exclude"], err = json.Marshal(a.Exclude)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'exclude': %w", err)
+		}
+	}
+
+	if a.Roots != nil {
+		object["roots"], err = json.Marshal(a.Roots)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'roots': %w", err)
+		}
+	}
+
 	if a.Scope != nil {
 		object["scope"], err = json.Marshal(a.Scope)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
+	}
+
+	if a.Types != nil {
+		object["types"], err = json.Marshal(a.Types)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'types': %w", err)
 		}
 	}
 
