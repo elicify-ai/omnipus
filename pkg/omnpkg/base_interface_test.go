@@ -38,16 +38,16 @@ import (
 // Compile-time use: these assignments fail to compile when a name or a
 // signature of Part 1 changes.
 var (
-	_ func(string) (bool, string)                                                                   = omnpkg.SafeFileName
-	_ func(string) (bool, string)                                                                   = omnpkg.SafePackagePath
-	_ func(omnpkg.ItemKind)                                                                         = omnpkg.RegisterKind
-	_ func() []omnpkg.ItemKind                                                                      = omnpkg.Kinds
-	_ func(string) (omnpkg.ItemKind, bool)                                                          = omnpkg.KindOf
-	_ func(omnpkg.Host, omnpkg.ExportSource, omnpkg.Selection) (*omnpkg.ResolvedSelection, error)   = omnpkg.ResolveSelection
-	_ func([]byte, string, omnpkg.ImportTarget, ...omnpkg.ImportRenames) (*omnpkg.AgentPlan, error) = omnpkg.MapAgentForImport
-	_ func(omnpkg.Host, string, string, int64) (omnpkg.BundleFile, error)                           = omnpkg.CaptureFile
-	_ func(omnpkg.Host, string, []byte, int64) omnpkg.BundleFile                                    = omnpkg.CaptureBytes
-	_ func(string, string) string                                                                   = omnpkg.OwnedSourceID
+	_ func(string) (bool, string)                                                                 = omnpkg.SafeFileName
+	_ func(string) (bool, string)                                                                 = omnpkg.SafePackagePath
+	_ func(omnpkg.ItemKind)                                                                       = omnpkg.RegisterKind
+	_ func() []omnpkg.ItemKind                                                                    = omnpkg.Kinds
+	_ func(string) (omnpkg.ItemKind, bool)                                                        = omnpkg.KindOf
+	_ func(omnpkg.Host, omnpkg.ExportSource, omnpkg.Selection) (*omnpkg.ResolvedSelection, error) = omnpkg.ResolveSelection
+	_ func([]byte, string, omnpkg.ImportTarget, omnpkg.ImportRenames) (*omnpkg.AgentPlan, error)  = omnpkg.MapAgentForImport
+	_ func(omnpkg.Host, string, string, int64) (omnpkg.BundleFile, error)                         = omnpkg.CaptureFile
+	_ func(omnpkg.Host, string, []byte, int64) omnpkg.BundleFile                                  = omnpkg.CaptureBytes
+	_ func(string, string) string                                                                 = omnpkg.OwnedSourceID
 )
 
 // methodSet returns "Name signature" for every method of the interface I.

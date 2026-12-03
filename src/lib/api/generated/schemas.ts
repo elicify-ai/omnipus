@@ -14331,7 +14331,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid).`,
+        description: `The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots).`,
         schema: ErrorResponse,
       },
       {
@@ -14384,7 +14384,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
+        description: `The selection is invalid (export_selection_invalid with details.reason, for example no_roots, too_many_agents above 500, duplicate_root or too_many_roots), the body is not valid JSON, or it has an unknown property.`,
         schema: ErrorResponse,
       },
       {

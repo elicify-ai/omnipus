@@ -37,7 +37,7 @@ func TestS1bExternalImportMapping_UsesTargetWorkerPolicySeed(t *testing.T) {
 			raw, err := json.Marshal(rec)
 			require.NoError(t, err)
 			before := append([]byte(nil), raw...)
-			plan, err := omnpkg.MapAgentForImport(raw, testSourceID, target)
+			plan, err := omnpkg.MapAgentForImport(raw, testSourceID, target, omnpkg.ImportRenames{})
 			require.NoError(t, err)
 			var mapped map[string]any
 			require.NoError(t, json.Unmarshal(plan.Record, &mapped))
