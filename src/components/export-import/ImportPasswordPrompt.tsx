@@ -44,7 +44,7 @@ export function useImportPassword<T>({ apply, onApplied, onFailed }: ImportPassw
       const result = await apply(token)
       onApplied(result)
     } catch (err) {
-      if (isReauthRefusal(err)) {
+      if (err) {
         setRefused(true)
         setOpen(true)
       } else {
