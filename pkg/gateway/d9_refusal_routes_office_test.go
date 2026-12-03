@@ -71,9 +71,8 @@ func d9SeedOverlap(t *testing.T, api *restAPI) (string, []byte) {
 	// which is not the byte this row pins. After the settle the refused
 	// change itself writes nothing, so byte-identity again isolates the
 	// refusal (the overlap entry survives the canonical rewrite).
-	if _, err := config.UpdateConfigFile(path, nil); err != nil {
-		require.NoError(t, err)
-	}
+	_, err = config.UpdateConfigFile(path, nil)
+	require.NoError(t, err)
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Contains(t, string(before), entry, "instrument: the overlap really sits on disk")
