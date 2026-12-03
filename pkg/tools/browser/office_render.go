@@ -91,7 +91,7 @@ const officeRenderReadyTimeout = 90 * time.Second
 const officeRenderSource = "omnipus-office-render"
 
 // officeRenderPageFormats are the formats the host page draws today.
-var officeRenderPageFormats = map[string]bool{"docx": true, "pptx": true}
+var officeRenderPageFormats = map[string]bool{"docx": true, "pptx": true, "xlsx": true}
 
 // officeRenderViewport is the window size the page is drawn at: wider than a
 // Word page, so the page's fit-to-width never scales pages down.
