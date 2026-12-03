@@ -44,8 +44,10 @@ export async function authenticatedBeforeLoad(routeContext: AuthenticatedRouteCo
   const verdict = await checkTokenValidity(validateToken)
   if (verdict === 'unauthorized') {
     console.warn('[auth] Session validation failed (401) — redirecting to login')
-    rememberCurrentLocation()
     forceLogout('expired')
+    // After forceLogout (FR-104 makes it remember the current hash), so the
+    // place this navigation was going to wins.
+    rememberCurrentLocation()
     throw redirect({ to: '/login' })
   }
 }
