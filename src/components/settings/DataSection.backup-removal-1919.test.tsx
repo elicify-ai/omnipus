@@ -21,8 +21,10 @@
  *      pressing either button sends no request at all.
  *   3. Back up everything navigates to /export-import with search
  *      {wizard: 'export', step: 'choose', scope: 'everything'}; Restore from
- *      a backup navigates to /export-import with {wizard: 'import'}
- *      (B7 r3 B7S-01, the base Part 3 target; router spy, exact objects).
+ *      a backup navigates to /export-import with {wizard: 'import',
+ *      mode: 'replace'} (B7 r3 B7S-01; founder Q126 B, 3 Dec 10:54Z: the
+ *      Import page starts with Replace chosen, a front-end default only, CA;
+ *      router spy, exact objects).
  *   4. Platform edition and unknown edition: neither button, no group, no
  *      backup request.
  *   5. B7S-07 (grill B7-11): while the storage counts load or fail, the
@@ -195,12 +197,12 @@ describe('Data & retention — Backup and restore buttons (B7S-01, FR-061 amende
     ])
   })
 
-  it('Restore from a backup opens the Import page on its file step (exact address)', async () => {
+  it('Restore from a backup opens the Import page with Replace pre-chosen (exact address, Q126 B)', async () => {
     await renderSettled()
     fireEvent.click(screen.getByRole('button', { name: RESTORE_BUTTON }))
     expect(navigateSpy).toHaveBeenCalledTimes(1)
     expect(navigateSpy.mock.calls[0]).toEqual([
-      { to: '/export-import', search: { wizard: 'import' } },
+      { to: '/export-import', search: { wizard: 'import', mode: 'replace' } },
     ])
   })
 
@@ -248,7 +250,7 @@ describe('Data & retention — Backup and restore buttons (B7S-01, FR-061 amende
     )
     expect(await screen.findByText('Failed to load the storage counts')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: RESTORE_BUTTON }))
-    expect(navigateSpy.mock.calls).toEqual([[{ to: '/export-import', search: { wizard: 'import' } }]])
+    expect(navigateSpy.mock.calls).toEqual([[{ to: '/export-import', search: { wizard: 'import', mode: 'replace' } }]])
   })
 
   it('unknown edition while the storage counts are loading: no group', async () => {
