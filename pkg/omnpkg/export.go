@@ -67,7 +67,7 @@ func Export(ctx context.Context, src ExportSource, sel Selection, w io.Writer) e
 	if err != nil {
 		return err
 	}
-	leftOut, err := bundleLeftOut(agents)
+	leftOut, err := bundleLeftOut(agents, effectiveTypes(sel, ScopeAgents))
 	if err != nil {
 		return err
 	}

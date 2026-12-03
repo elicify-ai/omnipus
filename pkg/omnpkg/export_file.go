@@ -100,7 +100,7 @@ func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, 
 	if err = refuseCoreAgents(src, sel, rs); err != nil {
 		return nil, err
 	}
-	c, err := collectExport(ctx, h, src, rs)
+	c, err := collectExport(ctx, h, src, rs, effectiveTypes(sel, rs.Scope))
 	if err != nil {
 		return nil, err
 	}
@@ -165,6 +165,15 @@ func refuseCoreAgents(src ExportSource, sel Selection, rs *ResolvedSelection) er
 	return nil
 }
 
+// effectiveTypes is the request's include options as the resolver applies
+// them (r3 I11): given types as given, else the scope's default.
+func effectiveTypes(sel Selection, scope string) []string {
+	if scope == "" {
+		scope = ScopeAgents
+	}
+	return (&resolver{sel: sel, scope: scope}).effectiveTypes()
+}
+
 // exportCapture is everything captured for one export, in bundle order.
 type exportCapture struct {
 	elements []BundleElement
@@ -179,7 +188,7 @@ type exportCapture struct {
 // the resolved order, applies R5 (requires keep only included refs; each
 // excluded item is one excluded_by_user row) and refuses an item no
 // registered kind captures.
-func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSelection) (*exportCapture, error) {
+func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSelection, types []string) (*exportCapture, error) {
 	agents, err := collectAgents(ctx, src, rs.AgentIDs)
 	if err != nil {
 		return nil, err
@@ -189,7 +198,7 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 		c.agentIDs = append(c.agentIDs, a.id)
 	}
 	if len(agents) > 0 {
-		if c.leftOut, err = bundleLeftOut(agents); err != nil {
+		if c.leftOut, err = bundleLeftOut(agents, types); err != nil {
 			return nil, err
 		}
 	}

@@ -61,17 +61,21 @@ func wantLeftOutRow(t *testing.T, rows []omnpkg.LeftOutItem, idx int, typ, reaso
 	}
 }
 
-// b1FixedLeftOut asserts the four rows every agent's review carries, in the
-// spec's order.
+// b1FixedLeftOut asserts the five rows every agent's review carries, in the
+// spec's order (CA rulings 43 (c), 44: the owned-type rows come from the kind
+// registry with the generic text; with no owned kind registered there is one
+// row per include option, knowledge included).
 func b1FixedLeftOut(t *testing.T, rows []omnpkg.LeftOutItem) {
 	t.Helper()
 	wantLeftOutRow(t, rows, 0, "agent_memory", "type_not_exportable",
-		"This agent's memory is not included in this version.", nil)
+		"Not included in this export: Memory.", nil)
 	wantLeftOutRow(t, rows, 1, "session", "type_not_exportable",
 		"This agent's chats are not included.", nil)
 	wantLeftOutRow(t, rows, 2, "work_files", "type_not_exportable",
-		"Workspace files are not included.", nil)
-	wantLeftOutRow(t, rows, 3, "team", "not_carried",
+		"Not included in this export: Workspace files.", nil)
+	wantLeftOutRow(t, rows, 3, "knowledge", "type_not_exportable",
+		"Not included in this export: Knowledge.", nil)
+	wantLeftOutRow(t, rows, 4, "team", "not_carried",
 		"Team membership and delegation lines are not included. On import the agent joins the workspace you choose, with no delegation lines.", nil)
 }
 
@@ -166,7 +170,7 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 		}
 		require.Equal(t, total, el.Bytes, "element bytes is the sum of its file sizes")
 
-		require.Len(t, plan.LeftOut, 4, "only the four fixed rows for an agent with no skills/connectors")
+		require.Len(t, plan.LeftOut, 5, "only the five fixed rows for an agent with no skills/connectors")
 		b1FixedLeftOut(t, plan.LeftOut)
 		require.Empty(t, plan.NeedsSecrets, "no secrets to enter again for D1-1")
 		b1FreeTextDisclosure(t, plan.Disclosures)
@@ -190,12 +194,12 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 		require.Equal(t, []string{recordPath(testSourceID), soulPath(testSourceID)},
 			paths, "no AGENT.md when none is stored")
 
-		require.Len(t, plan.LeftOut, 6, "four fixed rows + skill + connector")
+		require.Len(t, plan.LeftOut, 7, "five fixed rows + skill + connector")
 		b1FixedLeftOut(t, plan.LeftOut)
-		wantLeftOutRow(t, plan.LeftOut, 4, "skill", "type_not_exportable",
+		wantLeftOutRow(t, plan.LeftOut, 5, "skill", "type_not_exportable",
 			"Skills are not included. The agent keeps their names; the other install uses a skill with the same name if it has one.",
 			[]string{"research", "Summarize"})
-		wantLeftOutRow(t, plan.LeftOut, 5, "connector", "not_restored",
+		wantLeftOutRow(t, plan.LeftOut, 6, "connector", "not_restored",
 			"Connector names travel inside the agent's settings, but no connector settings or secrets are included, and the assignments are not restored on import. Assign connectors again after import.",
 			[]string{"github"})
 		require.Empty(t, plan.NeedsSecrets, "connector names are not needs_secrets")
@@ -211,7 +215,7 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 			paths = append(paths, f.Path)
 		}
 		require.Equal(t, []string{recordPath(testSourceID2), soulPath(testSourceID2)}, paths)
-		require.Len(t, plan.LeftOut, 4, "only the fixed rows")
+		require.Len(t, plan.LeftOut, 5, "only the fixed rows")
 	})
 
 	t.Run("D1-4 external worker: no SOUL.md, runtime rows, executor secrets", func(t *testing.T) {
@@ -240,14 +244,14 @@ func TestPlanExport_LeftOutRulesPerKind(t *testing.T) {
 		// exactly three runtime rows — program path, env override values, and
 		// extra command-line arguments (CHECK F03: the count was 8 in the RED
 		// pack; the spec enumerates 4 + 3 = 7, so the count follows the spec).
-		require.Len(t, plan.LeftOut, 7, "four fixed rows + program path + env override values + extra CLI arguments")
+		require.Len(t, plan.LeftOut, 8, "five fixed rows + program path + env override values + extra CLI arguments")
 		b1FixedLeftOut(t, plan.LeftOut)
-		wantLeftOutRow(t, plan.LeftOut, 4, "agent_setting", "host_path",
+		wantLeftOutRow(t, plan.LeftOut, 5, "agent_setting", "host_path",
 			"The program path is not included. The other install uses its own setting for this tool.", nil)
-		wantLeftOutRow(t, plan.LeftOut, 5, "agent_setting", "secret_value",
+		wantLeftOutRow(t, plan.LeftOut, 6, "agent_setting", "secret_value",
 			"Environment override values are not included. Enter them again after import.",
 			[]string{"API_TOKEN", "REGION"})
-		wantLeftOutRow(t, plan.LeftOut, 6, "agent_setting", "secret_value",
+		wantLeftOutRow(t, plan.LeftOut, 7, "agent_setting", "secret_value",
 			"Extra command-line arguments are not included. Enter them again after import.", nil)
 
 		require.Len(t, plan.NeedsSecrets, 2, "both removed environment names are needs_secrets")
