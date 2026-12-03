@@ -135,17 +135,22 @@ function openTaskRun(workspaceId: string, taskId: string, runId: string, session
   const openTask = () => {
     if (sameUser()) openTaskOrPlan({ workspaceId, taskId }, navigate)
   }
-  fetchTaskRuns(taskId)
-    .then((runs) => {
-      const run = runs.find((r) => r.run_id === runId)
-      if (!run) return openTask()
-      return fetchSessionDetail(sessionId).then(() => {
-        if (!sameUser()) return
-        leaveOverlaySidebar()
-        void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
-      })
-    })
-    .catch(() => openTask())
+  const openRun = () => {
+    if (!sameUser()) return
+    leaveOverlaySidebar()
+    void navigate({ to: '/sessions/$sessionId', params: { sessionId } })
+  }
+  // Round 9 N3: only a gone run (not in the task's run history, its chat
+  // 404, or the task itself 404, where the Tasks panel then says "This task
+  // no longer exists.") falls back to the task, as §7.6 line 692 allows. Any
+  // other failure (a 500, the network) is not "gone": the run's chat opens
+  // and its screen shows its own load error, as for a chat target (line 691,
+  // openAfterCheck), so the failure stays visible.
+  const onLookupFailed = (err: unknown) => (isGone(err) ? openTask() : openRun())
+  fetchTaskRuns(taskId).then((runs) => {
+    if (!runs.some((r) => r.run_id === runId)) return openTask()
+    fetchSessionDetail(sessionId).then(openRun, onLookupFailed)
+  }, onLookupFailed)
 }
 
 /**

@@ -3,6 +3,7 @@
 import { ApiError, isApiError as isApiErrorFn, isPlantedCookieClearedError } from '../api-error'
 import { maybeDevToast } from '../dev-toast'
 import { logError } from '../telemetry'
+import { getAccountEpoch } from '../accountEpoch'
 import type { ZodType } from 'zod'
 
 // ── Schema validation error ────────────────────────────────────────────────────
@@ -188,18 +189,28 @@ function isCsrfFailureBody(body: string | undefined): boolean {
  * Shared by request() (JSON calls) and the two multipart raw-fetch call
  * sites (uploadFiles, transcribeAudio) so the recovery logic isn't
  * duplicated three times.
+ *
+ * #1604 S1-R7-2 (founder-decided, landing 1): the replay belongs to the
+ * signed-in user the call started for. The retry re-sends with the cookies
+ * of whoever is signed in at that moment, so if the user signed out (and
+ * someone else may have signed in) before the replay, the replay is dropped
+ * and the original CSRF failure is returned: the change is not applied for
+ * anyone, and the caller never sees a silent success.
  */
 export async function withCsrfRetry<T>(attempt: () => Promise<T>): Promise<T> {
+  const account = getAccountEpoch()
   try {
     return await attempt()
   } catch (err) {
     if (isApiErrorFn(err) && err.status === 403 && isCsrfFailureBody(err.body)) {
+      if (getAccountEpoch() !== account) throw err
       try {
         await performRequest('/state', undefined, undefined)
       } catch {
         // Best-effort re-mint trigger — proceed to retry regardless of
         // whether the GET itself succeeded.
       }
+      if (getAccountEpoch() !== account) throw err
       return await attempt()
     }
     throw err
