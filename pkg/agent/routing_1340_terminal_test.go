@@ -16,7 +16,12 @@ func TestRouting1340_TypedBadModelSurvivesWithoutBody(t *testing.T) {
 	// Once the routing classifier made the decision, a later consumer must
 	// not require the response body to classify the same typed failure.
 	llm := TranslateTurnError(&providers.FailoverError{Reason: "bad_model", Provider: "openrouter", Model: "missing", Status: 400})
-	const want = "Model missing is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+	// §13.2 (landing 2): the terminal bad_model line is the catalogue
+	// sentence (wording 2026-10-22, 658b29903) — no body arrived, so the plain
+	// form applies. Brief 14 A.
+	want := strings.ReplaceAll(strings.ReplaceAll(
+		generated.LLMErrorProviderMessages["bad_model"],
+		"{provider}", providers.DisplayName("openrouter")), "{model}", "missing")
 	if llm.Code != LLMErrorCode("bad_model") || llm.Message != want || llm.Retryable || !llm.ProviderMessage {
 		t.Fatalf("typed bad_model lost: %+v; want %q", llm, want)
 	}

@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -317,6 +318,15 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	require.NoError(t, al.PrimeSessionImminentForTest(sessionA))
 	require.NoError(t, al.PrimeSessionImminentForTest(sessionB))
 
+	// I-b ruling (brief 12 W9): hub-only delivery — the Stop line goes to
+	// tabs that OPENED the chat. The stopping connection never opened chat A
+	// (an unregistered session cannot be attached — chat_presence.go), so the
+	// pack opens chat A on a second tab of the same user and expects the line
+	// there; the stopping tab itself must receive none.
+	tab := makeTestConn()
+	tab.userID = "stop-notice-test-user"
+	bindTestConnToSession(handler, sessionA, sessionA, tab)
+
 	// Step 1: cancel A — arms a latch, Armed:true. Read exactly one frame
 	// (the "graceful" ack); this succeeds without ever hitting conn's read
 	// deadline, so conn's read state stays clean for the later read in step 4
@@ -351,7 +361,7 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	// cancel_stage claiming progress, no terminal chat error. The expiry
 	// path's own log is the instrument check: it proves the hook really
 	// fired, so a silent window cannot pass as success.
-	var honestTexts []string
+	var stopperLines []string
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		conn.SetReadDeadline(deadline) // errcheck rationale (out of errcheck scope; kept as documentation): test websocket conn deadline; a failure here only affects test timing, not correctness
@@ -365,17 +375,9 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 		}
 		switch f.Type {
 		case "system_line":
-			var line struct {
-				SessionId string `json:"session_id"`
-				Line      *struct {
-					Text string `json:"text"`
-				} `json:"line"`
-			}
-			require.NoError(t, json.Unmarshal(raw, &line), "the latch line decodes")
-			require.NotNil(t, line.Line, "the latch line carries its content")
-			require.Equal(t, sessionA, line.SessionId,
-				"the line opens the chat it concerns — session A, not B")
-			honestTexts = append(honestTexts, line.Line.Text)
+			// I-b: the line goes to the tab that OPENED chat A — never to the
+			// connection that only pressed Stop on the never-registered chat.
+			stopperLines = append(stopperLines, f.SessionID)
 		case "notification_created":
 			var notice generated.NotificationCreatedFrame
 			require.NoError(t, json.Unmarshal(raw, &notice), "the frame decodes")
@@ -394,7 +396,39 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 				"a stop outcome is never a terminal chat error, got %q", f.Body)
 		}
 	}
-	require.NotEmpty(t, honestTexts, "the expired latch must still reach its person in chat A (§11.2)")
+	// The opened tab receives exactly the honest latch line (§11.2, D68).
+	var honestTexts []string
+	tabDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(tabDeadline) && len(honestTexts) == 0 {
+		for _, raw := range strings.Split(drainConnFrames(tab), "\n") {
+			raw = strings.TrimSpace(raw)
+			if raw == "" {
+				continue
+			}
+			var line struct {
+				Type      string `json:"type"`
+				SessionId string `json:"session_id"`
+				Line      *struct {
+					Text string `json:"text"`
+				} `json:"line"`
+			}
+			if json.Unmarshal([]byte(raw), &line) != nil {
+				continue
+			}
+			if line.Type != "system_line" || line.Line == nil {
+				continue
+			}
+			require.Equal(t, sessionA, line.SessionId,
+				"the line opens the chat it concerns — session A, not B")
+			honestTexts = append(honestTexts, line.Line.Text)
+		}
+		if len(honestTexts) == 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	require.Empty(t, stopperLines,
+		"I-b: the connection that only pressed Stop on the never-registered chat receives no line")
+	require.NotEmpty(t, honestTexts, "the expired latch must still reach its person in chat A (§11.2) — the opened tab")
 	require.Len(t, honestTexts, 1, "the same expiry produces exactly one line (no coalescing, but also no dupe)")
 	assert.Equal(t, stopLineLatch, honestTexts[0],
 		"§13.2: the latch line is the frozen sentence — the honest did-not-take-effect wording of the new carrier")

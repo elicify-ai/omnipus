@@ -255,8 +255,10 @@ func TestNotificationCentreContract_KindAndFailureReason(t *testing.T) {
 	mustPassComponent(t, "FailureReason", "connection_refused")
 	mustFailComponent(t, "FailureReason", "network", "not a failure reason")
 	require.True(t, NotificationKind("goal_paused").Valid())
-	require.True(t, NotificationKind("stop_notice").Valid(),
-		"§1.6: stop_notice keeps working as today until landing 2 — it stays in the contract enum")
+	// D68 (landing 2): stop_notice is REMOVED from the centre — its outcomes
+	// are §11.2 system lines in the chat where Stop was pressed. Brief 14 A.
+	require.False(t, NotificationKind("stop_notice").Valid(),
+		"D68: landing 2 removed stop_notice from the contract enum — a Stop outcome is a §11.2 system line, never a centre kind")
 }
 
 func centrePreferences() map[string]any {

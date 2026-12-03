@@ -171,7 +171,13 @@ func TestSettingsNeutralVoice1857(t *testing.T) {
 // ─── R1: live frame and reloaded frame agree ────────────────────────────────
 
 func TestReplayMatchesLiveAssembledSentence1857(t *testing.T) {
-	facts := map[string]string{"cli": "Claude Code", "model": "test-model-1857", "n": "7", "minutes": "3"}
+	facts := map[string]string{
+		"cli": "Claude Code", "model": "test-model-1857", "n": "7", "minutes": "3",
+		// §13.2 (landing 2): the variant tables add these slots — brief 14 A.
+		"provider": "OpenRouter", "host": "openrouter.ai",
+		"reason": "connection refused", "fix": "retry in a moment",
+		"provider_says": "the model is overloaded",
+	}
 
 	type sentence struct{ code, variant, text string }
 	var all []sentence

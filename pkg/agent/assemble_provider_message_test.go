@@ -162,10 +162,15 @@ func TestChannelReplyTranslator_FactsAware_DG8(t *testing.T) {
 		t.Fatalf("code = %q, want %q (DG-8, B-1 scenario)", llm.Code, CodeQuotaBilling)
 	}
 	// Both candidates failed billing; the last failing attempt is the
-	// fallback (anthropic) — the sentence names it.
-	want := templateWith("quota_billing", "anthropic")
+	// fallback (anthropic) — the sentence names it. §13.2 (landing 2): the
+	// provider's own message was received, so the QUOTED catalogue form
+	// applies. Brief 14 A.
+	want := strings.ReplaceAll(
+		generated.LLMErrorProviderMessagesQuoted["quota_billing"],
+		"{provider}", providers.DisplayName("anthropic"))
+	want = strings.ReplaceAll(want, "{provider_says}", "insufficient credits")
 	if llm.Message != want {
-		t.Fatalf("message = %q, want the §6 sentence naming the failing attempt: %q (DG-8/C-16)", llm.Message, want)
+		t.Fatalf("message = %q, want the §13.2 quoted quota_billing sentence naming the failing attempt: %q (DG-8/C-16)", llm.Message, want)
 	}
 	if llm.Retryable {
 		t.Fatal("retryable = true, want false (B-1: no auto-retry for billing)")
