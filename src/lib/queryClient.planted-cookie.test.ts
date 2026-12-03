@@ -26,7 +26,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { handleAuthError } from './queryClient'
 import { ApiError } from './api-error'
 
-vi.mock('@/lib/authLogout', () => ({ forceLogout: vi.fn() }))
+// Partial mock: keep the real module's other exports (FR-097 window (b)
+// added setSignInCheckPending/useSignInCheckPending, which queryClient.ts
+// calls on every 401 recheck — a forceLogout-only factory breaks them).
+vi.mock('@/lib/authLogout', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/authLogout')>()
+  return { ...actual, forceLogout: vi.fn() }
+})
 vi.mock('@/routes/authValidation', () => ({
   checkTokenValidity: vi.fn(),
   // queryClient imports resetTokenValidationCache for its recheck dedup.

@@ -53,9 +53,17 @@ import { ApiError } from './api'
 
 // ── Mock the shared forced-logout helper ─────────────────────────────────────
 const mockForceLogout = vi.fn()
-vi.mock('./authLogout', () => ({
-  forceLogout: (...args: unknown[]) => mockForceLogout(...args),
-}))
+// Partial mock: the real module's other exports stay real (FR-097 window (b)
+// added setSignInCheckPending/useSignInCheckPending, which queryClient.ts's
+// _recheckSessionValidity calls — a mock factory that lists only forceLogout
+// makes those imports undefined and every 401 path throws).
+vi.mock('./authLogout', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./authLogout')>()
+  return {
+    ...actual,
+    forceLogout: (...args: unknown[]) => mockForceLogout(...args),
+  }
+})
 
 // ── Mock the session-confirmation call (the seam this fix adds) ──────────────
 const mockCheckTokenValidity = vi.fn()

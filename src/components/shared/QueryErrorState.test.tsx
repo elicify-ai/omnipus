@@ -8,9 +8,19 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 
 const mockIsForceLoggingOut = vi.fn().mockReturnValue(false)
-vi.mock('@/lib/authLogout', () => ({
-  isForceLoggingOut: () => mockIsForceLoggingOut(),
-}))
+// Partial mock: the real module's other exports stay real (FR-097 window (b)
+// added setSignInCheckPending/useSignInCheckPending — queryClient and the
+// sign-in recheck import them through this same module, so dropping them
+// from the factory breaks every consumer).
+vi.mock('@/lib/authLogout', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/authLogout')>()
+  return {
+    ...actual,
+    // forceLogout must never really run in a component test (it hard-redirects).
+    forceLogout: vi.fn(),
+    isForceLoggingOut: () => mockIsForceLoggingOut(),
+  }
+})
 
 import { QueryErrorState } from './QueryErrorState'
 
