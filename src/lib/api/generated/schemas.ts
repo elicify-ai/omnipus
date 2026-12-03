@@ -2699,6 +2699,106 @@ type MailAttachmentSaveResponse = {
   audit_status: "recorded" | "disabled" | "failed";
   warning_code: "audit_write_failed" | null;
 };
+type PackageExportRequest = {
+  scope?: ("agents" | "pick" | "workspace" | "everything") | undefined;
+  agent_ids: Array<string>;
+  plan_id?: string | undefined;
+  roots?: Array<PackageElementRef> | undefined;
+  exclude?: Array<PackageElementRef> | undefined;
+  types?: Array<"memory" | "knowledge" | "files"> | undefined;
+};
+type PackageElementRef = {
+  type: string;
+  id: string;
+};
+type PackageExportPlanRequest = {
+  scope: "agents" | "pick" | "workspace" | "everything";
+  agent_ids: Array<string>;
+  roots?: Array<PackageElementRef> | undefined;
+  exclude?: Array<PackageElementRef> | undefined;
+  types?: Array<"memory" | "knowledge" | "files"> | undefined;
+};
+type PackageExportPlan = {
+  plan_id: string;
+  created_at: string;
+  expires_at: string;
+  scope: "agents" | "pick" | "workspace" | "everything";
+  elements: Array<{
+    type: string;
+    source_id: string;
+    name: string;
+    kind: "main" | "worker" | "external_worker";
+    files: Array<{
+      path: string;
+      size: number;
+    }>;
+    bytes: number;
+  }>;
+  left_out: Array<{
+    type: string;
+    reason: string;
+    message: string;
+    items?: Array<string> | undefined;
+    source_id?: string | undefined;
+    ref?: string | undefined;
+    exclude_effect?: string | undefined;
+  }>;
+  needs_secrets: Array<{
+    name: string;
+    used_by: string;
+    kind: string;
+    used_by_ref?: string | undefined;
+  }>;
+  disclosures: Array<{
+    code: string;
+    message: string;
+    items?: Array<string> | undefined;
+    refs?: Array<string> | undefined;
+  }>;
+  file_name: string;
+  items?: Array<PackageItemRow> | undefined;
+  size_estimate_bytes?: number | undefined;
+  entry_count?: number | undefined;
+};
+type PackageItemRow = {
+  ref: string;
+  kind: string;
+  kind_label: string;
+  source_id: string;
+  name: string;
+  action: "export" | "add" | "replace" | "merge" | "removed" | "restore";
+  agent_kind?: ("main" | "worker" | "external_worker") | undefined;
+  owner?: string | undefined;
+  proposed_name?: string | undefined;
+  final_name?: string | undefined;
+  renamed?: boolean | undefined;
+  new_id?: string | undefined;
+  workspace_id?: string | undefined;
+  target_id?: string | undefined;
+  target_name?: string | undefined;
+  target_choices?:
+    | Array<{
+        id: string;
+        name: string;
+      }>
+    | undefined;
+  bytes?: number | undefined;
+  files?:
+    | Array<{
+        path: string;
+        size: number;
+      }>
+    | undefined;
+  file_count?: number | undefined;
+  counts?: {} | undefined;
+  details?: Array<string> | undefined;
+  required_by?: Array<string> | undefined;
+  requires?: Array<string> | undefined;
+  secret_names?: Array<string> | undefined;
+  address_check?: boolean | undefined;
+  open_target?: ("agent" | "workspace" | "skills" | "mcp_servers") | undefined;
+  exclude_effect?: string | undefined;
+};
 type PackageImportPreview = {
   staging_id: string;
   expires_at: string;
@@ -2714,10 +2814,13 @@ type PackageImportPreview = {
     type: string;
     source_id: string;
     name?: string | undefined;
+    ref?: string | undefined;
+    reason?: string | undefined;
   }>;
   warnings: Array<{
     code: string;
     element_source_id?: string | undefined;
+    ref?: string | undefined;
     message: string;
     items?: Array<string> | undefined;
   }>;
@@ -2725,12 +2828,25 @@ type PackageImportPreview = {
     name: string;
     used_by: string;
     kind: string;
+    used_by_ref?: string | undefined;
   }>;
+  items?: Array<PackageItemRow> | undefined;
+  needs_target_workspace?: boolean | undefined;
+  disclosures?:
+    | Array<{
+        code: string;
+        message: string;
+        items?: Array<string> | undefined;
+        refs?: Array<string> | undefined;
+      }>
+    | undefined;
+  mode?: ("new" | "replace" | "merge") | undefined;
+  plan_digest?: string | undefined;
 };
 type PackageManifest = {
   format: "omnpkg";
   format_version: number;
-  scope: "workspace" | "system" | "custom" | "agents";
+  scope: "workspace" | "system" | "custom" | "agents" | "pick" | "everything";
   elements: Array<
     {
       type: string;
@@ -2739,6 +2855,10 @@ type PackageManifest = {
       name: string;
       files: Array<string>;
       bytes?: number | undefined;
+      ref?: string | undefined;
+      owner?: string | undefined;
+      requires?: Array<string> | undefined;
+      executable?: Array<string> | undefined;
     } & {
       [key: string]: any;
     }
@@ -2752,6 +2872,7 @@ type PackageManifest = {
     name: string;
     used_by: string;
     kind: string;
+    used_by_ref?: string | undefined;
   }>;
   left_out?:
     | Array<{
@@ -2760,6 +2881,7 @@ type PackageManifest = {
         message: string;
         items?: Array<string> | undefined;
         source_id?: string | undefined;
+        ref?: string | undefined;
       }>
     | undefined;
   selection?:
@@ -2767,6 +2889,9 @@ type PackageManifest = {
         {
           scope: string;
           agent_ids: Array<string>;
+          roots: Array<string>;
+          exclude: Array<string>;
+          types: Array<string>;
         } & {
           [key: string]: any;
         }
@@ -2775,12 +2900,58 @@ type PackageManifest = {
 } & {
   [key: string]: any;
 };
+type PackageImportApplyRequest = {
+  mode: "replace" | "merge" | "new";
+  workspace_id?: string | undefined;
+  plan_digest?: string | undefined;
+  decisions?: Array<PackageImportDecision> | undefined;
+};
+type PackageImportDecision = {
+  ref: string;
+  action: "add" | "replace" | "merge";
+  target_id?: string | undefined;
+};
+type PackageImportResult = {
+  mode: "replace" | "merge" | "new";
+  created: Array<{
+    type: string;
+    source_id: string;
+    new_id: string;
+    name: string;
+    workspace_id: string;
+  }>;
+  warnings: Array<{
+    code: string;
+    element_source_id?: string | undefined;
+    message: string;
+    items?: Array<string> | undefined;
+  }>;
+  needs_secrets: Array<{
+    name: string;
+    used_by: string;
+    kind: string;
+  }>;
+  activation: "active" | "pending";
+  activation_message?: string | undefined;
+  items?: Array<PackageItemRow> | undefined;
+  disclosures?:
+    | Array<{
+        code: string;
+        message: string;
+        items?: Array<string> | undefined;
+        refs?: Array<string> | undefined;
+      }>
+    | undefined;
+};
 type PackageImportUndoneDetails = {
   staging_id: string;
   removed_with_work?: Array<PackageImportRemovedAgent> | undefined;
   leftovers?: Array<string> | undefined;
   failed_step?: string | undefined;
   agent_id?: string | undefined;
+  removed_items?: Array<PackageItemRow> | undefined;
+  failed_ref?: string | undefined;
+  reason?: string | undefined;
 } & {
   [key: string]: any;
 };
@@ -2792,6 +2963,21 @@ type PackageImportRemovedAgent = {
   tasks_unassigned: number;
   workspaces_updated: number;
   delegation_lines_removed: number;
+};
+type PackageImportPlanRequest = {
+  mode: "new" | "replace" | "merge";
+  decisions?: Array<PackageImportDecision> | undefined;
+};
+type PackageImportUndoResult = {
+  staging_id: string;
+  removed_items: Array<PackageItemRow>;
+  kept_items: Array<{
+    ref: string;
+    kind: string;
+    name: string;
+    target_id?: string | undefined;
+    reason: "changed_since_import";
+  }>;
 };
 type OperationResult = {
   success: boolean;
@@ -5980,18 +6166,68 @@ export const CredentialSetRequest = z.object({
 export const CredentialRotateRequest = z.object({
   new_passphrase: z.string().min(1),
 });
-export const PackageExportRequest = z.object({
-  agent_ids: z.array(z.string()),
+export const PackageElementRef: z.ZodType<PackageElementRef> = z.object({
+  type: z.string().regex(/^[a-z][a-z_]{0,31}$/),
+  id: z.string().min(1).max(512),
 });
-export const PackageExportPlanRequest = z.object({
-  scope: z.literal("agents"),
+export const PackageExportRequest: z.ZodType<PackageExportRequest> = z.object({
+  scope: z.enum(["agents", "pick", "workspace", "everything"]).optional(),
   agent_ids: z.array(z.string()),
+  plan_id: z.string().uuid().optional(),
+  roots: z.array(PackageElementRef).max(500).optional(),
+  exclude: z.array(PackageElementRef).max(500).optional(),
+  types: z.array(z.enum(["memory", "knowledge", "files"])).optional(),
 });
-export const PackageExportPlan = z.object({
+export const PackageExportPlanRequest: z.ZodType<PackageExportPlanRequest> =
+  z.object({
+    scope: z.enum(["agents", "pick", "workspace", "everything"]),
+    agent_ids: z.array(z.string()),
+    roots: z.array(PackageElementRef).max(500).optional(),
+    exclude: z.array(PackageElementRef).max(500).optional(),
+    types: z.array(z.enum(["memory", "knowledge", "files"])).optional(),
+  });
+export const PackageItemRow: z.ZodType<PackageItemRow> = z.object({
+  ref: z.string(),
+  kind: z.string(),
+  kind_label: z.string(),
+  source_id: z.string(),
+  name: z.string(),
+  action: z.enum(["export", "add", "replace", "merge", "removed", "restore"]),
+  agent_kind: z.enum(["main", "worker", "external_worker"]).optional(),
+  owner: z.string().optional(),
+  proposed_name: z.string().optional(),
+  final_name: z.string().optional(),
+  renamed: z.boolean().optional(),
+  new_id: z.string().optional(),
+  workspace_id: z.string().optional(),
+  target_id: z.string().optional(),
+  target_name: z.string().optional(),
+  target_choices: z
+    .array(z.object({ id: z.string(), name: z.string() }))
+    .max(20)
+    .optional(),
+  bytes: z.number().int().gte(0).optional(),
+  files: z
+    .array(z.object({ path: z.string(), size: z.number().int().gte(0) }))
+    .max(200)
+    .optional(),
+  file_count: z.number().int().gte(0).optional(),
+  counts: z.record(z.number().int().gte(0)).optional(),
+  details: z.array(z.string()).max(20).optional(),
+  required_by: z.array(z.string()).optional(),
+  requires: z.array(z.string()).optional(),
+  secret_names: z.array(z.string()).optional(),
+  address_check: z.boolean().optional(),
+  open_target: z
+    .enum(["agent", "workspace", "skills", "mcp_servers"])
+    .optional(),
+  exclude_effect: z.string().min(1).max(300).optional(),
+});
+export const PackageExportPlan: z.ZodType<PackageExportPlan> = z.object({
   plan_id: z.string().uuid(),
   created_at: z.string().datetime({ offset: true }),
   expires_at: z.string().datetime({ offset: true }),
-  scope: z.literal("agents"),
+  scope: z.enum(["agents", "pick", "workspace", "everything"]),
   elements: z.array(
     z.object({
       type: z.string(),
@@ -6009,19 +6245,43 @@ export const PackageExportPlan = z.object({
       message: z.string(),
       items: z.array(z.string()).optional(),
       source_id: z.string().optional(),
+      ref: z.string().optional(),
+      exclude_effect: z.string().min(1).max(300).optional(),
     })
   ),
   needs_secrets: z.array(
-    z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
+    z.object({
+      name: z.string(),
+      used_by: z.string(),
+      kind: z.string(),
+      used_by_ref: z.string().optional(),
+    })
   ),
-  disclosures: z.array(z.object({ code: z.string(), message: z.string() })),
+  disclosures: z.array(
+    z.object({
+      code: z.string(),
+      message: z.string(),
+      items: z.array(z.string()).optional(),
+      refs: z.array(z.string()).optional(),
+    })
+  ),
   file_name: z.string(),
+  items: z.array(PackageItemRow).optional(),
+  size_estimate_bytes: z.number().int().gte(0).optional(),
+  entry_count: z.number().int().gte(0).optional(),
 });
 export const PackageManifest: z.ZodType<PackageManifest> = z
   .object({
     format: z.literal("omnpkg"),
     format_version: z.number().int().gte(1),
-    scope: z.enum(["workspace", "system", "custom", "agents"]),
+    scope: z.enum([
+      "workspace",
+      "system",
+      "custom",
+      "agents",
+      "pick",
+      "everything",
+    ]),
     elements: z.array(
       z
         .object({
@@ -6031,6 +6291,10 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
           name: z.string(),
           files: z.array(z.string()),
           bytes: z.number().int().gte(0).optional(),
+          ref: z.string().optional(),
+          owner: z.string().optional(),
+          requires: z.array(z.string()).optional(),
+          executable: z.array(z.string()).optional(),
         })
         .passthrough()
     ),
@@ -6045,7 +6309,12 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
     created_at: z.string().datetime({ offset: true }),
     includes_sessions: z.boolean(),
     needs_secrets: z.array(
-      z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
+      z.object({
+        name: z.string(),
+        used_by: z.string(),
+        kind: z.string(),
+        used_by_ref: z.string().optional(),
+      })
     ),
     left_out: z
       .array(
@@ -6055,11 +6324,18 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
           message: z.string(),
           items: z.array(z.string()).optional(),
           source_id: z.string().optional(),
+          ref: z.string().optional(),
         })
       )
       .optional(),
     selection: z
-      .object({ scope: z.string(), agent_ids: z.array(z.string()) })
+      .object({
+        scope: z.string(),
+        agent_ids: z.array(z.string()),
+        roots: z.array(z.string()),
+        exclude: z.array(z.string()),
+        types: z.array(z.string()),
+      })
       .partial()
       .passthrough()
       .optional(),
@@ -6083,25 +6359,63 @@ export const PackageImportPreview: z.ZodType<PackageImportPreview> = z.object({
       type: z.string(),
       source_id: z.string(),
       name: z.string().optional(),
+      ref: z.string().optional(),
+      reason: z.string().optional(),
     })
   ),
   warnings: z.array(
     z.object({
       code: z.string(),
       element_source_id: z.string().optional(),
+      ref: z.string().optional(),
       message: z.string(),
       items: z.array(z.string()).optional(),
     })
   ),
   needs_secrets: z.array(
-    z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
+    z.object({
+      name: z.string(),
+      used_by: z.string(),
+      kind: z.string(),
+      used_by_ref: z.string().optional(),
+    })
   ),
+  items: z.array(PackageItemRow).optional(),
+  needs_target_workspace: z.boolean().optional(),
+  disclosures: z
+    .array(
+      z.object({
+        code: z.string(),
+        message: z.string(),
+        items: z.array(z.string()).optional(),
+        refs: z.array(z.string()).optional(),
+      })
+    )
+    .optional(),
+  mode: z.enum(["new", "replace", "merge"]).optional(),
+  plan_digest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
 });
-export const PackageImportApplyRequest = z.object({
-  mode: z.enum(["replace", "merge", "new"]),
-  workspace_id: z.string().optional(),
-});
-export const PackageImportResult = z.object({
+export const PackageImportDecision: z.ZodType<PackageImportDecision> = z.object(
+  {
+    ref: z.string().min(3).max(545),
+    action: z.enum(["add", "replace", "merge"]),
+    target_id: z.string().min(1).max(512).optional(),
+  }
+);
+export const PackageImportApplyRequest: z.ZodType<PackageImportApplyRequest> =
+  z.object({
+    mode: z.enum(["replace", "merge", "new"]),
+    workspace_id: z.string().optional(),
+    plan_digest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    decisions: z.array(PackageImportDecision).max(2000).optional(),
+  });
+export const PackageImportResult: z.ZodType<PackageImportResult> = z.object({
   mode: z.enum(["replace", "merge", "new"]),
   created: z.array(
     z.object({
@@ -6125,7 +6439,81 @@ export const PackageImportResult = z.object({
   ),
   activation: z.enum(["active", "pending"]),
   activation_message: z.string().optional(),
+  items: z.array(PackageItemRow).optional(),
+  disclosures: z
+    .array(
+      z.object({
+        code: z.string(),
+        message: z.string(),
+        items: z.array(z.string()).optional(),
+        refs: z.array(z.string()).optional(),
+      })
+    )
+    .optional(),
 });
+export const PackageImportUndoResult: z.ZodType<PackageImportUndoResult> =
+  z.object({
+    staging_id: z.string(),
+    removed_items: z.array(PackageItemRow),
+    kept_items: z.array(
+      z.object({
+        ref: z.string(),
+        kind: z.string(),
+        name: z.string(),
+        target_id: z.string().optional(),
+        reason: z.literal("changed_since_import"),
+      })
+    ),
+  });
+export const PackageCatalog = z.object({
+  scopes: z.array(
+    z.object({
+      scope: z.enum(["agents", "pick", "workspace", "everything"]),
+      label: z.string(),
+      available: z.boolean(),
+      unavailable_reason: z.string().optional(),
+    })
+  ),
+  kinds: z.array(
+    z.object({
+      kind: z.string(),
+      label_one: z.string(),
+      label_many: z.string(),
+      available: z.boolean(),
+      unavailable_reason: z.string().optional(),
+    })
+  ),
+  items: z.array(
+    z.object({
+      ref: z.string(),
+      kind: z.string(),
+      id: z.string(),
+      name: z.string(),
+      exportable: z.boolean(),
+      reason: z.string().optional(),
+      agent_kind: z.enum(["main", "worker", "external_worker"]).optional(),
+      requires: z.array(z.string()),
+      owner: z.string().optional(),
+      exclude_effect: z.string().min(1).max(300).optional(),
+      bytes: z.number().int().gte(0).optional(),
+    })
+  ),
+  options: z.array(
+    z.object({
+      type: z.string(),
+      label: z.string(),
+      description: z.string(),
+      available: z.boolean(),
+      unavailable_reason: z.string().optional(),
+      owner_kinds: z.array(z.string()),
+    })
+  ),
+});
+export const PackageImportPlanRequest: z.ZodType<PackageImportPlanRequest> =
+  z.object({
+    mode: z.enum(["new", "replace", "merge"]),
+    decisions: z.array(PackageImportDecision).max(2000).optional(),
+  });
 export const StorageStats = z
   .object({
     workspace_size_bytes: z.number().int().gte(0),
@@ -6820,6 +7208,7 @@ export const McpServer = z
     env_file: z.string().optional(),
     env_keys: z.array(z.string()).optional(),
     header_names: z.array(z.string()).optional(),
+    missing_secrets: z.array(z.string()).optional(),
   })
   .passthrough();
 export const McpServerCreate = z.object({
@@ -8791,6 +9180,9 @@ export const PackageImportUndoneDetails: z.ZodType<PackageImportUndoneDetails> =
       leftovers: z.array(z.string()).optional(),
       failed_step: z.string().optional(),
       agent_id: z.string().optional(),
+      removed_items: z.array(PackageItemRow).optional(),
+      failed_ref: z.string().optional(),
+      reason: z.string().optional(),
     })
     .passthrough();
 export const OnboardingStatusResponse = z
@@ -13486,7 +13878,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "get",
     path: "/mcp-servers",
     alias: "listMcpServers",
-    description: `Returns all configured MCP servers and their connection status.`,
+    description: `Returns all configured MCP servers and their connection status. missing_secrets names the secrets a server needs that are not set (names only).`,
     requestFormat: "json",
     response: z.array(McpServer),
     errors: [
@@ -13891,10 +14283,41 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     ],
   },
   {
+    method: "get",
+    path: "/packages/catalog",
+    alias: "getPackageCatalog",
+    description: `Returns every export scope and every planned kind of item (kinds and options not built yet are listed with available false and a plain reason), the items of this install that can be chosen (built-in items are not listed; an item that cannot be exported has exportable false and a plain reason, and lists the items it uses in requires), and the Include options for owned parts. Names and plain text only; never a secret, a path or a value. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    response: PackageCatalog,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only GET).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/packages/export",
     alias: "exportPackage",
-    description: `Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+    description: `Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review&#x27;s plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
 `,
     requestFormat: "json",
     parameters: [
@@ -13947,7 +14370,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export/plan",
     alias: "createPackageExportPlan",
-    description: `Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+    description: `Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 500 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The review lists every item of every kind in items (elements stays agents only).
 `,
     requestFormat: "json",
     parameters: [
@@ -14035,10 +14458,68 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     ],
   },
   {
+    method: "get",
+    path: "/packages/export/plan/:plan_id/file",
+    alias: "downloadPackageExport",
+    description: `Builds and streams the bundle of the review plan_id as an attachment (a plain download link; the page re-reads the review before handing over the link). When the selection no longer resolves to the reviewed shape the download is refused with 409 plan_stale; review again. Same refusals, size limit and audit entry as POST /packages/export. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "plan_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `An item of the review was removed (agent_not_found and the kind&#x27;s not-found codes).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only GET).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The review is unknown, malformed or expired, or the selection changed since the review (plan_stale; base r5 K27).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `An item cannot be exported (the export&#x27;s 422 codes) or the bundle would be too large (export_too_large).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `The audit entry could not be written (audit_failed); no bytes were sent.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/packages/import",
     alias: "uploadPackage",
-    description: `Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once.
+    description: `Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
 `,
     requestFormat: "binary",
     parameters: [
@@ -14129,7 +14610,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import/:staging_id/apply",
     alias: "applyPackageImport",
-    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is always added as new. Replace and merge take the plan_digest of the preview for the same mode and decisions (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed) and need the X-Reauth-Token header (403 before any write; the staged upload stays ready); a target edited since the plan undoes the import (409 target_changed).
 `,
     requestFormat: "json",
     parameters: [
@@ -14179,6 +14660,132 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 500,
         description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/packages/import/:staging_id/preview",
+    alias: "replanPackageImport",
+    description: `Re-plans a staged upload for the given mode and per-item decisions and returns the preview of exactly that plan, with each item&#x27;s action and, for replace and merge, the existing item it acts on (target_id, target_name) or the choices when several match (target_choices), plus the plan_digest the apply must send back. Writes nothing. Local mode only; refused while developer bypass mode is on.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: PackageImportPlanRequest,
+      },
+      {
+        name: "staging_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: PackageImportPreview,
+    errors: [
+      {
+        status: 400,
+        description: `The body is not valid (mode or decisions).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Staging unknown, expired or used (staging_not_found).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only POST).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `The upload is being received, applied or kept for clean-up (staging_busy).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 413,
+        description: `JSON body over 1 MiB.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 422,
+        description: `A decision names a target that is not allowed (target_not_allowed) or leaves a choice open or picks a target twice (target_ambiguous).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 503,
+        description: `Developer bypass mode is on.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/packages/import/:staging_id/undo",
+    alias: "undoPackageImport",
+    description: `Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole committed import with the same steps as the automatic undo, newest first. Every item the import added is removed and every item it replaced or merged into is put back; an item changed after the import is kept and listed (kept_items). There is no per-item undo and no request body. Needs the X-Reauth-Token header (403 before any change). Only one apply or undo runs at a time.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "staging_id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: PackageImportUndoResult,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `No committed import with this ID (import_not_found).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 405,
+        description: `Method not allowed (only POST).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Another apply or undo is running (import_in_progress), or the import was already undone (import_already_undone).`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref). It is finished at the next gateway start.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 501,
+        description: `Not built yet in this build (not_built).`,
         schema: ErrorResponse,
       },
       {

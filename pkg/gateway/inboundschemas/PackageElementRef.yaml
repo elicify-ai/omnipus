@@ -1,0 +1,24 @@
+title: PackageElementRef
+description: >
+  One item named in an export request (epic #1094 landing 1, base S11): a root
+  of the selection (roots) or an item left out on purpose (exclude). type is the
+  element type (agent, skill, connector, workspace, ...; the catalog lists the
+  types this install can export) and id is the item's ID on this install.
+  Request side only.
+type: object
+required:
+  - type
+  - id
+additionalProperties: false
+properties:
+  type:
+    type: string
+    pattern: '^[a-z][a-z_]{0,31}$'
+    description: Element type, lower case (for example agent, skill, connector, workspace).
+    example: skill
+  id:
+    type: string
+    minLength: 1
+    maxLength: 512
+    description: The item's ID on this install (agent ID, skill slug, MCP server name, workspace ID).
+    example: notes

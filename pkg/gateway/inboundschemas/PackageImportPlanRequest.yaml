@@ -1,0 +1,26 @@
+title: PackageImportPlanRequest
+description: >
+  Request body of POST /api/v1/packages/import/{staging_id}/preview (epic
+  #1094 landing 1, B8): re-plan a staged upload in a mode with the person's
+  per-item choices. The answer is the preview of exactly this plan with its
+  plan_digest, which the apply sends back.
+type: object
+required:
+  - mode
+additionalProperties: false
+properties:
+  mode:
+    type: string
+    enum:
+      - new
+      - replace
+      - merge
+    description: The import mode to plan.
+    example: replace
+  decisions:
+    type: array
+    maxItems: 2000
+    description: Per-item choices (bundle ref, action, target).
+    items:
+      $ref: './PackageImportDecision.yaml'
+      x-go-type: PackageImportDecision
