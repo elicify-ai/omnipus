@@ -430,6 +430,8 @@ describe('ChatScreen delegation event lines', () => {
 // jsdom has no layout, so the oracle is the class contract (ChatColumn is the
 // one place that width rule lives).
 const NOTICE_INSET = 'px-[var(--space-3)]'
+// Tailwind utilities that hide or clip text instead of wrapping it.
+const LINE_CLIPPING = /(^|\s)(truncate|text-ellipsis|text-clip|whitespace-nowrap|whitespace-pre|overflow-hidden|overflow-x-hidden|overflow-clip|line-clamp-\d+|line-clamp-\[[^\]]*\])(?=\s|$)/
 
 function expectInComposerColumn(row: HTMLElement, insets: number) {
   const column = row.closest<HTMLElement>('[data-chat-column]')
@@ -474,6 +476,46 @@ describe('#2059 — helper lines and the still-working line sit in the composer 
     const status = screen.getByTestId('assistant-connection-status')
     expect(status).toHaveTextContent('still working')
     expectInComposerColumn(status, 1)
+  })
+
+  it('a helper line inside a reply stays with its tool call and wraps its full text (hands-on round 2, VA-01)', async () => {
+    // A line slotted under the tool call it reports on is part of that reply:
+    // it stays in the reply, not in the composer column. A long sentence (a
+    // refusal reason at 375 px) wraps onto further lines; nothing on its path
+    // may clip it behind an ellipsis.
+    const reason = 'unknown skill because the requested helper skill is not installed in this workspace'
+    const call = {
+      id: 'call-refused',
+      tool: 'delegate',
+      params: { action: 'run', label: 'Wire the gate' },
+      status: 'success' as const,
+      result: { ok: true },
+      textOffset: 5,
+    }
+    const msg = message('m-reply', 'Start. Then more.', [call] as NonNullable<ChatMessage['tool_calls']>)
+    msg.spans = [
+      { spanId: 'span-refused', parentCallId: 'call-refused', taskLabel: 'Wire the gate', status: 'success', durationMs: 10, childSessionId: 'child-gp' },
+    ]
+    seed([msg])
+    eventBox.current = [
+      { id: 'delegated:span-refused', kind: 'delegated', sessionId: SID, at: 1, anchorMessageId: 'm-reply', agentName: 'General Purpose', title: 'Wire the gate', childSessionId: 'child-gp' },
+      { id: 'refused-in-reply', kind: 'refused', sessionId: SID, at: 2, anchorMessageId: 'm-reply', reason },
+    ]
+    await renderScreen()
+
+    const line = screen.getByText('Delegated to General Purpose · Wire the gate').closest<HTMLElement>('[data-testid="delegation-event-line"]')
+    expect(line).not.toBeNull()
+    expect(line!.closest('article'), 'instrument: the line is slotted inside the reply').not.toBeNull()
+    expect(line!.closest('[data-chat-column]'), 'a line inside a reply is not a standalone notice').toBeNull()
+
+    for (const row of screen.getAllByTestId('delegation-event-line')) {
+      const text = row.querySelector('span')!
+      expect(text.className, 'the line text opts in to wrapping long unbroken text').toMatch(/(^|\s)wrap-break-word(\s|$)/)
+      for (let el: HTMLElement | null = text; el && el !== row.parentElement; el = el.parentElement) {
+        expect(el.className, `no clipping utility on <${el.tagName.toLowerCase()}> of the line`).not.toMatch(LINE_CLIPPING)
+      }
+    }
+    expect(screen.getByText(`Delegation refused · ${reason}`).textContent, 'the whole sentence is rendered').toBe(`Delegation refused · ${reason}`)
   })
 
   it('live list: lines after the streaming reply', async () => {

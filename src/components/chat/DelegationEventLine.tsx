@@ -45,7 +45,9 @@ export function DelegationEventLine({ event }: { event: DelegationEvent }) {
       className="flex min-w-0 items-center gap-[var(--space-1)] px-[var(--space-3)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
     >
       <LineMark kind={event.kind} />
-      <span className="min-w-0 truncate">{text}</span>
+      {/* Hands-on round 2 (VA-01): a long line (a refusal reason at 375 px)
+          wraps instead of being cut behind an ellipsis. */}
+      <span className="min-w-0 wrap-break-word">{text}</span>
       {showOpen && (
         <Button
           type="button"
