@@ -425,9 +425,19 @@ func copyRegularFile(src, dst string, exec bool) error {
 // frontmatterName matches the frontmatter `name:` line.
 var frontmatterName = regexp.MustCompile(`(?m)^name:[ \t]*[^\r\n]*`)
 
+// frontmatterDisplayName matches an indented `display_name:` line (the
+// Agent Skills `metadata.display_name` the loader prefers for the label), and
+// frontmatterMetadata the bare `metadata:` line that opens that map.
+var (
+	frontmatterDisplayName = regexp.MustCompile(`(?m)^([ \t]+)display_name:[ \t]*[^\r\n]*`)
+	frontmatterMetadata    = regexp.MustCompile(`(?m)^metadata:[ \t]*$`)
+	frontmatterMetadataKey = regexp.MustCompile(`(?m)^metadata:`)
+)
+
 // renameInstruction applies the copy's declared transform: the instruction
-// file's frontmatter `name` is rewritten to the destination slug; every other
-// byte is unchanged.
+// file's frontmatter `name` is rewritten to the destination slug, and so is
+// its label (`metadata.display_name`), so a copy shows its own name, never
+// the source's (FR-064, #1576); every other byte is unchanged.
 func renameInstruction(entries []treeEntry, to string) ([]treeEntry, error) {
 	m := entryMapOf(entries)
 	ref := resolveInstructionInEntries(m)
@@ -439,7 +449,7 @@ func renameInstruction(entries []treeEntry, to string) ([]treeEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	rewritten := rewriteFrontmatterName(raw, to)
+	rewritten := rewriteFrontmatterDisplayName(rewriteFrontmatterName(raw, to), to)
 	e.content, e.blob = rewritten, ""
 	e.SHA256, e.Size = sha256Hex(rewritten), int64(len(rewritten))
 	m[ref.rel] = e
@@ -461,6 +471,43 @@ func rewriteFrontmatterName(raw []byte, to string) []byte {
 		return raw
 	}
 	return []byte(s[:loc[0]] + "name: " + to + s[loc[1]:])
+}
+
+// rewriteFrontmatterDisplayName sets the frontmatter's metadata.display_name
+// to the copy's slug. The loader labels a skill by display_name, then by the
+// Markdown H1, then by the slug, so a copy of a source without a display_name
+// still needs one, or the source's H1 would label it: it is added under an
+// existing block-style `metadata:` map, or as a new `metadata:` map at the end
+// of the frontmatter. A frontmatter that is not delimited, or whose metadata
+// is written in flow style, is left as it is.
+func rewriteFrontmatterDisplayName(raw []byte, to string) []byte {
+	s := string(raw)
+	if !strings.HasPrefix(s, "---") {
+		return raw
+	}
+	end := strings.Index(s[3:], "\n---")
+	if end < 0 {
+		return raw
+	}
+	front, rest := s[:3+end], s[3+end:]
+	if loc := frontmatterDisplayName.FindStringSubmatchIndex(front); loc != nil {
+		indent := front[loc[2]:loc[3]]
+		return []byte(front[:loc[0]] + indent + "display_name: " + to + front[loc[1]:] + rest)
+	}
+	if loc := frontmatterMetadata.FindStringIndex(front); loc != nil {
+		indent := "  "
+		if next := front[loc[1]:]; strings.HasPrefix(next, "\n") {
+			line := strings.SplitN(next[1:], "\n", 2)[0]
+			if trimmed := strings.TrimLeft(line, " \t"); trimmed != line && trimmed != "" {
+				indent = line[:len(line)-len(trimmed)]
+			}
+		}
+		return []byte(front[:loc[1]] + "\n" + indent + "display_name: " + to + front[loc[1]:] + rest)
+	}
+	if frontmatterMetadataKey.MatchString(front) {
+		return raw
+	}
+	return []byte(front + "\nmetadata:\n  display_name: " + to + rest)
 }
 
 var shippedRevisions sync.Map
