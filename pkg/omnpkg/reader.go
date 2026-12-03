@@ -2,12 +2,15 @@ package omnpkg
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -15,7 +18,7 @@ import (
 )
 
 // errDecodedLimit is the sentinel the counting reader returns once the decoded
-// stream passes MaxDecodedBytes.
+// stream passes its bound.
 var errDecodedLimit = errors.New("omnpkg: decoded stream over the limit")
 
 // boundedStream is the decoded side of a package: zstd with the FR-008 decoder
@@ -24,12 +27,13 @@ var errDecodedLimit = errors.New("omnpkg: decoded stream over the limit")
 // classified by its cause, whatever archive/tar turns it into.
 type boundedStream struct {
 	dec      *zstd.Decoder
+	max      int64
 	n        int64
 	exceeded bool
 	cause    error
 }
 
-func openBounded(r io.Reader) (*boundedStream, error) {
+func openBounded(r io.Reader, maxDecoded int64) (*boundedStream, error) {
 	// Hide any Bytes()/Len() method of r: the decoder would otherwise decode
 	// a small in-memory buffer whole (up to MaxDecoderMemory) before the
 	// counter could stop it.
@@ -41,7 +45,7 @@ func openBounded(r io.Reader) (*boundedStream, error) {
 	if err != nil {
 		return nil, fmt.Errorf("omnpkg: open zstd decoder: %w", err)
 	}
-	return &boundedStream{dec: dec}, nil
+	return &boundedStream{dec: dec, max: maxDecoded}, nil
 }
 
 func (s *boundedStream) Read(p []byte) (int, error) {
@@ -50,7 +54,7 @@ func (s *boundedStream) Read(p []byte) (int, error) {
 	}
 	n, err := s.dec.Read(p)
 	s.n += int64(n)
-	if s.n > MaxDecodedBytes {
+	if s.n > s.max {
 		s.exceeded = true
 		return 0, errDecodedLimit
 	}
@@ -81,7 +85,7 @@ func (s *boundedStream) classify(err error) error {
 }
 
 // readManifestEntry reads the first tar entry, which must be a regular
-// manifest.json of at most MaxManifestBytes, and parses and validates it.
+// manifest.json of at most CapManifestBytes, and parses and validates it.
 func readManifestEntry(s *boundedStream, tr *tar.Reader) (*Manifest, error) {
 	hdr, err := tr.Next()
 	if err != nil {
@@ -93,14 +97,14 @@ func readManifestEntry(s *boundedStream, tr *tar.Reader) (*Manifest, error) {
 	if isSparse(hdr) {
 		return nil, newErr(CodeUnsafeEntryType, "file", hdr.Name, "reason", "sparse entry")
 	}
-	if hdr.Size > MaxManifestBytes {
+	if hdr.Size > CapManifestBytes {
 		return nil, tooLarge(LimitManifest)
 	}
-	raw, err := io.ReadAll(io.LimitReader(tr, MaxManifestBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(tr, CapManifestBytes+1))
 	if err != nil {
 		return nil, s.classify(err)
 	}
-	if len(raw) > MaxManifestBytes {
+	if int64(len(raw)) > CapManifestBytes {
 		return nil, tooLarge(LimitManifest)
 	}
 	return parseManifest(raw)
@@ -120,8 +124,13 @@ func parseManifest(raw []byte) (*Manifest, error) {
 	if m.FormatVersion < 1 {
 		return nil, newErr(CodeNotAPackage, "reason", "manifest format_version is missing or below 1")
 	}
-	if m.FormatVersion > FormatVersion {
+	// Readers accept formats 1 to 3 and refuse 4 and above (base BASE-01,
+	// I20: this switch and the writer's are one commit).
+	if m.FormatVersion > FormatVersionItems {
 		return nil, newErr(CodePackageTooNew, "format_version", fmt.Sprint(m.FormatVersion))
+	}
+	if err := checkManifestRefs(&m); err != nil {
+		return nil, err
 	}
 	// Format 1 wrote scope custom for its one agent: it is read as agents
 	// (B2A-09), so every reader sees one scope for agent bundles.
@@ -146,7 +155,7 @@ func parseManifest(raw []byte) (*Manifest, error) {
 // manifest size, format, format_version and element schema rules (FR-001,
 // FR-004, FR-005); unknown fields ignored. The payload is never read.
 func ReadManifest(r io.Reader) (*Manifest, error) {
-	s, err := openBounded(r)
+	s, err := openBounded(r, CapDecodedBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +191,7 @@ func Verify(r io.Reader) (*VerifyReport, error) {
 // decoded payload files keyed by entry path (the upload-side reader, FR-020).
 // Element content rules (record JSON, types) are ValidateElements'.
 func ReadPackage(r io.Reader) (*Manifest, map[string][]byte, error) {
-	s, err := openBounded(r)
+	s, err := openBounded(r, MaxDecodedBytes)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -190,6 +199,9 @@ func ReadPackage(r io.Reader) (*Manifest, map[string][]byte, error) {
 	tr := tar.NewReader(s)
 	m, err := readManifestEntry(s, tr)
 	if err != nil {
+		return nil, nil, err
+	}
+	if _, err = fileOwners(m); err != nil {
 		return nil, nil, err
 	}
 	if err = checkManifestStructure(m); err != nil {
@@ -225,7 +237,7 @@ func readPayload(s *boundedStream, tr *tar.Reader, m *Manifest) (map[string][]by
 			return nil, s.classify(err)
 		}
 		entries++
-		if entries > MaxEntries {
+		if entries > CapEntries {
 			return nil, tooLarge(LimitEntries)
 		}
 		if err = checkEntryHeader(hdr, seen); err != nil {
@@ -376,4 +388,110 @@ func sortedFileNames(files map[string]FileInfo) []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// fileOwners maps every path the elements list to the type of the element
+// that lists it (DLJ-8). A path listed twice, by two elements or twice by
+// one, is refused manifest_mismatch reason "listed twice" before any entry
+// is read (base S6 "Listed twice", LJ R4).
+func fileOwners(m *Manifest) (map[string]string, error) {
+	owners := make(map[string]string, len(m.Files))
+	for _, el := range m.Elements {
+		for _, f := range el.Files {
+			if _, dup := owners[f]; dup {
+				return nil, newErr(CodeManifestMismatch, "file", f, "reason", "listed twice")
+			}
+			owners[f] = el.Type
+		}
+	}
+	return owners, nil
+}
+
+// VerifyFile is the streaming Verify (DLJ-7, LJ-19): the extraction checker
+// unpacks the package at path into workDir/payload (a folder it creates and
+// that must not exist yet), the deferred content checks run over the
+// unpacked files, and the payload folder is removed on success and on every
+// failure. It takes no staging slot and writes nothing else. The CLI passes
+// a 0700 temp folder; the gateway a run folder under backups/.exports/.
+//
+// Each registered kind's Check runs over a DiskPayloadSource on the
+// unpacked files.
+func VerifyFile(ctx context.Context, path, workDir string) (rep *VerifyReport, err error) {
+	payloadDir := filepath.Join(workDir, "payload")
+	if err = os.Mkdir(payloadDir, 0o700); err != nil {
+		return nil, fmt.Errorf("omnpkg: verify work folder: %w", err)
+	}
+	defer func() {
+		if rerr := os.RemoveAll(payloadDir); rerr != nil {
+			rep = nil
+			err = errors.Join(err, fmt.Errorf("omnpkg: remove verify work folder: %w", rerr))
+		}
+	}()
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("omnpkg: open package: %w", err)
+	}
+	defer f.Close()
+	x, err := ExtractPackage(ctx, f, ExtractOptions{PayloadDir: payloadDir})
+	if err != nil {
+		return nil, err
+	}
+	if err = checkRecordIdentityOnDisk(x.Manifest, payloadDir); err != nil {
+		return nil, err
+	}
+	if err = checkKindsOnDisk(x.Manifest, payloadDir); err != nil {
+		return nil, err
+	}
+	return &VerifyReport{FilesVerified: sortedFileNames(x.Manifest.Files)}, nil
+}
+
+// checkKindsOnDisk runs each registered kind's Check over a DiskPayloadSource
+// on the unpacked files (DLJ-7); an integrity error any Check met while
+// reading fails the verify even if the kind returned nil (DLJ-18 (4)).
+func checkKindsOnDisk(m *Manifest, payloadDir string) error {
+	src, err := OpenDiskPayload(payloadDir, m)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	for _, el := range m.Elements {
+		k, ok := KindOf(el.Type)
+		if !ok {
+			continue
+		}
+		if err = k.Check(el, m, src); err != nil {
+			return err
+		}
+		if err = src.IntegrityErr(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkRecordIdentityOnDisk runs the landed record identity rule over the
+// agent records unpacked under payloadDir (each at most the agent file cap,
+// checked by the extraction).
+func checkRecordIdentityOnDisk(m *Manifest, payloadDir string) error {
+	root, err := os.OpenRoot(payloadDir)
+	if err != nil {
+		return fmt.Errorf("omnpkg: open verify payload: %w", err)
+	}
+	defer root.Close()
+	records := map[string][]byte{}
+	for _, el := range m.Elements {
+		if el.Type != ElementTypeAgent {
+			continue
+		}
+		name := agentRecordPath(el.SourceID)
+		if _, listed := m.Files[name]; !listed {
+			continue
+		}
+		raw, err := root.ReadFile(filepath.FromSlash(name))
+		if err != nil {
+			return fmt.Errorf("omnpkg: read unpacked record %s: %w", name, err)
+		}
+		records[name] = raw
+	}
+	return checkRecordIdentity(m, records)
 }

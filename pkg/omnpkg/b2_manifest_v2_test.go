@@ -19,9 +19,11 @@ func TestB2ManifestVersionRules(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "agents", m.Scope, "FR-016: legacy custom is read as agents")
 	})
-	t.Run("v3_is_too_new", func(t *testing.T) {
-		_, err := omnpkg.Verify(bytes.NewReader(b2Bundle(t, 1, 3)))
-		b2WantError(t, err, "package_too_new", map[string]string{"format_version": "3"})
+	// Re-pointed at BE2's format-3 switch (spec-base I20, BASE-01): readers
+	// accept 1 to 3, so the first too-new version is 4.
+	t.Run("v4_is_too_new", func(t *testing.T) {
+		_, err := omnpkg.Verify(bytes.NewReader(b2Bundle(t, 1, 4)))
+		b2WantError(t, err, "package_too_new", map[string]string{"format_version": "4"})
 	})
 	t.Run("frozen_B1_refuses_v2", func(t *testing.T) {
 		// Frozen copy of the B1 version-check rule from reader.go::parseManifest
@@ -102,7 +104,7 @@ func TestB2WriterFormatAndOrder(t *testing.T) {
 	decoded := decodePackagePlain(t, out.Bytes())
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(decoded.Payload["manifest.json"], &doc))
-	require.Equal(t, float64(2), doc["format_version"])
+	require.Equal(t, float64(3), doc["format_version"], "BASE-01: this build writes format 3 (re-pointed at the switch)")
 	require.Equal(t, "agents", doc["scope"])
 	require.Equal(t, false, doc["includes_sessions"])
 	require.Equal(t, map[string]any{"agent": float64(3)}, doc["counts"])
@@ -118,8 +120,11 @@ func TestB2WriterFormatAndOrder(t *testing.T) {
 		el, ok := elements[i].(map[string]any)
 		require.True(t, ok)
 		require.Equal(t, id, el["source_id"])
-		require.NotContains(t, el, "ref", "format 2 does not write ref (B3 adds it)")
-		require.NotContains(t, el, "requires", "format 2 does not write requires (B3 adds it)")
+		// Format 3 (BASE-01, S2): ref is "<type>:<source_id>", requires is
+		// present and empty for agents, an agent has no owner.
+		require.Equal(t, "agent:"+id, el["ref"])
+		require.Contains(t, el, "requires")
+		require.Equal(t, []any{}, el["requires"])
 		require.NotContains(t, el, "owner")
 		require.Equal(t, float64(1), el["schema"])
 		wantOrder = append(wantOrder, recordPath(id), soulPath(id), instructionsPath(id))

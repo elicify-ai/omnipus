@@ -17,7 +17,7 @@ import (
 )
 
 // Host is the install as a kind sees it.
-type Host interface {
+type Host interface { //nolint:interfacebloat // one registration contract for every bundle kind (CA F2); splitting would hand each kind N interfaces
 	// Home is $OMNIPUS_HOME.
 	Home() string
 	// Actor is the audit actor of the request ("" at boot).

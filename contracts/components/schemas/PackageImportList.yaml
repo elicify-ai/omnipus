@@ -1,0 +1,17 @@
+title: PackageImportList
+description: >
+  Response of GET /api/v1/packages/imports (epic #1094 landing 1, CA ruling
+  3 Dec 2026 on wireframe Q2): the imports that are still inside the 7 days
+  "Undo this import" is offered, newest first, read from their journals, so
+  the Import page can find a finished import and offer Undo from a new tab or
+  another browser. Uploads that were never applied are not listed.
+type: object
+required:
+  - imports
+additionalProperties: false
+properties:
+  imports:
+    type: array
+    items:
+      $ref: './PackageImportSummary.yaml'
+      x-go-type: PackageImportSummary

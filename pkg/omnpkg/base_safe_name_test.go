@@ -21,10 +21,10 @@ func TestBaseSafeFileName(t *testing.T) {
 		{".", "dot_segment"},
 		{"..", "dot_segment"},
 		{`a\b`, "backslash"},
-		{"a\x00b", "nul"},
-		{"a\nb", "control_character"},
-		{"a\x7fb", "control_character"},
-		{"C:x", "drive_letter"},
+		{"a\x00b", "control_char"},
+		{"a\nb", "control_char"},
+		{"a\x7fb", "control_char"},
+		{"C:x", "colon"}, // a single name: any colon (CA ruling 32)
 		{"a:b", "colon"},
 		{"notes.", "trailing_dot_or_space"},
 		{"notes ", "trailing_dot_or_space"},
@@ -52,12 +52,15 @@ func TestBaseSafePackagePath(t *testing.T) {
 		{"omnipus/a/", "trailing_slash"},
 		{`omnipus\a`, "backslash"},
 		{"C:x/a", "drive_letter"},
+		{"C:x", "drive_letter"},  // the whole path starts with a drive (DS-14)
+		{"omnipus/a:b", "colon"}, // DS-09
+		{"omnipus/C:x", "colon"}, // a later segment is a single name (CA ruling 32)
 		{"omnipus/../a", "dot_segment"},
 		{"omnipus/./a", "dot_segment"},
-		{"omnipus/a:b", "colon"},
+		{"omnipus/ab:c", "colon"},
 		{"omnipus/NUL.txt", "reserved_name"},
 		{"omnipus/a.", "trailing_dot_or_space"},
-		{"omnipus/a\x00", "nul"},
+		{"omnipus/a\x00", "control_char"},
 	} {
 		ok, reason := omnpkg.SafePackagePath(tc.path)
 		require.False(t, ok, "%q must be refused", tc.path)
