@@ -23,6 +23,8 @@ export interface ImportPasswordOptions<T> { // not-wire-format: hook options, ne
   apply: (token: string | undefined) => Promise<T>
   onApplied: (result: T) => void
   onFailed: (err: unknown) => void
+  /** The dialog's text; Replace and Merge use the default, Undo this import its own (spec-b8 UI text). */
+  ask?: string
 }
 
 export interface ImportPassword { // not-wire-format: hook result, never sent
@@ -32,7 +34,7 @@ export interface ImportPassword { // not-wire-format: hook result, never sent
   prompt: ReactNode
 }
 
-export function useImportPassword<T>({ apply, onApplied, onFailed }: ImportPasswordOptions<T>): ImportPassword {
+export function useImportPassword<T>({ apply, onApplied, onFailed, ask = ASK }: ImportPasswordOptions<T>): ImportPassword {
   const [open, setOpen] = useState(false)
   const [refused, setRefused] = useState(false)
   // One request at a time: a second press while one runs does nothing.
@@ -70,7 +72,7 @@ export function useImportPassword<T>({ apply, onApplied, onFailed }: ImportPassw
     <ReAuthDialog
       open={open}
       onOpenChange={setOpen}
-      description={refused ? importErrorText.reauth_required : ASK}
+      description={refused ? importErrorText.reauth_required : ask}
       onConfirmed={(token) => void run(token)}
     />
   )
