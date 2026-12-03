@@ -1,0 +1,308 @@
+// XlsxPreview.test.tsx — the Excel wrapper's contract, Office preview #2054
+// stage 1 (spec part X; chief's rulings 1, 2, 4, 5, 9, 10, 11).
+//
+// Oracles (never the implementation):
+//   - X-2 / X-T16: bytes from the versioned download read exactly as the PDF
+//     viewer's `download` source does (ruling 1: DOWNLOAD route); never the
+//     office-pdf route. No new route, no new wire type.
+//   - X-12 / X-B12 / AS-X7 / ruling 2: an entry whose listed size exceeds
+//     50 MB is refused BEFORE the fetch; the sentence names the limit.
+//     Boundary: 50 MiB + 1 refuses; 50 MiB exactly fetches.
+//   - X-13 / X-B10 / X-B11 / X-T13/T14: every reader failure maps to one
+//     honest sentence keyed off the reader's codes — UNSUPPORTED_FORMAT
+//     (incl. encrypted) -> a sentence saying the file is protected (AS-X6);
+//     ZIP_*/XML_*/NOT_XLSX -> a damaged-file sentence; LIMIT_EXCEEDED ->
+//     names the limit; fetch failures (403/404/500/network) -> honest
+//     sentence. Download stays available in every error state; no blank pane,
+//     no raw error text.
+//   - X-10 / X-B9 / X-T11 / ruling 9a: a workbook with charts shows a
+//     placeholder naming the sheet(s) holding charts, saying the preview
+//     cannot draw it, saying to open the file in Excel — per sheet.
+//   - X-3 / X-T17 / X-B13: view-only is structural — no Edit/save/filter/
+//     sort affordance; the version token is captured but never consumed
+//     (no put call ever fires with it).
+//   - X-4 / X-T12 / X-8: the pipeline is read -> piece 1 -> piece 2 -> draw;
+//     the reader's own DEFAULT_READ_LIMITS stay (the wrapper raises none).
+//   - X-15 fixtures: agent-written with no stored results; Excel-saved with
+//     stored results; encrypted; empty; not-a-zip; truncated; charts.
+//
+// Assumed seam (reported to the lead; lane A2 owns the file):
+//   XlsxPreview.tsx exports the `XlsxPreview` component (props workspaceId,
+//   entry, onDownload — same shape as its sibling previews) and
+//   `xlsxErrorMessage(code: string, fileName: string): string` — the X-13
+//   mapping. Marker: `office-preview-xlsx` (the root, also asserted by the
+//   seam suite) and `office-preview-error` for error states.
+//
+// REAL fixtures: the committed tiny workbooks under ./testdata/ (copied from
+// dev/fixtures, manifest-checked there) are read as bytes and handed to the
+// mocked byte read — the reader, the viewer, piece 1 and piece 2 all run for
+// real in jsdom.
+//
+// RED reason (baseline f5fa94e1d): XlsxPreview.tsx and the three pinned
+// packages do not exist yet (lane A2 starts after A1's pin commit) — the
+// file fails on the missing module until then.
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { XlsxPreview, xlsxErrorMessage } from './XlsxPreview'
+import { OFFICE_VIEWER } from './OfficePreview'
+import type { LibraryEntry } from '@/lib/api'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    downloadLibraryFileVersioned: vi.fn(),
+    fetchLibraryOfficePdf: vi.fn(),
+    putLibraryContentBinary: vi.fn(),
+    putLibraryContent: vi.fn(),
+    mintLibraryPreviewToken: vi.fn(),
+    revokeLibraryPreviewToken: vi.fn().mockResolvedValue(undefined),
+  }
+})
+
+const root = resolve(process.cwd())
+function fixtureBytes(name: string): ArrayBuffer {
+  return readFileSync(`${root}/src/components/library/preview/testdata/${name}`).buffer as ArrayBuffer
+}
+
+// The spec's number, restated: 50 MiB = 50 * 1024 * 1024 (X-12, ruling 2).
+const LIMIT_50_MIB = 50 * 1024 * 1024
+
+const XLSX_ENTRY: LibraryEntry = {
+  name: 'book.xlsx',
+  path: 'books/book.xlsx',
+  is_dir: false,
+  is_hidden: false,
+  size: 4096,
+  modified_at: '2026-08-22T10:15:00Z',
+  is_text_editable: false,
+}
+
+function renderXlsx(entry: LibraryEntry = XLSX_ENTRY) {
+  const onDownload = vi.fn()
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const view = render(
+    <QueryClientProvider client={client}>
+      <XlsxPreview workspaceId="ws-1" entry={entry} onDownload={onDownload} />
+    </QueryClientProvider>,
+  )
+  return { onDownload, view }
+}
+
+const api = () => import('@/lib/api')
+
+async function downloadSpy() {
+  const apiMod = await api()
+  return vi.mocked(apiMod.downloadLibraryFileVersioned)
+}
+
+beforeEach(async () => {
+  const spy = await downloadSpy()
+  spy.mockImplementation(async () => ({ data: fixtureBytes('agent-formulas.xlsx'), version: 'v1:etag' }))
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('XlsxPreview — the gate wiring (X-1, X-T16, X-B14)', () => {
+  it('OFFICE_VIEWER.xlsx is "renderer": the picker routes .xlsx here once the Excel viewer exists', () => {
+    // The X-1 end state: .xlsx opens in the Excel viewer WHEN the gate has
+    // passed. The wiring is this one constant flip (W-9/P-12: plain code, no
+    // flag). Today it still reads 'libreoffice' (A1's landed stage-1
+    // position, pinned from the other side in OfficePreview.test.tsx) — this
+    // row is the live RED that defines lane A2's remaining work, and the
+    // OfficePreview.test.tsx row flips with it (same test author reconciles
+    // both).
+    expect(
+      OFFICE_VIEWER.xlsx,
+      'X-1: .xlsx must open in the Excel viewer — flip OFFICE_VIEWER.xlsx to "renderer" when XlsxPreview lands',
+    ).toBe('renderer')
+  })
+})
+
+describe('XlsxPreview — bytes from the versioned download read (X-2, X-T16, ruling 1)', () => {
+  it('fetches (workspaceId, path, signal) via downloadLibraryFileVersioned; never the office-pdf route', async () => {
+    const spy = await downloadSpy()
+    renderXlsx()
+    await screen.findByTestId('office-preview-xlsx')
+    expect(spy.mock.calls[0]?.[0]).toBe('ws-1')
+    expect(spy.mock.calls[0]?.[1]).toBe('books/book.xlsx')
+    const apiMod = await api()
+    expect(vi.mocked(apiMod.fetchLibraryOfficePdf), 'AS-X1: no call to the office-pdf route').not.toHaveBeenCalled()
+  })
+})
+
+describe('XlsxPreview — the 50 MB guard is pre-fetch, on the listed size (X-12, X-B12, AS-X7)', () => {
+  it('refuses an entry listed over 50 MB with a sentence that names the limit; no bytes fetched', async () => {
+    const spy = await downloadSpy()
+    renderXlsx({ ...XLSX_ENTRY, size: LIMIT_50_MIB + 1 })
+    const card = await screen.findByTestId('office-preview-error')
+    expect(card.textContent, 'the sentence names the 50 MB preview limit').toMatch(/50 ?MB/i)
+    expect(screen.getByTestId('library-download-card'), 'Download remains (X-B12)').toBeInTheDocument()
+    expect(spy, 'no bytes are fetched (X-B12)').not.toHaveBeenCalled()
+  })
+
+  it('boundary: exactly 50 MiB still fetches', async () => {
+    const spy = await downloadSpy()
+    renderXlsx({ ...XLSX_ENTRY, size: LIMIT_50_MIB })
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+    expect(screen.queryByTestId('office-preview-error')).toBeNull()
+  })
+})
+
+describe('XlsxPreview — the reader-code -> sentence mapping (X-13, X-B10, X-B11)', () => {
+  it('UNSUPPORTED_FORMAT (encrypted files land here) -> a sentence saying the file is protected (AS-X6)', () => {
+    const msg = xlsxErrorMessage('UNSUPPORTED_FORMAT', 'secret.xlsx')
+    expect(msg, 'AS-X6: "a sentence saying the file is protected"').toMatch(/protect/i)
+    expect(msg, 'no raw error text (X-13)').not.toMatch(/UNSUPPORTED_FORMAT/)
+  })
+
+  it('ZIP_* and XML_* -> a damaged-file sentence (X-B11)', () => {
+    expect(xlsxErrorMessage('ZIP_CORRUPT', 'book.xlsx')).toMatch(/damaged/i)
+    expect(xlsxErrorMessage('XML_PARSE_ERROR', 'book.xlsx')).toMatch(/damaged/i)
+  })
+
+  it('NOT_XLSX -> its own sentence, not the damaged one (X-13: the empty file is "named as such")', () => {
+    const notXlsx = xlsxErrorMessage('NOT_XLSX', 'empty.xlsx')
+    expect(notXlsx.length, 'a real sentence, never an empty string').toBeGreaterThan(0)
+    expect(notXlsx, 'NOT_XLSX is not presented as damage').not.toBe(xlsxErrorMessage('ZIP_CORRUPT', 'empty.xlsx'))
+  })
+
+  it('LIMIT_EXCEEDED -> names the 50 MB limit', () => {
+    expect(xlsxErrorMessage('LIMIT_EXCEEDED', 'big.xlsx')).toMatch(/50 ?MB/i)
+  })
+
+  it('an unknown code still yields an honest sentence (never undefined, never a stack)', () => {
+    const msg = xlsxErrorMessage('SOMETHING_NEW', 'book.xlsx')
+    expect(msg.length).toBeGreaterThan(0)
+    expect(msg).not.toMatch(/undefined|at .+:\d+/)
+  })
+})
+
+describe('XlsxPreview — rendered error states over REAL fixtures (X-T13, X-T14)', () => {
+  it('the encrypted fixture renders the protected sentence and keeps Download (X-B10)', async () => {
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('encrypted.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'secret.xlsx', path: 'books/secret.xlsx' })
+    const card = await screen.findByTestId('office-preview-error')
+    expect(card.textContent).toMatch(/protect/i)
+    expect(screen.getByTestId('library-download-card')).toBeInTheDocument()
+  })
+
+  it('the truncated fixture renders a damaged sentence; the pane never goes blank (X-B11)', async () => {
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('truncated.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'cut.xlsx', path: 'books/cut.xlsx' })
+    const card = await screen.findByTestId('office-preview-error')
+    expect(card.textContent).toMatch(/damaged/i)
+    expect(screen.getByTestId('library-download-card')).toBeInTheDocument()
+  })
+
+  it('the empty (0-byte) fixture lands on the not-a-workbook sentence, named as such (X-13)', async () => {
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('empty.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'empty.xlsx', path: 'books/empty.xlsx' })
+    const card = await screen.findByTestId('office-preview-error')
+    expect(card.textContent, 'the not-a-workbook sentence differs from the damaged one (X-13)').not.toMatch(/damaged/i)
+    expect(screen.getByTestId('library-download-card')).toBeInTheDocument()
+  })
+
+  it('the not-a-zip fixture (CSV renamed .xlsx) lands on the same honest path (X-13)', async () => {
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('not-a-zip.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'csvrenamed.xlsx', path: 'books/csvrenamed.xlsx' })
+    expect(await screen.findByTestId('office-preview-error')).toBeInTheDocument()
+    expect(screen.getByTestId('library-download-card')).toBeInTheDocument()
+  })
+
+  it('fetch failures (404 / 500 / network) render an honest sentence with Download retained (X-T13)', async () => {
+    const spy = await downloadSpy()
+    const { ApiError } = await import('@/lib/api-error')
+    for (const failure of [
+      () => Promise.reject(new ApiError(404, 'There is no file at books/gone.xlsx.', { code: 'not_found' })),
+      () => Promise.reject(new ApiError(500, 'Server error', { code: 'internal' })),
+      () => Promise.reject(new Error('Network unavailable. Check your connection.')),
+    ]) {
+      spy.mockImplementation(failure as unknown as typeof spy)
+      const { view } = renderXlsx({ ...XLSX_ENTRY, name: 'gone.xlsx', path: 'books/gone.xlsx' })
+      const card = await screen.findByTestId('office-preview-error')
+      expect(card.textContent.length, 'an honest sentence, not a blank pane').toBeGreaterThan(0)
+      expect(screen.getByTestId('library-download-card')).toBeInTheDocument()
+      view.unmount()
+    }
+  })
+})
+
+describe('XlsxPreview — the chart placeholder (X-10, X-B9, X-T11, ruling 9a)', () => {
+  it('charts.xlsx shows a per-sheet placeholder naming Sales and Costs, saying to open it in Excel', async () => {
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('charts.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'charts.xlsx', path: 'books/charts.xlsx' })
+    const body = await screen.findByTestId('office-preview-xlsx')
+    await vi.waitFor(
+      () => {
+        expect(body.textContent, 'the placeholder names the sheets holding charts').toMatch(/Sales/)
+        expect(body.textContent).toMatch(/Costs/)
+      },
+      { timeout: 10_000 },
+    )
+    expect(body.textContent, 'X-10: it says to open the file in Excel to see the chart').toMatch(/Excel/)
+    expect(body.textContent, 'it states the preview cannot draw it (X-10)').toMatch(/cannot|not be drawn|can't/i)
+  })
+})
+
+describe('XlsxPreview — view-only is structural (X-3, X-T17, X-B13)', () => {
+  it('no Edit/save/filter/sort affordance; the version token is never consumed by any put call', async () => {
+    const apiMod = await api()
+    renderXlsx()
+    await screen.findByTestId('office-preview-xlsx')
+    expect(screen.queryByRole('button', { name: /^edit$/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: /filter|sort/i })).toBeNull()
+    await vi.waitFor(async () => {
+      const spy = await downloadSpy()
+      expect(spy).toHaveBeenCalled()
+    })
+    // Give any misuse a beat to surface, then assert the save path never fired.
+    await new Promise((r) => setTimeout(r, 25))
+    expect(vi.mocked(apiMod.putLibraryContentBinary), 'no save can consume the captured version token (X-B13)').not.toHaveBeenCalled()
+    expect(vi.mocked(apiMod.putLibraryContent)).not.toHaveBeenCalled()
+  })
+})
+
+describe('XlsxPreview — the pipeline runs read -> piece 1 -> piece 2 -> draw (X-T12, X-8)', () => {
+  it('piece 1 runs before piece 2, and both after the byte read', async () => {
+    const fillMod = await import('./xlsxFormulaFill')
+    const colourMod = await import('./xlsxColourRules')
+    const fillSpy = vi.spyOn(fillMod, 'fillMissingFormulaResults')
+    const colourSpy = vi.spyOn(colourMod, 'applyColourRules')
+    renderXlsx()
+    await vi.waitFor(() => expect(colourSpy).toHaveBeenCalled())
+    expect(fillSpy, 'piece 1 runs (after the read)').toHaveBeenCalled()
+    expect(
+      fillSpy.mock.invocationCallOrder[0],
+      'piece 1 (formula fill) runs BEFORE piece 2 (colour rules) — X-8: "Piece 2 runs after piece 1"',
+    ).toBeLessThan(colourSpy.mock.invocationCallOrder[0])
+  })
+
+  it('piece 2 sees piece 1’s calculated value: the Scores D1 reference rule paints on the computed 250', async () => {
+    // dev/fixtures/colour-rules.xlsx Scores!D1 = SUM(A1:A5) is UNSTORED; the
+    // fixture's cellIs rule (greaterThan $D$2, D2 = 10) must see 250. If the
+    // pipeline ever ran the colour pass on raw values, D1 would have no value
+    // and the colour would be lost — the pipeline-order product oracle.
+    const colourMod = await import('./xlsxColourRules')
+    const colourSpy = vi.spyOn(colourMod, 'applyColourRules')
+    const spy = await downloadSpy()
+    spy.mockImplementation(async () => ({ data: fixtureBytes('colour-rules.xlsx'), version: 'v1:etag' }))
+    renderXlsx({ ...XLSX_ENTRY, name: 'rules.xlsx', path: 'books/rules.xlsx' })
+    await vi.waitFor(() => expect(colourSpy).toHaveBeenCalled(), { timeout: 10_000 })
+    const cellsArg = (colourSpy.mock.calls[0]?.[1] ?? []) as Array<{ ref: string; value?: unknown }>
+    const d1 = cellsArg.find((c) => c.ref === 'D1')
+    expect(d1?.value, 'D1 arrives at piece 2 already carrying its computed value 250').toBe(250)
+  })
+})

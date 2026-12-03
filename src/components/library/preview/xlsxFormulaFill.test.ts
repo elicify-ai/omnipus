@@ -1,0 +1,359 @@
+// xlsxFormulaFill.test.ts — piece 1 (missing formula results), Office preview
+// #2054 stage 1, Excel (spec part X; chief's rulings 5, 11; parallel map:
+// lane A2 owns the formula fill).
+//
+// Oracles (never the implementation):
+//   - X-5: formula cells with NO stored result are calculated and the value
+//     goes into the in-memory workbook before draw; cells WITH a stored
+//     result are left untouched (X-B2); dependency chains resolve (X-B1);
+//     each cell is computed once and memoised (X-B1); a cycle makes the
+//     involved cells show formula text instead of hanging (X-B3); range reads
+//     are bounded by the sheet's used range (X-5).
+//   - X-6: uncomputable cells (unsupported function, external reference,
+//     parse error) show formula text — never silently empty, never an error.
+//   - X-7 / ruling 5: WEBSERVICE is excluded and falls to formula text; no
+//     formula may cause a network request (X-B5 asserts zero fetch calls).
+//   - OQ-8 / ruling 11: volatile functions (NOW/TODAY/RAND) calculate to
+//     preview-time values and are never stored.
+//   - X-18 / OQ-7 / ruling 11: past the wall-clock budget the piece stops at
+//     a row boundary; remaining cells fall to formula text; one clear note.
+//
+// Expected values are derived from the REAL shared fixture
+// (dev/fixtures/agent-formulas.xlsx, sheet "Sales"), independently re-derived
+// here by hand from its cell values (read with openpyxl, 3 Dec 2026):
+//   B2:B10 = 10,5,1,7,2,100,3,50,1        -> SUM = 179   (B11)
+//   C2:C10 = 20,15,2,8,4,200,3,0,1        -> SUM = 253   (C11)
+//   row sums B..E per row -> 100,80,10,34,20,1000,12,100,4 -> SUM = 1360 (F11)
+//   H2 = B2*2 = 20; I2 = H2+1 = 21; H17 = F11*TaxRate = 1360*21 = 28560
+//   (defined name TaxRate = 'Other Data'!$B$2 = 21); H16 = 'Other Data'!B2*2
+//   = 42; H19 = IF(F11>1000,"big","small") = "big"; H20 = "North-South".
+// One deliberate disagreement with the fixture manifest (fixtures.json says
+// Sales!H10 = 179): in Excel, SUM(B:B) includes B11's own computed value, so
+// the Excel-correct total is 179 + 179 = 358. This file asserts the
+// Excel-semantics value and the discrepancy is reported to the lead as a
+// spec/manifest ambiguity (chief question, not silently resolved).
+//
+// Assumed seam (reported to the lead; lane A2 owns the file):
+//   xlsxFormulaFill.ts exports fillMissingFormulaResults(workbook, sheetName,
+//   opts?) with
+//     workbook = { sheets: Array<{ name, cells: Array<{ ref, formula?,
+//       value? }>, usedRows, usedCols }>, definedNames?: Record<name, ref> }
+//     opts = { budgetMs?, clock?, onComputed? }
+//   and returns { values: Record<ref, number|string|boolean>,
+//   formulaTextRefs: string[], stoppedAtRow?: number }.
+//
+// RED reason (baseline f5fa94e1d): xlsxFormulaFill.ts does not exist — every
+// test fails on the missing module until A2 lands it.
+
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { fillMissingFormulaResults } from './xlsxFormulaFill'
+import type { XlsxWorkbookInput } from './xlsxFormulaFill'
+
+type Cell = { ref: string; formula?: string; value?: number | string | boolean | null }
+
+function cell(ref: string, value: Cell['value']): Cell {
+  return { ref, value }
+}
+function fcell(ref: string, formula: string): Cell {
+  return { ref, formula }
+}
+
+/** The Sales sheet of dev/fixtures/agent-formulas.xlsx, distilled to the IR
+ *  (values above are the verified cell contents, not implementation output). */
+function salesWorkbook(): XlsxWorkbookInput {
+  return {
+    definedNames: { TaxRate: "'Other Data'!$B$2" },
+    sheets: [
+      {
+        name: 'Sales',
+        usedRows: 20,
+        usedCols: 9,
+        cells: [
+          cell('A2', 'North'),
+          cell('A3', 'South'),
+          cell('B2', 10), cell('B3', 5), cell('B4', 1), cell('B5', 7), cell('B6', 2),
+          cell('B7', 100), cell('B8', 3), cell('B9', 50), cell('B10', 1),
+          cell('C2', 20), cell('C3', 15), cell('C4', 2), cell('C5', 8), cell('C6', 4),
+          cell('C7', 200), cell('C8', 3), cell('C9', 0), cell('C10', 1),
+          cell('D2', 30), cell('D3', 25), cell('D4', 3), cell('D5', 9), cell('D6', 6),
+          cell('D7', 300), cell('D8', 3), cell('D9', 50), cell('D10', 1),
+          cell('E2', 40), cell('E3', 35), cell('E4', 4), cell('E5', 10), cell('E6', 8),
+          cell('E7', 400), cell('E8', 3), cell('E9', 0), cell('E10', 1),
+          fcell('B11', '=SUM(B2:B10)'),
+          fcell('C11', '=SUM(C2:C10)'),
+          fcell('D11', '=SUM(D2:D10)'),
+          fcell('E11', '=SUM(E2:E10)'),
+          fcell('F2', '=SUM(B2:E2)'), fcell('F3', '=SUM(B3:E3)'), fcell('F4', '=SUM(B4:E4)'),
+          fcell('F5', '=SUM(B5:E5)'), fcell('F6', '=SUM(B6:E6)'), fcell('F7', '=SUM(B7:E7)'),
+          fcell('F8', '=SUM(B8:E8)'), fcell('F9', '=SUM(B9:E9)'), fcell('F10', '=SUM(B10:E10)'),
+          fcell('F11', '=SUM(F2:F10)'),
+          fcell('H2', '=B2*2'),
+          fcell('H10', '=SUM(B:B)'),
+          fcell('H12', '=NOW()'),
+          fcell('H13', '=TODAY()'),
+          fcell('H14', '=RAND()'),
+          fcell('H16', "='Other Data'!B2*2"),
+          fcell('H17', '=F11*TaxRate'),
+          fcell('H18', '=SUM(B2:'),
+          fcell('H19', '=IF(F11>1000,"big","small")'),
+          fcell('H20', '=CONCATENATE(A2,"-",A3)'),
+          fcell('H4', '=I4'),
+          fcell('I4', '=H4'),
+          fcell('H6', '=XLOOKUP("North",A2:A10,F2:F10)'),
+          fcell('H7', '=[1]Sheet1!A1'),
+          fcell('H8', '=WEBSERVICE("https://attacker.example/x")'),
+          fcell('I2', '=H2+1'),
+        ],
+      },
+      {
+        name: 'Other Data',
+        usedRows: 2,
+        usedCols: 2,
+        cells: [cell('A1', 'Rate'), cell('B2', 21)],
+      },
+    ],
+  }
+}
+
+function fill(wb: XlsxWorkbookInput = salesWorkbook(), opts?: Parameters<typeof fillMissingFormulaResults>[2]) {
+  return fillMissingFormulaResults(wb, 'Sales', opts)
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('xlsxFormulaFill (piece 1) — fills missing results on an agent-written sheet (X-5, X-T01)', () => {
+  it('B11 = SUM(B2:B10) fills 179 — the fixture value derived by hand, not from any implementation', () => {
+    const r = fill()
+    expect(r.values['B11'], 'SUM over the verified raw values 10+5+1+7+2+100+3+50+1 (X-T01)').toBe(179)
+    expect(r.values['C11']).toBe(253)
+    expect(r.values['D11']).toBe(427)
+    expect(r.values['E11']).toBe(501)
+  })
+
+  it('F11 = SUM(F2:F10) resolves THROUGH the freshly computed row sums (a chain over computed cells)', () => {
+    const r = fill()
+    expect(r.values['F2'], 'row 2: 10+20+30+40').toBe(100)
+    expect(r.values['F9'], 'row 9: 50+0+50+0 — includes C9/E9 = 0, not skipped').toBe(100)
+    expect(r.values['F11'], 'the total over the computed F2:F10 = 1360 (X-T01, manifest)').toBe(1360)
+  })
+
+  it('ordinary text/number semantics survive: IF and CONCATENATE see the computed total (X-B1)', () => {
+    const r = fill()
+    expect(r.values['H2'], 'B2*2 with B2 = 10').toBe(20)
+    expect(r.values['I2'], 'H2+1 with H2 computed in the same pass').toBe(21)
+    expect(r.values['H19'], 'IF(F11>1000,...) with F11 = 1360').toBe('big')
+    expect(r.values['H20'], 'CONCATENATE of A2 "North" and A3 "South"').toBe('North-South')
+  })
+
+  it("cross-sheet references resolve ('Other Data'!B2, X-T05's external-ref contrast)", () => {
+    const r = fill()
+    expect(r.values['H16'], "'Other Data'!B2*2 with B2 = 21").toBe(42)
+  })
+
+  it('defined names resolve (H17 = F11*TaxRate, TaxRate = Other Data B2 = 21)', () => {
+    const r = fill()
+    expect(r.values['H17'], '1360 * 21 — the manifest value, re-derived by hand').toBe(28560)
+  })
+})
+
+describe('xlsxFormulaFill (piece 1) — stored results are left untouched (X-B2, X-T02)', () => {
+  it('a fully-stored sheet computes nothing: no values, no recomputation, stored 999 stays 999', () => {
+    const onComputed = vi.fn()
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        {
+          name: 'Stored',
+          usedRows: 11,
+          usedCols: 6,
+          cells: [
+            cell('A1', 2),
+            cell('B2', 10),
+            // dev/fixtures/stored-results.xlsx Sales shape: every F cell
+            // carries BOTH <f> and <v>; F11's stored 999 is deliberately
+            // NOT the computed 1360 — the piece must leave it alone.
+            { ref: 'F2', formula: '=SUM(B2:E2)', value: 100 },
+            { ref: 'F11', formula: '=SUM(F2:F10)', value: 999 },
+          ],
+        },
+      ],
+    }
+    const r = fillMissingFormulaResults(wb, 'Stored', { onComputed })
+    expect(r.values, 'nothing may be recomputed on a stored-results file (X-B2)').toEqual({})
+    expect(r.formulaTextRefs, 'stored formulas are healthy — no formula text').toEqual([])
+    expect(onComputed, 'no cell was computed at all').not.toHaveBeenCalled()
+  })
+
+  it('a MIXED sheet computes only the missing cell and never touches a stored neighbour', () => {
+    const onComputed = vi.fn()
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        {
+          name: 'Mixed',
+          usedRows: 12,
+          usedCols: 3,
+          cells: [
+            cell('B2', 10),
+            { ref: 'F2', formula: '=B2*2', value: 999 }, // stored (even though "wrong" vs 20)
+            fcell('B11', '=SUM(B2:B10)'), // missing -> compute
+          ],
+        },
+      ],
+    }
+    const r = fillMissingFormulaResults(wb, 'Mixed', { onComputed })
+    expect(r.values, 'only the missing cell is computed').toEqual({ B11: 10 })
+    expect(onComputed.mock.calls.map((c) => c[0]), 'exactly one cell computed (memoisation visible)').toEqual(['B11'])
+  })
+})
+
+describe('xlsxFormulaFill (piece 1) — chains, memoisation, cycles (X-B1, X-B3, X-T03, X-T04)', () => {
+  it('the Calc chain B1 = A1*2, C1 = B1+1 resolves through the uncalculated predecessor', () => {
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        {
+          name: 'Calc',
+          usedRows: 1,
+          usedCols: 3,
+          cells: [cell('A1', 2), fcell('B1', '=A1*2'), fcell('C1', '=B1+1')],
+        },
+      ],
+    }
+    const r = fillMissingFormulaResults(wb, 'Calc')
+    expect(r.values['B1'], 'the fixture X-B1 chain').toBe(4)
+    expect(r.values['C1'], 'C1 sees the computed B1, not an empty cell').toBe(5)
+  })
+
+  it('each cell is computed exactly once (memoised) even when two cells reference it', () => {
+    const onComputed = vi.fn()
+    const wb: XlsxWorkbookInput = {
+      sheets: [
+        {
+          name: 'Memo',
+          usedRows: 3,
+          usedCols: 3,
+          cells: [cell('A1', 2), fcell('B1', '=A1*2'), fcell('C1', '=B1+1'), fcell('D1', '=B1*10')],
+        },
+      ],
+    }
+    const r = fillMissingFormulaResults(wb, 'Memo', { onComputed })
+    expect(r.values['D1'], 'D1 = B1*10 = 40').toBe(40)
+    const computed = onComputed.mock.calls.map((c) => c[0]) as string[]
+    expect(computed.filter((ref) => ref === 'B1'), 'B1 is referenced by C1 and D1 but computed ONCE (X-B1)').toHaveLength(1)
+    expect(computed.filter((ref) => ref === 'A1'), 'a plain-value cell is never "computed"').toHaveLength(0)
+  })
+
+  it('a two-cell cycle (H4 = I4, I4 = H4) returns both as formula text and does not hang (X-B3)', () => {
+    // The test COMPLETING is the no-hang proof (vitest's 5s default is the
+    // bound; the fixture adds no timeout cap — a hang must fail loudly).
+    const r = fill()
+    expect(r.formulaTextRefs, 'cycle members fall to formula text (X-6, X-B3)').toEqual(
+      expect.arrayContaining(['H4', 'I4']),
+    )
+    expect(r.values['H4'], 'a cycle member never gets a bogus value').toBeUndefined()
+    expect(r.values['I4']).toBeUndefined()
+  })
+})
+
+describe('xlsxFormulaFill (piece 1) — uncomputable formulas show formula text (X-6, X-T05)', () => {
+  it('an unsupported function (XLOOKUP) lands in formulaTextRefs, sheet still fills', () => {
+    const r = fill()
+    expect(r.formulaTextRefs).toContain('H6')
+    expect(r.values['H6']).toBeUndefined()
+    expect(r.values['B11'], 'the rest of the sheet still calculates (X-6: not an error state)').toBe(179)
+  })
+
+  it('an external workbook reference ([1]Sheet1!A1) lands in formulaTextRefs', () => {
+    const r = fill()
+    expect(r.formulaTextRefs).toContain('H7')
+    expect(r.values['H7']).toBeUndefined()
+  })
+
+  it('a malformed formula (truncated "=SUM(B2:") lands in formulaTextRefs, never throws out of the piece', () => {
+    const r = fill()
+    expect(r.formulaTextRefs).toContain('H18')
+    expect(() => fill(), 'the piece must not throw for the whole sheet because one cell cannot parse').not.toThrow()
+  })
+})
+
+describe('xlsxFormulaFill (piece 1) — nothing reaches the network (X-7, X-B5, X-T06)', () => {
+  it('WEBSERVICE is excluded (formula text) and zero fetch calls happen during the whole fill', () => {
+    const fetchSpy = vi.fn(() => Promise.reject(new Error('test must never fetch')))
+    vi.stubGlobal('fetch', fetchSpy)
+    const r = fill()
+    expect(r.formulaTextRefs, 'WEBSERVICE is excluded by policy (ruling 5) -> formula text').toContain('H8')
+    expect(r.values['H8']).toBeUndefined()
+    expect(fetchSpy, 'X-B5: the gate test asserts no fetch occurred during preparation').not.toHaveBeenCalled()
+  })
+})
+
+describe('xlsxFormulaFill (piece 1) — whole-column ranges are bounded by the used range (X-5, X-T07)', () => {
+  it('SUM(B:B) terminates and evaluates over the used range only', () => {
+    const start = Date.now()
+    const r = fill()
+    expect(Date.now() - start, 'a whole-column formula must not iterate the 1,048,576-row space (X-5)').toBeLessThan(2000)
+    // Excel semantics: SUM(B:B) includes B11's own computed 179 -> 358.
+    // fixtures.json's manifest says 179; that disagreement is REPORTED to the
+    // lead as an ambiguity (chief question) — not silently resolved here.
+    expect(r.values['H10'], 'SUM(B:B) = raw 179 + B11 computed 179 (Excel semantics; see header note)').toBe(358)
+  })
+})
+
+describe('xlsxFormulaFill (piece 1) — volatile functions calculate at preview time (OQ-8, ruling 11)', () => {
+  it('NOW/TODAY produce a plausible preview-time serial; RAND lands in [0,1)', () => {
+    const r = fill()
+    // Excel serials: 40000 = 2009-07; 60000 = 2064-05. A preview-time date
+    // must land between them — a bounded-range oracle, not an exact stamp
+    // (the value may differ per preview by ruling 11, and nothing is stored).
+    const now = r.values['H12'] as number
+    const today = r.values['H13'] as number
+    expect(now, 'NOW() calculates to a serial in the plausible window (not empty, not error)').toBeGreaterThan(40000)
+    expect(now).toBeLessThan(60000)
+    expect(today).toBeGreaterThan(40000)
+    expect(today).toBeLessThan(60000)
+    const rand = r.values['H14'] as number
+    expect(rand).toBeGreaterThanOrEqual(0)
+    expect(rand).toBeLessThan(1)
+    expect(r.formulaTextRefs, 'volatile functions are NOT excluded — they calculate (OQ-8 answer)').not.toContain('H12')
+  })
+})
+
+describe('xlsxFormulaFill (piece 1) — the calculation budget stops at a row boundary (X-18, OQ-7, ruling 11)', () => {
+  it('past the budget the remaining formula cells fall to formula text, split exactly at a row boundary', () => {
+    // Deterministic wall-clock: the injected clock reports the budget blown
+    // (Infinity) after the 3rd reading — any compliant implementation must
+    // stop after at most 3 computed cells. The contract under test is the
+    // PARTITION (computed above the boundary, formula text at/below it), not
+    // the exact cut — the gate (X-T19) measures the real budget.
+    let reads = 0
+    const clock = () => {
+      reads += 1
+      return reads > 3 ? Number.POSITIVE_INFINITY : 0
+    }
+    const r = fill(salesWorkbook(), { budgetMs: 100, clock })
+    const boundary = r.stoppedAtRow
+    expect(boundary, 'the stop must be reported as a row boundary (one clear note feeds off it)').toBe(
+      expect.any(Number),
+    )
+    const computedRefs = Object.keys(r.values)
+    const computedRows = computedRefs.map((ref: string) => Number(ref.slice(1)))
+    const textRows = (r.formulaTextRefs as string[]).map((ref: string) => Number(ref.slice(1)))
+    expect(computedRefs.length, 'the budget bound at most 3 computed cells').toBeLessThanOrEqual(3)
+    for (const row of computedRows) {
+      expect(row, 'computed cells sit strictly above the stop boundary').toBeLessThan(boundary as number)
+    }
+    for (const row of textRows) {
+      expect(row, 'every formula cell at or below the boundary falls to formula text (X-6 behaviour)').toBeGreaterThanOrEqual(
+        boundary as number,
+      )
+    }
+    // Every formula cell is accounted for in exactly one bucket — none silently dropped.
+    const allFormulas = salesWorkbook()
+      .sheets[0].cells.filter((c: Cell) => c.formula !== undefined)
+      .map((c: Cell) => c.ref)
+    const accounted = [...computedRefs, ...r.formulaTextRefs]
+    for (const ref of allFormulas) {
+      expect(accounted, `no formula cell (${ref}) may vanish silently at the budget stop`).toContain(ref)
+    }
+  })
+})
