@@ -37,6 +37,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/plan"
 )
 
 // errorBuffer is a mutex-protected sink for the armed window's ERROR logs.
@@ -73,10 +74,14 @@ func TestTaskTitleMaskingFailureUsesNoQuoteSentence_S94(t *testing.T) {
 	t.Cleanup(func() { notificationMasker = original })
 
 	// The armed window captures ERROR-level records (maskBeforeShortening's
-	// slog.Error); restored immediately after the call.
+	// slog.Error); restored immediately after the call so the counted
+	// window holds only the notify itself. Brief-24 nit: the swap is also
+	// restored in t.Cleanup — like the masker above — so a panic mid-test
+	// cannot leave the default logger swapped for the rest of the run.
 	var errLog errorBuffer
 	prevSlog := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&errLog, &slog.HandlerOptions{Level: slog.LevelError})))
+	t.Cleanup(func() { slog.SetDefault(prevSlog) })
 
 	const taskTitle = "Nightly ingest sk-proj-review1340SECRET"
 	notify(agent.TaskNotificationEvent{
@@ -108,6 +113,66 @@ func TestTaskTitleMaskingFailureUsesNoQuoteSentence_S94(t *testing.T) {
 	require.Equal(t, 1, strings.Count(captured, "could not be masked"),
 		"§15.1: exactly one ERROR for the failed masking, log:\n%s", captured)
 	assert.Contains(t, captured, "panic_type=x", "the ERROR names why masking failed")
+	assert.Contains(t, captured, "id=t-mask", "§15.1: the ERROR names the task the text belonged to (brief-24 G2)")
+	assert.Contains(t, captured, "kind=task_failed", "§15.1: the ERROR names the entry kind (brief-24 G2)")
 	assert.NotContains(t, captured, "Nightly ingest", "the ERROR carries no text")
+	assert.NotContains(t, captured, "sk-proj", "the ERROR carries no secret fragment")
+}
+
+// TestPlanTitleMaskingFailureUsesNoQuoteSentence_S94 — brief-24 G2: the plan
+// producer (planStateNotifier) shares the seam and quotedTitle with the task
+// producer, so a masking failure on a plan title takes the same no-quote
+// sentence (§15.1, last paragraph): `Task failed`, never `Task "" failed`.
+// A plan entry carries a title only — there is no body to leak.
+func TestPlanTitleMaskingFailureUsesNoQuoteSentence_S94(t *testing.T) {
+	_, store, _ := newNotificationsRESTAPI(t)
+	cfg := producersConfig()
+	notify := planStateNotifier(store, nil, func() *config.Config { return cfg })
+	producersEnable(t, store, "dana", "task_failed")
+	producersEnable(t, store, "bob", "task_failed")
+
+	original := notificationMasker
+	notificationMasker = func(string) (string, *logger.MaskError) {
+		return "", &logger.MaskError{PanicType: "x", Stack: "y"}
+	}
+	t.Cleanup(func() { notificationMasker = original })
+
+	var errLog errorBuffer
+	prevSlog := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&errLog, &slog.HandlerOptions{Level: slog.LevelError})))
+	t.Cleanup(func() { slog.SetDefault(prevSlog) })
+
+	const planTitle = "Migrate billing sk-proj-plan1340SECRET"
+	notify(&plan.Plan{
+		ID:           "plan-mask",
+		WorkspaceID:  "ws-1",
+		Title:        planTitle,
+		State:        plan.StateFailed,
+		FailedReason: plan.FailedReasonJudgeRoundsExhausted,
+		OwnerAgentID: "mia",
+	}, plan.StateFailed, "")
+	slog.SetDefault(prevSlog)
+
+	entries := producersEntryFor(t, store, "dana")
+	require.Len(t, entries, 1, "§15.1: the failed masking drops the title text, not the entry")
+	entry := entries[0]
+	assert.Equal(t, "Task failed", entry.Title,
+		"§15.1 last paragraph: the plan producer's no-quote sentence replaces the dropped title — never `Task %q failed` with an empty slot")
+	assert.NotContains(t, entry.Title, `""`, "no empty quotes anywhere in the plan title")
+	assert.NotContains(t, entry.Title, "sk-proj", "the unmasked text appears nowhere")
+	assert.NotContains(t, entry.Title, "Migrate billing", "the dropped text appears nowhere")
+	for _, user := range []string{"dana", "bob"} {
+		for _, e := range producersEntryFor(t, store, user) {
+			assert.NotContains(t, e.Title, "Migrate billing", "the text reaches no recipient (%s)", user)
+		}
+	}
+
+	// §15.1: one ERROR, naming the plan's kind and id, no text.
+	captured := errLog.String()
+	require.Equal(t, 1, strings.Count(captured, "could not be masked"),
+		"§15.1: exactly one ERROR for the failed masking, log:\n%s", captured)
+	assert.Contains(t, captured, "id=plan-mask", "§15.1: the ERROR names the plan the text belonged to")
+	assert.Contains(t, captured, "kind=task_failed", "§15.1: the ERROR names the entry kind")
+	assert.NotContains(t, captured, "Migrate billing", "the ERROR carries no text")
 	assert.NotContains(t, captured, "sk-proj", "the ERROR carries no secret fragment")
 }
