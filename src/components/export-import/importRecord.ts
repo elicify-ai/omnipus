@@ -7,6 +7,8 @@
 // reloads only and is never sent to the server. A record older than two hours
 // is discarded on read.
 
+import type { OutcomePlace } from './itemRowsText'
+
 export const IMPORT_RECORD_KEY = 'omnipus.exportImport.import'
 const MAX_AGE_MS = 2 * 60 * 60 * 1000
 
@@ -28,6 +30,8 @@ export interface ImportRecord { // not-wire-format: per-tab session-storage relo
   workspace_name?: string
   written_at: string
   result?: ImportRecordResult
+  /** The places to check after a lost answer, stored when Import is pressed (base Part 3, GBR2-08). */
+  places?: OutcomePlace[]
 }
 
 function storage(): Storage | null {
