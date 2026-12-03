@@ -25,6 +25,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
 import * as api from '@/lib/api'
 import { ApiError } from '@/lib/api'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
+import { Button } from '@/components/ui/button'
 import { useImportPassword } from '../ImportPasswordPrompt'
 
 const ASK = 'Type your password to replace or merge items.'
@@ -42,9 +43,9 @@ function Harness({
   const { start, prompt } = useImportPassword({ apply, onApplied, onFailed })
   return (
     <>
-      <button type="button" onClick={start}>
+      <Button type="button" onClick={start}>
         Import
-      </button>
+      </Button>
       {prompt}
     </>
   )
