@@ -36,12 +36,8 @@
 //   - Volatile functions (NOW, TODAY, RAND, RANDBETWEEN) are calculated at
 //     preview time; their values are never stored (nothing is ever stored).
 
-// The package ships no types. This import brings ours along into every
-// TypeScript project that reaches this file, not only the one that includes
-// src/ (the tests project reaches it through OfficePreview's lazy import).
-import type {} from './fast-formula-parser'
-import FormulaParser from 'fast-formula-parser'
-import type { CellPosition, ParserRef, ParserValue, RangePosition } from 'fast-formula-parser'
+import { FormulaParser } from './fastFormulaParser'
+import type { CellPosition, ParserRef, ParserValue, RangePosition } from './fastFormulaParser'
 
 /** Default calculation budget. Measured on the 60,000-row fixture; the
  *  stage-1 gate re-measures it on real files (spec X-18). */
