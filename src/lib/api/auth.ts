@@ -42,6 +42,7 @@ import type {
   // Spec-6 U5 — re-auth + Integrations + transcribe (contract-first #8):
   ReAuthResponse,
 } from '@/lib/api/generated/openapi-types'
+import { duringSignIn } from '../accountEpoch'
 import { rememberIdentityMode } from './identityMode'
 import { request } from './http'
 
@@ -78,10 +79,14 @@ export function completeOnboarding(): Promise<void> {
 // this against a desktop/hosted instance 404s.
 
 export async function login(username: string, password: string): Promise<LoginResponse> {
-  return request<LoginResponse>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  }, LoginResponseSchema)
+  // #1604 S1-R7-2: the previous user's pending work (a CSRF replay above
+  // all) is invalid before this request can install another user's cookies.
+  return duringSignIn(() =>
+    request<LoginResponse>('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }, LoginResponseSchema),
+  )
 }
 
 // ── Auth / omnipus.ai sign-in (desktop, hosted) ──────────────────────────────
