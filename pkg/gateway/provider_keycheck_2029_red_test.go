@@ -1004,3 +1004,464 @@ func TestZaiSecondaryAnthropicProtocol_ProbedAtItsOwnAddress(t *testing.T) {
 			"the key-only change must keep the stored secondary protocol on the row")
 	})
 }
+
+// ── Round-2 rows: the NO-OVERRIDE default base (CHECK4 finding I1) ──────────
+//
+// The three TestZaiSecondaryAnthropicProtocol_ProbedAtItsOwnAddress subtests
+// above pass an explicit api_base, so the override always outranks whatever
+// base the resolver returns and the no-override branch — a catalog row saved
+// with its secondary protocol and NO api_base of its own, probed at THAT
+// protocol's own catalog address — is untested there. CHECK4 demonstrated the
+// surviving mutant: a protocol-preserving, base-swapping fault at the gateway
+// bridge (keyCheckEndpoint returning providers.APIBaseFor(providerID), the
+// row's PRIMARY catalog address, instead of the selected endpoint's own
+// ep.API) passes all three subtests, because the explicit api_base wins on
+// those fixture inputs. The rows below close that gap at two layers:
+//
+//   - a pure, no-egress oracle: keyCheckEndpoint and providers.CatalogEndpoint
+//     must resolve the zai secondary protocol to the requested protocol AND
+//     its own document address, distinct from the row's primary address
+//     (ADR-067 FR-013: a selected secondary protocol is served by its own
+//     protocols[] entry; FR-012: the catalog base is the default an explicit
+//     api_base merely outranks). An unoffered protocol must resolve to
+//     nothing, never silently to the primary pair (FR-013 / A-8).
+//   - a real-flow row: a TEST catalog document installed through the same
+//     providers.SetCatalog extension point the gateway boots through (and
+//     restored afterwards), whose row carries DISTINCT dialable HTTP peers
+//     for its primary and secondary protocols. A save, a Test-button press
+//     and a key-only change — none of them carrying an api_base — must probe
+//     the secondary peer in the Anthropic shape and leave the primary peer
+//     completely untouched.
+//
+// W1 (additive — no existing row is edited): the shipped first-recommended
+// row's discriminator depends on the real openai document keeping its first
+// RECOMMENDED model different from its first DOCUMENT-ORDER model, which a
+// valid catalog refresh could reorder away. The deterministic fixture row
+// below pins the rule on input data this file owns — two deliberately
+// distinct candidates whose recommended-first and document-order-first differ
+// by construction — so no data refresh can silently vacate the discrimination.
+// kc2029RequireZaiAnthropicIsSecondary is likewise the additive strengthening
+// of kc2029RequireZaiAnthropicSecondary: it also pins WHICH protocol is the
+// row's primary, so a refresh that flipped anthropic to primary could not
+// silently stop the rows below exercising a secondary protocol at all.
+//
+// Oracle sources: ADR-067 FR-012/FR-013, ADR-068 FR-030/FR-036, FR-022, the
+// served catalog document (the addresses below are read out of
+// pkg/providers/catalog/data/providers_catalog.json, never off the resolver
+// outputs), /workspace/logs/2029/report.md "Smallest fix" step 1 (the
+// Anthropic probe shape), and /workspace/logs/2029/gate/evidence-check4.md
+// finding I1 (the surviving mutant these rows kill).
+
+const (
+	// kc2029ZaiPrimaryAddress / kc2029ZaiAnthropicAddress are the zai row's
+	// two documented addresses, taken from the served registry catalog
+	// document (ADR-067 D11) under FR-013's rule that the selected
+	// protocols[] entry carries its own api. The primary and the secondary
+	// are different addresses — that difference is what makes a
+	// base-selection regression observable.
+	kc2029ZaiPrimaryAddress   = "https://api.z.ai/api/paas/v4"
+	kc2029ZaiAnthropicAddress = "https://api.z.ai/api/anthropic"
+
+	// The round-2 fixture row's two deliberately distinct candidates
+	// (W1): "beta-old" is the fixture's first candidate in DOCUMENT order
+	// (the FR-022 rule's answer); "alpha-new" is its first RECOMMENDED
+	// model (ADR-068 FR-030/FR-036: context >= 128000, release_date
+	// descending, id ascending). The two rules must not be allowed to
+	// agree, or the first-recommended discrimination is vacuous.
+	kc2029FixtureDocFirstModel    = "beta-old"
+	kc2029FixtureRecommendedModel = "alpha-new"
+
+	// kc2029FixtureExplicitModel is the model a round-2 save sends
+	// explicitly, deliberately unlike any fixture catalog model, so the
+	// address rows pin the request's own model rather than a candidate
+	// rule (the candidate rules have their own rows above).
+	kc2029FixtureExplicitModel = "fixture-explicit-model"
+)
+
+// kc2029RequireZaiAnthropicIsSecondary is round 2's strengthened instrument
+// check for the zai secondary-protocol rows (W1). Like
+// kc2029RequireZaiAnthropicSecondary it reads the catalog ROW's own protocols
+// list (the served document, not providers.CatalogEndpoint — that function is
+// one of the mutants these rows must kill) — and additionally pins the
+// primary protocol and both documented addresses, failing loudly when a
+// catalog refresh changes any of the facts the rows below are built on.
+func kc2029RequireZaiAnthropicIsSecondary(t *testing.T) {
+	t.Helper()
+	row, ok := providers_pkg.CatalogProvider("zai")
+	require.True(t, ok, "instrument check: the embedded catalog must carry the zai row")
+	require.Equal(t, catalog.ProtocolOpenAICompatible, row.Protocol,
+		"instrument check: the zai row's PRIMARY protocol must stay openai-compatible — "+
+			"a refresh that made anthropic primary would leave the rows below exercising "+
+			"a primary protocol, not a secondary one; re-derive them")
+	require.Equal(t, kc2029ZaiPrimaryAddress, row.API,
+		"instrument check: the zai row's primary address no longer matches the served "+
+			"catalog document this file cites; re-derive kc2029ZaiPrimaryAddress")
+	anthropicAPI := ""
+	for _, ep := range row.Protocols {
+		if ep.Protocol == catalog.ProtocolAnthropic {
+			anthropicAPI = ep.API
+		}
+	}
+	require.NotEmpty(t, anthropicAPI,
+		"instrument check: the zai catalog row no longer offers a secondary anthropic "+
+			"protocol — the rows below have nothing left to pin and must be re-derived")
+	require.Equal(t, kc2029ZaiAnthropicAddress, anthropicAPI,
+		"instrument check: the zai row's secondary anthropic address no longer matches "+
+			"the served catalog document this file cites; re-derive kc2029ZaiAnthropicAddress")
+	require.NotEqual(t, row.API, anthropicAPI,
+		"instrument check: the zai row's primary and secondary addresses must differ, "+
+			"or no base-selection regression is observable on this row")
+}
+
+// TestZaiSecondaryProtocol_NoOverride_ResolverServesSecondaryAddress is
+// CHECK4 finding I1's no-egress oracle: with NO operator api_base in play,
+// the resolver chain a key check reads — providers.CatalogEndpoint and the
+// gateway's keyCheckEndpoint bridge — must hand back the REQUESTED secondary
+// protocol together with that protocol's OWN document address. A resolver
+// that keeps the protocol but substitutes the row's primary address (either
+// at the gateway bridge or inside CatalogEndpoint's own selection) sends the
+// no-override probe to the wrong host — exactly the false "address or model
+// not found" this issue is about — while every explicit-api_base row above
+// stays green.
+func TestZaiSecondaryProtocol_NoOverride_ResolverServesSecondaryAddress(t *testing.T) {
+	kc2029RequireZaiAnthropicIsSecondary(t)
+
+	t.Run("catalog_endpoint_serves_the_secondary_pair", func(t *testing.T) {
+		ep, ok := providers_pkg.CatalogEndpoint("zai", catalog.ProtocolAnthropic)
+		require.True(t, ok,
+			"the zai row offers anthropic, so CatalogEndpoint must resolve it")
+		require.Equal(t, catalog.ProtocolAnthropic, ep.Protocol,
+			"the resolved protocol must stay the requested secondary protocol")
+		require.Equal(t, kc2029ZaiAnthropicAddress, ep.API,
+			"the resolved base must be the secondary protocol's own document address, "+
+				"never the row's primary address")
+	})
+
+	t.Run("key_check_bridge_serves_the_secondary_pair", func(t *testing.T) {
+		protocol, base := keyCheckEndpoint("zai", catalog.ProtocolAnthropic)
+		require.Equal(t, catalog.ProtocolAnthropic, protocol,
+			"the bridge must keep the requested secondary protocol")
+		require.Equal(t, kc2029ZaiAnthropicAddress, base,
+			"the bridge must hand the key check the secondary protocol's own document "+
+				"address — the primary default (APIBaseFor) is the wrong-base fault class "+
+				"CHECK4 demonstrated surviving the explicit-api_base rows")
+	})
+
+	t.Run("primary_protocol_control_stays_the_primary_pair", func(t *testing.T) {
+		// The control that keeps the discrimination specific: the row's
+		// primary protocol still resolves to the primary pair, so a failure
+		// in the subtests above is a SECONDARY-selection fault, not a
+		// broken resolver.
+		ep, ok := providers_pkg.CatalogEndpoint("zai", catalog.ProtocolOpenAICompatible)
+		require.True(t, ok, "the zai row's primary protocol must resolve")
+		require.Equal(t, catalog.ProtocolOpenAICompatible, ep.Protocol)
+		require.Equal(t, kc2029ZaiPrimaryAddress, ep.API)
+		protocol, base := keyCheckEndpoint("zai", catalog.ProtocolOpenAICompatible)
+		require.Equal(t, catalog.ProtocolOpenAICompatible, protocol)
+		require.Equal(t, kc2029ZaiPrimaryAddress, base)
+		// FR-012: APIBaseFor is the row's PRIMARY default — the very value a
+		// base-swapping regression wrongly reaches for. Pinning it here keeps
+		// the two sides of the discrimination visibly distinct at the data
+		// layer too.
+		require.Equal(t, kc2029ZaiPrimaryAddress, providers_pkg.APIBaseFor("zai"))
+	})
+
+	t.Run("unoffered_protocol_resolves_to_nothing_not_the_primary_pair", func(t *testing.T) {
+		// FR-013 / A-8: a protocol the row does not offer is an error, never
+		// a silent fallback to the primary pair — a resolver that answered
+		// the primary pair here would send a row the operator cannot save
+		// down the primary address anyway.
+		_, ok := providers_pkg.CatalogEndpoint("zai", catalog.ProtocolOllama)
+		require.False(t, ok,
+			"zai does not offer ollama; CatalogEndpoint must not resolve it")
+		protocol, base := keyCheckEndpoint("zai", catalog.ProtocolOllama)
+		require.Empty(t, protocol,
+			"an unoffered protocol must resolve to no protocol at this layer")
+		require.Empty(t, base,
+			"an unoffered protocol must resolve to no address, never the primary")
+	})
+
+	t.Run("unknown_id_keeps_the_given_protocol_and_no_base", func(t *testing.T) {
+		// FR-035: a row the catalog does not know is a custom row — the
+		// bridge keeps the given protocol and no catalog base, so the caller
+		// falls back to the row's own api_base.
+		protocol, base := keyCheckEndpoint("definitely-not-a-catalog-row", catalog.ProtocolAnthropic)
+		require.Equal(t, catalog.ProtocolAnthropic, protocol)
+		require.Empty(t, base)
+	})
+}
+
+// kc2029InstallFixtureCatalog builds and installs the round-2 test catalog
+// document: one row whose primary (openai-compatible) and secondary
+// (anthropic) protocols sit on DISTINCT dialable HTTP peers. It is installed
+// through the production extension point the gateway itself boots through
+// (providers.SetCatalog) — the document is test INPUT data, not a mock of the
+// resolver — and the previously installed catalog is restored on cleanup.
+//
+// The row id is "vllm" solely because that id is in DeriveLocality's local
+// set, which lets the document carry loopback http peer URLs (FR-033 requires
+// https non-loopback addresses on a cloud-classified row); the base-selection
+// mechanism under test is id-generic. The primary peer URL carries the /v1
+// suffix the OpenAI-compatible probe appends /chat/completions to.
+func kc2029InstallFixtureCatalog(t *testing.T, primaryURL, secondaryURL string) {
+	t.Helper()
+	doc := strings.NewReplacer(
+		"PRIMARY_PEER_URL", primaryURL,
+		"SECONDARY_PEER_URL", secondaryURL,
+	).Replace(`{
+  "schema_version": "2.0.0",
+  "version": "v2026.12.3",
+  "updated_at": "2026-12-03T00:00:00Z",
+  "source": "provider_keycheck_2029_red_test.go round-2 fixture (not a served document)",
+  "default_resize_limits": {"long_edge_px": 6000, "max_bytes": 5242880},
+  "providers": [{
+    "id": "vllm",
+    "name": "Key-check fixture (two peers)",
+    "tier": "popular",
+    "protocol": "openai-compatible",
+    "api": "PRIMARY_PEER_URL",
+    "protocols": [
+      {"protocol": "openai-compatible", "api": "PRIMARY_PEER_URL"},
+      {"protocol": "anthropic", "api": "SECONDARY_PEER_URL"}
+    ],
+    "auth_methods": ["api_key"],
+    "models": [
+      {"id": "beta-old", "name": "Beta Old", "release_date": "2026-01-01",
+       "tool_call": true, "context_window": 200000, "max_output_tokens": 8192,
+       "input_modalities": ["text"], "status": "active"},
+      {"id": "alpha-new", "name": "Alpha New", "release_date": "2026-06-01",
+       "tool_call": true, "context_window": 200000, "max_output_tokens": 8192,
+       "input_modalities": ["text"], "status": "active"}
+    ]
+  }]
+}`)
+	installed, err := catalog.NewCatalog([]byte(doc))
+	require.NoError(t, err, "instrument check: the round-2 fixture document must parse")
+	previous := providers_pkg.ProviderCatalog()
+	providers_pkg.SetCatalog(installed)
+	t.Cleanup(func() { providers_pkg.SetCatalog(previous) })
+}
+
+// kc2029RequireSecondaryPeerProbe asserts the secondary peer saw exactly the
+// one Anthropic-shaped probe — POST /v1/messages, key in x-api-key,
+// anthropic-version, no Bearer — and the primary peer saw NOTHING at all:
+// the selected secondary protocol sends the whole check to its own catalog
+// address, never to the row's primary peer.
+func kc2029RequireSecondaryPeerProbe(t *testing.T, secondary, primary *kc2029Recorder, what, wantModel string) {
+	t.Helper()
+	kc2029RequireSeen(t, secondary)
+	posts := secondary.postsTo("/v1/messages")
+	if len(posts) != 1 {
+		t.Fatalf("%s must probe the secondary peer's own address POST /v1/messages "+
+			"exactly once; upstream saw: %+v", what, secondary.list())
+	}
+	p := posts[0]
+	if !p.XAPIKey {
+		t.Errorf("%s: POST /v1/messages must carry the key in x-api-key; saw Authorization=%q",
+			what, p.Authorization)
+	}
+	if !p.AnthropicVersion {
+		t.Errorf("%s: POST /v1/messages must carry the anthropic-version header", what)
+	}
+	if p.Authorization != "" {
+		t.Errorf("%s: POST /v1/messages must NOT carry an Authorization/Bearer header; saw %q",
+			what, p.Authorization)
+	}
+	if wantModel != "" && p.Model != wantModel {
+		t.Errorf("%s: probe body model: want %s, got %q", what, wantModel, p.Model)
+	}
+	require.Empty(t, primary.list(),
+		"%s must not touch the row's primary peer at all — with no api_base the check "+
+			"runs at the selected protocol's own catalog address", what)
+}
+
+// TestCatalogSecondaryProtocol_NoApiBase_ProbesSecondaryPeerOnly is finding
+// I1's real-flow half: on a catalog row whose protocols sit on distinct HTTP
+// peers, every surface that runs the key check — the save itself, the
+// Settings Test button, and a key-only change (which carries no protocol of
+// its own and must fall back to the STORED row's protocol) — must send the
+// probe to the SECONDARY peer's address when the row's protocol is the
+// secondary one, and never contact the primary peer. A base-swapping fault
+// (bridge or CatalogEndpoint) that kept the protocol but dialed the primary
+// peer shows up here as requests on the wrong peer, whatever the outcome
+// classification says.
+func TestCatalogSecondaryProtocol_NoApiBase_ProbesSecondaryPeerOnly(t *testing.T) {
+	t.Run("save_without_api_base_probes_the_secondary_peer_only", func(t *testing.T) {
+		primaryURL, primaryRec := kc2029OpenAIStub(t)
+		secondaryURL, secondaryRec := kc2029AnthropicStub(t, "good")
+		kc2029InstallFixtureCatalog(t, primaryURL+"/v1", secondaryURL)
+		api := newKeyCheck2029API(t)
+
+		// No api_base anywhere: the catalog default for the SELECTED
+		// protocol is the only address the check can use.
+		body := `{"api_key":"good","protocol":"anthropic","model":"` + kc2029FixtureExplicitModel + `"}`
+		w := doPutProvider(t, api, "vllm", body)
+		require.Equal(t, http.StatusOK, w.Code,
+			"a valid-key save must succeed; body=%s", w.Body.String())
+
+		kc2029RequireSecondaryPeerProbe(t, secondaryRec, primaryRec,
+			"saving a fixture row with its secondary anthropic protocol and no api_base",
+			kc2029FixtureExplicitModel)
+
+		var provider gen.Provider
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &provider))
+		assert.Nil(t, provider.Validation,
+			"the secondary peer answered 200, so the key is valid and the save carries "+
+				"no warning; body=%s", w.Body.String())
+
+		raw, err := os.ReadFile(api.homePath + "/config.json")
+		require.NoError(t, err)
+		var stored map[string]any
+		require.NoError(t, json.Unmarshal(raw, &stored))
+		list, _ := stored["providers"].([]any)
+		require.Len(t, list, 1, "the save must persist exactly one provider row; config=%s", string(raw))
+		entry, _ := list[0].(map[string]any)
+		assert.Equal(t, "anthropic", entry["protocol"],
+			"the saved catalog row must persist the secondary protocol it was saved with")
+		assert.Equal(t, kc2029FixtureExplicitModel, entry["model"],
+			"the row must keep the model the save sent")
+		_, hasBase := entry["api_base"]
+		assert.False(t, hasBase,
+			"a catalog row saved without an api_base must not gain one — the catalog "+
+				"default is the default, never a persisted override (FR-012); config=%s", string(raw))
+		_, hasCustom := entry["custom"]
+		assert.False(t, hasCustom,
+			"a catalog row must not gain a custom flag, whichever of its protocols is saved")
+	})
+
+	t.Run("test_button_without_api_base_probes_the_secondary_peer_only", func(t *testing.T) {
+		primaryURL, primaryRec := kc2029OpenAIStub(t)
+		secondaryURL, secondaryRec := kc2029AnthropicStub(t, "good")
+		kc2029InstallFixtureCatalog(t, primaryURL+"/v1", secondaryURL)
+		api := newKeyCheck2029API(t)
+		require.NoError(t, api.credStore.Set("vllm_API_KEY", "good"))
+		seedProviderConfig(t, api, map[string]any{
+			"provider":    "vllm",
+			"model":       kc2029FixtureExplicitModel,
+			"protocol":    "anthropic",
+			"api_key_ref": "vllm_API_KEY",
+		})
+
+		w := doProviderTest(t, api, "vllm")
+		require.Equal(t, http.StatusOK, w.Code,
+			"provider test must return 200; body=%s", w.Body.String())
+
+		kc2029RequireSecondaryPeerProbe(t, secondaryRec, primaryRec,
+			"the Test button on a fixture row stored with its secondary protocol and no api_base",
+			"")
+
+		var result gen.OperationResult
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		assert.True(t, result.Success,
+			"the valid key must test successfully over the stored secondary protocol; body=%s", w.Body.String())
+		assert.Nil(t, result.Validation,
+			"a successful probe over the secondary protocol must return no unreachable "+
+				"warning; body=%s", w.Body.String())
+	})
+
+	t.Run("key_only_change_without_api_base_probes_the_secondary_peer_only", func(t *testing.T) {
+		primaryURL, primaryRec := kc2029OpenAIStub(t)
+		secondaryURL, secondaryRec := kc2029AnthropicStub(t, "good")
+		kc2029InstallFixtureCatalog(t, primaryURL+"/v1", secondaryURL)
+		api := newKeyCheck2029API(t)
+		require.NoError(t, api.credStore.Set("vllm_API_KEY", "good"))
+		seedProviderConfig(t, api, map[string]any{
+			"provider":    "vllm",
+			"model":       kc2029FixtureExplicitModel,
+			"protocol":    "anthropic",
+			"api_key_ref": "vllm_API_KEY",
+		})
+
+		// A key-only change carries no protocol of its own: the STORED row's
+		// secondary protocol decides the address, exactly as it decides
+		// which address a chat dials.
+		w := doPutProvider(t, api, "vllm", `{"api_key":"good"}`)
+		require.Equal(t, http.StatusOK, w.Code,
+			"a key-only change must succeed; body=%s", w.Body.String())
+
+		kc2029RequireSecondaryPeerProbe(t, secondaryRec, primaryRec,
+			"a key-only change on a fixture row stored with its secondary protocol and no api_base",
+			"")
+
+		raw, err := os.ReadFile(api.homePath + "/config.json")
+		require.NoError(t, err)
+		var stored map[string]any
+		require.NoError(t, json.Unmarshal(raw, &stored))
+		list, _ := stored["providers"].([]any)
+		require.Len(t, list, 1, "the re-save must keep exactly one provider row; config=%s", string(raw))
+		entry, _ := list[0].(map[string]any)
+		assert.Equal(t, "anthropic", entry["protocol"],
+			"the key-only change must keep the stored secondary protocol on the row")
+		_, hasBase := entry["api_base"]
+		assert.False(t, hasBase,
+			"the key-only change must not introduce an api_base; config=%s", string(raw))
+	})
+}
+
+// TestPutProvider_NewRowWithoutModel_DeterministicFixture_ProbesRecommendedFirst
+// is warning W1's durable discriminator, additive to the shipped
+// TestPutProvider_OpenaiNewRowWithoutModel_ProbesFirstRecommendedModel row:
+// the shipped row's precondition (the real openai document's first
+// RECOMMENDED model differing from its first DOCUMENT-ORDER model) can expire
+// through a valid catalog refresh with no product regression. This row pins
+// the same behaviour on fixture input this file owns — a row whose two
+// candidates are built so the recommended rule (ADR-068 FR-030/FR-036) and
+// the document-order rule (FR-022) answer DIFFERENTLY by construction — so
+// the discrimination cannot silently go vacuous. The oracle values are
+// literals derived from the fixture above and the documented rules, never
+// from the implementation's own selection.
+func TestPutProvider_NewRowWithoutModel_DeterministicFixture_ProbesRecommendedFirst(t *testing.T) {
+	primaryURL, rec := kc2029OpenAIStub(t)
+	secondaryURL, secondaryRec := kc2029AnthropicStub(t, "good")
+	kc2029InstallFixtureCatalog(t, primaryURL+"/v1", secondaryURL)
+	api := newKeyCheck2029API(t)
+
+	// Instrument checks: the fixture means what the rows below assume, under
+	// the independent oracles — recommended-first and document-order-first
+	// are deliberately DIFFERENT models, and neither is the "default"
+	// placeholder.
+	require.Equal(t,
+		[]string{kc2029FixtureRecommendedModel, kc2029FixtureDocFirstModel},
+		expectedRecommendedCandidates(t, "vllm"),
+		"instrument check: the fixture's RECOMMENDED order (active, tool-calling, "+
+			"context >= 128000, release_date descending) must put alpha-new first")
+	require.Equal(t,
+		[]string{kc2029FixtureDocFirstModel, kc2029FixtureRecommendedModel},
+		expectedProbeCandidates(t, "vllm"),
+		"instrument check: the fixture's DOCUMENT order must put beta-old first, so the "+
+			"two selection rules answer differently by construction")
+
+	// No model, no protocol, no api_base: the row is entirely catalog-driven.
+	w := doPutProvider(t, api, "vllm", `{"api_key":"good"}`)
+	require.Equal(t, http.StatusOK, w.Code,
+		"a valid-key save must succeed; body=%s", w.Body.String())
+
+	kc2029RequireSeen(t, rec)
+	posts := rec.postsTo("/v1/chat/completions")
+	require.Len(t, posts, 1, "the save-time key check must probe exactly once; upstream saw %+v", rec.list())
+	assert.Equal(t, kc2029FixtureRecommendedModel, posts[0].Model,
+		"a new catalog row saved without a model must be probed with its first RECOMMENDED "+
+			"model (active, tool-calling, context >= 128000, newest release first) — not the "+
+			"document-order candidate and not the \"default\" placeholder")
+	assert.Empty(t, secondaryRec.list(),
+		"the primary-protocol row must not touch the secondary peer")
+
+	raw, err := os.ReadFile(api.homePath + "/config.json")
+	require.NoError(t, err)
+	var stored map[string]any
+	require.NoError(t, json.Unmarshal(raw, &stored))
+	list, _ := stored["providers"].([]any)
+	require.Len(t, list, 1, "the save must persist exactly one provider row; config=%s", string(raw))
+	entry, _ := list[0].(map[string]any)
+	storedModel, _ := entry["model"].(string)
+	assert.Equal(t, kc2029FixtureRecommendedModel, storedModel,
+		"the stored model must be the first recommended model — the same model the key check probed")
+	assert.NotEqual(t, "default", storedModel,
+		"the placeholder must never reach the stored row")
+
+	var provider gen.Provider
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &provider))
+	assert.Nil(t, provider.Validation,
+		"the recommended model answered 200, so the key is valid and the save carries "+
+			"no warning; body=%s", w.Body.String())
+}
