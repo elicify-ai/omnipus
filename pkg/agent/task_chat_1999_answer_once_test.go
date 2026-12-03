@@ -31,6 +31,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
 	"github.com/elicify-ai/omnipus/pkg/task"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/require"
 )
 
@@ -83,4 +84,49 @@ func TestTaskChat1999_CompletedRunAnswerAppearsOnce(t *testing.T) {
 	require.Len(t, dupes, 1,
 		"#1999: a completed run's answer must appear as ONE row per run (got %d chat-visible assistant rows restating it: %q) — after a reload the task chat shows the answer twice",
 		len(dupes), dupes)
+}
+
+// TestTaskChat1999Probe_NativeTaskTurnAnswerRowCount is a FACT-FINDING probe,
+// not a required-behaviour pin (team-lead 18:5xZ, CA ruling 46d467c): it shows
+// whether a NATIVE task turn (processTaskDirect → runAgentLoop → the agent's
+// own provider, completion through a goal_claim the Judge upholds — ADR-043
+// §8) stores its answer once or twice in the task chat transcript. The
+// external-CLI path is pinned above (one row per answer); this probe only
+// REPORTS the native path's row count via t.Logf, so the lead knows whether
+// the same duplication exists there. If the count is two, that is reported as
+// a known issue for the lead, never pinned as required behaviour.
+//
+// The instrument sees either shape: the worker's scripted final text carries
+// the answer substance, and any second row that restates the answer (a
+// task-result row) contains it too. The only hard assertions are the
+// fixture's: the run completed through the real dispatch, the task chat is
+// recorded, and the probe saw the answer at least once (a probe that saw
+// zero rows would prove nothing).
+func TestTaskChat1999Probe_NativeTaskTurnAnswerRowCount(t *testing.T) {
+	const answerSubstance = "The 1999 native report is ready for review."
+	al := newNativeTaskCompletionTestLoop(t, newClaimingWorker(workerTurn{
+		claim:    tools.GoalClaimStatusMet,
+		evidence: "the 1999 native report is verified",
+		content:  answerSubstance,
+	}))
+	bindMetSoftTierJudge(t, al)
+	tk := newCompletionContractTask(t, al, "native-agent", "1999 native probe")
+
+	require.NoError(t, al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil))
+	final := waitForCompletionContractTerminal(t, al, tk.ID)
+	require.Equal(t, task.StatusDone, final.Status, "fixture: the native run completed (result: %s)", final.Result)
+	require.NotEmpty(t, final.SessionID, "fixture: the run session (the task chat) is recorded on the task")
+
+	entries, err := al.GetSessionStore().ReadTranscript(final.SessionID)
+	require.NoError(t, err)
+	rows := []string{}
+	for _, e := range entries {
+		chatVisible := e.ViewMembership == "" || e.ViewMembership == "both" || e.ViewMembership == "chat"
+		if e.Role == "assistant" && chatVisible && strings.Contains(e.Content, answerSubstance) {
+			rows = append(rows, e.Content)
+		}
+	}
+	require.NotEmpty(t, rows, "instrument: the probe saw the native answer at least once — the count below is meaningful")
+	t.Logf("#1999 native probe: %d chat-visible assistant row(s) restate the answer; contents: %q",
+		len(rows), rows)
 }
