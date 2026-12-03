@@ -521,8 +521,7 @@ export async function undoPackageImport(stagingId: string, reauthToken: string):
  * Writes nothing. The Earlier imports box takes it as its listImports prop.
  */
 export async function listPackageImports(): Promise<PackageImportList> {
-  void PackageImportListSchema
-  throw new Error('RED stub: listPackageImports is not built yet')
+  return request<PackageImportList>('/packages/imports', undefined, PackageImportListSchema as ZodType<PackageImportList>)
 }
 
 /** The readback of one import (I33): its state and, while committed, undo_until. Writes nothing. */
