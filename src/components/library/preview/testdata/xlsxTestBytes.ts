@@ -137,11 +137,32 @@ export async function buildXlsxBytes(spec: TestWorkbook): Promise<Uint8Array> {
     if (!stylesEntry) throw new Error(`xlsxTestBytes: the writer wrote no ${stylesPath}`)
     const stylesXml = await stylesEntry.async('string')
     const dxfs = `<dxfs count="${spec.dxfs.length}">${spec.dxfs.map(dxfXml).join('')}</dxfs>`
-    // Schema order: dxfs sits between cellStyles and tableStyles.
-    const patched = stylesXml.includes('<tableStyles')
-      ? stylesXml.replace('<tableStyles', `${dxfs}<tableStyles`)
-      : stylesXml.replace('</styleSheet>', `${dxfs}</styleSheet>`)
+    // The writer already emits an EMPTY <dxfs count="0"/>; the reader takes
+    // the FIRST dxfs element, so substitute ours for it rather than adding a
+    // second (schema order: dxfs sits between cellStyles and tableStyles).
+    let patched: string
+    const emptyDxfs = /<dxfs[^>]*\/>/
+    const openDxfs = /<dxfs[^>]*>[\s\S]*?<\/dxfs>/
+    if (openDxfs.test(stylesXml)) patched = stylesXml.replace(openDxfs, dxfs)
+    else if (emptyDxfs.test(stylesXml)) patched = stylesXml.replace(emptyDxfs, dxfs)
+    else if (stylesXml.includes('<tableStyles')) patched = stylesXml.replace('<tableStyles', `${dxfs}<tableStyles`)
+    else patched = stylesXml.replace('</styleSheet>', `${dxfs}</styleSheet>`)
     zip.file(stylesPath, patched)
+    // readPackageParts finds the styles part only through the workbook's
+    // relationship of type "styles"; make sure one exists for the patched part.
+    const relsPath = 'xl/_rels/workbook.xml.rels'
+    const relsEntry = zip.file(relsPath)
+    if (!relsEntry) throw new Error(`xlsxTestBytes: the writer wrote no ${relsPath}`)
+    const relsXml = await relsEntry.async('string')
+    if (!/relationships\/styles"/.test(relsXml)) {
+      zip.file(
+        relsPath,
+        relsXml.replace(
+          '</Relationships>',
+          '<Relationship Id="rId900" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>',
+        ),
+      )
+    }
   }
 
   return zip.generateAsync({ type: 'uint8array', compression: 'STORE' })
@@ -165,12 +186,20 @@ export function sparseRuleSpec(): TestWorkbook {
   }
 }
 
-/** The many-blanks workbook for the MAX_COLOURED_BLANKS cap: 30,000 single
- *  rows so the used range is tall, a rule spanning 20 columns over all of it
- *  (600,000 positions, 570,000 of them blank — past the 200,000 cap). */
+/** The many-blanks workbook for the MAX_COLOURED_BLANKS cap: 30,000 rows
+ *  whose used width is 20 columns (a value in A and a real 0 at T, so the
+ *  reader's used range spans B..S as true absent cells), and a rule spanning
+ *  A1:T30000 — 18 blank positions per row, 540,000 blanks, past the 200,000
+ *  cap. (The cap counts only positions with NO cell at all: a present cell,
+ *  even empty, is passed to the rules as a real cell.) */
 export function manyBlanksSpec(): TestWorkbook {
   const rows: TestSheet['rows'] = []
-  for (let r = 1; r <= 30_000; r++) rows.push([r])
+  for (let r = 1; r <= 30_000; r++) {
+    const row: TestSheet['rows'][number] = new Array(20).fill(null)
+    row[0] = r
+    row[19] = 0
+    rows.push(row)
+  }
   return {
     sheets: [{ name: 'Wide', rows }],
     dxfs: [{ bgColour: 'FFFFEB9C' }],
