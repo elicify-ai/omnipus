@@ -374,4 +374,14 @@ describe('AskUserQuestionThreadTail — composer lock note', () => {
     expect(screen.queryByTestId('ask-user-question-card')).toBeNull()
     expect(container).toBeEmptyDOMElement()
   })
+
+  // #2059 F07: the docked card sits in the chat's one shared column (the
+  // composer's), so its edges line up with the composer card.
+  it('docks in the shared chat column, the composer\'s width and inset', () => {
+    useChatStore.setState({ pendingAsk: makeCard(), sendAskUserAnswer: vi.fn() })
+    render(<AskUserQuestionThreadTail />)
+    const tail = screen.getByTestId('ask-user-thread-tail')
+    expect(tail).toHaveAttribute('data-chat-column')
+    expect(tail.className.split(/\s+/)).toEqual(expect.arrayContaining(['mx-auto', 'max-w-3xl', 'px-[var(--space-3)]']))
+  })
 })

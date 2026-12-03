@@ -29,6 +29,7 @@ import { ProviderWaitingIndicator } from './ProviderWaitingIndicator'
 import { ProviderHelperRows } from './ProviderHelperRows'
 import { useNoticeClock } from './useNoticeClock'
 import { GoalIndicator } from './GoalIndicator'
+import { ChatColumn } from './ChatColumn'
 import { GoalPillTray } from './GoalPillTray'
 import { AskUserQuestionThreadTail } from './AskUserQuestionCard'
 import { SecretRequestThreadTail } from './SecretRequestCard'
@@ -1752,15 +1753,18 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
           session detail) is the only grounds for "Agent removed"; a confirmed
           404 from the history read proves only that the CHAT is gone, so the
           copy says exactly that — not "Agent removed". */}
+      {/* #2059 F07: in the shared chat column (ChatColumn), not a pane-wide strip. */}
       {(agentRemoved || sessionGone) && (
-        <div
-          data-testid="agent-removed-banner"
-          className="px-[var(--space-3)] py-[var(--space-2)] bg-[var(--color-error)]/10 border-b border-[var(--color-error)]/20 flex items-center gap-[var(--space-2)]"
-        >
-          <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] flex-1">
-            {agentRemoved ? 'Agent removed — this session is read-only' : 'This chat no longer exists'}
-          </span>
-        </div>
+        <ChatColumn spacing="banner">
+          <div
+            data-testid="agent-removed-banner"
+            className="px-[var(--space-3)] py-[var(--space-2)] rounded-md bg-[var(--color-error)]/10 border border-[var(--color-error)]/20 flex items-center gap-[var(--space-2)]"
+          >
+            <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] flex-1">
+              {agentRemoved ? 'Agent removed — this session is read-only' : 'This chat no longer exists'}
+            </span>
+          </div>
+        </ChatColumn>
       )}
 
       {/* #1449 D13 (founder 2026-10-28): the chat's own chrome — the kind
@@ -1791,14 +1795,19 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
             <VirtualizedMessageList key={activeSessionId ?? '__none'} messages={displayMessages} liteMode={liteMode} agentName={activeAgentName} openFailed={historyRead.isError} />
           )}
 
-          <ChatConnectionNotice />
-          <RestartInterruptedNotice />
+          {/* #2059 F07: every notice between the list and the composer sits in
+              the composer's own centred column (ChatColumn), so its edges line
+              up with the composer card instead of the whole chat pane. */}
+          <ChatColumn>
+            <ChatConnectionNotice />
+            <RestartInterruptedNotice />
+          </ChatColumn>
 
           {/* Rate-limit indicator — shown above composer. Tool-approval requests
               (including `bash`) are handled by the app-wide ToolApprovalModal
               in L1 stage 1, the inline ToolApprovalPanel later (ADR-036 §3.4 retired the dedicated exec-only approval flow). */}
           {rateLimitEvent && (
-            <div className="px-[var(--space-3)] space-y-[var(--space-2)] pb-[var(--space-2)]">
+            <ChatColumn spacing="stack">
               <RateLimitIndicator
                 scope={rateLimitEvent.scope}
                 resource={rateLimitEvent.resource}
@@ -1807,7 +1816,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 tool={rateLimitEvent.tool}
                 onDismiss={clearRateLimitEvent}
               />
-            </div>
+            </ChatColumn>
           )}
 
           {/* Provider failover-chain indicator — provider-messages spec §8:
@@ -1815,7 +1824,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               the own-limiter indicator. Parent-level removal only — no
               dismiss control; Stop is the chain's only early exit. */}
           {providerRetryEvent && isStreaming && (
-            <div className="px-[var(--space-3)] pb-[var(--space-2)]">
+            <ChatColumn spacing="notice">
               <ProviderRetryIndicator
                 provider={providerRetryEvent.provider}
                 model={providerRetryEvent.model}
@@ -1828,7 +1837,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 previousProvider={providerRetryEvent.previousProvider}
                 previousModel={providerRetryEvent.previousModel}
               />
-            </div>
+            </ChatColumn>
           )}
 
           {/* Issues #1478/#1280 — the "model has gone quiet" notice: the
@@ -1837,7 +1846,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               gate removes it with the turn. No dismiss control — Stop stays
               available the whole time (docs/troubleshooting.md). */}
           {providerStatusEvent && isStreaming && (
-            <div className="px-[var(--space-3)] pb-[var(--space-2)]">
+            <ChatColumn spacing="notice">
               <ProviderWaitingIndicator
                 silentSince={providerStatusEvent.silentSince}
                 sentAt={ownWaitingClock?.sentAt ?? providerStatusEvent.sentAt}
@@ -1846,14 +1855,16 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 attempt={providerStatusEvent.attempt}
                 maxAttempts={providerStatusEvent.maxAttempts}
               />
-            </div>
+            </ChatColumn>
           )}
 
           {/* #1537 — named helper rows: one per helper turn whose model is
               retrying, silent or just recovered, below the chat's own
               notices. NOT gated on isStreaming: the main chat shows them
               while idle too (FR-005). One polite live region (FR-010). */}
-          <ProviderHelperRows rows={providerHelperRows} clock={providerServerClock} />
+          <ChatColumn>
+            <ProviderHelperRows rows={providerHelperRows} clock={providerServerClock} />
+          </ChatColumn>
 
 
           {/* Goal/loop indicator — ADR-049 D6/US-12/SD-C9: the goal pill was
@@ -1862,9 +1873,9 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               goalStatus=null so GoalIndicator's goal branch is dormant.
               GoalIndicator renders nothing when loopStatus is also absent. */}
           {loopStatus && (
-            <div className="px-[var(--space-3)] space-y-[var(--space-2)] pb-[var(--space-2)]">
+            <ChatColumn spacing="stack">
               <GoalIndicator goalStatus={null} loopStatus={loopStatus} />
-            </div>
+            </ChatColumn>
           )}
 
           {/* Goal echo / amendment cards — ADR-053 FE-8: the compiled goal is
@@ -1911,9 +1922,11 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 composer interaction (each pill re-enables pointer events). */}
             <GoalPillTray />
             {/* No gradient fade here: it painted the container's top edge (founder feedback 2026-10-11 p5; ChatScreen.composer-topedge.test.tsx). */}
-            <div className="w-full max-w-3xl mx-auto px-[var(--space-3)] pt-[var(--space-2)] pb-[max(var(--space-2),env(safe-area-inset-bottom,var(--space-0)))]">
-              <OmnipusComposer agentRemoved={agentRemoved || sessionGone} />
-            </div>
+            <ChatColumn>
+              <div className="pt-[var(--space-2)] pb-[max(var(--space-2),env(safe-area-inset-bottom,var(--space-0)))]">
+                <OmnipusComposer agentRemoved={agentRemoved || sessionGone} />
+              </div>
+            </ChatColumn>
           </div>
         </ThreadPrimitive.Root>
     </div>
