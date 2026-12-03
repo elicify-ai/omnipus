@@ -6,20 +6,27 @@ import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import { fetchExecProxyStatus, updateConfig } from '@/lib/api'
+import { usePendingRestart } from '@/hooks/restart'
 import { checkFormPart, toWriteResponse, type PartCheck } from './saveOutcome'
 import { useSectionSavePart } from './SectionSaveScope'
 import { RestartBadge } from './SaveBar'
 import type { FormSavePart } from './useFormSaveBar'
 
 const PROXY_LABEL = 'Network proxy for shell commands'
+const PROXY_KEY = 'tools.exec.enable_proxy'
 
 // ── Status indicator ──────────────────────────────────────────────────────────
 
-type StatusVariant = 'running' | 'disabled' | 'stopped'
+type StatusVariant = 'running' | 'disabled' | 'stopped' | 'waiting'
 
-function resolveStatus(enabled: boolean, running: boolean): StatusVariant {
+// Follow-up 14 (T-O01): a proxy switched on and saved is not started until
+// the gateway restarts. While the pending-restart list names the switch, the
+// proxy is waiting for that restart, not failed: "Proxy failed to start" is
+// kept for a proxy that should run and does not.
+function resolveStatus(enabled: boolean, running: boolean, waitsForRestart: boolean): StatusVariant {
   if (!enabled) return 'disabled'
   if (running) return 'running'
+  if (waitsForRestart) return 'waiting'
   return 'stopped'
 }
 
@@ -44,6 +51,12 @@ const STATUS_CONFIG: Record<
     dotColor: 'var(--color-warning)',
     textColor: 'var(--color-warning)',
     Icon: Warning,
+  },
+  waiting: {
+    label: 'Starts after a gateway restart',
+    dotColor: 'var(--color-muted)',
+    textColor: 'var(--color-muted)',
+    Icon: ArrowCounterClockwise,
   },
 }
 
@@ -84,7 +97,7 @@ export function ExecProxyStatusCard(): React.ReactElement {
     invalidCount: 0,
     blocked: () => readFailed.current,
     restartLabels: changed ? [PROXY_LABEL] : [],
-    restartKeys: () => (sent.current ? [{ label: PROXY_LABEL, key: 'tools.exec.enable_proxy' }] : []),
+    restartKeys: () => (sent.current ? [{ label: PROXY_LABEL, key: PROXY_KEY }] : []),
     write: () => {
       const value = draft as boolean
       sent.current = { value, before: saved }
@@ -94,7 +107,7 @@ export function ExecProxyStatusCard(): React.ReactElement {
       const s = sent.current
       if (!s) return { kind: 'unknown' }
       return checkFormPart(
-        [{ key: 'tools.exec.enable_proxy', label: PROXY_LABEL, draft: s.value, before: s.before }],
+        [{ key: PROXY_KEY, label: PROXY_LABEL, draft: s.value, before: s.before }],
         async () => (await fetchExecProxyStatus()).enabled,
       )
     },
@@ -110,9 +123,18 @@ export function ExecProxyStatusCard(): React.ReactElement {
     discard: () => setDraft(null),
   }
   const { outcome, ownBar } = useSectionSavePart(part)
-  const restartPending = storedBySave !== null && data !== undefined && storedBySave !== data.enabled
+  // The gateway's own list of saved changes that wait for a restart (FR-035,
+  // FR-036). It outlives this page's Save, so a reload still knows that the
+  // switch waits for a restart. While it cannot be read, nothing is assumed.
+  const pendingRestart = usePendingRestart()
+  const proxyWaitsForRestart =
+    !pendingRestart.isLoading &&
+    !pendingRestart.isError &&
+    pendingRestart.entries.some((e) => e.key === PROXY_KEY && e.reason === 'restart_required')
+  const restartPending =
+    proxyWaitsForRestart || (storedBySave !== null && data !== undefined && storedBySave !== data.enabled)
 
-  const status = data ? resolveStatus(data.enabled, data.running) : null
+  const status = data ? resolveStatus(data.enabled, data.running, proxyWaitsForRestart) : null
   const cfg = status ? STATUS_CONFIG[status] : null
 
   // Optimistically reflect the pending toggle in the switch; fall back to server value

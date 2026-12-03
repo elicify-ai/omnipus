@@ -27,6 +27,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { ArrowsClockwise, CheckCircle } from '@phosphor-icons/react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   Dialog,
   DialogContent,
@@ -138,6 +139,7 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
   const returnFocus = useReturnFocus()
   const shell = useSettingsShell()
   const { addToast } = useUiStore()
+  const queryClient = useQueryClient()
   // `entries` may be absent from a partial hook stand-in; treat that as no waiting changes.
   const { entries = [], refetch: refetchPending } = usePendingRestart()
   const [phase, setPhase] = useState<RestartPhase>('idle')
@@ -229,6 +231,11 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
     }
     setPhase('success')
     void refetchPending()
+    // Follow-up 14 (T-O02): reads that failed while the gateway was down
+    // (the Gateway section's Online/Offline pill reads both) are read again
+    // now, so the page does not say Offline beside "The gateway restarted."
+    void queryClient.invalidateQueries({ queryKey: ['gateway-status'] })
+    void queryClient.invalidateQueries({ queryKey: ['about'] })
     addToast({ message: 'The gateway restarted.', variant: 'success' })
     restartedRef.current = true
     onRestarted?.()
@@ -236,7 +243,7 @@ export function GatewayRestartModal({ open, onClose, labels, onRestarted, onClos
       if (abortRef.current) return
       onClose()
     }, 1_200)
-  }, [entries, change, addToast, refetchPending, onClose, onRestarted])
+  }, [entries, change, addToast, refetchPending, queryClient, onClose, onRestarted])
 
   // FR-035 / S-02 / T-03: after a finished restart focus goes to the open
   // section's heading, not back to the opener. Radix runs this once the
