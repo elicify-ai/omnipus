@@ -3,66 +3,59 @@
   "cases": {
     "approved": [
       {
-        "body": "Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run.",
-        "created_at_ms": 1792645200000,
-        "id": "approved-a",
-        "notification_type": "stop_notice",
-        "read": false,
+        "type": "system_line",
         "session_id": "stop-notice-owner",
-        "severity": "warning",
-        "title": "Some requests were already approved",
-        "type": "notification"
+        "seq": 101,
+        "line": {
+          "line_id": "stop-approved-1",
+          "line_type": "warning",
+          "text": "Stop couldn't withdraw tool requests you had already approved: 1 of them may already have run. Check their results in this chat.",
+          "min_level": "normal",
+          "created_at": "2026-12-03T09:40:00Z"
+        }
       }
     ],
     "approved_zero": [],
     "latch_expired": [
       {
-        "body": "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
-        "created_at_ms": 1792645200000,
-        "id": "latch_expired-a",
-        "notification_type": "stop_notice",
-        "read": false,
+        "type": "system_line",
         "session_id": "stop-notice-owner",
-        "severity": "warning",
-        "title": "Stop did not take effect",
-        "type": "notification"
+        "seq": 102,
+        "line": {
+          "line_id": "stop-latch-1",
+          "line_type": "warning",
+          "text": "I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again.",
+          "min_level": "normal",
+          "created_at": "2026-12-03T09:40:00Z"
+        }
       }
     ],
-    "latch_no_session": [
-      {
-        "body": "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
-        "created_at_ms": 1792645200000,
-        "id": "latch_no_session-a",
-        "notification_type": "stop_notice",
-        "read": false,
-        "severity": "warning",
-        "title": "Stop did not take effect",
-        "type": "notification"
-      }
-    ],
+    "latch_no_session": [],
     "no_recipient": [],
     "partial_and_failure": [
       {
-        "body": "stopped 1 of 2; 1 unreachable",
-        "created_at_ms": 1792645200000,
-        "id": "partial_and_failure-a",
-        "notification_type": "stop_notice",
-        "read": false,
+        "type": "system_line",
         "session_id": "stop-notice-owner",
-        "severity": "warning",
-        "title": "Stop was incomplete",
-        "type": "notification"
+        "seq": 103,
+        "line": {
+          "line_id": "stop-partial-1",
+          "line_type": "warning",
+          "text": "I couldn't stop all of this reply's work: some of it could not be reached and may still be running. Press Stop again.",
+          "min_level": "normal",
+          "created_at": "2026-12-03T09:40:00Z"
+        }
       },
       {
-        "body": "cancel failed: the Stop request could not be completed. Details are in the server log.",
-        "created_at_ms": 1792645200000,
-        "id": "partial_and_failure-b",
-        "notification_type": "stop_notice",
-        "read": false,
+        "type": "system_line",
         "session_id": "stop-notice-owner",
-        "severity": "error",
-        "title": "Stop could not be completed",
-        "type": "notification"
+        "seq": 104,
+        "line": {
+          "line_id": "stop-failed-1",
+          "line_type": "warning",
+          "text": "I couldn't complete the Stop request. Press Stop again; if it repeats, please report it to the Omnipus.ai team.",
+          "min_level": "normal",
+          "created_at": "2026-12-03T09:40:00Z"
+        }
       }
     ],
     "real_turn_error_control": [
@@ -74,114 +67,27 @@
     ],
     "settlement_failure": [
       {
-        "body": "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.",
-        "created_at_ms": 1792645200000,
-        "id": "settlement_failure-a",
-        "notification_type": "stop_notice",
-        "read": false,
+        "type": "system_line",
         "session_id": "stop-notice-owner",
-        "severity": "error",
-        "title": "Stop could not finish",
-        "type": "notification"
+        "seq": 105,
+        "line": {
+          "line_id": "stop-settled-1",
+          "line_type": "warning",
+          "text": "I couldn't finish stopping this reply because its state could not be saved. Press Stop again; if this repeats, check the server's storage.",
+          "min_level": "normal",
+          "created_at": "2026-12-03T09:40:00Z"
+        }
       }
     ]
   },
   "lists": {
-    "approved": {
-      "notifications": [
-        {
-          "body": "Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run.",
-          "created_at_ms": 1792645200000,
-          "id": "approved-a",
-          "read": false,
-          "session_id": "stop-notice-owner",
-          "severity": "warning",
-          "title": "Some requests were already approved",
-          "type": "stop_notice"
-        }
-      ],
-      "unread_count": 1
-    },
-    "approved_zero": {
-      "notifications": [],
-      "unread_count": 0
-    },
-    "latch_expired": {
-      "notifications": [
-        {
-          "body": "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
-          "created_at_ms": 1792645200000,
-          "id": "latch_expired-a",
-          "read": false,
-          "session_id": "stop-notice-owner",
-          "severity": "warning",
-          "title": "Stop did not take effect",
-          "type": "stop_notice"
-        }
-      ],
-      "unread_count": 1
-    },
-    "latch_no_session": {
-      "notifications": [
-        {
-          "body": "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
-          "created_at_ms": 1792645200000,
-          "id": "latch_no_session-a",
-          "read": false,
-          "severity": "warning",
-          "title": "Stop did not take effect",
-          "type": "stop_notice"
-        }
-      ],
-      "unread_count": 1
-    },
-    "no_recipient": {
-      "notifications": [],
-      "unread_count": 0
-    },
-    "partial_and_failure": {
-      "notifications": [
-        {
-          "body": "stopped 1 of 2; 1 unreachable",
-          "created_at_ms": 1792645200000,
-          "id": "partial_and_failure-a",
-          "read": false,
-          "session_id": "stop-notice-owner",
-          "severity": "warning",
-          "title": "Stop was incomplete",
-          "type": "stop_notice"
-        },
-        {
-          "body": "cancel failed: the Stop request could not be completed. Details are in the server log.",
-          "created_at_ms": 1792645200000,
-          "id": "partial_and_failure-b",
-          "read": false,
-          "session_id": "stop-notice-owner",
-          "severity": "error",
-          "title": "Stop could not be completed",
-          "type": "stop_notice"
-        }
-      ],
-      "unread_count": 2
-    },
-    "real_turn_error_control": {
-      "notifications": [],
-      "unread_count": 0
-    },
-    "settlement_failure": {
-      "notifications": [
-        {
-          "body": "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.",
-          "created_at_ms": 1792645200000,
-          "id": "settlement_failure-a",
-          "read": false,
-          "session_id": "stop-notice-owner",
-          "severity": "error",
-          "title": "Stop could not finish",
-          "type": "stop_notice"
-        }
-      ],
-      "unread_count": 1
-    }
+    "approved": { "items": [], "unread_count": 0 },
+    "approved_zero": { "items": [], "unread_count": 0 },
+    "latch_expired": { "items": [], "unread_count": 0 },
+    "latch_no_session": { "items": [], "unread_count": 0 },
+    "no_recipient": { "items": [], "unread_count": 0 },
+    "partial_and_failure": { "items": [], "unread_count": 0 },
+    "real_turn_error_control": { "items": [], "unread_count": 0 },
+    "settlement_failure": { "items": [], "unread_count": 0 }
   }
 }
