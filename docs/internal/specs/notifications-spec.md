@@ -707,6 +707,8 @@ Parity is semantic: live, reload and paged history render the same `SystemLine` 
 
 Navigation never trusts a carried id: the destination screen loads its object through the normal authenticated REST call and shows the "no longer exists" text on 404. Ids are never parsed from text and no session id is fabricated.
 
+2026-12-03, landing 1 (Chief Architect, U7 = a): A task target with a run opens the run's chat; without a run, or when the run is gone, it opens the task.
+
 **Knowledge-drift mapping (round-2 R2-MAJ-012).** The producer `knowledgeDriftNotifier` (`pkg/gateway/knowledge_drift_notify.go`) receives a `knowledge.DriftReport`, whose only identity is `Root`, the collection root's resolved real path (`pkg/knowledge/drift.go::DriftReport`). The target is built from the existing mount registry, never guessed: `KnowledgeLifecycle` (`pkg/gateway/knowledge_lifecycle.go`) keys every collection on that same resolved root and records the mounts holding it (`knowledgeCollection.holders`, keyed by `knowledgeMountKey{workspaceID, name}`), and `KnowledgeLifecycle.CollectionIDFor` derives the `collection_id`. One new lifecycle accessor returns a root's holders as `(workspace_id, root_path)` pairs, where `root_path` is the collection root relative to that workspace's work tree (a mount sits in `work/` under its name, a single path segment — `pkg/workspace/mount.go::Mount`); the backend owner reuses the path rules `getKnowledgeBaseInfo` applies to `root_path`, and T-43 pins the mapping against the real lifecycle.
 - **One mount**: the target names it.
 - **Several mounts** (one folder mounted into several workspaces, sharing one `collection_id`): the first pair in (`workspace_id`, mount name) order — deterministic; the entry body names the folder, so the reader knows which collection it is.
@@ -796,6 +798,8 @@ Deleting or clearing never touches the underlying request (D80): an approval or 
 
 The server keeps one monotonic counter per recipient, the **store revision**: persisted in the recipient's file and incremented once per saved change (create, update, read, resolve, delete, clear, sweep) under the lock. (2026-12-03, gate finding B3) After an unreadable file is quarantined, or replaced with `replace_unreadable`, the counter restarts at a value above every revision previously published (time-based), so it stays strictly increasing but can jump. A change that cannot be written makes no entry and pushes nothing (§8.2, §7.3), so every item a browser sees is saved.
 
+**2026-12-03, landing 1, matches code.** A recipient file that reads at a revision below what the running server already published for that recipient (deleted, or rolled back to an older copy from outside the server) restarts above every published revision on the next read or write, keeps the entries it holds, is saved once, and logs one ERROR. Quarantine keeps the unreadable file in place until the recovered document replaces it, so a failed replacement never leaves an empty slot that reads at revision 0. **Known limit:** the server remembers published revisions in memory only, so this holds within one running process; a deletion or restore combined with a restart is not detected.
+
 Every item carries `revision` (the store revision of its last change). Every removal frame and every snapshot carries the store revision as it stands right after the removal or at the moment the snapshot was read.
 
 #### 8.4.2 Removed (2026-12-01)
@@ -816,11 +820,14 @@ Applied to each input:
 
 Results (each pinned by a DS-RECON row, T-40): a tab offline during a delete loses the entry on reconnect (US-2 AC-4); an older push never rolls back a newer one; a late, older list is ignored, so a deleted entry does not come back; a repeated clear changes nothing; a late old delete never removes a re-created entry.
 
+**2026-12-03, landing 1, matches code.** Recovery and catch-up (§8.4.1) always publish above the newest revision the running server already published, so an open tab never ignores the recovered list; across a restart this rests on the time-based restart value only (§8.4.1 known limit).
+
 ### 8.5 Retention (R-NC-4, R-SEC-2; D23, D80)
 
 - **Age.** Every entry with `created_at_ms` ≥ 30 × 24 h old is deleted — waiting Needs-you entries included (D80; the request keeps waiting). Sweep at start-up, every 6 h, and on every write to that recipient's file; the sweep removes everything due for a recipient in one store change and sends all its ids in one `notification_cleared` frame (§7.2). Quarantined corrupt files (`<file>.corrupt-<unixnano>`, written by `pkg/notifications/store.go`) older than 30 days are deleted by the same sweep.
 - **Count.** The cap of 50 stays as a safety bound, but eviction removes only handled or informational entries, oldest first; unresolved Needs-you entries are **never** evicted, so a file may hold more than 50 entries when more than 50 requests are waiting (MIN-002). The cap is therefore not a hard bound; the age rule is.
 - **Delete one / Clear all.** Real removal from the file, waiting entries included (D80); no 409. A Clear all is one store change sent as one `notification_cleared` frame (§7.2).
+- **Acting on an entry the sweep removes (2026-12-03, landing 1, matches code).** Deleting, resolving or marking read an entry that the same write's age sweep removes counts as that write: the sweep is saved and its `notification_cleared` frame is sent. Delete and mark read answer 204, not 404; mark read sends no `read` change for the removed entry.
 
 ### 8.6 Centre UI and states (R-NC-2, R-NC-6; round-1 MAJ-016, MAJ-017)
 
@@ -1438,6 +1445,13 @@ One masking function (today's `scrubDetailText` in `pkg/agent/translate_error_pr
 Side effect accepted: M6 may mask a long opaque id inside provider text (e.g. a request id quoted in a message); request ids remain visible in their own `request_id` field at Verbose/Debug.
 
 When masking fails (panic, invalid UTF-8 that cannot be repaired), the text is **dropped**, not shown: the no-quote sentence is used and one ERROR is logged without the text.
+
+**2026-12-03, landing 1, matches code.** What the masker (`pkg/logger::MaskSecretText`) covers at landing 1, beyond the table above:
+- **M3, JSON and query keys.** The value under a secret-named key (the M3 list, case-insensitive, escapes in the key name decoded) is masked whole, whatever it is: a string, a number, `true`/`false`/`null`, or a whole list or object. This also applies to JSON quoted inside a string, up to 16 quoting levels deep, in any escape spelling of the quote (`\"`, `\u0022` and so on).
+- **M3, `Bearer`.** Any word after `Bearer` is masked, whatever its length or characters; it ends at whitespace, a quote or a backslash.
+- **M3, `Basic`.** The word after `Basic` is masked when it reads as a credential: it decodes from base64 to printable text containing `:` (a user:password pair), or it contains a digit, `+`, `/` or `=`, or it mixes in an upper-case letter after its first character. Ordinary words ("Basic settings", "Basic Plan") are kept. A whole `Authorization` / `Proxy-Authorization` header value is masked regardless.
+- **Mask before shortening.** A producer that shortens, quotes or reshapes external text (task and plan titles, goal text, approval commands) masks the whole text first, then shortens it; the router masks the final title and body again.
+- **Failure.** When masking fails, the text is dropped and the title uses the no-quote form (`Task failed`, never `Task "" failed`). One ERROR is logged with the entry kind, the id of what it is about (approval, task, plan or goal) and the panic type and stack, never the text (`MaskSecretTextOrFailure`).
 
 ### 15.2 Recipient file names (round-1 MAJ-007)
 
