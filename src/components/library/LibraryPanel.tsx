@@ -94,6 +94,12 @@ export function LibraryPanel({ shellProps }: LibraryPanelProps = {}) {
           // Every openPanel refreshes the Library data before "not found" is
           // decided (UAT R2: a file an agent just wrote).
           refreshKey={appliedRevision}
+          onOpenWorkspaceLibrary={(workspaceId) => {
+            // Same update as the open, so the explorer never re-asks for the
+            // workspace it is leaving (#2085: one that does not exist).
+            setCurrentContext({ workspaceId })
+            useUiStore.getState().openPanel('library', { workspaceId })
+          }}
           onWorkspaceChange={(workspaceId) => {
             setCurrentContext((current) => ({
               ...current,

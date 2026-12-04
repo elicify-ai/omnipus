@@ -108,7 +108,8 @@ import {
   resolveDiscardConfirmDialog,
   subscribeDiscardConfirmDialog,
 } from './preview/unsavedGuard'
-import { getLibraryErrorMessage } from './libraryErrorMessage'
+import { getLibraryErrorMessage, isWorkspaceNotFound } from './libraryErrorMessage'
+import { useWorkspacesStore } from '@/store/workspacesStore'
 
 /**
  * The URL-addressable location of the Library (ADR-067 FR-012).
@@ -217,6 +218,9 @@ export interface LibraryExplorerProps {
    * than wide.
    */
   layout?: 'stacked' | 'split'
+  /** Opens the Library on another workspace the way the caller opens it (the
+   *  docked panel: openPanel). Omit to navigate inside the explorer. */
+  onOpenWorkspaceLibrary?: (workspaceId: string) => void
 }
 
 function sortEntries(entries: LibraryEntry[]): LibraryEntry[] {
@@ -269,6 +273,7 @@ export function LibraryExplorer({
   onSelectionChange,
   layout = 'stacked',
   refreshKey,
+  onOpenWorkspaceLibrary,
 }: LibraryExplorerProps) {
   const queryClient = useQueryClient()
   const addToast = useUiStore((s) => s.addToast)
@@ -436,6 +441,11 @@ export function LibraryExplorer({
     enabled: workspaceId !== null,
     staleTime: 10_000,
   })
+  // #2085 (CA ruling 2026-12-04): the server says this workspace id does not
+  // exist (a mistyped chat link). Flag only: one plain state names the id, no
+  // Retry, and the way back opens the active workspace's Library.
+  const missingWorkspace = workspaceId !== null && entriesQuery.isError && isWorkspaceNotFound(entriesQuery.error)
+  const activeWorkspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
 
   const sortedWorkspaces = useMemo(
     () => [...(workspacesQuery.data ?? [])].sort((a, b) => a.name.localeCompare(b.name)),
@@ -1190,7 +1200,7 @@ export function LibraryExplorer({
           src/store/chat.ts into src/store/knowledgeIndex.ts, and KnowledgePanel
           reads the frame for its own collection_id from there. Do not add a
           poll — the frame is the contract's answer to progress (FR-080). */}
-      {workspaceId !== null && (
+      {workspaceId !== null && !missingWorkspace && (
         <div className="shrink-0 p-[var(--space-2)] pb-0">
           {/* UAT #699 / D-115: the empty-collection state's "Write the first
               note" button is live only when a handler is wired; with none the
@@ -1313,13 +1323,35 @@ export function LibraryExplorer({
             }}
           >
             {entriesQuery.isLoading && <ListSkeleton />}
-            {entriesQuery.isError && (
+            {entriesQuery.isError && !missingWorkspace && (
               <QueryErrorState
                 layout="fill"
                 message="Could not load this folder."
                 onRetry={() => void entriesQuery.refetch()}
                 testId="library-entries-error"
               />
+            )}
+            {missingWorkspace && (
+              <div className="flex flex-1 flex-col items-center gap-[var(--space-2)] pb-[var(--space-5)]">
+                <QueryErrorState
+                  layout="fill"
+                  message={`This link points to a workspace that does not exist: ${workspaceId}. Check the link with whoever sent it.`}
+                  testId="library-missing-workspace"
+                />
+                {activeWorkspaceId !== null && activeWorkspaceId !== workspaceId && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="library-missing-workspace-back"
+                    onClick={() => {
+                      if (onOpenWorkspaceLibrary) onOpenWorkspaceLibrary(activeWorkspaceId)
+                      else goTo(activeWorkspaceId, null)
+                    }}
+                  >
+                    Back to your workspace's Library
+                  </Button>
+                )}
+              </div>
             )}
             {!entriesQuery.isLoading && !entriesQuery.isError && sortedEntries.length === 0 && (
               <EmptyState

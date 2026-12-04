@@ -65,6 +65,15 @@ function parseServerErrorField(body: string | undefined): string | undefined {
 }
 
 /**
+ * The server's definite answer that the workspace id does not exist: a 404
+ * whose `error` is "workspace not found" (pkg/gateway/rest_library.go,
+ * rest_knowledge.go). Issue #2085: a chat link with a mistyped id.
+ */
+export function isWorkspaceNotFound(err: unknown): boolean {
+  return isApiError(err) && err.status === 404 && parseServerErrorField(err.body) === 'workspace not found'
+}
+
+/**
  * getLibraryErrorMessage extracts a human-displayable string from a caught
  * Library mutation error, PREFERRING the server's own `error` field (when
  * present and recoverable) over the generic status-class default that

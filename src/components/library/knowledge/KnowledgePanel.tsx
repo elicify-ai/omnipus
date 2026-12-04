@@ -62,6 +62,7 @@ import { cn } from '@/lib/utils'
 import { KnowledgeEmptyState, type KnowledgeFirstRunState } from './KnowledgeEmptyState'
 import { KnowledgeViewsList, type LoadCollectionViewsFn } from './KnowledgeViewsList'
 import { Button } from '@/components/ui/button'
+import { getLibraryErrorMessage, isWorkspaceNotFound } from '../libraryErrorMessage'
 
 /** Last path segment of a workspace-relative folder path; '' for the root. */
 function folderNameOf(rootPath: string): string {
@@ -260,7 +261,10 @@ export function KnowledgePanel({
     // one layer out: there, detection ran and could not finish; here, we could
     // not ask at all. Either way the verdict is unknown, and saying "not a
     // knowledge base" would be an answer we do not have.
-    const reason = query.error instanceof Error ? query.error.message : String(query.error)
+    const reason = getLibraryErrorMessage(query.error, query.error instanceof Error ? query.error.message : String(query.error))
+    // #2085: a 404 "workspace not found" is a definite answer, not an unknown
+    // one, and checking again cannot change it.
+    const workspaceMissing = isWorkspaceNotFound(query.error)
     return (
       <div
         data-testid="knowledge-panel-error"
@@ -271,11 +275,15 @@ export function KnowledgePanel({
         )}
       >
         <div className="min-w-0 flex-1 space-y-[var(--space-1)] text-[length:var(--type-utility-xs-size)] leading-relaxed text-[var(--color-error)]">
-          <p>
-            Omnipus could not check whether this folder is a knowledge base, so search and linked
-            mentions are unavailable here. This is not the same as the folder being an ordinary
-            one — the answer is unknown.
-          </p>
+          {workspaceMissing ? (
+            <p>This workspace does not exist, so there is no knowledge base to check here.</p>
+          ) : (
+            <p>
+              Omnipus could not check whether this folder is a knowledge base, so search and linked
+              mentions are unavailable here. This is not the same as the folder being an ordinary
+              one — the answer is unknown.
+            </p>
+          )}
           <p data-testid="knowledge-panel-error-reason" className="font-mono break-all opacity-90">
             {reason}
           </p>
@@ -285,14 +293,14 @@ export function KnowledgePanel({
             accessible name on one screen are ambiguous to anyone navigating by
             name — a screen-reader user, or a test. This one names the thing it
             re-does. */}
-        <Button
+        {!workspaceMissing && <Button
           variant="outline"
           data-testid="knowledge-panel-retry"
           onClick={() => void query.refetch()}
           className="h-auto shrink-0 rounded-md border-[var(--color-error)]/50 px-[var(--space-2)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] font-medium text-[var(--color-error)] hover:bg-[var(--color-error)]/15 hover:text-[var(--color-error)]"
         >
           Check again
-        </Button>
+        </Button>}
       </div>
     )
   }
