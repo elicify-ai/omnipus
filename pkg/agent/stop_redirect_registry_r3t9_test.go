@@ -10,7 +10,9 @@ package agent
 //
 //	a dropped redirect        (the turn could not start / failed → withdrawn)
 //	a started turn            (the redirected instruction ran and settled)
-//	a command instruction     (a /command form: no admission ever happened)
+//	a plain-text turn         (the admitted request stays, one reminder goes
+//	                           out; answer_request and discard empty it —
+//	                           CA 2026-12-04 09:13Z, R3-T9 is not a leak)
 //	a spawn refused at shutdown
 //	a panic in the turn       (F-SF1's panic path)
 //
@@ -30,6 +32,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // pendingR2RegistryCount counts the entries the registry still holds.
@@ -117,21 +120,44 @@ func TestR3T9_PendingRegistryLeftEmptyByEveryEnding(t *testing.T) {
 			"R3-T9: a panic in the turn leaves no pending-registry entry")
 	})
 
-	t.Run("a command instruction with no admission", func(t *testing.T) {
-		f, _ := bound1931Fixture(t)
-		m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
-		require.NoError(t, err)
-		// A /command form routed from the connector chat is answered by the
-		// command layer and is never admitted as a captured request.
-		msg, err := f.al.ordinaryRedirectMessage(m.ID, "/help", "telegram:42", connInst, chat1931)
-		require.NoError(t, err)
-		p := provider1931(t, f.al, "command answer")
-		go f.al.continueOrdinaryAfterStop(context.Background(), msg, time.Second)
-		r1AwaitProvider(t, p, 0)
-		p.open(0)
-		drainUntilQuiet(t, f.al, f)
+	// Re-aim of "a command instruction with no admission" (the subtest stays;
+	// the empty-registry assertion was the wrong outcome). CA 2026-12-04
+	// 09:13Z, R3-T9 is not a leak (#2043 L4):
+	// https://github.com/elicify-ai/omnipus-coordination/blob/2c10fef5239574e02dfac2ae582c9e83bdb91d79/decisions/2026-12-04-ca-l4-test-seams.md
+	// The "/help" redirect is admitted (the model is called). A plain-text
+	// answer keeps the registry entry and sends exactly one reminder.
+	// answer_request, and a second leg's discard, empty the registry.
+	t.Run("a plain-text turn keeps the entry until it is answered or discarded", func(t *testing.T) {
+		f, requestID := r3t9PlainTextAdmitted(t)
+		require.Equal(t, 1, pendingR2RegistryCount(f.al),
+			"R3-T9: after the plain-text turn the admitted request is still in the registry")
+		reminders := r3t9Reminders(f.bus)
+		require.Len(t, reminders, 1,
+			"R3-T9: the plain-text turn sends exactly one reminder (got %d)", len(reminders))
+		require.Contains(t, reminders[0].Content, "still unanswered")
+		require.Contains(t, reminders[0].Content, requestID)
+		require.Equal(t, "1", reminders[0].Metadata[requestReminderMetadataKey])
+		// Once: a later turn end does not send a second reminder.
+		f.al.remindUnansweredRequests(r3t9PendingSession(f.al))
+		require.Empty(t, r3t9Reminders(f.bus),
+			"R3-T9: the one reminder is not repeated")
+
+		msgTool := tools.NewMessageTool()
+		msgTool.SetReplyRouter(f.r)
+		ctx := tools.WithAgentID(tools.WithWorkspaceID(context.Background(), addrWS), addrReceiver)
+		ctx = tools.WithTranscriptSessionID(ctx, r3t9PendingSession(f.al))
+		res := tools.NewAnswerRequestTool(msgTool).Execute(ctx, map[string]any{"request_id": requestID, "text": "the answer"})
+		require.False(t, res.IsError, res.ForLLM)
 		require.Equal(t, 0, pendingR2RegistryCount(f.al),
-			"R3-T9: a command instruction (never admitted) leaves no pending-registry entry")
+			"R3-T9: after answer_request the registry is empty")
+
+		// Second leg: a new plain-text admission, then discard.
+		f2, requestID2 := r3t9PlainTextAdmitted(t)
+		require.Equal(t, 1, pendingR2RegistryCount(f2.al),
+			"R3-T9 discard leg: the second plain-text turn is registered")
+		require.NoError(t, f2.al.DiscardRequest(r3t9PendingSession(f2.al), requestID2))
+		require.Equal(t, 0, pendingR2RegistryCount(f2.al),
+			"R3-T9: after discard the registry is empty")
 	})
 
 	t.Run("a spawn refused at shutdown", func(t *testing.T) {
@@ -151,4 +177,59 @@ func TestR3T9_PendingRegistryLeftEmptyByEveryEnding(t *testing.T) {
 		require.Equal(t, 0, pendingR2RegistryCount(f.al),
 			"R3-T9: a spawn refused at shutdown leaves no pending-registry entry")
 	})
+}
+
+// r3t9PlainTextAdmitted runs the re-aimed arrange: the "/help" redirect is
+// admitted, the model answers with plain text, and the turn has finished.
+// It returns the fixture and the one registry id.
+func r3t9PlainTextAdmitted(t *testing.T) (*addrFixture, string) {
+	t.Helper()
+	f, _ := bound1931Fixture(t)
+	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
+	require.NoError(t, err)
+	msg, err := f.al.ordinaryRedirectMessage(m.ID, "/help", "telegram:42", connInst, chat1931)
+	require.NoError(t, err)
+	prov := provider1931(t, f.al, "command answer")
+	go f.al.continueOrdinaryAfterStop(context.Background(), msg, time.Second)
+	r1AwaitProvider(t, prov, 0)
+	prov.open(0)
+	await1931Requests(t, f.al)
+	id := ""
+	f.al.pendingRequests.Range(func(k, _ any) bool {
+		s, ok := k.(string)
+		if ok && id == "" {
+			id = s
+		}
+		return true
+	})
+	require.NotEmpty(t, id, "R3-T9 arrange: the plain-text turn registered a request")
+	return f, id
+}
+
+func r3t9PendingSession(al *AgentLoop) string {
+	sessionID := ""
+	al.pendingRequests.Range(func(_, v any) bool {
+		s, ok := v.(string)
+		if ok && sessionID == "" {
+			sessionID = s
+		}
+		return true
+	})
+	return sessionID
+}
+
+// r3t9Reminders drains the request-reminder inbounds already queued. It does
+// not wait: the caller has already joined the turn (await1931Requests).
+func r3t9Reminders(b *bus.MessageBus) []bus.InboundMessage {
+	var out []bus.InboundMessage
+	for {
+		select {
+		case m := <-b.InboundChan():
+			if m.Metadata[requestReminderMetadataKey] == "1" {
+				out = append(out, m)
+			}
+		default:
+			return out
+		}
+	}
 }

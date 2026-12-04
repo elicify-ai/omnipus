@@ -212,14 +212,14 @@ func r3AwaitStopResult(t *testing.T, resCh <-chan error, what string) {
 }
 
 // r3StopWithLingeringTurn presses the person's Stop and then ends turn 1's
-// one call, so every blocked cancel returns in a deterministic order.
+// one call, so every blocked cancel returns in a deterministic order. It
+// returns the Stop's error and does not judge it: T1 and T5 require success,
+// T3 requires the acceptance failure.
 func r3StopWithLingeringTurn(t *testing.T, f *addrFixture, p *r3StopAwareProvider, m *session.UnifiedMeta, personID string, zero time.Time) error {
 	resCh := r3PressStopWhileTheTurnLives(t, f, m, personID, zero)
 	t.Logf("r3 diag: ending turn 1's call at +%v", time.Since(zero))
 	p.r3EndCall(0)
-	err := <-resCh
-	require.NoError(t, err, "r3: the person's Stop is accepted")
-	return err
+	return <-resCh
 }
 
 const (
