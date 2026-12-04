@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // ImportPlan is the merged plan of every non-agent kind of a bundle (S9
@@ -375,8 +376,8 @@ func (l *ImportLoop) Undo(ctx context.Context, selected func(phase int) bool) []
 			errs = append(errs, &ItemUndoError{Item: it, Err: fmt.Errorf("kind %q is not registered", it.Kind)})
 			continue
 		}
-		if err := k.Undo(ctx, l.h, it); err != nil {
-			errs = append(errs, &ItemUndoError{Item: it, Err: err})
+		if err := l.undoCollecting(ctx, k, i); err != nil {
+			errs = append(errs, &ItemUndoError{Item: l.items[i], Err: err})
 			continue
 		}
 		l.items[i].State = ItemStateUndone
@@ -385,6 +386,60 @@ func (l *ImportLoop) Undo(ctx context.Context, selected func(phase int) bool) []
 		}
 	}
 	return errs
+}
+
+// undoCollecting calls k.Undo for item i with h.Run().KeepUnverified wired
+// to item i's Unverified list (CA ruling 78); the collector is removed again
+// when the call returns.
+func (l *ImportLoop) undoCollecting(ctx context.Context, k ItemKind, i int) error {
+	run := l.h.Run()
+	prev := run.unverified
+	run.unverified = func(path string) error { return l.keepUnverified(i, path) }
+	defer func() { run.unverified = prev }()
+	return k.Undo(ctx, l.h, l.items[i])
+}
+
+// keepUnverified adds path to item i's Unverified list (sorted, without
+// repeats) and checkpoints at once; on a failed checkpoint the list is
+// restored and the error returned. An item whose ref contains "/" is
+// refused and nothing is saved: its unverified_addition:<ref>/<path> entry
+// would be ambiguous (CA ruling 80).
+func (l *ImportLoop) keepUnverified(i int, path string) error {
+	if strings.Contains(l.items[i].Ref, "/") {
+		return fmt.Errorf("%w: %q", ErrUnverifiedRefHasSlash, l.items[i].Ref)
+	}
+	cur := l.items[i].Unverified
+	n := sort.SearchStrings(cur, path)
+	if n < len(cur) && cur[n] == path {
+		return nil
+	}
+	next := make([]string, 0, len(cur)+1)
+	next = append(append(append(next, cur[:n]...), path), cur[n:]...)
+	l.items[i].Unverified = next
+	if err := l.save(); err != nil {
+		l.items[i].Unverified = cur
+		return fmt.Errorf("omnpkg: checkpoint unverified addition of %s: %w", l.items[i].Ref, err)
+	}
+	return nil
+}
+
+// UnverifiedAdditions is every listed unverified addition of the import,
+// "unverified_addition:<ref>/<path>", in journal order and each item's path
+// order, without repeats (CA ruling 78). The caller puts them into the
+// rollback's or the undo's leftovers; they never make an undo incomplete.
+func (l *ImportLoop) UnverifiedAdditions() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, it := range l.items {
+		for _, p := range it.Unverified {
+			s := LeftoverUnverifiedAddition + ":" + it.Ref + "/" + p
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 // newestFirst is the item positions in J2 undo order: reverse phase order,
