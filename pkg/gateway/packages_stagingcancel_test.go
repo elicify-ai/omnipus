@@ -382,8 +382,7 @@ func TestStagingCancelHandler_InterleavedWithApply(t *testing.T) {
 		res := decodeResult(t, gotApply.Body)
 		require.Len(t, res.Created, 1)
 		require.NotEqual(t, specSourceID, res.Created[0].NewId)
-		_, statErr = os.Stat(dir)
-		require.ErrorIs(t, statErr, os.ErrNotExist, "FinishApply removes the folder, as today")
+		requireRetainedStaging(t, api.homePath, id)
 
 		// A cancel after the apply is the unknown-staging outcome.
 		gotLate := callPackageCancel(t, api, id)
