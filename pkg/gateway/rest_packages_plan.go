@@ -153,7 +153,7 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 		writePackageErr(w, "export plan", err)
 		return
 	}
-	digest, err := a.packageReviewDigest(r.Context(), a.packageActor(r), sel)
+	digest, err := a.packageReviewDigest(r.Context(), a.packageActor(r), sel, packageSizeEstimate(wire))
 	if err != nil {
 		writePackageErr(w, "export plan", err)
 		return
@@ -165,12 +165,23 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 // packageReviewDigest runs the export's capture for the review and returns
 // the capture digest the file route compares (DLJ-4). Its run folder under
 // backups/.exports/ is only a path: it is created only when a capture is
-// over the memory rule, and removed when the review ends either way.
-func (a *restAPI) packageReviewDigest(ctx context.Context, actor string, sel omnpkg.Selection) (string, error) {
+// over the memory rule, and removed when the review ends either way. The
+// captures are admitted through the disk ledger with the plan's size
+// estimate (DLJ-20 phase 3): a refusal is 507 insufficient_disk.
+func (a *restAPI) packageReviewDigest(ctx context.Context, actor string, sel omnpkg.Selection, estimate int64) (string, error) {
 	dir := filepath.Join(omnpkg.ExportsDir(a.homePath), uuid.NewString())
 	defer removePackageExportRun(dir)
 	h := &packageHost{a: a, actor: actor, run: &omnpkg.RunContext{Op: omnpkg.RunOpReview}}
-	return omnpkg.ReviewDigest(ctx, h, packageReviewSource{s: &packageExportSource{a: a}}, sel, dir)
+	return omnpkg.ReviewDigestOpts(ctx, h, packageReviewSource{s: &packageExportSource{a: a}}, sel, dir,
+		omnpkg.ReviewOptions{Ledger: a.packageLedger(), SizeEstimate: estimate})
+}
+
+// packageSizeEstimate is the plan's size_estimate_bytes, 0 when absent.
+func packageSizeEstimate(p gen.PackageExportPlan) int64 {
+	if p.SizeEstimateBytes == nil {
+		return 0
+	}
+	return *p.SizeEstimateBytes
 }
 
 // packageReviewSource is the export's store edge for the review: the same
