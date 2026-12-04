@@ -24,7 +24,9 @@ import (
 // inside the record's entity lock it reads the stored bytes, calls change
 // with them and writes what change returns with
 // an atomic write when it differs from the stored bytes. written reports
-// whether a write happened. A missing record is entity.ErrNotFound.
+// whether a write happened. A missing record is entity.ErrNotFound. When the
+// written bytes do not decode as an agent record, the write stays committed
+// (written is true) and the error says the running agent list was not told.
 func (s *Store) UpdateRaw(id string, change func(stored []byte) (next []byte, err error)) (written bool, err error) {
 	if idErr := ValidateAgentID(id); idErr != nil {
 		return false, idErr
@@ -60,12 +62,15 @@ func (s *Store) UpdateRaw(id string, change func(stored []byte) (next []byte, er
 	}
 	if written {
 		var rec config.AgentConfig
-		if decodeErr := json.Unmarshal(next, &rec); decodeErr == nil {
-			if rec.ID == "" {
-				rec.ID = id
-			}
-			s.notifyWritten(id, &rec)
+		if decodeErr := json.Unmarshal(next, &rec); decodeErr != nil {
+			// The write is committed (written stays true, like a commit
+			// followed by a failed sync); the running registry was not told.
+			return written, fmt.Errorf("agentstore: update record %q: written, but the running agent list was not updated: %w", id, decodeErr)
 		}
+		if rec.ID == "" {
+			rec.ID = id
+		}
+		s.notifyWritten(id, &rec)
 	}
 	return written, nil
 }
