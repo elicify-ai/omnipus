@@ -244,3 +244,141 @@ describe('ChatStore — subagent_end arriving before subagent_start (#2094)', ()
     expect(state.sessionsById[TEST_SESSION_ID]?.spanBySpanId?.['span-live-end']).toBeUndefined()
   })
 })
+
+// F1 (#2094 review fix round 2, pta): after a parked end was applied by the
+// first start, a duplicate/replayed start for the same span id appended a
+// SECOND record marked running — bucketHasSpan checks only the ACTIVE index
+// (spanBySpanId), and the end path releases that entry when it terminalizes
+// a span (settlement reads an absent entry as "ended"). The same hole has
+// existed on the ordinary path (start → end → duplicate start) since the
+// index was introduced. Duplicate protection is now terminal-aware: a start
+// for a span id this bucket already holds a record for is ignored — the
+// finished record is kept with its status/result/duration, no new record, no
+// pending slot, and the finished span stays out of the active index.
+describe('ChatStore — duplicate subagent_start after the span finished (F1, fix round 2)', () => {
+  it('end -> start -> duplicate start: exactly one span for that id, finished, no running duplicate, no pending slot', () => {
+    act(() => {
+      useChatStore.getState().appendMessage({
+        id: 'asst-dup-after-parked',
+        role: 'assistant',
+        content: 'Working...',
+        timestamp: new Date().toISOString(),
+        status: 'streaming',
+        isStreaming: true,
+      })
+    })
+
+    // 1. The end beats its start and parks (live-only attach / replay gap).
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'subagent_end',
+        span_id: 'span-dup-after-parked',
+        status: 'success',
+        duration_ms: 4321,
+        final_result: 'audit complete: 3 findings',
+        agent_id: 'agent-child',
+        session_id: TEST_SESSION_ID,
+      })
+    })
+    // 2. The first start applies the parked end — span created terminal.
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'subagent_start',
+        span_id: 'span-dup-after-parked',
+        parent_call_id: 'call-dup-after-parked',
+        task_label: 'audit',
+        agent_id: 'agent-child',
+        session_id: TEST_SESSION_ID,
+      })
+    })
+    // 3. The duplicate/replayed start (e.g. the second tab's snapshot copy
+    // racing the live emit, #823) arrives after the span is finished.
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'subagent_start',
+        span_id: 'span-dup-after-parked',
+        parent_call_id: 'call-dup-after-parked',
+        task_label: 'audit',
+        agent_id: 'agent-child',
+        seq: 9,
+        session_id: TEST_SESSION_ID,
+      })
+    })
+
+    const state = useChatStore.getState()
+    const asstMsg = state.messages.find((m) => m.id === 'asst-dup-after-parked')
+    const matches = asstMsg!.spans!.filter((s) => s.spanId === 'span-dup-after-parked')
+    // Exactly one span — the duplicate must not have appended a second
+    // record marked running.
+    expect(matches).toHaveLength(1)
+    const span = matches[0]
+    if (span.status === 'running') throw new Error(`the kept span should be the finished one, got ${JSON.stringify(span)}`)
+    // The finished record kept the end's own data.
+    expect(span.status).toBe('success')
+    expect(span.durationMs).toBe(4321)
+    expect(span.finalResult).toBe('audit complete: 3 findings')
+    // No pending terminal slot left over.
+    expect(state.sessionsById[TEST_SESSION_ID]?.pendingSpanUpdatesBySpanId?.['span-dup-after-parked']).toBeUndefined()
+    // The finished span stays out of the active index.
+    expect(state.sessionsById[TEST_SESSION_ID]?.spanBySpanId?.['span-dup-after-parked']).toBeUndefined()
+  })
+
+  it('start -> end -> duplicate start: exactly one span for that id, finished, no running duplicate, no pending slot', () => {
+    act(() => {
+      useChatStore.getState().appendMessage({
+        id: 'asst-dup-after-live-end',
+        role: 'assistant',
+        content: 'Working...',
+        timestamp: new Date().toISOString(),
+        status: 'streaming',
+        isStreaming: true,
+      })
+    })
+
+    // 1. Ordinary live path: start creates the running span, the end
+    // terminalizes it in place.
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'subagent_start',
+        span_id: 'span-dup-after-live-end',
+        parent_call_id: 'call-dup-after-live-end',
+        task_label: 'audit',
+        agent_id: 'agent-child',
+        session_id: TEST_SESSION_ID,
+      })
+    })
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'subagent_end',
+        span_id: 'span-dup-after-live-end',
+        status: 'timeout',
+        duration_ms: 5000,
+        agent_id: 'agent-child',
+        session_id: TEST_SESSION_ID,
+      })
+    })
+    // 2. A duplicate/replayed start arrives after the span is finished.
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'subagent_start',
+        span_id: 'span-dup-after-live-end',
+        parent_call_id: 'call-dup-after-live-end',
+        task_label: 'audit',
+        agent_id: 'agent-child',
+        seq: 11,
+        session_id: TEST_SESSION_ID,
+      })
+    })
+
+    const state = useChatStore.getState()
+    const asstMsg = state.messages.find((m) => m.id === 'asst-dup-after-live-end')
+    const matches = asstMsg!.spans!.filter((s) => s.spanId === 'span-dup-after-live-end')
+    expect(matches).toHaveLength(1)
+    const span = matches[0]
+    if (span.status === 'running') throw new Error(`the kept span should be the finished one, got ${JSON.stringify(span)}`)
+    expect(span.status).toBe('timeout')
+    expect(span.durationMs).toBe(5000)
+    expect(state.sessionsById[TEST_SESSION_ID]?.pendingSpanUpdatesBySpanId?.['span-dup-after-live-end']).toBeUndefined()
+    expect(state.sessionsById[TEST_SESSION_ID]?.spanBySpanId?.['span-dup-after-live-end']).toBeUndefined()
+  })
+})

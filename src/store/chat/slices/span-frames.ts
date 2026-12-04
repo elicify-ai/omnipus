@@ -33,6 +33,26 @@ function bucketHasSpan(b: SessionChatState, spanId: string): boolean {
   return !!span && span.spanId === spanId
 }
 
+// F1 (#2094 review fix round 2): the end path releases the active index
+// entry when it terminalizes a span (settlement reads an absent entry as
+// "ended"), so once a span is finished the index can no longer vouch for
+// it — bucketHasSpan alone let a duplicate/replayed start append a SECOND
+// record marked running, in BOTH orderings (a parked end applied by the
+// first start, and the ordinary start → end → duplicate start). A start
+// for a span id this bucket already holds a record for — active index, or
+// any span on any row, running or finished — is ignored. Starts are
+// per-delegation (not per-frame-burst), so the pass over the bucket is
+// cheap at their frequency; the O(1) index check above stays the fast
+// path for the common live duplicate.
+function bucketHasSpanRecord(b: SessionChatState, spanId: string): boolean {
+  for (const key of Object.keys(b.messagesById)) {
+    const msg = b.messagesById[key]
+    if (msg.role !== 'assistant' || !msg.spans) continue
+    if (msg.spans.some((s) => s.spanId === spanId)) return true
+  }
+  return false
+}
+
 // ADR-091 D7/I-4 (cross-family review finding 19): bounds
 // SessionChatState.pendingSpanUpdatesBySpanId growth for a span_id whose
 // subagent_start never arrives (e.g. an old transcript missing it — edge
@@ -205,6 +225,8 @@ function applySubagentStart(b: SessionChatState, frame: SubagentStartFrame): Par
   const sf = frame as SubagentStartFrame
   // Opus F4 — see bucketHasSpan's own doc comment.
   if (bucketHasSpan(b, sf.span_id)) return {}
+  // F1 (#2094 review fix round 2) — see bucketHasSpanRecord's doc comment.
+  if (bucketHasSpanRecord(b, sf.span_id)) return {}
   return produce(b, (draft) => {
     // ADR-070 §2.1/F2: a bare findLastAssistantMessageId scan here
     // would reattach this span to a closed, closedBySteer bubble
