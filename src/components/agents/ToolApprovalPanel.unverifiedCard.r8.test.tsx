@@ -43,7 +43,7 @@ const TRUST_FRAME: ToolApprovalRequiredFrame = {
 // C-12 row 4: the combined card — trust open AND permission open.
 const COMBINED_FRAME: ToolApprovalRequiredFrame = {
   ...TRUST_FRAME, approval_id: 'r8-combined', tool_call_id: 'r8-call-2', turn_id: 'r8-turn-2',
-  offered_actions: ['approve_version', 'approve_version_and_allow_for', 'deny'],
+  offered_actions: ['approve_version', 'approve_version_allow_for', 'deny'],
   allow_durations: ['1h', '3h', '1d'],
   skill: { key: NAME, name: NAME, display_name: NAME, revision: R1, unverified: true, open_checks: ['permission', 'trust'] },
 }
@@ -83,10 +83,11 @@ describe('V-3 — the approval cards say the skill is unverified (C-12 rows 3, 4
     mount(frame)
 
     const text = cardText()
-    expect(text).toContain(NAME.toLowerCase(),
-      'C-12: the card names the skill')
-    expect(text).toMatch(/unverified/,
-      'C-12 rows 3/4/6, ST-10: the card says the skill is unverified — today the frame reaches the panel but never as text')
+    expect(text, 'C-12: the card names the skill').toContain(NAME.toLowerCase())
+    expect(
+      text,
+      'C-12 rows 3/4/6, ST-10: the card says the skill is unverified — today the frame reaches the panel but never as text',
+    ).toMatch(/unverified/)
   })
 
   it('control: a verified skill does not claim it is unverified', () => {
@@ -95,7 +96,9 @@ describe('V-3 — the approval cards say the skill is unverified (C-12 rows 3, 4
       offered_actions: ['allow_once', 'allow_for', 'deny'], allow_durations: ['1h', '3h', '1d'],
       skill: { key: NAME, name: NAME, display_name: NAME, revision: R1, unverified: false, open_checks: ['permission'] },
     })
-    expect(cardText()).not.toMatch(/unverified/,
-      'the word only appears when the skill really is unverified (C-5)')
+    expect(
+      cardText(),
+      'the word only appears when the skill really is unverified (C-5)',
+    ).not.toMatch(/unverified/)
   })
 })

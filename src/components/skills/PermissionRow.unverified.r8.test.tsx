@@ -50,8 +50,10 @@ function mountRow(verified: boolean) {
 describe('V-7 — an unverified skill row says Unverified', () => {
   it('shows the word Unverified on an unverified skill row', () => {
     const row = mountRow(false)
-    expect(within(row).getByText(/^Unverified$/,
-      'V-7: an unverified skill must say so on its row; today the row prints nothing where the Verified mark would be')).toBeInTheDocument()
+    expect(
+      within(row).getByText(/^Unverified$/),
+      'V-7: an unverified skill must say so on its row; today the row prints nothing where the Verified mark would be',
+    ).toBeInTheDocument()
   })
 
   it('control: a verified row says Verified and never Unverified', () => {
