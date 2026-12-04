@@ -69,8 +69,13 @@ func listWork(h Host, id, sub string) (workspace.WorkTree, error) {
 	return workspace.ListWorkFiles(id, sub, func(rel string) ([]fs.DirEntry, error) { return workspaceListDir(h, rel) })
 }
 
+// workFilesUnlistedReason is the plain reason of a workspace whose work
+// files could not be listed (CA ruling 56).
+const workFilesUnlistedReason = "The files of this workspace could not be read, so they can't be exported now."
+
 // Catalog lists one work_files item per workspace with a work tree, owned by
-// the workspace (never a root).
+// the workspace (never a root). A workspace whose files cannot be listed
+// keeps a row marked not exportable; the other workspaces are unaffected.
 func (workFilesKind) Catalog(h Host) ([]CatalogItem, error) {
 	listing, err := listWorkspacesForExport(h)
 	if err != nil {
@@ -78,9 +83,16 @@ func (workFilesKind) Catalog(h Host) ([]CatalogItem, error) {
 	}
 	var out []CatalogItem
 	for _, s := range listing {
+		id := OwnedSourceID(s.ID, workFilesLocalID)
 		tree, err := listWork(h, s.ID, "")
 		if err != nil {
-			return nil, err
+			// CA ruling 56: only this workspace's row is marked.
+			out = append(out, CatalogItem{
+				Ref: ElementTypeWorkFiles + ":" + id, Kind: ElementTypeWorkFiles, ID: id,
+				Name: "Work files of " + s.Name, Reason: workFilesUnlistedReason,
+				Owner: ElementTypeWorkspace + ":" + s.ID,
+			})
+			continue
 		}
 		if len(tree.Files) == 0 {
 			continue
@@ -89,7 +101,6 @@ func (workFilesKind) Catalog(h Host) ([]CatalogItem, error) {
 		for _, f := range tree.Files {
 			size += f.Size
 		}
-		id := OwnedSourceID(s.ID, workFilesLocalID)
 		out = append(out, CatalogItem{
 			Ref: ElementTypeWorkFiles + ":" + id, Kind: ElementTypeWorkFiles, ID: id,
 			Name: "Work files of " + s.Name, Exportable: true, Bytes: size,

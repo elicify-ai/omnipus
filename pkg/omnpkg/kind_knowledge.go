@@ -75,7 +75,13 @@ func baseMarkers(kb knowledge.WorkspaceKnowledgeBase) []string {
 	return m
 }
 
-// Catalog lists one item per knowledge base, owned by its workspace.
+// knowledgeUnlistedReason is the plain reason of a workspace whose
+// knowledge bases could not be listed (CA ruling 56).
+const knowledgeUnlistedReason = "The knowledge bases of this workspace could not be read, so they can't be exported now."
+
+// Catalog lists one item per knowledge base, owned by its workspace. The
+// base at the work-folder root is labelled so it cannot be mistaken for the
+// work files item (CA ruling 56).
 func (knowledgeKind) Catalog(h Host) ([]CatalogItem, error) {
 	listing, err := listWorkspacesForExport(h)
 	if err != nil {
@@ -85,13 +91,22 @@ func (knowledgeKind) Catalog(h Host) ([]CatalogItem, error) {
 	for _, s := range listing {
 		bases, err := listBases(h, s.ID)
 		if err != nil {
-			return nil, err
+			// CA ruling 56: only this workspace's row is marked; its bases are
+			// unknown, so one row with an empty local ID stands for them (a
+			// real base always has one, "." for the work-folder root).
+			id := OwnedSourceID(s.ID, "")
+			out = append(out, CatalogItem{
+				Ref: ElementTypeKnowledge + ":" + id, Kind: ElementTypeKnowledge, ID: id,
+				Name: "Knowledge bases of " + s.Name, Reason: knowledgeUnlistedReason,
+				Owner: ElementTypeWorkspace + ":" + s.ID,
+			})
+			continue
 		}
 		for _, kb := range bases {
 			id := OwnedSourceID(s.ID, baseFolder(kb))
 			name := kb.Path
 			if name == "" {
-				name = "Work folder of " + s.Name
+				name = "Knowledge base of " + s.Name + " (whole work folder)"
 			}
 			out = append(out, CatalogItem{
 				Ref: ElementTypeKnowledge + ":" + id, Kind: ElementTypeKnowledge, ID: id, Name: name,
