@@ -10,9 +10,9 @@ Settings has 12 sections in three groups, listed down the left side (on a phone,
 - **Security**: Protection, Sandbox & network, Keys & secrets, Programs
 - **System**: Gateway, Data & retention, About
 
-The open section is part of the address (`/settings?tab=gateway`), so a reload or a shared link opens the same section, and Back and Forward move between sections. **Search settings** finds indexed settings by name. For example, Verbose chat is under Profile → Chat display. Web search remains under Providers; the global permission and skill-trust editors are temporarily unavailable until the Skills & Tools update lands. Choosing an indexed row opens its section, scrolls to that setting and highlights it with a short flash (with reduced motion turned on, it is marked without the flash). A link can do the same with `row`, for example `/settings?tab=gateway&row=port`.
+The open section is part of the address (`/settings?tab=gateway`), so a reload or a shared link opens the same section, and Back and Forward move between sections. **Search settings** finds indexed settings by name. For example, searching for Verbose chat points you to Profile → Chat display, where the chat **Detail level** now lives. Web search remains under Providers; the global permission and skill-trust editors are temporarily unavailable until the Skills & Tools update lands. Choosing an indexed row opens its section, scrolls to that setting and highlights it with a short flash (with reduced motion turned on, it is marked without the flash). A link can do the same with `row`, for example `/settings?tab=gateway&row=port`.
 
-Personal things are not sections here. Profile is its own screen, holding your name, timezone, password, the context your agents read about you, and **Chat display** (Verbose chat). Usage is its own screen, showing token totals by agent, model, provider, and session.
+Personal things are not sections here. Profile is its own screen, holding your name, timezone, password, the context your agents read about you, and **Chat display** (the chat **Detail level**). Usage is its own screen, showing token totals by agent, model, provider, and session.
 
 ### Saving changes
 
@@ -160,7 +160,7 @@ Each section and neighbor screen has one job.
 | Settings, Gateway | Bind address, port, gateway token, preview server, log level (locked when the `OMNIPUS_LOG_LEVEL` environment variable sets it); restarting the gateway |
 | Settings, Data & retention | How long chat history and memory are kept, storage numbers, clearing all chat history |
 | Settings, About | Version and build information, including the **Build commit**, or a line saying it is still loading or could not be read. **Copy** puts the system information on the clipboard, with the build commit when it has loaded |
-| Profile | Your name, timezone, font size, password, workspace context, Chat display (Verbose chat), and Notifications |
+| Profile | Your name, timezone, font size, password, workspace context, Chat display (Detail level), and Notifications |
 | Usage | Token totals by period for agent, model and provider; up to 50 sessions by recorded total tokens, independent of the period; cache-hit percentage by agent and provider |
 
 Old links keep working. An old `?tab=` name opens the section that holds those settings now:
@@ -207,6 +207,8 @@ If the host cannot measure available memory, or reports high memory pressure, Om
 The rate limits live in Settings, Protection. Two numbers, both per agent: model calls per hour, and tool calls per minute. Leave either blank for no limit. A change is stored when you press **Save changes** and applies to running agents without a restart; if the save fails, the error appears under the field. For scripts, the same two numbers are `max_agent_llm_calls_per_hour` and `max_agent_tool_calls_per_minute` on `GET` / `PUT /api/v1/security/rate-limits`. A time limit for a single command and a time limit for background processes are not offered in Settings for now, because Omnipus does not apply them yet.
 
 Profile holds one setting your agents read every turn: **Workspace Context**. It is a free-text page about you — your role, your preferences, how you like answers — saved automatically and shared with all agents. Your display name, timezone, and font size are personal display choices stored in this browser, so they do not follow you to another machine. The timezone list offers every time zone your browser knows, for example `Africa/Nairobi` or `Asia/Singapore`, plus `UTC`; type in its search field to find one. Zones whose city starts with what you type come first, so after `Tok` the top row is `Asia/Tokyo`. When you change your password and the current password you typed is wrong, Profile says **Current password is incorrect.** and you stay signed in. Any other failure shows its own error under the password fields instead. If your sign-in has expired, Omnipus takes you back to the sign-in screen.
+
+**Chat display** holds one setting, **Detail level**: **Normal**, **Verbose** or **Debug**. It decides how much of the agents' work a chat shows in this browser; a browser starts at **Normal**. What each level shows is described in [Detail levels](using-omnipus-ui.md#detail-levels). The level is stored in this browser only, so another browser or computer keeps its own. Changing it updates open chats at once, without a reload, and never changes what is saved in a conversation. It replaces the earlier **Verbose chat** switch: a browser where that switch was on starts at **Normal**, so choose **Verbose** again if you want it.
 
 Below **Chat display**, Profile also holds **Notifications**: for each kind of event, whether it creates an entry in the notification centre and whether it also pops up. See [Choose what notifies you](notifications.md#choose-what-notifies-you).
 

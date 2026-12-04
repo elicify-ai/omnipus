@@ -783,6 +783,10 @@ On Windows the path must be a full drive or network (UNC) path to an `.exe`, `.c
 
 When the check passes, Omnipus runs exactly the file it checked, by the same path, with no further lookup — on Linux, macOS and Windows alike. An empty or whitespace-only path is reported as **missing-binary** and nothing starts; any other path is checked exactly as given, surrounding spaces included. Passing the check does not sandbox the program: external command-line workers run outside the Omnipus sandbox (see [sandbox limitations](operations/sandbox-limitations.md#external-command-line-workers-run-outside-the-omnipus-sandbox)).
 
+## Provider messages in chat and logs
+
+When a model provider's reply holds text that Omnipus shows you — the provider's own words quoted on a failure line, the **Technical details** at the **Verbose** and **Debug** chat detail levels, the note that a fallback model answered, a retry line — the whole reply is masked before anything is picked out of it, saved or sent to your browser. The server log lines that carry provider text are masked the same way. Masking works the same at every detail level, including **Debug**. What it recognises, and its one limit, are listed under [Notifications](#notifications) below. A key saved in Omnipus is masked even when the provider's reply splits it across lines; that case is covered, not a limit.
+
 ## Notifications
 
 Notification titles and bodies are masked before they are saved and before they are sent to your browser. Masking replaces each recognised secret with `[redacted]`. It recognises:

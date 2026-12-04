@@ -22,13 +22,14 @@ import { ArrowsClockwise } from '@phosphor-icons/react'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useSessionStore } from '@/store/session'
-import { shouldRenderToolCall } from '@/lib/toolVisibility'
+import { rendersCompactToolLine, shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus } from '@/lib/toolStatusConfig'
 import {
   ToolResultSentinelBody,
   isSentinelResolution,
   resolveToolResult,
 } from './toolResultDisplay'
+import { ToolCallCompactLine } from './GenericToolCall'
 
 // ── Args shape ────────────────────────────────────────────────────────────────
 //
@@ -139,29 +140,14 @@ export function BashOutputBlock({
   // full-body fetch still resolves. Replay passes the explicit prop.
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
 
-  // Client-side render gate (verbose-chat off by default): hides noisy
-  // background `bash` dispatches (run_in_background) and poll/read calls
-  // unless the user has opted into verbose chat. Scoped to the literal
-  // canonical `bash` tool name only — the five legacy aliases below
-  // (`exec`, `workspace_shell`, `workspace_shell_bg`, and their dotted
-  // forms) render OLD, already-persisted transcripts exactly as they were
-  // stored and must NEVER be hidden by this new gate. shouldRenderToolCall's
-  // outcome override is per-tool-class (toolVisibility.ts doc comment) and
-  // does NOT apply to bash's poll/read/background-dispatch cases — an error
-  // outcome does not force this row visible; that failure is left to the
-  // calling agent's own response text, with the raw output staying
-  // inspectable in the ActivityPanel slide-out. The `isError` argument
-  // below (threaded from the tool-call part's real `isError` field by
-  // makeBashUI below — see issue #617) is therefore currently a no-op for
-  // bash — kept only so this call site
-  // matches shouldRenderToolCall's uniform 4-argument gate signature, the
-  // same one GenericToolCall/ToolCallBadge call with their own outcome
-  // signal, so a future revision that DOES add a bash-specific exception
-  // (e.g. for `kill`) doesn't need to change this call site's shape, only
-  // toolVisibility.ts's switch. Must sit after every hook above and before
-  // the JSX return (Rules of Hooks); the hook itself is called
-  // unconditionally — only the resulting early return is gated on toolName.
+  // Client-side render gate, via shouldRenderToolCall. Since landing 2
+  // (§12.2 L6, D75 a) every `bash` call is visible at every detail level;
+  // the level decides only its form (compact line at Normal, below). Scoped
+  // to the literal canonical `bash` tool name — the five legacy aliases
+  // render old, already-persisted transcripts as they were stored. Must sit
+  // after every hook above and before the JSX return (Rules of Hooks).
   const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   if (
     toolName === 'bash' &&
     !shouldRenderToolCall(toolName, args as unknown as Record<string, unknown>, verboseChatEnabled, !!isError)
@@ -196,6 +182,14 @@ export function BashOutputBlock({
     isRunning ? 'running' : isCancelled ? 'cancelled' : isError ? 'error' : 'success',
     { size: 12, cancelledVariant: 'muted' }
   )
+
+  // §12.2 L6 at Normal (D75 a, Chief Architect addendum 4 Dec 11:10Z): every
+  // bash call — foreground, background dispatch, poll, read, kill — is one
+  // compact line naming the call ("bash", "bash poll (bg)", …), without the
+  // command or its output. Verbose and Debug keep the expandable row below.
+  if (rendersCompactToolLine(toolName, detailLevel)) {
+    return <ToolCallCompactLine toolName={toolName} label={label} status={statusConfig} />
+  }
 
   return (
     // data-tool sits on the DisclosureRow toggle itself — replay-fidelity

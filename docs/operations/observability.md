@@ -23,7 +23,7 @@ Each session has a folder at `$OMNIPUS_HOME/sessions/<session-id>/` (`~/.omnipus
 | `turn_canceled` | A turn that was cancelled mid-stream, with cancel method + descendants |
 | `provider_fallback` | The note that a fallback model answered, with the models involved, written once per reply and model pair |
 | `judge_verdict` | The Judge agent's verdict on a task's completion claim |
-| `context_window_notice` | A context-window diagnostic shown only in Verbose chat; never part of the model's history |
+| `context_window_notice` | A context-window diagnostic shown only at the Verbose and Debug chat detail levels; never part of the model's history |
 | `saved_input` | A private, deferred continuation input. Retained for model delivery and recovery, but excluded from REST chat history and WebSocket snapshot replay. |
 | `model_ref`, `tool_call_effect` | Internal records that point at, or correct, an earlier entry. They are written into the same files and are not shown in chat |
 
@@ -439,7 +439,7 @@ The disk-space entry looks only at saves inside the Omnipus data folder. Saves o
 | Outage length | an outage longer than 7 days, an end time before its start, or an end time more than 5 minutes in the future is refused with `400` |
 | Repeats | A report with a `report_id` the server has already seen is answered `204` and not logged again. The server remembers the last 1,000 report ids for 24 hours, in memory only, so a repeat can be logged twice after a server restart or after 1,000 newer reports |
 
-Reporting is best effort: a report that never arrives is simply missing from the log. Two tabs that both lost their connection send two reports.
+Reporting is best effort: a report that never arrives is simply missing from the log. Two tabs that both lost their connection send two reports. A tab keeps at most 5 reports waiting to be sent; beyond that the oldest is dropped. A waiting report is kept across a reload of the page, and is dropped after 24 hours or when the tab is closed.
 
 ## See also
 

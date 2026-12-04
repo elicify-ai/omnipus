@@ -14,6 +14,18 @@ omnipus start -d
 
 In this mode, the system formats logs extensively and displays previews of system prompts and tool execution results.
 
+## The chat's Debug detail level is not debug mode
+
+Two different things are called "debug":
+
+| | The chat's **Debug** detail level | The gateway's `--debug` start mode |
+|---|---|---|
+| Where you set it | **Profile → Chat display → Detail level**, in the web app. It applies to this browser only | `omnipus start --debug` on the computer that runs the gateway. It applies to the whole gateway |
+| What it changes | What the chat shows: everything the **Verbose** level shows, with **Technical details** open by default, plus the internal IDs already sent to the browser (session, turn, tool-call, approval and request IDs) and the full failure details | What the gateway writes to its log: LLM requests, tool calls and message routing, as described below |
+| Secrets | Masked, as at every detail level | Fields that may hold a secret are written as `[FILTERED]`, and the provider's own words are masked; the log can still contain conversation and tool content, so read it before you share it |
+
+The chat's **Debug** level does not show the raw request and response of a provider call that worked; Omnipus does not keep them. That is tracked in [issue #1546](https://github.com/elicify-ai/omnipus/issues/1546) (proposed target 2026-12-15). For the exact payload sent to a model, use `--debug` with `--no-truncate` (see [Disabling Log Truncation](#disabling-log-truncation-full-logs)).
+
 ## Choosing the diagnostic log file
 
 Set `OMNIPUS_LOG_FILE` before starting the gateway to send its JSON diagnostic records to a specific file instead of the normal gateway log in the data directory:
