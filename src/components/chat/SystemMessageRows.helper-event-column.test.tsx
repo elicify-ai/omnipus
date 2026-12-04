@@ -31,21 +31,27 @@ function row(): ChatMessage {
   } as ChatMessage
 }
 
-function expectFillsComposerColumn() {
+function expectFillsComposerColumn(container: HTMLElement) {
   const line = screen.getByTestId('helper-event-line')
   const column = line.closest<HTMLElement>('[data-chat-column]')
   expect(column, 'the hand-back line sits in the chat column, not a centred 588 px box').not.toBeNull()
   expect(column!.className.split(/\s+/)).toEqual(expect.arrayContaining(['mx-auto', 'w-full', 'max-w-3xl']))
   expect(line.className.split(/\s+/), 'the line fills the column').toContain('w-full')
   expect(line.className, 'no narrower cap than the column').not.toMatch(/(^|\s)max-w-/)
+  // Walk every ancestor up to the render container — through the column AND
+  // the message row wrapper above it (SystemMessage / VirtualSystemMessageRow),
+  // so a padding or centring put back on that wrapper is caught too.
+  expect(container.contains(column), 'instrument: the walk reaches the row wrapper above the column').toBe(true)
   let insets = 0
-  for (let el: HTMLElement | null = line; el; el = el.parentElement) {
+  let passedColumn = false
+  for (let el: HTMLElement | null = line; el && el !== container; el = el.parentElement) {
     const classes = el.className.split(/\s+/)
     if (classes.includes(INSET)) insets++
-    expect(classes, 'no centred row wrapper between the column and the line').not.toContain('justify-center')
-    if (el === column) break
+    expect(classes, `no centred wrapper on <${el.tagName.toLowerCase()}> around the line`).not.toContain('justify-center')
+    if (el === column) passedColumn = true
   }
-  expect(insets, 'the 16 px inset is applied once, so the line spans the composer card').toBe(1)
+  expect(passedColumn, 'instrument: the walk went through the column').toBe(true)
+  expect(insets, 'the 16 px inset is applied once (the column\'s), so the line spans the composer card').toBe(1)
   expect(line.textContent, 'the whole sentence is rendered').toContain(LONG)
 }
 
@@ -56,15 +62,15 @@ afterEach(() => {
 describe('#2059 — the helper hand-back line sits in the composer column', () => {
   it('history/reload row', async () => {
     const { VirtualSystemMessageRow } = await import('./SystemMessageRows')
-    render(<VirtualSystemMessageRow message={row()} />)
-    expectFillsComposerColumn()
+    const { container } = render(<VirtualSystemMessageRow message={row()} />)
+    expectFillsComposerColumn(container)
   })
 
   it('live row', async () => {
     const { useChatStore } = await import('@/store/chat')
     useChatStore.setState({ messagesById: { [ROW_ID]: row() } } as never)
     const { SystemMessage } = await import('./SystemMessageRows')
-    render(<SystemMessage />)
-    expectFillsComposerColumn()
+    const { container } = render(<SystemMessage />)
+    expectFillsComposerColumn(container)
   })
 })
