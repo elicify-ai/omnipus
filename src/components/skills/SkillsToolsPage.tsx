@@ -328,8 +328,6 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
       </Tabs>
       )}
       <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
-      {/* The page save signal: one polite announcement per click outcome (C-16). */}
-      <div role="status" aria-live="polite" className="sr-only">{queue.pageSignal}</div>
       {browseOpen && <SkillBrowser open onOpenChange={setBrowseOpen} />}
       {services.dialogs}
       <Sheet open={webSettingsOpen} onOpenChange={setWebSettingsOpen}>
