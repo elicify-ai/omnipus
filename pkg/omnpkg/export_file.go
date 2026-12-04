@@ -182,25 +182,27 @@ type exportCapture struct {
 	agentIDs []string
 }
 
-// collectExport captures the agents (landed agent capture; core agents
-// refused with core_agent_not_exportable in selection order) and each
+// collectExport captures the agents (captureAgents: each under its entity
+// lock through the run's sink, DLJ-3; core agents refused with
+// core_agent_not_exportable in selection order) and each
 // registered kind's items through its Collect, then puts the elements in
 // the resolved order, applies R5 (requires keep only included refs; each
 // excluded item is one excluded_by_user row) and refuses an item no
 // registered kind captures.
 func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSelection, types []string) (*exportCapture, error) {
-	agents, err := collectAgents(ctx, src, rs.AgentIDs)
+	agents, err := captureAgents(ctx, h, src, rs.AgentIDs)
 	if err != nil {
 		return nil, err
 	}
-	c := &exportCapture{elements: agentBundleElements(agents), needs: bundleNeedsSecrets(agents)}
-	for _, a := range agents {
-		c.agentIDs = append(c.agentIDs, a.id)
-	}
+	c := &exportCapture{}
 	if len(agents) > 0 {
-		if c.leftOut, err = bundleLeftOut(agents, types); err != nil {
-			return nil, err
-		}
+		c.leftOut = bundleWideLeftOut(len(agents), types)
+	}
+	for _, a := range agents {
+		c.elements = append(c.elements, a.element)
+		c.agentIDs = append(c.agentIDs, a.id)
+		c.leftOut = append(c.leftOut, a.leftOut...)
+		c.needs = append(c.needs, a.needs...)
 	}
 	byType := map[string][]ElementRef{}
 	for _, it := range rs.Items {

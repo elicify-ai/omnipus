@@ -39,14 +39,49 @@ type DiskPayloadSource struct {
 	firstErr error
 }
 
-// OpenDiskPayload opens the payload folder dir, whose listed files m.Files
-// describes. The caller closes the source.
+// OpenDiskPayload opens the payload folder dir of the package m. Its files
+// are exactly the ones the extraction writes (importedFiles, CA ruling 49):
+// the files of elements of an imported type; a file of an unregistered kind
+// is not in the source (Open answers fs.ErrNotExist) and VerifyAll does not
+// look for it. The caller closes the source.
 func OpenDiskPayload(dir string, m *Manifest) (*DiskPayloadSource, error) {
+	files, err := importedFiles(m)
+	if err != nil {
+		return nil, err
+	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("omnpkg: open payload folder: %w", err)
 	}
-	return &DiskPayloadSource{root: root, files: m.Files, paths: sortedFileNames(m.Files)}, nil
+	return &DiskPayloadSource{root: root, files: files, paths: sortedFileNames(files)}, nil
+}
+
+// importedType reports whether this install imports elements of type t:
+// the landed agent path (CA ruling 4) or a registered kind (DLJ-6).
+func importedType(t string) bool {
+	if t == ElementTypeAgent {
+		return true
+	}
+	_, ok := KindOf(t)
+	return ok
+}
+
+// importedFiles is the manifest's files listed by an element of an imported
+// type, from the same path-to-element map the extraction uses (fileOwners):
+// what the upload writes (DLJ-6) and the apply re-hashes (DLJ-18).
+func importedFiles(m *Manifest) (map[string]FileInfo, error) {
+	owners, err := fileOwners(m)
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string]FileInfo, len(owners))
+	for name, typ := range owners {
+		fi, listed := m.Files[name]
+		if listed && importedType(typ) {
+			files[name] = fi
+		}
+	}
+	return files, nil
 }
 
 // Close releases the folder handle.

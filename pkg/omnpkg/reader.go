@@ -427,19 +427,8 @@ func VerifyFile(ctx context.Context, path, workDir string) (rep *VerifyReport, e
 			err = errors.Join(err, fmt.Errorf("omnpkg: remove verify work folder: %w", rerr))
 		}
 	}()
-	f, err := os.Open(path)
+	x, err := extractAndCheck(ctx, path, payloadDir, nil)
 	if err != nil {
-		return nil, fmt.Errorf("omnpkg: open package: %w", err)
-	}
-	defer f.Close()
-	x, err := ExtractPackage(ctx, f, ExtractOptions{PayloadDir: payloadDir})
-	if err != nil {
-		return nil, err
-	}
-	if err = checkRecordIdentityOnDisk(x.Manifest, payloadDir); err != nil {
-		return nil, err
-	}
-	if err = checkKindsOnDisk(x.Manifest, payloadDir); err != nil {
 		return nil, err
 	}
 	return &VerifyReport{FilesVerified: sortedFileNames(x.Manifest.Files)}, nil

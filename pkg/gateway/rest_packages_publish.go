@@ -33,6 +33,8 @@ const (
 // carrying agent_count, the journal and staging finished, and 200 with the
 // created rows in manifest order.
 func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
+	committedAt := packageNow().UTC()
+	p.committedAt = &committedAt
 	if err := p.journal(omnpkg.JournalCommitted); err != nil {
 		// Start-up recovery closes an import whose every agent is published
 		// even when the journal still says started (B2A-16).
@@ -49,9 +51,11 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 			})
 		}
 	}
+	undoUntil := committedAt.Add(omnpkg.UndoWindow)
 	res := gen.PackageImportResult{
 		Activation: gen.PackageImportResultActivationActive,
 		Mode:       gen.PackageImportResultMode(gen.PackageImportApplyRequestModeNew),
+		UndoUntil:  &undoUntil,
 	}
 	if p.publishLive() {
 		for _, g := range p.agents {

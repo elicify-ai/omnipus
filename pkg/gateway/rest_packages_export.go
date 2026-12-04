@@ -137,6 +137,27 @@ func (s *packageExportSource) AgentRecord(id string) ([]byte, error) {
 	return json.Marshal(agent)
 }
 
+// CaptureAgent runs read under the agent's entity lock
+// (agentstore.Store.CaptureForExport; omnpkg.AgentLocker, LJ-05, DLJ-3), so no
+// store write to the agent happens while its files are captured. AgentRecord
+// inside read uses the store's lock-free Get, so the lock is not taken twice.
+// A bad ID or a missing agent is agent_not_found; read's own error is
+// returned as read returned it.
+func (s *packageExportSource) CaptureAgent(id string, read func() error) error {
+	var readErr error
+	err := agentstore.New(s.a.homePath).CaptureForExport(id, func(string) error {
+		readErr = read()
+		return readErr
+	})
+	if readErr != nil {
+		return readErr
+	}
+	if errors.Is(err, agentstore.ErrInvalidAgentID) || errors.Is(err, entity.ErrNotFound) {
+		return packageErr(packageCodeAgentNotFound, "agent_id", id)
+	}
+	return err
+}
+
 // AgentHomeDir is the agent's folder under the data directory. The ID is
 // checked the same way AgentRecord checks it (which runs first), and must be
 // a single local path element, so it can never name a folder outside

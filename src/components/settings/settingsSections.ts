@@ -67,13 +67,12 @@ const LEGACY_TABS: Record<string, SettingsSectionId> = {
 }
 
 export const BACKUP_TABS = new Set(['backup', 'backups', 'restore'])
+const BACKUP_ROW = 'backup-and-restore'
 
 export interface ResolvedSettingsLink { // not-wire-format: screen-side resolution of the route's search params
   section: SettingsSectionId
   /** `chat` lives in Profile → Chat display now (D-3 row 10). */
   toProfile: boolean
-  /** The old backup or restore link was followed (FR-003). */
-  backupRemoved: boolean
   focusGodMode: boolean
   prefillOverride?: { provider: string; model: string }
   /** `?row=`: the setting row to scroll to and highlight (FR-075). */
@@ -107,10 +106,10 @@ export function resolveSettingsLink(search: {
   return {
     section,
     toProfile: tab === 'chat',
-    backupRemoved: !!tab && BACKUP_TABS.has(tab),
     focusGodMode,
     prefillOverride,
-    row: rowEntry && rowEntry.section === section ? rowEntry.row : undefined,
+    // FR-003 amended 2026-12-03 (Q109 A): old backup links land at the Backup and restore row.
+    row: rowEntry && rowEntry.section === section ? rowEntry.row : !rowEntry && tab && BACKUP_TABS.has(tab) && section === 'data' ? BACKUP_ROW : undefined,
   }
 }
 
@@ -206,6 +205,8 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('data', 'Keep chat history for', 'Chat history retention in days.'),
   S('data', 'Keep memory for', 'Memory retention in days, or keep forever.'),
   S('data', 'Clear all chat history', 'Deletes all chat transcripts.'),
+  // FR-007 amended 2026-12-03 (Q109 A, #1094 B7S-06): one row for the two buttons.
+  S('data', 'Backup and restore', 'Back up everything to one file, or restore from one.', BACKUP_ROW),
   S('about', 'Version', 'Version, build and system information.'),
   // Moved, removed and hidden items (FR-007).
   // G2-F5 (founder 2026-11-23, Q1 A): web search is still under Providers;
@@ -215,8 +216,6 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { label: 'Tool permissions', description: 'Allow, Ask or Deny for each tool.', note: 'Temporarily unavailable until the Skills & Tools update lands.' },
   { label: 'Skill trust', description: 'Whether unverified skills may load.', note: 'Temporarily unavailable until the Skills & Tools update lands.' },
   { label: 'Verbose chat', description: 'Show every tool call in the transcript.', note: 'Moved to Profile → Chat display.', href: '/profile' },
-  { label: 'Backup', description: 'Create or restore a backup.', note: 'Backup and restore were removed.' },
-  { label: 'Restore', description: 'Restore a backup.', note: 'Backup and restore were removed.' },
   { label: 'Device pairing', description: 'Pair a device.', note: 'Device pairing is not available in Settings at the moment.' },
   { label: 'Signed-in browsers', description: 'Browsers signed in to your account.', note: 'Signed-in browsers are not in Settings yet.' },
 ]

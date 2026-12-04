@@ -26,6 +26,11 @@ type ExtractOptions struct {
 	// imports. Entries it rejects are hashed and checked, never written. nil
 	// writes every listed entry.
 	Write func(name string) bool
+	// ImportedOnly writes only entries listed by an element of a type this
+	// install imports (importedType: the agent path or a registered kind);
+	// the others are hashed, counted and checked, never written (DLJ-6, CA
+	// ruling 49). Verify and the upload set it (extractAndCheck).
+	ImportedOnly bool
 	// Reservation, when set, grows by the manifest's file total (checked
 	// arithmetic) before anything is unpacked (LJ-13, DLJ-20): the upload
 	// reserved its Content-Length before copying the body. A refusal is
@@ -87,7 +92,7 @@ func ExtractPackage(ctx context.Context, r io.Reader, o ExtractOptions) (*Extrac
 	if err != nil {
 		return nil, err
 	}
-	x := &extraction{s: s, tr: tr, m: m, owners: owners, write: o.Write, clash: NewClashSet(), entries: 1}
+	x := &extraction{s: s, tr: tr, m: m, owners: owners, write: o.Write, importedOnly: o.ImportedOnly, clash: NewClashSet(), entries: 1}
 	if o.PayloadDir != "" {
 		if o.Reservation != nil {
 			if err = o.Reservation.Grow(total); err != nil {
@@ -147,6 +152,7 @@ type extraction struct {
 	owners        map[string]string // listed path -> type of the listing element
 	root          *os.Root          // nil in verify mode
 	write         func(string) bool
+	importedOnly  bool
 	clash         *ClashSet
 	entries       int
 	seen          map[string]bool
@@ -241,7 +247,7 @@ func (x *extraction) entry(hdr *tar.Header) error {
 func (x *extraction) listed(name string, fi FileInfo, entryCap EntryCap) error {
 	dst := io.Discard
 	var f *os.File
-	if x.root != nil && (x.write == nil || x.write(name)) {
+	if x.root != nil && (x.write == nil || x.write(name)) && (!x.importedOnly || importedType(x.owners[name])) {
 		var err error
 		if f, err = createExclusive(x.root, name); err != nil {
 			return err

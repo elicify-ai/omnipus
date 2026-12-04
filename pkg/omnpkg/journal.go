@@ -81,6 +81,13 @@ type JournalFile struct {
 	// (UndoEndAbsent for a removal). The marks are the undo's intent; there
 	// is no undoing item state.
 	UndoMarks UndoMarks `json:"undo_marks,omitempty"`
+
+	// CommittedAt is when the import was committed (UTC): the apply sets it
+	// with the committed write and every later journal write keeps it. Undo
+	// is offered until CommittedAt plus UndoWindow (PackageImportResult and
+	// PackageImportSummary undo_until; GET /packages/imports). A journal
+	// without it (written before landing 1) is not listed there.
+	CommittedAt *time.Time `json:"committed_at,omitempty"`
 }
 
 // JournalVersionItems is the journal version that carries items (S8).
