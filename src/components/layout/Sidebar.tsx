@@ -31,7 +31,7 @@ import { useWorkspacesStore } from '@/store/workspacesStore'
 import { fetchWorkspaces, createWorkspace, workspacesQueryKeys, fetchSessions, fetchAgents, logout } from '@/lib/api'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { currentIdentityMode } from '@/lib/api/identityMode'
-import { logError } from '@/lib/telemetry'
+import { runManualSignOut } from '@/lib/authLogout'
 import type { Workspace } from '@/lib/api'
 import { WorkspaceAgentList } from './sidebar/WorkspaceAgentList'
 import { OmnipusEntry } from './sidebar/OmnipusEntry'
@@ -140,26 +140,21 @@ export function Sidebar() {
 
   const handleLogout = useCallback(() => {
     // FR-020 (grafted from hotfix/v0.1.1): revoke the session server-side
-    // BEFORE clearing local state — client-side clearing alone would leave
-    // the omnipus-session cookie valid and replayable. Best-effort: proceed
-    // to local teardown even if the network call fails (e.g. offline), so
-    // the user is never stuck.
-    void logout().catch((err) => {
-      // The user is signing out regardless (see comment above) — but a
-      // server-side revoke failure must not vanish silently. Log it so an
-      // operator can spot a cookie that stayed valid server-side.
-      logError({ event: 'logoutRevokeFailed', error: String(err) })
-    }).finally(() => {
+    // BEFORE clearing local state; client-side clearing alone would leave
+    // the omnipus-session cookie valid and replayable. FR-105/FR-106
+    // (signed-in-browsers-spec.md): wait for the answer for at most 15
+    // seconds, then always tear down, and let the sign-in screen say when
+    // the server answered with an error or did not answer (runManualSignOut
+    // records that notice and logs the failure).
+    void runManualSignOut(logout, () => {
       useAuthStore.getState().clearAuth()
-      // Drop every cached query/mutation along with the session — otherwise
+      // Drop every cached query/mutation along with the session; otherwise
       // a subsequent login (same tab, possibly a different user) can ride
       // this session's cached workspaces/sessions/agents data for as long as
       // its staleTime window allows. Mirrors forceLogout()'s own
       // queryClient.clear() (src/lib/authLogout.ts) for the involuntary path;
-      // this is the deliberate manual "Sign out" path, which calls
-      // clearAuth()/navigate() directly rather than forceLogout() so it never
-      // shows the involuntary-logout banner (D2 fix #3) — but it needs the
-      // same cache teardown.
+      // this deliberate manual "Sign out" path never shows the forced
+      // sign-out notice, only its own result notice.
       queryClient.clear()
       navigate({ to: '/login' })
     })

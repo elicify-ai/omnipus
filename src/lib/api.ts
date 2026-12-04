@@ -468,6 +468,7 @@ export type { PerformanceSettings, PerformanceSettingsUpdate }
 // the code; this file owns the public surface.
 export * from './api/agents'
 export * from './api/auth'
+export * from './api/browserSessions'
 export * from './api/channels'
 export * from './api/config'
 export { ApiSchemaError, CSRF_HEADER_NAME, getApiSchemaErrorCount, getCsrfCookie, resetApiSchemaErrorCount } from './api/http'
