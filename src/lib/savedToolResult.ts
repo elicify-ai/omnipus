@@ -21,15 +21,19 @@ export function savedResultText(result: unknown): unknown {
 }
 
 /**
- * The structured payload inside a saved envelope, for readers that match a
- * result object (the refusal sentinels). Live, a structured refusal arrives
- * as the object (pkg/gateway/websocket_forward_hub.go::hubToolExecEnd); saved,
- * it is that object's JSON as the envelope's text. Only an envelope whose
- * text is a JSON object is opened; anything else passes through unchanged.
+ * The structured payload inside a saved FAILURE envelope, for readers that
+ * match a result object (the refusal sentinels). Live, a structured refusal
+ * arrives as the object, and the gateway builds that object only for a failed
+ * call (pkg/gateway/websocket_forward_hub.go::hubToolExecEnd); saved, it is
+ * that object's JSON as the text of { error: true, text }. So only an
+ * envelope whose `error` is boolean true and whose text is a JSON object is
+ * opened. A successful call's { text } stays as it is even when its text looks
+ * like a refusal (a command that printed one, review F4), exactly as live.
  */
 export function savedResultObject(result: unknown): unknown {
   const text = savedResultText(result)
   if (text === result || typeof text !== 'string') return result
+  if ((result as Record<string, unknown>).error !== true) return result
   try {
     const value: unknown = JSON.parse(text.trim())
     return value && typeof value === 'object' && !Array.isArray(value) ? value : result

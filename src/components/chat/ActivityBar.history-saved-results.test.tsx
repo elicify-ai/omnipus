@@ -242,3 +242,96 @@ describe('#2059 round 9 -- Activity keeps a background command after a reload', 
     expect(bashRows(activity().recentlyFinished)).toEqual([{ key: 'b732eade', command: COMMAND, status: 'error' }])
   })
 })
+
+// #2059 round 10 (hands-on VA-11): a command started in the background and
+// never polled. Its launch result stays {"status":"running"}; the only finish
+// signal is the notice the server sends when the process exits
+// (pkg/tools/shell_bg.go::backgroundCompletionResult). Live it streams in as
+// that chat text (pkg/gateway/webchat_channel.go::Send); saved, it is a system
+// entry with the same content (pkg/agent/async_feedback_transcript.go::
+// persistAsyncToolFeedback). The rows below are the validator transcript's
+// entries for session bacc0f81 (runtime/validator/.../main-session-...+mia/
+// transcript.jsonl lines 1, 3, 5+7, 9, 10) in the history page's shape; the
+// history positions are fixture values. The non-zero exit case changes only
+// the notice's exit code.
+const VA11_SID = 'main-session-01M8ZW6MNADTQJYJMPQVVAWVP9+mia'
+const VA11_COMMAND = 'sleep 180; echo VA11-DONE'
+/** A well-formed fixture history position (hp1_ plus 43 characters). */
+const hp = (n: number) => `hp1_${`va11row${n}`.padEnd(43, '0')}`
+const VA11_ROWS = [
+  { id: '1b879de7-e43d-4f07-b3a6-80ef9af720a7', role: 'user', content: 'Please start this exact shell command in the background right now, and do not wait for it to finish before you reply: sleep 180; echo VA11-DONE. Use your bash or shell tool with background execution. After you have started it, reply with one short sentence that the command is running. Do not poll it and do not run it in the foreground.', view_membership: 'chat', timestamp: '2026-12-04T06:41:43.138231Z', agent_id: 'mia', history_position: hp(1) },
+  { id: '1b42db6f-bb3a-4495-9ad6-d7b434101602', role: 'assistant', view_membership: 'chat', timestamp: '2026-12-04T06:41:46.772158Z', agent_id: 'mia', turn_id: 'mia-turn-1', history_position: hp(2) },
+  { id: 'call_7d2f7e8c53fa4a22acaaef53', type: 'tool_call', view_membership: 'chat', timestamp: '2026-12-04T06:41:46.998576Z', agent_id: 'mia', turn_id: 'mia-turn-1', history_position: hp(3),
+    tool_calls: [{ id: 'call_7d2f7e8c53fa4a22acaaef53', tool: 'bash', status: 'success', duration_ms: 150,
+      parameters: { command: VA11_COMMAND, description: 'Start background sleep command', run_in_background: true },
+      result: { text: '{"sessionId":"bacc0f81","status":"running"}' } }] },
+  { id: 'ba0afdb0-6e3d-4d8f-a3fb-8cb122b35a29', role: 'assistant', content: "The command is running in the background (session bacc0f81); I won't wait for it or poll it.", view_membership: 'chat', timestamp: '2026-12-04T06:41:48.501324Z', agent_id: 'mia', turn_id: 'mia-turn-1', history_position: hp(4) },
+] as const
+const VA11_NOTICE = 'Background session bacc0f81 finished (exit code 0).\n\nVA11-DONE\n'
+function va11Finish(content: string) {
+  return { id: 'async-tool-result-call_7d2f7e8c53fa4a22acaaef53-1796366687191355000', type: 'system', role: 'system', content, view_membership: 'chat', timestamp: '2026-12-04T06:44:47.191355Z', agent_id: 'mia', turn_id: 'mia-turn-1', history_position: hp(5) }
+}
+
+async function reloadVa11(rows: readonly unknown[]) {
+  act(() => { useSessionStore.setState({ activeSessionId: VA11_SID, activeAgentId: null } as never) })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
+    if (url.pathname !== `/api/v1/sessions/${encodeURIComponent(VA11_SID)}/messages`) throw new Error(`unexpected request ${url.pathname}`)
+    return new Response(JSON.stringify(page(rows as unknown as Message[], { sessionId: VA11_SID })), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  }))
+  await act(async () => { await useChatStore.getState().loadLatestHistory(VA11_SID) })
+}
+
+describe('#2059 round 10 (VA-11) -- a background command that finished without a poll', () => {
+  it('instrument: before the finish notice it is running, after a reload', async () => {
+    await reloadVa11(VA11_ROWS)
+    expect(bashRows(activity().running)).toEqual([{ key: 'bacc0f81', command: VA11_COMMAND, status: 'running' }])
+  })
+
+  it('after a reload, the finish notice moves it to finished and the Commands pill goes', async () => {
+    await reloadVa11([...VA11_ROWS, va11Finish(VA11_NOTICE)])
+    expect(useChatStore.getState().messages.some((m) => m.role === 'system' && m.content === VA11_NOTICE), 'instrument: the notice is in the reloaded chat').toBe(true)
+    const now = activity()
+    expect(bashRows(now.running), 'no longer running').toEqual([])
+    expect(bashRows(now.recentlyFinished), 'listed as finished').toEqual([{ key: 'bacc0f81', command: VA11_COMMAND, status: 'success' }])
+    render(<QueryClientProvider client={makeClient()}><ActivityBar /></QueryClientProvider>)
+    expect(screen.queryByTestId('activity-pill-commands'), 'no Commands pill for a finished, successful command').toBeNull()
+  })
+
+  it('after a reload, a non-zero exit is listed as failed and the pill says so', async () => {
+    await reloadVa11([...VA11_ROWS, va11Finish(VA11_NOTICE.replace('exit code 0', 'exit code 2'))])
+    expect(bashRows(activity().recentlyFinished)).toEqual([{ key: 'bacc0f81', command: VA11_COMMAND, status: 'error' }])
+    render(<QueryClientProvider client={makeClient()}><ActivityBar /></QueryClientProvider>)
+    expect(screen.getByTestId('activity-pill-commands-label')).toHaveTextContent('1 failed')
+  })
+
+  it('live: the streamed notice moves it to finished too', () => {
+    const launch = VA11_ROWS[2].tool_calls[0]
+    act(() => {
+      useSessionStore.setState({ activeSessionId: VA11_SID, activeAgentId: null } as never)
+      useChatStore.setState({
+        messages: [
+          { id: 'live-reply', role: 'assistant', content: VA11_ROWS[3].content, timestamp: VA11_ROWS[3].timestamp, status: 'done',
+            tool_calls: [{ id: launch.id, tool: launch.tool, status: launch.status, params: launch.parameters, result: launch.result.text }] },
+          { id: 'live-notice', role: 'assistant', content: VA11_NOTICE, timestamp: '2026-12-04T06:44:47.2Z', status: 'done' },
+        ],
+        toolCalls: {},
+      } as never)
+    })
+    const now = activity()
+    expect(bashRows(now.running)).toEqual([])
+    expect(bashRows(now.recentlyFinished)).toEqual([{ key: 'bacc0f81', command: VA11_COMMAND, status: 'success' }])
+  })
+
+  it('after a reload, a timed-out or canceled notice is listed as failed or stopped', async () => {
+    await reloadVa11([...VA11_ROWS, va11Finish('Background session bacc0f81 timed out.\n\n(no output)')])
+    expect(bashRows(activity().recentlyFinished)).toEqual([{ key: 'bacc0f81', command: VA11_COMMAND, status: 'error' }])
+    await reloadVa11([...VA11_ROWS, va11Finish('Background session bacc0f81 was canceled.\n\n(no output)')])
+    expect(bashRows(activity().recentlyFinished)).toEqual([{ key: 'bacc0f81', command: VA11_COMMAND, status: 'cancelled' }])
+  })
+
+  it('a reply that only mentions another session does not finish this one', async () => {
+    await reloadVa11([...VA11_ROWS, va11Finish('Background session ffff0000 finished (exit code 0).\n\n')])
+    expect(bashRows(activity().running)).toEqual([{ key: 'bacc0f81', command: VA11_COMMAND, status: 'running' }])
+  })
+})

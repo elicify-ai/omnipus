@@ -100,6 +100,16 @@ describe('#2059 round 9 -- a saved delegation refusal is still recognised', () =
     expect(resolveToolResult({ error: true, text: DENIAL }), 'the card shows it as a refusal, as live').toEqual(resolveToolResult(live))
   })
 
+  it('a successful result whose text only looks like a refusal stays text, as live (review F4)', () => {
+    // e.g. a bash command that printed a captured denial and exited 0: live it is
+    // ordinary text; only a failed call's saved { error: true, text } is a refusal.
+    const output = JSON.stringify({ error: 'delegation_denied', policy: 'trust_set', reason: 'A captured example, not this command\u2019s outcome', target_agent_id: 'mia', tool: 'delegate' })
+    expect(resolveToolResult(output), 'instrument: live it is text').toEqual({ kind: 'text', text: output })
+    expect(detectToolResultSentinels({ text: output }).any, 'saved success is no refusal').toBe(false)
+    expect(resolveToolResult({ text: output }), 'saved success stays text').toEqual({ kind: 'text', text: output })
+    expect(resolveToolResult({ error: false, text: output }), 'an explicit error: false stays text too').toEqual({ kind: 'text', text: output })
+  })
+
   it('a saved synchronous delegate failure shows its text, as live', () => {
     const text = 'sub-turn reported an error'
     expect(resolveToolResult(text), 'instrument: live shows the text').toEqual({ kind: 'text', text })

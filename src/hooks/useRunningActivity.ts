@@ -519,6 +519,7 @@ function mapBashSessionStatus(status: string): BashActivityItem['status'] {
     case 'timeout':
       return 'error'
     case 'killed':
+    case 'canceled': // pkg/tools/session.go::StatusCanceled: stopped on purpose, like killed
       return 'cancelled'
     default:
       return 'error'
@@ -572,6 +573,34 @@ function groupBashSessions(orderedCalls: ToolCall[]): Map<string, BashSessionSta
     })
   }
   return sessions
+}
+
+/**
+ * The notice the server sends when a background command ends
+ * (pkg/tools/shell_bg.go::backgroundCompletionResult). It is the only finish
+ * signal for a command that was started and never polled: the launch result
+ * stays "running" (hands-on VA-11). Live it arrives as chat text
+ * (pkg/gateway/webchat_channel.go::Send); saved, as a system entry with the
+ * same content (pkg/agent/async_feedback_transcript.go). Read only at the
+ * start of the message, only for a session this chat launched.
+ */
+const FINISH_NOTICE = /^Background session (\S+) (?:finished \(exit code (-?\d+)\)|(timed out)|(was killed)|(was canceled))\./
+
+function applyFinishNotices(
+  sessions: Map<string, BashSessionState>,
+  messages: readonly { role: string; content?: unknown }[],
+): Map<string, BashSessionState> {
+  const result = new Map(sessions)
+  for (const message of messages) {
+    if (message.role === 'user' || typeof message.content !== 'string') continue
+    const match = FINISH_NOTICE.exec(message.content)
+    const session = match ? result.get(match[1]) : undefined
+    if (!match || !session) continue
+    // A non-zero exit maps to 'error' through mapBashSessionStatus's default.
+    const status = match[2] !== undefined ? (match[2] === '0' ? 'done' : 'failed') : match[3] ? 'timeout' : match[4] ? 'killed' : 'canceled'
+    result.set(match[1], { ...session, latestStatus: status })
+  }
+  return result
 }
 
 // A delegation bracket can stay open across Stop/Resume (ADR-20260928 D2).
@@ -682,7 +711,7 @@ export function useRunningActivity(): RunningActivity {
     () => [...messages.flatMap((m) => m.tool_calls ?? []), ...Object.values(toolCalls)],
     [messages, toolCalls],
   )
-  const bashSessions = useMemo(() => groupBashSessions(allToolCalls), [allToolCalls])
+  const bashSessions = useMemo(() => applyFinishNotices(groupBashSessions(allToolCalls), messages), [allToolCalls, messages])
 
   const running: ActivityItem[] = []
   // Collected across all three sources, then merged by real recency and
