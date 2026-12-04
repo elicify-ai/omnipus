@@ -72,7 +72,7 @@ func b1FixedLeftOut(t *testing.T, rows []omnpkg.LeftOutItem) {
 	wantLeftOutRow(t, rows, 1, "session", "type_not_exportable",
 		"This agent's chats are not included.", nil)
 	wantLeftOutRow(t, rows, 2, "work_files", "type_not_exportable",
-		"Not included in this export: Workspace files.", nil)
+		"Not included in this export: Work files.", nil)
 	wantLeftOutRow(t, rows, 3, "knowledge", "type_not_exportable",
 		"Not included in this export: Knowledge.", nil)
 	wantLeftOutRow(t, rows, 4, "team", "not_carried",

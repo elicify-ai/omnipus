@@ -528,9 +528,9 @@ func unknownElementPackage(t *testing.T) []byte {
 	m := omnpkg.Manifest{
 		Format: omnpkg.FormatName, FormatVersion: omnpkg.FormatVersion, Scope: omnpkg.ScopeCustom,
 		Elements: []omnpkg.ManifestElement{{
-			Type: "skill", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
+			Type: "future-widget", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
 		}},
-		Counts:           map[string]int{"skill": 1},
+		Counts:           map[string]int{"future-widget": 1},
 		Files:            map[string]omnpkg.FileInfo{path: {SHA256: sha256hex(body), Size: int64(len(body))}},
 		SourceBuild:      "v0.1.1-test",
 		CreatedAt:        time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC),
@@ -553,9 +553,9 @@ func mixedUnknownElementPackage(t *testing.T) []byte {
 	const path = "skills/writing/SKILL.md"
 	body := []byte("# writing\n")
 	m.Elements = append(m.Elements, omnpkg.ManifestElement{
-		Type: "skill", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
+		Type: "future-widget", Schema: 1, SourceID: "writing", Name: "writing", Files: []string{path},
 	})
-	m.Counts["skill"] = 1
+	m.Counts["future-widget"] = 1
 	m.Files[path] = omnpkg.FileInfo{SHA256: sha256hex(body), Size: int64(len(body))}
 	raw, err = json.Marshal(m)
 	require.NoError(t, err)

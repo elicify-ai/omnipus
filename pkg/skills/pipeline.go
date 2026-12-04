@@ -78,6 +78,9 @@ type ChangeRequest struct {
 	// ReplaceLocalChanges confirms an install_replace of a skill whose
 	// has_local_changes is true (§5.6); evaluated after step 1's detection.
 	ReplaceLocalChanges bool
+	// Generation, install only: the generation the new folder carries (an
+	// import's undo re-installs a deleted skill under its recorded identity).
+	Generation string
 }
 
 func (r ChangeRequest) isCopy() bool { return r.Kind == KindCreate && r.To != "" }
@@ -202,6 +205,9 @@ func validateRequestShape(req ChangeRequest) error {
 	}
 	if req.To != "" && req.Kind != KindCreate {
 		return invalidInput("'to' is only valid for a copy")
+	}
+	if req.Generation != "" && req.Kind != KindInstall {
+		return invalidInput("a generation is only valid for an install")
 	}
 	if req.isCopy() && !ValidSlug(req.To) {
 		return invalidInput("%q is not a valid skill name (letters, digits and single hyphens, at most %d characters)", req.To, MaxNameLength)

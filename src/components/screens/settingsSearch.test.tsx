@@ -30,12 +30,13 @@
  * search-box lookup, naming the FR.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import userEvent from '@testing-library/user-event'
 import { routeTree } from '@/routeTree.gen'
+import { rememberIdentityMode } from '@/lib/api/identityMode'
 
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
@@ -82,6 +83,8 @@ async function typeQuery(q: string) {
   const box = await screen.findByRole('searchbox', { name: /search/i })
   await userEvent.type(box, q)
 }
+
+afterEach(() => rememberIdentityMode(undefined))
 
 beforeEach(() => {
   window.localStorage.setItem('omnipus_auth_username', 'search-tester')
@@ -149,6 +152,8 @@ describe('D-13 — search answers', () => {
   // Export / Import #1094 B7S-06): "backup" and "restore" answer ONE row,
   // "Backup and restore" in Data & retention, linking to its setting row.
   it.each(['backup', 'restore'])('D-13 row 4 (amended): "%s" answers the one Backup and restore row in Data & retention', async (query) => {
+    // The row exists only in the self-hosted edition (#1094 B7S-02).
+    rememberIdentityMode('local')
     await openSettings()
     await typeQuery(query)
     const panel = await screen.findByTestId('settings-search-results')
@@ -161,6 +166,22 @@ describe('D-13 — search answers', () => {
     expect(target.searchParams.get('tab')).toBe('data')
     expect(target.searchParams.get('row')).toBe('backup-and-restore')
     expect(within(panel).queryByText('Backup and restore were removed.')).not.toBeInTheDocument()
+  })
+
+  // #1094 B7S-02: outside the self-hosted edition the Backup and restore row
+  // is not rendered, so search must not offer it (it would lead nowhere).
+  it.each([
+    ['backup', 'platform'],
+    ['restore', 'platform'],
+    ['backup', undefined],
+    ['restore', undefined],
+  ] as const)('B7S-02: "%s" offers no Backup and restore answer in edition %s', async (query, mode) => {
+    rememberIdentityMode(mode)
+    await openSettings()
+    await typeQuery(query)
+    // Wait for the search to answer (a results list or the empty state).
+    await screen.findAllByText((_, el) => el?.getAttribute('data-testid') === 'settings-search-results' || /^No settings match/.test(el?.textContent ?? ''))
+    expect(screen.queryAllByText('Backup and restore', { exact: true })).toHaveLength(0)
   })
 
   it('D-13 row 5: "pair" answers that device pairing is not available', async () => {

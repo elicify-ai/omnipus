@@ -35,8 +35,8 @@ import (
 
 // Route body limits (FR-008, FR-045).
 const (
-	packageUploadBodyLimit = 64 << 20 // upload: 64 MiB
-	packageJSONBodyLimit   = 1 << 20  // export and apply JSON: 1 MiB
+	packageUploadBodyLimit = omnpkg.CapBundleBytes + 1 // upload: omnpkg.StageUpload refuses above the bundle cap (LJ-13); the route only backstops
+	packageJSONBodyLimit   = 1 << 20                   // export and apply JSON: 1 MiB
 )
 
 // Gateway-side codes that are not package-format codes (spec error table).
@@ -258,6 +258,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeNotBuilt:                   "this part of export and import is not built yet in this version",
 	omnpkg.CodeImportNotFound:             "this import was not found; it may have been undone or cleaned up",
 	omnpkg.CodeImportAlreadyUndone:        "this import was already undone",
+	omnpkg.CodeInsufficientDisk:           "there is not enough free disk space for this package; nothing was written",
 }
 
 func packageMessage(code string) string {
@@ -292,6 +293,8 @@ func packageStatus(pe *omnpkg.PackageError) int {
 	case omnpkg.CodeImportRolledBack, omnpkg.CodeImportRollbackIncomplete, packageCodeAuditFailed,
 		omnpkg.CodeStagingCleanupFailed:
 		return http.StatusInternalServerError
+	case omnpkg.CodeInsufficientDisk:
+		return http.StatusInsufficientStorage
 	default:
 		return http.StatusUnprocessableEntity
 	}

@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -29,8 +28,8 @@ import (
 )
 
 // packageFileInStaging is the uploaded package's file name inside its staging
-// folder. Apply re-reads (and so re-verifies) it.
-const packageFileInStaging = "package.omnpkg"
+// folder (omnpkg.StageUpload writes it; apply hashes it for the audit entry).
+const packageFileInStaging = omnpkg.StagedPackageName
 
 // handlePackageImport is POST /api/v1/packages/import (FR-020, FR-021). The
 // whole body is copied into the reserved staging folder first, then decoded
@@ -77,21 +76,22 @@ func (a *restAPI) refuseUpload(w http.ResponseWriter, actor, stagingID string, e
 	writePackageErr(w, "upload", err)
 }
 
-// stageUpload copies the body into the staging folder, runs every format and
-// element check and the create-rule dry run, marks the staging ready and
-// builds the preview.
+// stageUpload stages the body (omnpkg.StageUpload: cap and disk reservation
+// before the first byte, copy, the package-operation slot, extraction and
+// every format check; large files LJ-13, DLJ-6), runs the element checks
+// and the create-rule dry run, marks the staging ready and builds the
+// preview.
 func (a *restAPI) stageUpload(r *http.Request, stagingID string, unfinished []omnpkg.UnfinishedImport) (*gen.PackageImportPreview, error) {
 	reg := a.packageRegistry()
 	dir, err := reg.Dir(stagingID)
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, packageFileInStaging)
-	body := http.MaxBytesReader(nil, r.Body, packageUploadBodyLimit)
-	if err = copyUploadToFile(body, path); err != nil {
+	if _, err = omnpkg.StageUpload(r.Context(), r.Body, dir,
+		omnpkg.StageOptions{ContentLength: r.ContentLength, Ledger: a.packageLedger()}); err != nil {
 		return nil, err
 	}
-	m, els, payload, err := readStagedPackage(path)
+	m, els, payload, err := readStagedPackage(filepath.Join(dir, packageFileInStaging))
 	if err != nil {
 		return nil, err
 	}
@@ -128,40 +128,19 @@ func (a *restAPI) planPackageAgents(els []omnpkg.ManifestElement, payload map[st
 	return plans, nil
 }
 
-// copyUploadToFile writes the whole body to path. A body over the route
-// limit is 413 package_too_large (FR-008).
-func copyUploadToFile(body io.Reader, path string) error {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("create staged package: %w", err)
-	}
-	_, copyErr := io.Copy(f, body)
-	closeErr := f.Close()
-	var mbe *http.MaxBytesError
-	if errors.As(copyErr, &mbe) {
-		return packageErr(omnpkg.CodePackageTooLarge, "limit", "upload")
-	}
-	if copyErr != nil {
-		return fmt.Errorf("read upload body: %w", copyErr)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close staged package: %w", closeErr)
-	}
-	return nil
-}
-
-// readStagedPackage runs every format check (omnpkg.ReadPackage) and the
-// element checks (omnpkg.ValidateElements) on a staged package file, and
-// returns its agent elements in manifest order (1 to 50, slice B2), selected
-// by type (FR-006: an unknown element may come first). Unknown elements'
-// files stay in the payload map only; they are never written outside staging.
+// readStagedPackage reads a staged package (path is its package.omnpkg; the
+// upload unpacked and checked it, large files DLJ-6, A5): the manifest, the
+// element checks (omnpkg.ValidateElements) over the agent files read through
+// the checked DiskPayloadSource, and the agent elements in manifest order (1
+// to 50, slice B2), selected by type (FR-006: an unknown element may come
+// first). Files of other elements stay in the staging folder.
 func readStagedPackage(path string) (*omnpkg.Manifest, []omnpkg.ManifestElement, map[string][]byte, error) {
-	f, err := os.Open(path)
+	m, src, err := openStagedPayload(filepath.Dir(path))
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("open staged package: %w", err)
+		return nil, nil, nil, err
 	}
-	defer f.Close()
-	m, payload, err := omnpkg.ReadPackage(f)
+	defer src.Close()
+	payload, err := stagedAgentFiles(m, src)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -170,8 +149,8 @@ func readStagedPackage(path string) (*omnpkg.Manifest, []omnpkg.ManifestElement,
 	}
 	els := omnpkg.AgentElements(m)
 	if len(els) == 0 {
-		// ReadPackage refuses a package without an agent element; reaching
-		// this is an engine defect, not a client error.
+		// The upload's checks refuse a package without an agent element;
+		// reaching this is an engine defect, not a client error.
 		return nil, nil, nil, errors.New("staged package has no agent element after the format checks")
 	}
 	return m, els, payload, nil

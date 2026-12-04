@@ -17,6 +17,11 @@ const (
 	CapManifestBytes int64 = 128 << 20 // manifest.json (CA ruling 36, option A, with the 250,000 entry cap)
 )
 
+// CapMemoryFileBytes is the per-file cap of a memory file (B5-08: the memory
+// row of this table, M8: 1 MiB today), through the memory kind's
+// KindInfo.MaxFileBytes.
+const CapMemoryFileBytes int64 = 1 << 20
+
 // Values of details.limit used by the per-type rows (requested of the base
 // contract: package_too_large gains limit "file" with details.type).
 const (

@@ -132,10 +132,20 @@ func replaceStagedPackage(t *testing.T, api *restAPI, stagingID string, pkg []by
 	dir, err := api.packageRegistry().Dir(stagingID)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, packageFileInStaging), pkg, 0o600))
+	// Since the upload wiring (epic #1094 LJ-13), apply reads the files the
+	// upload unpacked into payload/, not package.omnpkg; unpack the
+	// replacement the way the upload does, so apply sees its records.
+	payload := filepath.Join(dir, omnpkg.StagedPayloadDir)
+	require.NoError(t, os.RemoveAll(payload))
+	f, err := os.Open(filepath.Join(dir, packageFileInStaging))
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = omnpkg.ExtractPackage(t.Context(), f, omnpkg.ExtractOptions{PayloadDir: payload, ImportedOnly: true})
+	require.NoError(t, err, "the replacement package unpacks")
 }
 
 // applyEffortRefusal plants a valid staging, then swaps in the bad package.
-// Apply re-reads package.omnpkg, so the check is the apply check, not upload's.
+// Apply re-reads the staged package, so the check is the apply check, not upload's.
 func applyEffortRefusal(t *testing.T, rec map[string]any, field, sentence string) {
 	t.Helper()
 	api := packageAPI(t)

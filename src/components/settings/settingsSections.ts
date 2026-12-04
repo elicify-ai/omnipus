@@ -7,6 +7,8 @@
 // no entry; `signin` and `devices` fall back to Providers like any unknown
 // value.
 
+import { currentIdentityMode } from '@/lib/api/identityMode'
+
 export type SettingsSectionId =
   | 'providers'
   | 'memory'
@@ -220,9 +222,13 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   { label: 'Signed-in browsers', description: 'Browsers signed in to your account.', note: 'Signed-in browsers are not in Settings yet.' },
 ]
 
-/** Plain case-insensitive substring match over label and description (FR-006). */
+/** Plain case-insensitive substring match over label and description (FR-006).
+ * Backup and restore exists only in the self-hosted edition (#1094 B7S-02), so
+ * outside it search does not offer that row. */
 export function searchSettings(query: string): SettingsSearchEntry[] {
   const q = query.trim().toLowerCase()
   if (!q) return []
-  return SETTINGS_SEARCH_INDEX.filter((e) => `${e.label} ${e.description}`.toLowerCase().includes(q))
+  return SETTINGS_SEARCH_INDEX.filter(
+    (e) => (e.row !== BACKUP_ROW || currentIdentityMode() === 'local') && `${e.label} ${e.description}`.toLowerCase().includes(q),
+  )
 }
