@@ -216,6 +216,16 @@ func TestOfficeRendererPlatform_BootChecksRuntimeOnce(t *testing.T) {
 		t.Fatalf("startDocumentPreview must call officeRendererSupported(runtime.GOOS) exactly once; got %d support calls, %d with runtime.GOOS (#2054 Windows C)", calls, runtimeCalls)
 	}
 
+	unwrapParens := func(expr ast.Expr) ast.Expr {
+		for {
+			paren, ok := expr.(*ast.ParenExpr)
+			if !ok {
+				return expr
+			}
+			expr = paren.X
+		}
+	}
+
 	// Bind the exact call node to the whole condition. Counting a call also
 	// accepts discarded answers and conditions such as !supported || true.
 	var windowsBranch *ast.BlockStmt
@@ -224,12 +234,13 @@ func TestOfficeRendererPlatform_BootChecksRuntimeOnce(t *testing.T) {
 		if !ok {
 			return true
 		}
-		if stmt.Cond == supportCall {
+		condition := unwrapParens(stmt.Cond)
+		if condition == supportCall {
 			// With the positive support check, Windows selects the else block.
 			if branch, ok := stmt.Else.(*ast.BlockStmt); ok {
 				windowsBranch = branch
 			}
-		} else if negated, ok := stmt.Cond.(*ast.UnaryExpr); ok && negated.Op == token.NOT && negated.X == supportCall {
+		} else if negated, ok := condition.(*ast.UnaryExpr); ok && negated.Op == token.NOT && unwrapParens(negated.X) == supportCall {
 			windowsBranch = stmt.Body
 		}
 		return true
@@ -238,35 +249,67 @@ func TestOfficeRendererPlatform_BootChecksRuntimeOnce(t *testing.T) {
 		t.Fatal("the platform call must be the whole if condition, optionally negated with !, and select a Windows branch; compound conditions and discarded results are not allowed (#2054 Windows C)")
 	}
 
-	var installsStandIn bool
-	for _, statement := range windowsBranch.List {
-		stmt, ok := statement.(*ast.ExprStmt)
+	rendererSetter := func(node ast.Node) *ast.CallExpr {
+		call, ok := node.(*ast.CallExpr)
 		if !ok {
-			continue
+			return nil
 		}
-		install, ok := stmt.X.(*ast.CallExpr)
-		if !ok {
-			continue
-		}
-		target, ok := install.Fun.(*ast.SelectorExpr)
-		if !ok || target.Sel.Name != "SetOfficeRenderer" || len(install.Args) != 1 {
-			continue
+		target, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || target.Sel.Name != "SetOfficeRenderer" {
+			return nil
 		}
 		pkg, ok := target.X.(*ast.Ident)
 		if !ok || pkg.Name != "preview" {
-			continue
+			return nil
 		}
-		literal, ok := install.Args[0].(*ast.CompositeLit)
+		return call
+	}
+
+	// Count across the entire function, including the other branch and code
+	// after the if/else chain, so a second stand-in cannot replace the renderer.
+	var standInInstalls []*ast.CallExpr
+	ast.Inspect(boot.Body, func(node ast.Node) bool {
+		install := rendererSetter(node)
+		if install == nil || len(install.Args) != 1 {
+			return true
+		}
+		argument := unwrapParens(install.Args[0])
+		if address, ok := argument.(*ast.UnaryExpr); ok && address.Op == token.AND {
+			argument = unwrapParens(address.X)
+		}
+		literal, ok := argument.(*ast.CompositeLit)
 		if !ok || len(literal.Elts) != 0 {
-			continue
+			return true
 		}
 		typeName, ok := literal.Type.(*ast.Ident)
 		if ok && typeName.Name == "windowsOfficeRenderer" {
+			standInInstalls = append(standInInstalls, install)
+		}
+		return true
+	})
+	if len(standInInstalls) != 1 {
+		t.Fatalf("startDocumentPreview must have exactly one preview.SetOfficeRenderer call with windowsOfficeRenderer{} or &windowsOfficeRenderer{}; got %d (#2054 Windows C)", len(standInInstalls))
+	}
+
+	// Inspect every setter, even nested ones. The sole direct stand-in install
+	// must also be the last renderer-touching statement; logging may follow it.
+	var windowsSetters int
+	ast.Inspect(windowsBranch, func(node ast.Node) bool {
+		if rendererSetter(node) != nil {
+			windowsSetters++
+		}
+		return true
+	})
+	if windowsSetters != 1 {
+		t.Fatalf("the Windows branch must contain exactly one preview.SetOfficeRenderer call and no renderer override; got %d (#2054 Windows C)", windowsSetters)
+	}
+	var installsStandIn bool
+	for _, statement := range windowsBranch.List {
+		if stmt, ok := statement.(*ast.ExprStmt); ok && unwrapParens(stmt.X) == standInInstalls[0] {
 			installsStandIn = true
-			break
 		}
 	}
 	if !installsStandIn {
-		t.Fatal("the branch selected for Windows must directly call preview.SetOfficeRenderer(windowsOfficeRenderer{}) (#2054 Windows C)")
+		t.Fatal("the branch selected for Windows must directly call preview.SetOfficeRenderer with the sole windowsOfficeRenderer{} or &windowsOfficeRenderer{} literal (#2054 Windows C)")
 	}
 }
