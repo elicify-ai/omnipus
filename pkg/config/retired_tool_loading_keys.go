@@ -10,18 +10,20 @@ import (
 	"strings"
 )
 
-// stripRetiredToolLoadingKeys is the tool-loading part of the C-19
-// config.json conversion (skills-tools-redesign-spec.md lines 206 and 209,
-// Dataset D7 row 17, C-19 step B at line 471): it removes
-// tools.manifest.compressed, tools.manifest.preview_all_lazy and each
-// tools.mcp.servers.<id>.deferred from a config.json document, from the
-// lower-case tools section and from any case variant of it (encoding/json
-// binds "Tools" to the same field, and detectUnknownConfigFields keeps the
-// variant as its own key). A manifest object left empty is removed, and so
-// is a case-variant section left empty. It returns the removed paths,
-// sorted. updateConfigLocked runs it on every write, the load included, so
-// the keys leave config.json in the same write that stores the levels.
-func stripRetiredToolLoadingKeys(doc map[string]any) []string {
+// StripRetiredToolLoadingKeys removes tools.manifest.compressed,
+// tools.manifest.preview_all_lazy and each tools.mcp.servers.<id>.deferred
+// from a config.json document, from the lower-case tools section and from
+// any case variant of it (encoding/json binds "Tools" to the same field, and
+// detectUnknownConfigFields keeps the variant as its own key). A manifest
+// object left empty is removed, and so is a case-variant section left empty.
+// It returns the removed paths, sorted.
+//
+// Only a person's save calls it, inside its own change to the one writer
+// (Chief Architect ruling 2026-12-03, retired tool-loading keys: A): the
+// shared config.json writer never does, so no start removes the keys and a
+// stored one stays in the file with no effect (founder Q39 A, Skills & Tools
+// spec line 228).
+func StripRetiredToolLoadingKeys(doc map[string]any) []string {
 	var paths []string
 	for key, v := range doc {
 		if !strings.EqualFold(key, "tools") {

@@ -410,5 +410,4 @@ func patchMigratedConfig(
 			obj["enabled"] = true
 		}
 	}
-
 }

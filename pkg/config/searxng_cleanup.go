@@ -45,21 +45,21 @@ func scrubSearXNGConfig(cfg *Config, path string, onSelfHeal SelfHealWriteHook) 
 // the document holds no SearXNG setting.
 func scrubSearXNGBytes(cfg *Config, data []byte) (out []byte, cleared []string, err error) {
 	var root map[string]json.RawMessage
-	if err := json.Unmarshal(data, &root); err != nil {
+	if err = json.Unmarshal(data, &root); err != nil {
 		return nil, nil, fmt.Errorf("read config for SearXNG removal: %w", err)
 	}
 	var tools map[string]json.RawMessage
 	if len(root["tools"]) == 0 || bytes.Equal(bytes.TrimSpace(root["tools"]), []byte("null")) {
 		return nil, nil, nil
 	}
-	if err := json.Unmarshal(root["tools"], &tools); err != nil {
+	if err = json.Unmarshal(root["tools"], &tools); err != nil {
 		return nil, nil, fmt.Errorf("read tools for SearXNG removal: %w", err)
 	}
 	if len(tools["web"]) == 0 || bytes.Equal(bytes.TrimSpace(tools["web"]), []byte("null")) {
 		return nil, nil, nil
 	}
 	var web map[string]json.RawMessage
-	if err := json.Unmarshal(tools["web"], &web); err != nil {
+	if err = json.Unmarshal(tools["web"], &web); err != nil {
 		return nil, nil, fmt.Errorf("read tools.web for SearXNG removal: %w", err)
 	}
 
@@ -67,12 +67,12 @@ func scrubSearXNGBytes(cfg *Config, data []byte) (out []byte, cleared []string, 
 	delete(web, "searxng")
 	defaultID, fallbackID := "", ""
 	if raw, ok := web["default_provider"]; ok {
-		if err := json.Unmarshal(raw, &defaultID); err != nil {
+		if err = json.Unmarshal(raw, &defaultID); err != nil {
 			return nil, nil, fmt.Errorf("read tools.web.default_provider for SearXNG removal: %w", err)
 		}
 	}
 	if raw, ok := web["fallback_provider"]; ok {
-		if err := json.Unmarshal(raw, &fallbackID); err != nil {
+		if err = json.Unmarshal(raw, &fallbackID); err != nil {
 			return nil, nil, fmt.Errorf("read tools.web.fallback_provider for SearXNG removal: %w", err)
 		}
 	}
@@ -82,7 +82,7 @@ func scrubSearXNGBytes(cfg *Config, data []byte) (out []byte, cleared []string, 
 		// The saved file's state, not the defaults overlaid in cfg, decides
 		// whether the ordinary post-injection roles pass must still run.
 		var savedWeb map[string]any
-		if err := json.Unmarshal(tools["web"], &savedWeb); err != nil {
+		if err = json.Unmarshal(tools["web"], &savedWeb); err != nil {
 			return nil, nil, fmt.Errorf("read saved web-search roles for SearXNG removal: %w", err)
 		}
 		converted = webRolesAlreadyDecided(savedWeb)

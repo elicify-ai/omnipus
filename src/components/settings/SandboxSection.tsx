@@ -320,6 +320,17 @@ function Abi4Banner({
 
 // ── Main component ────────────────────────────────────────────────────────────
 
+// F60: the Sandbox radios look like the Protection defense-level radios
+// (PromptGuardSection.tsx): an outlined circle that fills with the accent
+// colour when chosen, on the same option card. They stay native inputs inside
+// their labels so the coarse-pointer tap area ([data-radio-target]) and the
+// keyboard behaviour of a native radio group are unchanged. In forced-colors
+// mode the system draws its own radio.
+const SANDBOX_RADIO_GLYPH =
+  'h-3.5 w-3.5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-[var(--color-border)] bg-transparent transition-colors motion-reduce:transition-none checked:border-[var(--color-accent)] checked:bg-[var(--color-accent)] forced-colors:appearance-auto'
+const SANDBOX_RADIO_CARD_ON = 'border-[var(--color-accent)]/60 bg-[var(--color-accent)]/8'
+const SANDBOX_RADIO_CARD_OFF = 'border-[var(--color-border)] bg-[var(--color-surface-2)]'
+
 export function SandboxSection(): React.ReactElement {
   const queryClient = useQueryClient()
 
@@ -1166,8 +1177,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   key={m.value}
                   className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
                     effectiveMode === m.value
-                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                      ? SANDBOX_RADIO_CARD_ON
+                      : SANDBOX_RADIO_CARD_OFF
                   }`}
                 >
                   {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
@@ -1178,7 +1189,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       value={m.value}
                       checked={effectiveMode === m.value}
                       onChange={() => handleModeChange(m.value)}
-                      className="accent-[var(--color-accent)]"
+                      className={SANDBOX_RADIO_GLYPH}
                       aria-label={`Sandbox mode: ${m.label}`}
                     />
                   </span>
@@ -1214,8 +1225,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   key={m.value}
                   className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
                     currentFsModel === m.value
-                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                      ? SANDBOX_RADIO_CARD_ON
+                      : SANDBOX_RADIO_CARD_OFF
                   }`}
                 >
                   {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
@@ -1227,7 +1238,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       value={m.value}
                       checked={currentFsModel === m.value}
                       onChange={() => handleFilesystemModelChange(m.value)}
-                      className="accent-[var(--color-accent)]"
+                      className={SANDBOX_RADIO_GLYPH}
                       aria-label={`Filesystem model: ${m.label}`}
                       data-testid={`sandbox-fs-model-${m.value}`}
                     />
@@ -1307,8 +1318,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       key={o.value}
                       className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
                         selected
-                          ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                          : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                          ? SANDBOX_RADIO_CARD_ON
+                          : SANDBOX_RADIO_CARD_OFF
                       }`}
                     >
                       {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
@@ -1320,7 +1331,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                           value={o.value}
                           checked={selected}
                           onChange={() => handleWorkspaceLimitChange(o.value === 'on')}
-                          className="accent-[var(--color-accent)]"
+                          className={SANDBOX_RADIO_GLYPH}
                           aria-label={`Shell workspace limit: ${o.label}`}
                           data-testid={`sandbox-workspace-limit-${o.value}`}
                         />

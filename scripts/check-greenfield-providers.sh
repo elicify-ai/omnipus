@@ -254,27 +254,20 @@ GENERIC_EXEMPT_LINES = {
     'pkg/config/defaults.go': {
         'RolesMigratedAt:  time.Now().UTC().Format(time.RFC3339),',
     },
-    # ADR-067 §8d (Chief Architect 2026-12-02, no founder question): the Skills &
-    # Tools C-19 conversion — the one config.json writer removes the retired
-    # tool-loading keys in the same write that stores the levels (founder
-    # ST-Q4 B + the founder rule of 2026-11-28). The gate catches it only
-    # because its names contain "retired"; it renames no provider and
-    # translates no stored id. Exact-line rows, same discipline as every list
-    # above: a NEW retired line in these two files, or one of these lines
-    # anywhere else, still trips the gate. Narrowness is proven by the
+    # ADR-067 §8d (Chief Architect 2026-12-02, narrowed by the Chief Architect
+    # ruling of 2026-12-03, retired tool-loading keys: A): the helper that
+    # removes the retired tool-loading keys from a config.json document. Only
+    # a person's Settings or tool save calls it (pkg/gateway), never the shared
+    # config.json writer, so no start removes the keys (founder Q39 A). The
+    # gate catches it only because its names contain "retired"; it renames no
+    # provider and translates no stored id. Exact-line rows, same discipline
+    # as every list above: a NEW retired line in this file, or one of these
+    # lines anywhere else, still trips the gate. Narrowness is proven by the
     # self-test cases below and by TestGreenfield_ConversionExemptionIsNarrow;
     # the Go-side rows live in pkg/providers/greenfield_test.go
     # (conversionExemptSites) and must stay in step with these.
-    'pkg/config/config_file_write.go': {
-        'retiredRemoved []string',
-        'res.retiredRemoved = stripRetiredToolLoadingKeys(doc)',
-        'if len(res.retiredRemoved) > 0 {',
-        'logger.InfoCF("config", "retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools",',
-        'map[string]any{"path": path, "keys": strings.Join(res.retiredRemoved, ", ")})',
-        'changed := len(stripRetiredToolLoadingKeys(doc)) > 0',
-    },
     'pkg/config/retired_tool_loading_keys.go': {
-        'func stripRetiredToolLoadingKeys(doc map[string]any) []string {',
+        'func StripRetiredToolLoadingKeys(doc map[string]any) []string {',
         'paths = append(paths, removeRetiredToolLoadingLeaves(key, section)...)',
         'func removeRetiredToolLoadingLeaves(sectionKey string, section map[string]any) []string {',
     },
@@ -706,33 +699,35 @@ GO
   # exempted files, or one of the sanctioned lines anywhere else, is still red.
 
   fixture
-  cat > "$tmp/case/pkg/config/config_file_write.go" <<'GO'
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
 package config
 
-import "strings"
-
-type updateResult struct {
-	retiredRemoved []string
-}
-
-func finish(res *updateResult, path string) {
-	if len(res.retiredRemoved) > 0 {
-		logger.InfoCF("config", "retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools",
-			map[string]any{"path": path, "keys": strings.Join(res.retiredRemoved, ", ")})
+func StripRetiredToolLoadingKeys(doc map[string]any) []string {
+	var paths []string
+	for key, section := range sections(doc) {
+		paths = append(paths, removeRetiredToolLoadingLeaves(key, section)...)
 	}
+	return paths
 }
 
-func heal(doc map[string]any) bool {
-	res := &updateResult{}
-	res.retiredRemoved = stripRetiredToolLoadingKeys(doc)
-	changed := len(stripRetiredToolLoadingKeys(doc)) > 0
-	return changed
+func removeRetiredToolLoadingLeaves(sectionKey string, section map[string]any) []string {
+	return nil
 }
 GO
-  expect "§8d: the sanctioned conversion lines pass clean" 0
+  expect "§8d: the sanctioned helper lines pass clean" 0
 
   fixture
   cat > "$tmp/case/pkg/config/config_file_write.go" <<'GO'
+package config
+
+func heal(doc map[string]any) bool {
+	return len(StripRetiredToolLoadingKeys(doc)) > 0
+}
+GO
+  expect "§8d: the shared writer calling the helper is red (CA 2026-12-03: no start removes the keys)" 1
+
+  fixture
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
 package config
 
 var providerRetiredShim = true
@@ -740,7 +735,7 @@ GO
   expect "§8d: a NEW retired line in the exempted file is still red" 1
 
   fixture
-  cat > "$tmp/case/pkg/config/config_file_write.go" <<'GO'
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
 package config
 
 var providerLegacyShim = true
@@ -751,17 +746,15 @@ GO
   cat > "$tmp/case/pkg/config/providerstate.go" <<'GO'
 package config
 
-func stripRetiredToolLoadingKeys(doc map[string]any) []string { return nil }
+func StripRetiredToolLoadingKeys(doc map[string]any) []string {
 GO
   expect "§8d: a sanctioned line copied into a non-exempt pkg/config file is still red" 1
 
   fixture
-  cat > "$tmp/case/pkg/config/config_file_write.go" <<'GO'
+  cat > "$tmp/case/pkg/config/retired_tool_loading_keys.go" <<'GO'
 package config
 
-func strip(doc map[string]any) []string {
-	res := &updateResult{}
-	res.retiredRemoved  = stripRetiredToolLoadingKeys(doc)
+func StripRetiredToolLoadingKeys(doc  map[string]any) []string {
 	return nil
 }
 GO
