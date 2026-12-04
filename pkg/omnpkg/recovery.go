@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // RecoveryOps is the store edge start-up recovery works through (FR-062,
@@ -267,7 +268,14 @@ func finishJournal(dir, stagingID string, j JournalFile, state JournalState, mes
 	if err := WriteJournal(dir, j); err != nil {
 		rep.Errors = append(rep.Errors, err)
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	// A committed import closed as done keeps its journal and private/ for
+	// the undo window (spec B8 D8-14, B8R-30), as FinishApply does; a
+	// rolled-back import is removed whole.
+	if state == JournalDone {
+		if _, err := RetireFinishedStaging(dir, time.Now()); err != nil {
+			rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: retire staging %s: %w", stagingID, err))
+		}
+	} else if err := os.RemoveAll(dir); err != nil {
 		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery: delete staging %s: %w", stagingID, err))
 	}
 	ops.Audit(string(state), strings.Join(j.IDs(), ","), stagingID, message)
