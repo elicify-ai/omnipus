@@ -75,9 +75,9 @@ export function ExportWizard({ search }: { search: ExportImportSearch }) {
       {view.step === 'download' && view.planId && (
         <ExportDownloadStep
           planId={view.planId}
-          chosenIds={view.chosenIds}
-          onBackToReview={() => goStep({ step: 'review', planId: view.planId, chosenIds: view.chosenIds })}
-          onExpired={expired}
+          // FE2's Download (5160131eb) has one way back. Until step 4 puts the
+          // pick screen here, it goes to Choose with the expired notice.
+          onStale={expired}
           onExportAnother={() => goStep({ step: 'choose' }, false)}
           onDone={() => go({ step: 'choose' }, {})}
         />
