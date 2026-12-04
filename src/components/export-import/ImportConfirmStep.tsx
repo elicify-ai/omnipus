@@ -51,7 +51,8 @@ import { Spinner } from '@/components/ui/spinner'
 import { clearImportRecord, readImportRecord, updateImportRecord, writeImportRecord } from './importRecord'
 import { BusyNotice, InlineError, EXPORT_IMPORT_PATH, StepHeading, useOpenTeam } from './shared'
 import { SeveralAgentsNotice } from './ImportPreviewStep'
-import { ItemRows, ItemsOutcomeUnknown } from './ItemRows'
+import { ItemRows } from './ItemRows'
+import { ImportApplyReadback } from './ImportApplyReadback'
 import { toItemMessages, toItemRows, toPlaceRows, toSkippedData } from './itemRowsAdapter'
 import { outcomeUnknownPlaces } from './itemRowsText'
 import { ModeChoice, overwriteWarningText, type ImportMode } from './ModeChoice'
@@ -80,23 +81,35 @@ interface ImportConfirmStepProps {
   initialMode?: 'replace'
 }
 
-/** The lost-answer screen with the stored places; Open Team when a workspace is named. */
+/**
+ * The lost-answer screen: the outcome read back with GET (B8R-16), else the
+ * stored places; Open Team when a workspace is named.
+ */
 function UnknownOutcome({
+  stagingId,
   record,
   workspaceId,
+  workspaceName,
   openTeam,
+  onApplied,
   onStartOver,
 }: {
+  stagingId: string
   record: ReturnType<typeof readImportRecord>
   workspaceId: string
+  workspaceName: string
   openTeam: (workspaceId: string) => void
+  onApplied: (result: PackageImportResult, workspaceName: string) => void
   onStartOver: () => void
 }) {
   const teamId = record?.workspace_id ?? (workspaceId || undefined)
+  const teamName = record?.workspace_name ?? workspaceName
   return (
-    <ItemsOutcomeUnknown
+    <ImportApplyReadback
+      stagingId={stagingId}
       places={record?.places}
       onOpenTeam={teamId ? () => openTeam(teamId) : undefined}
+      onResult={(result) => onApplied(result, teamName)}
       onStartOver={onStartOver}
     />
   )
@@ -273,9 +286,12 @@ export function ImportConfirmStep({
       <section className="flex flex-col gap-[var(--space-3)]">
         <StepHeading>Confirm</StepHeading>
         <UnknownOutcome
+          stagingId={stagingId}
           record={readImportRecord()}
           workspaceId={workspaceId}
+          workspaceName={workspaceName}
           openTeam={openTeam}
+          onApplied={onApplied}
           onStartOver={() => {
             clearImportRecord()
             goToFile()
