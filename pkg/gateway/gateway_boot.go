@@ -2393,8 +2393,12 @@ func startDocumentPreview(homePath string, al *agent.AgentLoop) {
 	// host page (#2054 stage 2). The page and its assets are answered in
 	// process by the SPA handler (same file, same headers); a build without
 	// an embedded SPA has no render page, so Office previews are text only
-	// with the browser_missing reason.
-	if host := newSPAHandler(nil); host != nil && spaHasFile(officeRenderHostPath) {
+	// with the browser_missing reason. On Windows the Chrome launcher cannot
+	// start yet (#2054 Windows C): a stand-in keeps the text and says why.
+	if !officeRendererSupported(runtime.GOOS) {
+		preview.SetOfficeRenderer(windowsOfficeRenderer{})
+		logger.InfoCF("preview", "Office page pictures are off on Windows in this version; Office previews are text only", nil)
+	} else if host := newSPAHandler(nil); host != nil && spaHasFile(officeRenderHostPath) {
 		preview.SetOfficeRenderer(browser.NewOfficeRenderer(func() (browser.BrowserConfig, error) {
 			return browser.OfficeRenderBrowserConfig(al.GetConfig())
 		}, host))
