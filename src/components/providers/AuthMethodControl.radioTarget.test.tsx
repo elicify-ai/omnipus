@@ -26,8 +26,11 @@ import { atLeastTouchU2, stylesheetU2 } from '../../../tests/helpers/settings-u2
  * at most one sign-in row per company (WU-24), so the group only renders on
  * a test catalog with two rows (plan §1).
  */
+/** `name` of openai-chatgpt in pkg/providers/catalog/data/providers_catalog.json. */
+const CHATGPT_CATALOG_NAME = 'ChatGPT (subscription)'
+
 const SIGN_IN_METHODS: SignInOption[] = [
-  { providerId: 'openai-chatgpt', label: 'ChatGPT (sign in)' },
+  { providerId: 'openai-chatgpt', label: CHATGPT_CATALOG_NAME },
   { providerId: 'openai-codex', label: 'Codex' },
 ]
 

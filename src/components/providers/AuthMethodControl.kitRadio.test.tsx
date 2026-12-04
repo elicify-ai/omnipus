@@ -29,6 +29,13 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AuthMethodControl, type SignInOption } from './AuthMethodControl'
 
+/**
+ * `name` of provider id openai-chatgpt in
+ * pkg/providers/catalog/data/providers_catalog.json. The SPA test fixture
+ * spells this row "ChatGPT (sign in)"; that spelling is not the catalog name
+ * (review N3). The fixture and the name assertions both use this string.
+ */
+const CHATGPT_CATALOG_NAME = 'ChatGPT (subscription)'
 /** Spec-owned helper copy for the one real sign-in row (FR-006 / §5 item 2). */
 const CHATGPT_HELPER = "Uses your ChatGPT plan's included usage"
 /** Test-only helper copy for the second row, passed through the option prop. */
@@ -36,7 +43,7 @@ const CODEX_HELPER = 'Uses Codex with your ChatGPT account'
 
 /** Two sign-in rows for one company, catalog order (FR-006), both with a helper line. */
 const TWO_SIGN_IN_ROWS: SignInOption[] = [
-  { providerId: 'openai-chatgpt', label: 'ChatGPT (sign in)' },
+  { providerId: 'openai-chatgpt', label: CHATGPT_CATALOG_NAME },
   { providerId: 'openai-codex', label: 'Codex', helper: CODEX_HELPER },
 ]
 
@@ -45,7 +52,7 @@ const TWO_SIGN_IN_ROWS: SignInOption[] = [
  * radio by its accessible name, which must be the catalog name alone.
  */
 const TWO_ROWS_NO_EXPLICIT_HELPER: SignInOption[] = [
-  { providerId: 'openai-chatgpt', label: 'ChatGPT (sign in)' },
+  { providerId: 'openai-chatgpt', label: CHATGPT_CATALOG_NAME },
   { providerId: 'openai-codex', label: 'Codex' },
 ]
 
@@ -84,7 +91,7 @@ describe('AuthMethodControl — sign-in options are the kit RadioGroup (task #20
   it('names each radio with the catalog name and describes it with the helper line', () => {
     render(<AuthMethodControl companyName="OpenAI" signInOptions={TWO_SIGN_IN_ROWS} />)
 
-    const chatgpt = screen.getByRole('radio', { name: 'ChatGPT (sign in)' })
+    const chatgpt = screen.getByRole('radio', { name: CHATGPT_CATALOG_NAME })
     const codex = screen.getByRole('radio', { name: 'Codex' })
     expect(chatgpt).toHaveAttribute(
       'aria-describedby',
@@ -230,7 +237,7 @@ describe('AuthMethodControl — sign-in options are the kit RadioGroup (task #20
       'radio',
     )
     expect(screen.getByTestId('auth-method-control-signin-option-openai-chatgpt')).toBe(
-      screen.getByRole('radio', { name: 'ChatGPT (sign in)' }),
+      screen.getByRole('radio', { name: CHATGPT_CATALOG_NAME }),
     )
     expect(screen.getByTestId('auth-method-control-signin-option-openai-codex')).toBe(
       screen.getByRole('radio', { name: 'Codex' }),
