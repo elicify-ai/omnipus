@@ -1,0 +1,165 @@
+package gateway
+
+// Issue #2094 — a delegation whose explicit task label exceeds the
+// SubagentStartFrame wire cap (100 runes, maxLength in
+// contracts/components/schemas/SubagentStartFrame.yaml) used to be stored
+// verbatim; the over-cap record failed replay schema validation and ONE
+// invalid frame failed the WHOLE history page (HTTP 500 "session storage
+// failed", forever). These tests pin the three parts of the fix: the stored
+// label self-heals on read (RED-1), the explicit label is clamped at the
+// replay reconstruction (write-side twin of pkg/agent's clamp), and a
+// projection failure is classified and logged as one — never as a storage
+// failure (RED-3).
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/stretchr/testify/require"
+)
+
+// TestHistoryPage_LongStoredSubagentStartLabel_ServableSpanRow (issue #2094
+// RED-1): a transcript already carrying an over-cap subagent_start label —
+// the shape the pre-fix writer persisted, seeded verbatim here — must yield a
+// servable history page whose span row carries the clamped label. The real
+// weigher runs: the page is prepared and schema-validated exactly as a REST
+// read prepares it.
+func TestHistoryPage_LongStoredSubagentStartLabel_ServableSpanRow(t *testing.T) {
+	work := t.TempDir()
+	sessions := filepath.Join(work, "sessions")
+	store, err := session.NewUnifiedStore(sessions)
+	require.NoError(t, err)
+	sid := "hist-label-clamp-poisoned"
+	_, err = store.GetOrCreateScheduledSession(sid, "mia")
+	require.NoError(t, err)
+
+	// 175 runes past the 100-rune cap, multi-byte on purpose: a byte-wise cut
+	// would corrupt the frame mid-rune, the clamp must not.
+	longLabel := strings.Repeat("羽", 175)
+	childID, agentID := "child-poisoned", "mia"
+	poisoned := generated.SubagentStartFrame{
+		Type:           string(generated.WsFrameTypeSubagentStart),
+		SessionId:      sid,
+		ChildSessionId: &childID,
+		AgentId:        &agentID,
+		SpanId:         "span_call-poison",
+		ParentCallId:   "call-poison",
+		TaskLabel:      longLabel,
+	}
+	require.NoError(t, store.AppendTranscriptStrict(sid, session.TranscriptEntry{
+		ID:             "call-poison:start",
+		Type:           session.EntryTypeSystem,
+		SystemSubtype:  session.SystemSubtypeSubagentStart,
+		AgentID:        agentID,
+		Timestamp:      time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC),
+		ViewMembership: session.ViewMembershipChat,
+		SubagentStart:  &poisoned,
+	}), "seed the poisoned persisted frame exactly as steer_frames.go wrote it")
+
+	deps := historyPageProjectionDeps{
+		ToolStore:   newToolResultStore(work),
+		TerminalAsk: loadTerminalAskRecord(store, sid),
+		Home:        work,
+	}
+	req, err := newHistoryPageRequest(sid, session.ChatHistoryPageOptions{Limit: 40, MinRows: 20}, deps)
+	require.NoError(t, err)
+	req.keep = historyKeepBody
+
+	// Capture the history warnings: a row the projection cannot serve is
+	// replaced by the D4 placeholder with a history_item_placeholder warning —
+	// the self-healed row must be served as itself, not degraded.
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	prepared, err := req.Read(context.Background(), store)
+	require.NoError(t, err, "the stored over-cap label must self-heal on read — one bad frame must not fail the whole page")
+
+	// keep = historyKeepBody releases every carrier copy except the encoded
+	// REST body — the artifact a chat open actually receives.
+	body := string(prepared.encodedResponse)
+	require.NotEmpty(t, body, "the history page must be servable")
+	require.Contains(t, body, "subagent_start", "the page must include the delegation span row")
+	require.Contains(t, body, strings.Repeat("羽", 100), "the servable label is the 100-rune clamp")
+	require.NotContains(t, body, strings.Repeat("羽", 101), "no over-cap label may reach the wire")
+	require.NotContains(t, logs.String(), "history_item_placeholder",
+		"the self-healed row is served as itself — no placeholder degradation")
+}
+
+// TestResolveTaskLabel_ExplicitLabelClampedToWireCap (issue #2094, write-side
+// twin): resolveTaskLabel reconstructs a span label on replay from a spawn
+// call's parameters; an explicit label longer than the wire cap must be
+// clamped to 100 runes on a rune boundary. The task-text fallback keeps its
+// 60-rune shortening.
+func TestResolveTaskLabel_ExplicitLabelClampedToWireCap(t *testing.T) {
+	long := strings.Repeat("a", 175)
+	got := resolveTaskLabel(session.ToolCall{Tool: "delegate", Parameters: map[string]any{"label": long}})
+	require.LessOrEqual(t, len([]rune(got)), 100, "an explicit label is clamped to the SubagentStartFrame wire cap")
+	require.Equal(t, strings.Repeat("a", 100), got, "the clamp keeps the first 100 runes")
+
+	multi := strings.Repeat("羽", 120)
+	got = resolveTaskLabel(session.ToolCall{Tool: "delegate", Parameters: map[string]any{"label": multi}})
+	require.Equal(t, strings.Repeat("羽", 100), got, "the clamp cuts on a rune boundary")
+
+	got = resolveTaskLabel(session.ToolCall{Tool: "delegate", Parameters: map[string]any{"task": long}})
+	require.Equal(t, strings.Repeat("a", 60), got, "the task-text fallback keeps its 60-rune shortening")
+}
+
+// TestHistoryProjectionFailure_ClassifiedAndCauseLogged (issue #2094 RED-3):
+// a projection-layer failure must reach the client as "history could not be
+// loaded" with reason projection_error, and the server log must name the
+// sanitized cause — never the "session storage failure" line that sends an
+// operator off to check disk space.
+func TestHistoryProjectionFailure_ClassifiedAndCauseLogged(t *testing.T) {
+	work := t.TempDir()
+	sessions := filepath.Join(work, "sessions")
+	store, err := session.NewUnifiedStore(sessions)
+	require.NoError(t, err)
+	sid := "hist-label-clamp-classify"
+	_, err = store.GetOrCreateScheduledSession(sid, "mia")
+	require.NoError(t, err)
+	require.NoError(t, store.AppendTranscriptStrict(sid, session.TranscriptEntry{
+		ID: "seed-row", Role: "user", Content: "row", Timestamp: time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC),
+	}), "seed one row so the weigher really runs")
+
+	// The exact production chain: the gateway's weigher fails projection-side
+	// (here: the poisoned-frame refusal, verbatim), and the session store wraps
+	// it into ChatHistoryUnavailableError{projection_error}.
+	_, err = store.ReadChatHistoryPage(context.Background(), sid, session.ChatHistoryPageOptions{
+		Limit: 40, MinRows: 20,
+		Weigh: func(ctx context.Context, p session.ChatHistoryPage) (session.ChatHistoryWeight, error) {
+			return session.ChatHistoryWeight{}, historyProjectionError(errors.New("invalid prepared historical frame"))
+		},
+	})
+	require.Error(t, err, "the failing weigher must fail the read")
+	var unavailable *session.ChatHistoryUnavailableError
+	require.ErrorAs(t, err, &unavailable, "the production wrap for a projection-layer failure")
+	require.Equal(t, "projection_error", unavailable.Reason)
+
+	state := historyStateForError(err)
+	require.NotNil(t, state.Reason)
+	require.Equal(t, "projection_error", *state.Reason)
+	require.NotNil(t, state.Message)
+	require.Equal(t, historyUnavailableCopy, *state.Message, "projection_error carries the could-not-load copy, not the storage copy")
+
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	w := httptest.NewRecorder()
+	historyHTTPFailure(context.Background(), w, sid, err)
+
+	require.Contains(t, w.Body.String(), historyUnavailableCopy, "the client copy is the could-not-load one")
+	require.NotContains(t, logs.String(), "session storage failure", "a projection failure must not log as a storage failure")
+	require.Contains(t, logs.String(), "invalid prepared historical frame", "the ERR names the sanitized cause")
+}

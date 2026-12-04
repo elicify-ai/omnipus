@@ -29,9 +29,9 @@ func historyStateForError(err error) generated.SessionHistoryState {
 		reason = "projection_error"
 	}
 	switch reason {
-	case "index_missing", "index_inconsistent", "catchup_limit":
+	case "index_missing", "index_inconsistent", "catchup_limit", "projection_error":
 		message = historyUnavailableCopy
-	case "projection_error", "storage_error":
+	case "storage_error":
 	default:
 		reason = "storage_error"
 	}
@@ -72,6 +72,16 @@ func historyHTTPFailure(ctx context.Context, w http.ResponseWriter, id string, e
 	default:
 		state := historyStateForError(err)
 		if state.Message != nil && *state.Message == historyUnavailableCopy {
+			// #2094: a projection failure is not a storage failure — the
+			// storage-failure log never fires on this path, so the projection
+			// class logs its own sanitized cause (session.HistoryHealCause:
+			// mechanism text only, no paths or persisted values) or an
+			// operator is left diagnosing "invalid prepared historical frame"
+			// with nothing in the log but the storage copy's advice.
+			if state.Reason != nil && *state.Reason == "projection_error" {
+				logsafeError("rest: history projection failure", "op", "read", "session_id", id,
+					"cause", session.HistoryHealCause(err))
+			}
 			jsonErr(w, 500, historyUnavailableCopy)
 		} else {
 			jsonSessionStorageError(w, "read", id, err)

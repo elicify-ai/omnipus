@@ -1174,6 +1174,59 @@ func TestLaunch_LongTaskNoLabel_SubagentStartTaskLabelSurvivesContractCap(t *tes
 	}
 }
 
+// TestLaunch_LongExplicitLabel_SubagentStartTaskLabelClampedToWireCap:
+// issue #2094 — an explicit Launch label was stored verbatim; the
+// SubagentStartFrame contract caps task_label at 100 runes
+// (contracts/components/schemas/SubagentStartFrame.yaml), so the over-cap
+// record failed replay schema validation on every history read and ONE bad
+// frame failed the WHOLE page (HTTP 500 "session storage failed", forever).
+// The write side must clamp an explicit label to the wire cap, on a rune
+// boundary.
+func TestLaunch_LongExplicitLabel_SubagentStartTaskLabelClampedToWireCap(t *testing.T) {
+	al, cleanup := newSteerAL(t)
+	defer cleanup()
+	l := NewSteerLauncher(al)
+	steerer := newTestSteeringSession(t, al, "ws-1")
+
+	// Multi-byte on purpose: a byte-wise cut would corrupt the label mid-rune.
+	longLabel := strings.Repeat("羽", 175)
+	res, err := l.Launch(context.Background(), steer.LaunchRequest{
+		SteeringSessionID: steerer,
+		TargetAgentID:     testDefaultAgentID,
+		Label:             longLabel,
+		Task:              "real task text",
+		Origin:            steer.Origin{Kind: steer.OriginKindDelegate, CallID: "call-long-label"},
+	})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if res.SessionID == "" {
+		t.Fatal("Launch: empty SessionID")
+	}
+
+	entries, err := al.GetSessionStore().ReadTranscript(steerer)
+	if err != nil {
+		t.Fatalf("ReadTranscript(steerer): %v", err)
+	}
+	var frame *generated.SubagentStartFrame
+	for i := range entries {
+		if entries[i].SystemSubtype == session.SystemSubtypeSubagentStart {
+			frame = entries[i].SubagentStart
+			break
+		}
+	}
+	if frame == nil {
+		t.Fatal("no subagent_start frame was persisted for the steering session")
+	}
+	if n := len([]rune(frame.TaskLabel)); n > 100 {
+		t.Fatalf("stored task_label = %d runes, want <= 100 (SubagentStartFrame.yaml maxLength: 100) — the over-cap "+
+			"record fails replay validation and the whole history page fails (#2094)", n)
+	}
+	if frame.TaskLabel != string([]rune(longLabel)[:100]) {
+		t.Fatalf("clamp must keep the first 100 runes, got %q", frame.TaskLabel)
+	}
+}
+
 // TestLaunch_Steered_SeedsSnapshotIntoFirstMessage: issue #1212 — a launch
 // carrying the delegate snapshot seeds its notes and references into the
 // child's first (model-visible) message, after the task text; the session

@@ -22467,7 +22467,7 @@ type Message struct {
 		// SpanId Unique identifier for this span. Opaque on the wire. The server builds it with pkg/agent.SubagentSpanID from the parent spawn ToolCall.ID (parent_call_id) and the child's generation. Generation 1, and any generation below 2, is "span_" plus that id. Generation N of 2 or above is that same string plus "_g" plus N, so a follow-up does not reuse generation 1's id. This frame has no generation field. Replay recovers N from the transcript entry id ("<call id>:g<N>:start" or ":end").
 		SpanId string `json:"span_id"`
 
-		// TaskLabel Human-readable label for the subagent task, extracted from the spawn call's "label" or "task" parameter (truncated to 60 chars by the server; schema allows up to 100 to accommodate edge cases).
+		// TaskLabel Human-readable label for the subagent task, extracted from the spawn call's "label" or "task" parameter. The server clamps an explicit label to this 100-rune cap and shortens the task-text fallback to 60 runes, always on rune boundaries (#2094: the pre-fix writers stored an explicit over-cap label verbatim, and one such frame failed whole history pages).
 		TaskLabel string                   `json:"task_label"`
 		Type      MessageSubagentStartType `json:"type"`
 	} `json:"subagent_start,omitempty"`
