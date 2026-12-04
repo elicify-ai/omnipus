@@ -27,12 +27,12 @@ import {
   type OfficeRenderRequest,
 } from '@/office-render/protocol'
 
-/** 50 MiB, the same limit the office-pdf route enforces today
+/** 50 MiB, the same limit as a PDF preview
  *  (pkg/preview/protocol::MaxInputPDF). Checked here from the entry's size
  *  before any byte is fetched (ruling 2), and again on the bytes received. */
 export const OFFICE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024
 
-/** Today's sentence for an over-limit file (rest_library_office_pdf.go::officePDFMsgTooLarge). */
+/** The sentence for an over-limit file (unchanged from the earlier gateway conversion path). */
 export const OFFICE_TOO_LARGE_MESSAGE = 'This file is larger than the 50 MB preview limit.'
 
 /** The whole open — download plus drawing — must finish within this time,

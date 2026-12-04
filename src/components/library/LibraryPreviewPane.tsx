@@ -11,12 +11,10 @@
 //                   content fetch needed (the raw download URL IS the source).
 //   pdf          -> LibraryPdfPreview (PDF.js, drawn by our own SPA into a
 //                   canvas — a PDF never becomes a browser document, D15.1).
-//   office       -> OfficePreview (#2054 stage 1), which picks the viewer per
+//   office       -> OfficePreview (#2054), which picks the viewer per
 //                   format for a .docx/.xlsx/.pptx: the Word, PowerPoint and
-//                   Excel viewers. The gateway's PDF conversion drawn by
-//                   LibraryPdfPreview (source="office-pdf", epic #2034) is
-//                   only the per-format rollback (OFFICE_VIEWER). View-only;
-//                   Download still gives the original.
+//                   Excel viewers. View-only; Download still gives the
+//                   original.
 //   html         -> a SANDBOXED <iframe src> on the preview-token path, with
 //                   Edit revealing the markup (US-1 AS-1/AS-2). See
 //                   LibraryHtmlFrame below for the isolation contract.
