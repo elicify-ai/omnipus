@@ -33,7 +33,6 @@ package agent
 // once accepted), which carries the parent red.
 import (
 	"context"
-	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -74,8 +73,7 @@ func newR3StopAwareProvider(t *testing.T, al *AgentLoop) *r3StopAwareProvider {
 
 func (p *r3StopAwareProvider) Chat(ctx context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
 	p.mu.Lock()
-	i := p.requests
-	p.requests++
+	p.requests++ // the request order indexes ends[] and cancels[]
 	end := make(chan struct{})
 	cancelled := make(chan struct{})
 	p.ends = append(p.ends, end)
