@@ -26,7 +26,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { appG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
@@ -60,5 +60,26 @@ describe('F57 — the section title shows no focus ring after a mouse-driven ope
   it('the section title is never a Tab stop (tabIndex -1), so no keyboard user tabs onto a ring-less heading', async () => {
     const heading = await openGatewayThenMemory()
     expect(heading).toHaveAttribute('tabindex', '-1')
+  })
+
+  it('keyboard use keeps the ring: after a keydown the focused title no longer carries data-no-focus-ring', async () => {
+    // W5 (FE second look, round 3b): "always ring-less" must fail. The
+    // pointer escape is pointer-driven only — the shipped contract is that
+    // ANY keydown clears the attribute, so a keyboard user (whose focus ring
+    // is the only focus cue, design-system rule 7) always sees the ring. The
+    // premise pins the pointer case first: the attribute must BE there after
+    // the mouse-driven open (an always-ring-less title fails right here),
+    // then a keydown must remove it (an always-ringed... an escape that
+    // never clears fails there).
+    const heading = await openGatewayThenMemory()
+    expect(
+      heading,
+      'F57 premise (W5): after the mouse-driven open the title carries the pointer escape (data-no-focus-ring) — a title that never carries it shows a pointer-driven ring and fails here',
+    ).toHaveAttribute('data-no-focus-ring')
+    fireEvent.keyDown(document, { key: 'Tab' })
+    expect(
+      heading,
+      'F57 (W5): after a keydown the focused title must NOT carry data-no-focus-ring — the ring is the keyboard user’s only focus cue, and the pointer escape is pointer-driven only; a title that stays ring-less across keyboard use fails here',
+    ).not.toHaveAttribute('data-no-focus-ring')
   })
 })

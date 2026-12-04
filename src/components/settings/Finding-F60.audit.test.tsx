@@ -230,14 +230,32 @@ describe('F60 — "Add key" is one control with one look', () => {
 })
 
 describe('F60 — "Advanced (custom list)" is a real control, not plain bold text', () => {
-  it('the disclosure trigger carries aria-expanded and the kit Button sizing (no link flattening)', async () => {
+  it('the disclosure trigger carries aria-expanded and the kit ghost-sm Button look (no link flattening)', async () => {
+    // W2 (FE second look, round 3b): the old p-0 AND h-auto check passed a
+    // plain variant="link" Button — tailwind-merge drops h-auto when the
+    // size's h-8 wins, so only p-0 stayed and the AND was false. The link
+    // flattening is therefore caught by OR (p-0, h-auto, or the link
+    // variant's underline-offset-4), and the real shipped look is pinned:
+    // the kit ghost variant at size sm (the 5e582e6d2d fix).
     await mountSection('sandbox')
     const trigger = await screen.findByRole('button', { name: 'Advanced (custom list)' })
     expect(trigger).toHaveAttribute('aria-expanded')
-    const flattened = hasToken(trigger, 'p-0') && hasToken(trigger, 'h-auto')
+    const flattened =
+      hasToken(trigger, 'p-0') || hasToken(trigger, 'h-auto') || hasToken(trigger, 'underline-offset-4')
     expect(
       flattened,
-      'F60: audit — "Advanced (custom list)" reads as plain bold text; the disclosure trigger must keep the kit Button look (padding and height), not a p-0/h-auto link flattening',
+      'F60: audit — "Advanced (custom list)" reads as plain bold text; the disclosure trigger must keep the kit Button look (padding and height), never the link flattening (p-0, h-auto, or the link variant’s underline-offset-4 — tailwind-merge drops h-auto against the size’s h-8, so a variant="link" Button shows exactly p-0 + underline-offset-4)',
     ).toBe(false)
+    // The real ghost-sm look (ui/button.tsx size sm + variant ghost): the sm
+    // height and type tokens, and the ghost hover — not the link style.
+    expect(hasToken(trigger, 'h-8'), 'F60 (W2): the trigger keeps the kit sm size height (h-8)').toBe(true)
+    expect(
+      hasToken(trigger, 'text-[length:var(--type-utility-xs-size)]'),
+      'F60 (W2): the trigger keeps the kit sm size type token',
+    ).toBe(true)
+    expect(
+      hasToken(trigger, 'hover:bg-[var(--color-surface-2)]'),
+      'F60 (W2): the trigger wears the kit ghost variant hover (hover:bg-[var(--color-surface-2)]), not the link variant',
+    ).toBe(true)
   })
 })

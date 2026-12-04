@@ -121,16 +121,26 @@ describe('F55 — the banner stacks on a phone (buttons not beside the notice)',
     const banner = await screen.findByTestId('settings-restart-banner')
     const actions = banner.querySelector('[data-slot="callout-actions"]') as HTMLElement | null
     expect(actions, 'banner actions row missing').not.toBeNull()
-    const wraps = Array.from(banner.classList).some((token) => token.split(':').pop() === 'flex-wrap')
+    // W3 (FE second look, round 3b): the prefix must matter. Wrap must be the
+    // UNPREFIXED flex-wrap (a hover:/min-width-prefixed wrap never helps at
+    // 375 px), and the full-basis break must sit at the narrow side —
+    // unprefixed or behind a max-width container prefix (@max-xl:) — never
+    // behind a min-width prefix (@min-xl:, sm:, md:, lg:, xl:), which breaks
+    // only on WIDE screens and is the opposite of the fix.
     expect(
-      wraps,
-      'F55: audit — the notice was squeezed into a ~90 px column beside the buttons; the banner must let its rows wrap so the buttons fall under the text when the column is narrow',
+      Array.from(banner.classList).some((token) => token === 'flex-wrap'),
+      'F55: audit — the notice was squeezed into a ~90 px column beside the buttons; the banner must let its rows wrap (an unprefixed flex-wrap) so the buttons fall under the text when the column is narrow',
     ).toBe(true)
-    const breaksFull = Array.from(actions!.classList).some((token) => token.split(':').pop() === 'basis-full')
+    const basisTokens = Array.from(actions!.classList).filter((token) => /(?:^|:)basis-full$/.test(token))
     expect(
-      breaksFull,
+      basisTokens.length,
       'F55: audit — the buttons sat beside the notice; at the narrow breakpoint the actions row must take the full width (basis-full) so it wraps onto its own line under the text',
-    ).toBe(true)
+    ).toBeGreaterThan(0)
+    const wideOnlyBasis = basisTokens.filter((token) => /^(?:@min-|sm:|md:|lg:|xl:)/.test(token))
+    expect(
+      wideOnlyBasis,
+      'F55 (W3): basis-full behind a MIN-WIDTH prefix (@min-xl:, sm:, md:, lg:, xl:) takes the full width only on WIDE screens — the opposite of the fix; the break belongs at the narrow side (unprefixed or a max-width container prefix such as @max-xl:)',
+    ).toEqual([])
   })
 })
 

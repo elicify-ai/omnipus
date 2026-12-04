@@ -155,9 +155,13 @@ describe('F61 — the edit-provider sheet spans the phone', () => {
     await openConfigSheet()
     const sheet = screen.getByTestId('provider-config-sheet')
     const classes = Array.from(sheet.classList)
+    // W4 (FE second look, round 3b): the test name says BASE full width — a
+    // breakpoint-prefixed w-full (sm:w-full) is not base width and would
+    // leave exactly the ~38 px strip at 375 px, so the unprefixed token is
+    // required.
     expect(
-      classes.some((c) => c === 'w-full' || c.split(':').pop() === 'w-full'),
-      'F61: at 375 the panel leaves a ~38 px strip of page on the left; the sheet must be full width on a phone (base w-full; the desktop cap belongs behind a responsive prefix) — needs visual check at 375 px',
+      classes.includes('w-full'),
+      'F61: at 375 the panel leaves a ~38 px strip of page on the left; the sheet must be full width on a phone — the UNPREFIXED w-full (sm:w-full alone is not base full width); the desktop cap belongs behind a responsive prefix — needs visual check at 375 px',
     ).toBe(true)
     expect(
       classes.some((c) => c.split(':').length === 1 && /^w-\[90vw\]/.test(c)),
@@ -167,24 +171,47 @@ describe('F61 — the edit-provider sheet spans the phone', () => {
 })
 
 describe('F61 — the trademark note and its divider keep the same inset from both panel edges', () => {
-  it('the disclaimer block is inset by one symmetric margin, so note and divider stop short of both panel edges', async () => {
+  it('the divider block is inset by one symmetric, non-zero margin from the closed spacing scale', async () => {
     // Oracle: audit2.txt F61 (audit line 65) — "The 'Logos are trademarks'
     // note and its divider touch the left edge of the panel." Main decision
     // 2026-12-04 (2): the fix is an inset divider — the block keeps the SAME
     // inset from both edges, so the divider line cannot run edge to edge. A
     // symmetric horizontal margin (mx-…) is that contract: one value pulls
     // the note and its top divider in from the left and the right alike.
+    // W1 (FE second look, round 3b): mx-0 IS the audit's bug, so "any mx-"
+    // is not a contract. Required: an UNPREFIXED mx-[var(--space-…)] token
+    // from the closed spacing scale whose space value is NOT 0 (mx-0,
+    // mx-auto, a zero-scale inset, and prefixed-only insets all fail), on
+    // the element that also draws the divider (border-t).
     await openConfigSheet()
     // The roster behind the sheet carries its own disclaimer — scope to the panel.
     const sheet = screen.getByTestId('provider-config-sheet')
     const note = within(sheet).getByText(BRAND_DISCLAIMER_TEXT)
-    const block = note.closest('div')
-    expect(block, 'the disclaimer sits in a block with its divider').not.toBeNull()
-    const mxToken = Array.from(block!.classList).find((c) => c.split(':').pop()!.startsWith('mx-'))
+    let dividerBlock = note.closest('div') as HTMLElement | null
+    while (dividerBlock && !hasToken(dividerBlock, 'border-t')) dividerBlock = dividerBlock.parentElement
     expect(
-      mxToken,
-      'F61 (audit line 65): the note and its divider touched the left edge of the panel; the block must keep the same inset from both panel edges (a symmetric horizontal margin), so the divider stops short of the edge too',
+      dividerBlock,
+      'F61 (W1): the inset belongs on the block that also draws the divider (border-t) — note and divider move together',
+    ).not.toBeNull()
+    const classes = Array.from(dividerBlock!.classList)
+    const baseMx = classes.find((c) => /^mx-/.test(c))
+    expect(
+      baseMx,
+      'F61 (audit line 65): the note and its divider touched the left edge of the panel; the divider block must carry an UNPREFIXED symmetric horizontal margin (mx-…) so the divider stops short of both edges — a prefixed-only inset (xl:mx-4) does not apply at 375 px',
     ).toBeDefined()
+    expect(
+      baseMx === 'mx-0' || baseMx === 'mx-auto',
+      `F61 (W1): "${baseMx}" is not an inset — mx-0 is the audit bug itself (the note and divider touching both edges) and mx-auto centres rather than insets`,
+    ).toBe(false)
+    const bracket = /^mx-\[var\(--space-([\d-]+)\)\]$/.exec(baseMx!)
+    expect(
+      bracket,
+      `F61 (W1): the inset must come from the closed spacing scale (mx-[var(--space-…)]), got "${baseMx}" — exact strings, no loose mx-* acceptance`,
+    ).not.toBeNull()
+    expect(
+      bracket![1],
+      `F61 (W1): a zero inset (mx-[var(--space-0)] is mx-0 by value) is the audit bug — the space token must be non-zero, got --space-${bracket![1]}`,
+    ).not.toBe('0')
   })
 })
 
@@ -212,14 +239,21 @@ describe('F61 — the system-agent editor note is not alarm-styled', () => {
       </QueryClientProvider>,
     )
     const banner = await screen.findByTestId('locked-banner', {}, { timeout: 10_000 })
+    // W6 (FE second look, round 3b): the alarm colour was worn by the TITLE
+    // and the ICON inside the banner, not by the root — so the scan covers
+    // the root and every descendant, not only the root classList.
     expect(
       banner.getAttribute('role'),
       'F61: the informational note about a locked system agent must not announce as role="alert" — it is information, not an alarm',
     ).not.toBe('alert')
-    const alarmClasses = Array.from(banner.classList).filter((c) => c.includes('--color-error'))
+    const alarmNodes = [banner, ...Array.from(banner.querySelectorAll('*'))].flatMap((el) =>
+      Array.from(el.classList)
+        .filter((c) => c.includes('--color-error'))
+        .map((c) => `${el.tagName.toLowerCase()}${el.getAttribute('data-testid') ? `#${el.getAttribute('data-testid')}` : ''}.${c}`),
+    )
     expect(
-      alarmClasses,
-      'F61: the informational note must not use the alarm (error) colour; severity tokens are for errors, not for facts (ui/callout.tsx variant contract)',
+      alarmNodes,
+      'F61: the informational note must not use the alarm (error) colour — on the banner or on ANY element inside it (a red title or icon is still the alarm style); severity tokens are for errors, not for facts (ui/callout.tsx variant contract)',
     ).toEqual([])
   })
 })

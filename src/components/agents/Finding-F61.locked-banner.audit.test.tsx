@@ -100,7 +100,10 @@ describe('F61 — the locked notes are informational, not alarm-styled', () => {
   ])('the $kind locked note announces as status (not alert), keeps its text, and wears no alarm colour', async ({ agent, note, kind }) => {
     renderProfile(agent)
     const banner = await screen.findByTestId('locked-banner', {}, { timeout: 10_000 })
-    expect(
+    // expect.soft so the colour scan below always runs and reports on its own
+    // (at the parent tree the role was "alert" AND the title/icon wore the
+    // alarm colour — both facts belong in the red log, not only the first).
+    expect.soft(
       banner.getAttribute('role'),
       `F61 (audit): the ${kind}'s informational note must not announce as an alarm (role="alert") — it is information, so it announces as role="status"`,
     ).toBe('status')
@@ -108,10 +111,18 @@ describe('F61 — the locked notes are informational, not alarm-styled', () => {
       banner.textContent ?? '',
       `F61: the ${kind} note's text is unchanged by the restyle`,
     ).toContain(note)
-    const alarmClasses = Array.from(banner.classList).filter((c) => c.includes('--color-error'))
+    // W6 (FE second look, round 3b): the alarm colour was worn by the TITLE
+    // and the ICON inside the banner (the old AgentProfile put
+    // text-[var(--color-error)] on both), so the scan covers the root and
+    // every descendant — a fix that changes only the root still fails here.
+    const alarmNodes = [banner, ...Array.from(banner.querySelectorAll('*'))].flatMap((el) =>
+      Array.from(el.classList)
+        .filter((c) => c.includes('--color-error'))
+        .map((c) => `${el.tagName.toLowerCase()}${el.getAttribute('data-testid') ? `#${el.getAttribute('data-testid')}` : ''}.${c}`),
+    )
     expect(
-      alarmClasses,
-      `F61 (audit): the ${kind}'s note showed in alarm red; an informational note must not use the alarm (error) colour — severity tokens are for errors, not for facts`,
+      alarmNodes,
+      `F61 (audit): the ${kind}'s note showed in alarm red; an informational note must not use the alarm (error) colour — on the banner or on ANY element inside it (a red title or icon is still the alarm style); severity tokens are for errors, not for facts`,
     ).toEqual([])
   })
 })
