@@ -64,9 +64,10 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(minimal), 0o600))
 
 			// The old instance's file loads, and the stored retired key
-			// STAYS in the file: no start removes it (founder Q39 A, spec
-			// line 228; the shared config.json writer, the load included,
-			// never removes — line 413 narrowed by CA ruling A). The load
+			// STAYS in the file: no start removes it (spec line 228;
+			// Chief Architect ruling at
+			// /workspace/omnipus-coordination/decisions/2026-12-03-ca-1963-retired-keys.md:
+			// the shared writer, the load included, never removes). The load
 			// re-aims here in r32: the round-28 oracle asserted the load
 			// DROPS the key, which was the pre-ruling writer behavior; a
 			// case-variant tools section rides detectUnknownConfigFields
@@ -78,7 +79,7 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 			require.NoError(t, loadErr)
 			leaves := q41RetiredLeaves(t, path)
 			require.ElementsMatch(t, tc.wantLeaves, leaves,
-				"no start removes a stored retired tool-loading key from config.json (founder Q39 A, spec line 228); found: %v", leaves)
+				"no start removes a stored retired tool-loading key from config.json (Chief Architect ruling /workspace/omnipus-coordination/decisions/2026-12-03-ca-1963-retired-keys.md); found: %v", leaves)
 			var err error
 
 			// The API serves that loaded config, with its home at the same dir.

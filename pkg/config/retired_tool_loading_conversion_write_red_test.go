@@ -6,7 +6,11 @@ package config
 
 // qa-lead RED, Skills & Tools #1963 round 26 item 3; re-aimed round 32 item 1
 // (developer round 6, Chief Architect ruling 2026-12-03 "retired tool-loading
-// keys: A" narrowing spec line 413; founder Q39 A / spec line 228 stands).
+// keys: A" narrowing spec line 413). The rule that a bare levels write keeps
+// the keys is the Chief Architect ruling at
+// /workspace/omnipus-coordination/decisions/2026-12-03-ca-1963-retired-keys.md,
+// which rejected option B — remove on every write — because B would
+// contradict founder Q39 A. Q39 A itself is "remove the built upgrade path".
 //
 // Round 26 pinned the C-19 startup conversion's same-write removal (spec
 // lines 206/209/471 as they stood then): one write through the shared
@@ -161,7 +165,7 @@ func TestUpdateConfigFile_LevelsWriteKeepsRetiredToolLoadingKeys(t *testing.T) {
 				"tools.mcp.servers.fs.deferred",
 			},
 			paths,
-			"a bare levels write through the shared writer must leave the stored retired tool-loading keys in config.json (founder Q39 A, spec line 228); found: %v", paths)
+			"a bare levels write through the shared writer must leave the stored retired tool-loading keys in config.json (Chief Architect ruling /workspace/omnipus-coordination/decisions/2026-12-03-ca-1963-retired-keys.md: removal leaves the shared writer; option B, remove on every write, was rejected because it contradicts founder Q39 A); found: %v", paths)
 	})
 
 	t.Run("Tools case variant", func(t *testing.T) {
