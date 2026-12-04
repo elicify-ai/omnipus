@@ -1,0 +1,46 @@
+package gateway
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
+	"github.com/elicify-ai/omnipus/pkg/config"
+)
+
+// tools_cfg.mcp with "tools": [] binds none of the server's tools. Saved and
+// read back, the binding must still name none: a binding with no tool list
+// reads back as all of the server's tools.
+func TestUpdateAgent_ToolsCfgMCPEmptyToolListSurvivesSave(t *testing.T) {
+	const agentID = "01JXTESTAGENTSTARTTEST001"
+	api := newTestRestAPIWithAgent(t)
+	seedGlobalCeiling(t, api)
+	api.agentLoop.GetConfig().Tools.MCP.Servers = map[string]config.MCPServerConfig{"docs": {}}
+	store := agentstore.New(api.homePath)
+	require.NoError(t, store.Create(agentID, &config.AgentConfig{
+		ID: agentID, Name: "Test Agent", Type: config.AgentTypeCustom,
+	}))
+
+	body := `{"tools_cfg":{"mcp":{"servers":[{"id":"docs","tools":[]}]}}}`
+	r := revisionedAgentMutationRequest(t, api, "/api/v1/agents/"+agentID, strings.NewReader(body))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	api.updateAgent(w, r, agentID)
+	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
+
+	got, err := store.Get(agentID)
+	require.NoError(t, err)
+	require.Len(t, got.Tools.MCP.Servers, 1)
+	raw, err := json.Marshal(got.Tools.MCP.Servers[0])
+	require.NoError(t, err)
+	var back config.AgentMCPServerBinding
+	require.NoError(t, json.Unmarshal(raw, &back))
+	require.True(t, back.ToolsSpecified, "an empty tool list must survive a save as none, not read back as all tools")
+	require.NotNil(t, back.Tools)
+	require.Empty(t, back.Tools)
+}
