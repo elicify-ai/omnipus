@@ -48,6 +48,11 @@ func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, err
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
 }
 
+// CredentialInUse answers in use with not_built until BE3 wires it to
+// credentials.ReferencedNames (ruling 51 G1): an unbuilt check never frees a
+// credential.
+func (h *packageHost) CredentialInUse(name string) (bool, error) { return true, errPackageNotBuilt }
+
 func (h *packageHost) AgentRecord(id string) ([]byte, error) { return nil, errPackageNotBuilt }
 
 func (h *packageHost) AgentHomeDir(id string) (string, error) { return "", errPackageNotBuilt }

@@ -148,6 +148,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"ReconcileMCP func() error",
 			"CredentialNames func() ([]string, error)",
 			"DeleteCredentials func([]string) (omnpkg.WriteResult, error)", // I29
+			"CredentialInUse func(string) (bool, error)",                   // B4 R4, CA ruling 51 G1
 			"AgentRecord func(string) ([]uint8, error)",
 			"AgentHomeDir func(string) (string, error)",
 			"IsBuiltinSkill func(string) bool",
