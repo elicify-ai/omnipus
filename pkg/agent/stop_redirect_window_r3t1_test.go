@@ -37,13 +37,19 @@ import (
 
 // r3StopAwareProvider holds each call on its gate, but ENDS the call when the
 // context is cancelled — the polite-stop behaviour a real provider has and
-// r1CompletionProvider deliberately lacks. With it, a redirect's own Stop
-// completes (turn 1 dies on the cancel) and the redirect's wait opens.
+// r1CompletionProvider deliberately lacks. The cancelled call LINGERS for
+// stopAwareGrace first: the wait's poller loops while the session's current
+// turn is still running, so a person's Stop must be able to land and mark the
+// entry while turn 1 is visibly still dying — an instantly-returning call
+// hands the window to the hand-off before the Stop can mark anything (the
+// second head run proved that race).
 type r3StopAwareProvider struct {
 	mu       sync.Mutex
 	requests int
 	gate     chan struct{}
 }
+
+const stopAwareGrace = 1200 * time.Millisecond
 
 func newR3StopAwareProvider(t *testing.T, al *AgentLoop) *r3StopAwareProvider {
 	t.Helper()
@@ -60,6 +66,13 @@ func (p *r3StopAwareProvider) Chat(ctx context.Context, _ []providers.Message, _
 	p.mu.Unlock()
 	select {
 	case <-ctx.Done():
+		// Linger before honouring the cancel, so the wait's poller sees the
+		// turn as still running while the test's Stop lands.
+		select {
+		case <-time.After(stopAwareGrace):
+		case <-p.gate:
+			return &providers.LLMResponse{Content: r3t1FirstAnswer}, nil
+		}
 		return nil, ctx.Err()
 	case <-p.gate:
 		return &providers.LLMResponse{Content: r3t1FirstAnswer}, nil
