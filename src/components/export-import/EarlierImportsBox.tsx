@@ -29,8 +29,6 @@ export interface EarlierImportsBoxProps { // not-wire-format: React props
   undoImport: (id: string) => Promise<PackageImportUndoResult>
   /** The finished undo, for the page to show its result (kept and removed items). */
   onUndone?: (result: PackageImportUndoResult) => void
-  /** The clock; tests pass a fixed one. */
-  now?: () => Date
 }
 
 // "3 Dec 2026", the date form of the wireframe.
@@ -50,14 +48,18 @@ function undoFailureText(err: unknown): string {
   return packageErrorMessage(err, 'import')
 }
 
-function rowLine(row: PackageImportSummary, now: Date): string {
+// The row line follows the state GET /packages/imports answers, never this
+// device's clock (CA rulings 79 and 81: the server derives expired at
+// undo_until). partly_undone (CA ruling 80) has no row text yet: it falls to
+// the closed line until its text is agreed.
+function rowLine(row: PackageImportSummary): string {
   if (row.state === 'undone') return 'This import was undone.'
   if (row.state === 'applying') return 'An undo of this import is running.'
-  if (new Date(row.undo_until).getTime() <= now.getTime()) return `Undo was offered until ${dayText(row.undo_until)}.`
-  return `You can undo it until ${dayText(row.undo_until)}.`
+  if (row.state === 'committed') return `You can undo it until ${dayText(row.undo_until)}.`
+  return `Undo was offered until ${dayText(row.undo_until)}.`
 }
 
-export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () => new Date() }: EarlierImportsBoxProps) {
+export function EarlierImportsBox({ listImports, undoImport, onUndone }: EarlierImportsBoxProps) {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: QUERY_KEY, queryFn: listImports })
   // The import the open question is about; null when no question is open.
@@ -93,7 +95,6 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
   const rows = query.data.imports
   if (rows.length === 0) return null
 
-  const clock = now()
   return (
     <section aria-labelledby="earlier-imports-heading" className="space-y-[var(--space-2)]">
       <h2
@@ -104,8 +105,8 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
       </h2>
       <ul className="space-y-[var(--space-2)]">
         {rows.map((row) => {
+          // Undo is offered only while GET says committed (CA ruling 79).
           const offered = row.state === 'committed'
-          const windowOpen = new Date(row.undo_until).getTime() > clock.getTime()
           return (
             <li
               key={row.id}
@@ -117,7 +118,7 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
                 <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
                   {`Earlier import · ${dayText(row.imported_at)}`}
                 </p>
-                <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">{rowLine(row, clock)}</p>
+                <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">{rowLine(row)}</p>
                 {failures[row.id] && (
                   <p role="alert" className="text-[length:var(--type-body-compact-size)] text-[var(--color-error)]">
                     {failures[row.id]}
@@ -129,7 +130,7 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={!windowOpen || undo.isPending}
+                  disabled={undo.isPending}
                   onClick={() => {
                     setFailures((f) => {
                       const next = { ...f }
