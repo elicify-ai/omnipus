@@ -26,7 +26,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, within, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import userEvent from '@testing-library/user-event'
@@ -51,6 +51,32 @@ vi.mock('@/lib/api', async (importOriginal) => {
       root_path: '',
       is_knowledge_base: false,
       marker: 'none',
+    })),
+    // The settings shell's side queries, mocked with schema-valid empties so
+    // the screen under test carries no error states (Retry banners, degraded
+    // gateways, an unmount from a bad payload): the route-render probe showed
+    // schema-mismatch answers degrade the screen around the section under
+    // test. Valid-shape sources: fetchProviders→Provider[],
+    // fetchActivity→ActivityEventsResponse{events}, fetchSkills→Skill[],
+    // fetchPendingRestart→PendingRestartEntry[], fetchAboutInfo→AboutInfo
+    // (system.ts), fetchGodMode→GodModeStatus{enabled,persisted,available,
+    // supported} (contracts GodModeStatus.yaml).
+    fetchProviders: vi.fn(async () => []),
+    fetchActivity: vi.fn(async () => ({ events: [] })),
+    fetchSkills: vi.fn(async () => []),
+    fetchPendingRestart: vi.fn(async () => []),
+    fetchAboutInfo: vi.fn(async () => ({
+      version: 'test',
+      go_version: 'test',
+      os: 'linux',
+      arch: 'amd64',
+      uptime_seconds: 1,
+    })),
+    fetchGodMode: vi.fn(async () => ({
+      enabled: false,
+      persisted: false,
+      available: true,
+      supported: true,
     })),
   }
 })
@@ -106,7 +132,11 @@ function mockFetch(script: Array<(url: string, init: RequestInit | undefined) =>
       }
       if (out) return out
     }
-    throw new Error(`unexpected fetch: ${url}`)
+    // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
@@ -191,11 +221,13 @@ describe('Sign-in section — the list', () => {
   it('shows every signed-in browser with its label, marks this browser, and names each End button', async () => {
     serveList([
       chromeRow(),
-      safariRow({ id: 'CCCCCCCCCCCCCCCC', label: 'Firefox on Linux', device_kind: 'desktop', current: false }),
+      safariRow(),
+      safariRow({ id: 'CCCCCCCCCCCCCCCC', label: 'Firefox on Linux', device_kind: 'desktop' }),
     ])
     await openSignInSection()
     await expectRows([
       chromeRow(),
+      safariRow(),
       safariRow({ id: 'CCCCCCCCCCCCCCCC', label: 'Firefox on Linux', device_kind: 'desktop' }),
     ])
     // End buttons are named for their browser (D-17 preamble / FR-094).
@@ -250,7 +282,11 @@ describe('Sign-in section — outcome notices (D-17)', () => {
       if (url.includes('/api/v1/auth/browser-sessions')) {
         return listAnswer([chromeRow()])
       }
-      throw new Error(`unexpected fetch: ${url}`)
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
@@ -270,7 +306,11 @@ describe('Sign-in section — outcome notices (D-17)', () => {
       if (url.includes('/api/v1/auth/browser-sessions')) {
         return listAnswer([chromeRow()])
       }
-      throw new Error(`unexpected fetch: ${url}`)
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
@@ -300,7 +340,11 @@ describe('Sign-in section — outcome notices (D-17)', () => {
         void first
         return listAnswer([chromeRow(), safariRow()])
       }
-      throw new Error(`unexpected fetch: ${url}`)
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
@@ -331,7 +375,11 @@ describe('Sign-in section — outcome notices (D-17)', () => {
         if (url.includes('/api/v1/auth/browser-sessions')) {
           return listAnswer([chromeRow(), safariRow()])
         }
-        throw new Error(`unexpected fetch: ${url}`)
+        // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
       })
       vi.stubGlobal('fetch', fetchMock)
       await openSignInSection()
@@ -352,7 +400,11 @@ describe('Sign-in section — outcome notices (D-17)', () => {
       if (url.includes('/api/v1/auth/browser-sessions')) {
         return listAnswer([chromeRow()])
       }
-      throw new Error(`unexpected fetch: ${url}`)
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
@@ -376,7 +428,11 @@ describe('Sign-in section — outcome notices (D-17)', () => {
       if (url.includes('/api/v1/auth/browser-sessions')) {
         return listAnswer([chromeRow(), safariRow()])
       }
-      throw new Error(`unexpected fetch: ${url}`)
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
@@ -406,7 +462,11 @@ describe('Sign-in section — pending rules', () => {
       if (url.includes('/api/v1/auth/browser-sessions')) {
         return listAnswer([chromeRow(), safariRow()])
       }
-      throw new Error(`unexpected fetch: ${url}`)
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
@@ -430,7 +490,11 @@ describe('Sign-in section — pending rules', () => {
         if (url.includes('/api/v1/auth/browser-sessions')) {
           return listAnswer([chromeRow(), safariRow()])
         }
-        throw new Error(`unexpected fetch: ${url}`)
+        // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
       })
       vi.stubGlobal('fetch', fetchMock)
       await openSignInSection()
@@ -464,11 +528,39 @@ describe('Sign-in section — pending rules', () => {
 // does not yet drive is listed in the RED report's pending section — never
 // silently dropped.
 describe('Sign-in section — live region', () => {
-  it('outcome notices announce in a polite live region', async () => {
-    serveList([chromeRow()])
+  it('outcome notices announce in the section\'s polite live region, exactly once', async () => {
+    // Spec ("UI Screens and States", S6 / outcome rule): each outcome is
+    // announced once through the section's polite live region
+    // (`role="status"`); a Callout that needs action uses its own alert
+    // semantics; no toast. The screen carries several role="status" regions
+    // (other sections' shells), so the row asserts the outcome text appears
+    // in EXACTLY ONE status region — the announcement exists and is single.
+    let listReads = 0
+    mockFetch([
+      (url) => {
+        if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
+          return jsonResponse('', 204)
+        }
+        if (url.includes('/api/v1/auth/browser-sessions')) {
+          listReads++
+          return listAnswer(listReads === 1 ? [chromeRow(), safariRow()] : [chromeRow()])
+        }
+        return undefined
+      },
+    ])
     await openSignInSection()
-    // The region exists as a container for outcomes (FR-094's live-region rule).
-    const region = await screen.findByRole('status', {}, { timeout: 5000 })
-    expect(within(region).queryByText(/./)).not.toBeNull
+    await userEvent.click(await screen.findByRole('button', { name: 'End Safari on iPadOS' }))
+    await screen.findByText('Safari on iPadOS is signed out.', {}, { timeout: 5000 })
+    const carriers = screen
+      .getAllByRole('status')
+      .filter((region) => region.textContent === 'Safari on iPadOS is signed out.')
+    expect(
+      carriers,
+      'FR-094/D-17: the outcome announces once, through a polite live region',
+    ).toHaveLength(1)
+    expect(
+      carriers[0].closest('[aria-live="polite"]'),
+      'the region announces politely',
+    ).not.toBeNull()
   })
 })
