@@ -37,6 +37,8 @@ import { useChatStore } from '@/store/chat'
 import { getMessages } from '@/store/chat/messages'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useConnectionStore } from '@/store/connection'
+import { useUiStore } from '@/store/ui'
+import { ASKS_IN_TWO_WORKSPACES_TEXT } from '@/lib/asserted-workspace-refusal'
 import { WsConnection } from '@/lib/ws'
 import type { LibraryEntry } from '@/lib/api'
 import type { ClientFrame, MessageFrame } from '@/lib/api/generated/asyncapi-types'
@@ -610,6 +612,105 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     act(() => { submitDraft() })
     expect(messageFrames().length, 'no frame: which workspace the remaining ask belongs to is not known').toBe(before)
     expect(getDraft(SESSION).text, 'the box is unchanged').toBe(left)
+  })
+
+  // ── Round 6, cr item R5-A (drafts.ts withCountingAsks): ask A (W1) and
+  // ask B (W2) share one File line but differ in their request text. The
+  // person EDITS one ask's request and then DELETES the other ask's block.
+  // One File line is left, no recovered ask is whole any more, and the line
+  // goes to the FIRST record (A) whichever ask survived; fix B (identical
+  // text) does not apply because the original texts differ. The chat is W1's,
+  // so a frame asserting W1 would be accepted by the server. Expected: the
+  // surviving File line's owner is ambiguous (two asks from two workspaces
+  // with that line, fewer lines than asks, none whole), so Send is refused
+  // locally: no frame, box unchanged, the two-workspaces toast.
+
+  const REQ_A = 'Ask A: move the totals row'
+  const REQ_B = 'Ask B: colour the header'
+
+  /** Ask A (W1) and ask B (W2), same File line, different request text, both
+   *  refused into the box of a chat that belongs to W1. */
+  async function twoAsksSameLineInAW1Chat(): Promise<{ a: MessageFrame; b: MessageFrame; fileLine: string }> {
+    seedChatWorkspace(W1)
+    const a = await askFor(W1, REQ_A)
+    refuseLastMessage()
+    const b = await askFor(W2, REQ_B)
+    refuseLastMessage()
+    expect(a.metadata?.workspace_id, 'instrument: ask A asserted W1').toBe(W1)
+    expect(b.metadata?.workspace_id, 'instrument: ask B asserted W2').toBe(W2)
+    const fileLine = a.content.split('\n')[0]
+    expect(fileLine, 'instrument: ask A starts with its File line').toMatch(/^File: /)
+    expect(b.content.split('\n')[0], 'instrument: both asks name the same File line').toBe(fileLine)
+    expect(b.content, 'instrument: the two asks differ in their text').not.toBe(a.content)
+    const box = getDraft(SESSION).text
+    expect(box, 'instrument: ask A is in the box').toContain(a.content)
+    expect(box, 'instrument: ask B is in the box').toContain(b.content)
+    useUiStore.setState({ toasts: [] })
+    return { a, b, fileLine }
+  }
+
+  /** Send the box; expect a local refusal: no frame, box unchanged, the toast. */
+  function expectRefusedLocally(boxBefore: string): void {
+    const before = messageFrames().length
+    act(() => { submitDraft() })
+    const sent = messageFrames().slice(before).map((f) => `frame asserting ${f.metadata?.workspace_id ?? '(none)'}: ${f.content.split('\n').filter((line) => line.startsWith('Ask')).join(' / ')}`)
+    expect(sent, 'no frame: the remaining File line could belong to either workspace').toEqual([])
+    expect(getDraft(SESSION).text, 'the box is unchanged').toBe(boxBefore)
+    expect(useUiStore.getState().toasts.map((t) => t.message), 'the two-workspaces toast').toContain(ASKS_IN_TWO_WORKSPACES_TEXT)
+  }
+
+  it('RED (mark-ask-edited-sameline): edit ask B, then delete ask A: the one File line left has two possible owners: Send is refused locally', async () => {
+    const { a, fileLine } = await twoAsksSameLineInAW1Chat()
+    act(() => setDraftText(SESSION, getDraft(SESSION).text.replace(REQ_B, `${REQ_B} in blue, please`)))
+    expect(getDraft(SESSION).text, 'instrument: B was edited').toContain(`${REQ_B} in blue, please`)
+    act(() => setDraftText(SESSION, withoutBlock(getDraft(SESSION).text, a.content)))
+    const box = getDraft(SESSION).text
+    expect(fileLineCount(box, fileLine), 'instrument: one File line left').toBe(1)
+    expect(box, 'instrument: only B (edited) is left').not.toContain(REQ_A)
+    expectRefusedLocally(box)
+  })
+
+  it('RED (mark-ask-edited-sameline): mirror: edit ask A, then delete ask B: the one File line left has two possible owners: Send is refused locally', async () => {
+    const { b, fileLine } = await twoAsksSameLineInAW1Chat()
+    act(() => setDraftText(SESSION, getDraft(SESSION).text.replace(REQ_A, `${REQ_A} to the top`)))
+    expect(getDraft(SESSION).text, 'instrument: A was edited').toContain(`${REQ_A} to the top`)
+    act(() => setDraftText(SESSION, withoutBlock(getDraft(SESSION).text, b.content)))
+    const box = getDraft(SESSION).text
+    expect(fileLineCount(box, fileLine), 'instrument: one File line left').toBe(1)
+    expect(box, 'instrument: only A (edited) is left').not.toContain(REQ_B)
+    expectRefusedLocally(box)
+  })
+
+  it('mark-ask-edited-sameline control (fix B): identical asks from two workspaces, texts untouched, one of two copies deleted: Send is still refused locally', async () => {
+    seedChatWorkspace(W1)
+    const a = await askFor(W1, REQ_A)
+    refuseLastMessage()
+    const b = await askFor(W2, REQ_A)
+    refuseLastMessage()
+    expect(b.content, 'instrument: the two asks are the same text').toBe(a.content)
+    // The box shows the identical ask once (mergeRestoredText); the person
+    // pastes a second copy, then deletes one copy: the text is untouched.
+    act(() => setDraftText(SESSION, `${getDraft(SESSION).text}\n${a.content}`))
+    expect(getDraft(SESSION).text.split(a.content).length - 1, 'instrument: two copies in the box').toBe(2)
+    // Delete exactly ONE copy (the pasted one at the end); withoutBlock would
+    // remove every copy.
+    act(() => setDraftText(SESSION, getDraft(SESSION).text.replace(`\n${a.content}`, '')))
+    const box = getDraft(SESSION).text
+    expect(box.split(a.content).length - 1, 'instrument: one untouched copy left').toBe(1)
+    useUiStore.setState({ toasts: [] })
+    expectRefusedLocally(box)
+  })
+
+  it('mark-ask-edited-sameline green control: ONE ask only (W2, in a W1 chat), its text edited: Send keeps the ask own workspace', async () => {
+    seedChatWorkspace(W1)
+    const b = await askFor(W2, REQ_B)
+    refuseLastMessage()
+    expect(b.metadata?.workspace_id, 'instrument: the ask asserted W2').toBe(W2)
+    act(() => setDraftText(SESSION, getDraft(SESSION).text.replace(REQ_B, `${REQ_B} in blue, please`)))
+    expect(getDraft(SESSION).text, 'instrument: the ask was edited').toContain(`${REQ_B} in blue, please`)
+    const out = sendTheBox()
+    expect(out.content).toContain(`${REQ_B} in blue, please`)
+    expect(out.metadata?.workspace_id, "the edited ask keeps its own workspace (W2), not the chat's").toBe(W2)
   })
 
   // ── Hole c2 (mutation run r4-2054-mut-c2.log): a Mark & ask made while the
