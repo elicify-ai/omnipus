@@ -112,15 +112,44 @@ describe('V-5 — 44px coarse-pointer targets and no clipped row (FR-051, ST-18,
     }
   })
 
-  it('the tool row wraps so the controls can take their own line at 390px', async () => {
-    const { user } = await mountPage()
-    const toolsTab = await screen.findByRole('tab', { name: /Omnipus tools/i }, { timeout: 5000 })
-    await user.click(toolsTab)
-    const row = await screen.findByTestId('tool-row-send_email', {}, { timeout: 5000 })
+  it('the agent tool row wraps so the controls can take their own line at 390px', async () => {
+    // The fail row's "agent tool row" is the agent editor's permission row —
+    // ToolPolicyEditor's `tool-row-<name>` (the row that carries the
+    // "Change the global setting" link pinned in the hashLinks file) — not a
+    // row of this page's Omnipus tools tab.
+    const { ToolPolicyEditor } = await import('../../shared/ToolPolicyEditor')
+    const { default: userEvent } = await import('@testing-library/user-event')
+    const user = userEvent.setup()
+    render(
+      <ToolPolicyEditor
+        tools={[
+          {
+            name: 'bash',
+            description: 'Run a shell command.',
+            scope: 'core',
+            category: 'shell',
+            source: 'builtin',
+            visibility: 'full',
+            visibility_locked: false,
+            permission_fixed: false,
+          },
+        ]}
+        value={{ policies: { bash: 'allow' } }}
+        globalPolicies={{ policies: { bash: 'ask' } }}
+        onChange={() => {}}
+      />,
+    )
+    const trigger = screen
+      .getAllByRole('button', { name: /shell/i })
+      .find((b) => b.getAttribute('aria-expanded') !== undefined)
+    if (trigger && trigger.getAttribute('aria-expanded') === 'false') {
+      await user.click(trigger)
+    }
+    const row = await screen.findByTestId('tool-row-bash', {}, { timeout: 5000 })
     const rowClasses = row.className
     expect(
       /(?:^|\s)(?:max-sm:)?flex-wrap(?:\s|$)/.test(rowClasses),
-      `V-5/ST-18: the permission row must wrap at narrow widths so the link is not clipped at 390px (needs visual check for the measured fact), got: ${rowClasses}`,
+      `V-5/ST-18: the agent tool row must wrap at narrow widths so the link is not clipped at 390px (needs visual check for the measured fact), got: ${rowClasses}`,
     ).toBe(true)
   })
 })
