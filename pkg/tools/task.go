@@ -1591,14 +1591,15 @@ func (tc *taskCreateToolExecute) persistAndRespond() *ToolResult {
 	// pair (task_id, status=inbox, resolved workspace_id/agent_id) plus
 	// guidance — no run_id/session_id/started claim, because a foreign
 	// delivery starts nothing (FR-048). The own-workspace path keeps its
-	// historical two-field envelope verbatim.
+	// task_id/status envelope plus the task's workspace_id (#2084).
 	if tc.foreign {
 		return NewToolResult(fmt.Sprintf(
 			`{"task_id":%q,"status":%q,"workspace_id":%q,"agent_id":%q,`+
 				`"note":"delivered as not-started work on the target workspace board; its team picks it up locally"}`,
 			tc.entity.ID, tc.entity.Status, tc.entity.WorkspaceID, tc.entity.AgentID))
 	}
-	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q}`, tc.entity.ID, tc.entity.Status))
+	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s}`,
+		tc.entity.ID, tc.entity.Status, taskResultWorkspaceField(tc.entity.WorkspaceID)))
 }
 
 // TaskUpdateTool allows an agent to update status of its own task.
@@ -2465,6 +2466,9 @@ func (tu *taskUpdateToolExecute) respond() *ToolResult {
 		"status":         tu.updated.Status,
 		"updated_fields": tu.updatedFields,
 	}
+	if tu.updated.WorkspaceID != "" {
+		resultPayload["workspace_id"] = tu.updated.WorkspaceID // #2084: the task's own workspace
+	}
 	if advanceWarning != "" {
 		resultPayload["advance_warning"] = advanceWarning
 	}
@@ -2489,7 +2493,8 @@ func (tu *taskUpdateToolExecute) respond() *ToolResult {
 		// Every field above is a concrete string/slice — Marshal cannot
 		// fail on this shape in practice; fall back to the minimal payload
 		// rather than dropping a successful update's response entirely.
-		return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q}`, tu.updated.ID, tu.updated.Status))
+		return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s}`,
+			tu.updated.ID, tu.updated.Status, taskResultWorkspaceField(tu.updated.WorkspaceID)))
 	}
 	return NewToolResult(string(encoded))
 }
@@ -2624,7 +2629,7 @@ func (t *TaskDeleteTool) Execute(ctx context.Context, args map[string]any) *Tool
 	// No goal_cleanup_warning field any more: the cleanup ran before the
 	// delete and a failure returned above, so reaching here means both the
 	// goal record and the task are gone.
-	return NewToolResult(fmt.Sprintf(`{"deleted":%q}`, taskID))
+	return NewToolResult(fmt.Sprintf(`{"deleted":%q%s}`, taskID, taskResultWorkspaceField(existing.WorkspaceID)))
 }
 
 // provenanceStrings is the stored form of a provenance (its origin strings;

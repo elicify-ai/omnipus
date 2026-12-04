@@ -247,7 +247,7 @@ Extend **existing** T02/T03/T14/T15/T23/T35 acceptance, without minting replacem
 |---|---|
 | Canonical family | create_task/update_task/list_tasks optional workspace_id; absent=own current workspace. Null/empty/invalid/inaccessible explicit choice refuses; no fallback. Existing delete_task approval/ownership stays. Remove all four *_in_workspace callables and their active references. |
 | Policy | Shipped canonical defaults and current canonical-name policy only. Old-name saved values in both layers are inert/ignored, not rewritten/converted/merged; existing unknown-tool warnings acceptable. Tests inspect effective access, not removed config keys. |
-| Foreign create result | Existing result: task_id, status=`inbox`, resolved workspace_id/agent_id, created/not-started guidance; no run_id/session_id/started claim. |
+| Foreign create result | Existing result: task_id, status=`inbox`, resolved workspace_id/agent_id, created/not-started guidance; no run_id/session_id/started claim. Every create_task/update_task/run_task/delete_task success result, own-workspace ones included, carries workspace_id = the workspace the task actually belongs to (absent workspace_id on create = the caller's own workspace; delete names the deleted task's workspace); omitted only when the task has none (#2084). |
 | Foreign status result | Read-only task identity/status/resolved target pair, scoped by destination plus private CreatedByAgentID/CreatedByAgent. No unrelated content/result/plan/private creator field or human/operator read bypass. FR-048/049 own execution/ownership rules. |
 
 ### C-DELETE
