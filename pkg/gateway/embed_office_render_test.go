@@ -30,8 +30,13 @@ const officeRenderPolicyFromRuling = "sandbox allow-scripts; default-src 'none';
 	"connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; " +
 	"form-action 'none'; frame-ancestors 'self'"
 
-func officeRenderFixtureFS() fstest.MapFS {
-	fsys := spaFixtureFS().(fstest.MapFS)
+func officeRenderFixtureFS(t *testing.T) fstest.MapFS {
+	t.Helper()
+	fixture := spaFixtureFS()
+	fsys, ok := fixture.(fstest.MapFS)
+	if !ok {
+		t.Fatalf("spaFixtureFS() returned %T; want fstest.MapFS for the Office render fixture", fixture)
+	}
 	fsys["office-render.html"] = &fstest.MapFile{Data: []byte("<!doctype html><title>host</title>")}
 	fsys["assets/office-render-Ab12.js"] = &fstest.MapFile{Data: []byte("export {}")}
 	fsys["assets/index-Cd34.css"] = &fstest.MapFile{Data: []byte("body{}")}
@@ -42,7 +47,7 @@ func officeRenderFixtureFS() fstest.MapFS {
 }
 
 func TestSpaCsp_OfficeRenderHostGetsTheStrictPolicy(t *testing.T) {
-	rec := spaResponseFromFS(t, officeRenderFixtureFS(), "/office-render.html")
+	rec := spaResponseFromFS(t, officeRenderFixtureFS(t), "/office-render.html")
 	require.Equal(t, 200, rec.Code)
 	got := rec.Header().Values(headerContentSecurityPolicy)
 	require.Len(t, got, 1, "exactly one policy header: two are intersected, not merged")
@@ -55,7 +60,7 @@ func TestSpaCsp_OfficeRenderHostGetsTheStrictPolicy(t *testing.T) {
 }
 
 func TestSpaCsp_AssetsAllowAnyOriginWithoutCredentials(t *testing.T) {
-	fsys := officeRenderFixtureFS()
+	fsys := officeRenderFixtureFS(t)
 	for _, target := range []string{"/assets/office-render-Ab12.js", "/assets/index-Cd34.css"} {
 		rec := spaResponseFromFS(t, fsys, target)
 		require.Equal(t, 200, rec.Code, target)
@@ -78,7 +83,7 @@ func TestSpaCsp_AssetsAllowAnyOriginWithoutCredentials(t *testing.T) {
 // SPA handler gives — documents, assets, the PDF.js worker, client routes,
 // unknown paths — still forbids framing.
 func TestSpaCsp_FrameAncestorsNoneOnEveryOtherPath(t *testing.T) {
-	fsys := officeRenderFixtureFS()
+	fsys := officeRenderFixtureFS(t)
 	targets := []string{
 		"/", "/index.html", "/sw.js", "/manifest.json", "/favicon.svg",
 		"/assets/office-render-Ab12.js", "/assets/index-Cd34.css", "/" + pdfJSWorkerPath,
