@@ -47,6 +47,7 @@ var ProtectedInventoryNames = []string{
 	"master.key",
 	"credentials.json",
 	"config.json",
+	"browser_sessions.json",
 	"cli.token",
 	"auth.json",
 	"entities",

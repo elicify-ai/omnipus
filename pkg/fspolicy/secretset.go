@@ -111,10 +111,19 @@ var SecretEntriesRelative = append(append(append([]string{}, SecretEntriesAlways
 // by pkg/auth itself inside the gateway process, which is not sandbox-confined.
 // So both belong in the ALWAYS half — there is no turn shape in which reaching
 // them is correct, and no own-tree exception that could apply.
+//
+// # browser_sessions.json (#1096, FR-100)
+//
+// The browser sign-ins: each entry holds the bcrypt hash of one browser's
+// session cookie secret. Only the gateway's session store reads and writes
+// it, in the gateway process. An agent that could write it could add a
+// sign-in of its own; one that could read it would hold the hashes. No agent
+// shape has a reason to reach it, so it is ALWAYS denied like config.json.
 var SecretEntriesAlways = []string{
 	"master.key",
 	"credentials.json",
 	"config.json",
+	"browser_sessions.json",
 	"cli.token",
 	"entities",
 	"auth.json",
