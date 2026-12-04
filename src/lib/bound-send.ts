@@ -42,6 +42,7 @@ import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
 import { createForNewChat, resetNewChatCreations } from '@/lib/new-chat-creation'
 import { runningTurnId } from '@/lib/running-turn-id'
 import {
+  ASKS_IN_TWO_WORKSPACES_TEXT,
   forgetAllAssertedWorkspaceSends,
   forgetAssertedWorkspaceMessage,
   forgetAssertedWorkspaceSend,
@@ -53,6 +54,7 @@ import {
   canonical,
   clearNotStopped,
   currentAuthGeneration,
+  draftNamesTwoWorkspaces,
   establishNotStopped,
   getDraft,
   hasUnsavedInput,
@@ -70,6 +72,7 @@ import {
   settleItemsSentAgain,
   updateDraft,
   useDraftStore,
+  withRecoveredAsk,
   type CommandRecord,
   type DraftFile,
   type LibraryPick,
@@ -185,7 +188,13 @@ export function submitDraft(path = 'Composer Send'): boolean {
   const draft = getDraft(key)
   if (draft.text.trim() === '' && draft.files.length === 0) return false
   // Recovered Mark & ask text still asserts its file's workspace (CA ruling
-  // a); clearing the text below drops it from the draft.
+  // a) while its File line is in the box; asks naming two workspaces cannot
+  // go out as one message, so the box stays as it is.
+  if (draftNamesTwoWorkspaces(draft)) {
+    logDiagnostic('boundSendTwoWorkspaces', { path })
+    useUiStore.getState().addToast({ message: ASKS_IN_TWO_WORKSPACES_TEXT, variant: 'error' })
+    return false
+  }
   const submission = captureForOpenKey(path, key, {
     text: draft.text,
     files: draft.files,
@@ -281,7 +290,7 @@ function restoreSubmission(sub: Submission, reason: string | null, files?: Draft
 function keepInDraft(key: string, text: string, files: DraftFile[] = [], picks: LibraryPick[] = [], assertedWorkspaceId?: string): void {
   updateDraft(key, (draft) => ({
     ...draft,
-    ...(assertedWorkspaceId ? { assertedWorkspaceId } : {}),
+    ...withRecoveredAsk(draft, text, assertedWorkspaceId),
     text: mergeRestoredText(text, draft.text),
     files: [...files, ...draft.files.filter((have) => !files.some((f) => f.id === have.id))],
     libraryPicks: [...picks, ...draft.libraryPicks.filter((have) => !picks.some((p) => p.ref === have.ref))],

@@ -16,7 +16,7 @@ import type { SendOrigin } from '@/lib/api/generated/asyncapi-types'
 import type { UseBoundStore, StoreApi } from 'zustand'
 import type { ChatStore } from '@/store/chat/types'
 import { NO_CHAT_KEY, initialDraftState } from '@/store/chat/draft-state'
-import type { Draft, DraftFile, DraftState, LibraryPick, NewChatInfo, UnsentItem } from '@/store/chat/draft-state'
+import type { Draft, DraftFile, DraftState, LibraryPick, NewChatInfo, RecoveredAsk, UnsentItem } from '@/store/chat/draft-state'
 
 export * from '@/store/chat/draft-state'
 
@@ -85,16 +85,44 @@ export function isDraftEmpty(draft: Draft | undefined): boolean {
   return !draft || (draft.text.length === 0 && draft.files.length === 0 && draft.libraryPicks.length === 0 && !draft.recovery)
 }
 
+/** The line that keys a recovered ask: its `File: <path>` line
+ *  (composeAskMessage), else its first line. */
+function askFileLine(text: string): string {
+  const lines = text.split('\n')
+  return lines.find((line) => line.startsWith('File: ')) ?? lines[0] ?? ''
+}
+
+/** The draft's recovered asks plus one for `text`, when it asserts a workspace. */
+export function withRecoveredAsk(draft: Draft, text: string, workspaceId: string | undefined): { recoveredAsks?: RecoveredAsk[] } {
+  if (!workspaceId) return draft.recoveredAsks ? { recoveredAsks: draft.recoveredAsks } : {}
+  return { recoveredAsks: [...(draft.recoveredAsks ?? []), { workspaceId, fileLine: askFileLine(text) }] }
+}
+
+/** Keeps the recovered asks whose File line is still a line of the text, and
+ *  the one workspace they assert (none when they name two or more). */
+function withCountingAsks(draft: Draft): Draft {
+  if (!draft.recoveredAsks && draft.assertedWorkspaceId === undefined) return draft
+  const lines = new Set(draft.text.split('\n'))
+  const asks = (draft.recoveredAsks ?? []).filter((ask) => ask.fileLine !== '' && lines.has(ask.fileLine))
+  const next: Draft = { ...draft }
+  delete next.recoveredAsks
+  delete next.assertedWorkspaceId
+  if (asks.length === 0) return next
+  next.recoveredAsks = asks
+  if (new Set(asks.map((ask) => ask.workspaceId)).size === 1) next.assertedWorkspaceId = asks[0].workspaceId
+  return next
+}
+
+/** The box holds recovered asks about files in two or more workspaces. */
+export function draftNamesTwoWorkspaces(draft: Draft): boolean {
+  return (draft.recoveredAsks?.length ?? 0) > 0 && draft.assertedWorkspaceId === undefined
+}
+
 /** Writes one draft; empty drafts are deleted (4.4.3). */
 export function updateDraft(key: string, update: (draft: Draft) => Draft): void {
   const k = canonical(key)
   useDraftStore.setState((state) => {
-    let next = update(state.drafts[k] ?? { ...EMPTY_DRAFT, workspaceId: state.newChats[k]?.workspaceId ?? null })
-    // The asserted workspace goes with its text: a blank box drops it.
-    if (next.assertedWorkspaceId !== undefined && next.text.trim() === '') {
-      next = { ...next }
-      delete next.assertedWorkspaceId
-    }
+    const next = withCountingAsks(update(state.drafts[k] ?? { ...EMPTY_DRAFT, workspaceId: state.newChats[k]?.workspaceId ?? null }))
     const drafts = { ...state.drafts }
     if (isDraftEmpty(next)) delete drafts[k]
     else drafts[k] = { ...next, updatedAt: Date.now() }
@@ -169,7 +197,7 @@ export function restoreIntoDraft(
 ): void {
   updateDraft(key, (draft) => ({
     ...draft,
-    ...(input.assertedWorkspaceId ? { assertedWorkspaceId: input.assertedWorkspaceId } : {}),
+    ...withRecoveredAsk(draft, input.text, input.assertedWorkspaceId),
     text: mergeRestoredText(input.text, draft.text),
     files: [...input.files.filter((file) => !draft.files.some((have) => sameFile(have, file))), ...draft.files],
     libraryPicks: [
@@ -236,6 +264,7 @@ function restoreMoved(sessionId: string, moving: Draft): void {
     files: [...moving.files, ...draft.files],
     libraryPicks: [...moving.libraryPicks, ...draft.libraryPicks],
     recovery: moving.recovery ?? draft.recovery,
+    ...(moving.recoveredAsks ? { recoveredAsks: [...moving.recoveredAsks, ...(draft.recoveredAsks ?? [])] } : {}),
   }))
 }
 

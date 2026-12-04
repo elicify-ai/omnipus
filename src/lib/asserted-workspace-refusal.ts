@@ -22,6 +22,12 @@ const SERVER_WORKSPACE_REFUSAL = 'this conversation cannot change workspace; ope
 export const ASSERTED_WORKSPACE_REFUSAL_TEXT =
   "I couldn't take this request: this chat belongs to a different workspace than the file you marked. Open a chat in the file's workspace and send it again."
 
+/** What the person sees when Send finds recovered Mark & ask text about files
+ *  in two or more workspaces in one box: nothing is sent, the box stays.
+ *  Wording not final (Chief Architect). */
+export const ASKS_IN_TWO_WORKSPACES_TEXT =
+  "I didn't send this: it points to files in different workspaces. Send them one at a time."
+
 /** Chat id -> client_message_id of its asserted send awaiting an answer. */
 const awaitingAnswer = new Map<string, string>()
 
