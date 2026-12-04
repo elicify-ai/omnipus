@@ -36,10 +36,10 @@ func TestManifest_Relationships(t *testing.T) {
 	t.Run("D12-2 only an unknown element refused as no_supported_element", func(t *testing.T) {
 		m, _ := validManifest(testSourceID, true)
 		m.Elements = []omnpkg.ManifestElement{{
-			Type: "skill", Schema: 1, SourceID: "writing", Name: "writing",
+			Type: "future-widget", Schema: 1, SourceID: "writing", Name: "writing",
 			Files: []string{"skills/writing/SKILL.md"},
 		}}
-		m.Counts = map[string]int{"skill": 1}
+		m.Counts = map[string]int{"future-widget": 1}
 		for _, p := range []string{recordPath(testSourceID), soulPath(testSourceID), instructionsPath(testSourceID)} {
 			delete(m.Files, p)
 		}

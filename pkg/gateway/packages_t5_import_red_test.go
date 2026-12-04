@@ -20,7 +20,6 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
-	"github.com/klauspost/compress/zstd"
 	"github.com/stretchr/testify/require"
 )
 
@@ -129,17 +128,35 @@ func TestPackagesImport_Route(t *testing.T) {
 		require.Equal(t, int64(packageUploadLimit), n, "the handler must read all 67108864 bytes before judging the body")
 	})
 
-	t.Run("D1-12 64 MiB plus 1 with a declared length is 413 package_too_large", func(t *testing.T) {
+	// Re-aimed (large files LJ-13, CA ruling 42): the upload cap moved from
+	// 64 MiB to omnpkg.CapBundleBytes. A declared length one byte over the
+	// cap is refused before the disk ledger and before the first byte; the
+	// body is generated lazily, never held or written. Free space is set to
+	// zero so an upload that skipped the declared-length check would be 507,
+	// not 413.
+	t.Run("D1-12 bundle cap plus 1 with a declared length is 413 package_too_large", func(t *testing.T) {
 		api := packageAPI(t)
-		body := bytes.Repeat([]byte{0xab}, packageUploadLimit+1)
-		got, _ := importViaRouteLimit(t, api, bytes.NewReader(body), int64(len(body)))
+		t.Cleanup(omnpkg.SetFreeBytesForTest(func(string) (int64, error) { return 0, nil }))
+		declared := omnpkg.CapBundleBytes + 1
+		got, _ := importViaRouteLimit(t, api, &lazyBytes{n: declared}, declared)
 		requirePackageStatus(t, got, http.StatusRequestEntityTooLarge, omnpkg.CodePackageTooLarge)
 	})
 
-	t.Run("D1-32 64 MiB plus 1 chunked with no declared length is 413", func(t *testing.T) {
+	// Re-aimed (large files LJ-13, CA ruling 42): the upload cap moved from
+	// 64 MiB to omnpkg.CapBundleBytes. A chunked body cannot go over 8 GiB
+	// without writing 8 GiB to disk, so the cap is lowered through the
+	// omnpkg test seam for this test only; the body is the cap in force
+	// (omnpkg.UploadBodyCap) plus 1 byte, and the production cap is checked
+	// after the seam is restored.
+	t.Run("D1-32 upload cap plus 1 chunked with no declared length is 413", func(t *testing.T) {
 		api := packageAPI(t)
+		restore := omnpkg.SetUploadBodyCapForTest(packageUploadLimit)
+		t.Cleanup(func() {
+			restore()
+			require.Equal(t, omnpkg.CapBundleBytes, omnpkg.UploadBodyCap(), "the production upload cap is the bundle cap")
+		})
 		chunk := io.MultiReader(
-			bytes.NewReader(bytes.Repeat([]byte{0xab}, packageUploadLimit)),
+			bytes.NewReader(bytes.Repeat([]byte{0xab}, int(omnpkg.UploadBodyCap()))),
 			bytes.NewReader([]byte{0x01}),
 		)
 		got, _ := importViaRouteLimit(t, api, chunk, -1)
@@ -147,15 +164,19 @@ func TestPackagesImport_Route(t *testing.T) {
 	})
 
 	// FR-008: a valid package followed by a second frame whose decoded output
-	// crosses 256 MiB is package_too_large / decoded. A format code
+	// crosses the decoded cap is package_too_large / decoded. A format code
 	// (manifest_mismatch, not_a_package) does not prove the size layer, and the
-	// compressed upload under 64 MiB is copied in full before decoding (FR-045).
-	t.Run("FR-008 valid package plus a second frame over 256 MiB is package_too_large decoded", func(t *testing.T) {
+	// compressed upload under the body cap is copied in full before decoding
+	// (FR-045). Re-aimed (large files LJ-21, caps.go): the decoded cap moved
+	// from 256 MiB to omnpkg.CapDecodedBytes and the body cap from 64 MiB to
+	// omnpkg.CapBundleBytes; the second frame is built from RLE blocks, so
+	// its decoded size costs about 1 MiB of upload.
+	t.Run("FR-008 valid package plus a second frame over the decoded cap is package_too_large decoded", func(t *testing.T) {
 		api := packageAPI(t)
 		pkg := validMainPackage(t)
-		extra := zstdZeros(t, (256<<20)+1)
+		extra := zstdRLEZeros(t, omnpkg.CapDecodedBytes+1)
 		body := append(append([]byte{}, pkg...), extra...)
-		require.Less(t, len(body), 64<<20, "the compressed upload must stay under the 64 MiB body cap so the refusal is the decoded stream")
+		require.Less(t, int64(len(body)), omnpkg.CapBundleBytes, "the compressed upload must stay under the bundle cap so the refusal is the decoded stream")
 		got, n := importCounted(t, api, body)
 		er := requirePackageStatus(t, got, http.StatusRequestEntityTooLarge, omnpkg.CodePackageTooLarge)
 		require.NotNil(t, er.Details)
@@ -403,28 +424,49 @@ func listedPackage(t *testing.T, parts []tarPart, el omnpkg.ManifestElement) []b
 
 // zstdZeros is one zstd frame, window 8 MiB (FR-008), whose decoded output is
 // n zero bytes. The frame is small on the wire; the decoded stream is not.
-func zstdZeros(t *testing.T, n int) []byte {
+// zstdRLEZeros is one zstd frame that decodes to n zero bytes, built from
+// RLE blocks (4 bytes each per 128 KiB decoded): RFC 8878 section 3.1.1,
+// no content size, no checksum, a 1 MiB window.
+func zstdRLEZeros(t *testing.T, n int64) []byte {
 	t.Helper()
-	var buf bytes.Buffer
-	w, err := zstd.NewWriter(&buf, zstd.WithWindowSize(8<<20))
-	require.NoError(t, err)
-	block := make([]byte, 1<<20)
+	require.Positive(t, n)
+	const blockMax = 128 << 10
+	out := []byte{0x28, 0xB5, 0x2F, 0xFD, 0x00, 10 << 3}
 	for n > 0 {
-		chunk := block
-		if n < len(chunk) {
-			chunk = block[:n]
+		size := int64(blockMax)
+		if n < size {
+			size = n
 		}
-		_, err = w.Write(chunk)
-		require.NoError(t, err)
-		n -= len(chunk)
+		n -= size
+		hdr := uint32(size)<<3 | 1<<1 // Block_Type 1: RLE
+		if n == 0 {
+			hdr |= 1 // Last_Block
+		}
+		out = append(out, byte(hdr), byte(hdr>>8), byte(hdr>>16), 0x00)
 	}
-	require.NoError(t, w.Close())
-	return buf.Bytes()
+	return out
+}
+
+// lazyBytes yields n bytes of 0xab without holding them.
+type lazyBytes struct{ n int64 }
+
+func (l *lazyBytes) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		return 0, io.EOF
+	}
+	if int64(len(p)) > l.n {
+		p = p[:l.n]
+	}
+	for i := range p {
+		p[i] = 0xab
+	}
+	l.n -= int64(len(p))
+	return len(p), nil
 }
 
 // importCounted posts a package through the registered route and counts the
 // compressed bytes the handler reads. The client timeout is the hang bound for
-// a decoded stream just over 256 MiB, not a success wait.
+// a decoded stream just over the decoded cap, not a success wait.
 func importCounted(t *testing.T, api *restAPI, body []byte) (packageHTTP, int64) {
 	t.Helper()
 	var n int64

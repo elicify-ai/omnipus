@@ -8,10 +8,13 @@ import (
 	"sync"
 )
 
-// codeInsufficientDisk is the 507 refusal requested of the base contract
-// (amendment A2). It becomes BE1's exported constant once the contract
-// commit has it.
-const codeInsufficientDisk = "insufficient_disk"
+// CodeInsufficientDisk is the 507 refusal of the disk ledger (amendment A2;
+// contracts/openapi.yaml lists it on the upload and export routes).
+const CodeInsufficientDisk = "insufficient_disk"
+
+// codeInsufficientDisk is the name this package's code and tests used
+// before the contract had the code.
+const codeInsufficientDisk = CodeInsufficientDisk
 
 // LedgerMarginBytes is the free space every admission leaves untouched
 // (DLJ-20).

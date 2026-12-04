@@ -27,6 +27,20 @@ const limitBundle = "bundle"
 // writing 8 GiB to disk.
 var uploadBodyCap = CapBundleBytes
 
+// SetUploadBodyCapForTest lowers the upload body cap for a test that must
+// drive a body over the cap without writing CapBundleBytes to disk (a body
+// with no declared length; large files LJ-13). It returns the restore
+// function; production never calls it.
+func SetUploadBodyCapForTest(n int64) (restore func()) {
+	prev := uploadBodyCap
+	uploadBodyCap = n
+	return func() { uploadBodyCap = prev }
+}
+
+// UploadBodyCap is the upload body cap in force (CapBundleBytes unless a
+// test lowered it).
+func UploadBodyCap() int64 { return uploadBodyCap }
+
 // StageOptions are one upload's inputs besides its body.
 type StageOptions struct {
 	// ContentLength is the request's declared body length, or -1 when the

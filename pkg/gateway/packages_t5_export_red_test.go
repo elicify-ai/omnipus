@@ -508,7 +508,7 @@ func TestPackages_S1aRefusals(t *testing.T) {
 		require.Equal(t, specSourceID, prev.WillAdd[0].SourceId)
 		require.Equal(t, "Writer", prev.WillAdd[0].ProposedName)
 		require.Len(t, prev.SkippedElements, 1)
-		require.Equal(t, "skill", prev.SkippedElements[0].Type)
+		require.Equal(t, "future-widget", prev.SkippedElements[0].Type)
 		require.Equal(t, "writing", prev.SkippedElements[0].SourceId)
 		require.NotNil(t, prev.SkippedElements[0].Name)
 		require.Equal(t, "writing", *prev.SkippedElements[0].Name)
