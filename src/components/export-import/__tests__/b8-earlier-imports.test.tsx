@@ -37,8 +37,6 @@ import { rememberIdentityMode } from '@/lib/api/identityMode'
 import type { PackageImportList, PackageImportUndoResult } from '@/lib/api/generated/openapi-types'
 import { EarlierImportsBox } from '../EarlierImportsBox'
 
-const NOW = new Date('2026-12-05T12:00:00Z')
-
 const committed = {
   id: 'st-new',
   imported_at: '2026-12-03T12:00:00Z',
@@ -64,7 +62,7 @@ const windowOver = {
   id: 'st-old',
   imported_at: '2026-11-28T12:00:00Z',
   undo_until: '2026-12-05T11:00:00Z',
-  state: 'committed' as const,
+  state: 'expired' as const,
   counts: { agent: 1 },
 }
 
@@ -80,7 +78,7 @@ function renderBox(
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <EarlierImportsBox listImports={listImports} undoImport={undoImport} onUndone={onUndone} now={() => NOW} />
+      <EarlierImportsBox listImports={listImports} undoImport={undoImport} onUndone={onUndone} />
     </QueryClientProvider>,
   )
   return { onUndone }
@@ -140,7 +138,7 @@ describe('Earlier imports box: rows', () => {
     expect(within(rows[2]).queryByRole('button')).not.toBeInTheDocument()
 
     expect(within(rows[3]).getByText('Undo was offered until 5 Dec 2026.')).toBeInTheDocument()
-    expect(within(rows[3]).getByRole('button', { name: 'Undo this import' })).toBeDisabled()
+    expect(within(rows[3]).queryByRole('button')).not.toBeInTheDocument()
   })
 })
 
