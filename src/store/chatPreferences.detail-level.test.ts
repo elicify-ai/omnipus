@@ -81,7 +81,7 @@ describe('CA ca87a27/7d8aca2 — verboseChatEnabled is derived from the detail l
   })
 
   it('no setter survives: setVerboseChatEnabled and toggleVerboseChatEnabled are gone (ca87a27 condition 2)', () => {
-    const state = useChatPreferencesStore.getState() as Record<string, unknown>
+    const state = useChatPreferencesStore.getState() as unknown as Record<string, unknown>
     expect('setVerboseChatEnabled' in state).toBe(false)
     expect('toggleVerboseChatEnabled' in state).toBe(false)
   })

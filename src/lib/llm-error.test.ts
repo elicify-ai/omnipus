@@ -243,7 +243,12 @@ describe('llm-error — codeToDisplay map', () => {
 
   it('ambiguous codes (network) name where to look instead of assigning blame', () => {
     expect(codeToAttribution.network).toBe('ambiguous')
-    expect(codeToDisplay.network.toLowerCase()).toContain('internet connection')
+    // LLMError.yaml:142 — "I couldn't reach the model provider. Fix: check
+    // your network or proxy." (CA ruling 4 Dec 20:31Z, PM 1578508819452006472).
+    expect(codeToDisplay.network.toLowerCase()).toContain('network or proxy')
+    // §13.2 N2 rule: the fix names what to check, never claims the internet
+    // is down (CA ruling 4 Dec 20:31Z).
+    expect(codeToDisplay.network.toLowerCase()).not.toContain('internet')
   })
 })
 

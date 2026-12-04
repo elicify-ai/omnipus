@@ -536,7 +536,12 @@ describe('#1306 — judge_time_limit renders its own copy', () => {
     expect(JUDGE_TIME_LIMIT_COPY, 'the catalogue must carry judge_time_limit copy').toBeTypeOf('string')
     expect(bubble.content).toBe(JUDGE_TIME_LIMIT_COPY)
     expect(bubble.content).toContain('Judge')
-    expect(bubble.content).toContain('check time limit')
+    // WORDING row line 34 + contract LLMError.yaml:249 (message form, no
+    // {seconds}): the copy names the Judge's time limit and where to raise it
+    // (CA ruling 4 Dec 20:31Z, PM 1578508819452006472) — the pre-N2
+    // 'check time limit' phrasing is gone from the catalogue.
+    expect(bubble.content).toContain('Judge time limit')
+    expect(bubble.content).toContain('Settings')
     expect(bubble.content).not.toBe(codeToDisplay.unknown)
     expect(bubble.content).not.toBe(codeToDisplay.turn_timed_out)
   })
