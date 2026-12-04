@@ -5,6 +5,7 @@ import { Archive, ArrowCounterClockwise, Trash, ArrowsClockwise } from '@phospho
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { WorkspaceQuickExportButton } from './WorkspaceQuickExportButton'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
@@ -524,6 +525,7 @@ export function WorkspaceSettingsTab({ workspace }: WorkspaceSettingsTabProps) {
                 Delete workspace
               </Button>
             )}
+            <WorkspaceQuickExportButton workspace={workspace} />
           </div>
           {isDefault && (
             <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
