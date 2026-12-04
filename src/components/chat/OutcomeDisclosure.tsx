@@ -1,11 +1,14 @@
 import type { ComponentProps, ReactNode } from 'react'
 import { CaretDown } from '@phosphor-icons/react'
+import { cn } from '@/lib/utils'
 
 interface OutcomeDisclosureProps extends Omit<ComponentProps<'details'>, 'children'> {
   label: string
   icon?: ReactNode
   children: ReactNode
   detail?: ReactNode
+  /** Fill the parent's width instead of the 42rem cap (#2059: a helper's line fills the composer column). */
+  fill?: boolean
 }
 
 /**
@@ -14,11 +17,14 @@ interface OutcomeDisclosureProps extends Omit<ComponentProps<'details'>, 'childr
  * the catalogued DisclosureRow and Accordion use buttons, not these semantics.
  * No new public control, local toggle state, or focus treatment is introduced.
  */
-export function OutcomeDisclosure({ label, icon, children, detail, ...props }: OutcomeDisclosureProps): ReactNode {
+export function OutcomeDisclosure({ label, icon, children, detail, fill = false, ...props }: OutcomeDisclosureProps): ReactNode {
   return (
     <details
       {...props}
-      className="group w-full min-w-0 max-w-2xl rounded-lg bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)]"
+      className={cn(
+        'group w-full min-w-0 rounded-lg bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)]',
+        !fill && 'max-w-2xl',
+      )}
     >
       <summary
         tabIndex={0}

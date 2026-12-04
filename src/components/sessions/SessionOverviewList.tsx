@@ -42,6 +42,7 @@ export function SessionOverviewList({
   isDeleting,
   onEditingChange,
   agentName,
+  lifecycleReadFailedIds,
 }: {
   sessions: Session[]
   childrenByParent: Map<string, Session[]>
@@ -65,6 +66,9 @@ export function SessionOverviewList({
    * fabricated placeholder.
    */
   agentName?: string
+  /** #2060: ids whose lifecycle record the server could not read; those rows
+   *  read Unavailable. Omitted means none were reported. */
+  lifecycleReadFailedIds?: ReadonlySet<string>
 }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const nodes = useMemo(
@@ -118,6 +122,7 @@ export function SessionOverviewList({
                 deleting={isDeleting(session.id)}
                 onEditingChange={onEditingChange}
                 agentName={agentName}
+                lifecycleReadFailed={lifecycleReadFailedIds?.has(session.id) ?? false}
               />
             </div>
           </>

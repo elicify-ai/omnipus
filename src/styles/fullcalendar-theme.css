@@ -88,14 +88,45 @@
 /* Header row (weekday labels)                                         */
 /* ------------------------------------------------------------------ */
 
+/* One layout for every day header (#2068 / visual audit F79). Before, each
+ * header wrapped on its own: at 1280 "MON 11/30" broke onto two lines while
+ * the six shorter labels stayed on one. Now each header picks its layout from
+ * its COLUMN width (a container query on the header cell's inner box), and
+ * all Week columns are equally wide, so all seven always agree: weekday over
+ * date by default, one unbroken line once the column fits the widest label.
+ * The type size sits on the container so the query's `em` is the label's
+ * own size and the threshold scales with the user's text size. */
+.fc .fc-col-header-cell .fc-scrollgrid-sync-inner {
+  container-type: inline-size;
+  container-name: fc-day-header;
+  font-size: var(--type-utility-xs-size);
+}
+
 .fc .fc-col-header-cell-cushion {
   color: var(--color-muted);
-  font-size: var(--type-utility-xs-size);
   font-weight: var(--font-weight-semibold);
   text-transform: uppercase;
   letter-spacing: var(--font-letter-spacing-calendar-label);
   padding: var(--space-2) var(--space-1);
   text-decoration: none;
+  /* Narrow columns: min-content breaks at every space, so EVERY label stacks
+   * the same way ("MON" over "11/30"), not only the longest one. */
+  width: min-content;
+  text-align: center;
+}
+
+/* One line once the column fits the widest possible Week label. Measured in
+ * Chromium with Inter 600 uppercase, no tracking: "MON 10/30" is 5.46em, the
+ * widest weekday-plus-month/day label; 5.5em leaves no label clipped. The
+ * one-line form drops the tracking and side padding so it fits the docked
+ * panel at a 1280px window (column inner width 68px = 5.68em at 12px). */
+@container fc-day-header (min-width: 5.5em) {
+  .fc .fc-col-header-cell-cushion {
+    width: auto;
+    white-space: nowrap;
+    letter-spacing: var(--font-letter-spacing-normal);
+    padding-inline: var(--space-0);
+  }
 }
 
 .fc .fc-col-header-cell-cushion:hover {
@@ -275,7 +306,11 @@
   border-color: color-mix(in srgb, var(--color-surface-paper) 4%, transparent);
 }
 
-.fc .fc-timegrid-slot-label-cushion {
+/* Hour labels and the "all-day" label share one rule (#2068 / visual audit
+ * F79): FullCalendar's all-day cushion otherwise inherits the calendar's
+ * base size and reads larger than the hour labels beside it. */
+.fc .fc-timegrid-slot-label-cushion,
+.fc .fc-timegrid-axis-cushion {
   font-size: var(--type-caption-size);
   color: var(--color-muted);
   font-weight: var(--font-weight-regular);
@@ -447,8 +482,11 @@
 /* ------------------------------------------------------------------ */
 
 @media (max-width: 640px) {
-  .fc .fc-col-header-cell-cushion {
+  .fc .fc-col-header-cell .fc-scrollgrid-sync-inner {
     font-size: var(--type-caption-size);
+  }
+
+  .fc .fc-col-header-cell-cushion {
     letter-spacing: var(--font-letter-spacing-normal);
     padding: var(--space-1) var(--space-0-5);
   }

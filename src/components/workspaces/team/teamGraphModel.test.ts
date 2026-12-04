@@ -10,6 +10,8 @@ import {
   DEFAULT_DEPTH_FALLBACK,
   editsEqual,
   isMemberPersisted,
+  layoutTeamGraphRows,
+  teamGraphColumnsForWidth,
   unsavedMembers,
   normalizeDepth,
   normalizeModes,
@@ -664,5 +666,107 @@ describe('editsEqual', () => {
 describe('DEFAULT_DEPTH_FALLBACK', () => {
   it('is the literal 10 — the shipped delegation-depth default', () => {
     expect(DEFAULT_DEPTH_FALLBACK).toBe(10)
+  })
+})
+
+// ── Layout that fits the panel (#2061 / F05, wireframe row #104) ────────────
+//
+// The team graph opens at 80% or more. To keep nodes in view at 80%, the
+// layout wraps to the panel width: the agents you chat with and the Verifier
+// on top, workers below, each layer in rows that fit (design-notes.md, "The
+// Team graph opens at a readable zoom"). A node is 220px wide (the
+// AgentNode card's w-[220px]); the oracle below re-derives the column count
+// from that width, a 32px column gap and the 80% opening zoom with the fit's
+// 0.25 padding (React Flow leaves 80% of the frame for content), so N columns
+// fit when N*220 + (N-1)*32 <= frame width.
+describe('teamGraphColumnsForWidth (#2061)', () => {
+  const fits = (cols: number) => cols * 220 + (cols - 1) * 32
+
+  it.each([
+    [fits(1), 1],
+    [fits(2) - 1, 1],
+    [fits(2), 2],
+    [fits(3) - 1, 2],
+    [fits(3), 3],
+    [1200, 4],
+  ])('a %ipx frame holds %i column(s) at the 80 percent opening zoom', (width, cols) => {
+    expect(teamGraphColumnsForWidth(width)).toBe(cols)
+  })
+
+  it('never drops below one column, even for a phone-narrow or unmeasured frame', () => {
+    expect(teamGraphColumnsForWidth(120)).toBe(1)
+    expect(teamGraphColumnsForWidth(0)).toBe(1)
+  })
+})
+
+describe('layoutTeamGraphRows (#2061)', () => {
+  const JUDGE = agent('judge', { name: 'Verifier', type: 'system' })
+  const ALL = [
+    agent('mia', { name: 'Mia' }),
+    agent('jim', { name: 'Jim' }),
+    agent('ava2', { name: 'Ava two', type: 'core' }),
+    agent('planner', { name: 'Planner', type: 'Subagent' }),
+    agent('explorer', { name: 'Explorer', type: 'Subagent' }),
+    agent('coder', { name: 'Coder', type: 'subagent_3p' }),
+    JUDGE,
+  ]
+  const s = state({
+    // Members deliberately interleave workers and chat agents.
+    members: ['planner', 'mia', 'explorer', 'jim', 'coder', 'ava2'],
+    edges: [
+      { from: 'mia', to: 'planner', modes: ['task'] },
+      { from: 'jim', to: 'explorer', modes: ['task'] },
+    ],
+  })
+
+  function rowsOf(columns: number) {
+    const { nodes } = buildTeamGraphModel(s, ALL)
+    return layoutTeamGraphRows(nodes, columns)
+  }
+
+  it('puts every chat agent and the Verifier above every worker', () => {
+    const pos = rowsOf(2)
+    const top = ['mia', 'jim', 'ava2', 'judge'].map((id) => pos[id].y)
+    const bottom = ['planner', 'explorer', 'coder'].map((id) => pos[id].y)
+    expect(Math.max(...top)).toBeLessThan(Math.min(...bottom))
+  })
+
+  it('wraps each layer into rows of at most `columns` nodes', () => {
+    const pos = rowsOf(2)
+    const rowCounts = new Map<number, number>()
+    for (const p of Object.values(pos)) rowCounts.set(p.y, (rowCounts.get(p.y) ?? 0) + 1)
+    // 4 top-layer nodes -> 2 rows of 2; 3 workers -> rows of 2 and 1.
+    expect([...rowCounts.values()].sort()).toEqual([1, 2, 2, 2])
+    expect(rowCounts.size).toBe(4)
+  })
+
+  it('in one column, stacks every node at the same x', () => {
+    const pos = rowsOf(1)
+    expect(new Set(Object.values(pos).map((p) => p.x)).size).toBe(1)
+    expect(new Set(Object.values(pos).map((p) => p.y)).size).toBe(7)
+  })
+
+  it('never lets nodes overlap: same-row nodes are a node width plus a gap apart', () => {
+    const pos = rowsOf(3)
+    const byRow = new Map<number, number[]>()
+    for (const p of Object.values(pos)) byRow.set(p.y, [...(byRow.get(p.y) ?? []), p.x])
+    for (const xs of byRow.values()) {
+      const sorted = xs.sort((a, b) => a - b)
+      for (let i = 1; i < sorted.length; i++) expect(sorted[i] - sorted[i - 1]).toBeGreaterThanOrEqual(220)
+    }
+  })
+
+  it('places the Verifier after the chat agents, in reading order', () => {
+    const { nodes } = buildTeamGraphModel(s, ALL)
+    const order = nodes.map((n) => n.id)
+    expect(order.indexOf('judge')).toBeGreaterThan(order.indexOf('ava2'))
+    expect(order.indexOf('judge')).toBeLessThan(order.indexOf('planner'))
+  })
+
+  it('buildTeamGraphModel uses the same two-layer layout (chat agents above workers)', () => {
+    const { nodes } = buildTeamGraphModel(s, ALL)
+    const y = (id: string) => nodes.find((n) => n.id === id)!.position.y
+    expect(y('mia')).toBeLessThan(y('planner'))
+    expect(y('jim')).toBeLessThan(y('coder'))
   })
 })

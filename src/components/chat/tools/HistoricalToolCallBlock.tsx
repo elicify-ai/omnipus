@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import type { MessagePartStatus } from '@assistant-ui/react'
 import type { ToolCall } from '@/lib/api'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
@@ -10,6 +10,7 @@ import { SetGoalCardBlock } from './SetGoalToolUI'
 import { isTaskToolName, TaskToolCardBlock } from './TaskToolUI'
 import { BrowserToolReplayBlock, isReplayBrowserToolName } from './BrowserTool'
 import { BashOutputBlock, isBashToolName } from './BashOutput'
+import { BrowserNavigateBlock } from './BrowserNavigate'
 import { FileReadBlock } from './FileReadPreview'
 import { FileTreeBlock } from './FileTreeView'
 import { WebSearchBlock } from './WebSearchResult'
@@ -63,6 +64,32 @@ function renderFileOpReplay(
       verboseChatEnabled={verboseChatEnabled}
     />
   ))
+}
+
+// The draft card stays out of the entry bundle, as in OmnipusRuntimeProvider.
+const LazyDraftLinkBlock = lazy(async () => ({ default: (await import('./DraftLink')).DraftLinkBlock }))
+
+/**
+ * browser.navigate and create_email_draft on a reloaded reply: the same
+ * dedicated cards their live registrations render (OmnipusRuntimeProvider,
+ * both spellings each), not the generic badge (#2059, review R8-C1). Kept
+ * outside renderSavedToolCall for its line budget; null for any other tool.
+ */
+function renderSavedCardReplay(tc: ToolCall, callId: string, inlineEvents: readonly DelegationEvent[] | undefined, running: boolean): ReactNode | null {
+  const outcome = { isRunning: running, isError: tc.status === 'error', isCancelled: tc.status === 'cancelled' }
+  if (tc.tool === 'browser.navigate' || tc.tool === 'browser_navigate') {
+    return delegationSlotted(callId, inlineEvents, (
+      <BrowserNavigateBlock key={callId} toolName={tc.tool} args={(tc.params ?? {}) as { url?: string }} result={tc.result} {...outcome} />
+    ))
+  }
+  if (tc.tool === 'create_email_draft' || tc.tool === 'create-email-draft') {
+    return delegationSlotted(callId, inlineEvents, (
+      <Suspense key={callId} fallback={null}>
+        <LazyDraftLinkBlock toolName={tc.tool} args={(tc.params ?? {}) as { to?: string; subject?: string }} result={tc.result} {...outcome} />
+      </Suspense>
+    ))
+  }
+  return null
 }
 
 interface HistoricalToolCallArgs {
@@ -241,6 +268,8 @@ function renderSavedToolCall({
       />
     ))
   }
+  const card = renderSavedCardReplay(tc, callId, inlineEvents, running)
+  if (card !== null) return card
   // write/edit/append: the live FileOpBlock row (code-reviewer C2).
   if (isFileOpToolName(tc.tool)) return renderFileOpReplay(tc, callId, inlineEvents, verboseChatEnabled, running)
   if (tc.tool === 'read_file' || tc.tool === 'file.read') {

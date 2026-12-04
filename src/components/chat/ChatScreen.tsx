@@ -29,6 +29,7 @@ import { ProviderWaitingIndicator } from './ProviderWaitingIndicator'
 import { ProviderHelperRows } from './ProviderHelperRows'
 import { useNoticeClock } from './useNoticeClock'
 import { GoalIndicator } from './GoalIndicator'
+import { ChatColumn } from './ChatColumn'
 import { GoalPillTray } from './GoalPillTray'
 import { AskUserQuestionThreadTail } from './AskUserQuestionCard'
 import { SecretRequestThreadTail } from './SecretRequestCard'
@@ -60,7 +61,7 @@ import {
   splitAnchoredDelegationEvents,
   type DelegationPlacementMessage,
 } from '@/lib/delegationEventPlacement'
-import { DelegationEventLineList, DelegationInlineProvider, DelegationLiveTail, DelegationToolGroup, useClaimedCallIds } from './DelegationEventLine'
+import { DelegationEventLineColumn, DelegationInlineProvider, DelegationLiveTail, DelegationToolGroup, useClaimedCallIds } from './DelegationEventLine'
 import { isGoalRecordEmpty } from '@/lib/goalSetupState'
 import { messageSetsGoal } from '@/lib/goalCommandMessage'
 import { getMessageStatusSuffix } from '@/lib/truncation'
@@ -1315,14 +1316,17 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
             AssistantUI render. */}
         {message.role === 'assistant' && <TurnEffortNote effort={message.effort} />}
         {message.role === 'assistant' && <ModelFooter model={message.model} effort={message.effort} turnReasoningTokens={message.turnReasoningTokens} />}
-        {liveRow && <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />}
       </div>
     </article>
   )
+  // #2059 F07: the still-working line and the helper lines after the reply
+  // are notices — they sit in the composer's column after the row, not in
+  // the reply's own (wider) column.
   return (
     <>
       {row}
-      <DelegationEventLineList events={delegationSplit.trailing} />
+      {liveRow && <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />}
+      <DelegationEventLineColumn events={delegationSplit.trailing} />
     </>
   )
 })
@@ -1536,85 +1540,89 @@ export function AssistantMessage() {
   const isTerminalEmpty = !isRunning && isEmptyContent && !isInterrupted && storeMsg?.status !== 'error'
 
   return (
-    <MessagePrimitive.Root
-      data-testid="assistant-message"
-      data-message-id={message.id}
-      {...assistantRowCorrelationAttributes(storeMsg)}
-      data-status={message.status?.type ?? 'complete'}
-      className="group flex gap-[var(--space-2-5)] px-[var(--space-3)] py-[var(--space-2-5)]"
-    >
-      <div className="flex flex-col gap-[var(--space-1)] max-w-[85%] min-w-0 flex-1">
-        {agentDisplayName && (
-          // Founder UI feedback 2026-10-11: same label as the settled rows —
-          // small agent mark beside the name, no status word.
-          <AgentReplyLabel agent={agent} name={agentDisplayName} header={null} />
-        )}
-        <div className="text-[length:var(--type-body-compact-size)] leading-relaxed text-[var(--color-secondary)]">
-          {!showEmptyPlaceholder && !isTerminalEmpty && (
-            <>
-              {/* Media (screenshots, files) renders BEFORE the parts so the image
-                  shows directly under the tool-call pill that produced it, with
-                  streamed assistant text appearing below the image. Without this
-                  order the image gets pinned to the bottom of the bubble while
-                  new text streams above it — visually disconnecting the
-                  screenshot from the "Here's your screenshot…" caption. */}
-              <InlineMedia />
-              {/* Use components prop so AssistantUI can inject registered tool UIs
-                  (from makeAssistantToolUI) automatically by tool name. Unregistered
-                  tools fall through to FallbackToolUI (generic JSON badge). */}
-              <MessagePrimitive.Parts
-                components={{
-                  Text: AssistantTextPart,
-                  ToolGroup: DelegationToolGroup,
-                  tools: {
-                    Fallback: FallbackToolUI as unknown as import('@assistant-ui/react').ToolCallMessagePartComponent,
-                  },
-                }}
-              />
-            </>
+    <>
+      <MessagePrimitive.Root
+        data-testid="assistant-message"
+        data-message-id={message.id}
+        {...assistantRowCorrelationAttributes(storeMsg)}
+        data-status={message.status?.type ?? 'complete'}
+        className="group flex gap-[var(--space-2-5)] px-[var(--space-3)] py-[var(--space-2-5)]"
+      >
+        <div className="flex flex-col gap-[var(--space-1)] max-w-[85%] min-w-0 flex-1">
+          {agentDisplayName && (
+            // Founder UI feedback 2026-10-11: same label as the settled rows —
+            // small agent mark beside the name, no status word.
+            <AgentReplyLabel agent={agent} name={agentDisplayName} header={null} />
           )}
-          {/* One mount point before and after the first visible token/tool.
-              Text can appear above it without reselecting the fixed phrase
-              or restarting the synchronized icon/text animation clocks. */}
-          {!isTerminalEmpty && <InlineThinkingIndicator agentId={messageAgentId ?? null} />}
-        </div>
+          <div className="text-[length:var(--type-body-compact-size)] leading-relaxed text-[var(--color-secondary)]">
+            {!showEmptyPlaceholder && !isTerminalEmpty && (
+              <>
+                {/* Media (screenshots, files) renders BEFORE the parts so the image
+                    shows directly under the tool-call pill that produced it, with
+                    streamed assistant text appearing below the image. Without this
+                    order the image gets pinned to the bottom of the bubble while
+                    new text streams above it — visually disconnecting the
+                    screenshot from the "Here's your screenshot…" caption. */}
+                <InlineMedia />
+                {/* Use components prop so AssistantUI can inject registered tool UIs
+                    (from makeAssistantToolUI) automatically by tool name. Unregistered
+                    tools fall through to FallbackToolUI (generic JSON badge). */}
+                <MessagePrimitive.Parts
+                  components={{
+                    Text: AssistantTextPart,
+                    ToolGroup: DelegationToolGroup,
+                    tools: {
+                      Fallback: FallbackToolUI as unknown as import('@assistant-ui/react').ToolCallMessagePartComponent,
+                    },
+                  }}
+                />
+              </>
+            )}
+            {/* One mount point before and after the first visible token/tool.
+                Text can appear above it without reselecting the fixed phrase
+                or restarting the synchronized icon/text animation clocks. */}
+            {!isTerminalEmpty && <InlineThinkingIndicator agentId={messageAgentId ?? null} />}
+          </div>
 
-        {/* Action bar — Copy + Retry buttons, always visible at reduced opacity.
-            Suppressed while showEmptyPlaceholder (D-fix): nothing has streamed
-            in yet, so there is nothing to copy or retry. Also suppressed for
-            the terminal-empty variant (isTerminalEmpty): the turn is over
-            and there is still nothing to copy or retry. */}
-        {!showEmptyPlaceholder && !isTerminalEmpty && (
-          <ActionBarPrimitive.Root className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
-            <ActionBarPrimitive.Copy asChild>
-              <Button
-                variant="ghost"
-                aria-label="Copy message"
-                className="h-auto gap-[var(--space-1)] px-[var(--space-2)] py-[var(--space-1)] rounded font-[var(--font-weight-regular)] text-[length:var(--type-caption-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] hover:bg-[var(--color-surface-2)]"
-                title="Copy message"
-              >
-                <AuiIf condition={(s) => s.message.isCopied}>
-                  <Check size={11} weight="bold" className="text-[var(--color-success)]" />
-                  <span>Copied!</span>
-                </AuiIf>
-                <AuiIf condition={(s) => !s.message.isCopied}>
-                  <Copy size={11} />
-                  <span>Copy</span>
-                </AuiIf>
-              </Button>
-            </ActionBarPrimitive.Copy>
-            <AssistantMessageRetryButton />
-          </ActionBarPrimitive.Root>
-        )}
-        {/* FR-21 / ADR-087 D1: status suffix — shown when the turn was
-            cancelled ("(interrupted)") or cut off at the provider's
-            output-token limit ("(cut off at the output limit)"). */}
-        {statusSuffix && (
-          <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
-        )}
-        <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />
-      </div>
-    </MessagePrimitive.Root>
+          {/* Action bar — Copy + Retry buttons, always visible at reduced opacity.
+              Suppressed while showEmptyPlaceholder (D-fix): nothing has streamed
+              in yet, so there is nothing to copy or retry. Also suppressed for
+              the terminal-empty variant (isTerminalEmpty): the turn is over
+              and there is still nothing to copy or retry. */}
+          {!showEmptyPlaceholder && !isTerminalEmpty && (
+            <ActionBarPrimitive.Root className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
+              <ActionBarPrimitive.Copy asChild>
+                <Button
+                  variant="ghost"
+                  aria-label="Copy message"
+                  className="h-auto gap-[var(--space-1)] px-[var(--space-2)] py-[var(--space-1)] rounded font-[var(--font-weight-regular)] text-[length:var(--type-caption-size)] text-[var(--color-muted)] hover:text-[var(--color-secondary)] hover:bg-[var(--color-surface-2)]"
+                  title="Copy message"
+                >
+                  <AuiIf condition={(s) => s.message.isCopied}>
+                    <Check size={11} weight="bold" className="text-[var(--color-success)]" />
+                    <span>Copied!</span>
+                  </AuiIf>
+                  <AuiIf condition={(s) => !s.message.isCopied}>
+                    <Copy size={11} />
+                    <span>Copy</span>
+                  </AuiIf>
+                </Button>
+              </ActionBarPrimitive.Copy>
+              <AssistantMessageRetryButton />
+            </ActionBarPrimitive.Root>
+          )}
+          {/* FR-21 / ADR-087 D1: status suffix — shown when the turn was
+              cancelled ("(interrupted)") or cut off at the provider's
+              output-token limit ("(cut off at the output limit)"). */}
+          {statusSuffix && (
+            <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic px-[var(--space-1)]">{statusSuffix}</span>
+          )}
+        </div>
+      </MessagePrimitive.Root>
+      {/* #2059 F07: the still-working line is a notice in the composer's
+          column, after the reply rather than inside it. */}
+      <AssistantMessageConnectionStatus messageId={message.id} agentName={agentDisplayName ?? 'Omnipus'} />
+    </>
   )
 }
 
@@ -1752,15 +1760,18 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
           session detail) is the only grounds for "Agent removed"; a confirmed
           404 from the history read proves only that the CHAT is gone, so the
           copy says exactly that — not "Agent removed". */}
+      {/* #2059 F07: in the shared chat column (ChatColumn), not a pane-wide strip. */}
       {(agentRemoved || sessionGone) && (
-        <div
-          data-testid="agent-removed-banner"
-          className="px-[var(--space-3)] py-[var(--space-2)] bg-[var(--color-error)]/10 border-b border-[var(--color-error)]/20 flex items-center gap-[var(--space-2)]"
-        >
-          <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] flex-1">
-            {agentRemoved ? 'Agent removed — this session is read-only' : 'This chat no longer exists'}
-          </span>
-        </div>
+        <ChatColumn spacing="banner">
+          <div
+            data-testid="agent-removed-banner"
+            className="px-[var(--space-3)] py-[var(--space-2)] rounded-md bg-[var(--color-error)]/10 border border-[var(--color-error)]/20 flex items-center gap-[var(--space-2)]"
+          >
+            <span className="text-[length:var(--type-utility-xs-size)] text-[var(--color-error)] flex-1">
+              {agentRemoved ? 'Agent removed — this session is read-only' : 'This chat no longer exists'}
+            </span>
+          </div>
+        </ChatColumn>
       )}
 
       {/* #1449 D13 (founder 2026-10-28): the chat's own chrome — the kind
@@ -1791,14 +1802,19 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
             <VirtualizedMessageList key={activeSessionId ?? '__none'} messages={displayMessages} liteMode={liteMode} agentName={activeAgentName} openFailed={historyRead.isError} />
           )}
 
-          <ChatConnectionNotice />
-          <RestartInterruptedNotice />
+          {/* #2059 F07: every notice between the list and the composer sits in
+              the composer's own centred column (ChatColumn), so its edges line
+              up with the composer card instead of the whole chat pane. */}
+          <ChatColumn>
+            <ChatConnectionNotice />
+            <RestartInterruptedNotice />
+          </ChatColumn>
 
           {/* Rate-limit indicator — shown above composer. Tool-approval requests
               (including `bash`) are handled by the app-wide ToolApprovalModal
               in L1 stage 1, the inline ToolApprovalPanel later (ADR-036 §3.4 retired the dedicated exec-only approval flow). */}
           {rateLimitEvent && (
-            <div className="px-[var(--space-3)] space-y-[var(--space-2)] pb-[var(--space-2)]">
+            <ChatColumn spacing="stack">
               <RateLimitIndicator
                 scope={rateLimitEvent.scope}
                 resource={rateLimitEvent.resource}
@@ -1807,7 +1823,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 tool={rateLimitEvent.tool}
                 onDismiss={clearRateLimitEvent}
               />
-            </div>
+            </ChatColumn>
           )}
 
           {/* Provider failover-chain indicator — provider-messages spec §8:
@@ -1815,7 +1831,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               the own-limiter indicator. Parent-level removal only — no
               dismiss control; Stop is the chain's only early exit. */}
           {providerRetryEvent && isStreaming && (
-            <div className="px-[var(--space-3)] pb-[var(--space-2)]">
+            <ChatColumn spacing="notice">
               <ProviderRetryIndicator
                 provider={providerRetryEvent.provider}
                 model={providerRetryEvent.model}
@@ -1828,7 +1844,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 previousProvider={providerRetryEvent.previousProvider}
                 previousModel={providerRetryEvent.previousModel}
               />
-            </div>
+            </ChatColumn>
           )}
 
           {/* Issues #1478/#1280 — the "model has gone quiet" notice: the
@@ -1837,7 +1853,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               gate removes it with the turn. No dismiss control — Stop stays
               available the whole time (docs/troubleshooting.md). */}
           {providerStatusEvent && isStreaming && (
-            <div className="px-[var(--space-3)] pb-[var(--space-2)]">
+            <ChatColumn spacing="notice">
               <ProviderWaitingIndicator
                 silentSince={providerStatusEvent.silentSince}
                 sentAt={ownWaitingClock?.sentAt ?? providerStatusEvent.sentAt}
@@ -1846,14 +1862,16 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 attempt={providerStatusEvent.attempt}
                 maxAttempts={providerStatusEvent.maxAttempts}
               />
-            </div>
+            </ChatColumn>
           )}
 
           {/* #1537 — named helper rows: one per helper turn whose model is
               retrying, silent or just recovered, below the chat's own
               notices. NOT gated on isStreaming: the main chat shows them
               while idle too (FR-005). One polite live region (FR-010). */}
-          <ProviderHelperRows rows={providerHelperRows} clock={providerServerClock} />
+          <ChatColumn>
+            <ProviderHelperRows rows={providerHelperRows} clock={providerServerClock} />
+          </ChatColumn>
 
 
           {/* Goal/loop indicator — ADR-049 D6/US-12/SD-C9: the goal pill was
@@ -1862,9 +1880,9 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               goalStatus=null so GoalIndicator's goal branch is dormant.
               GoalIndicator renders nothing when loopStatus is also absent. */}
           {loopStatus && (
-            <div className="px-[var(--space-3)] space-y-[var(--space-2)] pb-[var(--space-2)]">
+            <ChatColumn spacing="stack">
               <GoalIndicator goalStatus={null} loopStatus={loopStatus} />
-            </div>
+            </ChatColumn>
           )}
 
           {/* Goal echo / amendment cards — ADR-053 FE-8: the compiled goal is
@@ -1911,9 +1929,11 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 composer interaction (each pill re-enables pointer events). */}
             <GoalPillTray />
             {/* No gradient fade here: it painted the container's top edge (founder feedback 2026-10-11 p5; ChatScreen.composer-topedge.test.tsx). */}
-            <div className="w-full max-w-3xl mx-auto px-[var(--space-3)] pt-[var(--space-2)] pb-[max(var(--space-2),env(safe-area-inset-bottom,var(--space-0)))]">
-              <OmnipusComposer agentRemoved={agentRemoved || sessionGone} />
-            </div>
+            <ChatColumn>
+              <div className="pt-[var(--space-2)] pb-[max(var(--space-2),env(safe-area-inset-bottom,var(--space-0)))]">
+                <OmnipusComposer agentRemoved={agentRemoved || sessionGone} />
+              </div>
+            </ChatColumn>
           </div>
         </ThreadPrimitive.Root>
     </div>
