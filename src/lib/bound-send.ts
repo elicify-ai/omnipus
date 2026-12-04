@@ -42,6 +42,12 @@ import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
 import { createForNewChat, resetNewChatCreations } from '@/lib/new-chat-creation'
 import { runningTurnId } from '@/lib/running-turn-id'
 import {
+  forgetAllAssertedWorkspaceSends,
+  forgetAssertedWorkspaceMessage,
+  forgetAssertedWorkspaceSend,
+  noteAssertedWorkspaceSend,
+} from '@/lib/asserted-workspace-refusal'
+import {
   NO_CHAT_KEY,
   addUnsentItem,
   canonical,
@@ -294,6 +300,8 @@ function localCheck(sub: Submission): boolean {
  * awaited, the whole pipeline run synchronously in the caller's step.
  */
 export function sendBound(sub: Submission): Promise<void> {
+  // A new send to a chat ends any earlier asserted send's claim on a refusal.
+  if (sub.target) forgetAssertedWorkspaceSend(sub.target)
   if (!localCheck(sub)) {
     logDiagnostic('boundSendLocalCheckRefused', { path: sub.path, originKind: sub.origin.kind })
     restoreSubmission(sub, SEND_TEXT.pageError)
@@ -428,6 +436,8 @@ function deliver(sub: Submission, target: string | null, files: DraftFile[]): vo
   }
   const bound = target === sub.target ? sub : Object.freeze({ ...sub, target })
   sentMessages.set(sub.clientMessageId, { submission: bound, files })
+  // Only now does the message go on the wire.
+  if (target && sub.assertedWorkspaceId) noteAssertedWorkspaceSend(target, sub.clientMessageId)
   useChatStore.getState().sendMessage(sub.text, {
     submission: bound,
     clientMessageId: sub.clientMessageId,
@@ -700,16 +710,25 @@ export function observeBoundSendFrame(frame: ServerFrame): void {
       if (frame.session_id) dropUnreconciled(frame.session_id)
       return
     case 'done':
-      if (frame.session_id) clearNotStopped(frame.session_id)
+      if (frame.session_id) {
+        clearNotStopped(frame.session_id)
+        forgetAssertedWorkspaceSend(frame.session_id)
+      }
       return
     case 'message_status':
       // 4.4.3 "accepted send -> submission dropped": the server took the
       // message past its binding check, so no refusal can follow. A failed
       // status keeps the submission: Retry still needs its stored identity.
-      if (frame.state !== 'failed') sentMessages.delete(frame.client_message_id)
+      if (frame.state !== 'failed') {
+        sentMessages.delete(frame.client_message_id)
+        forgetAssertedWorkspaceMessage(frame.client_message_id)
+      }
       return
     case 'session_started':
-      if (frame.client_message_id) sentMessages.delete(frame.client_message_id)
+      if (frame.client_message_id) {
+        sentMessages.delete(frame.client_message_id)
+        forgetAssertedWorkspaceMessage(frame.client_message_id)
+      }
       return
     case 'error': {
       if (!frame.session_id) return
@@ -764,6 +783,7 @@ export function resetBoundSendForSignOut(): void {
   chains.clear()
   resetNewChatCreations()
   sentMessages.clear()
+  forgetAllAssertedWorkspaceSends()
 }
 
 /** The open chat's typed text, written by a non-composer writer (slash adapter). */
