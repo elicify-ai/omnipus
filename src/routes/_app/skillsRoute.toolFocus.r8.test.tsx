@@ -20,7 +20,6 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { routeTree } from '@/routeTree.gen'
-import { useUiStore } from '@/store/ui'
 import { jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 // The read model a fixed server answers (V-1's complete `policies`), so the
