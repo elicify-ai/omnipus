@@ -40,11 +40,19 @@ describe('§11.3/D84 — the browser↔server loss line', () => {
     expect(container.textContent).toContain("Your device isn't connected to the internet. This page reconnects on its own when it's back — your messages and your agents' work are kept.")
   })
 
-  it('neither surface claims the agents keep working — D84 removes the baseline sentence (VS-5)', () => {
+  it('neither surface claims the agents keep working — D84 removes the baseline sentence from the visible text AND every accessible name (VS-5: "not used on either surface", tooltips included)', () => {
     for (const state of ['unreachable', 'offline'] as const) {
       const { container } = render(<ChatConnectionStatusLine state={state} />)
       expect(container.textContent).not.toContain('keep working')
       expect(container.textContent).not.toContain('agents keep')
+      // The sentence survives in attributes even when the visible copy is
+      // fixed: tooltips and labels feed the accessible name. Sweep every
+      // aria-label / title in the rendered surface.
+      for (const el of Array.from(container.querySelectorAll('[aria-label], [title]'))) {
+        const name = el.getAttribute('aria-label') ?? el.getAttribute('title') ?? ''
+        expect(name, `${el.tagName}[${state}] accessible name`).not.toContain('keep working')
+        expect(name, `${el.tagName}[${state}] accessible name`).not.toContain('agents keep')
+      }
     }
   })
 

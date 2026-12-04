@@ -172,6 +172,9 @@ describe('Stop outcomes arrive as system lines in their chat, never as centre en
 
         // S-117: no stop_notice row in GET /notifications — the reload list is
         // empty for every Stop outcome, and hydrating it keeps the centre empty.
+        // Fixture-shape pin: this asserts the CAPTURED fixture (spec-derived
+        // until the Go capture pairs it at GREEN) carries an empty list; the
+        // implementation teeth are the hydrate + order asserts that follow.
         const reload = NotificationList.parse(inputs.lists[name as keyof typeof inputs.lists])
         expect(reload.items).toHaveLength(0)
         act(() => useNotificationsStore.getState().hydrate(reload))
@@ -217,6 +220,9 @@ describe('Stop outcomes arrive as system lines in their chat, never as centre en
     beginReply(OWNER, 'no-op-live-turn')
     const before = replyState(OWNER)
     for (const name of ['approved_zero', 'no_recipient', 'latch_no_session'] as const) {
+      // Fixture-shape pin (DS-STOP rows): these outcomes capture NO line — the
+      // file's keys must stay empty arrays. The behaviour teeth are the
+      // silence asserts below.
       expect(inputs.cases[name]).toStrictEqual([])
       for (const raw of inputs.cases[name]) deliver(raw)
     }

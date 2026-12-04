@@ -51,8 +51,11 @@ import { Message, Notification, NotificationCreatedFrame } from '@/lib/api/gener
 // ── Shared fixture atoms (values from §13.2's N2 lines and §7.5) ───────────
 
 const HISTORY_ORIGIN = {
-  // HistoryEntryOrigin.position: exactly hp1_ + 43 chars of [A-Za-z0-9_-] (47 total).
-  position: 'hp1_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG',
+  // HistoryEntryOrigin.position: exactly hp1_ + 43 chars of [A-Za-z0-9_-]
+  // (47 total); the final character is from the canonical base64url set
+  // [AEIMQUYcgkosw048] (historyPosition, src/lib/api/history-validation.ts),
+  // so this fixture also passes the stricter semantic check, not just Zod.
+  position: 'hp1_abcdefghijklmnopqrstuvwxyz0123456789ABCD048',
 }
 
 const systemLine = {
@@ -99,7 +102,7 @@ describe('T-48 Zod: SystemLine wire content', () => {
     expect(SystemLine.safeParse({ ...systemLine, min_level: 'debug' }).success).toBe(false)
   })
 
-  it('text is required finished wording: empty rejected, over the shared 1…4,096 sentence cap rejected', () => {
+  it('text is required finished wording: empty rejected, over the shared 1…4,096 sentence cap rejected (cap schema-derived: §7.4 states 1…4,096 for the §7.4 frame texts; the SystemLine text cap comes from the generated schema)', () => {
     expect(SystemLine.safeParse({ ...systemLine, text: '' }).success).toBe(false)
     expect(SystemLine.safeParse({ ...systemLine, text: 'x'.repeat(4097) }).success).toBe(false)
   })
@@ -148,7 +151,7 @@ describe('T-48 Zod: SystemLineFrame transport', () => {
     ).toBe(false)
   })
 
-  it('negative: an over-length session_id is invalid', () => {
+  it('negative: an over-length session_id is invalid (schema-derived: the 255-character cap comes from the generated schema; the spec does not state it)', () => {
     expect(
       WsFrame.safeParse({ type: 'system_line', session_id: 's'.repeat(256), seq: 1, line: systemLine }).success,
     ).toBe(false)
@@ -188,9 +191,14 @@ describe('T-48 Zod: ProviderRetryFrame', () => {
     expect(WsFrame.safeParse({ ...retryFrame, provider_says: 'x'.repeat(2000) }).success).toBe(true)
   })
 
-  it('attempt is the upcoming attempt number — a retry frame exists only after a failed attempt (§13.2 N2: attempt 2 of 5)', () => {
+  it('attempt is the upcoming attempt number — a retry frame exists only after a failed attempt (§13.2 N2: attempt 2 of 5; the minimum-2 bound itself is schema-derived)', () => {
     expect(WsFrame.safeParse({ ...retryFrame, attempt: 1 }).success).toBe(false)
     expect(WsFrame.safeParse({ ...retryFrame, attempt: 2 }).success).toBe(true)
+  })
+
+  it('http_status is an optional number on the retry frame (§7.4: "optional reason, http_status, provider_says")', () => {
+    expect(WsFrame.safeParse({ ...retryFrame, http_status: 503 }).success).toBe(true)
+    expect(WsFrame.safeParse({ ...retryFrame, http_status: '503' }).success).toBe(false)
   })
 })
 
@@ -218,6 +226,15 @@ describe('T-48 Zod: ProviderFallbackFrame and ProviderFallbackNote', () => {
 
   it('negative: an unknown unavailable_code is invalid', () => {
     expect(WsFrame.safeParse({ ...fallbackFrame, unavailable_code: 'model_gone' }).success).toBe(false)
+  })
+
+  it('provider_says and failure_class are optional on the live fallback frame (§7.4: "optional provider_says/failure_class")', () => {
+    expect(WsFrame.safeParse({
+      ...fallbackFrame,
+      provider_says: 'No route found for openrouter/example-nonexistent',
+      failure_class: 'api',
+    }).success).toBe(true)
+    expect(WsFrame.safeParse({ ...fallbackFrame, failure_class: 'provider' }).success).toBe(false)
   })
 
   it('positive: the replay note carries the persisted message verbatim with the new replay fields', () => {
@@ -281,6 +298,11 @@ describe('T-48 Zod: LLMError live and persisted fields', () => {
 
   it('provider_says over 2,000 bytes is invalid (§7.4 cap)', () => {
     expect(WsFrame.safeParse({ type: 'error', session_id: 'sess-e', message: 'x', payload: { llm_error: { ...llmError, provider_says: 'x'.repeat(2001) } } }).success).toBe(false)
+  })
+
+  it('facts.http_status is an optional number (§7.4: "facts.http_status + facts.host ≤ 253")', () => {
+    expect(WsFrame.safeParse({ type: 'error', session_id: 'sess-e', message: 'x', payload: { llm_error: { ...llmError, facts: { ...llmError.facts, http_status: 402 } } } }).success).toBe(true)
+    expect(WsFrame.safeParse({ type: 'error', session_id: 'sess-e', message: 'x', payload: { llm_error: { ...llmError, facts: { ...llmError.facts, http_status: '402' } } } }).success).toBe(false)
   })
 
   it('the replay error twin carries the four persisted fields', () => {
@@ -350,6 +372,11 @@ describe('T-48 Zod: Message.system_subtype gains system_line', () => {
 
   it('negative: an unknown system_subtype is invalid', () => {
     expect(Message.safeParse({ ...baseMessage, system_subtype: 'carrier_pigeon' }).success).toBe(false)
+  })
+
+  it('the persisted provider_says and failure_class ride the REST message projection (§7.4 persisted-field list)', () => {
+    expect(Message.safeParse({ ...baseMessage, provider_says: 'Insufficient balance', failure_class: 'api' }).success).toBe(true)
+    expect(Message.safeParse({ ...baseMessage, failure_class: 'provider' }).success).toBe(false)
   })
 })
 

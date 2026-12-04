@@ -65,3 +65,39 @@ describe('§12.1 — the Detail level setting lives in the per-device chat prefe
     expect(seen).toStrictEqual(['verbose'])
   })
 })
+
+// CA ca87a27 (4 Dec 00:47Z, conditions 1-3 binding) + 7d8aca2 (G2): the old
+// verboseChatEnabled is DERIVED ONLY from the detail level — no stored value,
+// no setter, no second source of truth — and there is NO migration: a browser
+// with the old key saved starts at the default level and no code reads, moves
+// or deletes the old key (greenfield rule; side D chooses the unread
+// mechanism — a fresh key or version reset; a custom merge stripping the key
+// is forbidden upgrade code). Derived: verbose ⇔ the level is verbose or
+// debug (Debug shows everything Verbose shows).
+describe('CA ca87a27/7d8aca2 — verboseChatEnabled is derived from the detail level', () => {
+  it.each(['normal', 'verbose', 'debug'] as const)('%s derives verboseChatEnabled %s', (level) => {
+    act(() => useChatPreferencesStore.getState().setDetailLevel(level))
+    expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(level !== 'normal')
+  })
+
+  it('no setter survives: setVerboseChatEnabled and toggleVerboseChatEnabled are gone (ca87a27 condition 2)', () => {
+    const state = useChatPreferencesStore.getState() as Record<string, unknown>
+    expect('setVerboseChatEnabled' in state).toBe(false)
+    expect('toggleVerboseChatEnabled' in state).toBe(false)
+  })
+
+  it('nothing verbose-shaped persists: a saved payload carries the level and NO verboseChatEnabled key (ca87a27 condition 2)', async () => {
+    act(() => useChatPreferencesStore.getState().setDetailLevel('verbose'))
+    await Promise.resolve()
+    const persisted = JSON.parse(localStorage.getItem(STORAGE_KEY) as string).state
+    expect(persisted.detailLevel).toBe('verbose')
+    expect('verboseChatEnabled' in persisted).toBe(false)
+  })
+
+  it('no migration, no leak: a stored verboseChatEnabled: true leaves the state field DERIVED (false at the default level), never the stored true (7d8aca2)', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ state: { verboseChatEnabled: true }, version: 0 }))
+    await act(() => useChatPreferencesStore.persist.rehydrate())
+    expect(useChatPreferencesStore.getState().detailLevel).toBe('normal')
+    expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(false)
+  })
+})

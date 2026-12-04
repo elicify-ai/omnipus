@@ -19,10 +19,20 @@
 // Oracles: docs/internal/specs/notifications-spec.md §7.4 R2-MAJ-006, §11.2
 // retry row, §13.2 N2 lines ("Retry rows show the server's `text` followed by
 // the one fixed retry clause … no server text contains a countdown"), §11.1
-// announcements (once per new retry attempt; the countdown is never
-// announced — the existing MAJ-016 live-region contract, kept).
+// announcements (line 949: a live line is announced once when it appears and
+// once per new retry attempt — "the existing ProviderRetryIndicator
+// once-per-attempt live region is kept"; the countdown is never announced).
+// OPEN CA QUESTION (CHECK F1 last bullet): the kept MAJ-016 region freezes the
+// full line INCLUDING the at-start mm:ss; §11.1's last clause read literally
+// bans the countdown from the announcement. This file pins the KEPT contract
+// (frozen full line once per attempt) — a one-line CA ruling decides; the
+// assertion is passable against the reference build either way.
+//
+// The component reads Date.now() internally, so every render test runs under
+// fake timers pinned to the frame's receipt instant; the pure-function tests
+// pass an explicit `at` and need no clock.
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import { ProviderRetryIndicator, providerRetryLineAt, formatRetryCountdown } from './ProviderRetryIndicator'
 
@@ -78,9 +88,15 @@ describe('§7.4 R2-MAJ-006 — the composed retry line', () => {
     expect(lineText).toContain('Retrying in 0:01 (attempt 2 of 5)…')
   })
 
-  it('skew-corrected: a client clock 30 s fast still shows 0:08 (retry_at − (sent_at + client-elapsed))', () => {
-    const fastClientNow = Date.parse(RECEIVED_AT) + 30_000
-    const lineText = providerRetryLineAt(props(), fastClientNow)
+  it('skew-corrected: a client clock 30 s fast still shows the server\'s 8 s wait (§7.4 "today\'s skew-corrected rule": the countdown comes from retry_at and sent_at, and client-elapsed is measured on the client clock — clocks are never compared across)', () => {
+    // Skew model: the frame ARRIVED when the client's fast clock already read
+    // 30 s past sent_at — received_at is that client-clock reading. The
+    // renderer runs at that same receipt instant (client-elapsed = 0), so the
+    // wait is the server-stamp difference retry_at − sent_at = 8 s. The old
+    // fixture modelled 30 s of genuine elapsed time instead of skew.
+    const receivedOnFastClock = new Date(Date.parse(SENT_AT) + 30_000).toISOString()
+    const nowOnFastClock = Date.parse(receivedOnFastClock)
+    const lineText = providerRetryLineAt(props({ receivedAt: receivedOnFastClock }), nowOnFastClock)
     expect(lineText).toContain('Retrying in 0:08 (attempt 2 of 5)…')
   })
 
@@ -96,15 +112,27 @@ describe('§7.4 R2-MAJ-006 — the composed retry line', () => {
     expect(formatRetryCountdown(0)).toBe('0:00')
   })
 
-  it('the frame text carries NO retry clause of its own — the browser would render it doubled if it did, so the composed line contains the clause exactly once at any text', () => {
+  it('the frame text carries NO retry clause of its own — the browser would render it doubled if it did, so the composed line contains the FIXED clause exactly once at any text', () => {
     const suspicious = 'Provider said "Retrying in 9:99".'
     const lineText = providerRetryLineAt(props({ text: suspicious }), Date.parse(SENT_AT))
     expect(lineText).toContain('Retrying in 0:08')
-    expect((lineText.match(/attempt/g) ?? []).length).toBe(1)
+    // The fixed clause is "Retrying in {m:ss} (attempt {n} of {max})…" — count
+    // THAT shape, not the bare word: the server text's own "Retrying in 9:99"
+    // lacks the attempt part and must not satisfy this count.
+    expect((lineText.match(/Retrying in \d+:\d\d \(attempt \d+ of \d+\)…/g) ?? []).length).toBe(1)
   })
 })
 
 describe('§7.4 R2-MAJ-006 — the rendered retry line and its announcements', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.parse(RECEIVED_AT))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
   it('renders the composed line; the live region announces the line once per attempt with the frame text (§11.1, MAJ-016 kept)', () => {
     const { container } = render(
       <ProviderRetryIndicator

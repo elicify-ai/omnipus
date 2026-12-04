@@ -44,6 +44,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { emptyHistoryFixture } from '../../../tests/chat-history-paging/empty-history'
+import { makeBucketMessages } from '@/store/chat/messages'
 
 const SID = 'system-line-render-sid'
 
@@ -52,7 +53,26 @@ function seedReply(turn: string | null) {
     useChatStore.setState((state) => ({
       sessionsById: {
         ...state.sessionsById,
-        [SID]: { ...emptyHistoryFixture(), activeTurnId: turn },
+        [SID]: {
+          ...emptyHistoryFixture(),
+          // Every field of the session bucket the store requires — spreading
+          // the history fixture alone misses messagesById / messageOrder /
+          // trimmedCount etc. and cannot typecheck (CHECK F2).
+          ...makeBucketMessages([]),
+          toolCalls: {},
+          toolCallOrder: [],
+          textAtToolCallStart: {},
+          isStreaming: false,
+          isReplaying: false,
+          replayCompletedForSession: null,
+          sessionTokens: 0,
+          sessionCost: 0,
+          rateLimitEvent: null,
+          lastUserMessageAt: null,
+          cancelStage: null,
+          lastReceivedEventTime: null,
+          activeTurnId: turn,
+        },
       },
     }))
   })
@@ -96,9 +116,23 @@ describe('§11.1 one renderer — the line-type table', () => {
   ] as const)('line_type %s renders the %s icon, the %s token and the "%s" accessible prefix', (lineType, icon, token, prefix) => {
     const { container } = renderLine({ line: line({ line_type: lineType, text: 'Example line.' }) })
     expect(container.querySelector(`[data-phosphor-icon="${icon}"]`)).not.toBeNull()
-    expect(container.innerHTML).toContain(token)
+    // The token is checked ON THE ELEMENT, not in the file's innerHTML: one
+    // shared class list carrying all five tokens would pass an innerHTML
+    // sweep (CHECK F8).
+    expect(container.querySelector('[data-line-type]')?.className).toContain(token)
     expect(screen.getByText(prefix)).not.toBeNull()
     expect(container.querySelector('[data-line-type]')?.getAttribute('data-line-type')).toBe(lineType)
+  })
+
+  it.each([
+    ['info', 'font-normal'],
+    ['warning', 'font-medium'],
+    ['error', 'font-semibold'],
+    ['resolved', 'font-normal'],
+    ['needs_you', 'font-semibold'],
+  ] as const)('line_type %s renders the §11.1 text weight (%s)', (lineType, weight) => {
+    const { container } = renderLine({ line: line({ line_type: lineType, text: 'Example line.' }) })
+    expect(container.querySelector('[data-line-type]')?.className).toContain(weight)
   })
 
   it('the line text renders once, as the server-authored final wording', () => {

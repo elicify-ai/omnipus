@@ -131,7 +131,7 @@ describe('§11.2 adapter — ErrorFrame/ReplayErrorFrame (turn ended in failure)
     expect(line!.text).toBe('The Judge could not conclude: its reason was recorded.')
   })
 
-  it('§11.4 item 4 negative: the own-limiter internal rate_limited row never renders as the main line', () => {
+  it('§11.2 RateLimitFrame row: the own limiter has its own carrier (RateLimitIndicator), so the adapter maps a rate_limited ErrorFrame by its code like any error row — the suppression is upstream, not here', () => {
     const internalRow = {
       type: 'error',
       session_id: 'sess-adapter',
@@ -145,9 +145,39 @@ describe('§11.2 adapter — ErrorFrame/ReplayErrorFrame (turn ended in failure)
         },
       },
     } as unknown as ErrorFrame
+    // The adapter maps an ErrorFrame by its CODE, like any error row — the
+    // own limiter's suppression lives upstream: §11.2 gives the limiter its
+    // own carrier (RateLimitFrame → RateLimitIndicator), so a plain
+    // provider rate_limited ErrorFrame still maps normally. The old
+    // assertion (.not.toBe) passed on empty text and pinned nothing.
     const line = carrierToSystemLine(internalRow)
-    expect(line!.text).not.toBe('rate limit: llm_calls_per_minute (retry after 30s)')
-    expect(line!.text).not.toContain('llm_calls_per_minute')
+    expect(line!.text).toBe('rate limit: llm_calls_per_minute (retry after 30s)')
+    expect(line!.line_type).toBe('warning')
+  })
+
+  it('every mapped line carries the §7.5 stable line_id — the id the de-dup and the in-place update key on (presence pinned; the per-carrier derivation is GREEN\'s table)', () => {
+    const line = carrierToSystemLine(errorFrame('network'))!
+    expect(typeof line.line_id).toBe('string')
+    expect(line.line_id.length).toBeGreaterThan(0)
+  })
+
+  it('§11.2 error row: provider_says and details ride the mapped line as component-props fields (the §7.5 component-props set the CA trim kept on the component)', () => {
+    const frame = errorFrame('http_status', {
+      payload: {
+        llm_error: {
+          code: 'http_status',
+          message: 'OpenRouter answered with an error.',
+          retryable: false,
+          message_assembled: true,
+          provider_says: 'Insufficient balance',
+          detail: 'http_status=402 request_id=req-1',
+          facts: { provider: 'OpenRouter', host: 'api.openrouter.ai' },
+        },
+      },
+    })
+    const line = carrierToSystemLine(frame)!
+    expect(line.provider_says).toBe('Insufficient balance')
+    expect(line.details).toBe('http_status=402 request_id=req-1')
   })
 })
 

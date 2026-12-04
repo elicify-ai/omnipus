@@ -63,7 +63,10 @@ const RECORD_LINE = {
 } as const
 
 const HISTORY_ORIGIN = {
-  position: 'hp1_abcdefghijklmnopqrstuvwxyz0123456789ABCD',
+  // HistoryEntryOrigin.position: exactly hp1_ + 43 chars of [A-Za-z0-9_-]
+  // (47 total); the last character is from the canonical base64url set
+  // [AEIMQUYcgkosw048] (historyPosition, src/lib/api/history-validation.ts).
+  position: 'hp1_abcdefghijklmnopqrstuvwxyz0123456789ABCD048',
 }
 
 function seedBucket(sid: string, seedMessages: ChatMessage[] = []): void {
@@ -162,9 +165,14 @@ describe('§7.5 SystemLineFrame store path', () => {
       line: { ...STOP_LINE, line_id: 'sl-stop-2', text: 'I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again.', replaces_line_id: 'sl-stop-1' },
     } as unknown as SystemLineFrame
     act(() => useChatStore.getState().handleFrame(replacement))
+    // In place, not delete-and-append: a line arriving AFTER the replaced one
+    // must still sort behind it. A delete-and-append implementation would put
+    // the replacement last ("sl-record-1" first) and fail this order.
+    act(() => useChatStore.getState().handleFrame(liveFrame(RECORD_LINE, 43)))
     const lines = getSystemLines(SID)
-    expect(lines).toHaveLength(1)
-    expect(lines[0].line_id).toBe('sl-stop-2')
+    expect(lines).toHaveLength(2)
+    expect(lines.map((l) => l.line_id)).toStrictEqual(['sl-stop-2', 'sl-record-1'])
+    expect(lines[0].text).toContain('I found nothing running to stop before the Stop request ran out of time')
     expect(lines[0].text).toContain('I found nothing running to stop')
   })
 
