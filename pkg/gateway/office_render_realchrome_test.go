@@ -131,10 +131,10 @@ func winCheckMustFail(t *testing.T, r *browser.OfficeRenderer, out, name, path s
 	require.Error(t, err, "%s must fail with a message, never produce pictures", name)
 	require.Nil(t, res)
 	require.NotEmpty(t, err.Error(), "the failure must carry a plain message")
-	// The failure must come from the file, not from a browser that never started
-	// (a first Windows run passed this check only because Chrome did not start).
-	require.NotContains(t, err.Error(), "the browser did not start", "%s: Chrome must start; only the file may be refused", name)
-	require.NotContains(t, err.Error(), "the render page did not open", "%s: the host page must open; only the file may be refused", name)
+	// Positive match: only the refusal of the file itself counts. A browser that
+	// never started, a timeout or a page-open error must stay red (a first
+	// Windows run passed this check only because Chrome did not start).
+	require.Contains(t, err.Error(), "the render page could not draw the file", "%s: only the file may be refused", name)
 	winCheckLog(t, out, fmt.Sprintf("W6 %s: failed as required: %v", name, err))
 }
 
