@@ -50,7 +50,12 @@ vi.mock('@/routes/authValidation', () => ({
 
 // Partial mock: the real flag machinery (setSignInCheckPending /
 // useSignInCheckPending) stays real so QueryErrorState's window-(b)
-// presentation is driven through the real subscription path.
+// presentation is driven through the real subscription path. The forceLogout
+// double also reproduces the real function's observable post-condition —
+// isForceLoggingOut() on — so QueryErrorState's window-(a) gate sees the
+// sign-out and the "no error page in between" assertion tests the SPEC's
+// coupling, not the mock's blindness; the real redirect/storage teardown
+// stays mocked out.
 vi.mock('@/lib/authLogout', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/authLogout')>()
   return {
@@ -59,6 +64,7 @@ vi.mock('@/lib/authLogout', async (importOriginal) => {
       if (mockForceLogout.mock.calls.length > 0) return
       mockForceLogout(...args)
     },
+    isForceLoggingOut: () => mockForceLogout.mock.calls.length > 0,
   }
 })
 
