@@ -20,7 +20,7 @@
 
 import { expect, test } from '@playwright/test'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
-import type { AboutResponse, AppState, ErrorResponse, VersionResponse, Workspace } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, ValidateTokenResponse, VersionResponse, Workspace } from '../../src/lib/api/generated/openapi-types'
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } })
 test.describe.configure({ retries: 0 })
@@ -148,6 +148,9 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
         body = { ...preferencesPayload(), revision: 8 }
       } else if (method === 'GET') {
         switch (path) {
+          case '/api/v1/auth/validate':
+            body = { username: 'admin' } satisfies ValidateTokenResponse
+            break
           case '/api/v1/state':
             body = { onboarding_complete: true, identity: { mode: 'platform', edition: 'hosted', signed_in: true } } satisfies AppState
             break

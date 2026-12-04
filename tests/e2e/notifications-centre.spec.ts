@@ -25,6 +25,7 @@ import type {
   AppState,
   ErrorResponse,
   NotificationList,
+  ValidateTokenResponse,
   VersionResponse,
 } from '../../src/lib/api/generated/openapi-types'
 
@@ -193,6 +194,9 @@ test('the notification centre: entry, filter, navigation, delete, clear all', as
         body = ''
       } else if (method === 'GET') {
         switch (path) {
+          case '/api/v1/auth/validate':
+            body = { username: 'admin' } satisfies ValidateTokenResponse
+            break
           case '/api/v1/state':
             body = { onboarding_complete: true, identity: { mode: 'platform', edition: 'hosted', signed_in: true } } satisfies AppState
             break

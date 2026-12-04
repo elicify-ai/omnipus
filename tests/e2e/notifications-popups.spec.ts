@@ -21,7 +21,7 @@
 
 import { expect, test } from '@playwright/test'
 import { getFreePort, startGateway, stopGateway, type GatewayHandle } from './setup'
-import type { AboutResponse, AppState, ErrorResponse, NotificationList, VersionResponse } from '../../src/lib/api/generated/openapi-types'
+import type { AboutResponse, AppState, ErrorResponse, NotificationList, ValidateTokenResponse, VersionResponse } from '../../src/lib/api/generated/openapi-types'
 import type { NotificationCreatedFrame } from '../../src/lib/api/generated/asyncapi-types'
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } })
@@ -108,6 +108,9 @@ test('pop-ups: show on created, Dismiss, no pop without popup:true, sticky error
       let status = 200
       if (method === 'GET') {
         switch (path) {
+          case '/api/v1/auth/validate':
+            body = { username: 'admin' } satisfies ValidateTokenResponse
+            break
           case '/api/v1/state':
             body = { onboarding_complete: true, identity: { mode: 'platform', edition: 'hosted', signed_in: true } } satisfies AppState
             break
