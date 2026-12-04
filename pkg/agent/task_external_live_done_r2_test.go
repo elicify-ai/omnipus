@@ -16,8 +16,10 @@ package agent
 // + Finalize counting, turn_test.go precedent). The streamer double is MINE:
 // shared mocks are never extended.
 //
-// Red proof protocol: each test FAILS on 3a056d1ed^ (no done emission on the
-// parent) and PASSES on 9fc9e8118.
+// Red proof protocol: T2/T3/T4/T7 FAIL on 3a056d1ed^ (the parent emits no
+// done at all — the finalize-count assertion is the red), and PASSES on
+// 9fc9e8118. T6 and T8 are guard legs that pass at the parent for want of
+// any done (they pin the suppression and no-chat branches at the head).
 import (
 	"context"
 	"os"
@@ -26,8 +28,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/agent/runner/runnertest"
 	"github.com/elicify-ai/omnipus/pkg/agent/runner"
+	"github.com/elicify-ai/omnipus/pkg/agent/runner/runnertest"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/stretchr/testify/require"
@@ -59,11 +61,15 @@ func (c *r2DoneCapture) Finalize(_ context.Context, id string) error {
 var _ bus.Streamer = (*r2DoneCapture)(nil)
 
 // runExternalTaskToActive launches a real external-CLI task whose fake driver
-// HOLDS the run open and returns the fixtures plus the run's session id with
-// its active turnState, so the test binds its capture before the turn ends.
-// MaxAttempts is pinned to 1 (ADR-086 raised the default to 20): a no-marker
-// failure must not retry for the whole deadline.
-func runExternalTaskToActive(t *testing.T) (*AgentLoop, *task.Task, *runnertest.FakeRunner, string) {
+// HOLDS the run open and returns the fixtures plus the run's TWO keys: the
+// active-turn registry key (taskTurnSessionKey — the (agent, task) key the
+// run registers its turnState under; task_executor_run.go is explicit that
+// getActiveTurnState on the durable SessionID is unconditionally nil for the
+// whole run) and the run's durable session id (what the transcript and the
+// session lifecycle record are addressed by). The test binds its capture
+// before the turn ends. MaxAttempts is pinned to 1 (ADR-086 raised the
+// default to 20): a no-marker failure must not retry for the whole deadline.
+func runExternalTaskToActive(t *testing.T) (*AgentLoop, *task.Task, *runnertest.FakeRunner, string, string) {
 	t.Helper()
 	al, _ := newExternalCLITaskTestLoop(t, &countingProvider{})
 	fr, restore := withFakeDriver(t)
@@ -78,19 +84,20 @@ func runExternalTaskToActive(t *testing.T) (*AgentLoop, *task.Task, *runnertest.
 	require.NoError(t, al.taskStore.Create(tk))
 	require.NoError(t, al.taskExecutor.ExecuteTask(context.Background(), tk.ID, nil))
 
+	turnKey := taskTurnSessionKey(tk.AgentID, tk.ID)
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		got, err := al.taskStore.Get(tk.ID)
 		require.NoError(t, err)
 		if got.SessionID != "" {
-			if ts := al.getActiveTurnState(got.SessionID); ts != nil {
-				return al, got, fr, got.SessionID
+			if ts := al.getActiveTurnState(turnKey); ts != nil {
+				return al, got, fr, turnKey, got.SessionID
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("the external task run never reached an active turn")
-	return nil, nil, nil, ""
+	return nil, nil, nil, "", ""
 }
 
 const r2Answer = "The R2 report is ready.\n[goal:evidence] the r2 report is ready\nTASK_STATUS: success"
@@ -98,8 +105,8 @@ const r2Answer = "The R2 report is ready.\n[goal:evidence] the r2 report is read
 // R2-T2 (+T9): a successful external-CLI task turn ends its task chat with
 // exactly one done, and the done writes no transcript row.
 func TestR2T2_ExternalTaskTurnEndsWithExactlyOneDone(t *testing.T) {
-	al, tk, fr, sessionID := runExternalTaskToActive(t)
-	ts := al.getActiveTurnState(sessionID)
+	al, tk, fr, turnKey, sessionID := runExternalTaskToActive(t)
+	ts := al.getActiveTurnState(turnKey)
 	require.NotNil(t, ts, "instrument: the run's turn is still active while the driver holds")
 	capture := &r2DoneCapture{}
 	ts.setLastStreamer(capture)
@@ -124,8 +131,8 @@ func TestR2T2_ExternalTaskTurnEndsWithExactlyOneDone(t *testing.T) {
 // R2-T3: a failed external-CLI task turn ends its chat with one done (marked
 // failed by the fix); no extra error row compared with today.
 func TestR2T3_FailedExternalTaskTurnEndsWithOneFailedDone(t *testing.T) {
-	al, tk, fr, sessionID := runExternalTaskToActive(t)
-	ts := al.getActiveTurnState(sessionID)
+	al, tk, fr, turnKey, _ := runExternalTaskToActive(t)
+	ts := al.getActiveTurnState(turnKey)
 	require.NotNil(t, ts)
 	capture := &r2DoneCapture{}
 	ts.setLastStreamer(capture)
@@ -146,8 +153,8 @@ func TestR2T3_FailedExternalTaskTurnEndsWithOneFailedDone(t *testing.T) {
 // R2-T4: a Stop on an external task run ends its chat with one done, NOT
 // marked failed (a person's Stop cancels the context; it is not a failure).
 func TestR2T4_StopOnExternalTaskRunEndsWithOneNotFailedDone(t *testing.T) {
-	al, tk, fr, sessionID := runExternalTaskToActive(t)
-	ts := al.getActiveTurnState(sessionID)
+	al, tk, fr, turnKey, sessionID := runExternalTaskToActive(t)
+	ts := al.getActiveTurnState(turnKey)
 	require.NotNil(t, ts)
 	capture := &r2DoneCapture{}
 	ts.setLastStreamer(capture)
@@ -167,7 +174,7 @@ func TestR2T4_StopOnExternalTaskRunEndsWithOneNotFailedDone(t *testing.T) {
 // R2-T8: no chat open on the run's session (nothing bound) — no frame, no
 // error, the task result is unchanged.
 func TestR2T8_NoChatOpenSendsNoFrameAndKeepsTheResult(t *testing.T) {
-	al, tk, fr, _ := runExternalTaskToActive(t)
+	al, tk, fr, _, _ := runExternalTaskToActive(t)
 	// Bind nothing and register nothing on the bus: no streamer exists.
 
 	require.NoError(t, fr.InjectEvent(runner.RunEvent{Kind: runner.EventKindOutput, Output: &runner.OutputEvent{Text: r2Answer}}))
@@ -182,8 +189,8 @@ func TestR2T8_NoChatOpenSendsNoFrameAndKeepsTheResult(t *testing.T) {
 // R2-T6 (unit seam, the ownership precedent): another execution owns the
 // session — the settlement sends no done.
 func TestR2T6_AnotherRegisteredExecutionSuppressesTheDone(t *testing.T) {
-	al, tk, fr, sessionID := runExternalTaskToActive(t)
-	ts := al.getActiveTurnState(sessionID)
+	al, tk, fr, turnKey, _ := runExternalTaskToActive(t)
+	ts := al.getActiveTurnState(turnKey)
 	require.NotNil(t, ts)
 	capture := &r2DoneCapture{}
 	ts.setLastStreamer(capture)
@@ -191,8 +198,8 @@ func TestR2T6_AnotherRegisteredExecutionSuppressesTheDone(t *testing.T) {
 
 	// A registered replacement: another live turn on the same session.
 	other := &turnState{agentID: "other-execution"}
-	al.activeTurnStates.Store(sessionID, other)
-	defer al.activeTurnStates.Delete(sessionID)
+	al.activeTurnStates.Store(turnKey, other)
+	defer al.activeTurnStates.Delete(turnKey)
 
 	require.NoError(t, fr.InjectEvent(runner.RunEvent{Kind: runner.EventKindEnd}))
 	fr.Cancel()
@@ -207,8 +214,8 @@ func TestR2T6_AnotherRegisteredExecutionSuppressesTheDone(t *testing.T) {
 // R2-T7 (unit seam): the record cannot be read and no other turn is
 // registered — the done is still sent and the read error is logged.
 func TestR2T7_UnreadableRecordStillPublishesTheDoneAndLogs(t *testing.T) {
-	al, tk, fr, sessionID := runExternalTaskToActive(t)
-	ts := al.getActiveTurnState(sessionID)
+	al, tk, fr, turnKey, sessionID := runExternalTaskToActive(t)
+	ts := al.getActiveTurnState(turnKey)
 	require.NotNil(t, ts)
 	capture := &r2DoneCapture{}
 	ts.setLastStreamer(capture)
