@@ -90,9 +90,7 @@ properties:
       payload_changed (422, details.file: a staged file no longer matches
       its manifest size or checksum); import_not_found (404, POST
       /packages/import/{staging_id}/undo: no committed import with this ID);
-      import_already_undone (409); reauth_required (403, a refused password
-      confirmation on apply or undo; nothing was written and the staged
-      upload stays ready); insufficient_disk (507, details.needed_bytes,
+      import_already_undone (409); insufficient_disk (507, details.needed_bytes,
       details.free_bytes; on review, export, upload and apply);
       import_rollback_incomplete with details.deferred true (the journal
       could not be written when the undo had to start, so nothing was
