@@ -342,8 +342,12 @@ func validateToolVisibilityPatch(in map[string]string, known map[string]struct{}
 // permissionChanges lists the keys whose value differs from the stored one.
 // An unrecognised stored permission or trust value (C-3) never counts as
 // equal to the request, and its old value is recorded as "unrecognised",
-// never the stored text (C-2).
+// never the stored text (C-2). A tool key with no stored value counts as
+// equal when the request sends its enforced value, the shipped default GET
+// reports for it (spec line 149, V-1): nothing is written and no audit entry
+// is made. A different value is a change, recorded as before.
 func permissionChanges(stored sandboxSection, req permissionPatch) []permissionChange {
+	shipped := config.DefaultToolPolicyCeiling()
 	var out []permissionChange
 	current := map[string]map[string]string{
 		"tool_policies": stored.ToolPolicies, "skill_policies": stored.SkillPolicies,
@@ -361,6 +365,11 @@ func permissionChanges(stored sandboxSection, req permissionPatch) []permissionC
 			if present && !storedPermissionRecognised(m.field, k, old) {
 				out = append(out, permissionChange{field: m.field, key: k, old: config.UnrecognisedValue, new: in[k]})
 				continue
+			}
+			if !present && m.field == "tool_policies" {
+				if enforced, ok := shipped[k]; ok && enforced == in[k] {
+					continue
+				}
 			}
 			if old != in[k] {
 				out = append(out, permissionChange{field: m.field, key: k, old: old, new: in[k]})
@@ -443,8 +452,10 @@ func readSandboxSection(path string) (sandboxSection, error) {
 }
 
 // readPermissionSettings is the C-2 read model: the stored maps, with every
-// installed skill that has no stored value shown at the value the self-heal
-// gives it at the next write (skillperm.CompleteSkillMaps): allow for a
+// tool of the shipped ceiling that has no stored value shown at its shipped
+// default (the value the server enforces, V-1), and every installed skill
+// that has no stored value shown at the value the self-heal gives it at the
+// next write (skillperm.CompleteSkillMaps): allow for a
 // built-in skill of a newer release (ST-Q10 A, R5-02), ask for any other
 // skill (ST-Q3 B), name_and_description for the level. It writes nothing.
 // An unrecognised stored trust or permission value reads as deny (C-3).
@@ -464,6 +475,12 @@ func (a *restAPI) readPermissionSettings() (gen.PermissionSettings, error) {
 		Visibility:      map[string]gen.ModelVisibility{},
 		SkillVisibility: map[string]gen.ModelVisibility{},
 		SkillTrust:      gen.ToolPolicy(trust),
+	}
+	// V-1: every tool of the shipped ceiling with no stored value is shown at
+	// the value the server enforces for it, the shipped default (the same
+	// map config.ReadPersistedToolCeiling builds), so no row reads Unset.
+	for k, v := range config.DefaultToolPolicyCeiling() {
+		out.Policies[k] = gen.ToolPolicy(v)
 	}
 	for k, v := range stored.ToolPolicies {
 		out.Policies[k] = gen.ToolPolicy(config.ToolPermissionOf(k, v))
