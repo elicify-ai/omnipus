@@ -1,28 +1,28 @@
 // -login.return.test.tsx — side-panel-shell-spec.md §12 #18 (SP-27, SC-004).
 //
-// RED: login.tsx navigates to `/` after a completed onboarded sign-in
-// (login.tsx handleSubmit, the else branch). The spec requires the original
-// hash URL — workspace AND panel — to survive the login redirect. A signed-out
-// visit to `#/workspaces/ws-9/chat?panel=calendar` must land back there, never
-// on `/`.
+// RE-AIMED (#1604 S1-R7-2, founder 2026-12-03/04, the simpler sign-in
+// design): a sign-in no longer navigates anywhere — it signs out on the
+// server first, then the PAGE RELOADS onto the return target (design point
+// 3). SP-27's requirement is unchanged: the original hash URL — workspace
+// AND panel — must survive the sign-in. A signed-out visit to
+// `#/workspaces/ws-9/chat?panel=calendar` must reload back there, never
+// onto `/`.
 //
-// Oracle: §8.2 "Sign-in return (SP-27)" and US-7's shared-link scenario.
+// Oracle: §8.2 "Sign-in return (SP-27)", US-7's shared-link scenario, plus
+// the simpler-design points 1 (sign-out first) and 3 (reload, no navigate).
 //
 // F-B2 (CHECK part B, mutation-proved): a mutant removing the '//'
-// protocol-relative rejection in the GREEN-side return-target sanitizer
+// protocol-relative rejection in the return-target sanitizer
 // (src/routes/-loginReturn.ts::safeAppPath) stayed green — the pack had no
 // negative case. SP-27 + security: the return target must be a SAME-ORIGIN
 // INTERNAL route; a hostile or self target must land on the safe default,
-// never off-origin. The negatives below pin the sanitizer at unit level
-// (the flow binding is the happy-path test above: driving the flow with a
-// hostile hash cannot distinguish "rejected by the sanitizer" from "return
-// not implemented" on a tree where sign-in lands on '/' unconditionally).
-// The safe-default value ('/') comes from the CHECK ruling, not the
-// implementation — the module does not exist on this tree to read.
+// never off-origin. The negatives below pin the sanitizer at unit level;
+// the N1 block pins the FLOW binding through the real form.
 
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { ApiError } from '@/lib/api-error'
 
 const mockNavigate = vi.fn()
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -45,23 +45,48 @@ vi.mock('framer-motion', () => ({
 }))
 
 const mockLogin = vi.fn()
+const mockLogout = vi.fn()
 const mockFetchAppState = vi.fn()
+const mockValidateToken = vi.fn()
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
     login: (...args: unknown[]) => mockLogin(...args),
+    logout: (...args: unknown[]) => mockLogout(...args),
     fetchAppState: () => mockFetchAppState(),
+    validateToken: (...args: unknown[]) => mockValidateToken(...args),
     isApiError: actual.isApiError,
   }
 })
 
 vi.mock('@/assets/logo/omnipus-avatar.svg?url', () => ({ default: '/test-avatar.svg' }))
-vi.mock('./authValidation', () => ({ resetTokenValidationCache: vi.fn() }))
-vi.mock('@/store/auth', () => ({
-  useAuthStore: (selector: (s: { setUsername: ReturnType<typeof vi.fn> }) => unknown) =>
-    selector({ setUsername: vi.fn() }),
+vi.mock('./authValidation', () => ({
+  resetTokenValidationCache: vi.fn(),
+  checkTokenValidity: vi.fn().mockResolvedValue('ok'),
 }))
+
+// The REAL auth store: the design's sign-out-first and the startup identity
+// record are store effects the suite must observe, not stub away.
+
+// The reload that ends every sign-in (design point 3): stubbed so the suite
+// can assert the reloaded-onto target instead of navigating the test runner.
+const reloadMock = vi.fn()
+let historyReplaceState: ReturnType<typeof vi.spyOn>
+
+function stubReload(): void {
+  Object.defineProperty(window, 'location', {
+    value: { href: 'http://localhost/#/login', origin: 'http://localhost', hash: '', reload: reloadMock, replaceState: vi.fn() },
+    writable: true,
+  })
+  historyReplaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+}
+stubReload()
+
+// Defaults that survive vi.clearAllMocks: a fresh signed-out page's startup
+// check answers plain 401 (nobody signed in); the sign-out succeeds.
+mockValidateToken.mockRejectedValue(new ApiError(401))
+mockLogout.mockResolvedValue(undefined)
 
 // Top-level await import (not a beforeAll hook): the route-file import graph
 // takes >60 s on a loaded machine — longer than vitest's default hookTimeout,
@@ -73,26 +98,51 @@ let LoginComponent: React.ComponentType
   LoginComponent = (mod.Route as unknown as { component: React.ComponentType }).component
 }
 
-describe('sign-in returns to the opened link (§12 #18, SP-27)', () => {
+async function fillAndSubmit(): Promise<void> {
+  fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'dana' } })
+  fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
+  // V4-2: the screen blocks submit until the startup identity check answers —
+  // the click is only effective once Sign in is enabled again.
+  await waitFor(() => expect(screen.getByRole('button', { name: /sign in/i })).not.toBeDisabled())
+  fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+}
+
+describe('sign-in returns to the opened link (§12 #18, SP-27 — re-aimed: reload, not navigate)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLogin.mockResolvedValue({ token: 'tok', role: 'admin', username: 'dana' })
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
+    window.sessionStorage.removeItem('omnipus_login_return')
+    // The live hash is the return input (a signed-out visit to the deep
+    // link; consumeLoginReturn's validated hash fallback covers it).
     window.location.hash = '#/workspaces/ws-9/chat?panel=calendar'
   })
 
-  it('RED — an onboarded sign-in lands on the linked workspace + panel, not /', async () => {
+  it('RE-AIMED — a sign-in signs out first, then reloads onto the linked workspace + panel, never /', async () => {
     if (!LoginComponent) throw new Error('LoginComponent not loaded')
+    const order: string[] = []
+    mockLogout.mockImplementation(() => {
+      order.push('logout')
+      return Promise.resolve()
+    })
+    mockLogin.mockImplementation(() => {
+      order.push('login')
+      return Promise.resolve({ token: 'tok', role: 'admin', username: 'dana' })
+    })
     render(<LoginComponent />)
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'dana' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalled())
-    const dest = JSON.stringify(mockNavigate.mock.calls)
-    expect(dest).toContain('ws-9')
-    expect(dest).toContain('calendar')
-    expect(mockNavigate).not.toHaveBeenCalledWith({ to: '/' })
+    await waitFor(() => {
+      expect(reloadMock, 'BLOCKED: the simpler design not implemented — the sign-in did not end in the reload').toHaveBeenCalled()
+    })
+    expect(order, 'design point 1: the sign-out happens BEFORE the login request').toEqual(['logout', 'login'])
+    expect(historyReplaceState, 'SP-27: the reload lands on the ORIGINAL hash URL — workspace AND panel').toHaveBeenLastCalledWith(
+      expect.anything(),
+      '',
+      '#/workspaces/ws-9/chat?panel=calendar',
+    )
+    expect(mockNavigate, 'the sign-in decides nothing — no navigation (V3-1)').not.toHaveBeenCalled()
+    expect(mockFetchAppState, 'the login screen no longer asks /state').not.toHaveBeenCalled()
   })
 })
 
@@ -178,7 +228,7 @@ describe('F-B2 — return-target sanitizer rejects hostile and self targets (SP-
 // failability is proven at the GREEN head by one production mutation
 // (currentHashPath returning the raw hash), reverted. At GREEN they hold
 // for the right reason: the sanitizer rejected the hash.
-describe('N1 — sign-in from a hostile hash lands on / through the real flow (SP-27 + security)', () => {
+describe('N1 — sign-in from a hostile hash reloads onto / through the real flow (SP-27 + security, re-aimed)', () => {
   beforeEach(() => {
     window.sessionStorage.removeItem('omnipus_login_return')
   })
@@ -187,21 +237,31 @@ describe('N1 — sign-in from a hostile hash lands on / through the real flow (S
     window.location.hash = hash
     if (!LoginComponent) throw new Error('LoginComponent not loaded')
     render(<LoginComponent />)
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'dana' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
-    await waitFor(() => expect(mockNavigate).toHaveBeenCalled())
+    await fillAndSubmit()
+    await waitFor(() => {
+      expect(reloadMock, 'BLOCKED: the simpler design not implemented — no reload ended the sign-in').toHaveBeenCalled()
+    })
   }
 
-  it('a protocol-relative hostile hash ("#//evil.example") lands on /, never off-origin', async () => {
+  it('a protocol-relative hostile hash ("#//evil.example") reloads onto /, never off-origin', async () => {
     await signInFromHash('#//evil.example')
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    expect(JSON.stringify(mockNavigate.mock.calls)).not.toContain('evil.example')
+    expect(historyReplaceState, 'the sanitizer rejected the hash — the reload lands on the safe default').toHaveBeenLastCalledWith(
+      expect.anything(),
+      '',
+      '#/',
+    )
+    expect(JSON.stringify(historyReplaceState.mock.calls)).not.toContain('evil.example')
+    expect(mockNavigate).not.toHaveBeenCalled()
   })
 
-  it('a backslash hostile hash ("#/\\evil.example") lands on /, never off-origin', async () => {
+  it('a backslash hostile hash ("#/\\evil.example") reloads onto /, never off-origin', async () => {
     await signInFromHash('#/\\evil.example')
-    expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    expect(JSON.stringify(mockNavigate.mock.calls)).not.toContain('evil.example')
+    expect(historyReplaceState).toHaveBeenLastCalledWith(
+      expect.anything(),
+      '',
+      '#/',
+    )
+    expect(JSON.stringify(historyReplaceState.mock.calls)).not.toContain('evil.example')
+    expect(mockNavigate).not.toHaveBeenCalled()
   })
 })

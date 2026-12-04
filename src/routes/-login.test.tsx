@@ -6,8 +6,9 @@
 
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { queryClient } from '@/lib/queryClient'
+import { ApiError } from '@/lib/api-error'
 
 // --- Router mock ---
 const mockNavigate = vi.fn()
@@ -44,34 +45,66 @@ vi.mock('framer-motion', () => {
 })
 
 // --- API mock ---
+// #1604 S1-R7-2 re-aim (founder 2026-12-03, simpler sign-in design): the
+// login flow now signs out first (logout), asks the server who is signed in
+// (validateToken — the contract requires `username` in the reply), and ends
+// every attempt in a page reload instead of a navigation.
 const mockLogin = vi.fn()
+const mockLogout = vi.fn()
 const mockFetchAppState = vi.fn()
+const mockValidateToken = vi.fn()
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
     ...actual,
     login: (...args: unknown[]) => mockLogin(...args),
+    logout: (...args: unknown[]) => mockLogout(...args),
     fetchAppState: () => mockFetchAppState(),
-    validateToken: vi.fn().mockResolvedValue({ valid: true }),
+    validateToken: (...args: unknown[]) => mockValidateToken(...args),
     isApiError: actual.isApiError,
   }
 })
 
 vi.mock('@/assets/logo/omnipus-avatar.svg?url', () => ({ default: '/test-avatar.svg' }))
 
-// --- authValidation mock (no-op reset) ---
+// --- authValidation mock (no-op reset; _app's #27 test imports the module) ---
 vi.mock('./authValidation', () => ({
   resetTokenValidationCache: vi.fn(),
   checkTokenValidity: vi.fn().mockResolvedValue('ok'),
 }))
 
-// --- auth store mock ---
-vi.mock('@/store/auth', () => ({
-  useAuthStore: (selector: (s: { setUsername: ReturnType<typeof vi.fn> }) => unknown) =>
-    selector({ setUsername: vi.fn() }),
-  // Spec 4.4.3: bound-send registers onSignOut at load. Assertions unchanged.
-  onSignOut: () => () => {},
-}))
+// The REAL auth store: the simpler design's sign-out-first and the startup
+// identity record are store effects (clearAuth, setUsername) this suite must
+// observe, not stub away.
+
+const reloadMock = vi.fn()
+
+function deferredLogout(): { promise: Promise<void>; resolve: () => void; reject: (e: unknown) => void } {
+  let resolve!: () => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res
+    reject = rej
+  })
+  return { promise, resolve, reject }
+}
+
+let historyReplaceState: ReturnType<typeof vi.spyOn>
+
+function stubReload(): void {
+  Object.defineProperty(window, 'location', {
+    value: { href: 'http://localhost/#/login', origin: 'http://localhost', reload: reloadMock, replaceState: vi.fn() },
+    writable: true,
+  })
+  historyReplaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {})
+}
+stubReload()
+
+// Defaults that survive vi.clearAllMocks (calls are cleared, implementations
+// kept): a fresh browser's startup check answers "nobody signed in" (a plain
+// 401), and the sign-out succeeds — every test overrides what it pins.
+mockValidateToken.mockRejectedValue(new ApiError(401))
+mockLogout.mockResolvedValue(undefined)
 
 // Load the login component once for all tests (avoids repeated transform cost).
 let LoginComponent: React.ComponentType | null = null
@@ -83,6 +116,19 @@ beforeAll(async () => {
 function renderLogin() {
   if (!LoginComponent) throw new Error('LoginComponent not loaded')
   return render(<LoginComponent />)
+}
+
+/**
+ * Fill the credentials and submit — only AFTER the V4-2 startup identity
+ * check has answered (the screen keeps Sign in disabled until it does, so a
+ * click sent earlier would silently no-op).
+ */
+async function fillAndSubmit(username = 'admin', password = 'secret'): Promise<void> {
+  fireEvent.change(screen.getByLabelText(/username/i), { target: { value: username } })
+  // Use id-based selector to avoid ambiguity with the "Show password" aria-label.
+  fireEvent.change(document.getElementById('login-password')!, { target: { value: password } })
+  await waitFor(() => expect(screen.getByRole('button', { name: /sign in/i })).not.toBeDisabled())
+  fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
 }
 
 // ---------------------------------------------------------------------------
@@ -116,149 +162,160 @@ describe('#25 — login screen has no re-onboard button', () => {
 })
 
 // ---------------------------------------------------------------------------
-// #26 — Post-login redirect to /onboarding is retained
+// #26 — RE-AIMED (#1604 S1-R7-2, the founder's simpler sign-in design,
+// 2026-12-03): a completed sign-in no longer navigates anywhere — the login
+// response decides nothing (verify-3 V3-1) — the page RELOADS, and the
+// reloaded page's own guard routes from there (onboarding when the server
+// says onboarding is incomplete, the captured return otherwise). Oracle:
+// decisions/2026-12-03-founder-1604-S1-R7-2-simpler-signin-design.md
+// points 1 and 3.
 // ---------------------------------------------------------------------------
-describe('#26 — not-onboarded admin is redirected to /onboarding after login', () => {
+describe('#26 re-aimed — a sign-in signs out first, then reloads; the login response decides nothing', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLogin.mockResolvedValue({ token: 'tok-1', role: 'admin', username: 'admin' })
     mockFetchAppState.mockResolvedValue({ onboarding_complete: false })
+    mockLogout.mockResolvedValue(undefined)
   })
 
-  it('navigates to /onboarding when onboarding_complete is false', async () => {
+  it('signs out on the server first, then reloads the page — no navigation from the login response', async () => {
+    // A fresh browser: the startup check's server answer is a plain 401.
+    const { ApiError } = await import('@/lib/api-error')
+    mockValidateToken.mockRejectedValue(new ApiError(401))
+    const order: string[] = []
+    mockLogout.mockImplementation(() => {
+      order.push('logout')
+      return Promise.resolve()
+    })
+    mockLogin.mockImplementation(() => {
+      order.push('login')
+      return Promise.resolve({ token: 'tok-1', role: 'admin', username: 'admin' })
+    })
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    // Use id-based selector to avoid ambiguity with the "Show password" aria-label.
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
     await waitFor(() => {
-      expect(mockFetchAppState).toHaveBeenCalledOnce()
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/onboarding' })
+      expect(reloadMock, 'BLOCKED: the simpler design not implemented — the sign-in did not end in the page reload').toHaveBeenCalled()
     })
+    expect(order, 'the sign-out-before-sign-in order (design point 1)').toEqual(['logout', 'login'])
+    expect(mockNavigate, 'the login response decides nothing — no navigation (V3-1)').not.toHaveBeenCalled()
+    expect(mockFetchAppState, 'the login screen no longer asks /state — the reloaded page\'s guard does').not.toHaveBeenCalled()
   })
 
-  it('navigates to / (home) when onboarding_complete is true', async () => {
+  it('reloads onto the captured return target, never a route navigation', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    mockValidateToken.mockRejectedValue(new ApiError(401))
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
+    sessionStorage.setItem('omnipus_login_return', '/workspaces/ws-9/chat?panel=calendar')
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    // Use id-based selector to avoid ambiguity with the "Show password" aria-label.
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    })
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(mockNavigate).not.toHaveBeenCalled()
+    expect(
+      JSON.stringify(historyReplaceState.mock.calls),
+      'BLOCKED: the captured return target did not survive the reload (SP-27)',
+    ).toContain('ws-9')
   })
 })
 
 // ---------------------------------------------------------------------------
-// Slash-palette silent-empty bugfix: a successful login must invalidate the
-// ['commands'] query cache. GET /api/v1/commands is behind withAuth
-// (pkg/gateway/gateway.go) and may have 401'd — going permanently errored,
-// per useSlashMenu.ts's `commandsError` — before this session's cookie
-// existed (e.g. a composer mounted mid-race on a fresh install). Nothing
-// else ever refetches that query, so a successful login is the one point we
-// KNOW the session just became valid.
+// Slash-palette silent-empty bugfix — RE-AIMED (#1604 S1-R7-2, the simpler
+// sign-in design): the stale-cache problem the invalidation addressed is now
+// removed at the root — every sign-in first SIGNS OUT, which clears the whole
+// query cache (the previous person's data with it, the founder's accepted
+// side effect), and every sign-in ends in a reload, so no cache entry rides
+// into the new session at all. Oracle: design points 1 and 3.
 // ---------------------------------------------------------------------------
-describe('Bugfix: successful login invalidates the commands cache (slash palette recovery)', () => {
+describe('Bugfix re-aimed: a sign-in clears the whole query cache by signing out first (slash-palette recovery)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLogin.mockResolvedValue({ token: 'tok-1', role: 'admin', username: 'admin' })
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
+    mockLogout.mockResolvedValue(undefined)
   })
 
-  it('calls queryClient.invalidateQueries({ queryKey: ["commands"] }) after a successful login', async () => {
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('a successful sign-in clears the query cache (sign-out first) and ends in the reload', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    mockValidateToken.mockRejectedValue(new ApiError(401))
+    const clearSpy = vi.spyOn(queryClient, 'clear')
+    const order: string[] = []
+    mockLogout.mockImplementation(() => {
+      order.push('logout')
+      return Promise.resolve()
+    })
+    mockLogin.mockImplementation(() => {
+      order.push('login')
+      return Promise.resolve({ token: 'tok-1', role: 'admin', username: 'admin' })
+    })
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    })
-
-    expect(invalidateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['commands'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(order, 'BLOCKED: the cache clear must happen in the sign-out BEFORE the login request').toEqual(['logout', 'login'])
+    expect(clearSpy).toHaveBeenCalled()
   })
 
-  it('does NOT invalidate the commands cache when login fails (invalid credentials)', async () => {
-    mockLogin.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { status: 401 }))
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('a refused sign-in (401) still cleared the cache (the sign-out happened first) and keeps its reason for the reloaded screen', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    mockValidateToken.mockRejectedValue(new ApiError(401))
+    mockLogin.mockRejectedValue(new ApiError(401))
+    const clearSpy = vi.spyOn(queryClient, 'clear')
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'wrong' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit('admin', 'wrong')
 
-    await waitFor(() => {
-      expect(screen.getByTestId('login-error')).toBeInTheDocument()
-    })
-
-    expect(invalidateSpy).not.toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['commands'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(clearSpy, 'the sign-out (and its cache clear) happens whatever the login outcome').toHaveBeenCalled()
+    expect(sessionStorage.getItem('omnipus_signin_outcome')).toBe('Incorrect username or password.')
   })
 })
 
 // ---------------------------------------------------------------------------
-// Landing-race bugfix: the SAME failure class that hit ['commands'] above
-// also hits ['workspaces'] (workspacesQueryKeys.list, src/lib/api.ts) — it's
-// shared between Sidebar.tsx's 30s poll and DefaultWorkspaceRedirect (the "/"
-// front door login navigates into). Before this fix, only ['commands'] was
-// invalidated on login; a stale or errored workspaces cache entry rode
-// straight through a fresh sign-in. See -login-landing.test.tsx for the
-// end-to-end proof (ten consecutive sign-ins reusing one QueryClient).
+// Landing-race bugfix — RE-AIMED (#1604 S1-R7-2, the simpler sign-in design):
+// the landing race existed because a stale workspaces cache entry rode
+// through a fresh sign-in. The simpler design removes the mechanism: the
+// sign-out before every sign-in clears the whole cache, and the post-sign-in
+// world is a freshly RELOADED page whose own redirect fetches the CURRENT
+// default. See -login-landing.test.tsx for the reloaded-page half.
 // ---------------------------------------------------------------------------
-describe('Bugfix: successful login invalidates the workspaces cache (landing-race recovery)', () => {
+describe('Bugfix re-aimed: the landing race is removed — no workspaces cache entry rides through a sign-in', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockLogin.mockResolvedValue({ token: 'tok-1', role: 'admin', username: 'admin' })
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
+    mockLogout.mockResolvedValue(undefined)
   })
 
-  it('calls queryClient.invalidateQueries({ queryKey: ["workspaces"] }) after a successful login', async () => {
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('after the sign-in the cache holds no stale workspaces entry: it was cleared by the sign-out and the page reloads', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    mockValidateToken.mockRejectedValue(new ApiError(401))
+    // A stale entry from the previous session, as the race needed one.
+    queryClient.setQueryData(['workspaces'], [{ id: 'ws-stale', name: 'Stale' }])
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit()
 
-    await waitFor(() => {
-      expect(mockNavigate).toHaveBeenCalledWith({ to: '/' })
-    })
-
-    // Bare 'workspaces' prefix (not the specific {status:'active'} variant) —
-    // matches workspacesQueryKeys.list()'s shape for ANY params, same pattern
-    // Sidebar.tsx's own createWorkspaceMut.onSuccess uses, so the archived
-    // list is covered too.
-    expect(invalidateSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['workspaces'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(
+      queryClient.getQueryData(['workspaces']),
+      'BLOCKED: the stale workspaces entry survived the sign-in — the sign-out-first cache clear is not in place',
+    ).toBeUndefined()
   })
 
-  it('does NOT invalidate the workspaces cache when login fails (invalid credentials)', async () => {
-    mockLogin.mockRejectedValueOnce(Object.assign(new Error('unauthorized'), { status: 401 }))
-    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+  it('a refused sign-in leaves no reason-less dead end: the refusal reason is kept for the reloaded login screen', async () => {
+    const { ApiError } = await import('@/lib/api-error')
+    mockValidateToken.mockRejectedValue(new ApiError(401))
+    mockLogin.mockRejectedValue(new ApiError(401))
     renderLogin()
 
-    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'admin' } })
-    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'wrong' } })
-    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
+    await fillAndSubmit('admin', 'wrong')
 
-    await waitFor(() => {
-      expect(screen.getByTestId('login-error')).toBeInTheDocument()
-    })
-
-    expect(invalidateSpy).not.toHaveBeenCalledWith(
-      expect.objectContaining({ queryKey: ['workspaces'] }),
-    )
+    await waitFor(() => expect(reloadMock).toHaveBeenCalled())
+    expect(sessionStorage.getItem('omnipus_signin_outcome')).toBe('Incorrect username or password.')
   })
 })
 
@@ -384,5 +441,60 @@ describe('D2 — login screen shows the involuntary-logout reason', () => {
 
     renderLogin()
     expect(screen.queryByTestId('logout-notice')).toBeNull()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #1604 S1-R7-2 — the simpler design's screen-level pins.
+// Oracle: decisions/2026-12-03-founder-1604-S1-R7-2-simpler-signin-design.md
+// point 2 (one sign-in at a time per tab, the guard survives route remounts,
+// a second attempt is refused VISIBLY) and point 3 (fail closed) plus the
+// security-lead ruling on a username-less validate reply (Mac 03:37Z).
+// ---------------------------------------------------------------------------
+describe('simpler design — one sign-in per tab survives a remount; the refusal is visible', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sessionStorage.clear()
+    mockLogout.mockResolvedValue(undefined)
+  })
+
+  it('case d: a second attempt from a REMOUNTED login screen is refused visibly while the first is still running', async () => {
+    const logoutGate = deferredLogout()
+    renderLogin()
+    await fillAndSubmit('bob', 'pw')
+    await waitFor(() => expect(mockLogout).toHaveBeenCalledTimes(1))
+
+    // The route remounts (the old screen unmounts, a fresh one mounts) —
+    // the guard is module-level and must survive it.
+    cleanup()
+    renderLogin()
+    await fillAndSubmit('carol', 'pw')
+
+    const error = await screen.findByTestId('login-error')
+    expect(error).toHaveTextContent(/already running in this tab/i)
+    expect(mockLogout, 'BLOCKED: the remount defeated the one-sign-in guard').toHaveBeenCalledTimes(1)
+    expect(mockLogin).not.toHaveBeenCalled()
+
+    logoutGate.resolve()
+    await waitFor(() => expect(reloadMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(mockLogin).toHaveBeenCalledTimes(1))
+  })
+
+  it('a validate reply WITHOUT a username fails closed on the screen too: the Retry error shows and no sign-in can start', async () => {
+    // Through the real api layer a contract-violating reply (the contract
+    // ValidateTokenResponse requires `username`) REJECTS — this mock mirrors
+    // that; the guard-level pin for the raw shape lives in -app-auth.test.ts.
+    mockValidateToken.mockRejectedValue(
+      new (class extends Error {
+        code = 'schema_validation_failed'
+      })('username missing'),
+    )
+    renderLogin()
+    const error = await screen.findByTestId('signed-in-check-error')
+    expect(error).toHaveTextContent(/could not confirm who is signed in/i)
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'bob' } })
+    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'pw' } })
+    expect(screen.getByRole('button', { name: /sign in/i })).toBeDisabled()
+    expect(mockLogin).not.toHaveBeenCalled()
   })
 })
