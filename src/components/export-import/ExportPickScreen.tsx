@@ -19,6 +19,7 @@ import { CaretDown, CaretRight, Check, Minus } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { createPackageExportPlan, getPackageCatalog, packageErrorMessage, type PackageCatalog } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { SearchField } from '@/components/ui/search-field'
@@ -181,17 +182,17 @@ function TreeRows({ catalog, sel, nodes, path, isOpen, toggleOpen, busy, change 
           <li key={key} data-testid={hasChildren ? `group-${node.key}` : undefined}>
             <div className="flex min-h-[44px] items-center gap-[var(--space-2)]">
               {hasChildren ? (
-                <button
-                  type="button"
+                <IconButton
+                  size="sm"
                   aria-label={node.label}
                   aria-expanded={open}
                   onClick={() => toggleOpen(key)}
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--color-muted)]"
+                  className="shrink-0 text-[var(--color-muted)]"
                 >
                   {open ? <CaretDown size={12} aria-hidden="true" /> : <CaretRight size={12} aria-hidden="true" />}
-                </button>
+                </IconButton>
               ) : (
-                <span className="w-6 shrink-0" aria-hidden="true" />
+                <span className="w-8 shrink-0" aria-hidden="true" />
               )}
               <label className="flex min-w-0 flex-1 cursor-pointer flex-wrap items-center gap-x-[var(--space-2)] gap-y-[var(--space-1)] has-[:disabled]:cursor-not-allowed">
                 <Box

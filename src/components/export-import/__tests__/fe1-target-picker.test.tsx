@@ -46,14 +46,16 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
 
 // The catalogued Select driven through its accessibility contract (the repo's
 // Radix-select test precedent, ImportConfirmStep.test.tsx): options are always
-// rendered; a click on one chooses it.
-vi.mock('@/components/ui/select', () => {
+// rendered; a click on one chooses it. The trigger is the catalogued Button
+// (design-system lint controls/raw-button: no raw button, not even in a mock).
+vi.mock('@/components/ui/select', async () => {
+  const { Button } = await import('@/components/ui/button')
   type SelectProps = { value?: string; onValueChange?: (v: string) => void; children?: React.ReactNode }
   const Ctx = React.createContext<{ value?: string; onValueChange?: (v: string) => void }>({})
   const Select = ({ value, onValueChange, children }: SelectProps) =>
     React.createElement(Ctx.Provider, { value: { value, onValueChange } }, children)
   const SelectTrigger = ({ children, ...rest }: { children?: React.ReactNode } & Record<string, unknown>) =>
-    React.createElement('button', { type: 'button', role: 'combobox', ...rest }, children)
+    React.createElement(Button, { type: 'button', variant: 'outline', role: 'combobox', ...rest }, children)
   const SelectValue = ({ placeholder }: { placeholder?: string }) => {
     const { value } = React.useContext(Ctx)
     return React.createElement('span', {}, value || placeholder)
