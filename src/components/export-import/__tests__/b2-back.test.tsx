@@ -22,9 +22,9 @@
 //   [RED]   fails on the base for the stated reason: Choose remounts with
 //           no ticks (the error branch calls onBack() with no ids and the
 //           wizard drops the ids the Choose step passed).
-//   [guard] the 404 branch still sends Choose to the expired-review notice
-//           path is already pinned by ExportDownloadStep.test.tsx and is not
-//           repeated here.
+//   [guard] the 404 branch back to the pick screen is pinned by
+//           fe2-download-link.test.tsx ('a plan read answering 404') and is
+//           not repeated here.
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
