@@ -57,16 +57,18 @@ describe('prepareXlsx — sparse used range with a wide rule (round 2)', () => {
     // the time budget never runs out by itself; after READ_LIMIT reads it
     // jumps far ahead, so a walk past the limit stops instead of grinding.
     // The used cells are ~76,000 (60,000 rows in A plus row 1 out to XFD), a
-    // few dozen reads. READ_LIMIT allows ~4 million visits; the full
-    // rectangle is 982,982,656 visits (~240,000 reads). Machine speed does
-    // not change the count.
-    const READ_LIMIT = 1_000
+    // few dozen reads (67 measured on 4ddb15c2f). READ_LIMIT is 200, about
+    // 3x that: ~819,000 visits. The full rectangle is 60,000 x 16,384 =
+    // 983,040,000 visits (240,000 reads). Machine speed does not change the
+    // count.
+    const READ_LIMIT = 200
+    const RECTANGLE_CELLS = 60_000 * 16_384
     let reads = 0
     const clock = (): number => (++reads > READ_LIMIT ? Number.MAX_SAFE_INTEGER : 0)
     const prepared = await prepareXlsx(sparse, { budgetMs: 60_000, clock })
     expect(
       reads,
-      `clock reads during prepare (one per ${CELLS_PER_BUDGET_CHECK} cells visited, plus a few for formulas): ${reads}; the limit allows ${(READ_LIMIT * CELLS_PER_BUDGET_CHECK).toLocaleString('en-US')} visits, the rectangle is 982,982,656`,
+      `clock reads during prepare (one per ${CELLS_PER_BUDGET_CHECK} cells visited, plus a few for formulas): ${reads}; the limit allows ${(READ_LIMIT * CELLS_PER_BUDGET_CHECK).toLocaleString('en-US')} visits, the rectangle is ${RECTANGLE_CELLS.toLocaleString('en-US')}`,
     ).toBeLessThanOrEqual(READ_LIMIT)
     expect(prepared.notShown, 'the never-moving clock never ran out: no out-of-time notice').not.toContain(
       'The preview ran out of time while colouring cells, so colour rules are not shown from that point on.',

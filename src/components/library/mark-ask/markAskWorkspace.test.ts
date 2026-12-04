@@ -127,6 +127,8 @@ function messageFrames(): MessageFrame[] {
 describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    // No queued or draining send carries over from an earlier row.
+    useChatStore.setState({ outboundQueue: [], pendingDrainQueue: [] })
     queryClient.removeQueries({ queryKey: ['sessions'] })
     queryClient.removeQueries({ queryKey: ['session-detail'] })
     useSessionStore.setState({ activeSessionId: SESSION, activeAgentId: AGENT })
@@ -589,7 +591,7 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
   // deleted, the box cannot tell which workspace's ask is left, so Send is
   // refused locally: no frame, box unchanged.
 
-  it('RED (mark-ask-identical): two identical asks from two workspaces, one copy left in the box: Send is refused locally, no frame, box unchanged', async () => {
+  it('RED (mark-ask-identical): two identical asks from two workspaces, recovered into one box (shown once): Send is refused locally, no frame, box unchanged', async () => {
     seedChatWorkspace(OTHER_WS)
     const a = await askFor(W1, 'Ask: move the totals row')
     refuseLastMessage()
@@ -600,13 +602,10 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(b.content, 'instrument: the two asks are the same text').toBe(a.content)
     // Recovering the same text again does not repeat it in the box
     // (drafts.ts mergeRestoredText): the box shows the ask ONCE while both
-    // workspaces' asks were recovered — the state the ruling covers (one of
-    // two identical asks deleted). If the box ever holds both copies, delete
-    // one here to reach the same state.
-    let left = getDraft(SESSION).text
-    if (left.split(a.content).length - 1 === 2) left = withoutBlock(left.replace(a.content, '\u0000'), '\u0000')
+    // workspaces' asks were recovered. That is the state the ruling covers:
+    // the box cannot tell which workspace the ask it shows belongs to.
+    const left = getDraft(SESSION).text
     expect(left.split(a.content).length - 1, 'instrument: exactly one copy of the identical ask is in the box').toBe(1)
-    act(() => setDraftText(SESSION, left))
     const before = messageFrames().length
     act(() => { submitDraft() })
     expect(messageFrames().length, 'no frame: which workspace the remaining ask belongs to is not known').toBe(before)
