@@ -7,12 +7,15 @@ package config
 // Skills & Tools C-3 "Unrecognised stored values read as Deny" (CA ruling
 // Q-A, FR-098). A stored trust or permission value outside the current words
 // acts exactly as a stored deny in that place. The load goes on, the file is
-// never rewritten for it, and each load writes one Error line per value that
-// names the file and the key path, never the stored text.
+// never rewritten for it, and the first load in a process that finds a value
+// writes one Error line that names the file and the key path, never the
+// stored text (ST-11: once per process per file and key path; later loads of
+// the same file stay silent, also after the value was fixed and broken again).
 
 import (
 	"path/filepath"
 	"sort"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
@@ -70,9 +73,28 @@ func UnrecognisedPermissionMessage(file, keyPath string) string {
 		"; Omnipus treats it as Deny until it is saved again."
 }
 
-// logUnrecognisedPermission writes the one Error line. The sentence carries
-// the file and the key path; no field repeats them or carries the value.
+// unrecognisedLogged holds the file and key paths whose Error line this
+// process has already written (ST-11). It is never cleared.
+var unrecognisedLogged = struct {
+	sync.Mutex
+	seen map[string]struct{}
+}{seen: map[string]struct{}{}}
+
+// logUnrecognisedPermission writes the Error line the first time this process
+// sees the file and key path; later calls for the same pair write nothing
+// (ST-11). The sentence carries the file and the key path; no field repeats
+// them or carries the value.
 func logUnrecognisedPermission(file, keyPath string) {
+	key := file + "\x00" + keyPath
+	unrecognisedLogged.Lock()
+	_, done := unrecognisedLogged.seen[key]
+	if !done {
+		unrecognisedLogged.seen[key] = struct{}{}
+	}
+	unrecognisedLogged.Unlock()
+	if done {
+		return
+	}
 	logger.ErrorCF("config", UnrecognisedPermissionMessage(file, keyPath), nil)
 }
 

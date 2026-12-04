@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { ShieldCheck, ShieldWarning, Prohibit } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 
 export type ToolPolicy = 'allow' | 'ask' | 'deny'
@@ -14,23 +16,36 @@ interface PolicyBadgeProps {
   policy: ToolPolicy
   onClick: () => void
   active: boolean
+  /** Not usable for a reason the row already shows (saving, read-only, a rule with its own note). */
   disabled?: boolean
-  /** Native hover tooltip — e.g. why a control is locked by a global override. */
+  /** Native hover text for an unlocked badge. A locked badge uses `lockedReason` instead. */
   title?: string
-  /** Id of the element that explains a locked badge (its accessible description). */
+  /** Id of the element that explains the badge (its accessible description). */
   describedBy?: string
+  /**
+   * Set when a stricter global value locks this choice (Skills & Tools spec
+   * line 1029, FR-023): the badge stays focusable with aria-disabled, a click
+   * changes nothing, and the reason opens in the kit tooltip on hover,
+   * keyboard focus and tap. The kit tooltip does not open on touch by itself
+   * (founder Q2 A, 2026-11-06), so the badge holds the open state and a tap
+   * opens it through the kit's own controlled `open` API; the kit is unchanged.
+   */
+  lockedReason?: string
 }
 
-export function PolicyBadge({ policy, onClick, active, disabled, title, describedBy }: PolicyBadgeProps) {
+export function PolicyBadge({ policy, onClick, active, disabled, title, describedBy, lockedReason }: PolicyBadgeProps) {
+  const [reasonOpen, setReasonOpen] = useState(false)
   const cfg = POLICY_CONFIGS[policy]
   const Icon = cfg.icon
-  return (
+  const locked = lockedReason !== undefined
+  const badge = (
     <Button
       type="button"
       variant="ghost"
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
+      onClick={locked ? () => setReasonOpen(true) : onClick}
+      disabled={locked ? undefined : disabled}
+      aria-disabled={locked ? true : undefined}
+      title={locked ? undefined : title}
       aria-describedby={describedBy}
       aria-pressed={active}
       className={cn(
@@ -41,5 +56,12 @@ export function PolicyBadge({ policy, onClick, active, disabled, title, describe
       <Icon size={11} weight="bold" />
       {cfg.label}
     </Button>
+  )
+  if (!locked) return badge
+  return (
+    <Tooltip open={reasonOpen} onOpenChange={setReasonOpen}>
+      <TooltipTrigger asChild>{badge}</TooltipTrigger>
+      <TooltipContent>{lockedReason}</TooltipContent>
+    </Tooltip>
   )
 }

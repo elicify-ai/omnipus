@@ -368,7 +368,7 @@ A person who picks the wrong file, waits too long, reloads, or collides with ano
 6. **Given** the page is reloaded on the preview or confirm step **while no import is in flight for it** (Import not yet selected, or selected and refused with a known answer that returned the record to `previewed`), **When** it opens again, **Then** the earlier upload is cancelled, the file step shows a notice to choose the file again, and that upload no longer counts against the upload limit.
 7. **Given** the import failed and was undone, **When** the result arrives, **Then** the message says nothing was added.
 8. **Given** **Import** was selected and no clear answer arrives (connection lost, timeout, gateway or proxy error, unreadable answer), **When** the wizard handles it, **Then** it sends nothing again by itself, says the import may have finished, links to the chosen workspace's Team, and does not offer **Import** again for that upload.
-9. **Given** the result step, **When** the person reloads in the same tab, **Then** the page shows the same result summary again without importing again; **given** a result address opened without that tab's record, **Then** the page claims nothing and shows the landing.
+9. **Given** the result step, **When** the person reloads in the same tab, **Then** the page shows the same result summary again without importing again; **given** a result address opened without that tab's record, **Then** the page claims nothing and shows the landing. *(Clarification 2026-12-02, B2 gate round 3, Chief Architect and Project Manager: the landing then shows the one-time notice "This link shows an import result only in the tab where the import ran." It makes no claim about any import and sends no request.)*
 10. **Given** **Import** was sent and no authoritative answer has arrived (record phase `apply_sent`: still waiting, or an unknown outcome), **When** the page is reloaded before a result is shown, **Then** the page does not cancel the upload and does not ask for the file again; it says the import may have finished and links to the chosen workspace's Team.
 11. **Given** the choose-file step, **When** the upload's answer is lost, **Then** the app does not resend it and says the upload was not confirmed, that the file should be chosen again, and that an upload that did arrive can no longer be used after 30 minutes, and Omnipus will try to remove its temporary files at a later upload.
 12. **Given** a known refusal of **Import** that leaves the upload usable (another import running, a removed workspace, no default workspace, every "(imported N)" name taken, a refused agent rule, or a session refresh), **When** the message is shown, **Then** the person stays on Confirm, can correct the choice, and only a deliberate **Import** sends again; a reload or leaving the wizard after such a refusal treats the upload as unused and cancels it once.
@@ -412,7 +412,7 @@ A person who leaves or restarts the import wizard should not block later imports
 | Screen / Component | Loading | Empty | Error | Partial | Success |
 |---|---|---|---|---|---|
 | Sidebar entry | — (rendered with the Assets list) | — | — | hidden while the edition is unknown (fail closed) | entry visible, current-page style on `/export-import` |
-| Export & Import page (landing) | — | — | platform edition: "Export & Import is not available in this edition." | — | heading "Export & Import", two cards: **Start export** ("Save one of your agents as a bundle file."), **Start import** ("Add an agent from a bundle file.") |
+| Export & Import page (landing) | — | — | platform edition: "Export & Import is not available in this edition." | — | heading "Export & Import", two cards: **Start export** ("Save one or more of your agents as a bundle file."), **Start import** ("Add one or more agents from a bundle file.") *(Clarification 2026-12-02, B2 gate rounds 2 and 3, Project Manager rulings: both card sentences name several agents because a bundle can hold several; no new scope.)* |
 | Export · Choose agent | skeleton list while agents load | "You have no agents of your own yet. Built-in agents are on every install and are not exported." | agent list failed: query error state with **Retry**; plan refusal: inline error above **Review** | filter shows no match: "No agent matches." | radio list (name, kind label Main / Worker / External worker, description), filter field, note "A bundle holds one agent in this version.", **Review** |
 | Export · Review | "Preparing the review…" (spinner, announced) | — | plan read 404 → back to Choose with notice; network error with **Retry** | — | agent name + kind; "What goes into the bundle" table (Settings `agent.json`, Prompt `SOUL.md`, Instructions `AGENT.md` with sizes); "About N KB"; "Left out" list; "Enter again after import" list (if any); free-text callout (warning tone); "Never included" statement; **Back**, **Download** |
 | Export · Download | "Checking the review…" then "Creating the bundle…" | — | mapped error text + **Back to review**; review no longer held on the server (re-read just before the download) → Choose notice | — | "Saved <file name> (<size>)." **Export another**, **Done** |
@@ -1739,3 +1739,116 @@ Every BDD scenario above appears in at least one row.
 - Q: What decides whether a reload cancels? -> A: the current record phase: `apply_sent` → never cancel; `previewed` (including after a known refusal and 413) → one cancel (R3-MIN-002).
 - Q: What may a clean-up failure message promise? -> A: an attempt at a later upload, not deletion (R3-MIN-001).
 - Q: How is "expired first" tested? -> A: explicit fake-clock fixtures D5-7 and D5-8 (R3-MIN-003).
+
+---
+
+## Addition for slice B2: several agents per bundle (2026-11-29)
+
+**Status**: Draft for the Chief Architect's direction check. **Epic**: #1094, slice B2. **Branch**: `landing/export-import-b2`.
+**Scope ruling**: Chief Architect, `decisions/2026-11-29-ca-1094-b2-trim.md` in the coordination repo ("fits, with these changes"), with the founder's answers of 2026-11-29: look-up, Needs attention and Finish clean-up move to B8; B2 export is one normal download, the export job with progress and Stop comes with B5 or B6. Earlier founder answers kept: one S1a import journal, no second operation store (28 Nov, Q4); a failing import removes every agent it added, also a used or changed one, with its work, after a warning (23 Nov, Q1 B; record: long B2 spec revision 7, line 15, `/workspace/logs/1094/spec-b2/export-import-b2-spec.md`).
+**History**: the long B2 spec (revision 7, `/workspace/logs/1094/spec-b2/export-import-b2-spec.md`) is superseded for build by this addition and kept only as history. Its scenario IDs (B2-S-nnn) and data sets (D1 to D10) are cited below where a kept test still uses them; nothing else in it applies.
+
+Everything in the B1 spec above stays in force. This addition only changes what is listed here; B1 FR-001's "exactly one agent" becomes "1 to 50 agents" (B2A-02, B2A-03).
+
+### What B2 adds
+
+A person ticks several agents (1 to 50) on the Export page and gets **one** `.omnpkg` file, format 2, from the existing synchronous `POST /packages/export`. On another install the import wizard shows every agent, adds them all into the one chosen workspace, and says so. If any step fails, every agent already added is removed again and the result says which agents were removed with their work. A gateway stop in the middle of an import is settled at the next start: unfinished imports are undone. Format 1 files keep importing. The command line gets a repeatable `--agent`.
+
+### Requirements
+
+| ID | Group | Requirement | From r7 |
+|---|---|---|---|
+| B2A-01 | A | The Choose step is a checkbox list of the person's own agents (the B1 list); it allows 1 to 50, shows the count and the 50-agent note; Quick Export preselects one agent. | FR-002 (without the catalog route) |
+| B2A-02 | A | The review (`POST /api/v1/packages/export/plan`, B1 FR-001, now for 1 to 50 agents) accepts 1 to 50 distinct agent IDs and returns per-agent elements, bundle-wide and per-agent `left_out` rows, per-agent `needs_secrets` and one disclosure. No `plan_digest`, no `size_bytes`. | FR-003 (reduced) |
+| B2A-03 | A | Review and export refuse 0, more than 50, or duplicate IDs with 400 `export_selection_invalid`; an agent-specific refusal carries `details.agent_id` and the page prefixes that agent's name. | FR-004 |
+| B2A-04 | A | Export refuses an `agent.json` over 1 MiB with 422 `agent_file_unreadable`, `check: too_large`. | FR-005 |
+| B2A-05 | A | Agents are ordered by name (case-insensitive), then source ID. The file name is B1's rule for one agent and `omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg` for several. | FR-006 |
+| B2A-06 | A, B | The writer writes format 2: `scope: agents`, per element `bytes`, plus `left_out` and `selection`; manifest first, in B2A-05 order. Format 2 writes no `ref`, `owner` or `requires` and the reader checks none of them (B3 adds them and raises the format number; Chief Architect ruling 19:01Z, 29 Nov). | FR-014 |
+| B2A-07 | A | The synchronous export writes the bundle to a temporary file, refuses a bundle over 67,108,864 bytes with 422 `export_too_large` before the audit entry, then writes the B1 export audit entry and streams the file with B1's headers. No file over the limit is ever sent. | FR-051 (synchronous part) |
+| B2A-08 | A | `omnipus export` accepts `--agent` 1 to 50 times (ID, else unique name); it refuses none, more than 50 and the same agent twice before any package request, and streams the bundle to the output file. | FR-053 |
+| B2A-09 | B | The reader accepts formats 1 and 2 (a v1 `custom` element is read as `agents`) and refuses a higher format with `package_too_new`. The committed golden fixtures `v1-one-agent.omnpkg` and `v2-three-agents.omnpkg` import on every later install and are never regenerated. | FR-016, DB2-5 |
+| B2A-10 | B | The reader refuses more than 50 agents with 422 `too_many_agents` (`details.count`, `details.limit`). The landed size caps stay as they are. | FR-018 |
+| B2A-11 | F | The import preview lists 1 to 50 agents with final names allocated against live names and earlier names in the same bundle (B1's suffix rule; `name_suffix_exhausted` before any write for any agent), and shows the FR-5a notice only when more than one agent will be added. | FR-023 (without `plan_digest`), DB2-16 |
+| B2A-12 | F | Apply creates every pending agent first, then joins and publishes the agents one at a time through the landed `JoinWorkspaceTeamAndPublish`; the last publication is the commit point. Then one reload and one `package_import` audit entry carrying `agent_count`, then 200 with the created rows in manifest order. | FR-028 (reduced), DB2-6, DB2-8 |
+| B2A-13 | F | A create-rule refusal of the first agent answers 422 with nothing written and no journal kept; a refusal of a later agent is a step failure (B2A-18). | FR-032 |
+| B2A-14 | F | The landed import gate still serialises applies (409 `import_in_progress`); no lock is held during the reload. | FR-033 (reduced: no clean-up route) |
+| B2A-15 | I (replaced) | The S1a journal (`backups/.staging/<staging_id>/journal.json`, `omnpkg.JournalFile`) is extended from one `new_agent_id` to an ordered list of new agent IDs plus the workspace. It is written with `WriteFileAtomicSyncDir` before the first pending create, and again before each publication. It holds no secret and no file content. A journal written before B2 (one `new_agent_id`) is read as a list of one. | FR-027 (as the S1a journal) |
+| B2A-16 | I (replaced) | At start, before the roster, every unfinished journal is settled: if every listed agent is published, the journal is closed as `done` (nothing else is changed; for one agent S1a's outcome is kept, DB2-1/C6); otherwise the whole import is undone as in B2A-18. Removing an agent that was already visible uses the one shared session store, after it is opened and before the roster and HTTP (CA ruling, option (a)); no second store. Each settled import writes one recovery audit entry. A failed undo leaves the journal `rollback_incomplete` for the next start. | FR-034 (replaced), CA change 2 |
+| B2A-17 | I (replaced) | The orphan-pending sweep keeps every pending agent named in any unfinished journal's list. Pre-B2 journals are recovered as today. | FR-035 (journal part) |
+| B2A-18 | G | A step failure before the commit point undoes the whole import, in reverse order, continuing past failures: a pending agent through S1a's discard; a published agent through the landed `RunAgentDeleteCascade`, unchanged, with its current revision (so a changed or used agent is removed anyway, with its work: chats only it took part in, its task assignments, its delegation lines and team entries; shared chats stay). An agent a person already deleted counts as removed. A missing workspace counts as a done team step. Running the undo again changes nothing. | FR-029, FR-030 (reduced: no use inventory, no light path) |
+| B2A-19 | G | The failed apply answers 500 `import_rolled_back` when every added agent is gone, else 500 `import_rollback_incomplete` with `details.leftovers`; both carry `details.staging_id`. | FR-031 (reduced) |
+| B2A-20 | G | Before an import of more than one agent starts, the Confirm step and the CLI show the loss warning (founder Q1 B). An import of one agent shows none. | FR-069 (warning part) |
+| B2A-21 | G | The Result step has three forms: added (N agents), undone, and undone with work removed. The undone forms and the CLI name each agent removed with its work and the cascade's counts (chats deleted, chats kept because shared, tasks unassigned, workspaces updated, delegation lines removed); the `package_import` audit entry carries the same IDs and counts and no content. | FR-041 (three forms), FR-068 (via the landed cascade), FR-069 (report part) |
+| B2A-22 | N | No secret value appears in any bundle, manifest, review, preview, result, journal, audit entry or log of a multi-agent flow; S1's program rule applies per agent. | FR-043 |
+| B2A-23 | N | The changed screens (Choose list, FR-5a notice, loss warning, the three result forms) meet the B1 "Accessibility and Keyboard" rules. No route is added; the existing package routes keep B1's guards and B1's "never resent" rule. | FR-044 to FR-046 (reduced) |
+| B2A-24 | N | Contract first: every changed request, response and error detail (selection list, format 2 manifest, result forms; the journal is not read by the page and is not a wire type) is changed in `contracts/openapi.yaml` and regenerated before any handler or screen; the page parses every answer with the generated schema. | FR-050 |
+| B2A-25 | N | User docs: `docs/export-import.md` (several agents, 50-agent and 64 MB limits, FR-5a notice, loss warning, automatic undo and what it removes), `docs/agents.md` (one line), `docs/using-omnipus-cli.md` (repeatable `--agent`, the undone output). | FR-049 (reduced) |
+
+### Moved out of B2
+
+| r7 IDs | Group | Where |
+|---|---|---|
+| FR-001, FR-007 to FR-013, FR-015, FR-052, FR-008 (`CaptureForExport`, `plan_stale`), FR-047 job part, DB2-10, DB2-14, DB2-17 | D: export jobs, catalog route, download, capture re-read | moved to B5/B6 |
+| FR-019 to FR-022, FR-048, DB2-18 | E: disk extraction, path hardening, heap bound, Windows CI job | moved to B5/B6 |
+| FR-017, DB2-4 (reader part) | C: `ref` / `owner` / `requires` reader rules | moved to B3 (the slice that adds owned elements raises `format_version`) |
+| FR-024, FR-025, DB2-9 | K: confirmation binding (`plan_digest`, re-plan) | deferred (no slice named yet) |
+| FR-026, FR-036 to FR-040, FR-042, FR-058, FR-062, DB2-3, DB2-15, DB2-19, DB2-27, DB2-31, FR-054 (`import_id`, `--status`, lost-answer look-up) | J and L: outcome look-up, Needs attention, Finish clean-up, 7-day retention, CLI look-up | moved to B8 |
+| FR-027 (`operation.json`), FR-034 (forward by commit evidence), FR-057, FR-064, FR-067, DB2-2, DB2-20, DB2-26, DB2-33, DB2-34 | I: operation store and durable transitions | dropped (replaced by B2A-15 to B2A-17) |
+| FR-056, FR-059, FR-060, FR-061, FR-063, FR-065, FR-066, FR-068 (custom removal helper), DB2-21, DB2-25, DB2-28 to DB2-30, DB2-32, DB2-35 (strict workspace step) | H: "import-owned only" layer, use inventory, strict delegation reader | dropped |
+| FR-055, DB2-24 | M: hands-on fault build (`omnipus_uat_seams`) | dropped |
+| FR-031 reason codes `gateway_stopped` and `record_write_failed`, `needs_attention` | I and J | dropped with the operation record |
+
+### Traceability
+
+Requirement to tests. "To write" marks the group-A gap the trim list found: the branch has no RED test for it yet; the Team A test author writes it before GREEN.
+
+| Req | Tests (kept on the branch, or to write) |
+|---|---|
+| B2A-01 | to write: `src/components/export-import/__tests__/b2-choose.test.tsx` |
+| B2A-02 | to write: `pkg/gateway/packages_b2_plan_test.go` |
+| B2A-03 | to write: `pkg/gateway/packages_b2_plan_test.go`, `b2-choose.test.tsx` |
+| B2A-04 | to write: `pkg/gateway/packages_b2_plan_test.go` |
+| B2A-05 | `pkg/omnpkg/b2_manifest_v2_test.go::TestB2WriterFormatAndOrder`; file name part to write in `packages_b2_plan_test.go` |
+| B2A-06 | `pkg/omnpkg/b2_manifest_v2_test.go::TestB2WriterFormatAndOrder`, `pkg/gateway/packages_b2_upload_skipped_test.go::TestPackagesB2BuiltBundleIsFormat2AndImports` |
+| B2A-07 | to write: `pkg/gateway/packages_b2_plan_test.go` (synchronous route, `export_too_large`) |
+| B2A-08 | to write: `pkg/app/internal/pkgcmd/b2_export_cli_test.go` |
+| B2A-09 | `pkg/omnpkg/b2_golden_test.go::TestB2GoldenV1Imports`, `::TestB2GoldenV2Imports`, `pkg/omnpkg/b2_manifest_v2_test.go::TestB2ManifestVersionRules`, `pkg/gateway/packages_b2_upload_test.go::TestPackagesB2GoldenV1Apply`, `pkg/gateway/packages_b2_upload_skipped_test.go::TestPackagesB2GoldenV2Apply` |
+| B2A-10 | `pkg/omnpkg/b2_reader_test.go::TestB2ReaderCaps` |
+| B2A-11 | `pkg/gateway/packages_b2_apply_test.go::TestPackagesB2PreviewAndApplyOrder`, `::TestPackagesB2NameSuffixExhausted`; `b2-preview-result.test.tsx` (B2-S-050, B2-S-052) |
+| B2A-12 | `pkg/gateway/packages_b2_apply_test.go::TestPackagesB2PreviewAndApplyOrder` |
+| B2A-13 | `pkg/gateway/packages_b2_apply_test.go::TestPackagesB2FirstAgentRefusedByCreateRules` |
+| B2A-14 | landed regression: `pkg/gateway/packages_stagingcancel_test.go::TestPackageApply_TwoStagingsSerialised` (to extend to a several-agent bundle) |
+| B2A-15 | `pkg/gateway/packages_b2_apply_test.go::TestPackagesB2RecordPrecedesPublish` |
+| B2A-16 | `pkg/gateway/packages_b2_recovery_crash_test.go::TestPackagesB2RecoveryBeforeCommit`, `::TestPackagesB2RecoveryAtCommit`, `::TestPackagesB2SingleAgentC6`, `::TestPackagesB2RecoveryDuringUndo`; `pkg/gateway/packages_b2_recovery_boot_test.go::TestPackagesB2BootRecoversBeforeRosterBeforeCommit`, `::TestPackagesB2BootRecoversBeforeRosterAtCommit`, `::TestPackagesB2BootSingleAgentC6` |
+| B2A-17 | `pkg/gateway/packages_b2_recovery_misc_test.go::TestPackagesB2LegacyJournalAndOwnedPending` |
+| B2A-18 | `pkg/gateway/packages_b2_undo_test.go::TestPackagesB2PublishFailureUndoesAllFive`, `::TestPackagesB2PendingPhaseFailureUndoes`, `::TestPackagesB2ChangedAgentIsRemovedAnyway`, `::TestPackagesB2AgentDeletedBeforeUndo`, `::TestPackagesB2WorkspaceDeletedDuringPublish`, `::TestPackagesB2UndoIsIdempotent`; `pkg/gateway/packages_b2_undo_work_test.go::TestPackagesB2UsedAgentRemovedWithWork`; `::TestPackagesB2RecoveryDuringUndo` |
+| B2A-19 | `pkg/gateway/packages_b2_undo_test.go::TestPackagesB2PublishFailureUndoesAllFive`, `::TestPackagesB2PendingPhaseFailureUndoes` |
+| B2A-20 | `pkg/app/internal/pkgcmd/b2_import_cli_test.go::TestB2CLILossWarning`; `b2-preview-result.test.tsx` (B2-S-142) |
+| B2A-21 | `pkg/gateway/packages_b2_undo_test.go::TestPackagesB2ChangedAgentIsRemovedAnyway`, `pkg/gateway/packages_b2_undo_work_test.go::TestPackagesB2UsedAgentRemovedWithWork`, instrument `pkg/gateway/packages_b2_undo_audit_test.go::TestPackagesB2WorkAuditInstrument`; result forms in the page: to write in `b2-preview-result.test.tsx` |
+| B2A-22 | `pkg/gateway/packages_b2_apply_test.go::TestPackagesB2RecordPrecedesPublish` (journal and audit scanned for canaries), instrument `pkg/gateway/packages_b2_apply_d6_test.go::TestPackagesB2D6ScannerSeesEveryCanary`; export side to write in `packages_b2_plan_test.go` |
+| B2A-23 | `b2-preview-result.test.tsx` (axe on the Confirm step with and without the loss warning); Choose list to write in `b2-choose.test.tsx` |
+| B2A-24 | `make verify-contracts` at the cut; generated-schema parse in the page tests |
+| B2A-25 | documentation duty, checked by `docs-verifier` |
+
+Test to requirement (every kept B2 test on the branch): `TestB2CLILossWarning` B2A-20 · `TestPackagesB2D6ScannerSeesEveryCanary` B2A-22 · `TestPackagesB2PreviewAndApplyOrder` B2A-11, B2A-12 · `TestPackagesB2NameSuffixExhausted` B2A-11 · `TestPackagesB2RecordPrecedesPublish` B2A-15, B2A-22 · `TestPackagesB2FirstAgentRefusedByCreateRules` B2A-13 · `TestPackagesB2BootRecoversBeforeRosterBeforeCommit`, `TestPackagesB2BootRecoversBeforeRosterAtCommit`, `TestPackagesB2BootSingleAgentC6`, `TestPackagesB2RecoveryBeforeCommit`, `TestPackagesB2RecoveryAtCommit`, `TestPackagesB2SingleAgentC6` B2A-16 · `TestPackagesB2RecoveryDuringUndo` B2A-16, B2A-18 · `TestPackagesB2LegacyJournalAndOwnedPending` B2A-17 · `TestPackagesB2WorkAuditInstrument` B2A-21 · `TestPackagesB2PublishFailureUndoesAllFive`, `TestPackagesB2PendingPhaseFailureUndoes` B2A-18, B2A-19 · `TestPackagesB2ChangedAgentIsRemovedAnyway`, `TestPackagesB2UsedAgentRemovedWithWork` B2A-18, B2A-21 · `TestPackagesB2AgentDeletedBeforeUndo`, `TestPackagesB2WorkspaceDeletedDuringPublish`, `TestPackagesB2UndoIsIdempotent` B2A-18 · `TestPackagesB2GoldenV1Apply`, `TestPackagesB2GoldenV2Apply`, `TestB2GoldenV1Imports`, `TestB2GoldenV2Imports`, `TestB2ManifestVersionRules` B2A-09 · `TestPackagesB2BuiltBundleIsFormat2AndImports` B2A-06 · `TestB2WriterFormatAndOrder` B2A-05, B2A-06 · `TestB2ReaderCaps` B2A-10 · `b2-preview-result.test.tsx` B2A-11, B2A-20, B2A-23.
+
+### Re-pointing the kept tests (before GREEN)
+
+The kept tests were written against the dropped operation store. They stay RED and must be re-pointed by the Team A test author in one pass, once the journal list (B2A-15) and the result forms (B2A-21) are fixed in the contract. This addition does not change their code. What changes:
+
+| Kept tests | Today they read | After re-pointing they read |
+|---|---|---|
+| every gateway test above that calls `b2ReadOperation`, `b2OperationPath`, `f.read`, `r.doc` or `b2OnFirstRecord` | `backups/.imports/<id>/operation.json` (state, items, `committed_at`, `undo`) | `backups/.staging/<staging_id>/journal.json` (state, the list of new agent IDs, workspace) while unfinished; after the end, the disk, the 500 or 200 answer and the audit entry (the journal is removed with its staging folder, as in S1a) |
+| `TestPackagesB2PreviewAndApplyOrder`, `b2Wire` and `r.wire` users | `GET /packages/imports/{id}`, `plan_digest`, `import_id` | the apply answer and the audit entry; no `plan_digest`, no `import_id` (B8) |
+| the 500 answers (`b2RequireRemovedWithWork` and the undo tests) | `details.import_id`, per-item outcomes, `why` | `details.staging_id`, `details.leftovers`, the removed agents with the cascade's counts (B2A-19, B2A-21) |
+| `TestPackagesB2UsedAgentRemovedWithWork`, `TestPackagesB2ChangedAgentIsRemovedAnyway` | the use inventory: `why` (`used`, `changed`), the "light path" positive control, a `summaries_removed` counter, `left_in_place` | every published agent goes through the cascade; no `why`, no light path; the counts the cascade reports; files a person put in the folder follow the normal delete |
+| `TestPackagesB2RecoveryAtCommit`, `TestPackagesB2BootRecoversBeforeRosterAtCommit` | a `done` record with a recovered `result` and the `import_recovered` warning | all agents stay, the journal is closed, one recovery audit entry (CA change 2: close only) |
+| `TestPackagesB2RecoveryBeforeCommit`, `TestPackagesB2BootRecoversBeforeRosterBeforeCommit` | `reason_code: gateway_stopped` on the record | the agents are gone and the recovery audit entry says rolled back |
+
+### Build readiness (B2, after the trim)
+
+1. Contract first (B2A-24): the selection list on review and export, the format 2 manifest fields, the three result forms and the 500 details; regenerate; nothing else.
+2. Work, in order: (a) writer and reader format 2 (B2A-05, 06, 09, 10); (b) the synchronous multi-agent export and its review (B2A-02 to 04, 07) and the Choose list (B2A-01); (c) the journal list and recovery (B2A-15 to 17); (d) multi-agent apply and undo through the landed helpers (B2A-11 to 14, 18 to 21); (e) CLI (B2A-08, B2A-20); (f) docs (B2A-25).
+3. Before GREEN: the test author re-points the kept tests (table above) and writes the "to write" tests; CHECK audits them.
+4. Gates at the cut, as for every feature: own-tests rule before each push, one full CI run, the 5-reviewer gate, the docs-verifier, and a short hands-on list on the cut commit (export 5 agents, import 5 agents, a failed import of several agents is undone and says so). No fault build.
+5. Chief Architect direction check passed 29 Nov 19:01Z: no `ref`/`requires` in format 2; S1a's team step is kept for one agent; the cascade lists only the counts it already reports.

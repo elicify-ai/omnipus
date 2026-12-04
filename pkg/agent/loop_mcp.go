@@ -8,11 +8,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/mcp"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -185,6 +187,34 @@ func (r *mcpRuntime) centralRegistries() (*tools.MCPRegistry, *tools.BuiltinRegi
 	defer r.mu.Unlock()
 	return r.centralMCP, r.centralBuiltin
 }
+
+// credentialRefConnectErr is the recorded connect error of a server whose
+// credential references could not be resolved. A reference that is not in the
+// credential store reads "missing secret reference <ref>" (Skills & Tools
+// S-61, the reason shown in McpServer.status_reason); the full chain, with the
+// header or env name, stays in the warning logged by the caller. Any other
+// resolution failure (store locked, no resolver) keeps its own text. The
+// original error stays wrapped either way.
+func credentialRefConnectErr(server string, err error) error {
+	var missing *credentials.NotFoundError
+	if errors.As(err, &missing) {
+		return &missingSecretRefError{server: server, ref: missing.Name, err: err}
+	}
+	return fmt.Errorf("server %s: %w", server, err)
+}
+
+// missingSecretRefError is the curated connect error of a server whose
+// credential reference is not in the store; it unwraps to the full chain.
+type missingSecretRefError struct {
+	server, ref string
+	err         error
+}
+
+func (e *missingSecretRefError) Error() string {
+	return fmt.Sprintf("server %s: missing secret reference %s", e.server, e.ref)
+}
+
+func (e *missingSecretRefError) Unwrap() error { return e.err }
 
 // setConnectErr records the last connect error observed for a server during
 // ReconcileMCP. Passing a nil err clears any previously recorded failure
@@ -455,7 +485,7 @@ func (al *AgentLoop) reconcileLocked(ctx context.Context) error {
 			if err != nil {
 				logger.WarnCF("agent", "Skipping MCP server: cannot resolve env credential reference(s)",
 					map[string]any{"server": name, "error": err.Error()})
-				al.mcp.setConnectErr(name, fmt.Errorf("server %s: %w", name, err))
+				al.mcp.setConnectErr(name, credentialRefConnectErr(name, err))
 				skipped[name] = true
 				continue
 			}
@@ -469,7 +499,7 @@ func (al *AgentLoop) reconcileLocked(ctx context.Context) error {
 			if err != nil {
 				logger.WarnCF("agent", "Skipping MCP server: cannot resolve header credential reference(s)",
 					map[string]any{"server": name, "error": err.Error()})
-				al.mcp.setConnectErr(name, fmt.Errorf("server %s: %w", name, err))
+				al.mcp.setConnectErr(name, credentialRefConnectErr(name, err))
 				skipped[name] = true
 				continue
 			}

@@ -38,6 +38,7 @@ const (
 	CodeAgentFileUnreadable        = "agent_file_unreadable"
 	CodeAgentPromptMissing         = "agent_prompt_missing"
 	CodeExportSelectionInvalid     = "export_selection_invalid"
+	CodeExportTooLarge             = "export_too_large"
 	CodeStagingNotFound            = "staging_not_found"
 	CodeTooManyStagedImports       = "too_many_staged_imports"
 	CodeImportInProgress           = "import_in_progress"

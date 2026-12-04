@@ -30,6 +30,7 @@ import { useSkillInstall } from './useSkillInstall'
 import { useExternalServices } from './useExternalServices'
 import { useSkillsTabNotices } from './useSkillsTabNotices'
 
+const TAB_TOUCH = 'pointer-coarse:min-h-[var(--target-touch-minimum)]'
 const WEB_GROUP_ID = 'web & search'
 const SHELL_GROUP_ID = 'shell'
 
@@ -66,13 +67,21 @@ function loadErrorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
 }
 
-export function SkillsToolsPage() {
+export interface SkillsToolsPageProps {
+  /** FR-023/ST-07: `?tool=` — open the tab that holds this tool, at its row. */
+  focusTool?: string
+  /** Spec line 976: `?skill=` — open the Skills tab at this skill's row. */
+  focusSkill?: string
+}
+
+export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps = {}) {
   const navigate = useNavigate()
   const openPage = useCallback(() => { void navigate({ to: '/skills' }) }, [navigate])
   const queue = usePermissionQueue(openPage)
   const skillsQuery = useQuery({ queryKey: ['skills'], queryFn: fetchSkills })
   const toolsQuery = useQuery({ queryKey: ['registry-tools'], queryFn: fetchRegistryTools })
-  const [tab, setTab] = useState('skills')
+  // The tab the person picked; until then a linked tool picks it (below).
+  const [chosenTab, setTab] = useState<string | null>(null)
   const [announcement, setAnnouncement] = useState('')
   const [browseOpen, setBrowseOpen] = useState(false)
   const [webSettingsOpen, setWebSettingsOpen] = useState(false)
@@ -114,6 +123,16 @@ export function SkillsToolsPage() {
     if (seenServices.current !== null && seenServices.current !== serviceIds) void queue.load()
     seenServices.current = serviceIds
   }, [serviceIds, services.serversQuery.isSuccess, queue])
+  // FR-023/ST-07: a linked tool opens the tab that holds it; an unknown name
+  // leaves the page on its normal first tab. The tabs wait for the tool list
+  // while a link names a tool, so the page never shows the wrong tab first.
+  const linkedTab = !focusTool ? null
+    : builtinTools.some((item) => item.key === focusTool) ? 'tools'
+      : externalTools.some((item) => item.key === focusTool) ? 'external'
+        : null
+  const tab = chosenTab ?? linkedTab ?? 'skills'
+  const waitingForLinkedTab = focusTool !== undefined && toolsQuery.isPending
+  const focusSkillKey = focusSkill?.toLowerCase()
   const skillByKey = useMemo(
     () => new Map((skillsQuery.data ?? []).map((skill) => [skill.id.toLowerCase(), skill])),
     [skillsQuery.data],
@@ -196,18 +215,22 @@ export function SkillsToolsPage() {
       )}
       {/* Radix switches tabs on pointer-down and focus; onClick also
           switches on a plain click event (assistive tech, scripted clicks). */}
+      {waitingForLinkedTab ? (
+        <p role="status" className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Loading tools…</p>
+      ) : (
       <Tabs value={tab} onValueChange={setTab}>
-        <TabsList>
-          <TabsTrigger value="skills" onClick={() => setTab('skills')}>
+        {/* FR-070: each tab is a 44 px target under a coarse pointer. */}
+        <TabsList className="pointer-coarse:h-auto">
+          <TabsTrigger value="skills" onClick={() => setTab('skills')} className={TAB_TOUCH}>
             Skills
             <span className="ml-[var(--space-1)] text-[var(--color-muted)]">{skillsQuery.isPending ? '…' : skills.length}</span>
           </TabsTrigger>
           {/* Tab order: spec US-6 AS1, FR-001, S-45. */}
-          <TabsTrigger value="external" onClick={() => setTab('external')}>
+          <TabsTrigger value="external" onClick={() => setTab('external')} className={TAB_TOUCH}>
             External tools (MCP)
             {toolsQuery.isSuccess && <span className="ml-[var(--space-1)] text-[var(--color-muted)]">{externalTools.length}</span>}
           </TabsTrigger>
-          <TabsTrigger value="tools" onClick={() => setTab('tools')}>
+          <TabsTrigger value="tools" onClick={() => setTab('tools')} className={TAB_TOUCH}>
             Omnipus tools
             {toolsQuery.isSuccess && <span className="ml-[var(--space-1)] text-[var(--color-muted)]">{builtinTools.length}</span>}
           </TabsTrigger>
@@ -218,6 +241,7 @@ export function SkillsToolsPage() {
             queue={queue}
             noun="skills"
             testIdPrefix="skill"
+            focusKey={focusSkillKey}
             loading={skillsQuery.isPending}
             disabled={disabled}
             announce={setAnnouncement}
@@ -249,6 +273,7 @@ export function SkillsToolsPage() {
             queue={queue}
             noun="tools"
             testIdPrefix="tool"
+            focusKey={focusTool}
             loading={toolsQuery.isPending}
             disabled={disabled}
             announce={setAnnouncement}
@@ -275,6 +300,7 @@ export function SkillsToolsPage() {
             queue={queue}
             noun="external tools"
             testIdPrefix="tool"
+            focusKey={focusTool}
             loading={toolsQuery.isPending || services.serversQuery.isPending}
             loadingText="Loading services…"
             empty={services.serversQuery.isSuccess && (
@@ -299,6 +325,7 @@ export function SkillsToolsPage() {
           </PermissionCatalog>
         </TabsContent>
       </Tabs>
+      )}
       <div role="status" aria-live="polite" className="sr-only">{announcement}</div>
       {browseOpen && <SkillBrowser open onOpenChange={setBrowseOpen} />}
       {services.dialogs}

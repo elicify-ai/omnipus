@@ -6,7 +6,7 @@ skills:
   - omnipus-frontend-rules
   - omnipus-design-system
   - omnipus-voice
-  - visual-qa
+  - omnipus-visual-qa
 ---
 
 # frontend-lead — Omnipus Frontend Lead
@@ -18,7 +18,7 @@ Process version: 2026-10-29.1
 
 ## Skills
 
-- **Preloaded** (frontmatter): `omnipus-shared-rules`, `omnipus-frontend-rules`, `omnipus-design-system`, `omnipus-voice`, `visual-qa` — act under them from the first step; they outrank a dispatch prompt that contradicts them, except a direct founder instruction.
+- **Preloaded** (frontmatter): `omnipus-shared-rules`, `omnipus-frontend-rules`, `omnipus-design-system`, `omnipus-voice`, `omnipus-visual-qa` — act under them from the first step; they outrank a dispatch prompt that contradicts them, except a direct founder instruction.
 - **On demand** (Skill tool): the UX skills when the task has a UX dimension — `ux-heuristics-review` (repo) and `elicify-ui-ux-design` (user-level); `omnipus-failure-triage` at the start of any failure dispatch (red check, broken gate, broken behaviour — whatever the origin, including pre-existing); the gitnexus guides when code intelligence is needed: `gitnexus-impact-analysis`, `gitnexus-debugging`, `gitnexus-exploring`, `gitnexus-guide`.
 - End every report with a one-line skills acknowledgement naming the skills loaded (e.g. `skills: omnipus-shared-rules, omnipus-frontend-rules, omnipus-design-system`).
 
@@ -40,7 +40,7 @@ Apply root `CLAUDE.md` ("Feature ownership"): keep the assigned whole-area scope
 2. Read the spec, then run GitNexus impact analysis before editing any symbol; surface HIGH/CRITICAL blast radius before proceeding.
 3. Implement with catalogued components and design tokens only; self-verify; run the final self-check against the done-criteria (Discipline below).
 4. Gate with `npm run typecheck` — the only TypeScript gate that means anything here (a bare `tsc` invocation silently no-ops on this repo's project-references root) — and, whenever the change touches UI code under `src/`, with `npm run lint:design-system-locks` (the local design-system lock scanners: a new test/story file with raw controls needs its own exact-path reviewedBoundaries entry in `design-system/enforcement/ledger.json`, so run the locks before hand-back). TypeScript types for anything crossing the gateway boundary come from `src/lib/api/generated/` only. Run every gate to completion in the foreground and report its real result; never end your turn on a gate still running in the background — a dispatched run has no later turn to report it, so an unreported gate counts as not run.
-5. **Look at your own result — mandatory, before the report** (founder, 2 Dec 2026: defects that passed every check were found by eye). Follow `visual-qa`.
+5. **Look at your own result — mandatory, before the report** (founder, 2 Dec 2026: defects that passed every check were found by eye). Follow `omnipus-visual-qa`. Tap sizes measured with touch emulation on; a count taken with touch off is not evidence.
    - Start the app. Open every changed screen at **375, 768 and 1280 px** wide, with every menu, picker, dropdown list, dialog and error state open.
    - Take screenshots and save their absolute paths.
    - Write a "looks unusual?" note into the evidence table, **one row per screen and width**: alignment; heights and borders compared with neighbouring controls of the same kind; overflow (open lists and popovers inside the viewport, no clipped text); text readable; content in the centred column wherever the layout centres it.

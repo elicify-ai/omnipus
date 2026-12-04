@@ -1,5 +1,5 @@
 ---
-name: visual-qa
+name: omnipus-visual-qa
 description: Look at the rendered UI and judge it by common sense. Use after any change to a screen, component, menu, picker, dialog or layout, and when asked to "check how it looks", "visual check", "take screenshots", "does anything look wrong", or "verify the UI". Covers the three widths (375, 768, 1280 px), opening every menu and error state, comparing neighbouring controls of the same kind, and the "looks unusual?" checklist. Works with the Playwright MCP browser tools and, for headless workers with no MCP, with a plain Playwright script run through heavy --local.
 ---
 
@@ -99,7 +99,7 @@ Answer each for every screen and width. "Nothing unusual" is a valid answer only
 | Overflow | Open lists, popovers, dialogs and tooltips fully inside the window at 375, 768 and 1280 (not cut off at an edge, not needing a page scroll to reach); no clipped, truncated or overlapping text; no sideways page scroll |
 | Readability | Text legible against its background, not tiny, not wrapped one word per line |
 | Column | Content sits in the centred column wherever the layout centres it (chat messages, composer, connection and system notices alike); nothing hugs the left edge outside the column |
-| Touch | At 375, targets are comfortably tappable and not crowded |
+| Touch | At 375, targets are comfortably tappable and not crowded. Tap sizes measured with touch emulation on; a count taken with touch off is not evidence |
 | States | Empty, loading, error and full states each look finished, not like a stub or leftover text |
 | Console | No new errors while opening each state |
 | Anything else | Does anything look unusual or wrong to a person seeing it for the first time? If so, say what |

@@ -201,7 +201,7 @@ func (a *restAPI) mcpServerWireEntry(name string, srv config.MCPServerConfig) ge
 	// srv.Env alone (BUG 2) made such a server appear to have NO environment
 	// configuration at all. A key present in both is reported once.
 	if len(srv.Env) > 0 || len(srv.EnvRefs) > 0 {
-		keySet := make(map[string]struct{}, len(srv.Env)+len(srv.EnvRefs))
+		keySet := make(map[string]struct{})
 		for k := range srv.Env {
 			keySet[k] = struct{}{}
 		}
@@ -358,7 +358,7 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 			for key, value := range *req.Env {
 				credKey := envRefs[key]
 				if _, err := a.storeCredential(credKey, value); err != nil {
-					slog.Error("rest: add mcp server: store env credential", "server", req.Name, "env_key", key, "error", err)
+					logsafeError("rest: add mcp server: store env credential", "server", req.Name, "env_key", key, "error", err)
 					credFailure = func() { jsonServerFailure(w, http.StatusInternalServerError, "could not store an env credential", err) }
 					return err
 				}
@@ -441,7 +441,7 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, http.StatusConflict, err.Error())
 			return
 		}
-		slog.Error("rest: add mcp server", "error", err)
+		logsafeError("rest: add mcp server", "error", err)
 		writeMCPConfigSaveFailure(w, err)
 		return
 	}
@@ -452,7 +452,7 @@ func (a *restAPI) addMCPServer(w http.ResponseWriter, r *http.Request) {
 	// response status below honestly reflects whatever the live state ended up as.
 	rctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	if err := a.agentLoop.ReconcileMCP(rctx); err != nil {
-		slog.Warn("rest: add mcp server: live reconcile failed", "server", req.Name, "error", err)
+		logsafeWarn("rest: add mcp server: live reconcile failed", "server", req.Name, "error", err)
 	}
 	cancel()
 	status, toolCount, reason := a.mcpLiveStatus(req.Name)
@@ -731,7 +731,7 @@ func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id str
 		}
 		return nil
 	}); err != nil {
-		slog.Error("rest: delete mcp server", "id", id, "error", err)
+		logsafeError("rest: delete mcp server", "id", id, "error", err)
 		if writeRequestRefusal(w, err) {
 			return
 		}
@@ -1134,7 +1134,7 @@ func (a *restAPI) patchMCPServer(w http.ResponseWriter, r *http.Request, id stri
 	// the live connection silently drifting from what config.json now says.
 	rctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	if err := a.agentLoop.ReconcileMCP(rctx); err != nil {
-		slog.Warn("rest: patch mcp server: live reconcile failed", "server", id, "error", err)
+		logsafeWarn("rest: patch mcp server: live reconcile failed", "server", id, "error", err)
 	}
 	cancel()
 

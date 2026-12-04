@@ -337,11 +337,15 @@ function CategoryToolRow({
     ? 'This tool has no explicit global policy configured — check Skills & Tools.'
     : lockSentence
   const lockId = `tool-lock-${tool.name}`
-  const globalHref = `/skills?tool=${encodeURIComponent(tool.name)}`
+  // FR-023/ST-07: Skills & Tools opens that tool's row. The app routes on
+  // createHashHistory (src/main.tsx), so the address carries the hash route.
+  const globalHref = `/#/skills?tool=${encodeURIComponent(tool.name)}`
   const isDiscovery = tool.name === DISCOVERY_TOOL_NAME
   return (
-    <div className="flex items-center justify-between py-[var(--space-1)] gap-[var(--space-2)]" data-testid={`tool-row-${tool.name}`}>
-      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono truncate flex-1 flex items-center gap-[var(--space-1)]" title={tool.name}>
+    // flex-wrap: at phone width the controls take their own line instead of
+    // pushing the link out of the row (V-5, 390 px).
+    <div className="flex flex-wrap items-center justify-between py-[var(--space-1)] gap-[var(--space-2)]" data-testid={`tool-row-${tool.name}`}>
+      <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] font-mono truncate flex-1 min-w-[8rem] flex items-center gap-[var(--space-1)]" title={tool.name}>
         <span className="truncate">{tool.name}</span>
         {effective === undefined && !isDiscovery && (
           <span
@@ -354,7 +358,7 @@ function CategoryToolRow({
           </span>
         )}
         {floor && !isDiscovery && (
-          // Hash link (no full reload) to Settings → Security where the global
+          // Hash link (no full reload) to Skills & Tools, where the global
           // policy is managed. Plain anchor (not router Link) so the editor
           // renders without a RouterProvider in any context/test.
           <a tabIndex={0}
@@ -386,7 +390,7 @@ function CategoryToolRow({
           </span>
         )}
       </span>
-      <div className="flex gap-[var(--space-1)] shrink-0 items-center">
+      <div className="flex flex-wrap gap-[var(--space-1)] items-center ml-auto">
         {isDiscovery ? (
           <span
             data-testid="toolsearch-always-available"
@@ -403,8 +407,8 @@ function CategoryToolRow({
                   key={p}
                   policy={p}
                   active={(runtimeEffective ?? effective) === p}
-                  disabled={disabled || locked}
-                  title={locked ? lockTitle : undefined}
+                  disabled={disabled}
+                  lockedReason={locked ? lockTitle : undefined}
                   describedBy={locked && lockSentence ? lockId : undefined}
                   onClick={() => onChange(tool.name, p)}
                 />
@@ -414,10 +418,13 @@ function CategoryToolRow({
             {globalPolicies && (
               // FR-023: every row says where its global value is changed. A
               // plain anchor, so the editor renders without a RouterProvider.
+              // data-inline-touch + relative: a 44 px tap area under a coarse
+              // pointer without reflowing the row (FR-070, globals.css).
               <a
                 href={globalHref}
                 tabIndex={0}
-                className="text-[length:var(--type-caption-size)] text-[var(--color-accent)] underline-offset-2 hover:underline"
+                data-inline-touch=""
+                className="relative text-[length:var(--type-caption-size)] text-[var(--color-accent)] underline-offset-2 hover:underline"
               >
                 Change the global setting
               </a>
