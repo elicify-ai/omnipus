@@ -164,7 +164,7 @@ describe('A row with several matches asks which one to update', () => {
     expect(options.map((o) => o.getAttribute('data-value'))).toEqual(['pdf-1', 'pdf-2', expect.any(String)])
     expect(within(picker()).getByRole('option', { name: TARGET_PICKER_TEXT.addAsNew })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: TARGET_PICKER_TEXT.groupLabel('Writer') })).toBeNull()
-    expect(await screen.findByRole('button', { name: 'Import' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Replace 2' })).toBeDisabled()
   })
 
   it('choosing one replans with the decision; Import then sends the same decision with that plan digest', async () => {
@@ -175,7 +175,7 @@ describe('A row with several matches asks which one to update', () => {
     choose(/pdf-2/)
     const decision = { ref: 'skill:pdf', action: 'replace', target_id: 'pdf-2' }
     await waitFor(() => expect(mockReplan).toHaveBeenLastCalledWith('S1', { mode: 'replace', decisions: [decision] }))
-    const importButton = await screen.findByRole('button', { name: 'Import' })
+    const importButton = await screen.findByRole('button', { name: 'Replace 2' })
     await waitFor(() => expect(importButton).toBeEnabled())
     fireEvent.click(importButton)
     await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1))
@@ -194,7 +194,7 @@ describe('A row with several matches asks which one to update', () => {
     await waitFor(() =>
       expect(mockReplan).toHaveBeenLastCalledWith('S1', { mode: 'replace', decisions: [{ ref: 'skill:pdf', action: 'add' }] }),
     )
-    await waitFor(async () => expect(await screen.findByRole('button', { name: 'Import' })).toBeEnabled())
+    await waitFor(async () => expect(await screen.findByRole('button', { name: 'Replace 1 and add 1' })).toBeEnabled())
   })
 
   it('in Merge the chosen target is sent with action merge', async () => {
@@ -218,7 +218,7 @@ describe('A row with several matches asks which one to update', () => {
     choose(/pdf-2/)
     expect(await screen.findByText(TARGET_PICKER_TEXT.reset('pdf'))).toBeInTheDocument()
     await waitFor(() => expect(mockReplan).toHaveBeenLastCalledWith('S1', { mode: 'replace' }))
-    expect(await screen.findByRole('button', { name: 'Import' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Replace 2' })).toBeDisabled()
   })
 
   it('a new mode drops the choices: the replan for the new mode carries no decision', async () => {

@@ -139,7 +139,7 @@ describe('Mode on the Confirm step', () => {
     answer(REPLACE_PLAN)
     expect(await screen.findByText('Will replace Writer')).toBeInTheDocument()
     expect(screen.getByText(overwriteWarningText(2))).toBeInTheDocument()
-    expect(await importButton()).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Replace 2' })).toBeEnabled()
   })
 
   it('choosing Merge re-plans once for merge; the warning counts only the rows it changes', async () => {
@@ -178,7 +178,7 @@ describe('Import sends the mode and the plan digest; no password step for any mo
     mockApply.mockResolvedValue(okResult('replace'))
     renderConfirm('replace')
     await screen.findByText('Will replace Writer')
-    fireEvent.click(await importButton())
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace 2' }))
     await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -207,7 +207,7 @@ describe('Import sends the mode and the plan digest; no password step for any mo
     })
     renderConfirm('replace')
     await screen.findByText('Will replace Writer')
-    fireEvent.click(await importButton())
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace 2' }))
     await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1))
     expect(phaseAtSend).toBe('apply_sent')
   })
@@ -217,7 +217,7 @@ describe('Import sends the mode and the plan digest; no password step for any mo
     mockApply.mockRejectedValue(new ApiError(409, 'changed', { code: 'plan_digest_mismatch' }))
     renderConfirm('replace')
     await screen.findByText('Will replace Writer')
-    fireEvent.click(await importButton())
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace 2' }))
     expect(await screen.findByText(importErrorText.plan_digest_mismatch)).toBeInTheDocument()
     await waitFor(() => expect(mockReplan).toHaveBeenCalledTimes(2))
     expect(mockApply).toHaveBeenCalledTimes(1)
@@ -267,5 +267,45 @@ describe('Replace names the files it overwrites (founder Q3 B, CA rulings 66 and
     renderConfirm()
     expect(await screen.findByRole('radio', { name: /Add as new/ })).toBeInTheDocument()
     expect(screen.queryByText(/work files? will be overwritten/)).toBeNull()
+  })
+})
+
+// Wireframe v2.6 "Confirmation" and security review condition 3: in Replace,
+// one sentence and the button name the mode, the items and the overwrites.
+describe('Replace confirmation names mode, items and overwrites (wireframe v2.6)', () => {
+  const PLAN_3_1_14 = plan(
+    'replace',
+    [
+      row('workspace:r', 'Research', 'replace', { target_name: 'Research', overwrites: ['a.md', 'b.md'], overwrite_count: 14 }),
+      row('agent:w', 'Writer', 'replace', { target_name: 'Writer' }),
+      row('skill:pdf', 'pdf', 'replace', { target_name: 'pdf' }),
+      row('skill:new', 'new-skill', 'add'),
+    ],
+    DIGEST_REPLACE,
+  )
+
+  it('the v2.6 sentence and button; the button sends the Replace import once', async () => {
+    mockReplan.mockResolvedValue(PLAN_3_1_14)
+    mockApply.mockResolvedValue(okResult('replace'))
+    renderConfirm('replace')
+    expect(
+      await screen.findByText('Replace changes 3 items you have to match the file, adds 1, and overwrites 14 work files.'),
+    ).toBeInTheDocument()
+    const button = await screen.findByRole('button', { name: 'Replace 3, add 1 and overwrite 14 files' })
+    expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+    fireEvent.click(button)
+    await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1))
+    expect(mockApply.mock.calls[0]).toEqual(['S1', { mode: 'replace', workspace_id: 'ws-1', plan_digest: DIGEST_REPLACE }])
+  })
+
+  it('Merge and Add as new keep the "Import" button and show no Replace sentence', async () => {
+    mockReplan.mockResolvedValue(MERGE_PLAN)
+    renderConfirm()
+    expect(await importButton()).toBeInTheDocument()
+    expect(screen.queryByText(/^Replace changes/)).toBeNull()
+    fireEvent.click(await screen.findByRole('radio', { name: /Merge/ }))
+    expect(await screen.findByText('Will be merged into Writer')).toBeInTheDocument()
+    expect(await importButton()).toBeInTheDocument()
+    expect(screen.queryByText(/^Replace changes/)).toBeNull()
   })
 })
