@@ -1,7 +1,9 @@
 // SkillRowActions — More actions on a skill row of Skills & Tools (spec
 // User Story 7 scenario 8, S-58): Make a copy; Remove for a skill that is not
 // built-in; "Choose category" while the skill is Uncategorised (C-21, once);
-// "Approve this version" for an unverified skill under trust Ask (C-24).
+// "Approve this version" for an unverified skill under trust Ask (C-24);
+// Export for a skill of your own in the self-hosted edition (#1094 B3S-27,
+// CA ruling 59).
 
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -23,6 +25,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useUiStore } from '@/store/ui'
 import { SkillCopyDialog } from './SkillCopyDialog'
+import { useSkillQuickExport } from './useSkillQuickExport'
 import { SKILL_CATEGORY_WORDS } from './skillsToolsModel'
 
 /** Categories a person can choose; Uncategorised is where the skill is now. */
@@ -45,6 +48,7 @@ interface SkillRowActionsProps {
 export function SkillRowActions({ skill, skills, trust, disabled }: SkillRowActionsProps) {
   const client = useQueryClient()
   const addToast = useUiStore((s) => s.addToast)
+  const exportSkill = useSkillQuickExport(skill)
   const [copying, setCopying] = useState(false)
   const [removing, setRemoving] = useState(false)
   const [choosing, setChoosing] = useState(false)
@@ -109,6 +113,7 @@ export function SkillRowActions({ skill, skills, trust, disabled }: SkillRowActi
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => setCopying(true)}>Make a copy</DropdownMenuItem>
+          {exportSkill && <DropdownMenuItem onSelect={exportSkill}>Export</DropdownMenuItem>}
           {uncategorised && (
             <DropdownMenuItem
               onSelect={() => {
