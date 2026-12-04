@@ -41,8 +41,8 @@ import (
 // assignment check implements tools.MCPSource with <server> as its server.
 // A source tool's server id must not be a configured MCP server's name: that
 // server's assignment binding and policy keys would cover the source's tools
-// too, and removing the server removes every *tools.MCPTool registered with
-// its server id, a source's included.
+// too, and removing the server also removes a source *tools.MCPTool that
+// carries its server id and shares a name with one of that server's tools.
 //
 // A tool whose name is reserved (the system. prefix) or belongs to the
 // builtin catalog is refused, as an MCP tool with that name is, and the
@@ -131,7 +131,9 @@ func toolSourceName(s ToolSource) (name string) {
 
 // toolSourceToolName returns the name of the tool at index i of s's list, or
 // "" for a nil tool or a Name that panics, which is logged with the source's
-// name and the index. Each refresh reads each name once.
+// name and the index. The engine reads each name once per refresh for its own
+// bookkeeping; RegisterMCP reads it again, and registerSourceTool recovers a
+// panic there too.
 func toolSourceToolName(s ToolSource, i int, tool tools.Tool) (name string) {
 	if tool == nil {
 		return ""
@@ -144,6 +146,17 @@ func toolSourceToolName(s ToolSource, i int, tool tools.Tool) (name string) {
 		}
 	}()
 	return tool.Name()
+}
+
+// registerSourceTool registers tool on reg and returns the value of a panic
+// from inside RegisterMCP, or nil. RegisterMCP reads the tool's Name again and,
+// after inserting it, calls the optional setters the tool implements, so a
+// panic can come before or after the insert. The registry's lock is released
+// by RegisterMCP's own deferred unlock as the panic unwinds.
+func registerSourceTool(reg *tools.ToolRegistry, tool tools.Tool) (panicked any) {
+	defer func() { panicked = recover() }()
+	reg.RegisterMCP(tool)
+	return nil
 }
 
 // toolSourceTools calls Tools; ok is false when it panicked.
@@ -202,8 +215,9 @@ func (al *AgentLoop) refreshToolSource() {
 	if al.mcp.isClosed() {
 		return
 	}
-	// Each name is read once, with recovery, so a tool whose Name panics is
-	// skipped instead of taking down the refresh or the reload that runs it.
+	// The engine reads each name once here, with recovery, so a tool whose Name
+	// panics is skipped instead of taking down the refresh or the reload that
+	// runs it. RegisterMCP reads it again; see registerSourceTool.
 	names := make([]string, len(list))
 	current := make(map[string]struct{}, len(list))
 	for i, tool := range list {
@@ -237,6 +251,7 @@ func (al *AgentLoop) refreshToolSource() {
 				map[string]any{"name": name, "reason": reason})
 		}
 	}
+	registerPanics := make(map[int]struct{})
 	next := make(map[*tools.ToolRegistry]map[string]tools.Tool)
 	for _, id := range registry.ListAgentIDs() {
 		agent, ok := registry.GetAgent(id)
@@ -279,7 +294,18 @@ func (al *AgentLoop) refreshToolSource() {
 				}
 				continue
 			}
-			reg.RegisterMCP(tool)
+			if p := registerSourceTool(reg, tool); p != nil {
+				// The panic may have come after the insert, from a setter: withdraw
+				// that instance, so a tool skipped for this refresh is never left
+				// registered and untracked. Logged once per refresh.
+				reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, tool) })
+				if _, logged := registerPanics[i]; !logged {
+					registerPanics[i] = struct{}{}
+					logger.ErrorCF("agent", "Tool source tool panicked while being registered; skipped",
+						map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(p)})
+				}
+				continue
+			}
 			got, present := reg.GetIncludingHidden(name)
 			switch {
 			case present && sameTool(got, tool):

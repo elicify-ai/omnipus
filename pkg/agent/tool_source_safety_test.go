@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/mcp"
+	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -431,6 +432,66 @@ func TestToolSource_ToolWhoseNameStartsPanickingIsWithdrawn(t *testing.T) {
 		_, held := reg.GetIncludingHidden("ext_flaky")
 		require.False(t, held, "agent %s still holds a tool whose Name now panics", id)
 	}
+}
+
+// secondReadPanicsTool's Name answers once, then panics: the engine's own
+// guarded read succeeds and RegisterMCP's read panics.
+type secondReadPanicsTool struct {
+	toolSourceTestTool
+	reads atomic.Int32
+}
+
+func (s *secondReadPanicsTool) Name() string {
+	if s.reads.Add(1) > 1 {
+		panic("source tool: Name read again")
+	}
+	return s.toolSourceTestTool.Name()
+}
+
+// A Name that panics only when RegisterMCP reads it again is recovered too:
+// the refresh completes, the tool is not registered, and it is not marked as
+// a refused name.
+func TestToolSource_PanicInRegisterMCPNameReadIsRecovered(t *testing.T) {
+	tricky := &secondReadPanicsTool{toolSourceTestTool: toolSourceTestTool{name: "ext_tricky"}}
+	good := &toolSourceTestTool{name: "ext_good"}
+	source := newFakeToolSource(tricky, good)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	require.NotPanics(t, al.refreshToolSource)
+	requireToolSourceTool(t, al, good)
+	for id, reg := range toolSourceRegistries(t, al) {
+		_, held := reg.GetIncludingHidden("ext_tricky")
+		require.False(t, held, "agent %s", id)
+	}
+	require.NotContains(t, al.toolSrc.refused, "ext_tricky")
+}
+
+// setterPanicsTool panics in SetMediaStore, which RegisterMCP calls after it
+// has inserted the tool.
+type setterPanicsTool struct{ toolSourceTestTool }
+
+func (*setterPanicsTool) SetMediaStore(media.MediaStore) { panic("source tool: SetMediaStore") }
+
+// A panic after RegisterMCP inserted the tool, from a setter it calls, does
+// not leave the tool registered: the refresh completes, the tool is on no
+// agent, untracked and not refused, and the source's other tools register.
+func TestToolSource_PanicInASetterAfterInsertLeavesNothingRegistered(t *testing.T) {
+	bad := &setterPanicsTool{toolSourceTestTool{name: "ext_setter"}}
+	good := &toolSourceTestTool{name: "ext_good"}
+	source := newFakeToolSource(bad, good)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	for _, reg := range toolSourceRegistries(t, al) {
+		reg.SetMediaStore(media.NewFileMediaStore())
+	}
+	require.NotPanics(t, al.refreshToolSource)
+	requireToolSourceTool(t, al, good)
+	for id, reg := range toolSourceRegistries(t, al) {
+		_, held := reg.GetIncludingHidden("ext_setter")
+		require.False(t, held, "agent %s holds a tool whose registration panicked", id)
+		require.NotContains(t, al.toolSrc.owned[reg], "ext_setter")
+	}
+	require.NotContains(t, al.toolSrc.refused, "ext_setter")
 }
 
 // Removing an MCP server removes only that server's tools: a source tool that
