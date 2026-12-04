@@ -68,7 +68,8 @@ func (a *restAPI) streamPackageExport(w http.ResponseWriter, r *http.Request, he
 	actor := a.packageActor(r)
 	h := &packageHost{a: a, actor: actor, run: &omnpkg.RunContext{Op: omnpkg.RunOpExport}}
 	ef, err := omnpkg.ExportToFile(r.Context(), h, &packageExportSource{a: a}, held.sel, dir,
-		omnpkg.ExportOptions{PlanDigest: held.digest, Now: packageNow()})
+		omnpkg.ExportOptions{PlanDigest: held.digest, Now: packageNow(),
+			Ledger: a.packageLedger(), SizeEstimate: packageSizeEstimate(held.wire)})
 	if err != nil {
 		writePackageErr(w, "export download", err)
 		return

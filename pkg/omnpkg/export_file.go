@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,6 +41,28 @@ type ExportOptions struct {
 	PlanDigest string
 	// Now is the bundle's created_at; zero means the current time.
 	Now time.Time
+	// Ledger is the data folder's disk ledger (DLJ-20). When set, the
+	// captures are admitted through one run reservation opened with
+	// SizeEstimate (phase 3) and the bundle through a packing reservation
+	// of payload plus tar overhead (phase 4); a refusal is
+	// insufficient_disk. nil admits nothing (the CLI path).
+	Ledger *DiskLedger
+	// SizeEstimate is the review's size_estimate_bytes (0 when unknown).
+	SizeEstimate int64
+}
+
+// ReviewOptions are the per-request inputs of ReviewDigestOpts: the disk
+// ledger and the size estimate of the capture reservation (DLJ-20 phase 3),
+// as in ExportOptions.
+type ReviewOptions struct {
+	Ledger       *DiskLedger
+	SizeEstimate int64
+}
+
+// captureLedger is the capture phase's ledger input of runExportCapture.
+type captureLedger struct {
+	ledger   *DiskLedger
+	estimate int64
 }
 
 // ExportedFile is the result of ExportToFile: the finished bundle in the run
@@ -70,7 +93,7 @@ type ExportedFile struct {
 // part file it wrote when it fails. ctx is checked between captures and
 // before writing; a cancelled export returns ctx.Err().
 func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, dir string, o ExportOptions) (ef *ExportedFile, err error) {
-	c, rs, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpExport)
+	c, rs, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpExport, captureLedger{ledger: o.Ledger, estimate: o.SizeEstimate})
 	if err != nil {
 		return nil, err
 	}
@@ -97,8 +120,20 @@ func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, 
 		needs:     c.needs,
 		createdAt: now.UTC().Truncate(time.Second),
 	}
+	// The captures are written: their reservation goes back before packing
+	// asks, so the estimate and the bundle never promise the same bytes.
+	releaseRunReservation(h.Run())
+	var pack *Reservation
+	if o.Ledger != nil {
+		if pack, err = reservePacking(o.Ledger, c.elements); err != nil {
+			return nil, err
+		}
+		// The bundle stays in the run folder its owner removes: nothing to
+		// remove here, so Release cannot fail.
+		defer func() { _ = pack.Release(nil) }()
+	}
 	part := filepath.Join(dir, ExportPartName)
-	size, sum, err := writeBundleFile(part, header, c.elements)
+	size, sum, err := writeBundleFile(part, header, c.elements, pack)
 	if err == nil {
 		err = checkExport(ctx, part, c.elements)
 	}
@@ -133,7 +168,14 @@ func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, 
 // h.Run() must be this request's run: Op RunOpReview (or empty, then set);
 // Selection is set here to the resolved selection.
 func ReviewDigest(ctx context.Context, h Host, src ExportSource, sel Selection, dir string) (string, error) {
-	c, _, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpReview)
+	return ReviewDigestOpts(ctx, h, src, sel, dir, ReviewOptions{})
+}
+
+// ReviewDigestOpts is ReviewDigest with the disk ledger (DLJ-20 phase 3): the
+// run's capture reservation is opened with o.SizeEstimate before the first
+// capture, and released when the review ends.
+func ReviewDigestOpts(ctx context.Context, h Host, src ExportSource, sel Selection, dir string, o ReviewOptions) (string, error) {
+	c, _, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpReview, captureLedger{ledger: o.Ledger, estimate: o.SizeEstimate})
 	if err != nil {
 		return "", err
 	}
@@ -150,8 +192,10 @@ func ReviewDigest(ctx context.Context, h Host, src ExportSource, sel Selection, 
 // only when a capture first needs it, refuses core agents and collects. On
 // success the caller must call end once it no longer reads the captures (its
 // error is the private folder's close failure); on an error everything is
-// already ended.
-func runExportCapture(ctx context.Context, h Host, src ExportSource, sel Selection, dir, op string) (c *exportCapture, rs *ResolvedSelection, end func() error, err error) {
+// already ended. With cl.ledger set, the run's capture reservation is opened
+// with cl.estimate before the first capture (a refusal is insufficient_disk
+// with nothing captured) and end releases it.
+func runExportCapture(ctx context.Context, h Host, src ExportSource, sel Selection, dir, op string, cl captureLedger) (c *exportCapture, rs *ResolvedSelection, end func() error, err error) {
 	if err = ctx.Err(); err != nil {
 		return nil, nil, nil, err
 	}
@@ -186,7 +230,11 @@ func runExportCapture(ctx context.Context, h Host, src ExportSource, sel Selecti
 		}
 		return nil
 	}
-	if err = refuseCoreAgents(src, sel, rs); err == nil {
+	err = openRunReservation(rc, cl)
+	if err == nil {
+		err = refuseCoreAgents(src, sel, rs)
+	}
+	if err == nil {
 		c, err = collectExport(ctx, h, src, rs, effectiveTypes(sel, rs.Scope))
 	}
 	if err != nil {
@@ -424,13 +472,13 @@ func elementCounts(elements []BundleElement) map[string]int {
 // writeBundleFile writes the bundle to path (created new, 0600) and returns
 // its size and SHA-256. A write or sync failure is export_write_failed (no
 // host path in the answer); a refusal of writeBundle passes through.
-func writeBundleFile(path string, h bundleHeader, elements []BundleElement) (int64, string, error) {
+func writeBundleFile(path string, h bundleHeader, elements []BundleElement, res *Reservation) (int64, string, error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, "", newErr(codeExportWriteFailed)
 	}
 	sum := sha256.New()
-	cw := &countWriter{w: io.MultiWriter(f, sum)}
+	cw := &countWriter{w: io.MultiWriter(countedWriter{w: f, r: res}, sum)}
 	werr := writeBundle(cw, h, elements)
 	if werr == nil {
 		if err = f.Sync(); err != nil {
@@ -456,4 +504,73 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
+}
+
+// openRunReservation opens the run's capture reservation with cl.estimate
+// (a negative estimate counts as 0) and binds it to the run's capture sink.
+// No ledger, no admission.
+func openRunReservation(rc *RunContext, cl captureLedger) error {
+	if cl.ledger == nil {
+		return nil
+	}
+	res, err := cl.ledger.Reserve(max(cl.estimate, 0))
+	if err != nil {
+		return err
+	}
+	if err = bindRunReservation(rc, res); err != nil {
+		return errors.Join(err, res.Release(nil))
+	}
+	return nil
+}
+
+// Packing bound terms (DLJ-20 phase 4): per file a tar header, an extended
+// (PAX) header with its data block for a long name, the padding to a block,
+// and its manifest entry; per element its manifest entry; a fixed part for
+// the manifest's own entry, its header fields and the tar end blocks.
+const (
+	packPerFile    = 4 << 10
+	packPerElement = 4 << 10
+	packFixed      = 1 << 20
+	packZstdFixed  = 64 << 10
+)
+
+// packBound is an upper bound of the bundle file the packer writes for
+// elements: the payload plus tar and manifest overhead, plus the zstd
+// worst-case growth of incompressible input (1/256 plus a fixed frame
+// overhead). An overflow is an error.
+func packBound(elements []BundleElement) (int64, error) {
+	total := int64(packFixed)
+	add := func(n int64) bool {
+		if n < 0 || n > math.MaxInt64-total {
+			return false
+		}
+		total += n
+		return true
+	}
+	for _, el := range elements {
+		if !add(packPerElement) {
+			return 0, errPackBound
+		}
+		for _, f := range el.Files {
+			if !add(f.Size) || !add(packPerFile) {
+				return 0, errPackBound
+			}
+		}
+	}
+	if !add(total>>8) || !add(packZstdFixed) {
+		return 0, errPackBound
+	}
+	return total, nil
+}
+
+var errPackBound = errors.New("omnpkg: the bundle size bound overflows")
+
+// reservePacking admits the bundle's packBound on l before the first bundle
+// byte (DLJ-20 phase 4).
+func reservePacking(l *DiskLedger, elements []BundleElement) (*Reservation, error) {
+	bound, err := packBound(elements)
+	if err != nil {
+		return nil, err
+	}
+	return l.Reserve(bound)
 }
