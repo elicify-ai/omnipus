@@ -135,18 +135,35 @@ func (workspaceKind) Catalog(h Host) ([]CatalogItem, error) {
 	for _, id := range listing.Unreadable {
 		out = append(out, CatalogItem{
 			Ref: ElementTypeWorkspace + ":" + id, Kind: ElementTypeWorkspace, ID: id, Name: id,
-			Reason: WorkspaceReasonRecordUnreadable,
+			Reason: workspaceCatalogReasons[WorkspaceReasonRecordUnreadable],
 		})
 	}
 	return out, nil
 }
 
+// workspaceCatalogReasons are the plain sentences a catalog row shows for a
+// workspace that cannot be exported (contract: a catalog reason is plain
+// English and shown as-is; B6 UI text "Refusals").
+var workspaceCatalogReasons = map[string]string{
+	WorkspaceReasonInstructionsTooLarge:   "The workspace instructions are larger than 256 KB. Shorten them, then try again.",
+	WorkspaceReasonInstructionsUnreadable: "The workspace instructions could not be read, so it can't be exported now.",
+	WorkspaceReasonRecordUnreadable:       "The settings of this workspace could not be read, so it can't be exported now.",
+	WorkspaceReasonDelegationUnreadable:   "The delegation lines of this workspace could not be read, so it can't be exported now.",
+}
+
+// workspaceUnreadableReason is the sentence for any other capture failure.
+const workspaceUnreadableReason = "This workspace could not be read, so it can't be exported now."
+
+// notExportableReason maps a capture error onto its catalog sentence.
 func notExportableReason(err error) string {
 	var pe *PackageError
-	if errors.As(err, &pe) && pe.Detail["reason"] != "" {
-		return pe.Detail["reason"]
+	if !errors.As(err, &pe) || pe.Detail["reason"] == "" {
+		return workspaceUnreadableReason
 	}
-	return WorkspaceReasonRecordUnreadable
+	if s, ok := workspaceCatalogReasons[pe.Detail["reason"]]; ok {
+		return s
+	}
+	return workspaceUnreadableReason
 }
 
 // customMembers returns the members of team that are not built-in on this

@@ -248,7 +248,9 @@ func TestB6WorkspaceCatalog_ListsAllAndUnreadable(t *testing.T) {
 	assert.Equal(t, "The workspace is not included; its agents travel only if chosen.", byID["ws1"].ExcludeEffect)
 	require.Contains(t, byID, "bad")
 	assert.False(t, byID["bad"].Exportable)
-	assert.Equal(t, omnpkg.WorkspaceReasonRecordUnreadable, byID["bad"].Reason)
+	// Contract: a catalog item's reason is plain English, shown as-is (CA
+	// ruling 56 follow-up), never a code.
+	assert.Equal(t, "The settings of this workspace could not be read, so it can't be exported now.", byID["bad"].Reason)
 }
 
 // b6Payload is a map-backed PayloadSource.

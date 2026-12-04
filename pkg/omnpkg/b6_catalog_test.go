@@ -95,6 +95,19 @@ func TestB6KnowledgeCatalog_BrokenWorkspaceMarkedOnly(t *testing.T) {
 	assert.Contains(t, bad[0].Name, "Beta")
 }
 
+// A workspace whose instructions are over the 256 KB limit is listed, not
+// exportable, with the UI text's plain sentence (B6 UI text, Refusals).
+func TestB6WorkspaceCatalog_PlainReasonForTooLargeInstructions(t *testing.T) {
+	h := b6Host(t)
+	b6Team(t, h.Home())
+	big := strings.Repeat("a", 262145)
+	require.NoError(t, os.WriteFile(filepath.Join(h.Home(), "workspaces", "ws1", "AGENT.md"), []byte(big), 0o600))
+	items := catItems(t, h, omnpkg.ElementTypeWorkspace)
+	require.Len(t, items, 1)
+	assert.False(t, items[0].Exportable)
+	assert.Equal(t, "The workspace instructions are larger than 256 KB. Shorten them, then try again.", items[0].Reason)
+}
+
 // The base at the work-folder root and the work files item of the same
 // workspace have labels that differ in more than one word.
 func TestB6KnowledgeCatalog_RootBaseLabel(t *testing.T) {
