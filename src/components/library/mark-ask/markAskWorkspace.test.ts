@@ -37,6 +37,7 @@ import { useChatStore } from '@/store/chat'
 import { getMessages } from '@/store/chat/messages'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useConnectionStore } from '@/store/connection'
+import { WsConnection } from '@/lib/ws'
 import type { LibraryEntry } from '@/lib/api'
 import type { ClientFrame, MessageFrame } from '@/lib/api/generated/asyncapi-types'
 
@@ -581,5 +582,84 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     act(() => { submitDraft() })
     expect(messageFrames().length, 'Send is not refused').toBe(before + 1)
     expect(messageFrames()[messageFrames().length - 1].metadata?.workspace_id, 'the one workspace').toBe(W1)
+  })
+
+  // ── Excel round (fix B, Chief Architect ruling 05:44Z): two IDENTICAL asks
+  // (same file, same text) from two workspaces in one box. When one is
+  // deleted, the box cannot tell which workspace's ask is left, so Send is
+  // refused locally: no frame, box unchanged.
+
+  it('RED (mark-ask-identical): two identical asks from two workspaces, one copy left in the box: Send is refused locally, no frame, box unchanged', async () => {
+    seedChatWorkspace(OTHER_WS)
+    const a = await askFor(W1, 'Ask: move the totals row')
+    refuseLastMessage()
+    const b = await askFor(W2, 'Ask: move the totals row')
+    refuseLastMessage()
+    expect(a.metadata?.workspace_id, 'instrument: the first ask asserted W1').toBe(W1)
+    expect(b.metadata?.workspace_id, 'instrument: the second ask asserted W2').toBe(W2)
+    expect(b.content, 'instrument: the two asks are the same text').toBe(a.content)
+    // Recovering the same text again does not repeat it in the box
+    // (drafts.ts mergeRestoredText): the box shows the ask ONCE while both
+    // workspaces' asks were recovered — the state the ruling covers (one of
+    // two identical asks deleted). If the box ever holds both copies, delete
+    // one here to reach the same state.
+    let left = getDraft(SESSION).text
+    if (left.split(a.content).length - 1 === 2) left = withoutBlock(left.replace(a.content, '\u0000'), '\u0000')
+    expect(left.split(a.content).length - 1, 'instrument: exactly one copy of the identical ask is in the box').toBe(1)
+    act(() => setDraftText(SESSION, left))
+    const before = messageFrames().length
+    act(() => { submitDraft() })
+    expect(messageFrames().length, 'no frame: which workspace the remaining ask belongs to is not known').toBe(before)
+    expect(getDraft(SESSION).text, 'the box is unchanged').toBe(left)
+  })
+
+  // ── Hole c2 (mutation run r4-2054-mut-c2.log): a Mark & ask made while the
+  // server cannot take sends yet (send capability 'unsupported') is KEPT in
+  // the box (bound-send.ts passGate -> keepInDraft). Sent later with Send, it
+  // must still assert the file's workspace.
+
+  it("mark-ask-kept guard: an ask kept in the box while sends are unsupported, sent later with Send, still asserts the FILE workspace", async () => {
+    seedChatWorkspace(OTHER_WS)
+    const unsupported = Object.create(WsConnection.prototype) as WsConnection
+    Object.defineProperty(unsupported, 'sendCapability', { get: () => 'unsupported' })
+    Object.defineProperty(unsupported, 'send', { value: sendFrameSpy })
+    useConnectionStore.setState({ isConnected: true, connection: unsupported })
+    await ask().catch(() => undefined)
+    expect(messageFrames(), 'instrument: nothing went on the wire while sends are unsupported').toHaveLength(0)
+    const kept = getDraft(SESSION).text
+    expect(kept, 'instrument: the ask was kept in the box').toMatch(/^File: reports\/q4\/plan\.xlsx/m)
+    expect(kept, 'instrument: the ask text is in the box').toContain('Move the totals row')
+    // The server can take sends now (a stand-in transport counts as supported).
+    useConnectionStore.setState({ isConnected: true, connection: { send: sendFrameSpy } as never })
+    const out = sendTheBox()
+    expect(out.content).toContain('Move the totals row')
+    expect(out.metadata?.workspace_id, "the kept ask asserts the FILE's workspace, not the chat's").toBe(FILE_WS)
+  })
+
+  // ── Outbound queue: while the send capability is not yet confirmed, passGate
+  // (bound-send.ts) stores the WHOLE submission in the outbound queue; the
+  // drain (store.ts drainQueuedMessage -> drainSubmission) sends it later.
+
+  it("mark-ask-queued guard: an ask queued while sends are unconfirmed, drained later, asserts the FILE workspace", async () => {
+    seedChatWorkspace(OTHER_WS)
+    useChatStore.setState({ outboundQueue: [], pendingDrainQueue: [] })
+    const unconfirmed = Object.create(WsConnection.prototype) as WsConnection
+    Object.defineProperty(unconfirmed, 'sendCapability', { get: () => 'unconfirmed' })
+    Object.defineProperty(unconfirmed, 'send', { value: sendFrameSpy })
+    useConnectionStore.setState({ isConnected: true, connection: unconfirmed })
+    await ask().catch(() => undefined)
+    expect(messageFrames(), 'instrument: nothing went on the wire while sends are unconfirmed').toHaveLength(0)
+    const queue = useChatStore.getState().outboundQueue
+    expect(queue, 'instrument: the ask is in the outbound queue').toHaveLength(1)
+    const item = queue[0]
+    expect(typeof item !== 'string' && item.submission !== undefined, 'instrument: the queue holds the whole submission').toBe(true)
+    // The capability is confirmed: the queue drains (a stand-in transport counts as supported).
+    useConnectionStore.setState({ isConnected: true, connection: { send: sendFrameSpy } as never })
+    act(() => useChatStore.getState().drainOutboundQueue())
+    await vi.waitFor(() => expect(messageFrames(), 'the drained ask went on the wire').toHaveLength(1))
+    const out = messageFrames()[0]
+    expect(out.content).toContain('Move the totals row')
+    expect(out.session_id, 'to the chat it was written in').toBe(SESSION)
+    expect(out.metadata?.workspace_id, "the drained ask asserts the FILE's workspace, not the chat's").toBe(FILE_WS)
   })
 })
