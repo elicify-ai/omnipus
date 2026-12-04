@@ -421,14 +421,17 @@ func l4AssertFreshPeerInput(t *testing.T, p *r1CompletionProvider, index int, re
 	t.Helper()
 	calls := p.Requests()
 	require.Len(t, calls, index+1)
-	var latestUser string
-	for _, message := range calls[index] {
-		if message.Role == "user" {
-			latestUser = message.Content
-		}
-	}
+	messages := calls[index]
+	conversation := requireConversationBeforeVolatileTail(t, messages)
+	require.True(t, messages[len(messages)-1].Volatile, "instrument: exclude only the tagged final clock tail")
+	// FR-007's clock follows the current input. Select only the immediately
+	// preceding conversational message; never search older user history.
+	latestUser := conversation[len(conversation)-1]
+	require.Equal(t, "user", latestUser.Role, "instrument: this post-Resume call ends with its current user input")
+	require.False(t, latestUser.Volatile, "instrument: the selected current input is not a request-only note")
+	t.Logf("Fresh peer input probe: call=%d input_index=%d role=%s volatile=%v content=%q", index+1, len(conversation)-1, latestUser.Role, latestUser.Volatile, latestUser.Content)
 	// Keep these exact value checks nonfatal so this same RED also measures
 	// the post-Resume reminder debt; any missing redelivery still fails it.
-	assert.Contains(t, latestUser, requestID, "L4: CA 20:10Z requires fresh peer redelivery after Resume, not its old history")
-	assert.Contains(t, latestUser, l4PeerQuestion, "the freshly redelivered input must carry the peer request's body")
+	assert.Contains(t, latestUser.Content, requestID, "L4: CA 20:10Z requires fresh peer redelivery after Resume, not its old history")
+	assert.Contains(t, latestUser.Content, l4PeerQuestion, "the freshly redelivered input must carry the peer request's body")
 }
