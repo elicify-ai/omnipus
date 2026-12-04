@@ -29,7 +29,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import { submitMarkAsk } from './submitMarkAsk'
 import { sendToChat, submitDraft } from '@/lib/bound-send'
-import { getDraft, setDraftText } from '@/store/chat/drafts'
+import { aliasNewChat, getDraft, restoreIntoDraft, setDraftText, useDraftStore } from '@/store/chat/drafts'
 import { queryClient } from '@/lib/queryClient'
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
@@ -351,5 +351,148 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(frames, 'the new message is on the wire').toHaveLength(2)
     expect(frames[1].content).toContain('Something else entirely')
     expect(frames[1].metadata?.workspace_id, "a new message after clearing the box names the chat's own workspace").toBe(OTHER_WS)
+  })
+
+  // ── Reader #2 round (recovered-draft asserted workspace), on 134f7b2af.
+  // Fix rule (XD's proposal, accepted by the coordinator): the draft holds
+  // the recovered asks, each with its file workspace; at Send an ask counts
+  // while its `File: <path>` line (composeAskMessage.ts writes it first) is
+  // still in the box (Chief Architect key, not the exact text). None ->
+  // the chat's own workspace; all one workspace Y -> assert Y (ordinary text
+  // merged next to an ask goes out under Y: the server can only refuse);
+  // two or more different workspaces -> Send is refused locally (no frame,
+  // box unchanged; the sentence is not final and is not pinned here).
+
+  /** The last message frame on the wire is refused before the server took it
+   *  (send_refused): its text is recovered into its chat's composer box. */
+  function refuseLastMessage(): MessageFrame {
+    const frames = messageFrames()
+    const last = frames[frames.length - 1]
+    act(() => useChatStore.getState().handleFrame({
+      type: 'send_refused', reason: 'wrong_chat', refused_frame: 'message', session_id: SESSION, client_message_id: last.client_message_id,
+    }))
+    const bucket = useChatStore.getState().sessionsById[SESSION]
+    if (bucket) useChatStore.setState({ isStreaming: false, sessionsById: { [SESSION]: { ...bucket, isStreaming: false } } as never })
+    return last
+  }
+
+  async function askFor(workspaceId: string, request: string): Promise<MessageFrame> {
+    await submitMarkAsk({
+      entry: makeEntry(), place: 'Sheet "Sales", cells B2:F11', content: 'Q1 | Q2', request,
+      sessionId: SESSION, agentId: AGENT, workspaceId,
+    })
+    const frames = messageFrames()
+    return frames[frames.length - 1]
+  }
+
+  async function ordinarySend(text: string): Promise<void> {
+    await sendToChat('Plain message', { text, sessionId: SESSION, agentId: AGENT, workspaceId: null, files: [] })
+  }
+
+  /** Send the box and return the frame that went out. */
+  function sendTheBox(): MessageFrame {
+    const before = messageFrames().length
+    expect(submitDraft(), 'Send took the box').toBe(true)
+    const frames = messageFrames()
+    expect(frames.length, 'the box went on the wire').toBe(before + 1)
+    return frames[frames.length - 1]
+  }
+
+  const ORDINARY = 'An ordinary question about something else'
+
+  it('mark-ask-merge guard: an ordinary send recovered into a box that holds a recovered ask goes out, with the ask, under the file workspace', async () => {
+    seedChatWorkspace(OTHER_WS)
+    await askFor(FILE_WS, 'Move the totals row')
+    refuseLastMessage()
+    await ordinarySend(ORDINARY)
+    refuseLastMessage()
+    expect(getDraft(SESSION).text, 'instrument: both texts are in the box').toContain(ORDINARY)
+    const out = sendTheBox()
+    expect(out.content, 'both texts go out together').toContain(ORDINARY)
+    expect(out.metadata?.workspace_id, 'the ask text is still in the box: the file workspace is asserted').toBe(FILE_WS)
+  })
+
+  it('mark-ask-merge guard: ordinary text recovered FIRST, then an ask recovered into the same box: the box goes out under the file workspace', async () => {
+    seedChatWorkspace(OTHER_WS)
+    await ordinarySend(ORDINARY)
+    refuseLastMessage()
+    await askFor(FILE_WS, 'Move the totals row')
+    refuseLastMessage()
+    expect(getDraft(SESSION).text, 'instrument: both texts are in the box').toContain(ORDINARY)
+    const out = sendTheBox()
+    expect(out.content, 'both texts go out together').toContain(ORDINARY)
+    expect(out.metadata?.workspace_id, 'the ask text is in the box: the file workspace is asserted').toBe(FILE_WS)
+  })
+
+  it('RED (mark-ask-merge): two asks from files of different workspaces recovered into one box: Send is refused locally, no frame, box unchanged', async () => {
+    const FILE_WS_2 = 'ws-file-2'
+    seedChatWorkspace(OTHER_WS)
+    const first = await askFor(FILE_WS, 'First ask, about the first file')
+    expect(first.metadata?.workspace_id, 'instrument: ask 1 asserted its file workspace').toBe(FILE_WS)
+    refuseLastMessage()
+    const second = await askFor(FILE_WS_2, 'Second ask, about the second file')
+    expect(second.metadata?.workspace_id, 'instrument: ask 2 asserted its file workspace').toBe(FILE_WS_2)
+    refuseLastMessage()
+    const boxBefore = getDraft(SESSION).text
+    expect(boxBefore, 'instrument: both asks are in the box').toContain('First ask, about the first file')
+    expect(boxBefore, 'instrument: both asks are in the box').toContain('Second ask, about the second file')
+    const framesBefore = messageFrames().length
+    act(() => { submitDraft() })
+    expect(messageFrames().length, 'no frame goes out for a box naming two workspaces').toBe(framesBefore)
+    expect(getDraft(SESSION).text, 'the box is unchanged').toBe(boxBefore)
+  })
+
+  it('RED (mark-ask-edit): replacing the recovered ask with unrelated text (select all, type) sends under the chat own workspace', async () => {
+    const askFrame = await askRefusedIntoTheBox()
+    expect(getDraft(SESSION).text, 'instrument').toContain(askFrame.content)
+    act(() => setDraftText(SESSION, 'Completely unrelated new question'))
+    const out = sendTheBox()
+    expect(out.content).toContain('Completely unrelated new question')
+    expect(out.metadata?.workspace_id, "unrelated text names the chat's own workspace, no asserted file workspace").toBe(OTHER_WS)
+  })
+
+  it('mark-ask-edit: the person edits the question but leaves the File line: Send still asserts the file workspace', async () => {
+    const askFrame = await askRefusedIntoTheBox()
+    const box = getDraft(SESSION).text
+    expect(box, 'instrument: the recovered ask starts with its File line').toMatch(/^File: reports\/q4\/plan\.xlsx$/m)
+    expect(box, 'instrument: the request is in the box').toContain('Move the totals row')
+    act(() => setDraftText(SESSION, box.replace('Move the totals row', 'Delete the totals row instead')))
+    const out = sendTheBox()
+    expect(out.content, 'the edited question went out').toContain('Delete the totals row instead')
+    expect(out.content).not.toBe(askFrame.content)
+    expect(out.metadata?.workspace_id, 'the File line is still in the box: the file workspace is asserted').toBe(FILE_WS)
+  })
+
+  it('RED (mark-ask-edit): the person deletes the File line: Send uses the chat own workspace', async () => {
+    await askRefusedIntoTheBox()
+    const box = getDraft(SESSION).text
+    const withoutFileLine = box.split('\n').filter((line) => !line.startsWith('File: ')).join('\n')
+    expect(withoutFileLine, 'instrument: the File line is gone, other text stays').not.toMatch(/^File: /m)
+    expect(withoutFileLine.trim(), 'instrument').not.toBe('')
+    act(() => setDraftText(SESSION, withoutFileLine))
+    const out = sendTheBox()
+    expect(out.content).not.toMatch(/^File: /m)
+    expect(out.metadata?.workspace_id, "no File line left: the chat's own workspace").toBe(OTHER_WS)
+  })
+
+  it('mark-ask-edit guard: the recovered ask lightly appended to still sends under the file workspace', async () => {
+    await askRefusedIntoTheBox()
+    act(() => setDraftText(SESSION, `${getDraft(SESSION).text} (please)`))
+    const out = sendTheBox()
+    expect(out.content).toContain('(please)')
+    expect(out.metadata?.workspace_id, 'the recovered ask, appended to, still asserts the file workspace').toBe(FILE_WS)
+  })
+
+  it('RED (mark-ask-newchat): a recovered ask in a new-chat draft keeps its file workspace when the draft moves to the created chat', async () => {
+    // Store level: a Mark & ask is never sent from a new-chat key (it needs a
+    // saved chat), so this pins only the draft move (drafts.ts aliasNewChat ->
+    // restoreMoved), as asked.
+    const NEW_KEY = '__new-markask-1'
+    act(() => useDraftStore.setState((st) => ({ newChats: { ...st.newChats, [NEW_KEY]: { workspaceId: OTHER_WS, agentId: AGENT } as never } })))
+    act(() => restoreIntoDraft(NEW_KEY, { text: 'Recovered ask text', files: [], libraryPicks: [], assertedWorkspaceId: FILE_WS }, null))
+    expect(getDraft(NEW_KEY).assertedWorkspaceId, 'instrument: the new-chat draft holds the asserted workspace').toBe(FILE_WS)
+    act(() => aliasNewChat(NEW_KEY, 'sess-created'))
+    expect(getDraft('sess-created').text, 'instrument: the text moved').toContain('Recovered ask text')
+    expect(getDraft('sess-created').assertedWorkspaceId, 'the asserted workspace moved with its text').toBe(FILE_WS)
   })
 })
