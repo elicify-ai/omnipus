@@ -23,7 +23,7 @@
 // the plan's digest, and for Replace and Merge the password token from FE2's
 // password step. A changed plan (plan_digest_mismatch, the replan codes) is
 // refused before any write: the text, a fresh plan, and Import again on purpose.
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
@@ -38,6 +38,7 @@ import {
   PACKAGE_TEXT,
   refreshSession,
   replanPackageImport,
+  type PackageImportDecision,
   type PackageImportPreview,
   type PackageImportRemovedAgent,
   type PackageImportResult,
@@ -53,6 +54,7 @@ import { BusyNotice, InlineError, EXPORT_IMPORT_PATH, StepHeading, useOpenTeam }
 import { SeveralAgentsNotice } from './ImportPreviewStep'
 import { ItemRows } from './ItemRows'
 import { ImportApplyReadback } from './ImportApplyReadback'
+import { decisionFor, rowsWithChoices, staleDecisionRefs, TargetPicker } from './TargetPicker'
 import { toItemMessages, toItemRows, toPlaceRows, toSkippedData } from './itemRowsAdapter'
 import { outcomeUnknownPlaces } from './itemRowsText'
 import { ModeChoice, overwriteWarningText, type ImportMode } from './ModeChoice'
@@ -144,17 +146,43 @@ export function ImportConfirmStep({
   const navigate = useNavigate()
   const openTeam = useOpenTeam()
   const [mode, setMode] = useState<ImportMode>(initialMode ?? 'new')
-  // The plan for the chosen mode: the upload's own preview for Add as new,
-  // a re-plan for Replace and Merge; refetched after a changed-plan refusal.
+  // The person's per-item choices (target_choices), one per ref; a new mode drops them.
+  const [decisions, setDecisions] = useState<Record<string, PackageImportDecision>>({})
+  // Rows whose chosen target the latest plan no longer offers (announced).
+  const [resetRefs, setResetRefs] = useState<string[]>([])
+  const decisionList = useMemo(
+    () => Object.values(decisions).sort((a, b) => a.ref.localeCompare(b.ref)),
+    [decisions],
+  )
+  // The plan for the chosen mode and choices: the upload's own preview for Add
+  // as new, a re-plan for Replace and Merge; every choice replans (B8R-25), and
+  // an answer for older choices is never shown (the query key holds them).
   const planQuery = useQuery({
-    queryKey: ['package-import-plan', stagingId, mode],
-    queryFn: () => replanPackageImport(stagingId, { mode }),
+    queryKey: ['package-import-plan', stagingId, mode, decisionList],
+    queryFn: () =>
+      replanPackageImport(stagingId, decisionList.length > 0 ? { mode, decisions: decisionList } : { mode }),
     initialData: mode === 'new' ? preview : undefined,
     staleTime: Infinity,
     gcTime: 0,
     retry: false,
   })
   const plan = planQuery.data
+
+  // A chosen target the new plan no longer offers: its picker is reset and the
+  // change is announced (B8R-25a, base Part 3).
+  // Only the answer for the current choices is read (the key holds them).
+  const planFetching = planQuery.isFetching
+  useEffect(() => {
+    if (!plan || planFetching || mode === 'new') return
+    const stale = staleDecisionRefs(decisions, plan.items)
+    if (stale.length === 0) return
+    setDecisions((current) => {
+      const next = { ...current }
+      for (const ref of stale) delete next[ref]
+      return next
+    })
+    setResetRefs(stale)
+  }, [plan, planFetching, decisions, mode])
   const workspacesQuery = useQuery(activeWorkspacesQueryOptions)
   const workspaces = useMemo(() => workspacesQuery.data ?? [], [workspacesQuery.data])
   const [chosen, setChosen] = useState<string | null>(null)
@@ -180,7 +208,12 @@ export function ImportConfirmStep({
     mutationFn: ({ wsId, token }: { wsId: string; wsName: string; token?: string }) =>
       applyPackageImport(
         stagingId,
-        { mode, workspace_id: wsId, ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}) },
+        {
+          mode,
+          workspace_id: wsId,
+          ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}),
+          ...(decisionList.length > 0 ? { decisions: decisionList } : {}),
+        },
         token,
       ),
     retry: false,
@@ -272,7 +305,16 @@ export function ImportConfirmStep({
   function chooseMode(next: ImportMode) {
     if (next === mode) return
     setOutcome(null)
+    setDecisions({})
+    setResetRefs([])
     setMode(next)
+  }
+
+  function chooseTarget(row: NonNullable<PackageImportPreview['items']>[number], value: string) {
+    if (mode === 'new') return
+    setOutcome(null)
+    setResetRefs((refs) => refs.filter((ref) => ref !== row.ref))
+    setDecisions((current) => ({ ...current, [row.ref]: decisionFor(row, value, mode) }))
   }
 
   function chooseWorkspace(id: string) {
@@ -327,6 +369,9 @@ export function ImportConfirmStep({
   const changing = (plan?.items ?? []).filter((row) => row.action === 'replace' || row.action === 'merge').length
   // An answer without items (an older build) keeps the landed agents-only lines for Add as new.
   const legacy = mode === 'new' && !items
+  // Rows with several matches wait for the person's choice before Import.
+  const choiceRows = mode !== 'new' && planQuery.isSuccess ? rowsWithChoices(plan?.items) : []
+  const undecided = choiceRows.some((row) => !decisions[row.ref])
 
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
@@ -348,6 +393,7 @@ export function ImportConfirmStep({
           skipped={toSkippedData(plan.skipped_elements)}
         />
       )}
+      <TargetPicker rows={choiceRows} decisions={decisions} resetRefs={resetRefs} onChoose={chooseTarget} disabled={busy} />
       {mode !== 'new' && planQuery.isSuccess && changing > 0 && (
         <Callout variant="warning">
           <CalloutDescription>{overwriteWarningText(changing)}</CalloutDescription>
@@ -430,7 +476,7 @@ export function ImportConfirmStep({
         )}
         {workspacesQuery.isSuccess && workspaces.length > 0 && !planQuery.isError && (
           <Button
-            disabled={!workspaceId || busy || checking || !planQuery.isSuccess}
+            disabled={!workspaceId || busy || checking || !planQuery.isSuccess || undecided}
             onClick={sendImport}
           >
             {checking ? 'Checking…' : outcome?.kind === 'refused' && outcome.tryAgain ? 'Try again' : 'Import'}
