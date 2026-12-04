@@ -18,8 +18,9 @@
  *   or gone, AND the Back button = Change choice: one way back to the pick
  *   screen); onExportAnother; onDone.
  *
- * The network edge is mocked: getPackageExportPlan and exportPlanFileUrl
- * (FE1's packages.ts).
+ * The network edge is mocked: getPackageExportPlan (FE1's packages.ts). The
+ * file address comes from FE1's real exportPlanFileUrl, so the link is checked
+ * against the address the app really builds (#1094 FE2 integrity pass C4).
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -28,16 +29,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ApiError } from '@/lib/api-error'
 import type { PackageExportPlan } from '@/lib/api/generated/openapi-types'
 
-const { mockPlanRead, mockFileUrl, mockExport } = vi.hoisted(() => ({
+const { mockPlanRead, mockExport } = vi.hoisted(() => ({
   mockPlanRead: vi.fn(),
-  mockFileUrl: vi.fn((planId: string) => `/api/v1/packages/export/plan/${planId}/file`),
   mockExport: vi.fn(),
 }))
 
 vi.mock('@/lib/api/packages', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api/packages')>()),
   getPackageExportPlan: mockPlanRead,
-  exportPlanFileUrl: mockFileUrl,
   exportPackage: mockExport,
 }))
 
@@ -119,9 +118,8 @@ describe('Download step: ready', () => {
     const link = screen.getByRole('link', { name: 'Download file' })
     expect(link).toHaveAttribute('href', FILE_HREF)
     expect(link).toHaveAttribute('target', '_blank')
-    expect(link.getAttribute('rel') ?? '').toMatch(/noopener/)
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     expect(link).not.toHaveAttribute('download')
-    expect(mockFileUrl).toHaveBeenCalledWith(PLAN_ID)
     expect(screen.getByText("If nothing appears in your browser's download list after a few minutes, press Download file again.")).toBeInTheDocument()
   })
 
@@ -187,6 +185,30 @@ describe('Download step: the plan is no longer good', () => {
     const { onStale } = renderStep()
     await waitFor(() => expect(onStale).toHaveBeenCalledTimes(1))
     expect(screen.queryByRole('link', { name: 'Download file' })).not.toBeInTheDocument()
+  })
+
+  // #1094 FE2 integrity pass C3: the page goes back once per plan, even when
+  // the parent renders the step again with a new onStale function.
+  it.each([
+    ['409 plan_stale', () => mockPlanRead.mockRejectedValue(new ApiError(409, 'stale', { code: 'plan_stale' }))],
+    ['404', () => mockPlanRead.mockRejectedValue(new ApiError(404, 'gone'))],
+    ['an expired plan', () => mockPlanRead.mockResolvedValue(plan({ expires_at: new Date(Date.now() - 1000).toISOString() }))],
+  ] as const)('after %s it goes back once, not again when the parent renders the step again', async (_case, arrange) => {
+    arrange()
+    const first = vi.fn()
+    const second = vi.fn()
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const step = (onStale: () => void) => (
+      <QueryClientProvider client={client}>
+        <ExportDownloadStep planId={PLAN_ID} onStale={onStale} onExportAnother={vi.fn()} onDone={vi.fn()} />
+      </QueryClientProvider>
+    )
+    const { rerender } = render(step(first))
+    await waitFor(() => expect(first).toHaveBeenCalledTimes(1))
+    rerender(step(second))
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
   })
 
   it('any other failed read says so, keeps Change choice, and Retry reads once more', async () => {
