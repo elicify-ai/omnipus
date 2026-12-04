@@ -35,6 +35,14 @@ function renderProtectionSection() {
   return t
 }
 
+// The Credential Vault (its stored-keys view) renders only in the section's
+// `keys` view — `SecuritySection.tsx::showKeys` hides it in `protection`.
+function renderKeysSection() {
+  const t = transportG1()
+  sectionG1('keys')
+  return t
+}
+
 describe('V-2 (ST-24) — the Protection moved-permissions notice link', () => {
   it('reaches Skills & Tools through the hash route', async () => {
     renderProtectionSection()
@@ -51,7 +59,7 @@ describe('V-2 (ST-24) — the Protection moved-permissions notice link', () => {
 
 describe('F56 — the Credential Vault text keeps a readable width beside its buttons', () => {
   it('the header stacks the buttons below the text below the sm breakpoint', async () => {
-    renderProtectionSection()
+    renderKeysSection()
     const rotate = await screen.findByTestId('rotate-master-key', {}, { timeout: 5000 })
     // The squeezed container is the smallest ancestor that carries the
     // heading and its two action buttons (the header row of the section).
