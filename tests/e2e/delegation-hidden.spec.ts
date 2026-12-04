@@ -3,8 +3,9 @@
  * chat display policy introduced by commit 8e1bf1b9 (Fix 2, user-approved
  * 2026-07-16): a completed delegation turn's SubagentBlock card is hidden
  * from the chat thread unless "Verbose chat" is turned on
- * (`shouldRenderSubagentSpan`, src/lib/toolVisibility.ts — gates on
- * `verboseChatEnabled`, default false, src/store/chatPreferences.ts's
+ * (`shouldRenderSubagentSpan`, src/lib/toolVisibility.ts — gates on the
+ * detail level (landing 2: verboseChatEnabled is derived from it, CA
+ * ca87a27), default Normal, src/store/chatPreferences.ts's
  * `useChatPreferencesStore`).
  *
  * The four sibling specs affected by 8e1bf1b9 (subagent.spec.ts,
@@ -264,8 +265,8 @@ test(
     // playwright.config.ts's storageState (tests/e2e/fixtures/.auth/admin.json)
     // seeds only auth-related localStorage keys; it carries no
     // "omnipus-chat-preferences" entry, and each Playwright test runs in its
-    // own fresh browser context, so useChatPreferencesStore.verboseChatEnabled
-    // rehydrates to its default, `false` (src/store/chatPreferences.ts).
+    // own fresh browser context, so useChatPreferencesStore's detail level
+    // rehydrates to its default, Normal (src/store/chatPreferences.ts).
 
     // When: a real delegation completes. Deterministic prompt mirrors
     // handoff.spec.ts's (b) — explicit tool name, exact arguments, no prose.

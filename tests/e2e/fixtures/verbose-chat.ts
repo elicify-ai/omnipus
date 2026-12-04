@@ -16,12 +16,13 @@
  * (lines ~63-91), which round-trip exactly this shape:
  *
  *   localStorage key:   "omnipus-chat-preferences"
- *   localStorage value: {"state":{"verboseChatEnabled":true},"version":0}
+ *   localStorage value: {"state":{"detailLevel":"verbose"},"version":0}
  *
  * This is zustand persist's standard wire format: `state` holds the
- * `partialize`d slice (chatPreferences.ts only persists `verboseChatEnabled`
- * — see its `partialize` option), and `version` defaults to `0` because the
- * store's `persist()` config does not pass a `version` option.
+ * `partialize`d slice (chatPreferences.ts persists the detail level — see its
+ * `partialize` option; landing 2 renamed the setting per spec §12.1 / CA
+ * ca87a27), and `version` defaults to `0` because the store's `persist()`
+ * config does not pass a `version` option.
  *
  * MECHANISM: `page.addInitScript()` runs before the page's own scripts on
  * every subsequent navigation (including reload) for the rest of that page's
@@ -39,7 +40,7 @@ export const CHAT_PREFERENCES_STORAGE_KEY = 'omnipus-chat-preferences'
 
 /**
  * Seed localStorage so `useChatPreferencesStore`'s persist middleware
- * rehydrates with `verboseChatEnabled: true` on every navigation from this
+ * rehydrates with the Verbose detail level on every navigation from this
  * point on (including reload / re-open-session round trips).
  *
  * Idempotent and safe to call more than once on the same page — each call
@@ -52,7 +53,7 @@ export async function enableVerboseChat(page: Page): Promise<void> {
   await page.addInitScript(() => {
     localStorage.setItem(
       'omnipus-chat-preferences',
-      JSON.stringify({ state: { verboseChatEnabled: true }, version: 0 }),
+      JSON.stringify({ state: { detailLevel: 'verbose' }, version: 0 }),
     )
   })
 }

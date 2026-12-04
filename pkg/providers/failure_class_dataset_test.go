@@ -65,6 +65,17 @@ var dsNetTable = []struct {
 	{"17", "parse failure on a 200", fmt.Errorf("parse response body: %w", &json.SyntaxError{Offset: 1}), FailureClassAPI, "invalid_response"},
 	{"18", "error matching no row", errors.New("the attempt failed in a way no row of the table names"), FailureClassUnknown, "unknown"},
 	{"25", "§14.2 stated limit: encode failure after the call started, before any byte", errors.New("provider adapter failed to encode the request: unsupported field"), FailureClassUnknown, "unknown"},
+	// DS-NET row 26 (added 4 Dec, BE round): the server closed the connection
+	// cleanly (FIN) before the response headers — net/http surfaces it as
+	// "failed to read from server: EOF" wrapping io.EOF. Spec §14.1 (:1377):
+	// a connection dropped before response headers is network /
+	// connection_dropped. This is the shape behind the TestIncidentStateMachine
+	// flake (FIN vs RST timing).
+	{"26", "FIN before response headers: net/http wraps io.EOF", fmt.Errorf("net/http: failed to read from server: %w", io.EOF), FailureClassNetwork, "connection_dropped"},
+	// DS-NET row 27: the same drop seen through the TEXT fallback — no
+	// inspectable wrap survives the layers, only the message ("…: eof").
+	// Spec §14.1 (:1377) again: dropped before headers.
+	{"27", "text fallback: the message carries ': eof' with nothing to unwrap", errors.New("post https://api.example.invalid/v1/chat/completions: failed to read from server: eof"), FailureClassNetwork, "connection_dropped"},
 }
 
 func TestFailureClassDataset(t *testing.T) {

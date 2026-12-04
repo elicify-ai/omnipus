@@ -39,13 +39,13 @@ const makeMsg = (overrides: Partial<ChatMessage>): ChatMessage => ({
 beforeEach(() => {
   act(() => {
     useChatStore.setState({ toolCalls: {} })
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 
 afterEach(() => {
   act(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 
@@ -67,7 +67,7 @@ describe('MessageItem — ADR-051 "Technical details" disclosure (live render)',
 
   it('mounts the disclosure with the detail content when verboseChatEnabled is true', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     renderWithQuery(
       <MessageItem
@@ -85,7 +85,7 @@ describe('MessageItem — ADR-051 "Technical details" disclosure (live render)',
 
   it('does NOT mount the disclosure when the message is in error but has no typed errorCode (legacy error)', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     renderWithQuery(
       <MessageItem
@@ -97,7 +97,7 @@ describe('MessageItem — ADR-051 "Technical details" disclosure (live render)',
 
   it('does NOT mount the disclosure when verbose is on but errorDetail is empty', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     renderWithQuery(
       <MessageItem
@@ -109,7 +109,7 @@ describe('MessageItem — ADR-051 "Technical details" disclosure (live render)',
 
   it('does NOT mount the disclosure on a non-error (e.g. done) assistant message', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     renderWithQuery(
       <MessageItem
@@ -125,7 +125,7 @@ describe('MessageItem — ADR-051 "Technical details" disclosure (live render)',
 
   it('caps the rendered detail at 512 chars', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const longDetail = 'x'.repeat(1000)
     renderWithQuery(
@@ -166,7 +166,7 @@ describe('MessageItem — ADR-051 "Technical details" disclosure (live render)',
 describe('MessageItem — provider-messages row 18 (DG-4/DG-5/DG-6/DG-1, C-20/C-21, D1)', () => {
   it('DG-5/OBS-102: non-JSON detail renders as ONE inert text node, byte-identical', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const detail = 'provider returned 502 from edge: <img src=x onerror=alert(1)>'
     renderWithQuery(
@@ -188,7 +188,7 @@ describe('MessageItem — provider-messages row 18 (DG-4/DG-5/DG-6/DG-1, C-20/C-
 
   it('C-21: JSON detail pretty-prints inside the disclosure (the only new rendering)', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const detail = '{"b":1,"a":[1,2]}'
     renderWithQuery(
@@ -208,7 +208,7 @@ describe('MessageItem — provider-messages row 18 (DG-4/DG-5/DG-6/DG-1, C-20/C-
 
   it('C-21: non-JSON HTML detail stays byte-identical (pretty-print ONLY when it parses as JSON)', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const detail = '<html><body>oops</body></html>'
     renderWithQuery(
@@ -223,7 +223,7 @@ describe('MessageItem — provider-messages row 18 (DG-4/DG-5/DG-6/DG-1, C-20/C-
 
   it('DG-4/C-20: Verbose on → facts lines render provider, model and request id', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     renderWithQuery(
       <MessageItem
@@ -241,7 +241,7 @@ describe('MessageItem — provider-messages row 18 (DG-4/DG-5/DG-6/DG-1, C-20/C-
 
   it('DG-1: Verbose off → no facts and no disclosure (D1: nothing to fetch — the no-fetch rule is a structural property of the feature, verified by code inspection in CHECK, not a render-time spy: unrelated react-query fetches fire during any render)', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     renderWithQuery(
       <MessageItem
@@ -258,7 +258,7 @@ describe('MessageItem — provider-messages row 18 (DG-4/DG-5/DG-6/DG-1, C-20/C-
 
   it('DG-6: replay-shaped error (no detail, no facts) mounts no disclosure even with Verbose on', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     renderWithQuery(
       <MessageItem

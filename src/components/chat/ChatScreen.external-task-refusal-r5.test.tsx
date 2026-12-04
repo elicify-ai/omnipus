@@ -74,12 +74,12 @@ function assertTaskNoticeAndAnswer(container: HTMLElement, original: ChatMessage
 beforeEach(() => {
   reset()
   stamp = new Date().toISOString()
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 afterEach(() => {
   reset()
   vi.unstubAllGlobals()
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 
 it.each(STATES)('F1: replayed task refusal stays separate from an %s assistant and deduplicates', async state => {

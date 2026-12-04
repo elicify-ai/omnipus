@@ -381,7 +381,7 @@ function expectSavedRow(el: HTMLElement): void {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
   act(() => {
     useChatStore.getState().resetSession()
   })

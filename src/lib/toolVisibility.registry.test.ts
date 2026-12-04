@@ -209,7 +209,7 @@ describe('tool-UI registration surface honours shouldRenderToolCall (#494)', () 
 
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     state.mode = 'forced'
   })
@@ -302,7 +302,7 @@ describe('tool-UI registration surface honours shouldRenderToolCall (#494)', () 
 describe('bash — real classifier, no mock (end-to-end sanity check)', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     state.mode = 'real'
   })

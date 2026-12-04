@@ -233,7 +233,7 @@ beforeEach(() => {
   // renders every message — including an in-flight one — through
   // VirtualAssistantMessageRow. See file header.
   vi.stubGlobal('ResizeObserver', undefined)
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
 
   useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })

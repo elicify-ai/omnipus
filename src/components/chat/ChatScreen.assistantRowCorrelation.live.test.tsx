@@ -198,7 +198,7 @@ async function liveAssistantRow(container: HTMLElement): Promise<HTMLElement> {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
 })
 
 afterEach(() => {

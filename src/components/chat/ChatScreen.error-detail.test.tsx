@@ -137,12 +137,12 @@ beforeEach(() => {
   vi.unstubAllGlobals()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   ;(globalThis as any).ResizeObserver = undefined
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 
 describe('VirtualAssistantMessageRow — ADR-051 "Technical details" disclosure (historical/replay render)', () => {
@@ -161,7 +161,7 @@ describe('VirtualAssistantMessageRow — ADR-051 "Technical details" disclosure 
   })
 
   it('mounts the disclosure with the detail content when verboseChatEnabled is true', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([errMsg({ errorCode: 'provider_rejected', errorDetail: '400 bad_request from provider' })])
 
     let container!: HTMLElement
@@ -177,7 +177,7 @@ describe('VirtualAssistantMessageRow — ADR-051 "Technical details" disclosure 
   })
 
   it('does NOT mount the disclosure for a legacy error message (no typed errorCode)', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([errMsg({ errorCode: undefined, errorDetail: undefined })])
 
     let container!: HTMLElement
@@ -190,7 +190,7 @@ describe('VirtualAssistantMessageRow — ADR-051 "Technical details" disclosure 
   })
 
   it('does NOT mount the disclosure on a non-error assistant message', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([
       {
         ...errMsg({ status: 'done', errorCode: 'network', errorDetail: 'leaked' }),
@@ -207,7 +207,7 @@ describe('VirtualAssistantMessageRow — ADR-051 "Technical details" disclosure 
   })
 
   it('caps the rendered detail at 512 chars', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([errMsg({ errorCode: 'network', errorDetail: 'y'.repeat(1000) })])
 
     let container!: HTMLElement

@@ -155,7 +155,7 @@ describe('ChatScreen — goal outcome line (Verbose chat OFF)', () => {
       connectionError: null,
       connection: null,
     })
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     vi.unstubAllGlobals()
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ;(globalThis as any).ResizeObserver = undefined

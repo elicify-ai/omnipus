@@ -585,7 +585,7 @@ describe.each([
 describe('bash — verbose chat gate', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -605,7 +605,7 @@ describe('bash — verbose chat gate', () => {
 
   it('shows a background bash run when verboseChatEnabled is true', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     if (!captured.bashRender) {
       expect(BashOutputUI).toBeDefined()
@@ -695,7 +695,7 @@ describe('bash — verbose chat gate', () => {
 
   it('...but becomes visible once verbose chat is enabled', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     // (item 8f) same hard guard as the test above.
     expect(captured.bashRender).toBeDefined()

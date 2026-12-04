@@ -192,7 +192,7 @@ describe('ChatScreen — judge verdict thread card (ADR-049 D2/D4/SD-C10)', () =
   })
 
   it('renders exactly one JudgeVerdictThreadCard from a REST cold-loaded entry when Verbose chat is ON', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([
       userMessage('u1', `/goal ${GOAL_TEXT}`),
       coldLoadedVerdict('goal-verdict-1-judge-1', SAMPLE_VERDICT),
@@ -215,7 +215,7 @@ describe('ChatScreen — judge verdict thread card (ADR-049 D2/D4/SD-C10)', () =
   })
 
   it('renders no card when Verbose chat is OFF (panel-only by default, SD-C10)', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     seedBucket([
       userMessage('u1', `/goal ${GOAL_TEXT}`),
       coldLoadedVerdict('goal-verdict-2-judge-1', SAMPLE_VERDICT),
@@ -227,7 +227,7 @@ describe('ChatScreen — judge verdict thread card (ADR-049 D2/D4/SD-C10)', () =
   })
 
   it('renders exactly one JudgeVerdictThreadCard from a LIVE session-scoped frame, no reload needed', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     // Reset the bucket to a known state (no leftover judge_verdict entries
     // from an earlier test in this file) before dispatching the live frame
     // — handleFrame PATCHES the bucket (withBucket merges onto whatever is
@@ -261,7 +261,7 @@ describe('ChatScreen — judge verdict thread card (ADR-049 D2/D4/SD-C10)', () =
   })
 
   it('does not render a card for an ordinary system banner (no verdict)', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([
       { id: 'sys-banner-1', role: 'system', status: 'done', content: 'Started a new chat.', timestamp: '2026-09-14T06:00:00Z' },
     ])

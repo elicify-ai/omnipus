@@ -170,7 +170,7 @@ beforeEach(() => {
   useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
   act(() => {
     useChatStore.getState().resetSession()
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 
@@ -236,7 +236,7 @@ describe('ChatScreen delegation event lines', () => {
 
   it('AC-9: verbose chat still renders a delegate run as a badge', async () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     seed([
       message('m1', 'Delegating.', [
@@ -263,7 +263,7 @@ describe('ChatScreen delegation event lines', () => {
     }
     // Non-vacuity for the badge: the same call renders a badge once verbose is on.
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     seed([message('m-verbose', 'Polling.', [statusCall])])
     await renderScreen()
@@ -272,7 +272,7 @@ describe('ChatScreen delegation event lines', () => {
 
     // Non-vacuity for the line: this screen does render a line when an event exists.
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     eventBox.current = [
       { id: 'shown', kind: 'delegated', sessionId: SID, at: 1, anchorMessageId: 'm-line', agentName: 'Mia', title: 'Real', childSessionId: 'c1' },

@@ -272,7 +272,7 @@ beforeEach(() => {
   act(() => {
     useChatStore.getState().resetSession()
   })
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 
 afterEach(() => {
@@ -319,7 +319,7 @@ describe('ChatScreen goal-setup failure line (operator UX fix, 2026-09-08)', () 
   })
 
   it('falls through to the raw call when verbose chat is on, even during goal setup', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedFailedToolCallAssistant('goal_failure_line_test', {
       goal_failure_line_test: makeGoalFrame(),
     })

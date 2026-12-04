@@ -409,7 +409,8 @@ describe('llm-error — sanitizeLegacyErrorMessage (D5)', () => {
 //
 // Oracles from the SPEC ONLY:
 //   - C-14: the SPA renders le.message ONLY when the entry carries the
-//     provider_message subtype flag — never keyed on error code alone.
+//     message_assembled subtype flag (named provider_message before landing 2
+//     renamed it — spec §7.4 / DS-FRAME 19) — never keyed on error code alone.
 //     Own-limiter rate_limited rows never carry the flag, so their replay
 //     string stays byte-identical catalogue copy (RG-2/MIN-007 oracle).
 //   - Row 12 (RG-3), extended by issue #1340: the templated codes
@@ -420,7 +421,7 @@ describe('llm-error — sanitizeLegacyErrorMessage (D5)', () => {
 //     the frame readers must propagate it — live (readLLMErrorFromFrame) and
 //     replay (readLLMErrorFromReplayFrame).
 //
-// ASSERTION-RED: getLLMErrorDisplay ignores provider_message today (the
+// ASSERTION-RED: getLLMErrorDisplay ignores message_assembled today (the
 // trust gate does not exist), and the frame readers drop the flag field.
 // The unflagged halves are characterization pins — the spec keeps today's
 // rendering for every entry without the flag.

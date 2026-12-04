@@ -76,7 +76,7 @@ function resetStores(): void {
       connectionError: null,
     })
     // Verbose preference is per-device persisted; ensure deterministic start.
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 }
 
@@ -186,7 +186,7 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
   })
 
   it('stamps errorDetail when verbose is on AND payload carries detail', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({
@@ -210,7 +210,7 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
   })
 
   it('omits errorDetail when verbose is off, even if payload carries detail', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({

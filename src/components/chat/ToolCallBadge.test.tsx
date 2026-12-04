@@ -67,13 +67,13 @@ describe('ToolCallBadge — stable data-tool contract (F1)', () => {
 describe('ToolCallBadge — delegation-denied branch (ported from GenericToolCall)', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
   })
 
   afterEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -406,7 +406,7 @@ describe('ToolCallBadge — flat text-line status dot', () => {
 describe('ToolCallBadge — verbose chat gate', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -417,7 +417,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
 
   it('shows a ToolSearch call when verboseChatEnabled is true', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(<ToolCallBadge toolCall={makeToolCall({ tool: 'ToolSearch', status: 'success' })} />)
     expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
@@ -459,12 +459,12 @@ describe('ToolCallBadge — verbose chat gate', () => {
     expect(screen.queryByTestId('tool-call-badge')).not.toBeInTheDocument()
 
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
 
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     expect(screen.queryByTestId('tool-call-badge')).not.toBeInTheDocument()
   })
@@ -478,7 +478,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
   // Verbose chat is unchanged and still shows every delegate badge (D2).
   // Both halves are asserted so neither direction can regress silently.
   it('hides a delegate run in the default thread — the grey event line is the surface (spec D2)', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     render(
       <ToolCallBadge
         toolCall={makeToolCall({ tool: 'delegate', params: {}, status: 'success' })}
@@ -488,7 +488,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
   })
 
   it('shows a delegate run when verbose chat is on (spec D2 — verbose is unchanged)', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     render(
       <ToolCallBadge
         toolCall={makeToolCall({ tool: 'delegate', params: {}, status: 'success' })}
@@ -518,7 +518,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
   // sides, because "isError is not consulted" is only meaningful if an error
   // call behaves exactly like a success call in each mode.
   it('a delegate run with an error status is still hidden by default — no isError exception (spec D2)', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     render(
       <ToolCallBadge
         toolCall={makeToolCall({
@@ -533,7 +533,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
   })
 
   it('a delegate run with an error status renders in verbose chat — same as a success call', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     render(
       <ToolCallBadge
         toolCall={makeToolCall({
@@ -563,7 +563,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
 
   it('...but a hidden status poll becomes visible once verbose chat is enabled', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <ToolCallBadge
@@ -638,13 +638,13 @@ describe('ToolCallBadge — verbose chat gate', () => {
 describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
   afterEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -687,7 +687,7 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
 
   it.each(['live JSON', 'replay envelope'] as const)('verbose ON: a successful %s step keeps the card first and adds expandable raw details', (shape) => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const payload = JSON.stringify({
       mode: 'register',
@@ -731,12 +731,12 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     expect(screen.getByTestId('goal-echo-statement').textContent).toBe('Keep the goal visible.')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     expect(screen.getByTestId('goal-echo-card')).toBe(card)
     expect(Array.from(container.querySelectorAll('[data-testid="goal-echo-card"], [data-testid="tool-call-badge"]'), (node) => node.getAttribute('data-testid'))).toEqual(['goal-echo-card', 'tool-call-badge'])
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     expect(screen.getByTestId('goal-echo-card')).toBe(card)
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
@@ -744,7 +744,7 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
 
   it('verbose chat ON: a failed set_goal keeps the ordinary raw failure display', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <ToolCallBadge

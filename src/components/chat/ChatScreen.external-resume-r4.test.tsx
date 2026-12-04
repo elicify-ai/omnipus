@@ -44,13 +44,13 @@ function seedHelper() {
 
 beforeEach(() => {
   reset()
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
   seedHelper()
 })
 afterEach(() => {
   reset()
   vi.unstubAllGlobals()
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 
 it('R4-RED-10: generated contract declares the refusal code, CLI slot and ambiguous attribution', () => {

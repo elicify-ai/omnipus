@@ -156,7 +156,7 @@ export async function assertTerminalRendering(
     `${stage}: rendered identity equals the real durable terminal entry`).toEqual(terminalEntries.map((entry) => entry.id));
   expect.soft(await page.evaluate(() => {
     const raw = localStorage.getItem('omnipus-chat-preferences');
-    return raw !== null && JSON.parse(raw).state.verboseChatEnabled === false;
-  }), `${stage}: actual persisted Verbose preference stays OFF`).toBe(true);
+    return raw !== null && JSON.parse(raw).state.detailLevel === 'normal';
+  }), `${stage}: actual persisted detail level stays Normal (Verbose OFF)`).toBe(true);
   await info.attach(`${stage}-verbose-off`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
 }

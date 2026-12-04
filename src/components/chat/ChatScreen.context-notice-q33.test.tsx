@@ -110,7 +110,7 @@ beforeEach(() => {
   useChatStore.setState(initialChat, true)
   useSessionStore.setState({ ...initialSession, activeSessionId: SID, activeAgentId: 'mia' }, true)
   useConnectionStore.setState({ ...initialConnection, isConnected: true, connection: null }, true)
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
   // jsdom has no layout engine: use the production PlainMessageList fallback,
   // which still renders the real historical/system rows and visibility gates.
   vi.stubGlobal('ResizeObserver', undefined)
@@ -122,7 +122,7 @@ afterEach(() => {
   useChatStore.setState(initialChat, true)
   useSessionStore.setState(initialSession, true)
   useConnectionStore.setState(initialConnection, true)
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
   vi.unstubAllGlobals()
 })
 
@@ -138,14 +138,14 @@ describe('Q33: classified context notices in the real chat thread', () => {
 
   it.each([NOTICE, OTHER_COPY])('responds to the real Verbose preference without losing the classified notice: %s', async (message) => {
     seedThread(message, true)
-    useChatPreferencesStore.getState().setVerboseChatEnabled(true)
+    useChatPreferencesStore.getState().setDetailLevel('verbose')
     await renderThread()
     expect(screen.getAllByText(message, { exact: true })).toHaveLength(2)
 
-    await act(async () => useChatPreferencesStore.getState().setVerboseChatEnabled(false))
+    await act(async () => useChatPreferencesStore.getState().setDetailLevel('normal'))
     expect.soft(screen.queryAllByText(message, { exact: true })).toHaveLength(1)
 
-    await act(async () => useChatPreferencesStore.getState().setVerboseChatEnabled(true))
+    await act(async () => useChatPreferencesStore.getState().setDetailLevel('verbose'))
     expect(screen.getAllByText(message, { exact: true })).toHaveLength(2)
     expect(useChatStore.getState().messages.map((entry) => entry.id)).toEqual([
       'q33-answer', 'q33-ordinary-copy', 'q33-context-notice',
@@ -154,7 +154,7 @@ describe('Q33: classified context notices in the real chat thread', () => {
 
   it.each([NOTICE, OTHER_COPY])('delivers a live context_window_notice through the real reducer when Verbose is on: %s', async (message) => {
     seedThread(message, false)
-    useChatPreferencesStore.getState().setVerboseChatEnabled(true)
+    useChatPreferencesStore.getState().setDetailLevel('verbose')
     await renderThread()
     expect(screen.getAllByText(message, { exact: true })).toHaveLength(1)
 
@@ -168,7 +168,7 @@ describe('Q33: classified context notices in the real chat thread', () => {
     await act(async () => useChatStore.getState().handleFrame(frame))
     expect(screen.getAllByText(message, { exact: true })).toHaveLength(2)
 
-    await act(async () => useChatPreferencesStore.getState().setVerboseChatEnabled(false))
+    await act(async () => useChatPreferencesStore.getState().setDetailLevel('normal'))
     expect(screen.queryAllByText(message, { exact: true })).toHaveLength(1)
     expect(screen.getByText(NORMAL_ANSWER)).toBeVisible()
   })

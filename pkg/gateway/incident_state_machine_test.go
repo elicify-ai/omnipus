@@ -664,6 +664,16 @@ func captureTrackerLog(t *testing.T) func() string {
 	t.Cleanup(logger.DisableConsole())
 	logger.SetLevel(logger.WARN)
 	require.NoError(t, logger.EnableFileLogging(logFile))
+	// Keep the tracker log on failure: the file dies with the temp dir, and a
+	// flake whose failing assert did not carry the log argument (the Mac 1-in-3
+	// case) lost its only evidence. The dump rides the test output instead.
+	t.Cleanup(func() {
+		if t.Failed() {
+			if data, err := os.ReadFile(logFile); err == nil {
+				t.Logf("tracker log kept on failure:\n%s", string(data))
+			}
+		}
+	})
 	t.Cleanup(func() {
 		logger.DisableFileLogging()
 		logger.SetLevel(prevLevel)
