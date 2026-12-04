@@ -119,6 +119,12 @@ function withCountingAsks(draft: Draft): Draft {
     left.set(ask.fileLine, n - 1)
     kept.add(ask)
   }
+  // Word-for-word identical asks from different workspaces cannot be told
+  // apart: while one copy is in the box, all of them count (CA 05:47Z, fix B),
+  // so Send refuses instead of guessing a workspace.
+  for (const ask of all) {
+    if ([...kept].some((have) => have.text === ask.text && have.workspaceId !== ask.workspaceId)) kept.add(ask)
+  }
   const asks = all.filter((ask) => kept.has(ask))
   const next: Draft = { ...draft }
   delete next.recoveredAsks
