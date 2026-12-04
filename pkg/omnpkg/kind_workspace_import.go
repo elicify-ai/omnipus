@@ -757,7 +757,7 @@ func writeWorkspaceTeam(h Host, it *JournalItem, team wsTeam) error {
 			return h.Checkpoint(it)
 		}
 	}
-	if err := workspace.ValidateMemberConfigs(members, configs, h.Workspaces().IsWorkerAgent); err != nil {
+	if err = workspace.ValidateMemberConfigs(members, configs, h.Workspaces().IsWorkerAgent); err != nil {
 		return newErr(CodeInvalidElement, "ref", it.Ref, "reason", "member_configs")
 	}
 	teamSet := map[string]bool{}
@@ -770,15 +770,15 @@ func writeWorkspaceTeam(h Host, it *JournalItem, team wsTeam) error {
 	}
 	rl := h.Run().Receipts(it)
 	if it.Action != ItemActionAdd {
-		if err := writeWorkspaceBefore(h, it); err != nil {
+		if err = writeWorkspaceBefore(h, it); err != nil {
 			return err
 		}
-		if err := rl.Plan(added); err != nil {
+		if err = rl.Plan(added); err != nil {
 			return err
 		}
 	}
 	it.State = ItemStateApplying
-	if err := h.Checkpoint(it); err != nil {
+	if err = h.Checkpoint(it); err != nil {
 		return err
 	}
 	w.CoreTeam = members
@@ -787,15 +787,15 @@ func writeWorkspaceTeam(h Host, it *JournalItem, team wsTeam) error {
 		w.MemberConfigs = nil
 	}
 	w.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	if err := workspace.SaveRecord(home, w); err != nil {
+	if err = workspace.SaveRecord(home, w); err != nil {
 		return err
 	}
-	if err := workspace.SaveDelegation(home, it.Target, kept); err != nil {
+	if err = workspace.SaveDelegation(home, it.Target, kept); err != nil {
 		return err
 	}
 	if it.Action != ItemActionAdd {
 		for chunk := range slices.Chunk(added, MaxReceiptChunkEntries) {
-			if err := rl.Done(chunk); err != nil {
+			if err = rl.Done(chunk); err != nil {
 				return err
 			}
 		}

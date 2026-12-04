@@ -59,17 +59,17 @@ func TestImportRaw_RestoreIsByteExact(t *testing.T) {
 	}
 
 	// Change all three.
-	if err := SaveRecord(home, Workspace{ID: id, Name: "Other", Status: "archived"}); err != nil {
+	if err = SaveRecord(home, Workspace{ID: id, Name: "Other", Status: "archived"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := SaveDelegation(home, id, []DelegationEdge{{FromAgent: "a2", ToAgent: "a1", Modes: []DelegationMode{ModeTask}}}); err != nil {
+	if err = SaveDelegation(home, id, []DelegationEdge{{FromAgent: "a2", ToAgent: "a1", Modes: []DelegationMode{ModeTask}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteInstructions(home, id, "Be long.\n"); err != nil {
+	if err = WriteInstructions(home, id, "Be long.\n"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := RestoreRawLocked(home, id, raw); err != nil {
+	if err = RestoreRawLocked(home, id, raw); err != nil {
 		t.Fatalf("RestoreRawLocked: %v", err)
 	}
 	if got := readBytes(t, filepath.Join(home, "workspaces", id+".json")); !bytes.Equal(got, wantRec) {
@@ -97,23 +97,23 @@ func TestImportRaw_AbsentFilesAreRemovedOnRestore(t *testing.T) {
 		t.Fatalf("presence flags = %v/%v, want false/false", raw.HasDelegation, raw.HasInstructions)
 	}
 	// The import adds lines and instructions; the restore takes both away.
-	if err := SaveDelegation(home, id, []DelegationEdge{{FromAgent: "a1", ToAgent: "a2", Modes: []DelegationMode{ModeDirect}}}); err != nil {
+	if err = SaveDelegation(home, id, []DelegationEdge{{FromAgent: "a1", ToAgent: "a2", Modes: []DelegationMode{ModeDirect}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteInstructions(home, id, "New.\n"); err != nil {
+	if err = WriteInstructions(home, id, "New.\n"); err != nil {
 		t.Fatal(err)
 	}
-	if err := RestoreRawLocked(home, id, raw); err != nil {
+	if err = RestoreRawLocked(home, id, raw); err != nil {
 		t.Fatalf("RestoreRawLocked: %v", err)
 	}
 	store, err := DelegationStorePath(home, id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(store); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(store); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("delegation store still there after restore: %v", err)
 	}
-	if _, err := os.Stat(instructionsPath(home, id)); !errors.Is(err, os.ErrNotExist) {
+	if _, err = os.Stat(instructionsPath(home, id)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("instructions still there after restore: %v", err)
 	}
 }

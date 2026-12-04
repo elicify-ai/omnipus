@@ -172,8 +172,8 @@ func TestB6WorkspaceWrite_Phase60ChecksTheChain(t *testing.T) {
 	require.NoError(t, wwWrite(t, h, &p10, p))
 	require.NoError(t, wwWrite(t, h, &p30, p))
 	rec := func() []byte {
-		b, err := os.ReadFile(wwRecordPath(h, id))
-		require.NoError(t, err)
+		b, rerr := os.ReadFile(wwRecordPath(h, id))
+		require.NoError(t, rerr)
 		return b
 	}
 
