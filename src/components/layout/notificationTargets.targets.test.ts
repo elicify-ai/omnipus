@@ -1,7 +1,11 @@
 // notificationTargets.targets.test.ts — gate round 1 U7 + U9 (architect F5 /
 // code-reviewer F4): the §7.6 target halves the centre/pop-up opener owns.
 //
-// ORACLE: notifications spec §7.6 (targets table):
+// ORACLE: notifications spec §7.6 (targets table), with the Chief
+// Architect's 12:00Z-dated clarification (U7, red12b brief item 4):
+// "A task target with a run opens the run's chat; without a run, or when the
+// run is gone, it opens the task." That sentence states the same oracle the
+// pins below enforce:
 //   - task row: required ids `workspace_id`, `task_id`; `run_id` + `session_id`
 //     when a run exists; "Opens the task without the run when the run is gone"
 //     — so WITH a run the destination is the run's session (a run lives in a

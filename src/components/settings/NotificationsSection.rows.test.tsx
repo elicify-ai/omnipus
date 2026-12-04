@@ -316,7 +316,9 @@ describe('§9.3 line 868 (clarified 2026-12-02) / #1519 FR-001 — Settings keep
     // so the section list shows at once (its UI-table row) without section
     // content racing the assertions.
     apiMocks.fetchAppState.mockResolvedValue({ onboarding_complete: true })
-    apiMocks.validateToken.mockResolvedValue({})
+    // The contract (ValidateTokenResponse) requires `username`; an empty
+    // reply fails closed and the shell never mounts (#1604 S1-R7-2).
+    apiMocks.validateToken.mockResolvedValue({ username: 'admin' })
     apiMocks.fetchNotifications.mockResolvedValue({ notifications: [], unread_count: 0 })
     apiMocks.fetchTasks.mockResolvedValue([])
     apiMocks.fetchAgents.mockResolvedValue([])
