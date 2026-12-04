@@ -9,13 +9,14 @@ package gateway
 // kind of bundle item may use, for requests and at boot for start-up
 // recovery. It names no kind.
 //
-// Interface commit: the type and its method set, so every lane compiles
-// against it. Every method answers not_built until the base logic commit;
-// nothing calls it yet.
+// The read side (Home, RunningConfig, AgentRecord, AgentHomeDir,
+// IsBuiltinSkill, IsCoreAgent) is built; the write side answers not_built
+// until the base logic commit.
 
 import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
+	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
 // errPackageNotBuilt is the answer of a Host method that is not built yet.
@@ -31,10 +32,13 @@ type packageHost struct {
 
 var _ omnpkg.Host = (*packageHost)(nil)
 
-func (h *packageHost) Home() string  { return "" }
+// Home is the gateway's data directory ($OMNIPUS_HOME).
+func (h *packageHost) Home() string  { return h.a.homePath }
 func (h *packageHost) Actor() string { return h.actor }
 
-func (h *packageHost) RunningConfig() *config.Config { return nil }
+// RunningConfig is the agent loop's live config object; it never reads
+// config.json (ADR D-E4 layer 1).
+func (h *packageHost) RunningConfig() *config.Config { return h.a.agentLoop.GetConfig() }
 
 func (h *packageHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
@@ -53,11 +57,19 @@ func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, err
 // credential.
 func (h *packageHost) CredentialInUse(name string) (bool, error) { return true, errPackageNotBuilt }
 
-func (h *packageHost) AgentRecord(id string) ([]byte, error) { return nil, errPackageNotBuilt }
+// AgentRecord and AgentHomeDir are the landed export rules: they delegate to
+// packageExportSource, never a copy (a bad or unknown ID is agent_not_found).
+func (h *packageHost) AgentRecord(id string) ([]byte, error) {
+	return (&packageExportSource{a: h.a}).AgentRecord(id)
+}
 
-func (h *packageHost) AgentHomeDir(id string) (string, error) { return "", errPackageNotBuilt }
+func (h *packageHost) AgentHomeDir(id string) (string, error) {
+	return (&packageExportSource{a: h.a}).AgentHomeDir(id)
+}
 
-func (h *packageHost) IsBuiltinSkill(slug string) bool { return false }
+// IsBuiltinSkill reports a skill shipped in this binary (skills.IsBuiltin,
+// case-insensitive by skill key).
+func (h *packageHost) IsBuiltinSkill(slug string) bool { return skills.IsBuiltin(slug) }
 
 // IsCoreAgent is the landed export rule (B6 r4 RQ1): it delegates to
 // packageExportSource.IsCoreAgent, never a copy.
