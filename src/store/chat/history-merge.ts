@@ -394,7 +394,7 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
   })
   // A combined row bound at several positions shows its final value at each.
   const final = rows.map(row => row.historyParts ? { ...work.get(row.id)!, historyPosition: row.historyPosition } : row)
-  return keepLiveSettlements(final, bucket, baseline)
+  return keepLiveSettlements(final, bucket)
 }
 
 type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape
@@ -405,26 +405,27 @@ function callsById(rows: Iterable<ChatMessage>): Map<string, SavedToolCall> {
 }
 
 /**
- * #2084 F-1: a read's records were saved when its baseline was captured. A
- * call the live store settled AFTER that (its baseline copy is absent or still
- * running) is newer than the read's running copy, wherever the call now sits:
- * the read's record may be its own source row, not the live row that holds the
- * settlement. Keep the live outcome; every other field stays the saved record's.
+ * #2084 F-1: a call's status only moves forward (pending, running, settled;
+ * the SPA shows a saved pending call as running). Once the tab holds a settled
+ * copy of a call, live or saved, a read's running copy of it is a stale
+ * snapshot, whatever the read's age and wherever the call now sits: the read's
+ * record may be its own source row, not the row that holds the settlement. Keep
+ * the held outcome (and so its result's workspace link); every other field
+ * stays the saved record's. A settled read copy is left alone, so the newer
+ * settlement wins. Ruling: omnipus-coordination
+ * decisions/2026-12-04-ca-2084-settled-wins.md.
  */
-function keepLiveSettlements(rows: ChatMessage[], bucket: SessionChatState, baseline: Record<string, ChatMessage>): ChatMessage[] {
+function keepLiveSettlements(rows: ChatMessage[], bucket: SessionChatState): ChatMessage[] {
   const live = callsById(Object.values(bucket.messagesById))
   for (const [id, call] of Object.entries(bucket.toolCalls)) live.set(id, call)
-  const before = callsById(Object.values(baseline))
-  const settledSinceRead = (call: SavedToolCall): SavedToolCall | undefined => {
+  const heldSettlement = (call: SavedToolCall): SavedToolCall | undefined => {
     const current = live.get(call.id)
-    if (call.status !== 'running' || !current || current.status === 'running') return undefined
-    const captured = before.get(call.id)
-    return !captured || captured.status === 'running' ? current : undefined
+    return call.status === 'running' && current && current.status !== 'running' ? current : undefined
   }
   return rows.map(row => {
-    if (!row.tool_calls?.some(call => settledSinceRead(call))) return row
+    if (!row.tool_calls?.some(call => heldSettlement(call))) return row
     return { ...row, tool_calls: row.tool_calls.map(call => {
-      const current = settledSinceRead(call)
+      const current = heldSettlement(call)
       return current ? { ...call, status: current.status, result: current.result, error: current.error, duration_ms: current.duration_ms } : call
     }) }
   })
