@@ -1,11 +1,13 @@
 package omnpkg_test
 
-// LJT-28, spec-large-files-jobs.md r2 LJ-36 / DLJ-20 / LJ-S-09 / LJ-S-09b:
+// LJT-28, spec-large-files-jobs.md r3 LJ-36 / DLJ-20 / LJ-S-09 / LJ-S-09b:
 // one disk ledger per data folder admits a request only when
-// FreeBytes - reserved - retained >= request + 1 GiB margin, serialises
-// concurrent admissions, keeps a failed removal as a retained row that still
-// counts and is retried by Sweep, and refuses arithmetic overflow. Free space
-// comes from the FreeBytes seam; the numbers are the spec's.
+// FreeBytes - outstanding >= request + 1 GiB margin, serialises concurrent
+// admissions, keeps a failed removal as a retained cleanup row that is
+// retried by Sweep and is not part of the arithmetic (its bytes are physical,
+// already out of FreeBytes), and refuses arithmetic overflow. Free space
+// comes from the FreeBytes seam; the numbers are the spec's. The r3
+// arithmetic (Wrote, Ensure) is in large_ledger_r3_test.go.
 
 import (
 	"errors"
@@ -169,9 +171,13 @@ func TestLJLedgerRetainedRowAndSweep(t *testing.T) {
 	if l.Reserved() != 0 || l.Retained() != n {
 		t.Fatalf("reserved %d retained %d, want the bytes moved to retained", l.Reserved(), l.Retained())
 	}
-	// The retained row still counts: only one more n fits, not two.
+	// The retained row is a cleanup record, not arithmetic (DLJ-20 r3): the
+	// seam's free space is unchanged, so two more n fit, not three.
 	if _, err = l.Reserve(n); err != nil {
-		t.Fatalf("one reservation still fits: %v", err)
+		t.Fatalf("a first reservation fits: %v", err)
+	}
+	if _, err = l.Reserve(n); err != nil {
+		t.Fatalf("a second reservation fits: the retained row is not subtracted: %v", err)
 	}
 	_, err = l.Reserve(n)
 	ljPackageError(t, err, "insufficient_disk")

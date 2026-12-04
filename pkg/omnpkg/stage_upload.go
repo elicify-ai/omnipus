@@ -101,7 +101,7 @@ func StageUpload(ctx context.Context, body io.Reader, dir string, o StageOptions
 		PackagePath: filepath.Join(dir, StagedPackageName),
 		PayloadDir:  filepath.Join(dir, StagedPayloadDir),
 	}
-	if err = copyUploadBody(ctx, body, up.PackagePath); err != nil {
+	if err = copyUploadBody(ctx, body, up.PackagePath, res); err != nil {
 		return nil, err
 	}
 	release, err := AcquirePackageOp(ctx)
@@ -127,13 +127,14 @@ func bundleTooLarge() *PackageError {
 }
 
 // copyUploadBody writes body to path (exclusive create, 0600), at most the
-// bundle cap, checking ctx between reads.
-func copyUploadBody(ctx context.Context, body io.Reader, path string) error {
+// bundle cap, checking ctx between reads. Every byte written is a counted
+// write on res (DLJ-20).
+func copyUploadBody(ctx context.Context, body io.Reader, path string, res *Reservation) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("omnpkg: stage upload: create package file: %w", err)
 	}
-	n, copyErr := io.Copy(f, io.LimitReader(ctxReader{ctx: ctx, r: body}, uploadBodyCap+1))
+	n, copyErr := io.Copy(countedWriter{w: f, r: res}, io.LimitReader(ctxReader{ctx: ctx, r: body}, uploadBodyCap+1))
 	closeErr := f.Close()
 	switch {
 	case copyErr != nil:

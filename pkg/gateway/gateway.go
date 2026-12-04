@@ -759,6 +759,8 @@ func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
 	// import a previous run left unfinished, BEFORE the first roster load, so
 	// nothing loads or lists a half-imported agent. Never fatal.
 	bootRecoverImports(context.Background(), rc.homePath, rc.cfg, nil)
+	// Export and review run folders a previous run left (DLJ-2). Never fatal.
+	bootWipeExports(rc.homePath)
 
 	// ADR-054 D2/D3 + SeedConfig + its one-time migrations, persisted. The
 	// whole sequence lives in seedAndPersistAgentRoster (boot_agent_roster.go)

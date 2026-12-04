@@ -34,7 +34,8 @@ type ExtractOptions struct {
 	// Reservation, when set, grows by the manifest's file total (checked
 	// arithmetic) before anything is unpacked (LJ-13, DLJ-20): the upload
 	// reserved its Content-Length before copying the body. A refusal is
-	// insufficient_disk and nothing is unpacked.
+	// insufficient_disk and nothing is unpacked. Every byte unpacked is a
+	// counted write on it.
 	Reservation *Reservation
 }
 
@@ -99,6 +100,7 @@ func ExtractPackage(ctx context.Context, r io.Reader, o ExtractOptions) (*Extrac
 				return nil, err
 			}
 		}
+		x.res = o.Reservation
 		if x.root, err = openPayloadRoot(o.PayloadDir); err != nil {
 			return nil, err
 		}
@@ -151,6 +153,7 @@ type extraction struct {
 	m             *Manifest
 	owners        map[string]string // listed path -> type of the listing element
 	root          *os.Root          // nil in verify mode
+	res           *Reservation      // counts the bytes written; may be nil
 	write         func(string) bool
 	importedOnly  bool
 	clash         *ClashSet
@@ -252,7 +255,7 @@ func (x *extraction) listed(name string, fi FileInfo, entryCap EntryCap) error {
 		if f, err = createExclusive(x.root, name); err != nil {
 			return err
 		}
-		dst = f
+		dst = countedWriter{w: f, r: x.res}
 	}
 	n, sum, err := x.copyBody(dst, entryCap)
 	if f != nil {
