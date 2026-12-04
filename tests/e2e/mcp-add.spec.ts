@@ -377,8 +377,8 @@ test(
     await expect(sheet).not.toBeVisible({ timeout: 10_000 })
 
     // ── Step 3: Attempt to add a DUPLICATE server with the same name.
-    // Click "Add Server" again.
-    const addServerBtn2 = page.getByRole('button', { name: /Add Server/i })
+    // Click "Add service" again. The button was renamed; /Add Server/i matches nothing.
+    const addServerBtn2 = page.getByRole('button', { name: /Add service/i })
     await expect(addServerBtn2).toBeVisible({ timeout: 10_000 })
     await addServerBtn2.click()
 
