@@ -125,25 +125,16 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 		jsonErr(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 		return
 	}
-	// Landing 1 base: the contract now carries the scopes pick, workspace and
-	// everything and the members roots, exclude and types (the frozen
-	// contract of the interface commit). Until the selection resolver is
-	// built the review keeps B2's answers: only scope agents, and none of the
-	// new members (landed TestExportPlanHandler_RequestValidation).
-	if !req.Scope.Valid() || req.Scope != gen.PackageExportPlanRequestScopeAgents {
-		jsonErrField(w, http.StatusBadRequest, `scope is required and must be "agents"`, "scope")
-		return
-	}
-	if req.Roots != nil || req.Exclude != nil || req.Types != nil {
-		jsonErr(w, http.StatusBadRequest, "invalid JSON body: roots, exclude and types are not accepted yet")
+	sel, field, ok := packagePlanSelection(req)
+	if !ok {
+		jsonErrField(w, http.StatusBadRequest, packagePlanFieldMsg[field], field)
 		return
 	}
 	if packageT5.PlanOpenSecretFile != nil {
 		packageT5.PlanOpenSecretFile()
 	}
-	sel := omnpkg.Selection{AgentIDs: req.AgentIds}
 	src := &packageExportSource{a: a}
-	plan, err := omnpkg.BuildExportPlan(&packageHost{a: a}, src, sel, packageNow())
+	plan, err := packageBuildExportPlan(&packageHost{a: a}, src, sel, packageNow())
 	if err != nil {
 		writePackageErr(w, "export plan", err)
 		return
@@ -160,6 +151,61 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 	}
 	a.storePackagePlan(packageHeldPlan{wire: wire, sel: sel, digest: digest})
 	writeJSON(w, http.StatusCreated, wire)
+}
+
+// packageBuildExportPlan is the engine's review builder. A variable only so
+// the route tests can see the Selection a request becomes without depending
+// on the review the engine builds from it.
+var packageBuildExportPlan = omnpkg.BuildExportPlan
+
+// packagePlanFieldMsg is the 400 text for a request member outside the
+// contract's enums (the route's only own refusals).
+var packagePlanFieldMsg = map[string]string{
+	"scope": `scope is required and must be one of "agents", "pick", "workspace", "everything"`,
+	"types": `types may only contain "memory", "knowledge", "files"`,
+}
+
+// packagePlanSelection maps the review request onto the engine's selection
+// (landing 1 base S5): scope, agent_ids, roots, exclude and types as given.
+// It refuses only what the contract's enums rule out (scope, a types value),
+// answering the member's name; every selection rule (no_roots,
+// scope_roots_mismatch, counts, duplicates, root kinds, exclude) is the one
+// resolver's (omnpkg.ResolveSelection), reached through BuildExportPlan.
+// Absent types keeps the scope's default; types given, even empty, is exactly
+// that list (TypesGiven).
+func packagePlanSelection(req gen.PackageExportPlanRequest) (sel omnpkg.Selection, field string, ok bool) {
+	if !req.Scope.Valid() {
+		return omnpkg.Selection{}, "scope", false
+	}
+	sel = omnpkg.Selection{
+		Scope:    string(req.Scope),
+		AgentIDs: req.AgentIds,
+		Roots:    packageElementRefs(req.Roots),
+		Exclude:  packageElementRefs(req.Exclude),
+	}
+	if req.Types != nil {
+		sel.TypesGiven = true
+		sel.Types = make([]string, 0, len(*req.Types))
+		for _, t := range *req.Types {
+			if !t.Valid() {
+				return omnpkg.Selection{}, "types", false
+			}
+			sel.Types = append(sel.Types, string(t))
+		}
+	}
+	return sel, "", true
+}
+
+// packageElementRefs maps wire element refs onto the engine's; nil stays nil.
+func packageElementRefs(refs *[]gen.PackageElementRef) []omnpkg.ElementRef {
+	if refs == nil {
+		return nil
+	}
+	out := make([]omnpkg.ElementRef, 0, len(*refs))
+	for _, r := range *refs {
+		out = append(out, omnpkg.ElementRef{Type: r.Type, ID: r.Id})
+	}
+	return out
 }
 
 // packageReviewDigest runs the export's capture for the review and returns
