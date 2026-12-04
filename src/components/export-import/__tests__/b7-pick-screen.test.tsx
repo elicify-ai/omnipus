@@ -13,6 +13,15 @@
 //   search, the plan_stale notice (wording after the FE1 voice check:
 //   "Your items changed since you pressed Export. Check your choice and press Export again.") shown on
 //   this screen (no Review step), long groups closed.
+// - Wireframe v2.3 long state (img/02i-export-long-*.png, review-v2.3.html
+//   "25 agents shown at a time with Show more"): a list longer than 25 rows
+//   shows 25, then a button "Show {n} more" (n = the next page, at most 25)
+//   that adds the next rows; counts, ticks and Select all still cover the
+//   rows not shown yet. Paging is per list, also while searching.
+// - Accessibility (B7U-12, wireframe review: native elements, real labels):
+//   axe-core finds no WCAG 2.1 A/AA violation on the normal and the long
+//   screen (jsdom: colour contrast and the page-landmark rule off, as in
+//   b2-choose.test.tsx).
 // - B7U-12: a loading status line; a catalog error with a retry; "That item is
 //   no longer on this install." for a preselected item that is gone.
 // - B7U-06 and CA ruling 30: Export posts createPackageExportPlan once with
@@ -44,7 +53,7 @@ vi.mock('@/lib/api/packages', async (importOriginal) => ({
   createPackageExportPlan: mockPlanCreate,
 }))
 
-import { ExportPickScreen, EXPORT_STALE_NOTICE } from '../ExportPickScreen'
+import { ExportPickScreen, EXPORT_STALE_NOTICE, showMoreText } from '../ExportPickScreen'
 import type { ExportSelection } from '../exportSelection'
 
 type Item = PackageCatalog['items'][number]
@@ -342,5 +351,115 @@ describe('back from Download on plan_stale (D1 = A)', () => {
     expect(screen.getByText('Your items changed since you pressed Export. Check your choice and press Export again.')).toBeInTheDocument()
     expect(boxes('csv')[0]).toBeChecked()
     expect(exportButton()).toHaveTextContent('Export 1 item')
+  })
+})
+
+// A long install: 60 skills besides pdf and csv, so the Skills group lists 62
+// rows (25 + 25 + 12) and the whole install has TOTAL + 60 rows.
+const LONG = Array.from({ length: 60 }, (_, n) => item(`skill:x${String(n).padStart(2, '0')}`, `extra ${String(n).padStart(2, '0')}`))
+const LONG_CATALOG: PackageCatalog = { ...CATALOG, items: [...CATALOG.items, ...LONG] }
+
+function skillsGroup() {
+  return within(screen.getByTestId('group-group:skill'))
+}
+
+async function openLongSkills() {
+  mockCatalog.mockResolvedValue(LONG_CATALOG)
+  renderScreen()
+  await loaded()
+  fireEvent.click(screen.getByRole('button', { name: 'Skills', expanded: false }))
+}
+
+describe('long lists: 25 rows at a time with Show more (wireframe v2.3 long state)', () => {
+  it('the button text says how many rows come next', () => {
+    expect(showMoreText(25)).toBe('Show 25 more')
+    expect(showMoreText(12)).toBe('Show 12 more')
+    expect(showMoreText(1)).toBe('Show 1 more')
+  })
+
+  it('a list of 62 rows shows 25, then 50, then all 62; the button goes when nothing is left', async () => {
+    await openLongSkills()
+    // pdf and csv come first in catalog order, then extra 00..extra 59.
+    expect(skillsGroup().getAllByRole('checkbox')).toHaveLength(1 + 25)
+    expect(skillsGroup().getByRole('checkbox', { name: 'extra 22' })).toBeInTheDocument()
+    expect(skillsGroup().queryByRole('checkbox', { name: 'extra 23' })).toBeNull()
+    fireEvent.click(skillsGroup().getByRole('button', { name: /^Show 25 more/ }))
+    expect(skillsGroup().getAllByRole('checkbox')).toHaveLength(1 + 50)
+    expect(skillsGroup().getByRole('checkbox', { name: 'extra 47' })).toBeInTheDocument()
+    expect(skillsGroup().queryByRole('checkbox', { name: 'extra 48' })).toBeNull()
+    fireEvent.click(skillsGroup().getByRole('button', { name: /^Show 12 more/ }))
+    expect(skillsGroup().getAllByRole('checkbox')).toHaveLength(1 + 62)
+    expect(skillsGroup().getByRole('checkbox', { name: 'extra 59' })).toBeInTheDocument()
+    expect(skillsGroup().queryByRole('button', { name: /^Show \d+ more/ })).toBeNull()
+  })
+
+  it('the Show more button names its group for screen readers', async () => {
+    await openLongSkills()
+    expect(skillsGroup().getByRole('button', { name: 'Show 25 more in Skills' })).toHaveTextContent(/^Show 25 more$/)
+  })
+
+  it('a list of exactly 25 rows has no Show more', async () => {
+    const few = LONG.slice(0, 23)
+    mockCatalog.mockResolvedValue({ ...CATALOG, items: [...CATALOG.items, ...few] })
+    renderScreen()
+    await loaded()
+    fireEvent.click(screen.getByRole('button', { name: 'Skills', expanded: false }))
+    expect(skillsGroup().getAllByRole('checkbox')).toHaveLength(1 + 25)
+    expect(screen.queryByRole('button', { name: /^Show \d+ more/ })).toBeNull()
+  })
+
+  it('counts and ticks cover the rows not shown yet', async () => {
+    await openLongSkills()
+    expect(screen.getByText(`0 of ${TOTAL + 60} selected`)).toBeInTheDocument()
+    expect(skillsGroup().getByText('0 of 62')).toBeInTheDocument()
+    fireEvent.click(box('Skills'))
+    expect(skillsGroup().getByText('62 of 62')).toBeInTheDocument()
+    expect(exportButton()).toHaveTextContent('Export 62 items')
+    fireEvent.click(skillsGroup().getByRole('button', { name: /^Show 25 more/ }))
+    expect(skillsGroup().getByRole('checkbox', { name: 'extra 40' })).toBeChecked()
+  })
+
+  it('search results are paged the same way', async () => {
+    mockCatalog.mockResolvedValue(LONG_CATALOG)
+    renderScreen()
+    await loaded()
+    fireEvent.change(screen.getByPlaceholderText('Agents, skills, MCP servers, workspaces'), { target: { value: 'extra' } })
+    expect(skillsGroup().getAllByRole('checkbox')).toHaveLength(1 + 25)
+    fireEvent.click(skillsGroup().getByRole('button', { name: /^Show 25 more/ }))
+    expect(skillsGroup().getAllByRole('checkbox')).toHaveLength(1 + 50)
+    // Select all matches still ticks every match, shown or not.
+    fireEvent.click(box('Select all matches'))
+    expect(screen.getByText(`60 of ${TOTAL + 60} selected`)).toBeInTheDocument()
+  })
+})
+
+type AxeApi = typeof import('axe-core')
+
+// axe in jsdom, the rule set of b2-choose.test.tsx: WCAG 2.1 A and AA, colour
+// contrast (no layout engine) and the page-landmark rule (a screen, not a page)
+// off. One line per violation, so a failure names the rule and the element.
+async function axeViolations(root: Element): Promise<string[]> {
+  const loaded: unknown = await import('axe-core')
+  const axe = ((loaded as { default?: AxeApi }).default ?? loaded) as AxeApi
+  const results = await axe.run(root, {
+    runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] },
+    rules: { 'color-contrast': { enabled: false }, region: { enabled: false } },
+  })
+  return results.violations.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)
+}
+
+describe('accessibility (axe, WCAG 2.1 A and AA)', () => {
+  it('the normal screen with a partly ticked group has no violation', async () => {
+    renderScreen()
+    await loaded()
+    fireEvent.click(box('Writer'))
+    expect(await axeViolations(document.body)).toEqual([])
+  })
+
+  it('the long screen with Show more, and the no-match state, have no violation', async () => {
+    await openLongSkills()
+    expect(await axeViolations(document.body)).toEqual([])
+    fireEvent.change(screen.getByPlaceholderText('Agents, skills, MCP servers, workspaces'), { target: { value: 'zzz' } })
+    expect(await axeViolations(document.body)).toEqual([])
   })
 })

@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { APPLY_READBACK_TEXT } from '../ImportApplyReadback'
 import { TARGET_PICKER_TEXT } from '../TargetPicker'
-import { EXPORT_PICK_TEXT, EXPORT_STALE_NOTICE } from '../ExportPickScreen'
+import { EXPORT_PICK_TEXT, EXPORT_STALE_NOTICE, showMoreText } from '../ExportPickScreen'
 import { EXPORT_TREE_TEXT } from '../exportSelection'
 import { ITEM_ROWS_TEXT, undoButtonText } from '../itemRowsText'
 
@@ -66,6 +66,9 @@ describe('#1094 one-screen export and Undo strings (omnipus-voice check, 4 Dec)'
       preparing: 'Preparing the file…',
     })
     expect(EXPORT_TREE_TEXT.noWorkspace).toBe('Not in a workspace')
+    // The long-list button says what it does and how much (rule: buttons name
+    // their outcome).
+    expect(showMoreText(25)).toBe('Show 25 more')
   })
 
   it('back from Download on plan_stale: what happened and the way forward (rule 2)', () => {

@@ -65,6 +65,9 @@ export const EXPORT_PICK_TEXT = {
   preparing: 'Preparing the file…',
 } as const
 
+/** RED stub: the long-list button text (wireframe v2.3 long state). */
+export const showMoreText = (_n: number) => ''
+
 const noMatch = (query: string) => `Nothing matches “${query}”`
 const selectedLine = (on: number, of: number) => `${on} of ${of} selected`
 const exportLabel = (n: number) => (n === 0 ? 'Export' : n === 1 ? 'Export 1 item' : `Export ${n} items`)
