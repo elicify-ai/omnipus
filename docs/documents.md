@@ -40,6 +40,7 @@ If one page cannot be loaded in the viewer, the viewer shows "Page n could not b
 | Some page images and the note "thumbnails stored: k of N" | Only k of the N requested page images could be saved | Ask the agent to preview the file again |
 | A page image replaced by "Image unavailable" | That image could not be loaded into your browser (for example a dropped connection) | Use **Retry** on that image. A failure is reported once for the group, not once per image |
 | The card "Page previews unavailable — the PDF renderer is not installed" | The program that turns pages into images is not installed. The agent still received the document or its text; you just get no page images | Follow the instructions on the card: re-run the Omnipus installer with the PDF renderer component, or register it with `omnipus pdf-renderer register <folder>`. This card has no Retry button |
+| The card "Page previews unavailable — no browser is available to draw the pages" | A Word, Excel or PowerPoint file could not be drawn because no built-in browser is available. The agent still received the document's text | Make the built-in browser available (see [How agents preview documents](#how-agents-preview-documents)), then ask the agent to preview the file again. This card has no Retry button |
 | The card "Page previews unavailable — the PDF renderer is damaged" or "… rendering the pages failed" | The page images could not be made this time. The agent may still have received the document itself, but no pages were rendered, so nothing was shown or checked visually | Select **Retry** on the card |
 | The card "Page previews could not be saved" | The page images could not be saved. A first preview shows no page images; after a Retry, newly rendered page images may show beside this card until you reload. The agent may still have received the document itself | Select **Retry** on the card. The Retry outcomes below explain what happens next |
 
@@ -72,9 +73,40 @@ the model catalog:
 
 | The model | It receives |
 |---|---|
-| Reads PDFs, and the PDF fits the media size limit | The whole PDF (for an Office file: the PDF converted from it). No page images |
+| Reads PDFs, and the PDF fits the media size limit | The whole PDF. No page images. This row is for PDF files only: an Office file is not converted to a PDF (see below) |
 | Sees images, but does not read PDFs or the PDF is too large | Images of the requested pages, with a note when the PDF was too large |
 | Reads text only, or the pages could not be made into images | The text of the requested pages (at most 4 MiB), with the reason |
+
+**Word, Excel and PowerPoint files are drawn by the built-in browser.** For a
+`.docx`, `.xlsx` or `.pptx` file, `preview_document` does not convert the file
+with LibreOffice. The built-in browser (the same Chrome the agent's browser
+tools use, or the program set in `tools.browser.exec_path`) opens the same
+viewers you see in the Library and takes one picture per page (Word), slide
+(PowerPoint) or sheet (Excel). The batch is counted in pages, slides or sheets
+to match. The text comes from the same extractor `read_file` uses, so the
+agent gets it with or without a browser. A model that sees images receives the
+pictures together with that text; a model that reads text only receives the
+text. For Excel, each sheet picture shows the top-left part of the sheet, and
+the result adds one line per sheet:
+`sheet <n> (<sheet name>): first <rows> rows and <columns> columns shown; read_file has all cells`
+(or `top-left area shown` when the counts are not known).
+For a Word file without stored page breaks the pages are cut at page
+proportions, and the result says the page breaks are approximate.
+
+**When no built-in browser is available**, an Office preview is not refused:
+the agent still gets the document's text, and the result says
+`page images unavailable: no browser (<reason>)`, plus
+`pages: not counted (no page pictures)` when the page count could not be taken
+without pictures. In the chat you see the card
+"Page previews unavailable — no browser is available to draw the pages", with
+no Retry button, because a retry cannot succeed until a browser is there. To
+get page pictures again, make the built-in browser available (see
+[browser](browser.md); for example set `tools.browser.exec_path` to a local
+Chrome), then ask the agent to preview the file again. A build of Omnipus
+without the embedded web app has no page for the browser to open, so its
+Office previews are always text only, with the same card. If the browser is
+there but drawing fails, the card says "… rendering the pages failed" and
+offers Retry.
 
 Within one turn, preview content shares a media budget: 64 MiB per turn,
 256 MiB across all chats at once, and 32 MiB per request to the model. When a
@@ -156,9 +188,11 @@ Most installs already have both components. Word, PowerPoint and Excel
 files open in the Library without either component, because your browser
 draws them (see [Office documents](library.md#office-documents) and
 [Excel workbooks](library.md#excel-workbooks)); the Library needs LibreOffice
-only for a format a release switches back to the older converted view. For Office files, agents need LibreOffice to
-preview them; the PDF renderer is only needed for page images, and without it
-the agent still gets the PDF or its text.
+only for a format a release switches back to the older converted view. Agents'
+Office previews do not need either component either: the built-in browser
+draws them (see "How agents preview documents" above). The PDF renderer is
+needed for page images of PDF files, and without it the agent still gets the
+PDF or its text.
 
 | How you installed Omnipus | LibreOffice and PDF renderer |
 |---|---|
@@ -177,10 +211,13 @@ a copy yourself.
 - **PDF files** need nothing extra to reach the model. Page images need the PDF
   renderer component. Without it the agent gets the PDF or its text, and the
   result says `page images unavailable: PDF renderer not installed`.
-- **Office files** need LibreOffice 26.8. Register an installed copy with
-  `omnipus office register <folder>` (on macOS the folder is `LibreOffice.app`);
-  `omnipus office unregister` removes it. Without it, Office previews are
-  refused with a message that says so; PDF previews still work.
+- **Office files** are drawn by the built-in browser and need no LibreOffice.
+  LibreOffice 26.8 is used only for a format a release switches back to the
+  older converted path; in this version no format is switched back. Register
+  an installed copy with `omnipus office register <folder>` (on macOS the
+  folder is `LibreOffice.app`); `omnipus office unregister` removes it. For a
+  switched-back format without it, Office previews are refused with a message
+  that says so; PDF previews still work.
 - **On Linux, only a folder inside Omnipus's own folder can be registered**,
   for LibreOffice and for the PDF renderer. Omnipus's own folder is
   `/usr/share/omnipus` for the `.deb` and `.rpm` packages,
