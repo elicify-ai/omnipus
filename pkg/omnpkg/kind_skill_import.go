@@ -405,20 +405,20 @@ func stageSkill(h Host, sid, target string, payload PayloadSource) (string, erro
 	return dir, nil
 }
 
-// ElementExecutables is what Write needs from the payload to stage a skill
+// executableLister is what Write needs from the payload to stage a skill
 // with its executable bits (D3-6, grill F06): the manifest element's
 // executable paths. Write receives only the item and the payload, so the
 // payload must answer it (BE1/BE2 request in the BE3 report). Without it the
 // step refuses before writing anything, never installing a skill whose
 // scripts silently lost their executable bit.
-type ElementExecutables interface {
+type executableLister interface {
 	Executables(elementType, sourceID string) ([]string, bool)
 }
 
 var errNoExecutableList = errors.New("omnpkg: the payload gives no executable list for this skill")
 
 func payloadElementExecutables(payload PayloadSource, sid string) ([]string, error) {
-	x, ok := payload.(ElementExecutables)
+	x, ok := payload.(executableLister)
 	if !ok {
 		return nil, errNoExecutableList
 	}
