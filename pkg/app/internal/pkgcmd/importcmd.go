@@ -38,8 +38,16 @@ type importFlags struct {
 	mode      string
 }
 
-// NewImportCommand returns `omnipus import` (FR-051):
-// import <file> [--workspace <id|name>] [--yes] [--mode new].
+// Import modes the CLI accepts (B8R-29, CA ruling 69): replace and merge
+// only when named with --mode, never inferred from the package.
+const (
+	modeNew     = "new"
+	modeReplace = "replace"
+	modeMerge   = "merge"
+)
+
+// NewImportCommand returns `omnipus import` (FR-051, B8R-29):
+// import <file> [--workspace <id|name>] [--yes] [--mode new|replace|merge].
 func NewImportCommand(opts Options) *cobra.Command {
 	var fl importFlags
 	cmd := &cobra.Command{
@@ -50,12 +58,17 @@ func NewImportCommand(opts Options) *cobra.Command {
 	}
 	cmd.Flags().StringVar(&fl.workspace, "workspace", "", "Target workspace ID or unique name (default: the default workspace)")
 	cmd.Flags().BoolVar(&fl.yes, "yes", false, "Skip the confirmation prompt")
-	cmd.Flags().StringVar(&fl.mode, "mode", "new", "Import mode (only \"new\" is available)")
+	cmd.Flags().StringVar(&fl.mode, "mode", modeNew, "Import mode: new (default), replace or merge")
 	setUsageRules(cmd)
 	return cmd
 }
 
 func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) error {
+	switch fl.mode {
+	case modeNew, modeReplace, modeMerge:
+	default:
+		return fail(cmd, exitUsage, "--mode must be new, replace or merge, not %q (see `%s --help`)", fl.mode, cmd.CommandPath())
+	}
 	data, err := readUpload(cmd, path)
 	if err != nil {
 		return err
@@ -86,12 +99,19 @@ func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) er
 		fmt.Fprintln(cmd.ErrOrStderr(), lossWarning)
 	}
 
+	var digest *string
+	if fl.mode != modeNew {
+		if digest, err = planMode(cmd, client, preview.StagingId, fl.mode); err != nil {
+			return err
+		}
+	}
+
 	if !fl.yes && !confirm(cmd, len(preview.WillAdd), fl.mode) {
 		fmt.Fprintln(stdout, "Import cancelled.")
 		return &exitError{code: exitFailed, msg: "import cancelled"}
 	}
 
-	applyReq := gen.PackageImportApplyRequest{Mode: gen.PackageImportApplyRequestMode(fl.mode)}
+	applyReq := gen.PackageImportApplyRequest{Mode: gen.PackageImportApplyRequestMode(fl.mode), PlanDigest: digest}
 	if ws != nil {
 		applyReq.WorkspaceId = &ws.Id
 	}
@@ -118,6 +138,114 @@ func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) er
 		return applyFailure(cmd, err, preview.StagingId)
 	}
 	printResult(cmd, client, ws, data, &result)
+	return nil
+}
+
+// planMode re-plans the staged upload for an explicit replace or merge
+// (POST /packages/import/{staging_id}/preview with {mode, decisions: []};
+// B8R-29), prints the mode and every row with its target and overwrites
+// (also with --yes, CA ruling 69) and returns the plan_digest the apply must
+// carry. The CLI sends no per-item decisions: a plan that leaves a choice
+// open stops here, even with --yes, and points to the Import page. A plan
+// without a digest is refused; nothing is applied without one.
+func planMode(cmd *cobra.Command, client *gatewayClient, stagingID, mode string) (*string, error) {
+	decisions := []gen.PackageImportDecision{}
+	body, err := json.Marshal(gen.PackageImportPlanRequest{Mode: gen.PackageImportPlanRequestMode(mode), Decisions: &decisions})
+	if err != nil {
+		return nil, failErr(cmd, err)
+	}
+	var plan gen.PackageImportPreview
+	resp, err := client.send(cmd.Context(), http.MethodPost,
+		"/api/v1/packages/import/"+url.PathEscape(stagingID)+"/preview", "application/json", body)
+	if err == nil {
+		err = decodeAnswer(resp, http.StatusOK, &plan)
+	}
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.code() == omnpkg.CodeTargetAmbiguous {
+			fmt.Fprintf(cmd.ErrOrStderr(), "  %s needs a choice of the existing item (%s).\n", ae.detail("ref"), ae.detail("reason"))
+			return nil, failLine(cmd, choiceNeededLine)
+		}
+		return nil, failErr(cmd, err)
+	}
+	printPlan(cmd, mode, &plan)
+	if err := choicesOpen(cmd, &plan); err != nil {
+		return nil, err
+	}
+	if plan.PlanDigest == nil || *plan.PlanDigest == "" {
+		return nil, fail(cmd, exitFailed, "the gateway's plan carries no plan_digest; nothing was imported")
+	}
+	return plan.PlanDigest, nil
+}
+
+// choiceNeededLine ends a plan that needs a per-item choice.
+const choiceNeededLine = "This import needs a choice for some items, and the command line makes no choices. " +
+	"Use the Import page to choose, then import there. Nothing was imported."
+
+// printPlan prints the mode and one line per item: the kind, the name, the
+// action and, for replace and merge, the existing item it acts on and the
+// files it writes over (the first ones, then "and N more"), then the
+// server's detail lines.
+func printPlan(cmd *cobra.Command, mode string, p *gen.PackageImportPreview) {
+	out := cmd.OutOrStdout()
+	fmt.Fprintf(out, "Mode: %s\n", mode)
+	if p.Items == nil {
+		return
+	}
+	for _, r := range *p.Items {
+		line := fmt.Sprintf("  %s %q: ", r.KindLabel, r.Name)
+		switch {
+		case r.Action == gen.PackageItemRowActionAdd:
+			line += "add as new"
+		case r.TargetName != nil && *r.TargetName != "":
+			line += fmt.Sprintf("%s %q", r.Action, *r.TargetName)
+		default:
+			line += string(r.Action)
+		}
+		line += overwritesSuffix(r.Overwrites, r.OverwriteCount)
+		fmt.Fprintln(out, line)
+		if r.Details != nil {
+			for _, d := range *r.Details {
+				fmt.Fprintf(out, "    %s\n", d)
+			}
+		}
+	}
+}
+
+// overwritesSuffix is "; overwrites a, b and N more" (ruling 66: the list
+// holds at most 50, the count is the full number).
+func overwritesSuffix(list *[]string, count *int) string {
+	if list == nil || len(*list) == 0 {
+		return ""
+	}
+	s := "; overwrites " + strings.Join(*list, ", ")
+	if count != nil && *count > len(*list) {
+		s += fmt.Sprintf(" and %d more", *count-len(*list))
+	}
+	return s
+}
+
+// choicesOpen stops when a row offers several existing items to act on
+// (target_choices): the CLI never picks one.
+func choicesOpen(cmd *cobra.Command, p *gen.PackageImportPreview) error {
+	if p.Items == nil {
+		return nil
+	}
+	open := false
+	for _, r := range *p.Items {
+		if r.TargetChoices == nil || len(*r.TargetChoices) == 0 {
+			continue
+		}
+		open = true
+		names := make([]string, len(*r.TargetChoices))
+		for i, c := range *r.TargetChoices {
+			names[i] = fmt.Sprintf("%q (%s)", c.Name, c.Id)
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "  %s %q: choose one of %s\n", r.KindLabel, r.Name, strings.Join(names, ", "))
+	}
+	if open {
+		return failLine(cmd, choiceNeededLine)
+	}
 	return nil
 }
 

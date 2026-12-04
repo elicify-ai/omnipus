@@ -268,10 +268,24 @@ The preview lists the agent that would be added and the name it would get, anyth
 |---|---|
 | `<file>` | Required. The package to import. |
 | `--workspace <id\|name>` | Join this workspace instead of the default one. An id is used first, then a name that matches exactly one workspace. Two matches are refused and both ids are listed. An unknown workspace is refused (`workspace_not_found`). |
-| `--yes` | Skip the confirm prompt. |
-| `--mode new` | Optional. New is the only mode. Leaving the flag out also means New. |
+| `--yes` | Skip the confirm prompt. It skips only the question: the plan is still printed, and a choice the command cannot make still stops it. |
+| `--mode new\|replace\|merge` | Optional. Leaving the flag out means New: every item is added as new. Replace and Merge are used only when you name them; the command never picks them for you. Any other value is a usage error (exit 2) before anything is uploaded. |
 
-`--mode replace` and `--mode merge` are refused (`import_mode_not_available`, exit 1). Nothing is imported. Replace is planned to become the default later; it is not available now, and there is no password prompt on New.
+**Replace and Merge.** With `--mode replace` or `--mode merge` the command asks the server for the plan in that mode after the upload, and prints it before it asks, also with `--yes`. Example:
+
+```text
+Mode: replace
+  Agents "Writer": add as new
+  Skills "notes": replace "notes (yours)"; overwrites SKILL.md, scripts/run.sh and 3 more
+```
+
+Each line names the item, what happens to it and, for Replace or Merge, the existing item it acts on and the files it writes over (the first ones, then "and N more"). The import then applies exactly this plan. If something changed in between, the server refuses (`plan_digest_mismatch`, exit 1). Nothing is imported, and the command does not try again: run it again to see the new plan. There is no password prompt.
+
+The command line makes no per-item choices. When the plan has several existing items that could be replaced, or the server needs a choice for an item (`target_ambiguous`), the command names the item, says to use the Import page, and stops with exit 1, even with `--yes`. Nothing is imported.
+
+If the terminal is not interactive and you did not pass `--yes`, the plan is still printed, and then the command stops before importing anything (exit 1).
+
+Exit codes: 0 means imported (warnings are printed). 1 means refused, failed, cancelled, or an outcome the command could not learn (for example a lost connection after sending the import). In that last case the command never sends the import again; check the install before trying again. 2 means the command was used wrongly.
 
 If you name no workspace and this install has no default workspace, the import is refused (`default_workspace_missing`) and the message asks you to name a workspace (`there is no default workspace; name a workspace to import into`). On the command line, that is `--workspace`.
 
@@ -424,7 +438,7 @@ Most jobs can be done from either place.
 - **Talking to a remote server is not supported yet.** The `--url` flag exists but is reserved.
 - **Command names shadow agent names, and worker agents cannot be addressed directly.** An agent named `start`, `export`, `import` or `package` cannot be run from the terminal, because the command is chosen first. There is no check at create time that refuses those names. Rename the agent or use the web app. `omnipus` with no arguments lists the agents you can run.
 - **A package holds 1 to 50 custom agents, and nothing over the size caps.** An export over 64 MiB is refused. The upload can be at most 64 MiB. The decoded archive, headers and padding included, can be at most 256 MiB, with at most 10,000 entries. The manifest can be at most 1 MiB, and each agent file (the record, the prompt, the instructions) can be at most 1 MiB. The compressed file must use a decoder window of at most 8 MiB. Upload, `verify` and `inspect` use the same decoder limits. Sparse files, whose holes expand when read, are not supported. Upload and `verify` refuse GNU sparse entries, including PAX `GNU.sparse.*` entries, before reading their expanded file contents. This applies to the manifest and to later entries, whether or not the manifest lists them. `inspect` checks only the first manifest entry; it does not check later entries or the size of the whole decoded archive. Each reader decodes synchronously. Separate uploads can decode at the same time; only apply is limited to one at a time. The 256 MiB archive limit is not a cap on the application's total memory use. A body of 64 MiB is accepted and then checked as a package. One byte over 64 MiB is refused as too large (`package_too_large`), whether or not the request declares its length. The export and apply requests themselves stay on the ordinary 1 MiB JSON limit; that limit does not apply to the package upload.
-- **New is the only import mode.** `--mode replace` and `--mode merge` are refused. Replace is planned to become the default in a later version; it does not work now.
+- **The command line makes no per-item import choices.** `--mode replace` and `--mode merge` work when the server's plan needs no choice. When it does, the command stops and points to the Import page. New stays the default; Replace and Merge are used only when you name them.
 - **Built-in agents never travel, and external workers travel without their runtime settings.** Export refuses a built-in, system or shipped worker agent, and the message says it cannot be exported. An external worker is exported and imported without its program path, environment overrides and additional CLI arguments. The program comes from **Settings → Third-party agents** on the new install. Re-enter the environment overrides and arguments in the worker's **Edit → Runtime** (the preview and result warn `runtime_settings_removed`). If no program is set there for that tool, the result warns `program_not_set` and says the worker cannot run yet: a completed import does not mean the worker can run. A package part of a type this version does not know, such as a skill, is checked and then skipped; the preview lists it and its files are never installed. Skills, connectors, memory, workspaces and chats do not travel. Details, the name-suffix rule and how a failed import is undone are in [How to move an agent to another install](#how-to-move-an-agent-to-another-install).
 
 ## Related pages
