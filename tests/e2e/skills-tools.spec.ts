@@ -43,6 +43,12 @@ test.describe.configure({ retries: 0 }) // No paid-model variance to retry away.
 const TEN_SKILLS = ['plan', 'deep-research', 'f24-one', 'f24-two', 'f24-three', 'f24-four', 'f24-five', 'f24-six', 'f24-seven', 'f24-eight'] as const
 function toolRow(page: Page, key: string) { return page.getByTestId(`tool-row-${key}`) }
 function skillRow(page: Page, key: string) { return page.getByTestId(`skill-row-${key}`) }
+// S-20: the AGENT Tools tab draws its skill rows as agent-skill-row-<key>
+// (src/components/agents/AgentSkillsGroup.tsx::AgentSkillsGroup); the
+// agent-profile-sheet scope keeps them apart from the Skills tab's own
+// skill-row-<key> rows. Spec S-20 names no test id — this one is
+// code-sourced (see the r32 report's code-sourced table).
+function agentSkillRow(page: Page, key: string) { return page.getByTestId('agent-profile-sheet').getByTestId(`agent-skill-row-${key}`) }
 // A group header reads its name and then its count ("Tools 12"). The words are matched ignoring case, followed by a
 // space, a digit or the end, so neither the capitals the page draws by style nor the way the count joins the name in
 // the accessible name decides a result.
@@ -119,11 +125,11 @@ test('S-20 Mia Tools shows exactly her two real grants out of ten installed', as
   await editAgent(page, native, ws.id, mia.id, mia.name)
   await page.getByTestId('tab-tools').click()
   await disclose(page, /^Skills(?:\s|$)/)
-  const rows = page.getByTestId('agent-profile-sheet').getByTestId(/^skill-row-/)
+  const rows = page.getByTestId('agent-profile-sheet').getByTestId(/^agent-skill-row-/)
   await expect(rows).toHaveCount(2)
-  expect((await rows.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')))).sort()).toEqual(['skill-row-deep-research', 'skill-row-plan'])
+  expect((await rows.evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-testid')))).sort()).toEqual(['agent-skill-row-deep-research', 'agent-skill-row-plan'])
   for (const key of ['plan', 'deep-research']) {
-    const row = skillRow(page, key)
+    const row = agentSkillRow(page, key)
     for (const name of ['Allow', 'Ask', 'Deny']) await expect(row.getByRole('button', { name, exact: true })).toBeVisible()
   }
   const actual = await nativeGet(native, '/api/v1/agents/mia/tools', wire.AgentToolsResponse)
