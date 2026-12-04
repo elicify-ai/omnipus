@@ -208,3 +208,71 @@ describe('Earlier imports box: Undo this import', () => {
     expect(undo.mock.calls[0]).toEqual(['st-new', 'tok-1'])
   })
 })
+
+// The list answer exactly as the gateway at 952e96959 writes it
+// (pkg/gateway/rest_packages_imports.go::handlePackageImportsList over
+// pkg/omnpkg/import_list.go::ListUndoableImports): Go time values in
+// RFC 3339 with nanoseconds, newest first, counts per element type with
+// zero types left out (importCounts), a person undo still running listed as
+// applying. `satisfies` makes the typecheck hold it to the generated
+// PackageImportList; it goes through JSON like a real body.
+const wireBody = {
+  imports: [
+    {
+      id: 'stg-7f3a',
+      imported_at: '2026-12-04T12:00:00.123456789Z',
+      undo_until: '2026-12-11T12:00:00.123456789Z',
+      state: 'committed',
+      counts: { agent: 2, skill: 3, connector: 1 },
+    },
+    {
+      id: 'stg-51c0',
+      imported_at: '2026-12-02T12:30:00.5Z',
+      undo_until: '2026-12-09T12:30:00.5Z',
+      state: 'committed',
+      counts: { workspace: 1, work_files: 4, knowledge: 2, memory: 5 },
+    },
+    {
+      id: 'stg-0b9e',
+      imported_at: '2026-11-30T12:00:00Z',
+      undo_until: '2026-12-07T12:00:00Z',
+      state: 'applying',
+      counts: { agent: 1 },
+    },
+  ],
+} satisfies PackageImportList
+const wireList = () => Promise.resolve(JSON.parse(JSON.stringify(wireBody)) as PackageImportList)
+
+describe('Earlier imports box: the list answer of 952e96959', () => {
+  it('keeps the served order, reads nanosecond times and counts every element type', async () => {
+    renderBox(wireList)
+    const rows = await screen.findAllByTestId('earlier-import-row')
+    expect(rows.map((r) => r.getAttribute('data-import-id'))).toEqual(['stg-7f3a', 'stg-51c0', 'stg-0b9e'])
+    expect(within(rows[0]).getByText('Earlier import · 4 Dec 2026')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('You can undo it until 11 Dec 2026.')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('Earlier import · 2 Dec 2026')).toBeInTheDocument()
+    expect(within(rows[1]).getByText('You can undo it until 9 Dec 2026.')).toBeInTheDocument()
+    expect(within(rows[2]).getByText('An undo of this import is running.')).toBeInTheDocument()
+
+    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Undo this import' }))
+    expect(
+      await screen.findByText('This takes back the 12 items this import added or changed. Items you changed since are kept.'),
+    ).toBeInTheDocument()
+  })
+
+  it('the undo route of 952e96959 (501 not_built) shows its text in that row and changes nothing', async () => {
+    vi.mocked(api.reAuth).mockResolvedValue({ verified: true, token: 'tok-1', expires_in: 300 } as never)
+    const list = vi.fn(wireList)
+    const undo = vi.fn().mockRejectedValue(new ApiError(501, 'not built', { code: 'not_built' }))
+    const { onUndone } = renderBox(list, undo)
+    const rows = await screen.findAllByTestId('earlier-import-row')
+    fireEvent.click(within(rows[0]).getByRole('button', { name: 'Undo this import' }))
+    fireEvent.change(await screen.findByTestId('reauth-password-input'), { target: { value: 'pw' } })
+    fireEvent.click(screen.getByTestId('reauth-confirm'))
+    expect(await within(rows[0]).findByText('This version of Omnipus cannot do this yet.')).toHaveAttribute('role', 'alert')
+    expect(undo.mock.calls).toEqual([['stg-7f3a', 'tok-1']])
+    expect(onUndone).not.toHaveBeenCalled()
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(within(rows[1]).queryByRole('alert')).not.toBeInTheDocument()
+  })
+})
