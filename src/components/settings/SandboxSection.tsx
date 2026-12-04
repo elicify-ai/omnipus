@@ -12,8 +12,8 @@ import {
   Warning,
 } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Card } from '@/components/ui/card'
-import { Label } from '@/components/ui/label'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
   fetchSandboxStatus,
@@ -29,6 +29,7 @@ import { useSectionSavePart } from './SectionSaveScope'
 import { AllowedPathsEditor } from './AllowedPathsEditor'
 import { SsrfEditor, SSRF_PRESETS } from './SsrfEditor'
 import { settingsRow } from './settingsSections'
+import { cn } from '@/lib/utils'
 import { SectionLoading } from './SectionLoading'
 import { errorCause } from './errorCause'
 import { usePendingRestart } from '@/hooks/restart'
@@ -320,16 +321,33 @@ function Abi4Banner({
 
 // ── Main component ────────────────────────────────────────────────────────────
 
-// F60: the Sandbox radios look like the Protection defense-level radios
-// (PromptGuardSection.tsx): an outlined circle that fills with the accent
-// colour when chosen, on the same option card. They stay native inputs inside
-// their labels so the coarse-pointer tap area ([data-radio-target]) and the
-// keyboard behaviour of a native radio group are unchanged. In forced-colors
-// mode the system draws its own radio.
-const SANDBOX_RADIO_GLYPH =
-  'h-3.5 w-3.5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-[var(--color-border)] bg-transparent transition-colors motion-reduce:transition-none checked:border-[var(--color-accent)] checked:bg-[var(--color-accent)] forced-colors:appearance-auto'
-const SANDBOX_RADIO_CARD_ON = 'border-[var(--color-accent)]/60 bg-[var(--color-accent)]/8'
-const SANDBOX_RADIO_CARD_OFF = 'border-[var(--color-border)] bg-[var(--color-surface-2)]'
+// F60: the Sandbox choices use the catalogued RadioGroup, as Protection's
+// defense level does (PromptGuardSection.tsx): one shared radio control in
+// Settings. Each option is a whole card that is the radio itself, so the card
+// is the clickable label (U4-C4) and the kit Button base gives it a 44 px
+// coarse-pointer box (FR-070). The group has one Tab stop and arrow keys.
+
+/** One Sandbox option card: the glyph, the option name and its description. */
+function SandboxOption({ checked, label, desc }: { checked: boolean; label: string; desc: string }) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'mt-[var(--space-0-5)] inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2 transition-colors motion-reduce:transition-none',
+          checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)]' : 'border-[var(--color-border)]',
+        )}
+      />
+      <span className="block min-w-0 flex-1">
+        <span className="block text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{label}</span>
+        <span className="block text-[length:var(--type-utility-xs-size)] font-[var(--font-weight-regular)] leading-snug text-[var(--color-muted)]">{desc}</span>
+      </span>
+    </>
+  )
+}
+
+/** Card layout on top of the kit RadioGroupItem look: glyph left, text wraps. */
+const SANDBOX_OPTION_LAYOUT = 'items-start gap-[var(--space-2)] whitespace-normal p-[var(--space-2)]'
 
 export function SandboxSection(): React.ReactElement {
   const queryClient = useQueryClient()
@@ -1170,36 +1188,23 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
               </div>
             )}
 
-            <fieldset className="space-y-[var(--space-2)]">
-              <legend className="sr-only">Sandbox mode</legend>
+            <RadioGroup
+              orientation="vertical"
+              aria-label="Sandbox mode"
+              value={effectiveMode ?? ''}
+              onValueChange={(v) => handleModeChange(v as 'enforce' | 'permissive' | 'off')}
+            >
               {SANDBOX_MODES.map((m) => (
-                <Label
+                <RadioGroupItem
                   key={m.value}
-                  className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
-                    effectiveMode === m.value
-                      ? SANDBOX_RADIO_CARD_ON
-                      : SANDBOX_RADIO_CARD_OFF
-                  }`}
+                  value={m.value}
+                  aria-label={`Sandbox mode: ${m.label}`}
+                  className={SANDBOX_OPTION_LAYOUT}
                 >
-                  {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
-                  <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
-                    <input tabIndex={0}
-                      type="radio"
-                      name="sandbox-mode"
-                      value={m.value}
-                      checked={effectiveMode === m.value}
-                      onChange={() => handleModeChange(m.value)}
-                      className={SANDBOX_RADIO_GLYPH}
-                      aria-label={`Sandbox mode: ${m.label}`}
-                    />
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
-                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
-                  </div>
-                </Label>
+                  <SandboxOption checked={effectiveMode === m.value} label={m.label} desc={m.desc} />
+                </RadioGroupItem>
               ))}
-            </fieldset>
+            </RadioGroup>
 
             {/* ── ADR-062 filesystem model ──
                 Separate control from mode because they answer different
@@ -1220,35 +1225,24 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 What an agent may READ and RUN. Neither option changes what it may WRITE —
                 writes stay inside the workspace and any folders you have mounted.
               </p>
-              {FILESYSTEM_MODELS.map((m) => (
-                <Label
-                  key={m.value}
-                  className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
-                    currentFsModel === m.value
-                      ? SANDBOX_RADIO_CARD_ON
-                      : SANDBOX_RADIO_CARD_OFF
-                  }`}
-                >
-                  {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
-                  <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
-                    <input
-                      tabIndex={0}
-                      type="radio"
-                      name="filesystem-model"
-                      value={m.value}
-                      checked={currentFsModel === m.value}
-                      onChange={() => handleFilesystemModelChange(m.value)}
-                      className={SANDBOX_RADIO_GLYPH}
-                      aria-label={`Filesystem model: ${m.label}`}
-                      data-testid={`sandbox-fs-model-${m.value}`}
-                    />
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{m.label}</p>
-                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{m.desc}</p>
-                  </div>
-                </Label>
-              ))}
+              <RadioGroup
+                orientation="vertical"
+                aria-label="Filesystem model"
+                value={currentFsModel ?? ''}
+                onValueChange={(v) => handleFilesystemModelChange(v as 'confined' | 'open')}
+              >
+                {FILESYSTEM_MODELS.map((m) => (
+                  <RadioGroupItem
+                    key={m.value}
+                    value={m.value}
+                    aria-label={`Filesystem model: ${m.label}`}
+                    data-testid={`sandbox-fs-model-${m.value}`}
+                    className={SANDBOX_OPTION_LAYOUT}
+                  >
+                    <SandboxOption checked={currentFsModel === m.value} label={m.label} desc={m.desc} />
+                  </RadioGroupItem>
+                ))}
+              </RadioGroup>
               <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
                 Takes effect after a restart — the kernel profile is built once at startup.
               </p>
@@ -1311,38 +1305,24 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
             ) : (
               <fieldset className="space-y-[var(--space-2)]">
                 <legend className="sr-only">Shell workspace limit</legend>
-                {WORKSPACE_LIMIT_OPTIONS.map((o) => {
-                  const selected = currentWorkspaceLimit === (o.value === 'on')
-                  return (
-                    <Label
+                <RadioGroup
+                  orientation="vertical"
+                  aria-label="Shell workspace limit"
+                  value={currentWorkspaceLimit === undefined ? '' : currentWorkspaceLimit ? 'on' : 'off'}
+                  onValueChange={(v) => handleWorkspaceLimitChange(v === 'on')}
+                >
+                  {WORKSPACE_LIMIT_OPTIONS.map((o) => (
+                    <RadioGroupItem
                       key={o.value}
-                      className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
-                        selected
-                          ? SANDBOX_RADIO_CARD_ON
-                          : SANDBOX_RADIO_CARD_OFF
-                      }`}
+                      value={o.value}
+                      aria-label={`Shell workspace limit: ${o.label}`}
+                      data-testid={`sandbox-workspace-limit-${o.value}`}
+                      className={SANDBOX_OPTION_LAYOUT}
                     >
-                      {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
-                      <span data-radio-target="" className="relative mt-[var(--space-0-5)] inline-flex shrink-0">
-                        <input
-                          tabIndex={0}
-                          type="radio"
-                          name="workspace-limit"
-                          value={o.value}
-                          checked={selected}
-                          onChange={() => handleWorkspaceLimitChange(o.value === 'on')}
-                          className={SANDBOX_RADIO_GLYPH}
-                          aria-label={`Shell workspace limit: ${o.label}`}
-                          data-testid={`sandbox-workspace-limit-${o.value}`}
-                        />
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">{o.label}</p>
-                        <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">{o.desc}</p>
-                      </div>
-                    </Label>
-                  )
-                })}
+                      <SandboxOption checked={currentWorkspaceLimit === (o.value === 'on')} label={o.label} desc={o.desc} />
+                    </RadioGroupItem>
+                  ))}
+                </RadioGroup>
               </fieldset>
             )}
           </div>
