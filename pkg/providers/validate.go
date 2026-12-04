@@ -6,6 +6,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -117,6 +119,16 @@ type ValidateInput struct {
 	// verbatim pick, or the provider's Recommended-for-chat shortlist), and a
 	// second opinion here would answer a question nobody asked.
 	ProbeModels []string
+	// Protocol is the wire protocol the row speaks — the one the chat runtime
+	// dials (issue #2029). The key check probes the address that protocol
+	// uses: anthropic → POST {base minus /v1}/v1/messages with x-api-key and
+	// anthropic-version; bedrock → the Converse transport; anything else →
+	// POST {base}/chat/completions. Empty means the catalog row's primary
+	// protocol (and OpenAI-compatible for an id the catalog does not know).
+	// Callers pass the requested or stored protocol of a custom row, and the
+	// protocol of a catalog row saved with one of its secondary protocols —
+	// together with that protocol's own base URL.
+	Protocol catalog.Protocol
 }
 
 // ── Credential-marker set (R-A) ──────────────────────────────────────────────
@@ -135,6 +147,9 @@ var credentialMarkers = []errorPattern{
 	substr("revoked"),
 	substr("authentication_error"),
 	substr("authentication fails"),
+	// Google's OpenAI-compatible endpoint answers a wrong key with 400 and
+	// "Please pass a valid API key" (issue #2029, captured 2026-11-30).
+	substr("pass a valid api key"),
 }
 
 // ── Credit-marker set (R-A / m5) ─────────────────────────────────────────────
@@ -162,67 +177,97 @@ func isCredentialMarker(msg string) bool {
 
 // ── Body parsing ──────────────────────────────────────────────────────────────
 
-// providerErrorBody is used to parse the OpenAI-compat error envelope.
-// Providers vary; we parse defensively and never panic on malformed JSON.
-type providerErrorBody struct { // not-wire-format: decodes upstream provider error body, never emitted to SPA
-	Error struct {
-		Code    any    `json:"code"` // may be string or int
-		Type    string `json:"type"`
-		Status  any    `json:"status"` // may be string ("PERMISSION_DENIED") or int
-		Message string `json:"message"`
-	} `json:"error"`
+// providerErrorObject is the OpenAI-compat `error` object. Providers vary; we
+// parse defensively and never panic on malformed JSON.
+type providerErrorObject struct { // not-wire-format: decodes upstream provider error body, never emitted to SPA
+	Code    any    `json:"code"` // may be string or int
+	Type    string `json:"type"`
+	Status  any    `json:"status"` // may be string ("PERMISSION_DENIED") or int
+	Message string `json:"message"`
+}
+
+// providerErrorEnvelope holds the raw `error` value, which is an object for
+// most providers and a plain string for some (xAI).
+type providerErrorEnvelope struct { // not-wire-format: decodes upstream provider error body, never emitted to SPA
+	Error json.RawMessage `json:"error"`
 }
 
 // parseErrorBody attempts to extract (message, embeddedErrPresent, embeddedCode) from
 // a JSON body. It is defensive — it never panics, and it returns ("", false, 0) on any
 // parse failure or absent error key.
 //
+// Three envelope shapes are read (issue #2029, real bodies captured 2026-11-30):
+// the OpenAI-compat `{"error":{...}}` object; the same object wrapped in a
+// top-level JSON array (Google's OpenAI-compatible endpoint); and a plain-string
+// `{"error":"..."}` (xAI). An unread shape used to fall through to the status
+// switch, where a 400 counts as valid — so a wrong Google or xAI key passed.
+//
 // embeddedCode is the numeric HTTP status embedded in the body (e.g. some providers
 // echo the HTTP status as error.code = 401). It is 0 when absent or non-numeric.
 func parseErrorBody(body []byte) (msg string, present bool, embeddedCode int) {
-	if len(body) == 0 {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
 		return "", false, 0
 	}
-	var e providerErrorBody
-	if err := json.Unmarshal(body, &e); err != nil {
+	if trimmed[0] == '[' {
+		var arr []json.RawMessage
+		if err := json.Unmarshal(trimmed, &arr); err != nil || len(arr) == 0 {
+			return "", false, 0
+		}
+		trimmed = arr[0]
+	}
+	var env providerErrorEnvelope
+	if err := json.Unmarshal(trimmed, &env); err != nil {
 		// Non-JSON body or truncated — treat as absent error object.
+		return "", false, 0
+	}
+	if len(env.Error) == 0 {
+		return "", false, 0
+	}
+	var plain string
+	if err := json.Unmarshal(env.Error, &plain); err == nil {
+		plain = strings.TrimSpace(plain)
+		return plain, plain != "", 0
+	}
+	var e providerErrorObject
+	if err := json.Unmarshal(env.Error, &e); err != nil {
 		return "", false, 0
 	}
 	// Determine whether an "error" key is genuinely present.
 	// We check the union of non-zero fields.
-	if e.Error.Code == nil && e.Error.Type == "" && e.Error.Status == nil && e.Error.Message == "" {
+	if e.Code == nil && e.Type == "" && e.Status == nil && e.Message == "" {
 		return "", false, 0
 	}
 	// Build the consolidated message string from all available fields.
 	parts := make([]string, 0, 4)
-	if e.Error.Message != "" {
-		parts = append(parts, e.Error.Message)
+	if e.Message != "" {
+		parts = append(parts, e.Message)
 	}
-	if e.Error.Type != "" {
-		parts = append(parts, e.Error.Type)
+	if e.Type != "" {
+		parts = append(parts, e.Type)
 	}
 	// code and status: stringify whatever type they are.
-	if e.Error.Code != nil {
-		parts = append(parts, fmt.Sprintf("%v", e.Error.Code))
+	if e.Code != nil {
+		parts = append(parts, fmt.Sprintf("%v", e.Code))
 	}
-	if e.Error.Status != nil {
-		parts = append(parts, fmt.Sprintf("%v", e.Error.Status))
+	if e.Status != nil {
+		parts = append(parts, fmt.Sprintf("%v", e.Status))
 	}
 	msg = strings.Join(parts, " ")
 
 	// Attempt to extract a numeric HTTP status from error.code or error.status.
 	// Some providers (e.g. older OpenAI-compat) echo the HTTP status as error.code.
 	code := 0
-	if e.Error.Code != nil {
-		switch v := e.Error.Code.(type) {
+	if e.Code != nil {
+		switch v := e.Code.(type) {
 		case float64:
 			code = int(v)
 		case string:
 			code = parseDigits(v)
 		}
 	}
-	if code == 0 && e.Error.Status != nil {
-		switch v := e.Error.Status.(type) {
+	if code == 0 && e.Status != nil {
+		switch v := e.Status.(type) {
 		case float64:
 			c := int(v)
 			if c >= 100 && c < 600 {
@@ -405,6 +450,10 @@ var modelNotFoundMarkers = []string{
 	"unknown model",
 	"invalid model",
 	"no such model",
+	// A retired or end-of-life model (MiniMax 404 "no longer available",
+	// NVIDIA 410 "end of life") is as missing as an unknown one (#2029).
+	"no longer available",
+	"end of life",
 }
 
 // isModelNotFound reports whether an upstream detail names a missing model.
@@ -455,8 +504,9 @@ func (e *UpstreamStatusError) Error() string {
 //
 // This is the only listing entry point with a protocol argument. Its two
 // callers are the entitlement endpoint and the providers GET's local-endpoint
-// listing; everything else (onboarding, ValidateKey) still calls FetchModels
-// directly because it is already talking to an OpenAI-compatible base.
+// listing; onboarding reaches the listing only through ValidateKey, whose
+// live-list fallback picks between FetchModels and the Anthropic listing by
+// protocol (fetchProbeModelList).
 func ListModels(
 	ctx context.Context,
 	protocol catalog.Protocol,
@@ -687,15 +737,44 @@ func BuildMessage(outcome Outcome, providerName, baseURL string) string {
 	}
 }
 
+// reachedNotFoundStatuses are the answers that prove the host WAS reached but
+// has no such address or model (issue #2029, fix step 3). They keep the
+// `unreachable` wire outcome (a warning, the save proceeds), but the message
+// must not blame the operator's internet connection or claim a local server
+// is not running — it answered.
+var reachedNotFoundStatuses = map[int]bool{
+	http.StatusNotFound:            true,
+	http.StatusMethodNotAllowed:    true,
+	http.StatusGone:                true,
+	http.StatusUnprocessableEntity: true,
+}
+
+// buildProbeMessage is BuildMessage for an outcome a probe produced, knowing
+// the HTTP status the host answered with (0 when it never answered). An
+// unreachable outcome from a host that answered 404/405/410/422 gets the
+// "answered, but not found" text; every other case is BuildMessage's.
+func buildProbeMessage(outcome Outcome, providerName, baseURL string, answeredStatus int) string {
+	if outcome == OutcomeUnreachable && reachedNotFoundStatuses[answeredStatus] {
+		return fmt.Sprintf(
+			"%s answered, but the address or model was not found. Check the address and the model name. Continuing for now; the key will be used as entered.",
+			providerName,
+		)
+	}
+	return BuildMessage(outcome, providerName, baseURL)
+}
+
 // ── ValidateKey ───────────────────────────────────────────────────────────────
 
 // ValidateKey validates a provider API key by probing a real completion endpoint.
 //
 // Behavior:
 //   - Empty/whitespace key → InvalidKey immediately, no network call (FR-007).
-//   - Non-empty key → pick a probe model (FetchModels if Catalog empty), POST a
-//     minimal completion to {BaseURL}/chat/completions, classify the response via
-//     the R-A algorithm (FR-003).
+//   - Non-empty key → pick a probe model (a live list if Catalog empty), send a
+//     minimal completion to the address the row's protocol uses at runtime
+//     (in.Protocol, else the catalog row's primary; issue #2029): anthropic →
+//     POST {base minus /v1}/v1/messages, bedrock → Converse, otherwise POST
+//     {BaseURL}/chat/completions; classify the response via the R-A algorithm
+//     (FR-003).
 //   - Only InvalidKey blocks (see ValidationResult.Blocks, derived from Outcome).
 //   - Message is the curated FR-7 text (SEC-16: never the key or raw body).
 //   - RawDetail holds the raw upstream snippet for server debug logging only.
@@ -706,6 +785,13 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 			Outcome:   OutcomeInvalidKey,
 			Message:   BuildMessage(OutcomeInvalidKey, in.ProviderName, in.BaseURL),
 			RawDetail: "empty api key",
+		}
+	}
+
+	protocol := in.Protocol
+	if protocol == "" {
+		if row, ok := CatalogProvider(in.ProviderID); ok {
+			protocol = row.Protocol
 		}
 	}
 
@@ -721,13 +807,29 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 	if len(candidates) == 0 {
 		candidates = catalogProbeModels(in.ProviderID)
 	}
+	// answeredStatus is a not-found style status (reachedNotFoundStatuses)
+	// the live model-list fetch was ANSWERED with — 0 when the fetch failed
+	// without such an answer (transport error, unreadable answer, no fetch).
+	// It only shapes the early-return message below; the outcome is
+	// unchanged either way.
+	answeredStatus := 0
 	if len(candidates) == 0 {
 		live := in.Catalog
 		if len(live) == 0 {
-			fetched, err := FetchModels(ctx, in.BaseURL, in.APIKey, checker)
+			fetched, err := fetchProbeModelList(ctx, protocol, in.BaseURL, in.APIKey, checker)
 			if err != nil {
 				slog.Debug("providers: FetchModels failed during ValidateKey; proceeding without model list",
 					"provider", in.ProviderID, "error", err)
+				// The host ANSWERING with a not-found style status proves
+				// it was reached — the operator's network is fine, and a
+				// loopback server that answers is running (issue #2029
+				// fix row 6: a typo address must not be reported as an
+				// internet problem or a stopped local server). Same set
+				// and same message as the chat probe's buildProbeMessage.
+				var statusErr *UpstreamStatusError
+				if errors.As(err, &statusErr) {
+					answeredStatus = statusErr.Status
+				}
 			} else {
 				live = fetched
 			}
@@ -742,7 +844,7 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 			"provider", in.ProviderID)
 		return ValidationResult{
 			Outcome:   OutcomeUnreachable,
-			Message:   BuildMessage(OutcomeUnreachable, in.ProviderName, in.BaseURL),
+			Message:   buildProbeMessage(OutcomeUnreachable, in.ProviderName, in.BaseURL, answeredStatus),
 			RawDetail: "no chat model found in catalog",
 		}
 	}
@@ -751,21 +853,19 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 	// when the upstream said the MODEL is missing — never on a credential or
 	// transport answer, which is what we came to find out (F-25). Bounded by
 	// maxProbeAttempts, which len(candidates) already respects.
-	var outcome Outcome
-	var rawDetail string
+	var ans probeAnswer
 	var probedModel string
-	protocol := catalog.Protocol("")
-	if row, ok := CatalogProvider(in.ProviderID); ok {
-		protocol = row.Protocol
-	}
 	for i, model := range candidates {
-		if protocol == catalog.ProtocolBedrock {
-			outcome, rawDetail = probeBedrockCompletion(ctx, in.BaseURL, in.APIKey, model, checker)
-		} else {
-			outcome, rawDetail = probeCompletion(ctx, in.BaseURL, in.APIKey, model, checker)
+		switch protocol {
+		case catalog.ProtocolBedrock:
+			ans = probeBedrockCompletion(ctx, in.BaseURL, in.APIKey, model, checker)
+		case catalog.ProtocolAnthropic:
+			ans = probeAnthropicMessages(ctx, in.BaseURL, in.APIKey, model, checker)
+		default:
+			ans = probeCompletion(ctx, in.BaseURL, in.APIKey, model, checker)
 		}
 		probedModel = model
-		if i+1 < len(candidates) && outcome != OutcomeValid && isModelNotFound(rawDetail) {
+		if i+1 < len(candidates) && ans.outcome != OutcomeValid && isModelNotFound(ans.raw) {
 			slog.Debug("providers: probe model not found upstream; trying the next candidate",
 				"provider", in.ProviderID, "model", model)
 			continue
@@ -774,11 +874,35 @@ func ValidateKey(ctx context.Context, in ValidateInput, checker URLChecker) Vali
 	}
 
 	return ValidationResult{
-		Outcome:     outcome,
-		Message:     BuildMessage(outcome, in.ProviderName, in.BaseURL),
-		RawDetail:   rawDetail,
+		Outcome:     ans.outcome,
+		Message:     buildProbeMessage(ans.outcome, in.ProviderName, in.BaseURL, ans.status),
+		RawDetail:   ans.raw,
 		ProbedModel: probedModel,
 	}
+}
+
+// fetchProbeModelList is the live-list fallback for a row the catalog has no
+// models for: the Anthropic protocol lists at {root}/v1/models with its own
+// headers; everything else keeps the OpenAI-compatible FetchModels.
+func fetchProbeModelList(
+	ctx context.Context,
+	protocol catalog.Protocol,
+	baseURL, apiKey string,
+	checker URLChecker,
+) ([]string, error) {
+	if protocol == catalog.ProtocolAnthropic {
+		return fetchAnthropicModels(ctx, baseURL, apiKey, checker)
+	}
+	return FetchModels(ctx, baseURL, apiKey, checker)
+}
+
+// probeAnswer is one probe's classified result: the outcome, the raw upstream
+// detail (server debug log only, SEC-16) and the HTTP status the host
+// answered with — 0 when it never answered (transport error, SSRF refusal).
+type probeAnswer struct {
+	outcome Outcome
+	raw     string
+	status  int
 }
 
 // probeBedrockCompletion validates a Bedrock API key through the same plain
@@ -789,7 +913,7 @@ func probeBedrockCompletion(
 	ctx context.Context,
 	baseURL, apiKey, model string,
 	checker URLChecker,
-) (Outcome, string) {
+) probeAnswer {
 	opts := []bedrock.Option{
 		bedrock.WithBaseEndpoint(baseURL),
 		bedrock.WithRequestTimeout(15 * time.Second),
@@ -799,19 +923,22 @@ func probeBedrockCompletion(
 	}
 	provider, err := bedrock.NewProvider(apiKey, opts...)
 	if err != nil {
-		return OutcomeUnreachable, err.Error()
+		return probeAnswer{outcome: OutcomeUnreachable, raw: err.Error()}
 	}
 	_, err = provider.Chat(ctx, []bedrock.Message{{Role: "user", Content: "hi"}}, nil, model, map[string]any{"max_tokens": 1})
 	if err == nil {
-		return OutcomeValid, ""
+		return probeAnswer{outcome: OutcomeValid}
 	}
 	var httpErr *bedrock.HTTPError
 	if errors.As(err, &httpErr) {
 		detail := strings.TrimSpace(httpErr.Code + " " + httpErr.Message)
-		return classifyBedrockHTTPError(httpErr.StatusCode, httpErr.Code, httpErr.Message),
-			fmt.Sprintf("status=%d body=%s", httpErr.StatusCode, detail)
+		return probeAnswer{
+			outcome: classifyBedrockHTTPError(httpErr.StatusCode, httpErr.Code, httpErr.Message),
+			raw:     fmt.Sprintf("status=%d body=%s", httpErr.StatusCode, detail),
+			status:  httpErr.StatusCode,
+		}
 	}
-	return classify(err, 0, nil), fmt.Sprintf("transport error: %v", err)
+	return probeAnswer{outcome: classify(err, 0, nil), raw: fmt.Sprintf("transport error: %v", err)}
 }
 
 // ── Bedrock-specific classification (orchestrator review round 2, D3) ───────
@@ -884,32 +1011,122 @@ func classifyBedrockHTTPError(status int, errType, message string) Outcome {
 }
 
 // probeCompletion fires a single minimal POST /chat/completions and classifies the result.
-// Returns (outcome, rawDetail). rawDetail is for server debug logging only (SEC-16).
-func probeCompletion(ctx context.Context, baseURL, apiKey, model string, checker URLChecker) (Outcome, string) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
+// rawDetail is for server debug logging only (SEC-16).
+func probeCompletion(ctx context.Context, baseURL, apiKey, model string, checker URLChecker) probeAnswer {
 	payload := fmt.Sprintf(
 		`{"model":%q,"messages":[{"role":"user","content":"hi"}],"max_tokens":1}`,
 		model,
 	)
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		strings.TrimSuffix(baseURL, "/")+"/chat/completions",
-		strings.NewReader(payload),
-	)
-	if err != nil {
-		// URL construction failure — treat as unreachable.
-		slog.Warn("providers: probe request construction failed",
-			"provider_base", baseURL, "error", err)
-		return OutcomeUnreachable, fmt.Sprintf("request construction: %v", err)
+	headers := map[string]string{
+		"Authorization": "Bearer " + apiKey,
+		"X-Api-Key":     apiKey,
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+apiKey)
-	req.Header.Set("X-Api-Key", apiKey)
 	// Anthropic-compat endpoints require the version header (SEC-24 / behavior-preserving).
 	if strings.Contains(baseURL, "anthropic") {
-		req.Header.Set("Anthropic-Version", "2023-06-01")
+		headers["Anthropic-Version"] = anthropicVersionHeader
+	}
+	return postProbe(ctx, strings.TrimSuffix(baseURL, "/")+"/chat/completions", headers, payload, checker)
+}
+
+// probeAnthropicMessages fires a single minimal Anthropic Messages request —
+// the address and headers the chat runtime's Anthropic provider uses (issue
+// #2029): POST {base minus a trailing /v1}/v1/messages, the key in x-api-key,
+// the dated anthropic-version header, and no Bearer token. A base that already
+// ends in /v1 (MiniMax's …/anthropic/v1) is not doubled.
+func probeAnthropicMessages(ctx context.Context, baseURL, apiKey, model string, checker URLChecker) probeAnswer {
+	root := strings.TrimSuffix(strings.TrimSuffix(strings.TrimSpace(baseURL), "/"), "/v1")
+	payload := fmt.Sprintf(
+		`{"model":%q,"max_tokens":1,"messages":[{"role":"user","content":"hi"}]}`,
+		model,
+	)
+	return postProbe(ctx, root+"/v1/messages", map[string]string{
+		"X-Api-Key":         apiKey,
+		"Anthropic-Version": anthropicVersionHeader,
+	}, payload, checker)
+}
+
+// probeAddressPattern is postProbe's first-line bound on the probe address:
+// an absolute http or https address whose authority names a host and carries
+// no userinfo (no `@` before the path), with no control characters anywhere.
+// The address is assembled from an operator-supplied base URL, so the host
+// itself is the operator's choice — any host passes; the SSRF control is the
+// checker's SafeClient, not this bound. A refusal here happens before any
+// request is built; validateProbeURL behind it stays the precise authority
+// that names the exact reason (url.Parse) for the shapes the pattern lets
+// through.
+var probeAddressPattern = regexp.MustCompile(
+	`^(?i:https?)://[^/?#@\x00-\x1f\x7f]+(?:[/?#][^\x00-\x1f\x7f]*)?$`,
+)
+
+// errProbeAddressOutsideBounds is the fixed-text refusal for an address
+// outside probeAddressPattern's bounds. It carries no operator-supplied
+// value (the address is never logged — see probeConstructionFailed).
+var errProbeAddressOutsideBounds = errors.New("probe address is not an absolute http or https url")
+
+// validateProbeURL bounds a probe address before anything is built or sent
+// from it. postProbe consults probeAddressPattern first; this parse is the
+// precise authority behind it: the address may only be http or https, must
+// name a host, must not carry userinfo, and must not contain control
+// characters (a newline in the address would otherwise ride the request
+// line, and non-http schemes were never dispatchable anyway). A refusal is
+// a request-construction failure, not a transport answer.
+func validateProbeURL(rawURL string) error {
+	if strings.IndexFunc(rawURL, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return errors.New("probe url contains control characters")
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("probe url does not parse: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("probe url scheme %q is not http or https", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return errors.New("probe url has no host")
+	}
+	if parsed.User != nil {
+		return errors.New("probe url must not carry userinfo")
+	}
+	return nil
+}
+
+// probeConstructionFailed is the one answer both a refused probe address and
+// a request-construction error return: unreachable, with the detail for
+// server debug only (SEC-16), and a fixed-text warning that carries no
+// operator-supplied value.
+func probeConstructionFailed(err error) probeAnswer {
+	// Neither the address nor the parser's error text is logged: both carry the
+	// operator-supplied string (CodeQL go/log-injection). The detail stays in
+	// the answer's raw field for the server-side debug path.
+	slog.Warn("providers: probe request construction failed")
+	return probeAnswer{outcome: OutcomeUnreachable, raw: fmt.Sprintf("request construction: %v", err)}
+}
+
+// postProbe sends one bounded JSON POST and classifies the answer via the R-A
+// algorithm. rawDetail is for server debug logging only (SEC-16).
+func postProbe(
+	ctx context.Context,
+	url string,
+	headers map[string]string,
+	payload string,
+	checker URLChecker,
+) probeAnswer {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	if !probeAddressPattern.MatchString(url) {
+		return probeConstructionFailed(errProbeAddressOutsideBounds)
+	}
+	if err := validateProbeURL(url); err != nil {
+		return probeConstructionFailed(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(payload))
+	if err != nil {
+		return probeConstructionFailed(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 
 	client := &http.Client{Timeout: 15 * time.Second}
@@ -921,7 +1138,7 @@ func probeCompletion(ctx context.Context, baseURL, apiKey, model string, checker
 	resp, err := client.Do(req)
 	if err != nil {
 		// Transport / timeout / SSRF-block.
-		return classify(err, 0, nil), fmt.Sprintf("transport error: %v", err)
+		return probeAnswer{outcome: classify(err, 0, nil), raw: fmt.Sprintf("transport error: %v", err)}
 	}
 	defer resp.Body.Close()
 
@@ -933,10 +1150,12 @@ func probeCompletion(ctx context.Context, baseURL, apiKey, model string, checker
 		slog.Debug("providers: probe body read error", "status", resp.StatusCode, "error", readErr)
 	}
 
-	outcome := classify(nil, resp.StatusCode, body)
-	// rawDetail for server debug log only — the caller must NOT send this to the user.
-	raw := fmt.Sprintf("status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
-	return outcome, raw
+	// raw is for the server debug log only — the caller must NOT send this to the user.
+	return probeAnswer{
+		outcome: classify(nil, resp.StatusCode, body),
+		raw:     fmt.Sprintf("status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body))),
+		status:  resp.StatusCode,
+	}
 }
 
 // DefaultProbeModel returns the first catalog model a provider offers that is

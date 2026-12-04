@@ -1765,6 +1765,10 @@ func (a *restAPI) checkOnboardingKey(
 	}
 	if provider.Custom {
 		in.ProbeModels = []string{provider.Model}
+		// Issue #2029: a custom row is probed at the address its protocol
+		// uses at runtime. A catalog row leaves Protocol empty, so the key
+		// check uses the catalog primary — the pair probeBase came from.
+		in.Protocol = catalog.Protocol(provider.Protocol)
 	}
 	return a.validateKeyNotingRefusal(ctx, in, provider.Custom)
 }
@@ -2253,6 +2257,7 @@ func (ro *restAPIHandleOnboardingProbeProvider) executeProbe() {
 		APIKey:       ro.apiKey,
 		Catalog:      models,
 		ProbeModels:  probeModels,
+		Protocol:     ro.customProbeProtocol(),
 	}, ro.a.ssrfChk())
 	if orig, ok := ro.bedrockModelOriginal[result.ProbedModel]; ok {
 		result.ProbedModel = orig
@@ -2262,6 +2267,18 @@ func (ro *restAPIHandleOnboardingProbeProvider) executeProbe() {
 		"probed_model", result.ProbedModel, "detail", result.RawDetail)
 
 	writeProbeResult(ro.w, ro.body.Id, result, models)
+}
+
+// customProbeProtocol is the protocol an operator-named custom endpoint is
+// probed with (issue #2029): the request's own protocol, so an Anthropic
+// custom endpoint is asked at /v1/messages like the runtime will. A catalog
+// row returns empty — the key check then uses the catalog primary, the pair
+// ro.baseURL was resolved from.
+func (ro *restAPIHandleOnboardingProbeProvider) customProbeProtocol() catalog.Protocol {
+	if ro.isCatalogRow || ro.body.Protocol == nil {
+		return ""
+	}
+	return catalog.Protocol(*ro.body.Protocol)
 }
 
 // writeProbeResult renders one ValidationResult as the probe's 200 body
