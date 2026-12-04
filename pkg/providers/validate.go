@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -1044,13 +1045,31 @@ func probeAnthropicMessages(ctx context.Context, baseURL, apiKey, model string, 
 	}, payload, checker)
 }
 
+// probeAddressPattern is postProbe's first-line bound on the probe address:
+// an absolute http or https address whose authority names a host and carries
+// no userinfo (no `@` before the path), with no control characters anywhere.
+// The address is assembled from an operator-supplied base URL, so the host
+// itself is the operator's choice — any host passes; the SSRF control is the
+// checker's SafeClient, not this bound. A refusal here happens before any
+// request is built; validateProbeURL behind it stays the precise authority
+// that names the exact reason (url.Parse) for the shapes the pattern lets
+// through.
+var probeAddressPattern = regexp.MustCompile(
+	`^(?i:https?)://[^/?#@\x00-\x1f\x7f]+(?:[/?#][^\x00-\x1f\x7f]*)?$`,
+)
+
+// errProbeAddressOutsideBounds is the fixed-text refusal for an address
+// outside probeAddressPattern's bounds. It carries no operator-supplied
+// value (the address is never logged — see probeConstructionFailed).
+var errProbeAddressOutsideBounds = errors.New("probe address is not an absolute http or https url")
+
 // validateProbeURL bounds a probe address before anything is built or sent
-// from it: the address is assembled from an operator-supplied base URL, so
-// it may only be http or https, must name a host, must not carry userinfo,
-// and must not contain control characters (a newline in the address would
-// otherwise ride the request line, and non-http schemes were never
-// dispatchable anyway). A refusal is a request-construction failure, not a
-// transport answer.
+// from it. postProbe consults probeAddressPattern first; this parse is the
+// precise authority behind it: the address may only be http or https, must
+// name a host, must not carry userinfo, and must not contain control
+// characters (a newline in the address would otherwise ride the request
+// line, and non-http schemes were never dispatchable anyway). A refusal is
+// a request-construction failure, not a transport answer.
 func validateProbeURL(rawURL string) error {
 	if strings.IndexFunc(rawURL, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
 		return errors.New("probe url contains control characters")
@@ -1095,6 +1114,9 @@ func postProbe(
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
+	if !probeAddressPattern.MatchString(url) {
+		return probeConstructionFailed(errProbeAddressOutsideBounds)
+	}
 	if err := validateProbeURL(url); err != nil {
 		return probeConstructionFailed(err)
 	}
