@@ -71,6 +71,7 @@ export function AgentSkillsGroup({ agentId, skills, overrides, godMode, disabled
                   // Spec line 976: a locked row links to that skill's row on
                   // Skills & Tools, through the hash route (src/main.tsx).
                   <a
+                    tabIndex={0}
                     href={`/#/skills?skill=${encodeURIComponent(skill.key)}`}
                     data-inline-touch=""
                     className="relative text-[length:var(--type-caption-size)] text-[var(--color-accent)] underline-offset-2 hover:underline"
