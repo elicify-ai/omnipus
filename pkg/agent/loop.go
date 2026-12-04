@@ -98,6 +98,7 @@ type AgentLoop struct {
 	mediaStore       media.MediaStore
 	cmdRegistry      *commands.Registry
 	mcp              mcpRuntime
+	toolSrc          toolSourceState
 	hookRuntime      hookRuntime
 	steering         *steeringQueue
 	mu               sync.RWMutex
@@ -900,6 +901,7 @@ func (al *AgentLoop) Run(ctx context.Context) error {
 	if err := al.ensureMCPInitialized(runCtx); err != nil {
 		return err
 	}
+	al.startToolSource(runCtx)
 
 	for {
 		select {

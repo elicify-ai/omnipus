@@ -223,6 +223,9 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 		logger.WarnCF("agent", "MCP reconciliation failed after config reload",
 			map[string]any{"error": err.Error()})
 	}
+	// Reload builds fresh registries, so register the source's tools again.
+	// This does not depend on tools.mcp.enabled or on the MCP pass succeeding.
+	al.refreshToolSource()
 
 	logger.InfoCF("agent", "Provider and config reloaded successfully",
 		map[string]any{

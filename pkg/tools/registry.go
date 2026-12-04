@@ -334,6 +334,23 @@ func (r *ToolRegistry) Unregister(name string) {
 	logger.DebugCF("tools", "Unregistered tool", map[string]any{"name": name})
 }
 
+// UnregisterIf removes name only when match accepts the tool registered under
+// it. The check and the removal happen under one lock, so a tool that another
+// writer put under the name in the meantime is never removed. It reports
+// whether it removed the tool.
+func (r *ToolRegistry) UnregisterIf(name string, match func(Tool) bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, exists := r.tools[name]
+	if !exists || !match(entry.Tool) {
+		return false
+	}
+	delete(r.tools, name)
+	r.version.Add(1)
+	logger.DebugCF("tools", "Unregistered tool", map[string]any{"name": name})
+	return true
+}
+
 // PromoteTools atomically sets the TTL for multiple non-core tools.
 // This prevents a concurrent TickTTL from decrementing between promotions.
 func (r *ToolRegistry) PromoteTools(names []string, ttl int) {
