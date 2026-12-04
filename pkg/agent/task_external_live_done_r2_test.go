@@ -277,11 +277,7 @@ func faultR2LifecycleRecord(t *testing.T, al *AgentLoop, sessionID string) error
 }
 
 // R2-T5 (steer continuation: no done between the first and the resumed
-// invocation, exactly one at the end) needs the task-steer supersede arrange
-// (the #1895 helper-path seam applied to a task run). Recorded in
-// ta-report.md Round 4 as the remaining authoring item; loud, never skipped.
-func TestR2T5_SteerContinuationSendsNoDoneUntilTheEnd(t *testing.T) {
-	t.Fatal("BLOCKED: the task-steer supersede arrange (an instruction resuming a held external task run) " +
-		"needs the #1895 helper-path seam applied to the task body — next study item in ta-report.md Round 4; " +
-		"required by be-report.md R2-T5")
-}
+// invocation, exactly one at the end) now lives in
+// task_external_steer_r2t5_test.go, authored against the BE's observation
+// seam (12f3461b4's taskExternalTurnStarted); the BLOCKED placeholder that
+// stood here was removed when the real pin landed.
