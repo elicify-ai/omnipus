@@ -19,6 +19,9 @@ const SECTIONS: { section: SettingsSectionId; label: string; path: string }[] = 
   { section: 'sandbox', label: 'Sandbox & network', path: '/security/sandbox-config' },
   { section: 'keys', label: 'Keys & secrets', path: '/credentials' },
   { section: 'programs', label: 'Programs', path: '/programs' },
+  // FR-103's thirteenth section: the motion sweep's transport stub records the
+  // list fetch at /auth/browser-sessions (browserSessions.ts).
+  { section: 'signin', label: 'Sign-in', path: '/auth/browser-sessions' },
   { section: 'gateway', label: 'Gateway', path: '/config' },
   { section: 'data', label: 'Data & retention', path: '/settings/retention' },
   { section: 'about', label: 'About', path: '/about' },
