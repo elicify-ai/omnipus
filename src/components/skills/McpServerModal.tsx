@@ -422,7 +422,11 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
                   href="https://modelcontextprotocol.io/docs"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="underline text-[var(--color-accent)] hover:opacity-80"
+                  // FR-051: a 44 px tap area around the link under a coarse
+                  // pointer, without reflowing the sentence (globals.css,
+                  // inline text link hit region).
+                  data-inline-touch=""
+                  className="relative underline text-[var(--color-accent)] hover:opacity-80"
                 >
                   Learn more
                 </a></>
