@@ -194,8 +194,9 @@ html {
 
 /* Switch hit region (FR-070, U1-5; design-system rule 12). The kit's shared
    [data-ds-action] expander from library.css, shipped in the app for the
-   Switch only: the visible track stays 36x20 while the tap area grows to the
-   touch minimum under a coarse pointer. Other kit controls size themselves
+   Switch only. Under a coarse pointer the kit now draws the track at the touch
+   minimum height itself (F-DIM option B), so this expander then matches the
+   track; it still grows the tap area for a fine pointer. Other kit controls size themselves
    explicitly in the app, so the expander is not applied to them here. */
 [role='switch'][data-ds-action]::before {
   content: '';

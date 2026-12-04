@@ -422,7 +422,7 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
                   href="https://modelcontextprotocol.io/docs"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="underline text-[var(--color-accent)] hover:opacity-80"
+                  className="underline text-[var(--color-accent)] hover:opacity-80 pointer-coarse:inline-flex pointer-coarse:min-h-[var(--target-touch-minimum)] pointer-coarse:items-center"
                 >
                   Learn more
                 </a></>
