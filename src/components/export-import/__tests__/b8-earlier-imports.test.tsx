@@ -68,7 +68,9 @@ const windowOver = {
   counts: { agent: 1 },
 }
 
-const undoResult = { staging_id: 'st-new', removed_items: [], kept_items: [] } as unknown as PackageImportUndoResult
+// `satisfies`, not a cast: the typecheck holds the fixture to the generated
+// PackageImportUndoResult (#1094 FE2 integrity pass C7).
+const undoResult = { staging_id: 'st-new', removed_items: [], kept_items: [] } satisfies PackageImportUndoResult
 
 function renderBox(
   listImports: () => Promise<PackageImportList>,
