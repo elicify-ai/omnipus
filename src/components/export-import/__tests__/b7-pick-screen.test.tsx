@@ -10,7 +10,8 @@
 //   partly ticked group, the shared-row note, the keys sentence, the button
 //   "Export {n} items" that is off at zero with "Pick at least one item.",
 //   the no-match state "Nothing matches “{query}”" with a hint and Clear
-//   search, the plan_stale notice "Your items changed. Pick again." shown on
+//   search, the plan_stale notice (wording after the FE1 voice check:
+//   "Your items changed since you pressed Export. Check your choice and press Export again.") shown on
 //   this screen (no Review step), long groups closed.
 // - B7U-12: a loading status line; a catalog error with a retry; "That item is
 //   no longer on this install." for a preselected item that is gone.
@@ -338,7 +339,7 @@ describe('back from Download on plan_stale (D1 = A)', () => {
     const kept: ExportSelection = { scope: 'pick', roots: ['skill:csv'], exclude: [], owned: {} }
     renderScreen({ notice: EXPORT_STALE_NOTICE, initialSelection: kept })
     await loaded()
-    expect(screen.getByText('Your items changed. Pick again.')).toBeInTheDocument()
+    expect(screen.getByText('Your items changed since you pressed Export. Check your choice and press Export again.')).toBeInTheDocument()
     expect(boxes('csv')[0]).toBeChecked()
     expect(exportButton()).toHaveTextContent('Export 1 item')
   })
