@@ -25,7 +25,8 @@ package omnpkg
 //   - plan:  "<package path>\t<bundle sha256>\t<written sha256>\t<temp rel>\t<target rel>"
 //     (rels are relative to the room .omnipus/; the written hash is of the
 //     bytes after the B5-15 rewrite);
-//   - done:  "<package path>" of each linked file, and "refused:<temp name>"
+//   - done:  the room path ("<target rel>", CA ruling 74) of each linked
+//     file, and "refused:<temp name>"
 //     for a refused exclusive create (B5-14);
 //   - the item's second log "<receipts>-dirs" lists, relative to the owner
 //     home, the folders this import created (".omnipus", ".omnipus/retros/<date>"),
@@ -648,7 +649,7 @@ func (memoryKind) Result(_ context.Context, h Host, it JournalItem) (ItemRow, []
 	var kept []string
 	written := 0
 	for _, f := range files {
-		if doneSet[f.pkg] {
+		if doneSet[f.rel] {
 			counts[memoryCountKeys[f.part]]++
 			written++
 			continue
@@ -719,7 +720,7 @@ func memoryPartOfTarget(rel string) (memoryPart, bool) {
 type memoryWriteRun struct {
 	log, dirs   ReceiptLog
 	room        *os.Root
-	pending     []string // package paths linked, not yet in a chunk
+	pending     []string // room paths linked (ruling 74), not yet in a chunk
 	pendingTmps []string // their temporary names
 	total       int
 }
@@ -875,7 +876,7 @@ func memoryWriteOne(h Host, it *JournalItem, w *memoryWriteRun, f memoryFile, pa
 		}
 		return fmt.Errorf("omnpkg: memory: place %s: %w", f.rel, err) // no fallback (B5-14)
 	}
-	w.pending = append(w.pending, f.pkg)
+	w.pending = append(w.pending, f.rel)
 	w.pendingTmps = append(w.pendingTmps, f.tmp)
 	if len(w.pending) == MaxReceiptChunkEntries {
 		return w.flush()
@@ -933,7 +934,7 @@ func memoryDoneParts(ownerType, target string, files []memoryFile, done []string
 	}
 	out := UndoParts{}
 	for _, f := range files {
-		if doneSet[f.pkg] {
+		if doneSet[f.rel] {
 			out[memoryPartName(ownerType, target, f.rel)] = f.writeSum
 		}
 	}
@@ -1076,7 +1077,7 @@ func memoryEvidence(room *os.Root, ownerType, target string, files []memoryFile,
 		doneSet[d] = true
 	}
 	for _, f := range files {
-		if doneSet[f.pkg] {
+		if doneSet[f.rel] {
 			set.owned[memoryPartName(ownerType, target, f.rel)] = f.rel
 			set.tmps = append(set.tmps, f.tmp)
 			continue
