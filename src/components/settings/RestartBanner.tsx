@@ -68,6 +68,7 @@ const KEY_UNITS: Record<string, string> = {
 const KEY_CHOICES: Record<string, Record<string, string>> = {
   'sandbox.mode': { enforce: 'Enforce', permissive: 'Permissive', off: 'Off' },
   'sandbox.filesystem_model': { confined: 'Confined', open: 'Open' },
+  'sandbox.workspace_path_guard': { on: 'Confined to the working folder', off: 'Any path on this machine' },
   'sandbox.prompt_injection_level': { low: 'Low', medium: 'Medium', high: 'High' },
   'gateway.host': { '127.0.0.1': 'Localhost only', '0.0.0.0': 'All interfaces' },
   'gateway.log_level': { debug: 'debug', info: 'info', warn: 'warn', error: 'error' },

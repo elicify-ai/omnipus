@@ -459,7 +459,7 @@ function ProviderConfigSheet({
         </SheetHeader>
         <SheetDescription className="px-[var(--space-4)] pt-[var(--space-2-5)]">{sheetDescription}</SheetDescription>
 
-        <div className="px-[var(--space-4)] space-y-[var(--space-3)] overflow-y-auto pr-[var(--space-1)] pt-[var(--space-3)]">
+        <div className="px-[var(--space-4)] space-y-[var(--space-3)] overflow-y-auto pt-[var(--space-3)]">
           {/* View-only variant info — Plan/Region/Endpoint, derived from the
               fetched CatalogProvider (src/lib/catalogDisplay.ts). */}
           {entry && (
