@@ -203,7 +203,7 @@ Marked cell values and shape text longer than 8,000 characters are cut, and the 
 
 **When the ask is not sent.** The form says why, and Send can be pressed again once the cause is gone:
 
-- no chat is open, or the open chat belongs to a different workspace than the file;
+- no chat is open;
 - the agent is still answering in that chat (wait, then press Send again);
 - you are not connected;
 - the file changed, was renamed or was deleted since you opened it. **Refresh** reloads the file list, so a changed file shows its new version, and you mark again. If the file was deleted or renamed, the preview may keep showing the old copy until you close it; Send keeps saying the file is no longer here. Refresh discards the mark and your typed request;
@@ -211,6 +211,10 @@ Marked cell values and shape text longer than 8,000 characters are cut, and the 
 - the mark is too large: at most 10,000 cells in Excel, at most 5,000 characters in Word. This is shown as soon as you mark, and Send stays off.
 
 Except after **Refresh**, your typed request is kept when a send is refused or fails.
+
+**When the chat belongs to another workspace.** The ask always tells the server which workspace the file is in. If the open chat belongs to a different workspace, the form still sends it, and the server refuses it: the chat then shows one plain sentence, "I couldn't take this request: this chat belongs to a different workspace than the file you marked. Open a chat in the file's workspace and send it again." The agent does not get the ask.
+
+**An ask that comes back into the message box.** When an ask could not go out, its text is put back into the message box of the chat it was sent to. It still names the file's workspace when you send it again from there, as long as its first line, `File: <path>`, is still in the box. Editing your request, adding text, or switching to another chat and back keeps it. Deleting the `File:` line, or clearing the box, ends it: the text is then sent as an ordinary message of that chat. Omnipus matches that line by its exact text, so while another ask in the box has the same `File:` line, the workspace stays. If the box holds asks about files in different workspaces, Send does not send anything and says "I didn't send this: it points to files in different workspaces. Send them one at a time." The box stays unchanged: delete the asks you do not want to send, then send again. If two of the asks are word for word the same but come from files in different workspaces, Omnipus cannot tell which one you kept, so Send keeps refusing; clear the box and mark the file again.
 
 ## Mail attachments: temporary previews
 
