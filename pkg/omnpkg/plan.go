@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,9 +34,7 @@ const (
 	PlanKindMain               = "main"
 	PlanKindWorker             = "worker"
 	PlanKindExternalWorker     = "external_worker"
-	LeftOutTypeAgentMemory     = "agent_memory"
 	LeftOutTypeSession         = "session"
-	LeftOutTypeWorkFiles       = "work_files"
 	LeftOutTypeTeam            = "team"
 	LeftOutTypeSkill           = "skill"
 	LeftOutTypeConnector       = "connector"
@@ -45,27 +44,33 @@ const (
 	LeftOutReasonSecretValue   = "secret_value"
 	LeftOutReasonNotCarried    = "not_carried"
 	LeftOutReasonNotRestored   = "not_restored"
+
+	// Landing 1 (CA ruling on B6, 3 Dec 2026; contract PackageExportPlan
+	// left_out text).
+	LeftOutTypeWorkspaceData       = "workspace_data"
+	LeftOutReasonMemberUnaccounted = "member_unaccounted"
+	LeftOutReasonBuiltinAgent      = "builtin_agent"
+	LeftOutReasonVersionHistory    = "version_history"
+	LeftOutReasonLink              = "link"
+	LeftOutReasonSpecialFile       = "special_file"
 )
 
 // Left-out messages (spec "left_out rules for one agent"; exact text).
 const (
-	leftOutMsgAgentMemory = "This agent's memory is not included in this version."
-	leftOutMsgSession     = "This agent's chats are not included."
-	leftOutMsgWorkFiles   = "Workspace files are not included."
-	leftOutMsgTeam        = "Team membership and delegation lines are not included. On import the agent joins the workspace you choose, with no delegation lines."
-	leftOutMsgSkill       = "Skills are not included. The agent keeps their names; the other install uses a skill with the same name if it has one."
-	leftOutMsgConnector   = "Connector names travel inside the agent's settings, but no connector settings or secrets are included, and the assignments are not restored on import. Assign connectors again after import."
-	leftOutMsgHostPath    = "The program path is not included. The other install uses its own setting for this tool."
-	leftOutMsgEnvValues   = "Environment override values are not included. Enter them again after import."
-	leftOutMsgCLIArgs     = "Extra command-line arguments are not included. Enter them again after import."
+	leftOutMsgSession   = "This agent's chats are not included."
+	leftOutMsgTeam      = "Team membership and delegation lines are not included. On import the agent joins the workspace you choose, with no delegation lines."
+	leftOutMsgSkill     = "Skills are not included. The agent keeps their names; the other install uses a skill with the same name if it has one."
+	leftOutMsgConnector = "Connector names travel inside the agent's settings, but no connector settings or secrets are included, and the assignments are not restored on import. Assign connectors again after import."
+	leftOutMsgHostPath  = "The program path is not included. The other install uses its own setting for this tool."
+	leftOutMsgEnvValues = "Environment override values are not included. Enter them again after import."
+	leftOutMsgCLIArgs   = "Extra command-line arguments are not included. Enter them again after import."
 )
 
 // Bundle-wide left-out messages for a bundle of several agents (slice B2; the
 // one-agent texts above stay for one agent).
 const (
-	leftOutMsgAgentMemoryMany = "The agents' memory is not included in this version."
-	leftOutMsgSessionMany     = "The agents' chats are not included."
-	leftOutMsgTeamMany        = "Team membership and delegation lines are not included. On import the agents join the workspace you choose, with no delegation lines between them."
+	leftOutMsgSessionMany = "The agents' chats are not included."
+	leftOutMsgTeamMany    = "Team membership and delegation lines are not included. On import the agents join the workspace you choose, with no delegation lines between them."
 )
 
 // LeftOutItem is one "left out" row: what does not travel and why. Values are
@@ -79,12 +84,17 @@ type LeftOutItem struct {
 	Message  string   `json:"message"`
 	Items    []string `json:"items,omitempty"`
 	SourceID string   `json:"source_id,omitempty"`
+	// Ref is the ref of the item a per-item row is about (landing 1 base).
+	Ref string `json:"ref,omitempty"`
 }
 
-// PlanDisclosure is one disclosure row.
+// PlanDisclosure is one disclosure row. Items and Refs name what a kind's
+// disclosure is about (landing 1 base); names and refs only.
 type PlanDisclosure struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Code    string   `json:"code"`
+	Message string   `json:"message"`
+	Items   []string `json:"items,omitempty"`
+	Refs    []string `json:"refs,omitempty"`
 }
 
 // ExportPlanElement is one reviewed element (one per agent, B2A-02).
@@ -135,7 +145,7 @@ func BuildExportPlan(src ExportSource, sel Selection, now time.Time) (*ExportPla
 	if err != nil {
 		return nil, err
 	}
-	leftOut, err := bundleLeftOut(agents)
+	leftOut, err := bundleLeftOut(agents, effectiveTypes(sel, ScopeAgents))
 	if err != nil {
 		return nil, err
 	}
@@ -181,20 +191,52 @@ func BuildExportPlan(src ExportSource, sel Selection, now time.Time) (*ExportPla
 	return plan, nil
 }
 
+// includeOptionRows is the ONE fixed table of the include options (the
+// request's types values) for the bundle-wide "not exported" rows (CA
+// rulings 43 (c) and 44): the row type used when no registered kind has the
+// option, and the plain label of its generic text. It names no kind (F2):
+// a registered kind's own type and label replace these.
+var includeOptionRows = []struct{ option, rowType, label string }{
+	{IncludeMemory, "agent_memory", "Memory"},
+	{IncludeFiles, "work_files", "Workspace files"},
+	{IncludeKnowledge, "knowledge", "Knowledge"},
+}
+
+// notIncludedMsg is the generic text of an owned type that is not exported.
+func notIncludedMsg(label string) string { return "Not included in this export: " + label + "." }
+
+// ownedTypeRows gives the "not exported" rows of one include option from the
+// kind registry: each registered owned kind with the option gives one row
+// with its own type and label unless the option is ticked; with no
+// registered kind, one generic row typed from includeOptionRows.
+func ownedTypeRows(option, rowType, label string, types []string) []LeftOutItem {
+	ticked := slices.Contains(types, option)
+	var rows []LeftOutItem
+	registered := false
+	for _, k := range Kinds() {
+		info := k.Info()
+		if info.IncludeOption != option || len(info.OwnerTypes) == 0 {
+			continue
+		}
+		registered = true
+		if !ticked {
+			rows = append(rows, LeftOutItem{Type: info.Type, Reason: LeftOutReasonTypeNotExport, Message: notIncludedMsg(info.LabelMany)})
+		}
+	}
+	if !registered {
+		rows = append(rows, LeftOutItem{Type: rowType, Reason: LeftOutReasonTypeNotExport, Message: notIncludedMsg(label)})
+	}
+	return rows
+}
+
 // bundleLeftOut builds the bundle's left_out rows: the bundle-wide rows first
-// (no source_id; the one-agent texts for one agent, the plural texts for
+// (no source_id): the first include option's rows, session, the other
+// include options' rows, team (contract order agent_memory, session,
+// work_files, team; the one-agent texts for one agent, the plural texts for
 // several), then each agent's own rows in bundle order with its source_id.
-func bundleLeftOut(agents []bundleAgent) ([]LeftOutItem, error) {
-	memory, session, team := leftOutMsgAgentMemory, leftOutMsgSession, leftOutMsgTeam
-	if len(agents) > 1 {
-		memory, session, team = leftOutMsgAgentMemoryMany, leftOutMsgSessionMany, leftOutMsgTeamMany
-	}
-	rows := []LeftOutItem{
-		{Type: LeftOutTypeAgentMemory, Reason: LeftOutReasonTypeNotExport, Message: memory},
-		{Type: LeftOutTypeSession, Reason: LeftOutReasonTypeNotExport, Message: session},
-		{Type: LeftOutTypeWorkFiles, Reason: LeftOutReasonTypeNotExport, Message: leftOutMsgWorkFiles},
-		{Type: LeftOutTypeTeam, Reason: LeftOutReasonNotCarried, Message: team},
-	}
+// types are the request's effective include options.
+func bundleLeftOut(agents []bundleAgent, types []string) ([]LeftOutItem, error) {
+	rows := bundleWideLeftOut(len(agents), types)
 	for _, a := range agents {
 		own, err := planLeftOut(a.exportedAgent)
 		if err != nil {
@@ -206,6 +248,24 @@ func bundleLeftOut(agents []bundleAgent) ([]LeftOutItem, error) {
 		rows = append(rows, own...)
 	}
 	return rows, nil
+}
+
+// bundleWideLeftOut builds the bundle-wide left_out rows (no source_id) of a
+// bundle of n agents in bundleLeftOut's order; ExportToFile follows them with
+// the per-agent rows it computed while each agent was captured.
+func bundleWideLeftOut(n int, types []string) []LeftOutItem {
+	session, team := leftOutMsgSession, leftOutMsgTeam
+	if n > 1 {
+		session, team = leftOutMsgSessionMany, leftOutMsgTeamMany
+	}
+	var rows []LeftOutItem
+	for i, o := range includeOptionRows {
+		rows = append(rows, ownedTypeRows(o.option, o.rowType, o.label, types)...)
+		if i == 0 {
+			rows = append(rows, LeftOutItem{Type: LeftOutTypeSession, Reason: LeftOutReasonTypeNotExport, Message: session})
+		}
+	}
+	return append(rows, LeftOutItem{Type: LeftOutTypeTeam, Reason: LeftOutReasonNotCarried, Message: team})
 }
 
 // BundleFileName is the download name of a bundle (B2A-05; the export's

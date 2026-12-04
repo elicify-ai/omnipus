@@ -1,0 +1,198 @@
+title: PackageItemRow
+description: >
+  One item line of the export review, the import preview, the import result
+  and the undone details (epic #1094 landing 1, base S10: one generic row for
+  every kind of item). The server writes every text: the screen groups rows by
+  kind in arrival order under kind_label, nests a row with an owner under its
+  owner, and shows name, the action word, the size and the details lines. A
+  new kind of item therefore needs no screen change. Names, counts, sizes and
+  plain text only; never a secret value or a host path.
+  Documented counts keys: agent_memory notes, retrospectives; workspace
+  members, builtin_members, delegation_lines, heartbeats_off; work_files
+  files; knowledge notes.
+type: object
+required:
+  - ref
+  - kind
+  - kind_label
+  - source_id
+  - name
+  - action
+additionalProperties: false
+properties:
+  ref:
+    type: string
+    description: >
+      "<kind>:<id>", split at the first colon. On the export side (catalog,
+      review, left-out rows) the id is this install's ID; on the import side
+      (preview, result, undone details) it is the bundle source_id.
+    example: skill:notes
+  kind:
+    type: string
+    description: >
+      Element type, the same values as the manifest's element type (agent,
+      skill, connector, agent_memory, workspace, work_files, knowledge). Open
+      string: later versions add kinds.
+    example: skill
+  kind_label:
+    type: string
+    description: Plural group heading, written by the server (for example "Skills", "MCP servers").
+    example: Skills
+  source_id:
+    type: string
+    description: >
+      The id part of ref. For an owned kind whose local ID is unique only
+      inside its owner (work files, knowledge) it is owner-qualified,
+      "<owner id>/<local id>".
+    example: notes
+  name:
+    type: string
+    description: Display name.
+    example: notes
+  action:
+    type: string
+    enum:
+      - export
+      - add
+      - replace
+      - merge
+      - removed
+      - restore
+    description: >
+      export in the review; add, replace or merge in the preview and the
+      result (add means added as new; there is no skip); removed or restore
+      in the undone details.
+    example: add
+  agent_kind:
+    type: string
+    enum:
+      - main
+      - worker
+      - external_worker
+    description: Agent rows only.
+    example: main
+  owner:
+    type: string
+    description: Ref of the owning row (owned parts such as an agent's memory); the row is shown nested under it.
+    example: agent:5f0c1a2b
+  proposed_name:
+    type: string
+    description: Preview only. The provisional name the item would get now.
+    example: notes-imported
+  final_name:
+    type: string
+    description: Result only. The name the item got.
+    example: notes-imported
+  renamed:
+    type: boolean
+    description: Preview and result. Whether the name differs from the bundle's name.
+  new_id:
+    type: string
+    description: Result only. The item's ID on this install.
+  workspace_id:
+    type: string
+    description: Result only. The workspace an agent joined.
+  target_id:
+    type: string
+    description: Preview and result. ID of the existing item Replace or Merge acts on.
+  target_name:
+    type: string
+    description: Preview and result. Name of the existing item Replace or Merge acts on.
+  target_choices:
+    type: array
+    maxItems: 20
+    description: Preview only. Several existing items match; the person picks one (sent back as a decision's target_id).
+    items:
+      type: object
+      required:
+        - id
+        - name
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          description: ID of the existing item.
+        name:
+          type: string
+          description: Name of the existing item.
+  bytes:
+    type: integer
+    format: int64
+    minimum: 0
+    description: Review and preview. Size of the item's files in bytes.
+  files:
+    type: array
+    maxItems: 200
+    description: Review only. The item's files in bundle order; omitted above 200 files (file_count is then set).
+    items:
+      type: object
+      required:
+        - path
+        - size
+      additionalProperties: false
+      properties:
+        path:
+          type: string
+          description: Path of the file inside the bundle.
+        size:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Size in bytes.
+  file_count:
+    type: integer
+    minimum: 0
+    description: Review and preview. Number of files of the item.
+  counts:
+    type: object
+    description: Numbers per part (see the schema description for the keys); the screen shows details instead.
+    additionalProperties:
+      type: integer
+      minimum: 0
+    example:
+      notes: 3
+      retrospectives: 1
+  details:
+    type: array
+    maxItems: 20
+    description: Plain-English lines written by the server. Never a value.
+    items:
+      type: string
+  required_by:
+    type: array
+    description: Review only. Refs of the chosen rows that pulled this item in.
+    items:
+      type: string
+  requires:
+    type: array
+    description: Review and preview. Refs of the items this item needs.
+    items:
+      type: string
+  secret_names:
+    type: array
+    description: Names of secrets to enter again after import. Names only.
+    items:
+      type: string
+  address_check:
+    type: boolean
+    description: Review and result. The MCP server address-check disclosure applies to this item.
+  open_target:
+    type: string
+    enum:
+      - agent
+      - workspace
+      - skills
+      - mcp_servers
+    description: >
+      Preview and result. Where the item lives on this install: on a result
+      row, where the "Open" action goes; on a preview row, the place the
+      outcome-unknown text names (base GB-14, B6 RQ5). Absent means no
+      action and no place.
+    example: skills
+  exclude_effect:
+    type: string
+    minLength: 1
+    maxLength: 300
+    description: >
+      Review and catalog. Plain, true text written by the item's kind saying
+      what happens on the other install when this item is left out.

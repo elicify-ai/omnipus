@@ -26,7 +26,6 @@ export interface SettingsSectionBodyProps { // not-wire-format: React props
   section: SettingsSectionId
   prefillOverride?: { provider: string; model: string }
   focusGodMode?: boolean
-  backupRemoved?: boolean
 }
 
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
@@ -38,7 +37,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
   )
 }
 
-export function SettingsSectionBody({ section, prefillOverride, focusGodMode, backupRemoved }: SettingsSectionBodyProps) {
+export function SettingsSectionBody({ section, prefillOverride, focusGodMode }: SettingsSectionBodyProps) {
   switch (section) {
     case 'providers':
       return (
@@ -85,7 +84,7 @@ export function SettingsSectionBody({ section, prefillOverride, focusGodMode, ba
     case 'gateway':
       return <GatewaySection />
     case 'data':
-      return <DataRetentionSection backupRemoved={backupRemoved} />
+      return <DataRetentionSection />
     case 'about':
       return <AboutSection />
   }

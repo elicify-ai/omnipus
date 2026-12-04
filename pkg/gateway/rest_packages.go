@@ -213,6 +213,10 @@ func (a *restAPI) registerPackageRoutes(cm httpHandlerRegistrar) {
 	cm.RegisterHTTPHandler("/api/v1/packages/import",
 		a.withAuthAndBodyLimit(middleware.RequireNotBypass(a.handlePackageImport), packageUploadBodyLimit))
 	cm.RegisterHTTPHandler("/api/v1/packages/import/", a.adminWrap(a.handlePackageImportApply))
+	cm.RegisterHTTPHandler("/api/v1/packages/imports", a.adminWrap(a.handlePackageImportsList))
+	// Landing 1 base (BASE-19): the catalog, with B1's guards from the
+	// interface commit on.
+	cm.RegisterHTTPHandler("/api/v1/packages/catalog", a.adminWrap(a.handlePackageCatalog))
 }
 
 // packageMessages are the human messages per code. A code with no entry uses
@@ -227,7 +231,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeUnsafePath:                 "the package contains an unsafe path",
 	omnpkg.CodeUnsafeEntryType:            "the package contains an entry that is not a regular file or folder",
 	omnpkg.CodeNoSupportedElement:         "the package contains no element this install can import",
-	omnpkg.CodeTooManyAgents:              "the package contains more than 50 agents",
+	omnpkg.CodeTooManyAgents:              "the package contains more than 500 agents",
 	omnpkg.CodeElementTypeNotSupported:    "the package contains an element type this install does not import",
 	omnpkg.CodeInvalidElement:             "an element in the package is not valid",
 	omnpkg.CodeElementNotCreatable:        "the agent in the package breaks a create rule",
@@ -251,6 +255,9 @@ var packageMessages = map[string]string{
 	packageCodeModeNotAvailable:           "only mode \"new\" is available",
 	packageCodeWorkspaceNotFound:          "workspace not found",
 	packageCodeDefaultWSMissing:           "there is no default workspace; name a workspace to import into",
+	omnpkg.CodeNotBuilt:                   "this part of export and import is not built yet in this version",
+	omnpkg.CodeImportNotFound:             "this import was not found; it may have been undone or cleaned up",
+	omnpkg.CodeImportAlreadyUndone:        "this import was already undone",
 }
 
 func packageMessage(code string) string {
@@ -265,15 +272,22 @@ func packageStatus(pe *omnpkg.PackageError) int {
 	switch pe.Code {
 	case omnpkg.CodeExportSelectionInvalid:
 		return http.StatusBadRequest
-	case packageCodeAgentNotFound, omnpkg.CodeStagingNotFound, packageCodeWorkspaceNotFound, packageCodePlanNotFound:
+	case packageCodeAgentNotFound, omnpkg.CodeStagingNotFound, packageCodeWorkspaceNotFound, packageCodePlanNotFound,
+		omnpkg.CodeSkillNotFound, omnpkg.CodeConnectorNotFound, omnpkg.CodeImportNotFound:
 		return http.StatusNotFound
+	case omnpkg.CodeNotBuilt:
+		return http.StatusNotImplemented
+	case omnpkg.CodePlanDigestRequired:
+		return http.StatusBadRequest
+	case omnpkg.CodeTargetChanged, omnpkg.CodePlanStale, omnpkg.CodeImportAlreadyUndone:
+		return http.StatusConflict
 	case omnpkg.CodePackageTooLarge:
 		if pe.Detail["limit"] == omnpkg.LimitWindow {
 			return http.StatusUnprocessableEntity
 		}
 		return http.StatusRequestEntityTooLarge
 	case omnpkg.CodeTooManyStagedImports, omnpkg.CodeImportInProgress, omnpkg.CodeNameSuffixExhausted,
-		packageCodeDefaultWSMissing, omnpkg.CodeStagingBusy:
+		packageCodeDefaultWSMissing, omnpkg.CodeStagingBusy, omnpkg.CodePlanDigestMismatch:
 		return http.StatusConflict
 	case omnpkg.CodeImportRolledBack, omnpkg.CodeImportRollbackIncomplete, packageCodeAuditFailed,
 		omnpkg.CodeStagingCleanupFailed:

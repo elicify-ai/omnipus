@@ -92,9 +92,45 @@ describe('/export-import — URL validation (Dataset D3)', () => {
     expect(search.wizard).toBeUndefined()
   })
 
-  it('D3-11 scope=everything is treated as agents', () => {
-    const search = realValidateSearch()({ scope: 'everything' })
-    expect(search.scope).toBe('agents')
+  // D3-11 was "scope=everything is treated as agents" (B1 knew one scope).
+  // Superseded by base r7 S12 and B7U-11: the route accepts the four
+  // contract scopes; only an unknown value still falls back to agents.
+  it.each([
+    ['agents', 'agents'],
+    ['pick', 'pick'],
+    ['workspace', 'workspace'],
+    ['everything', 'everything'],
+    ['bogus', 'agents'],
+    ['', 'agents'],
+  ])('D3-11 (r7 S12, B7U-11) scope=%j is read as %j', (given, expected) => {
+    const search = realValidateSearch()({ scope: given })
+    expect(search.scope).toBe(expected)
+  })
+
+  it.each([
+    [{ wizard: 'import', mode: 'replace' }, 'replace'],
+    [{ wizard: 'import', mode: 'new' }, undefined],
+    [{ wizard: 'import', mode: 'merge' }, undefined],
+    [{ wizard: 'import', mode: '' }, undefined],
+    [{ wizard: 'export', mode: 'replace' }, undefined],
+    [{ mode: 'replace' }, undefined],
+  ])('B7U-11 / R-B7-13: %j keeps mode %j (only import, only replace)', (given, expected) => {
+    const search = realValidateSearch()(given)
+    expect(search.mode).toBe(expected)
+  })
+
+  it('B7S-01 the two Settings addresses validate to themselves', () => {
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'everything' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'everything' })
+    expect(realValidateSearch()({ wizard: 'import', mode: 'replace' }))
+      .toEqual({ wizard: 'import', mode: 'replace' })
+  })
+
+  it('B6W-21 / B3S-27 quick-export addresses keep scope and preselect', () => {
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'workspace', preselect: 'workspace:w1' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'workspace', preselect: 'workspace:w1' })
+    expect(realValidateSearch()({ wizard: 'export', step: 'choose', scope: 'pick', preselect: 'skill:pdf' }))
+      .toEqual({ wizard: 'export', step: 'choose', scope: 'pick', preselect: 'skill:pdf' })
   })
 
   it('D3-8 plan_id=expired survives validation; the page decides with the server', () => {

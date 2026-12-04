@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -71,11 +72,26 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 	// other method on either shape answers 405.
 	rest, _ := strings.CutPrefix(r.URL.Path, packageApplyPrefix)
 	if !strings.Contains(rest, "/") {
+		// Landing 1 base (I33): GET is the readback getPackageImport; the
+		// interface follow-up answers 501 not_built.
+		if r.Method == http.MethodGet {
+			writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
+			return
+		}
 		if r.Method != http.MethodDelete {
 			jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")
 			return
 		}
 		a.handlePackageImportCancel(w, r)
+		return
+	}
+	// Landing 1 base (BASE-19, r3 I15): POST …/{id}/preview is the replan
+	// (replanPackageImport, B8); the interface commit answers 501 not_built.
+	// Other methods keep the landed answers below.
+	// Founder Q128: POST …/{id}/undo is "Undo this import" (undoPackageImport);
+	// the interface commit answers 501 not_built.
+	if id, sub, _ := strings.Cut(rest, "/"); id != "" && (sub == "preview" || sub == "undo") && r.Method == http.MethodPost {
+		writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -155,6 +171,9 @@ type packageApplyRun struct {
 	// agents are the bundle's agents in manifest order (B2A-11, B2A-12).
 	agents   []*packageApplyAgent
 	warnings []packageWarning
+	// committedAt is the commit time (UTC), set with the committed journal
+	// write; nil before. undo_until is committedAt plus omnpkg.UndoWindow.
+	committedAt *time.Time
 }
 
 // packageApplyAgent is one agent of an apply and how far the apply got with it.
@@ -321,9 +340,12 @@ func onlyIn(a, b []string) []string {
 }
 
 // journal writes the import journal: the ordered list of new agent IDs and
-// the workspace, no secret and no file content (B2A-15).
+// the workspace, no secret and no file content (B2A-15). Once the import is
+// committed every write carries its commit time (committed_at).
 func (p *packageApplyRun) journal(state omnpkg.JournalState) error {
-	return omnpkg.WriteJournal(p.stagingDir, omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids()))
+	j := omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids())
+	j.CommittedAt = p.committedAt
+	return omnpkg.WriteJournal(p.stagingDir, j)
 }
 
 // execute runs the apply and writes the answer (B2A-12): the journal before

@@ -325,9 +325,10 @@ func TestPackagesExport_Route(t *testing.T) {
 		require.Contains(t, disp, `filename="Writer.omnpkg"`)
 		man, files := decodePackageBytes(t, got.Body)
 		require.Equal(t, "omnpkg", man["format"])
-		// B2A-06: the writer writes format 2 with scope agents for every
-		// bundle, one agent included.
-		require.EqualValues(t, 2, man["format_version"])
+		// B2A-06 with the base format-3 switch (spec-base I20, BASE-01): the
+		// writer writes format 3 (was 2) with scope agents for every bundle,
+		// one agent included.
+		require.EqualValues(t, 3, man["format_version"])
 		require.Equal(t, "agents", man["scope"])
 		require.Equal(t, false, man["includes_sessions"])
 		counts, _ := man["counts"].(map[string]any)

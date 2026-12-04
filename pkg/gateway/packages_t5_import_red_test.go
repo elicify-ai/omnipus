@@ -72,11 +72,12 @@ func TestPackagesImport_Route(t *testing.T) {
 		require.Equal(t, "soul", packageErrField(er))
 	})
 
-	// B2A-09: the reader accepts formats 1 and 2, so the too-new refusal is
-	// format 3 and above (B2 writes 2, B2A-06).
-	t.Run("D1-7 format_version 3 is package_too_new", func(t *testing.T) {
+	// B2A-09 with the base format-3 switch (spec-base I20, BASE-01): the
+	// reader accepts formats 1 to 3, so the too-new refusal is format 4 and
+	// above (re-pointed from 3 at the switch).
+	t.Run("D1-7 format_version 4 is package_too_new", func(t *testing.T) {
 		api := packageAPI(t)
-		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 3)
+		pkg := buildAgentPackage(t, specSourceID, "Writer", nil, []byte("Answer in rhyme.\n"), nil, 4)
 		requirePackageStatus(t, callPackageImport(t, api, pkg), http.StatusUnprocessableEntity, omnpkg.CodePackageTooNew)
 	})
 
@@ -180,10 +181,10 @@ func TestPackagesImport_Route(t *testing.T) {
 			{"D1-21 blank name", blankNamePackage(t), omnpkg.CodeElementNotCreatable, "name"},
 			{"D2-1 absolute path", absolutePathPackage(t), omnpkg.CodeUnsafePath, ""},
 			{"D12-1 zero elements", zeroElementPackage(t), omnpkg.CodeNoSupportedElement, ""},
-			// B2A-10 supersedes the landed one-agent ceiling: 1 to 50 agents
+			// B2A-10 supersedes the landed one-agent ceiling: 1 to 500 agents (founder Q125)
 			// import (route-level proof: TestPackagesB2GoldenV2Apply), so the
-			// refusal row is the new upper boundary, 51 agents.
-			{"D12-3 fifty-one agents", manyAgentPackage(t, 51), omnpkg.CodeTooManyAgents, ""},
+			// refusal row is the new upper boundary, 501 agents.
+			{"D12-3 five hundred and one agents", manyAgentPackage(t, 501), omnpkg.CodeTooManyAgents, ""},
 			{"D6-9 name of 101 characters", longNamePackage(t, 101), omnpkg.CodeElementNotCreatable, "name"},
 		}
 		for _, tc := range cases {

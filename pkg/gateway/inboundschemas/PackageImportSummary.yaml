@@ -1,0 +1,44 @@
+title: PackageImportSummary
+description: >
+  One import in GET /api/v1/packages/imports. The full result is read with
+  GET /api/v1/packages/import/{id}; Undo is POST
+  /api/v1/packages/import/{id}/undo.
+type: object
+required:
+  - id
+  - imported_at
+  - undo_until
+  - state
+  - counts
+additionalProperties: false
+properties:
+  id:
+    type: string
+    description: The import's staging_id, as used by the other import routes.
+  imported_at:
+    type: string
+    format: date-time
+    description: When the import was committed.
+  undo_until:
+    type: string
+    format: date-time
+    description: Until when "Undo this import" is offered (7 days after imported_at).
+  state:
+    type: string
+    enum:
+      - applying
+      - committed
+      - undone
+    description: >
+      Same meaning as PackageImportState.state. applying: an undo of this
+      import is running. committed: done, Undo is offered. undone: "Undo this
+      import" finished.
+  counts:
+    type: object
+    description: >
+      How many items the import added or changed, per element type (for
+      example agent, skill, connector, workspace). A type with no items is
+      left out.
+    additionalProperties:
+      type: integer
+      minimum: 0
