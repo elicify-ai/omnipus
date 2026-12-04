@@ -42,7 +42,7 @@ import {
   type TreeNode,
 } from './exportSelection'
 
-export const EXPORT_STALE_NOTICE = 'Your items changed. Pick again.'
+export const EXPORT_STALE_NOTICE = 'Your items changed since you pressed Export. Check your choice and press Export again.'
 
 export const EXPORT_PICK_TEXT = {
   heading: 'Export',
