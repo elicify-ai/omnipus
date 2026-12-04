@@ -25,12 +25,41 @@
  * the DOM contract asserted here is that attribute.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useUiStore } from '@/store/ui'
 import { appG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+beforeEach(() => {
+  // Focus navigation needs the real shell, not a live chat transport. Keep
+  // this process edge unconnected; an unexpected chat send must be loud.
+  vi.stubGlobal('WebSocket', class {
+    static CONNECTING = 0; static OPEN = 1; static CLOSING = 2; static CLOSED = 3
+    readyState = 0
+    send() { throw new Error('F57 must not send a chat frame') }
+    close() { this.readyState = 3 }
+  })
+})
+
+afterEach(async () => {
+  cleanup()
+  await act(async () => {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  })
+  // Makes addToast run every time, so CHECK's store-timeout mutant executes.
+  // Reset only this test-created toast through the real store subscription;
+  // leave all other toasts and every unrelated production timeout untouched.
+  act(() => {
+    const existingIds = new Set(useUiStore.getState().toasts.map((toast) => toast.id))
+    useUiStore.getState().addToast({ message: 'F57 fixture teardown', variant: 'default' })
+    const created = useUiStore.getState().toasts.filter((toast) => !existingIds.has(toast.id))
+    expect(created, 'F57 teardown: the fixture must create exactly one real, test-owned toast').toHaveLength(1)
+    useUiStore.setState((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== created[0].id) }))
+  })
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 async function openGatewayThenMemory() {
   transportG1()
