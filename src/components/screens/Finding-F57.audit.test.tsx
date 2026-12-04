@@ -25,12 +25,46 @@
  * the DOM contract asserted here is that attribute.
  */
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { appG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { useUiStore } from '@/store/ui'
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+// W1: capture real timeout handles before imports, since libraries may retain
+// setTimeout at module initialization. Every call still goes through the real
+// clock and the unchanged teardown guard; no callback or error is suppressed.
+const testTimeouts = vi.hoisted(() => {
+  const original = globalThis.setTimeout
+  const handles = new Set<ReturnType<typeof setTimeout>>()
+  const track = ((...args: Parameters<typeof setTimeout>) => {
+    const handle = original(...args)
+    handles.add(handle)
+    return handle
+  }) as typeof setTimeout
+  Object.defineProperties(track, Object.getOwnPropertyDescriptors(original))
+  globalThis.setTimeout = track
+  return { original, track, handles }
+})
+
+beforeEach(() => {
+  globalThis.setTimeout = testTimeouts.track
+})
+
+afterEach(async () => {
+  cleanup()
+  // Let already queued async work, including lazy toast imports, settle before
+  // clearing the state and handles it owns. The clock still runs normally.
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  })
+  act(() => useUiStore.setState({ toasts: [] }))
+  for (const handle of testTimeouts.handles) clearTimeout(handle)
+  testTimeouts.handles.clear()
+  globalThis.setTimeout = testTimeouts.original
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 async function openGatewayThenMemory() {
   transportG1()

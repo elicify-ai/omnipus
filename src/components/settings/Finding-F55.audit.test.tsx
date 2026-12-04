@@ -141,6 +141,18 @@ describe('F55 — the banner stacks on a phone (buttons not beside the notice)',
       wideOnlyBasis,
       'F55 (W3): basis-full behind a MIN-WIDTH prefix (@min-xl:, sm:, md:, lg:, xl:) takes the full width only on WIDE screens — the opposite of the fix; the break belongs at the narrow side (unprefixed or a max-width container prefix such as @max-xl:)',
     ).toEqual([])
+    // W2 (check3c): a state prefix is not the narrow-side break either. The
+    // min-width check above stays. This one rejects hover:, focus:,
+    // focus-visible:, active:, group-hover:, disabled:, aria-*:, and data-*:
+    // anywhere in the token. @max-xl:basis-full has none of those, so the
+    // shipped banner still passes.
+    const stateBasis = basisTokens.filter((token) =>
+      /(?:^|:)(?:group-hover|hover|focus-visible|focus|active|disabled|aria-[^:]+|data-[^:]+):/.test(token),
+    )
+    expect(
+      stateBasis,
+      'F55 (W2): basis-full behind a state prefix (hover:, focus:, focus-visible:, active:, group-hover:, disabled:, aria-*:, data-*:) does not put the buttons under the text at 375 px; the break belongs at the narrow side (unprefixed or a max-width container prefix such as @max-xl:)',
+    ).toEqual([])
   })
 })
 
