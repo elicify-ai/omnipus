@@ -165,6 +165,15 @@ describe('Earlier imports box: Undo this import (one plain confirm, no password:
     expect(api.reAuth).not.toHaveBeenCalled()
   })
 
+  it('one item reads in the singular, as on the Result (FE1 itemRowsText, fe1-voice-strings)', async () => {
+    renderBox(vi.fn().mockResolvedValue({ imports: [{ ...committed, counts: { agent: 1 } }] }), vi.fn())
+    const dialog = await openConfirm()
+    expect(
+      within(dialog).getByText('This takes back the 1 item this import added or changed. Items you changed since are kept.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Undo 1 item' })).toBeInTheDocument()
+  })
+
   it('Cancel closes the question and sends nothing', async () => {
     const undo = vi.fn()
     renderBox(vi.fn().mockResolvedValue({ imports: [committed] }), undo)
