@@ -75,14 +75,17 @@ the model catalog:
 |---|---|
 | Reads PDFs, and the PDF fits the media size limit | The whole PDF. No page images. This row is for PDF files only: an Office file is not converted to a PDF (see below) |
 | Sees images, but does not read PDFs or the PDF is too large | Images of the requested pages, with a note when the PDF was too large |
-| Reads text only, or the pages could not be made into images | The text of the requested pages (at most 4 MiB), with the reason |
+| Reads text only, or the pages could not be made into images | For a PDF, the text of the requested pages; for an Office file, the whole document's text. At most 4 MiB either way, with the reason |
 
 **Word, Excel and PowerPoint files are drawn by the built-in browser.** For a
 `.docx`, `.xlsx` or `.pptx` file, `preview_document` does not convert the file
-with LibreOffice. The built-in browser (a Chrome found like the one the agent's browser
-tools use, with the same `tools.browser` settings,
-including `tools.browser.exec_path`) opens the same
-viewers you see in the Library and takes one picture per page (Word), slide
+with LibreOffice. The built-in browser draws it instead. The built-in browser
+is a Chrome that Omnipus finds the same way as for the agent's browser tools,
+using only these `tools.browser` settings: `tools.browser.exec_path`,
+`tools.browser.profile_dir`, `tools.browser.prefer_packaged` and
+`tools.browser.trust_path_chrome`. When no Chrome is there, Omnipus downloads
+one on first use if this machine can reach the internet. The browser opens the
+same viewers you see in the Library and takes one picture per page (Word), slide
 (PowerPoint) or sheet (Excel). The batch is counted in pages, slides or sheets
 to match. The text comes from the same extractor `read_file` uses, so the
 agent gets it with or without a browser. A model that sees images receives the
@@ -103,9 +106,10 @@ the agent still gets the document's text, and the result says
 without pictures. In the chat you see the card
 "Page previews unavailable — no browser is available to draw the pages", with
 no Retry button, because a retry cannot succeed until a browser is there. To
-get page pictures again, make the built-in browser available (see
-[browser](browser.md); for example set `tools.browser.exec_path` to a local
-Chrome), then ask the agent to preview the file again. A build of Omnipus
+get page pictures again, let Omnipus download a Chrome (the machine needs to
+reach the internet) or set `tools.browser.exec_path` to an installed Chrome
+(see [browser](browser.md)), then ask the agent to preview the file again.
+`omnipus doctor` warns about this case with `WARN-PREVIEW-004`. A build of Omnipus
 without the embedded web app has no page for the browser to open, so its
 Office previews are always text only, with the same card. If the browser is
 there but drawing fails, the card says "… rendering the pages failed" and
@@ -190,9 +194,10 @@ request carries a PDF again: the agent's model gets page images or the text.
 Most installs already have both components. Word, PowerPoint and Excel
 files open in the Library without either component, because your browser
 draws them (see [Office documents](library.md#office-documents) and
-[Excel workbooks](library.md#excel-workbooks)); the Library needs LibreOffice
-only for a format a release switches back to the older converted view. Agents'
-Office previews do not need either component either: the built-in browser
+[Excel workbooks](library.md#excel-workbooks)). LibreOffice is needed only for
+a *switched-back format*: an Office format that a release switches back to the
+older LibreOffice conversion, in the Library and for agents. In this version no
+format is switched back. Agents' Office previews do not need either component: the built-in browser
 draws them (see "How agents preview documents" above). The PDF renderer is
 needed for page images of PDF files, and without it the agent still gets the
 PDF or its text.
@@ -215,8 +220,7 @@ a copy yourself.
   renderer component. Without it the agent gets the PDF or its text, and the
   result says `page images unavailable: PDF renderer not installed`.
 - **Office files** are drawn by the built-in browser and need no LibreOffice.
-  LibreOffice 26.8 is used only for a format a release switches back to the
-  older converted path; in this version no format is switched back. Register
+  LibreOffice 26.8 is used only for a switched-back format. Register
   an installed copy with `omnipus office register <folder>` (on macOS the
   folder is `LibreOffice.app`); `omnipus office unregister` removes it. For a
   switched-back format without it, Office previews are refused with a message
@@ -240,8 +244,7 @@ a copy yourself.
   Windows registration is unchanged.
 - A LibreOffice or PDF renderer registered on Linux outside Omnipus's own
   folder before this version is no longer used, even when the installer's copy
-  is also installed. An Office preview of a format switched back to
-  LibreOffice (none is, in this version) then says
+  is also installed. An Office preview of a switched-back format then says
   `Office preview is disabled: the registered LibreOffice folder <folder> is outside Omnipus's own folder (<own folder>); on Linux, Omnipus uses only preview programs inside it. Remove the registration with "omnipus office unregister", or put LibreOffice in a folder inside <own folder> and register that folder.`
   and `omnipus doctor` warns about it. Run `omnipus office unregister` (or
   `omnipus pdf-renderer unregister`) to use the installed copy again, or move
@@ -259,14 +262,14 @@ a copy yourself.
   registering, moving or reinstalling a preview program; the in-app restart is
   not enough (see
   [Sandbox limitations](operations/sandbox-limitations.md#document-preview-programs)).
-  Until then an Office preview of a format switched back to LibreOffice says
+  Until then an Office preview of a switched-back format says
   `Office preview was installed or registered after Omnipus started. Stop and start Omnipus (for example with your service manager) to use it; the in-app restart is not enough in the confined sandbox.`
   and the registration commands print a reminder. If Omnipus was restarted
   from inside the app after the program was added, an Office preview of a
   switched-back format says
   `Office preview cannot read its program files (<reason>). If Omnipus was restarted from inside the app after this component was installed or registered, stop and start Omnipus (for example with your service manager); otherwise reinstall or re-register the Office preview component.`
-- On macOS and Linux, a LibreOffice conversion (used only for a format
-  switched back to LibreOffice) uses the fonts installed for all users and the
+- On macOS and Linux, a LibreOffice conversion (switched-back formats only)
+  uses the fonts installed for all users and the
   fonts that come with LibreOffice. A font installed only for your user
   account is not used, and text in that font is shown in a similar font. To
   use that font in previews, install it for all users.
@@ -372,7 +375,7 @@ a copy yourself.
   like that is refused. The same applies to previews when Omnipus cannot read a source of write access: an unreadable
   settings file refuses registration, and an unreadable or partly invalid
   mount record keeps previews off.
-- `omnipus doctor` warns when a component is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)`, each with what it means for previews and how to fix it: `WARN-PREVIEW-001` for the PDF renderer, `WARN-PREVIEW-002` for LibreOffice. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is not installed is a warning too. LibreOffice: Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with `omnipus office register <folder>`. PDF preview works without it. The LibreOffice warnings (`WARN-PREVIEW-002`, including the effect "Office previews are refused; PDF previews still work" in its damaged and outside-own-folder texts) matter only for a format switched back to LibreOffice; in this version none is, so agents' Office previews and the Library's Office views work without LibreOffice. The PDF renderer uses the same shape: PDF renderer is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with `omnipus pdf-renderer register <folder>`. Without it, agent previews have no page images; the document or its text is still available. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts either program.
+- `omnipus doctor` warns when a component is `… damaged (<reason>)` or `… is in a folder an agent can write (<access>)`, each with what it means for previews and how to fix it: `WARN-PREVIEW-001` for the PDF renderer, `WARN-PREVIEW-002` for LibreOffice. On Linux it also warns `WARN-PREVIEW-003` `Document preview memory limit not enforced: <reason>` when the kernel does not apply the memory limit (see "Limits and isolation"). `WARN-PREVIEW-000` means doctor could not check the components at all (it could not find the Omnipus program's own path). A component that is not installed is a warning too. LibreOffice: Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with `omnipus office register <folder>`. PDF preview works without it. The LibreOffice warnings (`WARN-PREVIEW-002`, including the effect "Office previews are refused; PDF previews still work" in its damaged and outside-own-folder texts) matter only for a switched-back format; agents' Office previews and the Library's Office views otherwise work without LibreOffice. The PDF renderer uses the same shape: PDF renderer is not installed. Re-run the Omnipus installer (without --without-pdf-renderer), or register the PDF renderer with `omnipus pdf-renderer register <folder>`. Without it, agent previews have no page images; the document or its text is still available. Doctor also warns `WARN-PREVIEW-004` when it finds no Chrome on disk for document pictures: `No Chrome is available for document pictures: <where>. Office previews (.docx, .xlsx, .pptx) give the agent text only, without page pictures, until a Chrome is present. Omnipus downloads one on first use when this machine can reach the internet; otherwise set tools.browser.exec_path to an installed Chrome. PDF previews are not affected.` (or `Chrome for document pictures could not be checked (<reason>)` when it cannot look). Doctor never downloads or starts a Chrome for this check. Like every doctor warning, these make `omnipus doctor` finish with exit code 1. Doctor never starts either program.
 - What these checks do not cover: a command that is still running and was
   given write access to a folder before that folder became a program folder
   (also a command still running after its mount was removed); a folder agents
@@ -387,8 +390,9 @@ a copy yourself.
 Agents' Word, Excel and PowerPoint previews start neither LibreOffice nor the
 PDF renderer: the built-in browser draws them (see "How agents preview
 documents"), one Office preview at a time, within the same 120-second budget.
-The LibreOffice limits below apply only to a format switched back to
-LibreOffice.
+An Office preview also takes one of the two renderer slots below while it
+runs, so it can wait behind PDF previews. The LibreOffice limits below apply
+only to a switched-back format.
 
 LibreOffice and the PDF renderer run as separate programs, never inside
 Omnipus. At most two renderer runs and one LibreOffice conversion run at a
@@ -428,12 +432,11 @@ as a sheet grid in your browser (see
 [Office documents](library.md#office-documents) and
 [Excel workbooks](library.md#excel-workbooks)), with none of these programs
 and none of these limits except the 50 MB size limit, checked from the file's
-size before it is loaded. Only for a format a release switches back to the
-older converted view does the Library use the same LibreOffice conversion,
+size before it is loaded. Only for a switched-back format does the Library use the same LibreOffice conversion,
 under exactly the limits above: 50 MiB input, the 120-second budget including
 the wait for the single LibreOffice slot, and the same memory limits, which on
 macOS are best effort. That view does not use the PDF renderer, because your
-browser draws the converted pages. In this version no format is switched back.
+browser draws the converted pages.
 
 ## PDFs you attach to a message
 
