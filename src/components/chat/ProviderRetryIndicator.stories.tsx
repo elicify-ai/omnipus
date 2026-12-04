@@ -49,6 +49,7 @@ export const RetryingNow: Story = {
     receivedAt: RECEIVED_AT,
     attempt: 3,
     maxAttempts: 3,
+    text: "I can't reach OpenRouter: connection refused.",
   },
 }
 
@@ -61,5 +62,6 @@ export const Waiting: Story = {
     receivedAt: RECEIVED_AT,
     attempt: 2,
     maxAttempts: 3,
+    text: 'OpenRouter is rate-limiting requests.',
   },
 }
