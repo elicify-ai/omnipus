@@ -236,7 +236,7 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 	if p.workspaceID, err = p.a.packageTargetWorkspace(workspaceID); err != nil {
 		return err
 	}
-	plans, err := p.a.planPackageAgents(els, payload, false)
+	plans, err := p.a.planPackageAgents(els, payload, false, omnpkg.ImportRenames{})
 	if err != nil {
 		return err
 	}
