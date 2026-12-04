@@ -157,3 +157,37 @@ func TestRefusalRule_HTTPOverflowIdentifier(t *testing.T) {
 		})
 	}
 }
+
+// Review round 6 (sfh FINAL-1): a context overflow reported only in
+// OpenRouter's canonical error.error_type on an Anthropic-protocol stream
+// (native type invalid_request_error, neutral message) is a context
+// overflow — non-retriable, so the chain stops and the turn shortens the
+// conversation — with and without the opening usage.
+// Oracle: https://openrouter.ai/docs/api-reference/errors (error_type
+// context_length_exceeded, 400; error.error_type on the Anthropic Messages
+// SSE error event), written before the change.
+func TestRefusalRule_AnthropicStreamTypedOverflow(t *testing.T) {
+	for _, withUsage := range []bool{true, false} {
+		t.Run(map[bool]string{true: "with-usage", false: "without-usage"}[withUsage], func(t *testing.T) {
+			events := []string{anthropicErrorEvent(`{"type":"error","error":{"type":"invalid_request_error","message":"The request was rejected.","error_type":"context_length_exceeded"}}`)}
+			if withUsage {
+				events = append([]string{anthropicMessageStart}, events...)
+			}
+			calls, err := anthropicStreamChain(t, anthropicStreamServer(t, events...))
+			if len(calls) != 1 {
+				t.Errorf("chain calls = %v, want only the primary (an overflow is shortened, not routed)", calls)
+			}
+			var spe *common.StreamProviderError
+			if !errors.As(err, &spe) {
+				t.Fatalf("the adapter returned %T %v, want a *common.StreamProviderError", err, err)
+			}
+			if spe.Kind() != common.StreamErrorContextOverflow {
+				t.Errorf("Kind = %d (code %q, error_type %q), want context overflow", spe.Kind(), spe.Code, spe.ErrorType)
+			}
+			fe := ClassifyError(err, "anthropic", "claude-sonnet-5-5")
+			if fe == nil || fe.Reason != FailoverContextOverflow || fe.IsRetriable() {
+				t.Errorf("ClassifyError = %+v, want a non-retriable context overflow", fe)
+			}
+		})
+	}
+}

@@ -16,6 +16,7 @@ package agent
 // written before the change. Only the HTTP edge is scripted.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -24,8 +25,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	anthropicprovider "github.com/elicify-ai/omnipus/pkg/providers/anthropic"
 	"github.com/elicify-ai/omnipus/pkg/providers/effortdialect"
 )
 
@@ -157,4 +160,65 @@ func TestRefusalRule_HTTPOverflowIdentifierFallsBack(t *testing.T) {
 	require.Len(t, fallback.snapshot(), 1)
 	require.Len(t, f.rf.callMessages, before, "the conversation was not shortened")
 	require.False(t, f.rt.ts.mediaRetryDone.Load())
+}
+
+// Review round 6 (sfh FINAL-1): a context overflow carried only in
+// error.error_type on an Anthropic stream (neutral message) is a context
+// overflow at the call site — first request and effort-free resend — and the
+// turn's own recovery shortens the conversation and answers.
+const typedOverflowEvent = anthropicTurnMessageStart + "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"The request was rejected.\",\"error_type\":\"context_length_exceeded\"}}\n\n"
+
+func TestRefusalRule_AnthropicStreamTypedOverflowStopsTheChain(t *testing.T) {
+	const effortRejected = `{"type":"error","error":{"type":"invalid_request_error","message":"output_config.effort: Extra inputs are not permitted"}}`
+	for _, tc := range []struct {
+		name        string
+		effort      string
+		replies     []anthropicReply
+		wantPrimary int
+	}{
+		{"overflow on the first request", "", []anthropicReply{{sse: typedOverflowEvent}}, 1},
+		{"overflow on the effort-free resend", "high", []anthropicReply{{status: http.StatusBadRequest, body: effortRejected}, {sse: typedOverflowEvent}}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			primary, primaryURL := newAnthropicEndpoint(t, tc.replies...)
+			fallback, fallbackURL := newScriptedEndpoint(t)
+			f := newAnthropicPrimaryFixture(t, primaryURL, fallbackURL, tc.effort)
+
+			resp, err := f.rt.callProviderOnce(f.rf.callMessages, nil)
+
+			require.Equal(t, tc.wantPrimary, primary.count(), "the primary's requests (premise for the resend row: the effort resend ran)")
+			require.Error(t, err)
+			require.Nil(t, resp)
+			require.Empty(t, fallback.snapshot(), "an overflow is never routed to the fallback")
+			fe := providers.ClassifyError(err, "anthropic", "claude-x")
+			require.NotNil(t, fe, "err = %v", err)
+			require.Equal(t, providers.FailoverContextOverflow, fe.Reason)
+			require.False(t, fe.IsRetriable())
+			require.Equal(t, CodeContextTooLong, TranslateTurnError(err).Code)
+		})
+	}
+}
+
+// The turn-level recovery: the real Anthropic adapter's typed-overflow error
+// on the first attempt, older plain history the turn may shed, and an answer
+// on the shortened retry (the plain-history relief fixture).
+func TestRefusalRule_AnthropicStreamTypedOverflowGetsRelief(t *testing.T) {
+	_, url := newAnthropicEndpoint(t, anthropicReply{sse: typedOverflowEvent})
+	_, rejection := anthropicprovider.NewProviderWithBaseURL("test-token", url).ChatStream(context.Background(),
+		[]providers.Message{{Role: "user", Content: "hi"}}, nil, "claude-x", map[string]any{"max_tokens": 256}, nil, nil)
+	require.Error(t, rejection, "premise: the real adapter reports the stream error")
+
+	const answer = "Recovered from overflow"
+	p := plainHistoryRejectOnce(rejection, answer)
+	al, agent, _ := newPlainHistoryLoop(t, p)
+	key := "agent:" + agent.ID + ":anthropic-typed-overflow"
+	seedPlainHistory(t, agent, key, append(plainHistoryExchange(1), plainHistoryExchange(2)...))
+
+	response, routed, err := al.processMessageAsPrimaryForTest(context.Background(), bus.InboundMessage{
+		Channel: "test", ChatID: "anthropic-typed-overflow", Sender: bus.SenderInfo{CanonicalID: "user1"}, SessionKey: key, Content: "Trigger message",
+	})
+	require.Same(t, agent, routed)
+	require.NoError(t, err, "the overflow is relieved by shortening the conversation")
+	require.Equal(t, answer, response)
+	assertPlainHistoryShrink(t, p.recorded(), "USER-SOURCE-1-END", "ASSISTANT-SOURCE-1-END")
 }

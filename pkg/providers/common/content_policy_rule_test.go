@@ -126,18 +126,16 @@ func TestStreamErrorKind_StatusExceptionsAndTopics(t *testing.T) {
 	}
 }
 
-// Review round 5 (sfh R5-3): a negated decision ("was not blocked by ...")
-// is not a refusal; a negation elsewhere in the message does not veto an
-// affirmative decision.
-func TestContentPolicyRule_NegatedDecision(t *testing.T) {
+// Review round 6 (cr FINAL-1, pta N1, sfh FINAL-2): the round-5 negation
+// guard is removed, so the prose rule is its round-4 self again. A decision
+// is a refusal wherever a "no" or "not" sits in the message — including a
+// "No" in an earlier clause. Negated wording is a tracked follow-up.
+func TestContentPolicyRule_DecisionAfterANo(t *testing.T) {
 	for _, tc := range []struct {
 		message string
 		want    bool
 	}{
-		{"Request was not blocked by the content filter; the API key is invalid.", false},
-		{"The prompt was never flagged by our moderation system; the key has expired.", false},
-		{"This request isn't blocked by moderation: the model is unavailable.", false},
-		{"This request is not in violation of our usage policies; the quota is exhausted.", false},
+		{"No response: blocked by the content filter", true},
 		{"Request was blocked by the content filter.", true},
 		{"No response: request blocked by content filter.", true},
 		{"Not a valid key, and the request was blocked by the content filter.", true},

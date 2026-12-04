@@ -57,6 +57,12 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 	if IsContentPolicyCode(code) || IsContentPolicyCode(e.ErrorType) || IsContentPolicyMessage(e.Message) {
 		return StreamErrorContentPolicy
 	}
+	// A typed overflow (OpenRouter's error.error_type, e.g. on an
+	// Anthropic-protocol stream whose own type is invalid_request_error) is
+	// as authoritative as an overflow code.
+	if IsContextOverflowCode(e.ErrorType) {
+		return StreamErrorContextOverflow
+	}
 	if numeric {
 		switch {
 		case n == 401 || n == 403:

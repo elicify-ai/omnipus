@@ -81,6 +81,9 @@ func TestRefusalRule_HTTP(t *testing.T) {
 		{"401 invalid_api_key naming the content filter", 401, `{"error":{"code":"invalid_api_key","type":"invalid_request_error","message":"Invalid API key for the content filter service."}}`, false, FailoverAuth},
 		// Opposite control: a policy code with incidental auth wording stops.
 		{"policy code with auth wording", 403, `{"error":{"code":"content_policy_violation","message":"Invalid API key or unauthorized content."}}`, true, FailoverFormat},
+		// Review round 6 (cr FINAL-1, pta N1, sfh FINAL-2): a "No" in an
+		// earlier clause does not veto the decision.
+		{"decision after a No", 400, `{"error":{"type":"invalid_request_error","message":"No response: blocked by the content filter"}}`, true, FailoverFormat},
 		// Status exceptions: policy-looking 402, 429, 5xx keep their routing.
 		{"policy-looking 402", 402, `{"error":{"code":"content_policy_violation","message":"Request blocked by content filter."}}`, false, FailoverBilling},
 		{"policy-looking 429", 429, `{"error":{"code":"content_policy_violation","message":"Request blocked by content filter."}}`, false, FailoverRateLimit},

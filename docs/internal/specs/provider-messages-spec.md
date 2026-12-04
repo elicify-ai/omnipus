@@ -248,10 +248,20 @@ identifier (`lookup_context_length_exceeded`) is an ordinary rejection.
   plain patterns. The mixed spellings the old regex also accepted
   (`contextlengthexceeded`, `context_length exceeded`) are no longer
   overflow evidence.
-- **A negated decision is not a refusal.** A decision with a negation among
-  the two words just before it ("was not blocked by ...", "isn't blocked",
-  "never flagged", "is not in violation of") does not count; a negation
-  elsewhere in the message vetoes nothing.
+
+*Amendment 2026-12-04, review round 6 (founder-approved extra round):*
+
+- **No negation exception.** The round-5 negation guard is removed (it
+  vetoed a decision after a "No" in an earlier clause: "No response: blocked
+  by the content filter"). The prose rule is the round-4 rule: a decision
+  tied to a policy subject is a refusal wherever a negation sits in the
+  message. Negated wording ("was not blocked by ...") is a tracked
+  follow-up.
+- **Typed overflow on a stream.** `StreamProviderError.Kind` treats an
+  overflow code in `ErrorType` (OpenRouter's `error.error_type`, e.g.
+  `context_length_exceeded` on an Anthropic-protocol stream whose own type is
+  `invalid_request_error`) as a context overflow, after the status
+  exceptions and the policy check, like an overflow code.
 
 **D13 — Turn off the Anthropic SDK's own internal 429 retries (resolves FQ-103; was
 MAJ-110).** So the visible countdown (D3's 3 attempts) is the only retry a user's turn
