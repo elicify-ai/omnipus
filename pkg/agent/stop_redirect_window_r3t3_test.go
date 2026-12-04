@@ -57,16 +57,27 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	backup := filepath.Join(t.TempDir(), "lifecycle.saved")
 	require.NoError(t, os.Rename(recordPath, backup), "instrument: the session's lifecycle record must exist")
 	require.NoError(t, os.Mkdir(recordPath, 0o700))
-	t.Cleanup(func() {
+	restoreRecord := func() {
+		if _, err := os.Stat(backup); err != nil {
+			return // already restored (the backup only exists while faulted)
+		}
 		require.NoError(t, os.Remove(recordPath))
 		require.NoError(t, os.Rename(backup, recordPath))
-	})
+	}
+	t.Cleanup(restoreRecord)
 
 	_, stopErr := f.al.StopSession(context.Background(), StopRequest{
 		SessionID: m.ID,
 		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person-r3t3"},
 	})
 	require.Error(t, stopErr, "R3-T3 fixture: the Stop's acceptance must fail on the faulted record")
+
+	// Undo the fault before the wait resumes: ordinaryTurnStopped reads the
+	// record, and a record that is a directory would keep the wait looping
+	// until its deadline gives up ("the current turn did not stop"). The
+	// acceptance already failed — the mark never happened (the fix gates the
+	// mark on acceptance), which is what this test pins.
+	restoreRecord()
 
 	// Per the row: the redirect is NOT dropped — the wait survives the failed
 	// acceptance, the window closes, and the instruction runs.

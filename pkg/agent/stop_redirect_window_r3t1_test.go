@@ -89,19 +89,25 @@ func (p *r3StopAwareProvider) count() int {
 	return p.requests
 }
 
-// r3RegisteredSecondRedirect issues the second redirect and waits until its
-// wait is actually REGISTERED (the state every person-Stop assertion below
-// is about). It relies on the stop-aware provider: the second redirect's own
-// Stop cancels turn 1, completes, and registers the wait.
+// r3RegisteredSecondRedirect issues the second redirect SYNCHRONOUSLY and
+// returns once its own Stop has COMPLETED and the wait is registered. The
+// synchronicity is the arrange's point: continueOrdinaryAfterStop returns
+// right after spawning the wait goroutine, so on return the own Stop is done
+// and a person's Stop that follows can never race it (the third head run
+// showed a person Stop concurrent with the own Stop is reported unreachable
+// and settles the redirect unmarked). The stop-aware provider keeps turn 1
+// dying slowly (the cancelled call lingers), so the wait stays open after the
+// own Stop returned.
 func r3RegisteredSecondRedirect(t *testing.T, f *addrFixture, sessionID string, p *r3StopAwareProvider, firstRequests int) {
 	t.Helper()
 	msg2, err := f.al.ordinaryRedirectMessage(sessionID, r3t1SecondInstruction, "telegram:42", connInst, chat1931)
 	require.NoError(t, err)
-	go f.al.continueOrdinaryAfterStop(context.Background(), msg2, 2*time.Second)
+	require.NoError(t, f.al.continueOrdinaryAfterStop(context.Background(), msg2, 3*time.Second),
+		"R3 arrange: the second redirect applies (its own Stop completes on the lingered cancel)")
 	require.Eventually(t, func() bool {
 		return pendingR2RegistryCount(f.al) > 0 && p.count() == firstRequests
-	}, 15*time.Second, 10*time.Millisecond,
-		"R3 arrange: turn 1 ended on the own Stop's cancel and the second redirect's wait is registered")
+	}, 5*time.Second, 10*time.Millisecond,
+		"R3 arrange: the second redirect's wait is registered")
 }
 
 const (
