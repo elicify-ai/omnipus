@@ -104,14 +104,14 @@ export function SsrfEditor({
         ))}
       </SegmentedControl>
 
-      {/* F60: a link-style disclosure in the accent colour with its caret, so it
-          reads as something to open, not as plain bold text. */}
+      {/* F60: a real button (ghost, small) with its caret, so it reads as
+          something to open, not as plain bold text. */}
       <Button
-        variant="link"
+        variant="ghost"
         size="sm"
         type="button"
         onClick={onAdvancedToggle}
-        className="gap-[var(--space-1)] px-0"
+        className="gap-[var(--space-1)]"
         aria-expanded={advancedOpen}
       >
         {advancedOpen ? <CaretUp size={12} aria-hidden="true" /> : <CaretDown size={12} aria-hidden="true" />}
