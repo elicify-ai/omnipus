@@ -450,7 +450,7 @@ func TestToolSource_BlockingStartDoesNotStallLoop(t *testing.T) {
 	stop := make(chan struct{})
 	source.block = stop
 	setToolSourceForTest(t, source)
-	al, _, _, _, cleanup := newTestAgentLoop(t)
+	al, _, _, _, cleanup := newTestAgentLoop(t) //nolint:dogsled // only al and cleanup are used
 	t.Cleanup(cleanup)
 	returned := make(chan struct{})
 	t.Cleanup(func() {
@@ -482,7 +482,7 @@ func TestToolSource_BlockingStartDoesNotStallLoop(t *testing.T) {
 func TestToolSource_RefreshSkipsMissingRegistryAndClosedLoop(t *testing.T) {
 	source := newFakeToolSource(&toolSourceTestTool{name: "ext_a"})
 	setToolSourceForTest(t, source)
-	al, _, _, _, cleanup := newTestAgentLoop(t)
+	al, _, _, _, cleanup := newTestAgentLoop(t) //nolint:dogsled // only al and cleanup are used
 	t.Cleanup(cleanup)
 	registry := al.GetRegistry()
 	al.mu.Lock()
