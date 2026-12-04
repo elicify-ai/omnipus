@@ -28,7 +28,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import { submitMarkAsk } from './submitMarkAsk'
-import { sendToChat } from '@/lib/bound-send'
+import { sendToChat, submitDraft } from '@/lib/bound-send'
+import { getDraft, setDraftText } from '@/store/chat/drafts'
 import { queryClient } from '@/lib/queryClient'
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
@@ -96,6 +97,25 @@ async function ask(): Promise<void> {
     agentId: AGENT,
     workspaceId: FILE_WS,
   })
+}
+
+/** A Mark & ask the server refused before taking it (send_refused): the
+ *  ask's text is recovered into the chat's composer box (bound-send.ts
+ *  onSendRefused -> restoreSubmission). Returns the ask frame. */
+async function askRefusedIntoTheBox(): Promise<MessageFrame> {
+  seedChatWorkspace(OTHER_WS)
+  await ask()
+  const askFrame = messageFrames()[0]
+  expect(askFrame?.metadata?.workspace_id, 'instrument: the ask asserted the file workspace').toBe(FILE_WS)
+  act(() => useChatStore.getState().handleFrame({
+    type: 'send_refused', reason: 'wrong_chat', refused_frame: 'message', session_id: SESSION, client_message_id: askFrame.client_message_id,
+  }))
+  expect(getDraft(SESSION).text, 'instrument: the refused ask is back in the composer box').toContain(askFrame.content)
+  // The ask flipped the chat to streaming; reset only that flag so Send takes
+  // the ordinary send branch (same approach as chatSendPath.test.ts).
+  const bucket = useChatStore.getState().sessionsById[SESSION]
+  if (bucket) useChatStore.setState({ isStreaming: false, sessionsById: { [SESSION]: { ...bucket, isStreaming: false } } as never })
+  return askFrame
 }
 
 function messageFrames(): MessageFrame[] {
@@ -221,5 +241,115 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(shown, 'the file sentence is not used for the plain send refusal').not.toMatch(/different workspace than the file/i)
     expect(errors.map((m) => m.content), 'and not the exact file sentence').not.toContain(REFUSAL_TEXT)
     expect(shown, "the server's own words are shown").toContain(SERVER_REFUSAL)
+  })
+
+  it('RED (mark-ask-retry): a Mark & ask send that failed on the wire, retried with Retry, still asserts the FILE workspace', async () => {
+    // Chat in ws-other, file in ws-file. The first socket send fails (the
+    // connection dropped: "press Retry to resend"); the person presses Retry
+    // (the store's resendMessage). The resent frame must assert the file's
+    // workspace like the first one did; asserting the chat's own workspace
+    // would let the server accept the ask into a chat of another workspace,
+    // which the client no longer refuses (founder Q3 A).
+    seedChatWorkspace(OTHER_WS)
+    let failNextMessage = true
+    const socket = vi.fn((frame: ClientFrame) => {
+      if (frame.type === 'message' && failNextMessage) {
+        failNextMessage = false
+        return false
+      }
+      return true
+    })
+    useConnectionStore.setState({ isConnected: true, connection: { send: socket } as never })
+
+    // The failed first send may or may not reject submitMarkAsk; either way
+    // the row must be kept for Retry, which is what is checked below.
+    await ask().catch(() => undefined)
+    const sentFrames = (): MessageFrame[] => socket.mock.calls.map((call) => call[0]).filter((f): f is MessageFrame => f.type === 'message')
+    expect(sentFrames(), 'instrument: the first send was attempted').toHaveLength(1)
+    expect(sentFrames()[0].metadata?.workspace_id, 'instrument: the first send asserted the file workspace').toBe(FILE_WS)
+    const messageId = sentFrames()[0].client_message_id!
+    const row = useChatStore.getState().sessionsById[SESSION]?.messagesById[messageId]
+    expect(row?.deliveryStatus, 'instrument: the row is kept as failed, so Retry is offered').toBe('failed')
+
+    act(() => useChatStore.getState().resendMessage(messageId))
+    const frames = sentFrames()
+    expect(frames, 'the Retry put the ask back on the wire').toHaveLength(2)
+    expect(frames[1].session_id, 'to the same chat').toBe(SESSION)
+    expect(frames[1].client_message_id, 'the same message, resent in place').toBe(messageId)
+    expect(frames[1].metadata?.workspace_id, "the retried ask asserts the FILE's workspace, not the chat's").toBe(FILE_WS)
+
+    // The server refuses the retried ask: the person sees the plain sentence.
+    act(() => useChatStore.getState().handleFrame({ type: 'error', session_id: SESSION, message: SERVER_REFUSAL }))
+    const errors = getMessages(useChatStore.getState().sessionsById[SESSION]!).filter((m) => m.status === 'error')
+    expect(errors.map((m) => m.content), 'the plain sentence after a retried asserted send').toContain(REFUSAL_TEXT)
+  })
+
+  it('mark-ask-retry: Retry of an ORDINARY failed message is unchanged: it carries the chat own workspace and the same fields', async () => {
+    // Guard for the fix: only an asserted send keeps the file workspace on
+    // Retry; an ordinary message keeps naming its chat's own workspace.
+    seedChatWorkspace(OTHER_WS)
+    let failNextMessage = true
+    const socket = vi.fn((frame: ClientFrame) => {
+      if (frame.type === 'message' && failNextMessage) {
+        failNextMessage = false
+        return false
+      }
+      return true
+    })
+    useConnectionStore.setState({ isConnected: true, connection: { send: socket } as never })
+
+    await sendToChat('Plain message', { text: 'An ordinary message', sessionId: SESSION, agentId: AGENT, workspaceId: null, files: [] }).catch(() => undefined)
+    const sentFrames = (): MessageFrame[] => socket.mock.calls.map((call) => call[0]).filter((f): f is MessageFrame => f.type === 'message')
+    expect(sentFrames(), 'instrument: the first send was attempted').toHaveLength(1)
+    const first = sentFrames()[0]
+    expect(first.metadata?.workspace_id, 'instrument: an ordinary send names the chat own workspace').toBe(OTHER_WS)
+    const messageId = first.client_message_id!
+    expect(useChatStore.getState().sessionsById[SESSION]?.messagesById[messageId]?.deliveryStatus, 'instrument: kept as failed').toBe('failed')
+
+    act(() => useChatStore.getState().resendMessage(messageId))
+    const frames = sentFrames()
+    expect(frames, 'the Retry put the message back on the wire').toHaveLength(2)
+    const resent = frames[1]
+    expect(resent.session_id).toBe(SESSION)
+    expect(resent.client_message_id, 'the same message, resent in place').toBe(messageId)
+    expect(resent.content, 'the same text').toBe(first.content)
+    expect(resent.metadata?.workspace_id, 'the chat own workspace, as before').toBe(OTHER_WS)
+    expect(Object.keys(resent).sort(), 'the same wire fields as the first attempt').toEqual(Object.keys(first).sort())
+  })
+
+  it('RED (mark-ask-recover): a refused Mark & ask recovered into the box and sent again with Send still asserts the FILE workspace', async () => {
+    const askFrame = await askRefusedIntoTheBox()
+    expect(submitDraft(), 'Send took the recovered text').toBe(true)
+    const frames = messageFrames()
+    expect(frames, 'the recovered ask is on the wire again').toHaveLength(2)
+    expect(frames[1].session_id).toBe(SESSION)
+    expect(frames[1].content, 'the same ask text').toContain(askFrame.content)
+    expect(frames[1].metadata?.workspace_id, "the recovered ask asserts the FILE's workspace, not the chat's").toBe(FILE_WS)
+  })
+
+  it('RED (mark-ask-recover): switching to another chat and back does not end the recovered ask workspace; Send asserts the FILE workspace', async () => {
+    const askFrame = await askRefusedIntoTheBox()
+    act(() => useSessionStore.setState({ activeSessionId: 'sess-2', activeAgentId: AGENT }))
+    act(() => useSessionStore.setState({ activeSessionId: SESSION, activeAgentId: AGENT }))
+    expect(getDraft(SESSION).text, 'instrument: the recovered text is still in the box').toContain(askFrame.content)
+    expect(submitDraft(), 'Send took the recovered text').toBe(true)
+    const frames = messageFrames()
+    expect(frames, 'the recovered ask is on the wire again').toHaveLength(2)
+    expect(frames[1].session_id).toBe(SESSION)
+    expect(frames[1].metadata?.workspace_id, "after a chat change the recovered ask still asserts the FILE's workspace").toBe(FILE_WS)
+  })
+
+  it('mark-ask-recover: clearing the box ends the recovered ask workspace; a new message typed there names the chat own workspace', async () => {
+    // Guard for the fix (Chief Architect rule: the workspace lives and dies
+    // with the draft text). Green before the fix too, where no workspace is
+    // ever kept with the box.
+    await askRefusedIntoTheBox()
+    act(() => setDraftText(SESSION, ''))
+    act(() => setDraftText(SESSION, 'Something else entirely'))
+    expect(submitDraft(), 'Send took the new text').toBe(true)
+    const frames = messageFrames()
+    expect(frames, 'the new message is on the wire').toHaveLength(2)
+    expect(frames[1].content).toContain('Something else entirely')
+    expect(frames[1].metadata?.workspace_id, "a new message after clearing the box names the chat's own workspace").toBe(OTHER_WS)
   })
 })
