@@ -142,6 +142,35 @@ func (k *packageKinds) close() {
 // packageAgentRef is an agent's bundle ref (base S2).
 func packageAgentRef(sourceID string) string { return omnpkg.ElementTypeAgent + ":" + sourceID }
 
+// packageAgentKindLabel is the group heading of agent rows (PackageItemRow
+// kind_label, plural like "Skills").
+const packageAgentKindLabel = "Agents"
+
+// packageAgentRow is the one agent row of the import preview and the import
+// result (lead ruling (A), 4 Dec 2026: BE2's preview calls it, no second
+// builder). An agent is always added as new. newID "" builds the preview row
+// (proposed_name, bytes); otherwise the result row (final_name, new_id and
+// the workspace the agent joined).
+func packageAgentRow(el omnpkg.ManifestElement, plan *packageAgentPlan, newID, workspaceID string) omnpkg.ItemRow {
+	agent := plan.Create.Agent
+	kind := omnpkg.PlanKindMain
+	switch {
+	case agent.IsExternalCLIWorker():
+		kind = omnpkg.PlanKindExternalWorker
+	case agent.IsWorker():
+		kind = omnpkg.PlanKindWorker
+	}
+	row := omnpkg.ItemRow{Ref: packageAgentRef(el.SourceID), Kind: omnpkg.ElementTypeAgent, KindLabel: packageAgentKindLabel,
+		SourceID: el.SourceID, Name: el.Name, Action: omnpkg.RowActionAdd, AgentKind: kind, OpenTarget: "agent",
+		Renamed: plan.Name != el.Name}
+	if newID == "" {
+		row.ProposedName, row.Bytes = plan.Name, el.Bytes
+		return row
+	}
+	row.FinalName, row.NewID, row.WorkspaceID = plan.Name, newID, workspaceID
+	return row
+}
+
 // empty reports a bundle whose only elements are agents (J6: everything runs
 // as B2 does, and the journal stays the B2 journal).
 func (k *packageKinds) empty() bool { return k == nil || len(k.plan.Items) == 0 }
