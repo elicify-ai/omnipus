@@ -14,8 +14,15 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 )
+
+// oneLineLogText writes line breaks in a log value as the two-character
+// escapes \n and \r, so a value can never start a new log record.
+func oneLineLogText(value string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(value, "\n", `\n`), "\r", `\r`)
+}
 
 // ErrAfterCommit marks an error that happened after WriteFileAtomic's rename
 // replaced the target: the new bytes are in place. Callers that track a
@@ -159,7 +166,8 @@ func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
 	// This prevents the renamed file from disappearing after a crash.
 	if dirFile, err := os.Open(dir); err == nil {
 		if syncErr := dirFile.Sync(); syncErr != nil {
-			slog.Warn("fileutil: dir sync after write failed", "dir", dir, "error", syncErr)
+			slog.Warn("fileutil: dir sync after write failed",
+				"dir", oneLineLogText(dir), "error", oneLineLogText(syncErr.Error()))
 		}
 		dirFile.Close()
 	}

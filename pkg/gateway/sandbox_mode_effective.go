@@ -111,7 +111,7 @@ func (a *restAPI) restartStillPending(keys ...config.ConfigKey) bool {
 	}
 	persistedCfg, err := config.LoadConfig(a.configPath())
 	if err != nil {
-		slog.Error("sandbox config: could not read the saved config to check for a pending restart", "error", err)
+		logsafeError("sandbox config: could not read the saved config to check for a pending restart", "error", err)
 		return true
 	}
 	persistedCfg.Tools.ApplyWarmupTimeoutDefault()

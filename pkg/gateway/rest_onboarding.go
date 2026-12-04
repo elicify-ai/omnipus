@@ -1116,7 +1116,7 @@ func (ro *restAPIHandleCompleteOnboarding) persistConfig() bool {
 		if errors.Is(err, errOnboardingUsernameTaken) {
 			return ro.refuseUsernameTaken()
 		}
-		slog.Error("onboarding: complete transaction failed", "error", err)
+		logsafeError("onboarding: complete transaction failed", "error", err)
 		if writeRequestRefusal(ro.w, err) {
 			return true
 		}

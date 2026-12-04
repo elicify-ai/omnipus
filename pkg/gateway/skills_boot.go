@@ -310,7 +310,7 @@ func removeGrantInMemory(a *config.AgentConfig, key string) bool {
 func healSkillPolicyMaps(cfg *config.Config, _, configPath string) {
 	policies, visibility, err := skillperm.HealConfigFile(configPath)
 	if err != nil {
-		slog.Error("gateway: skill permission self-heal did not finish; it runs again at the next start", "error", err)
+		logsafeError("gateway: skill permission self-heal did not finish; it runs again at the next start", "error", err)
 		return
 	}
 	if cfg == nil {
