@@ -63,7 +63,8 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	// still holds; the second redirect's own Stop is blocked inside it) — and
 	// fails: its acceptance cannot write the durable fence on the faulted
 	// record.
-	stopErr := r3StopWithLingeringTurn(t, f, p, m, "person-r3t3", zero)
+	resCh := r3PressStopWhileTheTurnLives(t, f, m, "person-r3t3", zero)
+	stopErr := <-resCh
 	require.Error(t, stopErr, "R3-T3 fixture: the Stop's acceptance must fail on the faulted record")
 
 	// Undo the fault before the wait resumes: ordinaryTurnStopped reads the
@@ -73,13 +74,15 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	// mark on acceptance), which is what this test pins.
 	restoreRecord()
 
-	// The second redirect's own Stop resolves once turn 1 ended; its wait
-	// then sees an unsettled (not stopped) redirect and admits the turn.
+	// Turn 1 answers normally. Ending the call as a cancellation makes this
+	// turn look stopped by a person and withdraws the instruction. The failed
+	// Stop has already returned; answering lets its own Stop finish and the
+	// hand-over admit the instruction (open re-arms the gate, so it holds).
+	p.open()
 	r3AwaitRedirectOutcome(t, errCh)
 
-	// Per the row: the redirect is NOT dropped — the wait survives the failed
+	// Per the row: the redirect is NOT dropped. The wait survives the failed
 	// acceptance, the window closes, and the instruction runs.
-	p.open() // the handed-over turn answers
 	require.Eventually(t, func() bool { return p.count() > 1 },
 		15*time.Second, 20*time.Millisecond,
 		"R3-T3: the acceptance-failing Stop must not drop the waiting instruction — it runs")
