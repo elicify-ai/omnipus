@@ -286,7 +286,7 @@ func (l *ImportLoop) writeKind(ctx context.Context, k ItemKind, idx []int) error
 			if err := k.Write(ctx, l.h, &l.items[i], l.payload); err != nil {
 				return l.writeFailed(first, []int{i}, err)
 			}
-			l.items[i].State = ItemStateWritten
+			l.settleWritten(i)
 			if err := l.save(); err != nil {
 				return fmt.Errorf("omnpkg: checkpoint after write of %s: %w", l.items[i].Ref, err)
 			}
@@ -294,12 +294,21 @@ func (l *ImportLoop) writeKind(ctx context.Context, k ItemKind, idx []int) error
 		return nil
 	}
 	for _, i := range idx {
-		l.items[i].State = ItemStateWritten
+		l.settleWritten(i)
 	}
 	if err := l.save(); err != nil {
 		return fmt.Errorf("omnpkg: checkpoint after write: %w", err)
 	}
 	return nil
+}
+
+// settleWritten marks a successfully written item written unless its kind
+// already settled it in Write (unchanged: a merge with nothing to add, I22;
+// or written itself): the kind's own state is never overwritten.
+func (l *ImportLoop) settleWritten(i int) {
+	if l.items[i].State == ItemStateApplying {
+		l.items[i].State = ItemStateWritten
+	}
 }
 
 // writeFailed classifies a Write error: the kind's own create-rule refusal
@@ -416,4 +425,119 @@ func (l *ImportLoop) indexes(typ string, phase int, state string) []int {
 		}
 	}
 	return out
+}
+
+// Warning codes of the steps after the commit point (an error there is a
+// warning, never an undo).
+const (
+	// WarnAfterCommitFailed: a kind's best-effort step after the commit
+	// point failed (AfterCommitter).
+	WarnAfterCommitFailed = "after_commit_failed"
+	// WarnResultUnavailable: a kind could not report what it wrote
+	// (ResultReporter); the row shows the plan instead.
+	WarnResultUnavailable = "result_unavailable"
+)
+
+// committed reports an item whose step completed (the states a committed
+// import holds).
+func committed(it JournalItem) bool {
+	switch it.State {
+	case ItemStateWritten, ItemStatePublished, ItemStateUnchanged:
+		return true
+	}
+	return false
+}
+
+// AfterCommit calls AfterCommitter.AfterCommit once per completed journal
+// item of every kind that has it, in kind order then plan order, after the
+// reload. Every error becomes a warning (WarnAfterCommitFailed), never an
+// undo; the causes are returned for the gateway log (a warning never carries
+// an error text, which may name a host path).
+func (l *ImportLoop) AfterCommit(ctx context.Context) ([]Warning, []error) {
+	var out []Warning
+	var causes []error
+	for _, typ := range l.kindOrder() {
+		ac, ok := l.kinds[typ].(AfterCommitter)
+		if !ok {
+			continue
+		}
+		for _, it := range l.items {
+			if it.Kind != typ || !committed(it) {
+				continue
+			}
+			if err := ac.AfterCommit(ctx, l.h, it); err != nil {
+				out = append(out, Warning{Code: WarnAfterCommitFailed, Ref: it.Ref, Items: []string{it.Target},
+					Message: "The import is complete, but a finishing step for this item did not run."})
+				causes = append(causes, fmt.Errorf("omnpkg: after commit %s: %w", it.Ref, err))
+			}
+		}
+	}
+	return out, causes
+}
+
+// Results turns the preview rows of the planned kinds into result rows (CA
+// ruling 67). For a kind with ResultReporter, Result is called once per
+// completed journal item; the row of a ref's last item (highest phase)
+// replaces the preview row and every warning is kept. A kind without it, or
+// a Result error (warning WarnResultUnavailable), keeps the preview row in
+// result form (ResultRow); its cause is returned for the gateway log. Rows
+// keep the preview order.
+func (l *ImportLoop) Results(ctx context.Context, preview []ItemRow) ([]ItemRow, []Warning, []error) {
+	last := map[string]JournalItem{}
+	for _, it := range l.items {
+		if prev, ok := last[it.Ref]; !ok || it.Phase >= prev.Phase {
+			last[it.Ref] = it
+		}
+	}
+	reported := map[string]ItemRow{}
+	var warnings []Warning
+	var causes []error
+	for _, typ := range l.kindOrder() {
+		rr, ok := l.kinds[typ].(ResultReporter)
+		if !ok {
+			continue
+		}
+		for _, it := range l.items {
+			if it.Kind != typ || !committed(it) {
+				continue
+			}
+			row, ws, err := rr.Result(ctx, l.h, it)
+			if err != nil {
+				warnings = append(warnings, Warning{Code: WarnResultUnavailable, Ref: it.Ref, Items: []string{it.Target},
+					Message: "The import is complete, but this item's result could not be read; the list shows the plan."})
+				causes = append(causes, fmt.Errorf("omnpkg: result %s: %w", it.Ref, err))
+				continue
+			}
+			warnings = append(warnings, ws...)
+			if it.Phase >= last[it.Ref].Phase {
+				reported[it.Ref] = row
+			}
+		}
+	}
+	out := make([]ItemRow, 0, len(preview))
+	for _, r := range preview {
+		if row, ok := reported[r.Ref]; ok {
+			out = append(out, row)
+			continue
+		}
+		out = append(out, ResultRow(r, last[r.Ref]))
+	}
+	return out, warnings, causes
+}
+
+// ResultRow is a preview row in result form: the provisional name becomes
+// the final name, an added item's new ID is its journal target, and the
+// review and preview only fields (proposed_name, bytes, files, file_count,
+// target_choices, required_by, requires, exclude_effect) are dropped
+// (contract PackageItemRow).
+func ResultRow(r ItemRow, it JournalItem) ItemRow {
+	if r.ProposedName != "" {
+		r.FinalName = r.ProposedName
+	}
+	if r.NewID == "" && it.Action == ItemActionAdd {
+		r.NewID = it.Target
+	}
+	r.ProposedName, r.Bytes, r.Files, r.FileCount, r.TargetChoices = "", 0, nil, 0, nil
+	r.RequiredBy, r.Requires, r.ExcludeEffect = nil, nil, ""
+	return r
 }

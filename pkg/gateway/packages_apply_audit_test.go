@@ -227,3 +227,48 @@ func TestPackageApplyAuditEveryOutcome(t *testing.T) {
 		b2RequireStagingReady(t, api, prev.StagingId)
 	})
 }
+
+// Founder Q2 A (/workspace/omnipus-coordination/decisions/2026-12-04-founder-nine-topics-and-export-q1-q2.md),
+// CA ruling 70: a committed import says when it was not audited. Audit off
+// answers audit_off; audit on with a failed write answers audit_failed; audit
+// on and written answers neither; never both. Every case is a 200 import.
+func TestPackageApplyAudit_OffAndFailedNeverBoth(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, api *restAPI)
+		want  string // the one audit warning code, or "" for none
+	}{
+		{"audit off", func(t *testing.T, api *restAPI) {
+			setPackageAuditLog(t, api, false)
+			api.auditor = nil
+			removePackageAuditFiles(t, api.homePath)
+		}, "audit_off"},
+		{"audit on, the write fails", func(t *testing.T, _ *restAPI) {
+			packageT5.AuditWrite = func(string, map[string]string) error { return errAuditFailed }
+		}, "audit_failed"},
+		{"audit on, written", func(*testing.T, *restAPI) {}, ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			api := packageAPI(t)
+			usePackageSeams(t)
+			packageT5.Reload = func() (bool, error) { return true, nil }
+			tc.setup(t, api)
+			ws := createWorkspaceViaAPI(t, api, "Research", "notes")
+			prev := stageUpload(t, api, validMainPackage(t))
+			got := callPackageApply(t, api, prev.StagingId, applyBody("new", ws))
+			require.Equal(t, http.StatusOK, got.Code, "body=%s", got.Body)
+			var audits []string
+			for _, code := range resultWarningCodes(decodeResult(t, got.Body)) {
+				if code == "audit_off" || code == "audit_failed" {
+					audits = append(audits, code)
+				}
+			}
+			if tc.want == "" {
+				require.Empty(t, audits, "an audited import carries no audit warning")
+				return
+			}
+			require.Equal(t, []string{tc.want}, audits, "exactly one audit warning, never both")
+		})
+	}
+}

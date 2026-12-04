@@ -218,6 +218,9 @@ type packageApplyRun struct {
 	// agentsStarted is set when the first agent step (E2/E4) is attempted;
 	// a failure before it has no agent to undo.
 	agentsStarted bool
+	// rows are the result rows (agents, then the kinds), set after the
+	// commit point by finishKinds.
+	rows []omnpkg.ItemRow
 }
 
 // close releases the kinds' private folder and the staged payload. It runs
@@ -237,6 +240,7 @@ func (p *packageApplyRun) close() {
 // packageApplyAgent is one agent of an apply and how far the apply got with it.
 type packageApplyAgent struct {
 	sourceID string
+	el       omnpkg.ManifestElement // its manifest element (the result row, packageAgentRow)
 	plan     *packageAgentPlan
 	// needsSecrets are the manifest's needs_secrets rows of this element
 	// (used_by = source ID); the result rewrites used_by to the new ID.
@@ -364,7 +368,7 @@ func (p *packageApplyRun) prepare(workspaceID *string) error {
 		return err
 	}
 	for i, el := range els {
-		g := &packageApplyAgent{sourceID: el.SourceID, plan: plans[i]}
+		g := &packageApplyAgent{sourceID: el.SourceID, el: el, plan: plans[i]}
 		for _, s := range m.NeedsSecrets {
 			// The result names the created element (FR-041); a row about an
 			// element that is not created (a skipped one) has no such ID.

@@ -202,6 +202,24 @@ func (k *packageKinds) runPhase(ctx context.Context, phase int) error {
 	return k.loop.RunPhase(ctx, phase)
 }
 
+// afterCommit runs the kinds' AfterCommit (warnings and their causes; none
+// for an agents-only bundle).
+func (k *packageKinds) afterCommit(ctx context.Context) ([]omnpkg.Warning, []error) {
+	if k.empty() || k.loop == nil {
+		return nil, nil
+	}
+	return k.loop.AfterCommit(ctx)
+}
+
+// results is the result rows of the kinds' items, in preview order (CA
+// ruling 67), with the warnings and causes of the reporters.
+func (k *packageKinds) results(ctx context.Context) ([]omnpkg.ItemRow, []omnpkg.Warning, []error) {
+	if k.empty() || k.loop == nil {
+		return nil, nil, nil
+	}
+	return k.loop.Results(ctx, k.plan.Rows)
+}
+
 // wrote reports that a kind started a side effect (J1 no longer applies).
 func (k *packageKinds) wrote() bool { return !k.empty() && k.loop != nil && k.loop.Wrote() }
 

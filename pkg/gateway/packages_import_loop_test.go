@@ -75,7 +75,8 @@ func (k *gwLoopKind) Plan(_ context.Context, h omnpkg.Host, els []omnpkg.Manifes
 		ref := el.Type + ":" + el.SourceID
 		kp.Items = append(kp.Items, omnpkg.JournalItem{Ref: ref, Kind: el.Type, Target: "t-" + el.SourceID,
 			Action: omnpkg.ItemActionAdd, State: omnpkg.ItemStatePlanned, Owner: k.owner})
-		kp.Rows = append(kp.Rows, omnpkg.ItemRow{Ref: ref, Kind: el.Type, SourceID: el.SourceID, Name: el.Name, Action: "add"})
+		kp.Rows = append(kp.Rows, omnpkg.ItemRow{Ref: ref, Kind: el.Type, SourceID: el.SourceID, Name: el.Name, Action: "add",
+			Owner: k.owner, ProposedName: el.Name + "-p", Bytes: 10})
 	}
 	kp.JoinTargets = k.join
 	return kp, nil
@@ -189,6 +190,10 @@ func TestPackageImportLoop_AgentsOnlyKeepsTheB2Journal(t *testing.T) {
 	}
 	require.Empty(t, r.kind.calls, "no element of the kind: it is never asked")
 	require.NoDirExists(t, filepath.Join(filepath.Dir(b2JournalPath(r.api.homePath, r.id)), omnpkg.StagingPrivateDir))
+	res := decodeApplyResult(t, got)
+	require.NotNil(t, res.Items, "items is always written")
+	require.Len(t, *res.Items, 1, "the agent row only")
+	require.Equal(t, loopAgentRef, (*res.Items)[0].Ref)
 }
 
 // S9 phase 10, S8 W2: the item is journaled applying (version 2, mode,
@@ -356,8 +361,10 @@ func TestPackageImportLoop_PreviewPlansKindsWithoutAgentIDs(t *testing.T) {
 	require.Len(t, plans, 1)
 	require.Equal(t, loopKindType, plans[0].Kind)
 	require.Len(t, plans[0].Rows, 1)
+	proposed, size := "writing-p", int64(10)
 	require.Equal(t, gen.PackageItemRow{Ref: loopItemRef, Kind: loopKindType, SourceId: "writing", Name: "writing",
-		Action: gen.PackageItemRowActionAdd}, plans[0].Rows[0])
+		Action: gen.PackageItemRowActionAdd, ProposedName: &proposed, Bytes: &size}, plans[0].Rows[0],
+		"the kind's preview row as the kind planned it (preview fields kept)")
 	require.Equal(t, before, snapshotHome(t, api.homePath), "the preview plan writes nothing")
 }
 
@@ -382,4 +389,146 @@ func TestPackageItemRowWire(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"ref":"skill:a","kind":"skill","kind_label":"","source_id":"a","name":"a","action":"add"}`, string(raw),
 		"empty optional fields stay out of the row")
+}
+
+// newLoopRunWith is newLoopRun whose registered kind is k (a wrapper of
+// base adding optional interfaces); base records the calls.
+func newLoopRunWith(t *testing.T, k omnpkg.ItemKind, base *gwLoopKind) *loopRun {
+	t.Helper()
+	r := newLoopRun(t, base, false)
+	packageT5.Kinds = []omnpkg.ItemKind{k}
+	return r
+}
+
+func decodeApplyResult(t *testing.T, got packageHTTP) gen.PackageImportResult {
+	t.Helper()
+	var res gen.PackageImportResult
+	require.NoError(t, json.Unmarshal(got.Body, &res), "body=%s", got.Body)
+	return res
+}
+
+// reportingLoopKind adds ResultReporter (CA ruling 67) and AfterCommitter to
+// the fake kind.
+type reportingLoopKind struct {
+	*gwLoopKind
+	afterErr  error
+	resultErr error
+}
+
+func (k reportingLoopKind) AfterCommit(_ context.Context, _ omnpkg.Host, it omnpkg.JournalItem) error {
+	k.calls = append(k.calls, "after "+it.Ref+" "+it.State)
+	return k.afterErr
+}
+
+func (k reportingLoopKind) Result(_ context.Context, _ omnpkg.Host, it omnpkg.JournalItem) (omnpkg.ItemRow, []omnpkg.Warning, error) {
+	if k.resultErr != nil {
+		return omnpkg.ItemRow{}, nil, k.resultErr
+	}
+	return omnpkg.ItemRow{Ref: it.Ref, Kind: it.Kind, KindLabel: "Widgets", SourceID: "writing", Name: "writing",
+			Action: it.Action, FinalName: "writing", NewID: it.Target, Owner: it.Owner, Counts: map[string]int{"kept_yours": 2}},
+		[]omnpkg.Warning{{Code: "memory_kept_yours", Ref: it.Ref, Message: "Kept as they were here.", Items: []string{"notes/a.md"}}}, nil
+}
+
+// The apply answer after the commit point: AfterCommit runs once per item
+// after the reload and its failure is a warning, never an undo (200, the item
+// stays published); the reporter's row replaces the preview row and its
+// warning is in the answer; items lists the agent first (manifest order),
+// then the owned kind row right after its owner.
+func TestPackageImportLoop_ResultRowsReporterAndAfterCommit(t *testing.T) {
+	base := newGWLoopKind(packagePhasePending)
+	base.owner = loopAgentRef
+	kind := reportingLoopKind{gwLoopKind: base, afterErr: errors.New("/home/x/.omnipus/ws: denied")}
+	r := newLoopRunWith(t, kind, base)
+	got := r.apply(t)
+	require.Equal(t, http.StatusOK, got.Code, "body=%s", got.Body)
+	agentID := r.journal(t).IDs()[0]
+	require.Equal(t, []string{"plan 1 preview=false agent_known=true", "write " + loopItemRef + " applying",
+		"publish " + loopItemRef, "after " + loopItemRef + " published"}, base.calls, "AfterCommit once, after publish")
+	res := decodeApplyResult(t, got)
+	require.NotNil(t, res.Items)
+	raw, err := json.Marshal(*res.Items)
+	require.NoError(t, err)
+	require.JSONEq(t, `[
+		{"ref":"agent:b2-source-00","kind":"agent","kind_label":"Agents","source_id":"b2-source-00","name":"Agent 1",
+		 "action":"add","agent_kind":"main","final_name":"Agent 1","new_id":"`+agentID+`","workspace_id":"`+r.ws+`",
+		 "open_target":"agent"},
+		{"ref":"`+loopItemRef+`","kind":"`+loopKindType+`","kind_label":"Widgets","source_id":"writing","name":"writing",
+		 "action":"add","final_name":"writing","new_id":"t-writing","owner":"`+loopAgentRef+`","counts":{"kept_yours":2}}
+	]`, string(raw))
+	var after, kept int
+	for _, w := range res.Warnings {
+		switch w.Code {
+		case omnpkg.WarnAfterCommitFailed:
+			after++
+			require.NotContains(t, w.Message, "/home/x", "the warning names no error text")
+			require.NotNil(t, w.Items)
+			require.Equal(t, []string{"t-writing"}, *w.Items)
+		case "memory_kept_yours":
+			kept++
+			require.NotNil(t, w.Items)
+			require.Equal(t, []string{"notes/a.md"}, *w.Items)
+		}
+	}
+	require.Equal(t, 1, after, "one after_commit_failed warning")
+	require.Equal(t, 1, kept, "the reporter's warning is in the answer")
+	final := r.journal(t)
+	require.Equal(t, omnpkg.JournalDone, final.State, "never an undo")
+	require.Equal(t, omnpkg.ItemStatePublished, final.Items[0].State)
+	require.True(t, r.agentPublished(agentID))
+}
+
+// A kind without ResultReporter, and a reporter whose Result fails (warning
+// result_unavailable), keep the preview row in result form: the provisional
+// name becomes final_name, new_id is the item's target, bytes is dropped.
+func TestPackageImportLoop_ResultRowWithoutReport(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mk   func(*gwLoopKind) omnpkg.ItemKind
+		warn bool
+	}{
+		{"no reporter", func(k *gwLoopKind) omnpkg.ItemKind { return k }, false},
+		{"result fails", func(k *gwLoopKind) omnpkg.ItemKind {
+			return reportingLoopKind{gwLoopKind: k, resultErr: errors.New("receipts unreadable")}
+		}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newGWLoopKind(10)
+			r := newLoopRunWith(t, tc.mk(base), base)
+			got := r.apply(t)
+			require.Equal(t, http.StatusOK, got.Code, "body=%s", got.Body)
+			res := decodeApplyResult(t, got)
+			require.NotNil(t, res.Items)
+			require.Len(t, *res.Items, 2)
+			raw, err := json.Marshal((*res.Items)[1])
+			require.NoError(t, err)
+			require.JSONEq(t, `{"ref":"`+loopItemRef+`","kind":"`+loopKindType+`","kind_label":"","source_id":"writing",
+				"name":"writing","action":"add","final_name":"writing-p","new_id":"t-writing"}`, string(raw))
+			var unavailable int
+			for _, w := range res.Warnings {
+				if w.Code == omnpkg.WarnResultUnavailable {
+					unavailable++
+				}
+			}
+			require.Equal(t, map[bool]int{true: 1, false: 0}[tc.warn], unavailable)
+		})
+	}
+}
+
+// packageResultOrder: arrival order kept; an owned row moves right after its
+// owner, nested owners included; a row whose owner is not listed stays put.
+func TestPackageResultOrder(t *testing.T) {
+	row := func(ref, owner string) omnpkg.ItemRow { return omnpkg.ItemRow{Ref: ref, Owner: owner} }
+	in := []omnpkg.ItemRow{row("agent:a", ""), row("agent:b", ""), row("workspace:w", ""), row("skill:s", ""),
+		row("agent_memory:b", "agent:b"), row("work_files:w/f", "workspace:w"), row("agent_memory:a", "agent:a"),
+		row("knowledge:w/k", "work_files:w/f"), row("agent_memory:z", "agent:z")}
+	require.Equal(t, []string{"agent:a", "agent_memory:a", "agent:b", "agent_memory:b", "workspace:w", "work_files:w/f",
+		"knowledge:w/k", "skill:s", "agent_memory:z"}, rowRefs(packageResultOrder(in)))
+}
+
+func rowRefs(rows []omnpkg.ItemRow) []string {
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.Ref)
+	}
+	return out
 }

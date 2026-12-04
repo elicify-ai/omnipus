@@ -31,7 +31,8 @@ type loopKind struct {
 	join     map[string]string
 	writeErr map[string]error // ref → error from Write
 	undoErr  map[string]error
-	lookup   []string // refs whose target Plan reads through h.Run().Targets
+	lookup   []string          // refs whose target Plan reads through h.Run().Targets
+	settle   map[string]string // ref → state Write sets on the item itself
 }
 
 func (k *loopKind) Info() omnpkg.KindInfo                             { return k.info }
@@ -75,6 +76,9 @@ func (k *loopKind) Plan(_ context.Context, h omnpkg.Host, els []omnpkg.ManifestE
 
 func (k *loopKind) Write(_ context.Context, _ omnpkg.Host, it *omnpkg.JournalItem, _ omnpkg.PayloadSource) error {
 	*k.log = append(*k.log, fmt.Sprintf("write %s %d state=%s", it.Ref, it.Phase, it.State))
+	if st, ok := k.settle[it.Ref]; ok {
+		it.State = st
+	}
 	return k.writeErr[it.Ref]
 }
 
@@ -101,6 +105,11 @@ func (k batchKind) WriteBatch(_ context.Context, _ omnpkg.Host, items []*omnpkg.
 		refs += it.Ref + ","
 	}
 	*k.log = append(*k.log, fmt.Sprintf("batch %s %s", k.info.Type, refs))
+	for _, it := range items {
+		if st, ok := k.settle[it.Ref]; ok {
+			it.State = st
+		}
+	}
 	return nil
 }
 
@@ -330,4 +339,160 @@ func TestImportLoop_CheckpointFailureStopsBeforeSideEffect(t *testing.T) {
 	require.Error(t, loop.RunPhase(context.Background(), 10))
 	require.Empty(t, f.log, "no Write without a durable applying checkpoint (W2)")
 	require.False(t, loop.Wrote())
+}
+
+// I22: a kind that settles its own item in Write (a merge with nothing to
+// add is unchanged) keeps that state; the loop marks written only an item
+// the kind left applying. An unchanged item is never owned, so undo skips it.
+func TestImportLoop_WriteKeepsTheKindsOwnState(t *testing.T) {
+	f := newLoopFixture()
+	f.skill.settle = map[string]string{"skill:notes": omnpkg.ItemStateUnchanged}
+	f.conn.settle = map[string]string{"connector:github": omnpkg.ItemStateUnchanged}
+	loop, _ := runLoop(t, f, []omnpkg.ManifestElement{loopEl("skill", "notes"), loopEl("skill", "other"),
+		loopEl("connector", "github"), loopEl("connector", "gitlab")})
+	ctx := context.Background()
+	require.NoError(t, loop.RunPhase(ctx, 10))
+	states := map[string]string{}
+	for _, it := range loop.Items() {
+		states[it.Ref] = it.State
+	}
+	require.Equal(t, map[string]string{
+		"skill:notes": omnpkg.ItemStateUnchanged, "skill:other": omnpkg.ItemStatePublished,
+		"connector:github": omnpkg.ItemStateUnchanged, "connector:gitlab": omnpkg.ItemStatePublished,
+	}, states, "Write and WriteBatch keep the state the kind set; the others are written, then published")
+	f.log = nil
+	require.Empty(t, loop.Undo(ctx, func(int) bool { return true }))
+	require.Equal(t, []string{"undo connector:gitlab 10", "undo skill:other 10"}, f.log, "an unchanged item is not undone")
+}
+
+// afterKind adds AfterCommit (B6 R3) to the fake kind.
+type afterKind struct {
+	*loopKind
+	err map[string]error
+}
+
+func (k afterKind) AfterCommit(_ context.Context, _ omnpkg.Host, it omnpkg.JournalItem) error {
+	*k.log = append(*k.log, fmt.Sprintf("after %s %d %s", it.Ref, it.Phase, it.State))
+	return k.err[it.Ref]
+}
+
+// AfterCommitter: once per completed journal item of the kind, kind order
+// then plan order; an error is a warning (code, ref, target) whose text names
+// no error, and the cause is returned for the log; never an undo.
+func TestImportLoop_AfterCommitOncePerItemErrorIsAWarning(t *testing.T) {
+	f := newLoopFixture()
+	boom := errors.New("/home/someone/.omnipus/secret-path: denied")
+	ws := afterKind{loopKind: f.ws, err: map[string]error{"workspace:w2": boom}}
+	sk := afterKind{loopKind: f.skill}
+	f.kinds = []omnpkg.ItemKind{ws, sk, batchKind{f.conn}}
+	loop, _ := runLoop(t, f, []omnpkg.ManifestElement{loopEl("skill", "notes"), loopEl("connector", "github"),
+		loopEl("workspace", "w1"), loopEl("workspace", "w2")})
+	ctx := context.Background()
+	for _, ph := range []int{10, 30, 60} {
+		require.NoError(t, loop.RunPhase(ctx, ph))
+	}
+	f.log = nil
+	warnings, causes := loop.AfterCommit(ctx)
+	require.Equal(t, []string{
+		"after workspace:w1 30 written", "after workspace:w1 60 published",
+		"after workspace:w2 30 written", "after workspace:w2 60 published",
+		"after skill:notes 10 published",
+	}, f.log, "kind order (workspace 10, skill 20), every completed item once; the connector has no AfterCommit")
+	require.Len(t, warnings, 2, "one warning per failed call (w2 in phases 30 and 60)")
+	for _, w := range warnings {
+		require.Equal(t, omnpkg.WarnAfterCommitFailed, w.Code)
+		require.Equal(t, "workspace:w2", w.Ref)
+		require.Equal(t, []string{"t-w2"}, w.Items)
+		require.NotContains(t, w.Message, "secret-path", "a warning never carries the error text")
+	}
+	require.Len(t, causes, 2)
+	require.ErrorIs(t, causes[0], boom, "the cause is kept for the log")
+	for _, it := range loop.Items() {
+		require.NotEqual(t, omnpkg.ItemStateUndone, it.State, "never an undo")
+	}
+}
+
+// reportKind adds ResultReporter (CA ruling 67) to the fake kind.
+type reportKind struct {
+	*loopKind
+	err map[string]error
+}
+
+func (k reportKind) Result(_ context.Context, _ omnpkg.Host, it omnpkg.JournalItem) (omnpkg.ItemRow, []omnpkg.Warning, error) {
+	*k.log = append(*k.log, fmt.Sprintf("result %s %d %s", it.Ref, it.Phase, it.State))
+	if err := k.err[it.Ref]; err != nil {
+		return omnpkg.ItemRow{}, nil, err
+	}
+	row := omnpkg.ItemRow{Ref: it.Ref, Kind: it.Kind, SourceID: it.Ref, Name: fmt.Sprintf("reported %d", it.Phase),
+		Action: it.Action, NewID: it.Target, Counts: map[string]int{"kept_yours": it.Phase}}
+	return row, []omnpkg.Warning{{Code: "memory_kept_yours", Ref: it.Ref, Items: []string{fmt.Sprintf("p%d", it.Phase)}}}, nil
+}
+
+// ResultReporter: Result once per completed journal item; the row of a
+// ref's last phase replaces its preview row and every warning is kept; a
+// Result error is the warning result_unavailable and keeps the preview row
+// in result form; a kind without it keeps its preview row in result form;
+// row order is the preview order.
+func TestImportLoop_ResultsReporterAndPreviewRows(t *testing.T) {
+	f := newLoopFixture()
+	boom := errors.New("receipt log unreadable at /var/x")
+	ws := reportKind{loopKind: f.ws}
+	sk := reportKind{loopKind: f.skill, err: map[string]error{"skill:notes": boom}}
+	f.kinds = []omnpkg.ItemKind{ws, sk, batchKind{f.conn}}
+	h := newFakeHost(t)
+	els := []omnpkg.ManifestElement{loopEl("skill", "notes"), loopEl("connector", "github"), loopEl("workspace", "w1")}
+	plan, err := omnpkg.PlanKinds(context.Background(), h, f.kinds, els, nil, false)
+	require.NoError(t, err)
+	for i := range plan.Rows {
+		plan.Rows[i].ProposedName, plan.Rows[i].Bytes, plan.Rows[i].FileCount = "p-"+plan.Rows[i].Name, 9, 3
+		plan.Rows[i].Requires = []string{"agent:a1"}
+	}
+	loop := omnpkg.NewImportLoop(h, f.kinds, nil, plan.Items, func([]omnpkg.JournalItem) error { return nil })
+	ctx := context.Background()
+	for _, ph := range []int{10, 30, 60} {
+		require.NoError(t, loop.RunPhase(ctx, ph))
+	}
+	f.log = nil
+	rows, warnings, causes := loop.Results(ctx, plan.Rows)
+	require.Equal(t, []string{"result workspace:w1 30 written", "result workspace:w1 60 published",
+		"result skill:notes 10 published"}, f.log, "once per completed item, kind order")
+	require.Equal(t, []omnpkg.ItemRow{
+		{Ref: "workspace:w1", Kind: "workspace", SourceID: "workspace:w1", Name: "reported 60", Action: "add",
+			NewID: "t-w1", Counts: map[string]int{"kept_yours": 60}},
+		{Ref: "skill:notes", Kind: "skill", SourceID: "notes", Name: "notes", Action: "add",
+			FinalName: "p-notes", NewID: "t-notes"},
+		{Ref: "connector:github", Kind: "connector", SourceID: "github", Name: "github", Action: "add",
+			FinalName: "p-github", NewID: "t-github"},
+	}, rows, "reported row of the last phase; the others in result form")
+	require.Equal(t, refsOfRows(plan.Rows), refsOfRows(rows), "preview order")
+	require.Equal(t, []omnpkg.Warning{
+		{Code: "memory_kept_yours", Ref: "workspace:w1", Items: []string{"p30"}},
+		{Code: "memory_kept_yours", Ref: "workspace:w1", Items: []string{"p60"}},
+		{Code: omnpkg.WarnResultUnavailable, Ref: "skill:notes", Items: []string{"t-notes"},
+			Message: "The import is complete, but this item's result could not be read; the list shows the plan."},
+	}, warnings)
+	require.Len(t, causes, 1)
+	require.ErrorIs(t, causes[0], boom)
+}
+
+// ResultRow: the preview row in result form (contract PackageItemRow field
+// scopes): proposed_name becomes final_name; an added item's new_id is its
+// journal target; review and preview only fields are dropped; every other
+// field is kept.
+func TestImportLoop_ResultRow(t *testing.T) {
+	preview := omnpkg.ItemRow{Ref: "skill:notes", Kind: "skill", KindLabel: "Skills", SourceID: "notes", Name: "notes",
+		Action: "merge", Owner: "agent:a", ProposedName: "notes-2", Renamed: true, TargetID: "notes", TargetName: "notes",
+		TargetChoices: []omnpkg.ItemTargetChoice{{ID: "c", Name: "c"}}, Bytes: 7, Files: []omnpkg.PlanFileEntry{{Path: "a", Size: 1}},
+		FileCount: 1, Counts: map[string]int{"files": 1}, Details: []string{"d"}, RequiredBy: []string{"agent:a"},
+		Requires: []string{"connector:x"}, SecretNames: []string{"K"}, AddressCheck: true, OpenTarget: "skills", ExcludeEffect: "e"}
+	require.Equal(t, omnpkg.ItemRow{Ref: "skill:notes", Kind: "skill", KindLabel: "Skills", SourceID: "notes", Name: "notes",
+		Action: "merge", Owner: "agent:a", FinalName: "notes-2", Renamed: true, TargetID: "notes", TargetName: "notes",
+		Counts: map[string]int{"files": 1}, Details: []string{"d"}, SecretNames: []string{"K"}, AddressCheck: true,
+		OpenTarget: "skills"},
+		omnpkg.ResultRow(preview, omnpkg.JournalItem{Ref: "skill:notes", Action: "merge", Target: "notes"}),
+		"merge: no new_id; the target stays")
+	added := omnpkg.ResultRow(omnpkg.ItemRow{Ref: "skill:x", Action: "add", Name: "x"},
+		omnpkg.JournalItem{Ref: "skill:x", Action: "add", Target: "x-2"})
+	require.Equal(t, omnpkg.ItemRow{Ref: "skill:x", Action: "add", Name: "x", NewID: "x-2"}, added,
+		"add: new_id is the journal target; no proposed name means no final name")
 }
