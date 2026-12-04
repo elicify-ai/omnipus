@@ -393,7 +393,41 @@ export function bindHistoryEntries(bucket: SessionChatState, entries: readonly S
     return row
   })
   // A combined row bound at several positions shows its final value at each.
-  return rows.map(row => row.historyParts ? { ...work.get(row.id)!, historyPosition: row.historyPosition } : row)
+  const final = rows.map(row => row.historyParts ? { ...work.get(row.id)!, historyPosition: row.historyPosition } : row)
+  return keepLiveSettlements(final, bucket, baseline)
+}
+
+type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape
+
+/** Every tool call the rows hold, by call id (a later row's copy wins). */
+function callsById(rows: Iterable<ChatMessage>): Map<string, SavedToolCall> {
+  return new Map([...rows].flatMap(row => (row.tool_calls ?? []).map(call => [call.id, call] as [string, SavedToolCall])))
+}
+
+/**
+ * #2084 F-1: a read's records were saved when its baseline was captured. A
+ * call the live store settled AFTER that (its baseline copy is absent or still
+ * running) is newer than the read's running copy, wherever the call now sits:
+ * the read's record may be its own source row, not the live row that holds the
+ * settlement. Keep the live outcome; every other field stays the saved record's.
+ */
+function keepLiveSettlements(rows: ChatMessage[], bucket: SessionChatState, baseline: Record<string, ChatMessage>): ChatMessage[] {
+  const live = callsById(Object.values(bucket.messagesById))
+  for (const [id, call] of Object.entries(bucket.toolCalls)) live.set(id, call)
+  const before = callsById(Object.values(baseline))
+  const settledSinceRead = (call: SavedToolCall): SavedToolCall | undefined => {
+    const current = live.get(call.id)
+    if (call.status !== 'running' || !current || current.status === 'running') return undefined
+    const captured = before.get(call.id)
+    return !captured || captured.status === 'running' ? current : undefined
+  }
+  return rows.map(row => {
+    if (!row.tool_calls?.some(call => settledSinceRead(call))) return row
+    return { ...row, tool_calls: row.tool_calls.map(call => {
+      const current = settledSinceRead(call)
+      return current ? { ...call, status: current.status, result: current.result, error: current.error, duration_ms: current.duration_ms } : call
+    }) }
+  })
 }
 
 /** S8 as changed by S11: a row with parts takes its slot at its first bound position (history-fold.ts). */
