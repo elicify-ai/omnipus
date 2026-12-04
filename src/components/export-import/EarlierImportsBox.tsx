@@ -1,6 +1,7 @@
-import { useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { QueryErrorState } from '@/components/ui/query-error-state'
 import { isApiError } from '@/lib/api'
 import type {
@@ -10,13 +11,13 @@ import type {
 } from '@/lib/api/generated/openapi-types'
 import { packageErrorMessage } from '@/lib/api/packages'
 import { importErrorTextFor } from './importErrors'
-import { useImportPassword } from './ImportPasswordPrompt'
 
 // "Earlier imports" on the Import page (#1094, CA ruling on wireframe Q2;
 // WORK IN PROGRESS on BE1's contract commit 093d3dd87). It lists the imports
 // GET /packages/imports returns (inside the 7 days Undo is offered, newest
 // first) and offers one "Undo this import" per finished import (spec-b8
-// B8R-22): the password step, then POST /packages/import/{id}/undo. The two
+// B8R-22): one plain confirm (CA ruling 55: no password on any Undo;
+// wireframe v2.3 screen 8), then POST /packages/import/{id}/undo. The two
 // requests come in as props (FE1's packages.ts holds them); nothing is sent
 // by itself. With no earlier import the box shows nothing.
 
@@ -24,7 +25,7 @@ const QUERY_KEY = ['package-imports'] as const
 
 export interface EarlierImportsBoxProps { // not-wire-format: React props
   listImports: () => Promise<PackageImportList>
-  undoImport: (id: string, token: string) => Promise<PackageImportUndoResult>
+  undoImport: (id: string) => Promise<PackageImportUndoResult>
   /** The finished undo, for the page to show its result (kept and removed items). */
   onUndone?: (result: PackageImportUndoResult) => void
   /** The clock; tests pass a fixed one. */
@@ -58,29 +59,17 @@ function rowLine(row: PackageImportSummary, now: Date): string {
 export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () => new Date() }: EarlierImportsBoxProps) {
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: QUERY_KEY, queryFn: listImports })
-  const [active, setActive] = useState<PackageImportSummary | null>(null)
-  const activeId = useRef<string | null>(null)
+  // The import the open question is about; null when no question is open.
+  const [asking, setAsking] = useState<PackageImportSummary | null>(null)
   const [failures, setFailures] = useState<Record<string, string>>({})
-
-  const { start, prompt } = useImportPassword<PackageImportUndoResult>({
-    ask: active
-      ? `This takes back the ${itemCount(active)} items this import added or changed. Items you changed since are kept.`
-      : undefined,
-    apply: (token) => {
-      const id = activeId.current
-      // The Import page exists only in the self-hosted edition, where the
-      // password step always gives a token.
-      if (!id || token === undefined) return Promise.reject(new Error('Undo needs the password step.'))
-      return undoImport(id, token)
-    },
-    onApplied: (result) => {
+  const undo = useMutation({
+    mutationFn: (id: string) => undoImport(id),
+    retry: false,
+    onSuccess: (result) => {
       onUndone?.(result)
       void queryClient.invalidateQueries({ queryKey: QUERY_KEY })
     },
-    onFailed: (err) => {
-      const id = activeId.current
-      if (id) setFailures((f) => ({ ...f, [id]: undoFailureText(err) }))
-    },
+    onError: (err, id) => setFailures((f) => ({ ...f, [id]: undoFailureText(err) })),
   })
 
   if (query.isPending) {
@@ -139,16 +128,14 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={!windowOpen}
+                  disabled={!windowOpen || undo.isPending}
                   onClick={() => {
-                    activeId.current = row.id
-                    setActive(row)
                     setFailures((f) => {
                       const next = { ...f }
                       delete next[row.id]
                       return next
                     })
-                    start()
+                    setAsking(row)
                   }}
                 >
                   Undo this import
@@ -158,7 +145,24 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
           )
         })}
       </ul>
-      {prompt}
+      <ConfirmDialog
+        open={asking !== null}
+        onOpenChange={(open) => {
+          if (!open) setAsking(null)
+        }}
+        title="Undo this import?"
+        description={
+          asking
+            ? `This takes back the ${itemCount(asking)} items this import added or changed. Items you changed since are kept.`
+            : ''
+        }
+        confirmLabel={asking ? `Undo ${itemCount(asking)} items` : ''}
+        destructive
+        onConfirm={() => {
+          if (asking) undo.mutate(asking.id)
+          setAsking(null)
+        }}
+      />
     </section>
   )
 }

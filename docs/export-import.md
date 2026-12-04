@@ -1,6 +1,6 @@
 # Export & Import
 
-Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 500 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds the items of a bundle to one workspace you choose. Items whose name already exists here can be added as new, replaced or merged; Replace and Merge ask for your password, and a finished import can be undone for 7 days (see [Replace, Merge and the password](#replace-merge-and-the-password) and [Undo this import](#undo-this-import)).
+Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 500 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds the items of a bundle to one workspace you choose. Items whose name already exists here can be added as new, replaced or merged, and a finished import can be undone for 7 days (see [Replace and Merge](#replace-and-merge) and [Undo this import](#undo-this-import)).
 
 The page is in the sidebar under **Assets → Export & Import**. It is available in the self-hosted edition only. In any other edition, and while the app has not yet learned which edition it runs, the sidebar entry is hidden and the page says "Export & Import is not available in this edition."
 
@@ -29,7 +29,8 @@ flowchart LR
    - **Enter again after import**: names of secrets the agent needs, such as an external worker's environment overrides (names only, never values);
    - a warning that text you wrote is copied exactly as it is;
    - the fixed statement of what is never included.
-5. Select **Download**. Omnipus checks that the review is still held, creates the bundle and your browser saves it. One agent is saved under its own name, for example "Saved Writer.omnpkg (3.1 KB)."; several agents are saved as `omnipus-<number>-agents-<date>.omnpkg`, for example `omnipus-3-agents-2026-12-02.omnpkg`. A bundle over 8 GB, or with more than 250,000 files, is refused before anything is downloaded: export fewer items at a time. **Download again** saves the same file again without asking Omnipus. **Export another** starts over; **Done** returns to the page.
+5. Select **Download**. While Omnipus reads your choice the page says "Preparing your file…" ("A large file can take a few minutes before your browser shows the download."). Then **Your file is ready** shows the file name and its size estimate, for example "Writer.omnpkg · about 3.1 KB", and the box **Left out of the file** lists what does not travel, with the names concerned. One agent gets its own name, for example `Writer.omnpkg`; several agents get `omnipus-<number>-agents-<date>.omnpkg`, for example `omnipus-3-agents-2026-12-02.omnpkg`.
+6. Select **Download file**. It opens in a new tab, Omnipus builds the file as it sends it, and your browser saves it. The page itself never holds a copy of the file. "If nothing appears in your browser's download list after a few minutes, press Download file again." A bundle over 8 GB, or with more than 250,000 files, is refused before anything is downloaded: export fewer items at a time. **Change choice** goes back to your choice. If your choice no longer matches what is here (an item changed or was deleted), or more than 30 minutes have passed, the page also goes back to your choice so you can check it and export again. **Export another** starts over; **Done** returns to the page.
 
 **Quick Export.** In an agent's edit sheet (open the agent's card on the workspace **Team**, then **Edit**), the **Export** button next to the agent's badges closes the sheet and opens the export with that agent already chosen. Built-in agents have no Export button.
 
@@ -48,12 +49,13 @@ flowchart LR
 3. **Preview** shows:
    - **Will be added**: every agent in the bundle and the name it will get. When an agent with that name already exists, or an earlier agent in the same bundle gets that name, the new one is renamed, for example "Writer → Writer (imported)", with the note "renamed: an agent with this name exists; it is not changed";
    - **Skipped**: parts of the bundle this version does not import;
-   - **Warnings** in plain words, for example skills this install does not have;
+   - **Warnings** in plain words, for example skills this install does not have; a warning about several items names them, for example "{warning}: a, b.";
+   - for each item what will happen: "Will be added", "Will be added as {new name}" (the name is taken here), "Will replace {item}" or "Will be merged into {item}" ("the existing item" when it has no name); the headings **Left out**, **Skipped**, **Notes** and **Warnings** group what does not simply arrive;
    - **Enter again after import**: secret names to type again;
    - "Can be imported until" a time 30 minutes after the upload;
    - with more than one agent: "Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically."
-4. Select **Continue**. **Confirm** says "Added as new. Existing agents are never changed." Choose the workspace. The default workspace is chosen for you when there is one. With no active workspace the step says "Create a workspace first." and offers no Import. With more than one agent, **Confirm** also shows the loss warning: "If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept."
-5. Select **Import**. All agents go into the one workspace you chose. The **Result** says, for example, "Writer (imported) was added to Marketing." with any warnings and secrets to enter again. **Open Team** opens the workspace's Team. **Open chat** appears only for a Main agent that is active. **Import another** starts over.
+4. Select **Continue**. When items have the same name as items here, **Confirm** shows **How to import** with Add as new, Replace and Merge (see [Replace and Merge](#replace-and-merge)). With Add as new, **Confirm** says "Added as new. Existing agents are never changed." Choose the workspace. The default workspace is chosen for you when there is one. With no active workspace the step says "Create a workspace first." and offers no Import. With more than one agent, **Confirm** also shows the loss warning: "If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept."
+5. Select **Import**. All agents go into the one workspace you chose. Each item's row then says "Added", "Added as {new name}", "Replaced {item}" or "Merged into {item}". The **Result** says, for example, "Writer (imported) was added to Marketing." with any warnings and secrets to enter again. **Open Team** opens the workspace's Team. **Open chat** appears only for a Main agent that is active. **Import another** starts over.
 
 ### If an import of several agents fails
 
@@ -71,23 +73,42 @@ If Omnipus stops in the middle of an import, the next start settles it before an
 
 **Open it from the Team.** If the app cannot look up the new agent's kind, the result stays and says "Open it from the Team."
 
-## Replace, Merge and the password
+## Replace and Merge
 
-When items in the bundle have the same name as items already here, Import asks what to do with them: **Add as new** keeps what you have and adds the bundle's items with new names, **Replace** updates your items with the bundle's settings and instructions, and **Merge** only adds what is missing.
+When items in the bundle have the same name as items already here, **Confirm** shows **How to import** with three choices:
 
-**Replace** and **Merge** change items you already have, so **Import** asks for your password first ("Type your password to replace or merge items."). Nothing is written before you type it and confirm.
+| Choice | What it does |
+|---|---|
+| **Add as new** | "Keep what you have and add the bundle's items next to it, with new names." |
+| **Replace** | "Update your items with the bundle's settings and instructions. Notes, files, team members and lists are added to. A skill's files and an MCP server's settings are replaced as a whole." |
+| **Merge** | "Only add what is missing. Nothing you have is changed or removed." |
 
-- A wrong password says "The password is incorrect." and nothing is sent. After too many tries, wait a minute, then try again.
-- If Omnipus does not accept the confirmation when the import starts, the page says "The password was not accepted. Nothing was changed. Type it again to continue." and asks for the password again. Every try asks for the password again; the page never retries by itself.
-- **Add as new** asks for no password.
+With Replace or Merge the step warns: "This overwrites the settings and instructions of {n} items. You can undo the whole import afterwards; items you change after the import are kept." **Restore from a backup** opens this step with Replace already chosen.
+
+After you change the choice, Omnipus prepares the preview for it; meanwhile the **Import** button says "Checking…". If that fails, the page says "The preview for this choice could not be loaded." with **Retry**.
+
+**Several items with the same name.** When more than one item here has the bundle item's name, its row says "{n} items are called {name}. Choose which one to update, or add this one as new." Pick one item from the list (each shown as "{name} · {id}") or **Add as new**. **Import** stays off until every such row has a choice. If the item you chose no longer matches after a new preview, the row says "The item you chose for {name} no longer matches. Choose again."
+
+No choice asks for your password. Nothing is written before you select **Import**.
 
 ## Undo this import
 
-After a finished import, **Undo this import** takes back the whole import. It is offered for 7 days after the import, also after you reload the page. It asks for your password, like Replace and Merge.
+After a finished import, the **Result** says "You can undo this import until {date}." with the button **Undo this import**. It takes back the whole import. It is offered for 7 days after the import, also after you reload the page. It asks once, with no password: "Undo this import?" and "This takes back the {n} items this import added or changed. Items you changed since are kept.", with **Cancel** and **Undo {n} items**.
+
+**Earlier imports.** The Import page lists your imports from the last 7 days under **Earlier imports**, newest first, so you can undo one from a new tab or another browser. Each row says "Earlier import · {date}" and one of: "You can undo it until {date}.", "This import was undone." or "An undo of this import is running." **Undo this import** asks the same question as on the Result. If the list cannot be read, the box says "Earlier imports could not be loaded." with **Retry**. With no import in the last 7 days the box is not shown.
 
 - Every item the import added is removed, and every item it replaced or merged into is put back.
 - An item you changed after the import is kept, together with anything that holds it, and the result lists it.
 - There is no undo of single items.
+
+When it is done, the heading **Import undone** says "{k} items were put back." If some items were kept: "{j} items were kept because they changed after the import or hold something that did: a, b."
+
+If the page has to read the state again (after a reload, or when the answer to Undo did not arrive), it shows one of:
+
+- "This import was undone."
+- "The import was not undone. Nothing was changed. You can press Undo this import again."
+- "An undo of this import is running. Check again in a moment."
+- "The answer to Undo did not arrive. Check again to see whether the import was undone." with **Check again**.
 
 ## What never travels
 
@@ -112,7 +133,7 @@ If an import fails and Omnipus cannot even record that the undo has started, not
 In the self-hosted edition, **Settings → Data & retention** has two buttons (see [Settings](settings.md)):
 
 - **Back up everything** opens Export with everything chosen.
-- **Restore from a backup** opens Import with **Replace** already chosen. You can change it before you confirm, and the preview shows what Replace changes for each item. Replace asks for your password. It does not put back older versions of notes or files you changed; it only adds the ones that are missing. **Undo this import** takes the whole restore back for 7 days.
+- **Restore from a backup** opens Import with **Replace** already chosen. You can change it before you confirm, and the preview shows what Replace changes for each item. It does not put back older versions of notes or files you changed; it only adds the ones that are missing. **Undo this import** takes the whole restore back for 7 days.
 
 ## Cancel
 
@@ -123,13 +144,14 @@ What Cancel does depends on where the upload stands, not on whether you ever sel
 - Any other answer, or no answer, proves nothing. The page says "Omnipus could not confirm what happened to this upload. It may have been imported, for example from another tab. Check the workspace Team before importing again." Check the Team of the workspace you chose before you import the file again.
 - "Your session needed refreshing. Select Cancel again." means the cancel did not run. Select **Cancel** again.
 
-While the answer to an import is still awaited, or never arrived, the wizard sends no cancel and does not send the import again. Check the Team of the workspace you chose.
+While the answer to an import is still awaited, or never arrived, the wizard sends no cancel and does not send the import again. See [When the connection drops](#when-the-connection-drops).
 
 ## When the connection drops
 
 The app never sends an import, an upload, a cancel or a download a second time by itself.
 
-- **"The connection dropped before Omnipus answered. The import may have finished: check the workspace Team before importing again."** The import may or may not have happened. Open the Team of the workspace you chose. If the agent is there, the import finished. Only if it is not there, select **Start over** and import the file again.
+- **"The result is not known. Do not import the file again yet. Check {places} to see whether the items arrived."** The answer to **Import** did not arrive, so the import may or may not have happened. {places} names where the items would be: "the Team of {workspace}", "Skills", "Skills, MCP servers", "Workspaces" or "Agents". When the page has no record of the places, it says "Check Agents, Skills and Workspaces to see whether the items arrived." **Open Team** (when you chose a workspace) opens that Team; **Start over** begins again. Import the file again only if the items are not there.
+- When the page reads the import's state again, it shows "Checking whether the import finished…" first, then: the normal **Result** if it finished; "The import is still running. Check again in a moment."; "This import was undone."; or the places text above with **Check again**.
 - **"Your session needed refreshing. Nothing was imported. Select Import again."** The request was refused before anything happened. Selecting **Import** again is safe. The same applies to "…Nothing was downloaded. Select Download again." and "…Choose the file again."
 - **"Omnipus did not confirm the upload. Choose the file again."** The upload may have arrived but cannot be used. Choose the file again.
 
@@ -138,7 +160,7 @@ The app never sends an import, an upload, a cancel or a download a second time b
 The wizard keeps a small note in this browser tab (never the bundle, a password or secret names) so that a reload can tell what happened:
 
 - Reload on Preview or Confirm while the upload is cancellable (not used yet, or the import was refused before anything changed): the wizard sends one cancel attempt for the upload, and its answer decides the screen. If the cancel ran, the page asks you to choose the file again ("The page was reloaded. Choose the file again."). Any other answer, or no answer, shows "Omnipus could not confirm what happened to this upload…": check the Team before importing again.
-- Reload, Back or Forward while the answer to an import is still awaited or unknown: no cancel is sent and Import is not sent again; the page says the import may have finished. Check the Team of the workspace you chose.
+- Reload, Back or Forward while the answer to an import is still awaited or unknown: no cancel is sent and Import is not sent again; the page reads the import's state once (see [When the connection drops](#when-the-connection-drops)).
 - Reload on the Result when this tab stored the completed import: the summary is shown again under "Import finished".
 - A Result address without this tab's note (for example opened in another tab): the export and import page is shown, once with the note "This link shows an import result only in the tab where the import ran."
 - Reload on Review: the review is read again from Omnipus. A review older than 30 minutes, or one lost when Omnipus restarted, returns you to Choose with "The review expired. Check your choice and review again."
@@ -152,7 +174,7 @@ An upload can be imported for 30 minutes. Its temporary files stay on disk until
 | Limit | Value |
 |---|---|
 | Agents per bundle | 1 to 500 |
-| Import mode | Add as new, Replace or Merge (Replace and Merge ask for your password) |
+| Import mode | Add as new, Replace or Merge |
 | Bundle size | 8 GB per export and import (32 GB unpacked) |
 | Files per export | 250,000 |
 | One work or knowledge file | 2 GB |
