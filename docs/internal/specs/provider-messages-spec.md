@@ -229,6 +229,30 @@ guidance (`loop_run_turn.go::synthesizeImageRejection` asks
 spends PDF recovery. Context-overflow phrases match as whole words, so an
 identifier (`lookup_context_length_exceeded`) is an ordinary rejection.
 
+*Amendment 2026-12-04, review round 5:*
+
+- **Anthropic-protocol stream errors are typed.** An `event: error` inside a
+  200 Anthropic stream (the SDK's `*anthropic.Error`) becomes a
+  `StreamProviderError` with the error's type as the code, its own message,
+  and `error.error_type` as `ErrorType`, whether or not usage arrived first
+  (`pkg/providers/anthropic/stream_error.go::streamEventError`;
+  `failedStreamUsage` then attaches the known usage). A typed refusal on that
+  path stops the chain, on the first request and on the effort resend. Side
+  effect: such errors without opening usage were previously classified from
+  the rendered text (a `permission_error` was unclassified and stopped the
+  chain); they now follow the stream kind table like the with-usage case.
+- **HTTP overflow uses the shared whole-word rule.** `ClassifyError`'s
+  message classification asks `common.IsContextOverflowMessage` for the
+  shared overflow codes and phrases; only the routing-only phrases ("token
+  limit", "request too large", the Azure/Qwen and multi-modal ones) remain as
+  plain patterns. The mixed spellings the old regex also accepted
+  (`contextlengthexceeded`, `context_length exceeded`) are no longer
+  overflow evidence.
+- **A negated decision is not a refusal.** A decision with a negation among
+  the two words just before it ("was not blocked by ...", "isn't blocked",
+  "never flagged", "is not in violation of") does not count; a negation
+  elsewhere in the message vetoes nothing.
+
 **D13 — Turn off the Anthropic SDK's own internal 429 retries (resolves FQ-103; was
 MAJ-110).** So the visible countdown (D3's 3 attempts) is the only retry a user's turn
 makes — no hidden SDK-level retries multiplying the real call count. Audit every other

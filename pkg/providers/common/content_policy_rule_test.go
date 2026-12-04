@@ -16,8 +16,8 @@ import "testing"
 // Oracle: OpenRouter's error reference (error_type refusal and
 // content_policy_violation, both 403; the guardrail example "Request blocked:
 // prompt injection patterns detected"), the OpenAI Responses error-code enum
-// (image_content_policy_violation, misalignment_policy_violation, bio_policy,
-// moderation_blocked) and the review rows (sfh R4-1/R4-2, pta R4-1/R4-2),
+// (image_content_policy_violation, misalignment_policy_violation, bio_policy),
+// the image-generation error code moderation_blocked, and the review rows (sfh R4-1/R4-2, pta R4-1/R4-2),
 // written before the change.
 func TestContentPolicyRule_StructuredFields(t *testing.T) {
 	for _, tc := range []struct {
@@ -122,6 +122,28 @@ func TestStreamErrorKind_StatusExceptionsAndTopics(t *testing.T) {
 	} {
 		if got := (&StreamProviderError{Code: tc.code, Message: tc.msg}).Kind(); got != tc.want {
 			t.Errorf("Kind(%q, %q) = %d, want %d", tc.code, tc.msg, got, tc.want)
+		}
+	}
+}
+
+// Review round 5 (sfh R5-3): a negated decision ("was not blocked by ...")
+// is not a refusal; a negation elsewhere in the message does not veto an
+// affirmative decision.
+func TestContentPolicyRule_NegatedDecision(t *testing.T) {
+	for _, tc := range []struct {
+		message string
+		want    bool
+	}{
+		{"Request was not blocked by the content filter; the API key is invalid.", false},
+		{"The prompt was never flagged by our moderation system; the key has expired.", false},
+		{"This request isn't blocked by moderation: the model is unavailable.", false},
+		{"This request is not in violation of our usage policies; the quota is exhausted.", false},
+		{"Request was blocked by the content filter.", true},
+		{"No response: request blocked by content filter.", true},
+		{"Not a valid key, and the request was blocked by the content filter.", true},
+	} {
+		if got := IsContentPolicyMessage(tc.message); got != tc.want {
+			t.Errorf("IsContentPolicyMessage(%q) = %v, want %v", tc.message, got, tc.want)
 		}
 	}
 }

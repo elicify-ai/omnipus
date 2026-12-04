@@ -481,7 +481,7 @@ func (p *Provider) streamWithCallbacks(
 		if watch.Fired() {
 			return nil, common.NewStallError(stall)
 		}
-		return nil, boundary.wrap(fmt.Errorf("claude API call: %w", err))
+		return nil, boundary.wrap(fmt.Errorf("claude API call: %w", streamEventError(err)))
 	}
 	if err := boundary.wrap(nil); err != nil {
 		return nil, err

@@ -17,7 +17,8 @@ package common
 //  2. Prose counts only when it states a refusal decision tied to a policy
 //     ("blocked by the content filter", "flagged as violating our usage
 //     policy", "refused to answer"). A phrase that only names a policy
-//     subsystem ("the content filtering service") is not a decision, and an
+//     subsystem ("the content filtering service") is not a decision, a
+//     negated decision ("was not blocked by ...") is not one, and an
 //     identifier (mcp_review_refusal) is never prose.
 //  3. The status exceptions: an HTTP 402, 429 or 5xx is never a refusal
 //     (IsContentPolicyRejection); a stream error applies the same exceptions
@@ -49,8 +50,9 @@ var contentPolicyCodes = map[string]bool{
 	"image_content_policy_violation": true,
 	"misalignment_policy_violation":  true,
 	"bio_policy":                     true,
-	// OpenAI moderation_blocked (the error that carries moderation_details).
-	// https://developers.openai.com/api/reference/resources/responses/methods/create
+	// OpenAI image-generation error code moderation_blocked ("use error.code
+	// as the stable discriminator"; it may carry moderation_details).
+	// https://developers.openai.com/api/docs/guides/image-generation
 	"moderation_blocked": true,
 	// Azure OpenAI error.code for a filtered prompt (HTTP 400), also the
 	// OpenAI Responses incomplete_details.reason the Responses normaliser
@@ -96,9 +98,34 @@ func IsContentPolicyCode(code string) bool {
 
 // IsContentPolicyMessage reports whether a provider's message (the message
 // text only, not a whole response body) states a content-policy refusal
-// decision.
+// decision. A decision negated by one of the two words just before it ("was
+// not blocked by the content filter", "isn't blocked", "never flagged") is
+// not one; a negation elsewhere in the message vetoes nothing.
 func IsContentPolicyMessage(message string) bool {
-	return refusalDecision.MatchString(strings.ToLower(message))
+	lower := strings.ToLower(message)
+	for _, m := range refusalDecision.FindAllStringIndex(lower, -1) {
+		if !negatedBefore(lower[:m[0]]) {
+			return true
+		}
+	}
+	return false
+}
+
+// negatedBefore reports whether the last two words of text negate what
+// follows them.
+func negatedBefore(text string) bool {
+	words := strings.Fields(text)
+	if len(words) > 2 {
+		words = words[len(words)-2:]
+	}
+	for _, w := range words {
+		w = strings.Trim(w, ".,;:!?()\"'")
+		switch {
+		case w == "not", w == "never", w == "no", w == "cannot", strings.HasSuffix(w, "n't"), strings.HasSuffix(w, "n’t"):
+			return true
+		}
+	}
+	return false
 }
 
 // IsContentPolicyRefusal reports whether an error body is a content-policy

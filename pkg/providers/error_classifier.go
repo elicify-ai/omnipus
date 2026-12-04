@@ -144,13 +144,14 @@ var (
 		substr("messages.1.content.1.tool_use.id"),
 		substr("invalid request format"),
 	}
+	// contextOverflowPatterns are the routing-only overflow phrases. The
+	// shared overflow codes and phrases (context_length_exceeded, "maximum
+	// context length", "prompt is too long", ...) are matched as whole words
+	// by common.IsContextOverflowMessage first (review round 5): an
+	// identifier that contains one (lookup_context_length_exceeded) is an
+	// ordinary rejection, not an overflow.
 	contextOverflowPatterns = []errorPattern{
-		rxp(`context[_ ]?length[_ ]?exceeded`),
-		rxp(`context[_ ]?window[_ ]?exceeded`),
-		substr("maximum context length"),
 		substr("token limit"),
-		substr("too many tokens"),
-		substr("prompt is too long"),
 		substr("request too large"),
 		// Vendor-specific patterns matching OpenClaw production classification.
 		substr("invalidparameter"),                      // Azure/Qwen: total tokens exceed max
@@ -485,7 +486,7 @@ func classifyByMessage(msg string, status int) FailoverReason {
 	if matchesAny(msg, formatPatterns) {
 		return FailoverFormat
 	}
-	if matchesAny(msg, contextOverflowPatterns) {
+	if common.IsContextOverflowMessage(msg) || matchesAny(msg, contextOverflowPatterns) {
 		return FailoverContextOverflow
 	}
 	// Transient connection drops (mid-stream disconnects) are retried inline like
