@@ -47,8 +47,8 @@ export const REFUSED_BEFORE_WRITE_CODES: readonly string[] = [
 
 const ROLLBACK_DEFERRED = 'The import did not finish. Omnipus will undo it the next time it starts.'
 
-// "512.0 MB", "3.0 GB": sizes in the disk-space texts.
-function sizeText(bytes: number): string {
+/** "512.0 MB", "3.0 GB": sizes in the disk-space texts and the export size estimate. */
+export function sizeText(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
