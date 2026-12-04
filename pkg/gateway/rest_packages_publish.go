@@ -231,8 +231,9 @@ func (p *packageApplyRun) fillResult(res *gen.PackageImportResult) {
 func (p *packageApplyRun) finishKinds() {
 	ctx := context.WithoutCancel(p.ctx) // committed: a gone client stops nothing
 	acWarnings, acCauses := p.kinds.afterCommit(ctx)
+	baseCauses := p.kinds.baseline(ctx) // after AfterCommit, before the answer (U2g)
 	kindRows, resWarnings, resCauses := p.kinds.results(ctx)
-	for _, err := range append(acCauses, resCauses...) {
+	for _, err := range append(append(acCauses, baseCauses...), resCauses...) {
 		slog.Warn("packages: a kind step after the commit point failed", "staging_id", p.stagingID, "error", err)
 	}
 	p.warnings = append(p.warnings, warningsFromEngine(acWarnings)...)

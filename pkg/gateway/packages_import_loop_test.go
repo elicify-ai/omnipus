@@ -477,6 +477,56 @@ func TestPackageImportLoop_ResultRowsReporterAndAfterCommit(t *testing.T) {
 	require.True(t, r.agentPublished(agentID))
 }
 
+// baselineLoopKind is an owner kind (another kind lists it in OwnerTypes)
+// with AfterCommit and ChangeChecker, for the U2g baseline.
+type baselineLoopKind struct {
+	*gwLoopKind
+	partsErr error
+}
+
+func (k baselineLoopKind) AfterCommit(_ context.Context, _ omnpkg.Host, it omnpkg.JournalItem) error {
+	k.calls = append(k.calls, "after "+it.Ref)
+	return nil
+}
+
+func (k baselineLoopKind) Changed(_ context.Context, _ omnpkg.Host, it omnpkg.JournalItem) (bool, string, omnpkg.UndoParts, error) {
+	k.calls = append(k.calls, "parts "+it.Ref)
+	if k.partsErr != nil {
+		return true, "", nil, k.partsErr
+	}
+	return false, "", omnpkg.UndoParts{"widget:" + it.Target + "/record": "h1"}, nil
+}
+
+// U2g: after AfterCommit and before the answer, the owner's parts are
+// written as its last item's Baseline in the journal; a failed read leaves
+// none and the apply still succeeds (person undo then keeps that owner).
+func TestPackageImportLoop_BaselineAfterAfterCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		partsErr error
+		want     omnpkg.UndoParts
+	}{
+		{name: "taken", want: omnpkg.UndoParts{"widget:t-writing/record": "h1"}},
+		{name: "unreadable", partsErr: errors.New("denied")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := newGWLoopKind(packagePhasePending)
+			r := newLoopRunWith(t, baselineLoopKind{gwLoopKind: base, partsErr: tc.partsErr}, base)
+			child := newGWLoopKind(packagePhasePending)
+			child.info.Type, child.info.OwnerTypes = "future-child", []string{loopKindType}
+			packageT5.Kinds = append(packageT5.Kinds, child)
+			got := r.apply(t)
+			require.Equal(t, http.StatusOK, got.Code, "body=%s", got.Body)
+			require.Equal(t, []string{"plan 1 preview=false agent_known=true", "write " + loopItemRef + " applying",
+				"publish " + loopItemRef, "after " + loopItemRef, "parts " + loopItemRef}, base.calls,
+				"the baseline is read after AfterCommit")
+			final := r.journal(t)
+			require.Equal(t, omnpkg.JournalDone, final.State)
+			require.Equal(t, tc.want, final.Items[0].Baseline)
+		})
+	}
+}
+
 // A kind without ResultReporter, and a reporter whose Result fails (warning
 // result_unavailable), keep the preview row in result form: the provisional
 // name becomes final_name, new_id is the item's target, bytes is dropped.

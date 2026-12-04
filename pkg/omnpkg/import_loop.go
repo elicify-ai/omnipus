@@ -143,6 +143,14 @@ type ImportLoop struct {
 	started    map[int]int // item position → start sequence (1, 2, …)
 	seq        int
 	failed     int // position of the item whose step failed; -1 none
+
+	// person undo (import_undo_person.go)
+	marks        UndoMarks
+	persistMarks func(UndoMarks) error
+	markErr      error             // a failed mark write: the act pass stops
+	callMarks    int               // marks written during the current guarded call
+	keptOwners   map[string]string // owners outside the loop kept by containment
+	cleaned      map[string]bool   // owners whose cleaners ran
 }
 
 // errFirstItemRefused marks J1: the first item of the first non-empty phase
@@ -159,7 +167,8 @@ func NewImportLoop(h Host, kinds []ItemKind, payload PayloadSource, items []Jour
 		kinds = Kinds()
 	}
 	l := &ImportLoop{h: h, kinds: map[string]ItemKind{}, payload: payload, checkpoint: checkpoint,
-		items: append([]JournalItem(nil), items...), targets: map[string]string{}, started: map[int]int{}, failed: -1}
+		items: append([]JournalItem(nil), items...), targets: map[string]string{}, started: map[int]int{}, failed: -1,
+		marks: UndoMarks{}, keptOwners: map[string]string{}, cleaned: map[string]bool{}}
 	for _, k := range kinds {
 		l.kinds[k.Info().Type] = k
 	}

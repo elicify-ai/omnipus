@@ -1,0 +1,450 @@
+package omnpkg
+
+// import_undo_person.go — the engine half of "Undo this import" (epic #1094
+// landing 1, base S8 U2, U2a, U2c, U2f, U2g; S9 J2). The loop takes the
+// owners' baseline after AfterCommit, decides undo or kept for every owned
+// item (decide pass, read-only), and undoes the items decided undo with the
+// guard set (act pass). The route, the journal state (rolling_back) and the
+// agents are the caller's.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+// undoable reports a state whose side effect may have happened (the items
+// an undo acts on).
+func undoable(state string) bool {
+	switch state {
+	case ItemStateApplying, ItemStateWritten, ItemStatePublished:
+		return true
+	}
+	return false
+}
+
+// ownerKind reports that typ owns another registered kind's items (I36).
+func (l *ImportLoop) ownerKind(typ string) bool {
+	for _, k := range l.kinds {
+		for _, o := range k.Info().OwnerTypes {
+			if o == typ {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// refChains groups the positions of the undoable items by ref, refs in plan
+// order of their first item; the last position of a chain is its item of
+// the highest phase (the owner's last item, U2g).
+func (l *ImportLoop) refChains() (refs []string, chains map[string][]int, last map[string]int) {
+	chains, last = map[string][]int{}, map[string]int{}
+	for i, it := range l.items {
+		if !undoable(it.State) {
+			continue
+		}
+		if _, seen := chains[it.Ref]; !seen {
+			refs = append(refs, it.Ref)
+		}
+		chains[it.Ref] = append(chains[it.Ref], i)
+		if j, ok := last[it.Ref]; !ok || it.Phase > l.items[j].Phase {
+			last[it.Ref] = i
+		}
+	}
+	return refs, chains, last
+}
+
+// TakeBaseline records, after AfterCommit and before the apply answer, the
+// footprint parts of every owner item the import wrote as its last item's
+// Baseline, and checkpoints them (U2g, I40). It reads the parts with the
+// kind's ChangeChecker. An owner whose parts cannot be read, or a failed
+// checkpoint, leaves no baseline: the decide pass then keeps that owner
+// (final_state_not_recorded). A baseline is never recomputed at undo time.
+func (l *ImportLoop) TakeBaseline(ctx context.Context) []error {
+	refs, _, last := l.refChains()
+	var errs []error
+	var set []int
+	for _, ref := range refs {
+		i := last[ref]
+		it := l.items[i]
+		if !l.ownerKind(it.Kind) {
+			continue
+		}
+		cc, ok := l.kinds[it.Kind].(ChangeChecker)
+		if !ok {
+			continue
+		}
+		_, _, parts, err := cc.Changed(ctx, l.h, it)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("omnpkg: baseline %s: %w", it.Ref, err))
+			continue
+		}
+		l.items[i].Baseline = cloneParts(parts)
+		set = append(set, i)
+	}
+	if len(set) == 0 {
+		return errs
+	}
+	if err := l.save(); err != nil {
+		for _, i := range set {
+			l.items[i].Baseline = nil
+		}
+		errs = append(errs, fmt.Errorf("omnpkg: checkpoint baseline: %w", err))
+	}
+	return errs
+}
+
+// DecidePerson is the decide pass of person undo (U2): read-only on the
+// stores, it sets every undoable item to undo (Approved = the parts its
+// kind's ChangeChecker saw) or kept (State kept, KeptReason). The items of
+// one chain (one ref in several phases) are decided once, on the last item.
+// A change, no ChangeChecker, a missing baseline of an owner, a check error
+// or a part list over L-V means kept. Containment then keeps every owner
+// that holds a kept item (U2c). The caller persists Items() with
+// rolling_back (W7) before the act pass. The returned errors are the check
+// errors (each item is kept); KeptOwners lists the owners that are not items
+// of this loop (agents) that containment keeps.
+func (l *ImportLoop) DecidePerson(ctx context.Context) []error {
+	refs, chains, last := l.refChains()
+	var errs []error
+	total := 0
+	for _, ref := range refs {
+		it := l.items[last[ref]]
+		reason, parts, err := l.decideItem(ctx, it)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("omnpkg: decide %s: %w", ref, err))
+		}
+		if reason == "" {
+			total += len(parts)
+			if total > MaxUndoPartsPerImport {
+				reason = UndoKeptTooManyParts
+			}
+		}
+		for _, i := range chains[ref] {
+			if reason != "" {
+				l.items[i].State, l.items[i].KeptReason, l.items[i].Approved = ItemStateKept, reason, nil
+				continue
+			}
+			l.items[i].Approved = cloneParts(parts)
+		}
+	}
+	l.contain()
+	return errs
+}
+
+func (l *ImportLoop) decideItem(ctx context.Context, it JournalItem) (string, UndoParts, error) {
+	cc, ok := l.kinds[it.Kind].(ChangeChecker)
+	if !ok {
+		return UndoKeptNoChangeChecker, nil, nil
+	}
+	if l.ownerKind(it.Kind) && it.Baseline == nil {
+		return UndoKeptFinalStateMissing, nil, nil
+	}
+	changed, _, parts, err := cc.Changed(ctx, l.h, it)
+	switch {
+	case err != nil:
+		return UndoKeptChangedSinceImport, nil, err
+	case changed:
+		return UndoKeptChangedSinceImport, nil, nil
+	case len(parts) > MaxUndoPartsPerItem:
+		return UndoKeptTooManyParts, nil, nil
+	}
+	return "", parts, nil
+}
+
+// contain keeps, transitively, every owner that holds a kept item (U2c): an
+// owner that is an item of this loop and still decided undo becomes kept
+// (holds_changed_item); an owner that is not (an agent) is recorded for
+// KeptOwners.
+func (l *ImportLoop) contain() {
+	for changed := true; changed; {
+		changed = false
+		for _, it := range l.items {
+			if it.State != ItemStateKept || it.Owner == "" || it.Owner == it.Ref {
+				continue
+			}
+			if !l.hasItems(it.Owner) {
+				if _, ok := l.keptOwners[it.Owner]; !ok {
+					l.keptOwners[it.Owner] = UndoKeptHoldsChangedItem
+				}
+				continue
+			}
+			for i := range l.items {
+				if l.items[i].Ref == it.Owner && undoable(l.items[i].State) {
+					l.items[i].State, l.items[i].KeptReason, l.items[i].Approved = ItemStateKept, UndoKeptHoldsChangedItem, nil
+					changed = true
+				}
+			}
+		}
+	}
+}
+
+func (l *ImportLoop) hasItems(ref string) bool {
+	for _, it := range l.items {
+		if it.Ref == ref {
+			return true
+		}
+	}
+	return false
+}
+
+// KeptOwners is the owners that are not items of this loop (agents) that
+// person undo keeps because they hold a kept item (owner ref → reason
+// holds_changed_item). The caller must not remove them.
+func (l *ImportLoop) KeptOwners() map[string]string {
+	out := make(map[string]string, len(l.keptOwners))
+	for k, v := range l.keptOwners {
+		out[k] = v
+	}
+	return out
+}
+
+// SetUndoMarks gives the loop the journal's UndoMarks (U2f; nil for a new
+// undo) and the synced write of the whole map that Mark uses.
+func (l *ImportLoop) SetUndoMarks(marks UndoMarks, persist func(UndoMarks) error) {
+	l.marks = UndoMarks{}
+	for p, ends := range marks {
+		l.marks[p] = append([]string(nil), ends...)
+	}
+	l.persistMarks = persist
+}
+
+// UndoMarks returns a copy of the marks written so far.
+func (l *ImportLoop) UndoMarks() UndoMarks {
+	out := make(UndoMarks, len(l.marks))
+	for p, ends := range l.marks {
+		out[p] = append([]string(nil), ends...)
+	}
+	return out
+}
+
+// Guard is the person-undo guard over approved whose Mark writes into this
+// loop's marks (U2a). The caller uses it for the agents it undoes and for
+// CleanOwner of an agent.
+func (l *ImportLoop) Guard(approved UndoParts) *UndoGuard {
+	return &UndoGuard{Approved: approved, Marks: l.marks, Mark: l.mark}
+}
+
+// mark persists the marks plus ends, synced; only after the write succeeded
+// are they added to the loop's marks (U2a step 2). A failed write stops the
+// act pass (rollback_incomplete).
+func (l *ImportLoop) mark(ends map[string]string) error {
+	if l.persistMarks == nil {
+		l.markErr = errors.New("omnpkg: undo marks have no journal write")
+		return l.markErr
+	}
+	next := l.UndoMarks()
+	for p, h := range ends {
+		if !containsEnd(next[p], h) {
+			next[p] = append(next[p], h)
+		}
+	}
+	if err := l.persistMarks(next); err != nil {
+		l.markErr = fmt.Errorf("omnpkg: write undo marks: %w", err)
+		return l.markErr
+	}
+	for p, h := range ends {
+		if !containsEnd(l.marks[p], h) {
+			l.marks[p] = append(l.marks[p], h)
+		}
+	}
+	l.callMarks += len(ends)
+	return nil
+}
+
+func containsEnd(ends []string, h string) bool {
+	for _, e := range ends {
+		if e == h {
+			return true
+		}
+	}
+	return false
+}
+
+// CleanOwner runs, in kind order, the CleanOwned of every kind whose
+// OwnerTypes holds owner.Type (J2, I7), with guard (nil under
+// UndoAutomatic). It stops at the first error.
+func (l *ImportLoop) CleanOwner(ctx context.Context, owner ElementRef, ownerTarget string, guard *UndoGuard) error {
+	for _, typ := range l.kindOrder() {
+		k := l.kinds[typ]
+		c, ok := k.(OwnedCleaner)
+		if !ok || !containsEnd(k.Info().OwnerTypes, owner.Type) {
+			continue
+		}
+		if err := c.CleanOwned(ctx, l.h, owner, ownerTarget, guard); err != nil {
+			return fmt.Errorf("omnpkg: clean %s of %s:%s: %w", typ, owner.Type, owner.ID, err)
+		}
+	}
+	return nil
+}
+
+// errStopUndo ends the act pass (a failed mark or checkpoint write).
+var errStopUndo = errors.New("omnpkg: person undo stopped")
+
+// UndoPerson is the act pass of person undo (U2a, U2c, J2), after
+// DecidePerson and the rolling_back write. Newest first, every item decided
+// undo is undone with h.Run().Guard set to its guard; an owner of this loop
+// is undone after the items it owns and after its OwnedCleaners, which get
+// the owner's guard. An ErrChangedSinceApproval keeps the item
+// (changed_during_undo, or removal_interrupted when the call had already
+// marked parts), applies containment again and checkpoints before anything
+// else is removed. A failed mark or checkpoint write stops the pass (the
+// caller records rollback_incomplete); any other failure is an
+// *ItemUndoError and the item keeps its state.
+func (l *ImportLoop) UndoPerson(ctx context.Context) []error {
+	order := l.newestFirst()
+	done := map[int]bool{}
+	var errs []error
+	var walk func(i int) error
+	walk = func(i int) error {
+		if done[i] {
+			return nil
+		}
+		done[i] = true
+		if !undoable(l.items[i].State) {
+			return nil
+		}
+		ref := l.items[i].Ref
+		if l.ownsItems(ref) {
+			for _, j := range order {
+				if l.items[j].Owner == ref && l.items[j].Ref != ref {
+					if err := walk(j); err != nil {
+						return err
+					}
+				}
+			}
+			proceed, err := l.cleanForUndo(ctx, i, &errs)
+			if err != nil {
+				return err
+			}
+			if !proceed { // the owner is not removed when its cleaners failed
+				for j := range l.items {
+					if l.items[j].Ref == ref {
+						done[j] = true
+					}
+				}
+				return nil
+			}
+		}
+		for _, j := range order {
+			if l.items[j].Ref != ref || (j != i && done[j]) {
+				continue
+			}
+			done[j] = true
+			if err := l.undoGuarded(ctx, j, &errs); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for _, i := range order {
+		if err := walk(i); err != nil {
+			return append(errs, err)
+		}
+	}
+	return errs
+}
+
+func (l *ImportLoop) ownsItems(ref string) bool {
+	for _, it := range l.items {
+		if it.Owner == ref && it.Ref != ref {
+			return true
+		}
+	}
+	return false
+}
+
+// cleanForUndo runs the owner's cleaners once, before the owner's own items,
+// when the owner is still decided undo.
+// proceed is false when a cleaner failed with an error other than a late
+// change (the owner then keeps its state and is reported).
+func (l *ImportLoop) cleanForUndo(ctx context.Context, i int, errs *[]error) (proceed bool, stop error) {
+	it := l.items[i]
+	if l.cleaned[it.Ref] || !undoable(it.State) {
+		return true, nil
+	}
+	l.cleaned[it.Ref] = true
+	typ, id, _ := strings.Cut(it.Ref, ":")
+	l.callMarks = 0
+	err := l.CleanOwner(ctx, ElementRef{Type: typ, ID: id}, it.Target, l.Guard(it.Approved))
+	if l.settleUndo(i, err, false, errs) {
+		return false, errStopUndo
+	}
+	return err == nil || errors.Is(err, ErrChangedSinceApproval), nil
+}
+
+func (l *ImportLoop) undoGuarded(ctx context.Context, i int, errs *[]error) error {
+	it := l.items[i]
+	if !undoable(it.State) {
+		return nil
+	}
+	k, ok := l.kinds[it.Kind]
+	if !ok {
+		*errs = append(*errs, &ItemUndoError{Item: it, Err: fmt.Errorf("kind %q is not registered", it.Kind)})
+		return nil
+	}
+	run := l.h.Run()
+	prev := run.Guard
+	run.Guard = l.Guard(it.Approved)
+	l.callMarks = 0
+	err := k.Undo(ctx, l.h, it)
+	run.Guard = prev
+	if l.settleUndo(i, err, true, errs) {
+		return errStopUndo
+	}
+	return nil
+}
+
+// settleUndo applies the outcome of one guarded call on item i (its undo,
+// or its owner's cleaners when undone is false). Every failure is appended
+// to errs; stop reports that the act pass must end (a failed mark or
+// checkpoint write).
+func (l *ImportLoop) settleUndo(i int, err error, undone bool, errs *[]error) (stop bool) {
+	it := l.items[i]
+	if l.markErr != nil {
+		*errs = append(*errs, &ItemUndoError{Item: it, Err: l.markErr})
+		return true
+	}
+	switch {
+	case errors.Is(err, ErrChangedSinceApproval):
+		reason := UndoKeptChangedDuringUndo
+		if l.callMarks > 0 {
+			reason = UndoKeptRemovalInterrupted
+		}
+		for j := range l.items {
+			if l.items[j].Ref == it.Ref && undoable(l.items[j].State) {
+				l.items[j].State, l.items[j].KeptReason, l.items[j].Approved = ItemStateKept, reason, nil
+			}
+		}
+		l.contain()
+		if serr := l.save(); serr != nil {
+			*errs = append(*errs, fmt.Errorf("omnpkg: checkpoint kept %s: %w", it.Ref, serr))
+			return true
+		}
+		return false
+	case err != nil:
+		*errs = append(*errs, &ItemUndoError{Item: it, Err: err})
+		return false
+	case !undone:
+		return false
+	}
+	l.items[i].State = ItemStateUndone
+	if serr := l.save(); serr != nil {
+		*errs = append(*errs, fmt.Errorf("omnpkg: checkpoint after undo of %s: %w", it.Ref, serr))
+		return true
+	}
+	return false
+}
+
+func cloneParts(p UndoParts) UndoParts {
+	if p == nil {
+		return nil
+	}
+	out := make(UndoParts, len(p))
+	for k, v := range p {
+		out[k] = v
+	}
+	return out
+}

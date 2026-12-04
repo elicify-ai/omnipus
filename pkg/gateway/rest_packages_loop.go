@@ -211,6 +211,16 @@ func (k *packageKinds) afterCommit(ctx context.Context) ([]omnpkg.Warning, []err
 	return k.loop.AfterCommit(ctx)
 }
 
+// baseline records the owners' footprint parts after AfterCommit, before
+// the answer (U2g); an error leaves that owner without a baseline, which
+// person undo keeps.
+func (k *packageKinds) baseline(ctx context.Context) []error {
+	if k.empty() || k.loop == nil {
+		return nil
+	}
+	return k.loop.TakeBaseline(ctx)
+}
+
 // results is the result rows of the kinds' items, in preview order (CA
 // ruling 67), with the warnings and causes of the reporters.
 func (k *packageKinds) results(ctx context.Context) ([]omnpkg.ItemRow, []omnpkg.Warning, []error) {
