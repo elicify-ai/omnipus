@@ -14,15 +14,17 @@ package agent
 // Arrange (the real entry, both redirects): redirectOrdinarySession is the
 // production redirect path — it registers the wait (before its own Stop,
 // #2043 FR-036), its own Stop then stops the current turn, and only then the
-// wait goroutine decides the hand-over. The first redirect starts turn 1,
-// which holds inside its model call (r3StopAwareProvider). The second
-// redirect is issued on a goroutine: its registration is visible while its
-// own Stop is still blocked inside turn 1's call. The person's Stop lands in
-// exactly that window — holdPendingRedirects is a non-redirect Stop's FIRST
-// act (stop_session.go::StopSession), so it is counted on the waiting
-// redirect before any fence wait — and closing die then ends turn 1, so both
-// Stops resolve in a deterministic order: the person's Stop settles accepted,
-// the second redirect's own Stop returns, and the wait's beginHandoff sees
+// wait goroutine decides the hand-over. Turn 1 holds inside an UNCANCELLABLE
+// model call (r3StopAwareProvider ignores the call context — the head run
+// showed the redirect's own Stop hard-cancels a context-respecting call, and
+// the handover then admits the new turn before the person's Stop lands), so
+// the second redirect's own Stop stays blocked inside it and the registered
+// window stays open. The person's Stop lands in exactly that window —
+// holdPendingRedirects is a non-redirect Stop's FIRST act
+// (stop_session.go::StopSession), so it is counted on the waiting redirect
+// before any fence wait — and ending turn 1's one call then lets both Stops
+// resolve in a deterministic order: the person's Stop settles accepted, the
+// second redirect's own Stop returns, and the wait's beginHandoff sees
 // stopped and tells the chat L-6.
 //
 // Proof shape: GUARD leg — with the wait registered, the drop works before
@@ -44,38 +46,53 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
-// r3StopAwareProvider holds each call on its gate. The test ends the call
-// explicitly by closing die — what the head runs taught: a plain Stop's
-// polite cancel never reaches the provider call (RequestCancel blocks until
-// the turn actually ends), so the test ends the call itself at the moment
-// the arrange wants every blocked Stop to resolve.
+// r3StopAwareProvider holds each call on its gate and ignores the call
+// context — what the head run taught (count=2 while the person's Stop was
+// still asleep): a redirect's own Stop HARD-cancels the current turn's
+// provider call, so a context-respecting call dies instantly and the
+// handover admits the new turn long before the person's Stop lands. An
+// uncancellable call keeps turn 1 (and with it the registered window) alive
+// until the test itself ends that ONE call — each call gets its own end
+// channel (r3EndFirstCall), so ending turn 1's call cannot poison the
+// handed-over turn's own call.
 type r3StopAwareProvider struct {
 	mu       sync.Mutex
 	requests int
 	gate     chan struct{}
-	die      chan struct{}
+	ends     []chan struct{}
 }
 
 func newR3StopAwareProvider(t *testing.T, al *AgentLoop) *r3StopAwareProvider {
 	t.Helper()
-	p := &r3StopAwareProvider{gate: make(chan struct{}), die: make(chan struct{})}
+	p := &r3StopAwareProvider{gate: make(chan struct{})}
 	inst, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
 	require.True(t, ok)
 	inst.Provider = p
 	return p
 }
 
-func (p *r3StopAwareProvider) Chat(ctx context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
+func (p *r3StopAwareProvider) Chat(_ context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
 	p.mu.Lock()
 	p.requests++
+	end := make(chan struct{})
+	p.ends = append(p.ends, end)
 	p.mu.Unlock()
 	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	case <-p.gate:
 		return &providers.LLMResponse{Content: r3t1FirstAnswer}, nil
-	case <-p.die:
-		return nil, errors.New("the test ended the call so the blocked Stops can return")
+	case <-end:
+		return nil, errors.New("the test ended this call so the blocked Stops can return")
+	}
+}
+
+// r3EndFirstCall ends the OLDEST call still holding (the current turn's),
+// leaving every later call untouched.
+func (p *r3StopAwareProvider) r3EndFirstCall() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.ends) > 0 {
+		close(p.ends[0])
+		p.ends = p.ends[1:]
 	}
 }
 
@@ -146,8 +163,8 @@ func r3StopWithLingeringTurn(t *testing.T, f *addrFixture, p *r3StopAwareProvide
 		resCh <- stopErr
 	}()
 	time.Sleep(500 * time.Millisecond) // the Stop has counted itself in-flight
-	t.Logf("r3 diag: closing die at +%v", time.Since(zero))
-	close(p.die)
+	t.Logf("r3 diag: ending turn 1's call at +%v", time.Since(zero))
+	p.r3EndFirstCall()
 	return <-resCh
 }
 
