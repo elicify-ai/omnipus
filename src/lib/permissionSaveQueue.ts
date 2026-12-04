@@ -116,6 +116,14 @@ export class PermissionSaveQueue {
   loading = false
   /** Saved batches that changed a skill's permission or level (C-14 Freshness). */
   skillSaves = 0
+  /**
+   * The page save signal (spec "Page save signal"; CA ruling
+   * decisions/2026-12-04-ca-2051-s03-s68-readings.md): one announcement per
+   * click outcome, however many rows the click changed. "Saving…" while a
+   * change waits or is in flight, "Saved" once every change is acknowledged,
+   * empty after any other outcome (the rows say those with role="alert").
+   */
+  pageSignal = ''
   private waiting = new Map<string, SettingValue>()
   private sending = new Map<string, SettingValue>()
   private statuses = new Map<string, SaveStatus>()
@@ -197,6 +205,7 @@ export class PermissionSaveQueue {
       this.statuses.set(key, { kind: 'saving' })
       this.retryBatches.delete(key)
     }
+    this.pageSignal = SAVE_TEXT.saving
     this.emit()
     this.schedule()
   }
@@ -271,6 +280,8 @@ export class PermissionSaveQueue {
       this.statuses.set(key, status)
       if (retryBatch) this.retryBatches.set(key, retryBatch)
     }
+    // A change still waiting keeps the page at "Saving…" until it is answered.
+    if (this.waiting.size === 0) this.pageSignal = status.kind === 'saved' ? SAVE_TEXT.saved : ''
   }
 
   /** The fresh GET before the next PATCH (C-16). */

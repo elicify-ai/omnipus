@@ -44,16 +44,17 @@ const RETRYABLE: ReadonlySet<SaveStatus['kind']> = new Set(['refused', 'not_appl
 
 /**
  * A row's save status with its Retry, shown inside the row it belongs to.
- * Spec Accessibility, "Save signal": progress and "Saved" go to a polite
- * status region that stays mounted (so it announces its changes); a problem
- * uses role="alert".
+ * "Saving…" and "Saved" are visible text only: the page announces them once
+ * per click from its own status region (SkillsToolsPage, queue.pageSignal;
+ * CA ruling decisions/2026-12-04-ca-2051-s03-s68-readings.md), so a Set all
+ * of five rows is one announcement, not five. A problem uses role="alert".
  */
 export function SaveStatusLine({ queue, section, name }: { queue: PermissionSaveQueue; section: PermissionSection; name?: string }) {
   const status = queue.statusOf(section, name)
   const problem = status !== undefined && status.kind !== 'saving' && status.kind !== 'saved'
   return (
     <div className="flex flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-caption-size)]">
-      <span role="status" className="text-[var(--color-muted)]">{status && !problem ? statusText(status) : ''}</span>
+      <span className="text-[var(--color-muted)]">{status && !problem ? statusText(status) : ''}</span>
       {status && problem && <span role="alert" className="text-[var(--color-warning)]">{statusText(status)}</span>}
       {status && RETRYABLE.has(status.kind) && (
         <Button variant="outline" size="sm" className="h-7 pointer-coarse:min-h-[var(--target-touch-minimum)]" onClick={() => queue.retry(section, name)}>

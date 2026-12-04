@@ -3156,6 +3156,7 @@ Fixed token estimator in the Go test; every expected number is literal, never co
 ### States, phone, keyboard, wording (US-10)
 - **FR-050**: Each tab MUST show the loading, empty, error and partial states in "UI Screens and States"; no write MUST be possible while a tab is loading or failed.
 - **FR-051**: At 390 × 844 every control MUST be at least 44 × 44 px and the page MUST NOT scroll sideways; rows MUST become cards.
+  (2026-12-04, CA ruling decisions/2026-12-04-ca-2051-s03-s68-readings.md) on a touch device (pointer coarse)
 - **FR-052**: Keyboard and screen-reader behaviour MUST follow "Accessibility and Keyboard", including the focus rules for rows that leave a filtered list, using the catalogued `tabs` component for the three tabs.
 - **FR-053**: No on-screen text MUST name a retired agent, an issue number, a requirement tag or "contact support".
 
