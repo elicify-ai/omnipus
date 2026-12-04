@@ -107,6 +107,11 @@ type packageT5Seams struct {
 	// open of a watched secret file, output unchanged) so the open watcher
 	// proves it would see a leak (spec "Review never opens secret files").
 	PlanOpenSecretFile func()
+
+	// Kinds replaces omnpkg.Kinds() for the import loop (base S9), so the
+	// loop's phases, journal and undo are tested with recording kinds that
+	// are never registered. nil means the registered kinds.
+	Kinds []omnpkg.ItemKind
 }
 
 // packageT5 is the process-wide seam set. Tests must not run in parallel.
@@ -120,7 +125,16 @@ func packageSeamsBlocked() bool {
 		s.EnsureMain != nil || s.WriteWorkspace != nil || s.SaveDelegation != nil ||
 		s.AfterMembershipWrite != nil || s.PublishRename != nil || s.DiscardPending != nil ||
 		s.CreatePendingFault != "" || s.RecoveryLeave != nil || s.SyncDir != nil || s.Now != nil ||
-		s.PlanOpenSecretFile != nil
+		s.PlanOpenSecretFile != nil || s.Kinds != nil
+}
+
+// packageImportKinds is the kinds the import loop runs (packageT5.Kinds in
+// tests, otherwise every registered kind in Order).
+func packageImportKinds() []omnpkg.ItemKind {
+	if packageT5.Kinds != nil {
+		return packageT5.Kinds
+	}
+	return omnpkg.Kinds()
 }
 
 func packageNow() time.Time {

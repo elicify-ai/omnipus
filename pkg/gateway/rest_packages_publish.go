@@ -33,6 +33,7 @@ const (
 // carrying agent_count, the journal and staging finished, and 200 with the
 // created rows in manifest order.
 func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
+	p.close()
 	committedAt := packageNow().UTC()
 	p.committedAt = &committedAt
 	if err := p.journal(omnpkg.JournalCommitted); err != nil {
@@ -76,7 +77,7 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 	fields := map[string]string{
 		"outcome": "success", "package_sha256": p.packageSHA, "staging_id": p.stagingID,
 		"workspace_id": p.workspaceID, "activation": string(res.Activation),
-		"agent_count": strconv.Itoa(len(p.agents)),
+		"agent_count": strconv.Itoa(len(p.agents)), "mode": p.mode, "items": strings.Join(p.items(), ","),
 	}
 	if len(p.agents) == 1 {
 		fields["source_id"] = p.agents[0].sourceID
@@ -127,7 +128,7 @@ func (p *packageApplyRun) publishLive() bool {
 // failure is the warning main_chat_pending.
 func (p *packageApplyRun) ensureImportedMain(g *packageApplyAgent) {
 	agent := g.plan.Create.Agent
-	ws, err := readWorkspaceFile(p.a.homePath, p.workspaceID)
+	ws, err := readWorkspaceFile(p.a.homePath, g.workspaceID)
 	if err != nil {
 		p.mainChatPending(g, err)
 		return
@@ -137,9 +138,9 @@ func (p *packageApplyRun) ensureImportedMain(g *packageApplyAgent) {
 		return
 	}
 	if packageT5.EnsureMain != nil {
-		err = packageT5.EnsureMain(agent.ID, p.workspaceID)
+		err = packageT5.EnsureMain(agent.ID, g.workspaceID)
 	} else {
-		_, err = p.a.ensureMainSession(p.workspaceID, agent.ID, p.actor)
+		_, err = p.a.ensureMainSession(g.workspaceID, agent.ID, p.actor)
 	}
 	if err != nil {
 		p.mainChatPending(g, err)
@@ -174,7 +175,7 @@ func (p *packageApplyRun) fillResult(res *gen.PackageImportResult) {
 		res.Created[i].SourceId = g.sourceID
 		res.Created[i].NewId = g.id()
 		res.Created[i].Name = g.plan.Name
-		res.Created[i].WorkspaceId = p.workspaceID
+		res.Created[i].WorkspaceId = g.workspaceID
 	}
 	res.Warnings = resized(res.Warnings, len(p.warnings))
 	for i, wn := range p.warnings {
