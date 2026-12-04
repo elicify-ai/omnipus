@@ -48,13 +48,21 @@ func TestSettingsRoundSS01Accept_ToolStoresUnrelatedKeyUnderEnvironment(t *testi
 	assert.Equal(t, 8081, deps.GetCfg().Gateway.Port, "S-01: the live config takes the port")
 }
 
+// sharedLogLevelEnvRefusal pins the shared refusal sentence as a literal,
+// per the CA addendum 2026-12-04 22:00Z (coordination commit 2134c78,
+// decisions/2026-11-29-ca-1519-log-level-env-override.md): tests must not
+// read the sentence from the production constant config.LogLevelEnvRefusal —
+// an expectation read from the constant passes by construction and cannot
+// fail when the wording breaks (CHECK mutant O01 left both name rows green).
+const sharedLogLevelEnvRefusal = "The log level is set by the OMNIPUS_LOG_LEVEL environment variable, which outranks the saved setting, so nothing was saved. To change the log level, change or remove OMNIPUS_LOG_LEVEL and restart Omnipus."
+
 // TestSettingsRoundSS01Name_ToolResultCarriesTheSharedSentence closes the
 // shared-text half of RS-S01-NAME: the part of the tool result that carries
 // the shared text must itself name OMNIPUS_LOG_LEVEL (the tool adds its own
 // hint beside the text; the hint is not the shared text).
 func TestSettingsRoundSS01Name_ToolResultCarriesTheSharedSentence(t *testing.T) {
 	t.Setenv("OMNIPUS_LOG_LEVEL", "info")
-	assert.Contains(t, config.LogLevelEnvRefusal, "OMNIPUS_LOG_LEVEL",
+	assert.Contains(t, sharedLogLevelEnvRefusal, "OMNIPUS_LOG_LEVEL",
 		"S-01: the shared refusal sentence itself must name the overriding variable")
 
 	deps, path := newTestDepsWithRealSave(t)
@@ -64,7 +72,7 @@ func TestSettingsRoundSS01Name_ToolResultCarriesTheSharedSentence(t *testing.T) 
 
 	result := systools.NewConfigSetTool(deps).Execute(context.Background(), map[string]any{"key": "gateway.log_level", "value": "debug"})
 	require.True(t, result.IsError, "S-01: a changed level under the variable is refused")
-	assert.Contains(t, result.ForLLM, config.LogLevelEnvRefusal,
+	assert.Contains(t, result.ForLLM, sharedLogLevelEnvRefusal,
 		"S-01: the shared sentence appears verbatim in the result, not only a hint that names the variable")
 	assert.Contains(t, result.ForLLM, "OMNIPUS_LOG_LEVEL")
 }

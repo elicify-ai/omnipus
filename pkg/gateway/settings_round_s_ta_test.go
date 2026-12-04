@@ -201,13 +201,21 @@ func TestSettingsRoundSS01Accept_PUTWithoutLogLevelUnderEnvironmentIsStored(t *t
 	assert.Equal(t, 8081, api.agentLoop.GetConfig().Gateway.Port, "S-01: the live config takes the port")
 }
 
+// sharedLogLevelEnvRefusal pins the shared refusal sentence as a literal,
+// per the CA addendum 2026-12-04 22:00Z (coordination commit 2134c78,
+// decisions/2026-11-29-ca-1519-log-level-env-override.md): tests must not
+// read the sentence from the production constant config.LogLevelEnvRefusal —
+// an expectation read from the constant passes by construction and cannot
+// fail when the wording breaks (CHECK mutant O01 left both name rows green).
+const sharedLogLevelEnvRefusal = "The log level is set by the OMNIPUS_LOG_LEVEL environment variable, which outranks the saved setting, so nothing was saved. To change the log level, change or remove OMNIPUS_LOG_LEVEL and restart Omnipus."
+
 // TestSettingsRoundSS01Name_RefusalBodyCarriesTheSharedSentence closes the
 // shared-text half of RS-S01-NAME: the REST refusal body IS the shared
 // sentence (config.LogLevelEnvRefusal), so the sentence itself must name
 // OMNIPUS_LOG_LEVEL — the screen and the agent read "one text".
 func TestSettingsRoundSS01Name_RefusalBodyCarriesTheSharedSentence(t *testing.T) {
 	t.Setenv("OMNIPUS_LOG_LEVEL", "info")
-	assert.Contains(t, config.LogLevelEnvRefusal, "OMNIPUS_LOG_LEVEL",
+	assert.Contains(t, sharedLogLevelEnvRefusal, "OMNIPUS_LOG_LEVEL",
 		"S-01: the shared refusal sentence itself must name the overriding variable")
 
 	api := newTestRestAPIWithHome(t)
@@ -222,7 +230,7 @@ func TestSettingsRoundSS01Name_RefusalBodyCarriesTheSharedSentence(t *testing.T)
 	req.Header.Set("Content-Type", "application/json")
 	api.HandleConfig(w, req)
 	require.True(t, w.Code >= 400 && w.Code < 500, "the changed level must be refused, got %d: %s", w.Code, w.Body.String())
-	assert.Contains(t, w.Body.String(), config.LogLevelEnvRefusal,
+	assert.Contains(t, w.Body.String(), sharedLogLevelEnvRefusal,
 		"S-01: the body carries the shared sentence, not a paraphrase")
 	assert.Contains(t, w.Body.String(), "OMNIPUS_LOG_LEVEL",
 		"S-01: the body names the overriding variable")
