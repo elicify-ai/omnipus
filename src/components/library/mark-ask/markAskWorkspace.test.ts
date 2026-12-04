@@ -30,6 +30,7 @@ import { act } from 'react'
 import { submitMarkAsk } from './submitMarkAsk'
 import { sendToChat, submitDraft } from '@/lib/bound-send'
 import { aliasNewChat, getDraft, restoreIntoDraft, setDraftText, useDraftStore } from '@/store/chat/drafts'
+import { initialDraftState } from '@/store/chat/draft-state'
 import { queryClient } from '@/lib/queryClient'
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
@@ -132,6 +133,9 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     useConnectionStore.setState({ isConnected: true, connection: { send: sendFrameSpy } as never })
     useWorkspacesStore.setState({ activeWorkspaceId: null })
     mockFetchLibraryEntries.mockResolvedValue([makeEntry()])
+    // Each row starts with empty composer boxes: a row that ends with a box
+    // left unchanged (the local-refusal rows) must not seed the next row.
+    useDraftStore.setState(initialDraftState())
   })
 
   afterEach(() => {
