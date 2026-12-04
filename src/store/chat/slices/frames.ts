@@ -9,7 +9,6 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
 import { invalidateAfterAgentCreate, tasksQueryKeys } from '@/lib/api'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { logDiagnostic } from '@/lib/telemetry'
 import { normalizeTruncationReason } from '@/lib/truncation'
 import { isClearCommandText } from '@/lib/clearMarker'
@@ -1825,7 +1824,6 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // render) see the same values.
             const llmError = readLLMErrorFromFrame(frame)
             const errorEntryId = readEntryIdFromFrame(frame)
-            const verboseChatEnabled = useChatPreferencesStore.getState().verboseChatEnabled
             // D5 fix (UAT Site 3): a legacy/synthesized ErrorFrame (no typed
             // llm_error payload) falls back to the raw wire `message` for
             // display in several branches below (translatedMessage here, the
@@ -1841,12 +1839,12 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             const safeMessage = sanitizeLegacyErrorMessage(frame.message ?? '')
             // Resolve the visible message: translated code→display copy when
             // the typed payload is present, else the sanitized `frame.message`
-            // (legacy). `errorDetail` is non-undefined only when verbose is on
-            // AND detail was actually carried — the renderers key off its
-            // presence to decide whether to mount the "Technical details"
-            // disclosure.
+            // (legacy). `errorDetail` is kept whenever the frame carried a
+            // detail, at every detail level (notifications spec FR-040,
+            // §11.1/§12.1; CA ruling 096164b): the Technical details row
+            // decides at render time whether the level shows it.
             const { message: translatedMessage, detail: errorDetail } = llmError
-              ? getLLMErrorDisplay(llmError, verboseChatEnabled)
+              ? getLLMErrorDisplay(llmError, true)
               : { message: safeMessage, detail: undefined }
             // ADR-051 — live→replay dedup. If an error bubble carrying the
             // same `errorEntryId` is already in the foreground bucket (or any
