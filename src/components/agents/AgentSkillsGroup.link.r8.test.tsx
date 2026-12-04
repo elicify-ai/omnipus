@@ -52,11 +52,10 @@ describe('V-4 — a locked skill row carries the Change the global setting link 
     mountRow()
     const row = screen.getByTestId('agent-skill-row-notes-helper')
     const link = within(row).getByRole('link', { name: 'Change the global setting' })
-    expect(link).toHaveAttribute(
-      'href',
-      '/#/skills?skill=notes-helper',
+    expect(
+      link,
       'line 976: the link opens that skill row on Skills & Tools, through the hash route the app actually routes on',
-    )
+    ).toHaveAttribute('href', '/#/skills?skill=notes-helper')
   })
 
   it('control: an unlocked row (global Allow) has no lock link requirement failure', () => {
