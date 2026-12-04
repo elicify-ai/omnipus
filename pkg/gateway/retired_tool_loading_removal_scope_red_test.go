@@ -133,7 +133,7 @@ func TestStart_LeavesStoredRetiredToolLoadingKeysUnchanged(t *testing.T) {
 	al := mustAgentLoop(t, loaded, msgBus, &restMockProvider{})
 	t.Cleanup(al.Close)
 
-	// No effect (founder Q39 A, spec line 228), pinned differentially: the
+	// No effect (Chief Architect ruling /workspace/omnipus-coordination/decisions/2026-12-03-ca-1963-retired-keys.md; spec line 228), pinned differentially: the
 	// levels a start ends with are exactly the levels the same document
 	// WITHOUT the retired keys produces. The C-2 self-heal (spec line 229)
 	// legitimately fills ToolVisibility with the fresh-install starting
@@ -155,7 +155,7 @@ func TestStart_LeavesStoredRetiredToolLoadingKeysUnchanged(t *testing.T) {
 	loadedWithout, err := config.LoadConfig(controlPath)
 	require.NoError(t, err, "the control document (retired keys removed) still loads")
 	assert.Equal(t, loadedWithout.Sandbox.ToolVisibility, loaded.Sandbox.ToolVisibility,
-		"a stored retired tool-loading key has no effect on a start: the levels with the keys stored are exactly the levels without them (founder Q39 A, spec line 228; the C-2 self-heal fills the starting levels either way, spec line 229)")
+		"a stored retired tool-loading key has no effect on a start: the levels with the keys stored are exactly the levels without them (Chief Architect ruling /workspace/omnipus-coordination/decisions/2026-12-03-ca-1963-retired-keys.md; spec line 228; the C-2 self-heal fills the starting levels either way, spec line 229)")
 	var typed map[string]any
 	rawTyped, marshalErr := json.Marshal(loaded)
 	require.NoError(t, marshalErr)
@@ -178,7 +178,7 @@ func TestStart_LeavesStoredRetiredToolLoadingKeysUnchanged(t *testing.T) {
 			"tools.mcp.servers.github.deferred",
 		},
 		leaves,
-		"one start must leave the stored retired tool-loading keys in config.json unchanged (founder Q39 A, spec line 228)")
+		"one start must leave the stored retired tool-loading keys in config.json unchanged (Chief Architect ruling /workspace/omnipus-coordination/decisions/2026-12-03-ca-1963-retired-keys.md; spec line 228)")
 }
 
 func TestSettingsSave_RemovesStoredRetiredToolLoadingKeys(t *testing.T) {
