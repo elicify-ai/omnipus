@@ -95,7 +95,7 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
   // assertion depends on the value, and the numbers land in the Node-side
   // reporter output the round log keeps.
   const journeyStart = Date.now()
-  let gotoAt = -1
+  let gotoAt: number | undefined
   let firstApiAt = -1
   page.on('request', (request) => {
     if (firstApiAt === -1 && new URL(request.url()).pathname.startsWith('/api/')) {
@@ -362,7 +362,7 @@ test('preferences: the Profile section, the rows and locks, auto-save, the works
     // red8 item 5: the timing numbers, logged for the round record.
     console.log(
       `[journey-timing] first_api_after_journey_start_ms=${firstApiAt === -1 ? 'n/a' : firstApiAt - journeyStart}` +
-        ` first_api_after_goto_ms=${firstApiAt === -1 || gotoAt === -1 ? 'n/a' : firstApiAt - gotoAt}` +
+        ` first_api_after_goto_ms=${firstApiAt === -1 || gotoAt === undefined ? 'n/a' : firstApiAt - gotoAt}` +
         ` journey_total_ms=${Date.now() - journeyStart}`,
     )
   } finally {
