@@ -99,14 +99,18 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 		}
 	}, 500*time.Millisecond, 50*time.Millisecond,
 		"R3-T3: no L-6 may be sent — the redirect survived the failed acceptance")
+	// Inverse of T1: a dropped instruction is never recorded. This row's
+	// instruction is not dropped, so the admitted text is on the transcript.
+	// The first turn's answer text is not the row (be-report R3-T3: the
+	// waiting instruction runs, and no L-6 is sent).
 	entries, err := f.al.GetSessionStore().ReadTranscript(m.ID)
 	require.NoError(t, err)
 	found := false
 	for _, e := range entries {
-		if strings.Contains(e.Content, r3t1FirstAnswer) {
+		if strings.Contains(e.Content, r3t1SecondInstruction) {
 			found = true
 		}
 	}
 	require.True(t, found,
-		"R3-T3: the surviving redirect's answer is recorded like any ordinary turn")
+		"R3-T3: the waiting instruction is not dropped — it is recorded")
 }
