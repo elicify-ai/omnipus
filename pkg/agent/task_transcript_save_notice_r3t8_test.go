@@ -35,8 +35,8 @@ import (
 )
 
 func TestR3T8_LatchedTranscriptSaveFailureIsAnnouncedOnceAndNeverFailsTheRun(t *testing.T) {
-	al, tk, fr, sessionID := runExternalTaskToActive(t)
-	ts := al.getActiveTurnState(sessionID)
+	al, tk, fr, turnKey, sessionID := runExternalTaskToActive(t)
+	ts := al.getActiveTurnState(turnKey)
 	require.NotNil(t, ts, "instrument: the run's turn is still active while the driver holds")
 
 	// Latch a transcript-save failure the way a failing accounting flush
