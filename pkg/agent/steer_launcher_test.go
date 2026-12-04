@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
@@ -25,6 +26,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/stretchr/testify/require"
 )
 
 type dispatchContextProvider struct {
@@ -1176,7 +1178,7 @@ func TestLaunch_LongTaskNoLabel_SubagentStartTaskLabelSurvivesContractCap(t *tes
 
 // TestLaunch_LongExplicitLabel_SubagentStartTaskLabelClampedToWireCap:
 // issue #2094 — an explicit Launch label was stored verbatim; the
-// SubagentStartFrame contract caps task_label at 100 runes
+// SubagentStartFrame contract caps task_label at 100 UTF-16 units
 // (contracts/components/schemas/SubagentStartFrame.yaml), so the over-cap
 // record failed replay schema validation on every history read and ONE bad
 // frame failed the WHOLE page (HTTP 500 "session storage failed", forever).
@@ -1225,6 +1227,47 @@ func TestLaunch_LongExplicitLabel_SubagentStartTaskLabelClampedToWireCap(t *test
 	if frame.TaskLabel != string([]rune(longLabel)[:100]) {
 		t.Fatalf("clamp must keep the first 100 runes, got %q", frame.TaskLabel)
 	}
+}
+
+// TestClampSubagentTaskLabel_FitsUTF16UnitsAndRunes (round 1, code-review +
+// silent-failure finding 2): the browser's generated Zod schema counts
+// UTF-16 code units (z.string().max(100) reads the JavaScript string length)
+// while the server's schema counts runes — so the clamp must satisfy BOTH
+// counts at once, never splitting a surrogate pair or a rune. The literal
+// 100 is the contract cap, deliberately not the production constant.
+func TestClampSubagentTaskLabel_FitsUTF16UnitsAndRunes(t *testing.T) {
+	supp := strings.Repeat("𠮷", 175) // U+20BB7: 1 rune, 2 UTF-16 units each
+	got := ClampSubagentTaskLabel(supp)
+	require.Equal(t, strings.Repeat("𠮷", 50), got,
+		"100 supplementary characters are 200 UTF-16 units — the clamp must stop at 50 (100 units)")
+	if n := testUTF16Units(got); n > 100 {
+		t.Fatalf("clamped label = %d UTF-16 units, want <= 100 (the browser's z.string().max(100))", n)
+	}
+	if n := len([]rune(got)); n > 100 {
+		t.Fatalf("clamped label = %d runes, want <= 100 (the server schema counts runes)", n)
+	}
+	decoded := utf16.Decode(utf16.Encode([]rune(got)))
+	require.Equal(t, []rune(got), decoded, "no surrogate pair is split")
+
+	mixed := strings.Repeat("a", 50) + strings.Repeat("🎉", 100)
+	got = ClampSubagentTaskLabel(mixed)
+	require.Equal(t, strings.Repeat("a", 50)+strings.Repeat("🎉", 25), got,
+		"greedy whole-rune fill: 50 ASCII units + 25 emoji units = 100 UTF-16 units")
+	if n := testUTF16Units(got); n > 100 {
+		t.Fatalf("mixed clamped label = %d UTF-16 units, want <= 100", n)
+	}
+
+	// Exactly at the cap: unchanged.
+	require.Equal(t, strings.Repeat("a", 100), ClampSubagentTaskLabel(strings.Repeat("a", 100)))
+	require.Equal(t, strings.Repeat("𠮷", 50), ClampSubagentTaskLabel(strings.Repeat("𠮷", 50)))
+}
+
+func testUTF16Units(s string) int {
+	units := 0
+	for _, r := range s {
+		units += utf16.RuneLen(r)
+	}
+	return units
 }
 
 // TestLaunch_Steered_SeedsSnapshotIntoFirstMessage: issue #1212 — a launch

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -74,19 +75,73 @@ func historyHTTPFailure(ctx context.Context, w http.ResponseWriter, id string, e
 		if state.Message != nil && *state.Message == historyUnavailableCopy {
 			// #2094: a projection failure is not a storage failure — the
 			// storage-failure log never fires on this path, so the projection
-			// class logs its own sanitized cause (session.HistoryHealCause:
-			// mechanism text only, no paths or persisted values) or an
-			// operator is left diagnosing "invalid prepared historical frame"
-			// with nothing in the log but the storage copy's advice.
+			// failure logs its own content-free class (historyProjectionClass)
+			// or an operator is left diagnosing "history could not be loaded"
+			// with nothing in the log but the copy's advice.
 			if state.Reason != nil && *state.Reason == "projection_error" {
 				logsafeError("rest: history projection failure", "op", "read", "session_id", id,
-					"cause", session.HistoryHealCause(err))
+					"class", historyProjectionClass(err))
 			}
 			jsonErr(w, 500, historyUnavailableCopy)
 		} else {
 			jsonSessionStorageError(w, "read", id, err)
 		}
 	}
+}
+
+// historyProjectionClass reduces a projection-layer failure to one fixed,
+// content-free classification for the error log. Dependency error text is
+// never safe to log: wrapper prefixes can embed stored values (a saved
+// result's ref rides its read-error prefix, "tool_result_store: read
+// <ref>: ..."), so the output space is this function's literal set plus the
+// wire frame-type enum carried by historyFrameFormatError — no error string
+// is ever logged verbatim.
+func historyProjectionClass(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	var unavailable *session.ChatHistoryUnavailableError
+	if errors.As(err, &unavailable) && unavailable.Unwrap() != nil {
+		err = unavailable.Unwrap()
+	}
+	var projection *historyPageProjectionError
+	if errors.As(err, &projection) && projection.cause != nil {
+		err = projection.cause
+	}
+	var frameFormat *historyFrameFormatError
+	var decodeSyntax *json.SyntaxError
+	var decodeType *json.UnmarshalTypeError
+	var decodeInvalid *json.InvalidUnmarshalError
+	switch {
+	case errors.As(err, &frameFormat):
+		return frameFormat.frameType + " frame failed its format check"
+	case errors.Is(err, ErrToolResultNotFound):
+		return "stored result reference missing"
+	case errors.Is(err, ErrToolResultTooLarge):
+		return "stored result reference over the size cap"
+	case errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.As(err, &decodeSyntax) || errors.As(err, &decodeType) || errors.As(err, &decodeInvalid):
+		return "malformed frame encoding"
+	}
+	switch err.Error() {
+	// Fixed, package-local failure texts only — each is a package literal
+	// produced by errors.New in the read path.
+	case "invalid prepared media":
+		return "prepared media fact invalid"
+	case "unclassified historical frame":
+		return "unclassified historical frame"
+	case "invalid persisted result reference":
+		return "invalid persisted result reference"
+	case "result reference store unavailable":
+		return "result reference store unavailable"
+	case "history store unavailable":
+		return "history store unavailable"
+	case "message projection schema unavailable":
+		return "message projection schema unavailable"
+	case "history tool call projection mismatch":
+		return "history tool call projection mismatch"
+	}
+	return "unclassified projection failure"
 }
 func (a *restAPI) historyProjectionDeps(store *session.UnifiedStore, id string) historyPageProjectionDeps {
 	deps := historyPageProjectionDeps{ToolStore: newToolResultStore(a.homePath), TerminalAsk: loadTerminalAskRecord(store, id), MediaStore: a.agentLoop.GetMediaStore(), Home: a.homePath}

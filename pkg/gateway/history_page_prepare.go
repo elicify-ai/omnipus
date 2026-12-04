@@ -321,6 +321,18 @@ func (r *historyPageRequest) prepareGroup(ctx context.Context, p session.ChatHis
 	return out, nil
 }
 
+// historyFrameFormatError is one prepared historical frame failing its
+// format check. frameType is the frame's wire type taken from the fixed
+// names map in validateHistorySourceFrame — a wire enum value, never frame
+// content — so the projection log may name it (see historyProjectionClass).
+type historyFrameFormatError struct {
+	frameType string
+}
+
+func (e *historyFrameFormatError) Error() string {
+	return "invalid prepared historical frame"
+}
+
 func validateHistorySourceFrame(raw []byte) error {
 	var kind wsTypeOnly
 	if err := json.Unmarshal(raw, &kind); err != nil {
@@ -345,7 +357,7 @@ func validateHistorySourceFrame(raw []byte) error {
 		return nil
 	}
 	if msg, _ := validateBodyAgainstSchema(schema, raw); msg != "" {
-		return errors.New("invalid prepared historical frame")
+		return &historyFrameFormatError{frameType: kind.Type}
 	}
 	if schema == "ToolCallResultFrame" {
 		return historyFrameMarkerValid(raw)

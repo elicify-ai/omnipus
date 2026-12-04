@@ -266,15 +266,6 @@ func historyHealCause(err error, roots ...string) string {
 	return text
 }
 
-// HistoryHealCause is the sanitized-cause surface for history-failure logs
-// outside this package: mechanism text only — no paths, no persisted values,
-// whitespace collapsed, length-bounded. pkg/gateway's projection-failure log
-// uses it (#2094); the store's own heal logging reads the same sanitizer
-// through historyHealCause.
-func HistoryHealCause(err error, roots ...string) string {
-	return historyHealCause(err, roots...)
-}
-
 // historyHealCause is the store's sanitizer: it also removes every spelling
 // of the store's own data folders from free error text.
 func (us *UnifiedStore) historyHealCause(err error) string {
@@ -371,16 +362,6 @@ func historyHealCauseText(err error, roots []string) string {
 			}
 		}
 		return strings.Join(parts, "; ")
-	}
-	// A projection-typed wrapper whose Error() is only the ErrHistoryProjection
-	// sentinel carries its cause in Unwrap: render the cause, not the sentinel
-	// words — the gateway's projection-failure log reads exactly this chain
-	// (#2094), and the projection reason itself is already carried by the
-	// projection_error ChatHistoryUnavailableError case above.
-	if errors.Is(err, ErrHistoryProjection) {
-		if inner := errors.Unwrap(err); inner != nil {
-			return historyHealCauseText(inner, roots)
-		}
 	}
 	if class, ok := historyHealDecodeClass(err); ok {
 		inner := errors.Unwrap(err)

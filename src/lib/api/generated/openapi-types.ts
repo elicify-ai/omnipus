@@ -19992,7 +19992,7 @@ export interface components {
             span_id: string;
             /** @description The originating delegate or create_task tool-call id. For delegate-origin children, this is the delegate tool-call id. For create_task-origin children (task sessions), this is the create_task tool-call id (the span key for I-4). This is the span identifier used for both fronts. */
             parent_call_id: string;
-            /** @description Human-readable label for the subagent task, extracted from the spawn call's "label" or "task" parameter. The server clamps an explicit label to this 100-rune cap and shortens the task-text fallback to 60 runes, always on rune boundaries (#2094: the pre-fix writers stored an explicit over-cap label verbatim, and one such frame failed whole history pages). */
+            /** @description Human-readable label for the subagent task. On the first span, an explicit spawn-call "label" is clamped to this cap of 100 (counted as UTF-16 code units, the way browsers measure string length, and therefore at most 100 characters; a cut never splits a character or a surrogate pair); if that label is empty, the "task" text is shortened to 60 characters. A later follow-up span uses the child session's title (that label, or the task text when there was no label), shortened to 60 characters, or the word "follow-up" when the title is empty. A legacy spawn with neither label nor task uses the recorded tool name, not invented task text. A label already stored longer than this cap is shortened to the cap when the frame is read, so that one record does not fail the whole history page. */
             task_label: string;
             /** @description Agent running the sub-turn. */
             agent_id?: string;

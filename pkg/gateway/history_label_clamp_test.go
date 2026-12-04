@@ -1,7 +1,7 @@
 package gateway
 
 // Issue #2094 — a delegation whose explicit task label exceeds the
-// SubagentStartFrame wire cap (100 runes, maxLength in
+// SubagentStartFrame wire cap (100 UTF-16 units, maxLength in
 // contracts/components/schemas/SubagentStartFrame.yaml) used to be stored
 // verbatim; the over-cap record failed replay schema validation and ONE
 // invalid frame failed the WHOLE history page (HTTP 500 "session storage
@@ -42,8 +42,8 @@ func TestHistoryPage_LongStoredSubagentStartLabel_ServableSpanRow(t *testing.T) 
 	_, err = store.GetOrCreateScheduledSession(sid, "mia")
 	require.NoError(t, err)
 
-	// 175 runes past the 100-rune cap, multi-byte on purpose: a byte-wise cut
-	// would corrupt the frame mid-rune, the clamp must not.
+	// 175 characters past the 100-unit cap, multi-byte on purpose: a byte-wise
+	// cut would corrupt the frame mid-rune, the clamp must not.
 	longLabel := strings.Repeat("羽", 175)
 	childID, agentID := "child-poisoned", "mia"
 	poisoned := generated.SubagentStartFrame{
@@ -94,13 +94,69 @@ func TestHistoryPage_LongStoredSubagentStartLabel_ServableSpanRow(t *testing.T) 
 	require.NotContains(t, body, strings.Repeat("羽", 101), "no over-cap label may reach the wire")
 	require.NotContains(t, logs.String(), "history_item_placeholder",
 		"the self-healed row is served as itself — no placeholder degradation")
+	// The heal repairs the frame, so no projection failure is logged at all —
+	// and no stored label text reaches the log either way.
+	require.NotContains(t, logs.String(), longLabel, "no stored label text reaches the log")
+}
+
+// TestHistoryPage_SupplementaryLabel_WithinBothValidatorsCaps (round 1,
+// code-review + silent-failure finding 2): the browser's generated Zod
+// schema counts UTF-16 code units (z.string().max(100) reads .length), the
+// server schema counts runes. A stored label of supplementary characters
+// (each 2 UTF-16 units) must self-heal to a value BOTH validators accept —
+// at most 100 UTF-16 units and at most 100 runes, never a split surrogate.
+func TestHistoryPage_SupplementaryLabel_WithinBothValidatorsCaps(t *testing.T) {
+	work := t.TempDir()
+	sessions := filepath.Join(work, "sessions")
+	store, err := session.NewUnifiedStore(sessions)
+	require.NoError(t, err)
+	sid := "hist-label-clamp-astral"
+	_, err = store.GetOrCreateScheduledSession(sid, "mia")
+	require.NoError(t, err)
+
+	longLabel := strings.Repeat("𠮷", 175) // U+20BB7: 1 rune, 2 UTF-16 units each
+	childID, agentID := "child-astral", "mia"
+	poisoned := generated.SubagentStartFrame{
+		Type:           string(generated.WsFrameTypeSubagentStart),
+		SessionId:      sid,
+		ChildSessionId: &childID,
+		AgentId:        &agentID,
+		SpanId:         "span_call-astral",
+		ParentCallId:   "call-astral",
+		TaskLabel:      longLabel,
+	}
+	require.NoError(t, store.AppendTranscriptStrict(sid, session.TranscriptEntry{
+		ID:             "call-astral:start",
+		Type:           session.EntryTypeSystem,
+		SystemSubtype:  session.SystemSubtypeSubagentStart,
+		AgentID:        agentID,
+		Timestamp:      time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC),
+		ViewMembership: session.ViewMembershipChat,
+		SubagentStart:  &poisoned,
+	}), "seed the supplementary-character stored frame exactly as steer_frames.go wrote it")
+
+	deps := historyPageProjectionDeps{
+		ToolStore:   newToolResultStore(work),
+		TerminalAsk: loadTerminalAskRecord(store, sid),
+		Home:        work,
+	}
+	req, err := newHistoryPageRequest(sid, session.ChatHistoryPageOptions{Limit: 40, MinRows: 20}, deps)
+	require.NoError(t, err)
+	req.keep = historyKeepBody
+
+	prepared, err := req.Read(context.Background(), store)
+	require.NoError(t, err, "the stored supplementary-character label must self-heal on read")
+
+	body := string(prepared.encodedResponse)
+	require.Contains(t, body, strings.Repeat("𠮷", 50), "the served label is the 100-UTF-16-unit clamp (50 supplementary characters)")
+	require.NotContains(t, body, strings.Repeat("𠮷", 51), "no label over 100 UTF-16 units may reach the wire — z.string().max(100) would drop the frame")
 }
 
 // TestResolveTaskLabel_ExplicitLabelClampedToWireCap (issue #2094, write-side
 // twin): resolveTaskLabel reconstructs a span label on replay from a spawn
 // call's parameters; an explicit label longer than the wire cap must be
-// clamped to 100 runes on a rune boundary. The task-text fallback keeps its
-// 60-rune shortening.
+// clamped to the 100-unit cap on a rune boundary. The task-text fallback
+// keeps its 60-rune shortening.
 func TestResolveTaskLabel_ExplicitLabelClampedToWireCap(t *testing.T) {
 	long := strings.Repeat("a", 175)
 	got := resolveTaskLabel(session.ToolCall{Tool: "delegate", Parameters: map[string]any{"label": long}})
@@ -161,5 +217,11 @@ func TestHistoryProjectionFailure_ClassifiedAndCauseLogged(t *testing.T) {
 
 	require.Contains(t, w.Body.String(), historyUnavailableCopy, "the client copy is the could-not-load one")
 	require.NotContains(t, logs.String(), "session storage failure", "a projection failure must not log as a storage failure")
-	require.Contains(t, logs.String(), "invalid prepared historical frame", "the ERR names the sanitized cause")
+	// Round 1 (code-review + silent-failure findings): the log names a fixed,
+	// closed-set class — never dependency error text, whose wrapper prefixes
+	// can embed stored values (a saved result's ref rides its read error).
+	require.Contains(t, logs.String(), `class="unclassified projection failure"`,
+		"unrecognized cause text logs the generic class, never the text itself")
+	require.NotContains(t, logs.String(), "invalid prepared historical frame",
+		"the cause text itself is never logged")
 }

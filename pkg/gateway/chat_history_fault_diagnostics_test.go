@@ -19,7 +19,7 @@ import (
 // consumed from declaration commit688a866136c003ff41ec5be5aeb87cdd7b04f2ff.
 // The nil declaration is not implementation: real placement, validators and
 // endpoint classification remain GREEN deliverables. No hook returns an error.
-func pagingPreparedFaultDiagnostic(t *testing.T, point, outcome string, wantError error) {
+func pagingPreparedFaultDiagnostic(t *testing.T, point, outcome string, wantError error, wantMessage string) {
 	t.Helper()
 	api, cleanup := newTestRestAPI(t)
 	defer cleanup()
@@ -91,7 +91,10 @@ func pagingPreparedFaultDiagnostic(t *testing.T, point, outcome string, wantErro
 	require.Equal(t, http.StatusInternalServerError, response.Code, "never success/partial content/caller400")
 	var failure generated.ErrorResponse
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &failure))
-	require.Equal(t, generated.ErrorResponse{Error: "This session could not be read because session storage failed. Check disk space and permissions, then retry. Details are in the server log."}, failure, "D11 retains C6's fixed read failure copy")
+	// The fixed refusal copy is per-fault-class (#2094): a projection-layer
+	// fault is not a storage failure, so it carries the could-not-load copy;
+	// the protocol fault keeps C6's storage copy.
+	require.Equal(t, generated.ErrorResponse{Error: wantMessage}, failure, "the fixed refusal copy for this fault class")
 	var fields map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &fields))
 	keys := make([]string, 0, len(fields))
@@ -111,9 +114,11 @@ func pagingPreparedFaultDiagnostic(t *testing.T, point, outcome string, wantErro
 }
 
 func TestHistoryPageDiagnostics_RealWeightFaultIsProjectionError(t *testing.T) {
-	pagingPreparedFaultDiagnostic(t, "after_weigh", "projection_error", session.ErrHistoryProjection)
+	// #2094: projection_error carries the could-not-load copy, not the
+	// storage copy — a projection fault is not a disk/permission problem.
+	pagingPreparedFaultDiagnostic(t, "after_weigh", "projection_error", session.ErrHistoryProjection, historyUnavailableCopy)
 }
 
 func TestHistoryPageDiagnostics_RealCarrierFaultIsProtocol(t *testing.T) {
-	pagingPreparedFaultDiagnostic(t, "before_carrier_validate", "protocol", errHistoryPageProtocol)
+	pagingPreparedFaultDiagnostic(t, "before_carrier_validate", "protocol", errHistoryPageProtocol, historyStorageCopy)
 }
