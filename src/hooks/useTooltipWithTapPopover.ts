@@ -24,11 +24,23 @@ export const TAP_DETAILS_POPOVER_CLASS =
  * Spread `tooltip` on `<Tooltip>`, `popover` on `<Popover>`, and
  * `popoverContent` on `<PopoverContent>`.
  */
+/**
+ * The popover keeps the same gutter from the screen edge as the tooltip it
+ * stands in for: the `--space-2` token (`TooltipContent` collisionPadding).
+ * Radix takes a number, so the token's value is read from the page.
+ */
+function screenGutter(): number {
+  if (typeof document === 'undefined') return 0
+  const value = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--space-2'))
+  return Number.isFinite(value) ? value : 0
+}
+
 export function useTooltipWithTapPopover() {
   const [tooltipOpen, setTooltipOpen] = useState(false)
   const [popoverOpen, setPopoverOpen] = useState(false)
   const suppressTooltipRef = useRef(false)
   const releaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [collisionPadding] = useState(screenGutter)
 
   useEffect(
     () => () => {
@@ -62,6 +74,6 @@ export function useTooltipWithTapPopover() {
   return {
     tooltip: { open: tooltipOpen && !popoverOpen, onOpenChange: onTooltipOpenChange },
     popover: { open: popoverOpen, onOpenChange: onPopoverOpenChange },
-    popoverContent: { onCloseAutoFocus },
+    popoverContent: { onCloseAutoFocus, collisionPadding },
   }
 }
