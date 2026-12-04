@@ -508,7 +508,8 @@ var rowMembers = []string{
 	"proposed_name", "final_name", "renamed", "new_id", "workspace_id", "target_id",
 	"target_name", "target_choices", "bytes", "files", "file_count", "counts", "details",
 	"required_by", "requires", "secret_names", "address_check", "open_target",
-	"exclude_effect", // r3 I18
+	"exclude_effect",                // r3 I18
+	"overwrites", "overwrite_count", // CA rulings 65 and 66, decisions/2026-12-03-ca-1094-b3-b5-rulings.md (coordination repo)
 }
 
 func checkGeneratedGo(t *testing.T) {
@@ -657,7 +658,22 @@ func checkGeneratedTS(t *testing.T) {
 	requireTSMembers(t, tsBlock(t, src, "PackageCatalog"), "PackageCatalog", "default_types", "root_eligible", "include_option", "default_on")
 	require.Contains(t, src, "getPackageImport", "I33 readback operationId")
 	require.Contains(t, src, "insufficient_disk", "I34 code in the error text")
-	require.Contains(t, src, "reauth_required", "I27 code in the error text")
+	// Declared inversion of the I27 check, CA rulings 64 and 64a
+	// (decisions/2026-12-03-ca-1094-b3-b5-rulings.md) on the founder's Q2 A
+	// (decisions/2026-12-04-founder-nine-topics-and-export-q1-q2.md, both in
+	// the coordination repo): no password on apply or undo. The package error
+	// text and the apply and undo route texts no longer name reauth_required
+	// or X-Reauth-Token.
+	// Scoped to those blocks only, because other routes still use the token.
+	for _, b := range []string{"ErrorResponse", `"/packages/import/{staging_id}/apply"`, "applyPackageImport",
+		`"/packages/import/{staging_id}/undo"`, "undoPackageImport"} {
+		block := tsBlock(t, src, b)
+		require.NotContains(t, block, "reauth_required", "ruling 64: %s names no password code", b)
+		require.NotContains(t, block, "X-Reauth-Token", "ruling 64: %s names no password header", b)
+	}
+	for _, b := range []string{`"/packages/import/{staging_id}/apply"`, `"/packages/import/{staging_id}/undo"`} {
+		require.Contains(t, tsBlock(t, src, b), "No password is asked (founder, 4 Dec 2026)", "ruling 64a route text in %s", b)
+	}
 	require.Contains(t, strings.ToLower(src), "may now be the imported version", "Q-BASE-E result line")
 }
 
