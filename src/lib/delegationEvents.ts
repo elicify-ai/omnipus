@@ -256,15 +256,29 @@ function callError(call: ToolCall): string | undefined {
   return typeof call.error === 'string' && call.error.trim() !== '' ? call.error.trim() : undefined
 }
 
+/**
+ * A saved history page carries a tool result as `{ error, text }` — the text
+ * is what the live frame carried bare (#2059 VA-01c: after a reload the
+ * refusal lost its reason because the envelope, not its text, was parsed).
+ * Anything else passes through unchanged.
+ */
+function savedResultText(result: unknown): unknown {
+  if (!result || typeof result !== 'object' || Array.isArray(result)) return result
+  const record = result as Record<string, unknown>
+  const envelope = typeof record.text === 'string' && Object.keys(record).every((key) => key === 'text' || key === 'error')
+  return envelope ? record.text : result
+}
+
 function refusalReason(call: ToolCall): string | undefined {
-  const json = parseLeadingJson(call.result)
+  const result = savedResultText(call.result)
+  const json = parseLeadingJson(result)
   const code = json?.error
   if (code === 'delegation_denied' || code === 'skill_not_found' || code === 'skill_not_granted') {
     // A denial payload with neither reason nor message still has the frame's
     // error string (pkg/gateway/websocket_forward_hub.go::hubToolExecEnd).
     return jsonString(json, 'reason') ?? jsonString(json, 'message') ?? callError(call)
   }
-  if (typeof call.result === 'string' && call.result.trim() !== '') return call.result.trim()
+  if (typeof result === 'string' && result.trim() !== '') return result.trim()
   return callError(call)
 }
 
