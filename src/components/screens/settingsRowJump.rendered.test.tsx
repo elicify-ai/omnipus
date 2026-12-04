@@ -270,6 +270,32 @@ vi.mock('@/lib/api', async (importOriginal) => {
       memory_entry_count: 5,
       warnings: [],
     })),
+    // FR-103's Sign-in section: the list read (C-1 wire shape, exactly the
+    // seven properties per row, current first). Without it the section never
+    // reaches its loaded state and neither indexed sign-in row renders.
+    listBrowserSessions: vi.fn(async () => ({
+      max_sessions: 10,
+      sessions: [
+        {
+          id: 'AAAAAAAAAAAAAAAA',
+          label: 'Chrome on macOS',
+          device_kind: 'desktop',
+          signed_in_at: new Date().toISOString(),
+          last_used_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          current: true,
+        },
+        {
+          id: 'BBBBBBBBBBBBBBBB',
+          label: 'Safari on iPadOS',
+          device_kind: 'tablet',
+          signed_in_at: new Date().toISOString(),
+          last_used_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          current: false,
+        },
+      ],
+    })),
   }
 })
 
@@ -424,6 +450,10 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'keep-memory-for': ['Keep memory for'],
   'clear-all-chat-history': ['Clear all chat history'],
   version: ['Version'],
+  // FR-103 (signed-in-browsers spec): the list card's own heading row and the
+  // bulk control (exact accessible name carries the ellipsis).
+  'signed-in-browsers': ['Signed-in browsers'],
+  'sign-out-other-browsers': ['Sign out other browsers…'],
 }
 
 /**
@@ -526,6 +556,10 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'recap-limits': 'name-line', // row 71: the collapsed group's own name
   'summarization-model': 'name-line', // row 69: the row's own name line
   'how-long-memory-is-kept': 'name-line', // rows 61/72/73; spec:399: the row's own name line
+  // FR-103: the list card's own heading row; the bulk control (exact-name
+  // match, ellipsis carried by the button's accessible name).
+  'signed-in-browsers': 'heading',
+  'sign-out-other-browsers': 'control',
 }
 
 /** Missing or invalid metadata is an assertion failure, never an omitted witness leg (R11-01). */
