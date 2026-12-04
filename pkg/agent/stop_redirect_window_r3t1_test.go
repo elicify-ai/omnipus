@@ -58,8 +58,9 @@ import (
 type r3StopAwareProvider struct {
 	mu       sync.Mutex
 	requests int
-	gate     chan struct{}
-	ends     []chan struct{}
+	gate     chan struct{}   // closed = the CURRENT holders answer; open() swaps a fresh one in
+	ends     []chan struct{} // ends[i] ends call i (nil once used)
+	cancels  []chan struct{} // cancels[i] closes when call i's context was cancelled
 }
 
 func newR3StopAwareProvider(t *testing.T, al *AgentLoop) *r3StopAwareProvider {
@@ -71,34 +72,67 @@ func newR3StopAwareProvider(t *testing.T, al *AgentLoop) *r3StopAwareProvider {
 	return p
 }
 
-func (p *r3StopAwareProvider) Chat(_ context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
+func (p *r3StopAwareProvider) Chat(ctx context.Context, _ []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
 	p.mu.Lock()
+	i := p.requests
 	p.requests++
 	end := make(chan struct{})
+	cancelled := make(chan struct{})
 	p.ends = append(p.ends, end)
+	p.cancels = append(p.cancels, cancelled)
+	gate := p.gate
 	p.mu.Unlock()
+	if done := ctx.Done(); done != nil {
+		go func() { <-done; close(cancelled) }()
+	}
 	select {
-	case <-p.gate:
+	case <-gate:
 		return &providers.LLMResponse{Content: r3t1FirstAnswer}, nil
 	case <-end:
-		return nil, errors.New("the test ended this call so the blocked Stops can return")
+		// context.Canceled, not a plain error: a canceled call classifies as
+		// stopped and is not retried, so ending one call cannot spawn retry
+		// calls that would pollute the request count.
+		return nil, context.Canceled
 	}
 }
 
-// r3EndFirstCall ends the OLDEST call still holding (the current turn's),
-// leaving every later call untouched.
-func (p *r3StopAwareProvider) r3EndFirstCall() {
+// r3EndCall ends the numbered call (0 = the first turn's), leaving every
+// other call untouched. Idempotent.
+func (p *r3StopAwareProvider) r3EndCall(i int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.ends) > 0 {
-		close(p.ends[0])
-		p.ends = p.ends[1:]
+	if i < len(p.ends) && p.ends[i] != nil {
+		close(p.ends[i])
+		p.ends[i] = nil
+	}
+}
+
+// r3CallCancelled reports whether the numbered call's context was cancelled
+// (a Stop's cancel reached that call, whether or not the call honours it).
+func (p *r3StopAwareProvider) r3CallCancelled(i int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if i >= len(p.cancels) {
+		return false
+	}
+	select {
+	case <-p.cancels[i]:
+		return true
+	default:
+		return false
 	}
 }
 
 func (p *r3StopAwareProvider) GetDefaultModel() string { return "stopaware-1931" }
 
-func (p *r3StopAwareProvider) open() { close(p.gate) }
+// open answers every call holding on the current gate and installs a fresh
+// gate, so turns admitted AFTER the answer hold again.
+func (p *r3StopAwareProvider) open() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	close(p.gate)
+	p.gate = make(chan struct{})
+}
 
 func (p *r3StopAwareProvider) count() int {
 	p.mu.Lock()
@@ -148,11 +182,13 @@ func r3AwaitRedirectOutcome(t *testing.T, errCh <-chan error) {
 	}
 }
 
-// r3StopWithLingeringTurn fires the person's Stop while turn 1 still runs,
-// gives it time to register itself on the waiting redirect (holdPending
-// Redirects is the Stop's first act), then ends the provider call so every
-// blocked cancel returns. Returns the Stop's error.
-func r3StopWithLingeringTurn(t *testing.T, f *addrFixture, p *r3StopAwareProvider, m *session.UnifiedMeta, personID string, zero time.Time) error {
+// r3PressStopWhileTheTurnLives fires the person's Stop while the current
+// turn still holds and returns a channel carrying its error; the test
+// decides when (and whether) the call is ended. The 500ms settle is the
+// holdPendingRedirects window: it is a non-redirect Stop's FIRST act
+// (stop_session.go::StopSession), so the Stop has counted itself in-flight
+// on the waiting redirect before anything else moves.
+func r3PressStopWhileTheTurnLives(t *testing.T, f *addrFixture, m *session.UnifiedMeta, personID string, zero time.Time) <-chan error {
 	resCh := make(chan error, 1)
 	go func() {
 		_, stopErr := f.al.StopSession(context.Background(), StopRequest{
@@ -163,9 +199,29 @@ func r3StopWithLingeringTurn(t *testing.T, f *addrFixture, p *r3StopAwareProvide
 		resCh <- stopErr
 	}()
 	time.Sleep(500 * time.Millisecond) // the Stop has counted itself in-flight
+	return resCh
+}
+
+// r3AwaitStopResult reads the press's outcome with a bounded wait.
+func r3AwaitStopResult(t *testing.T, resCh <-chan error, what string) {
+	t.Helper()
+	select {
+	case err := <-resCh:
+		require.NoError(t, err, what)
+	case <-time.After(15 * time.Second):
+		t.Fatal("r3: the person's Stop never returned: " + what)
+	}
+}
+
+// r3StopWithLingeringTurn presses the person's Stop and then ends turn 1's
+// one call, so every blocked cancel returns in a deterministic order.
+func r3StopWithLingeringTurn(t *testing.T, f *addrFixture, p *r3StopAwareProvider, m *session.UnifiedMeta, personID string, zero time.Time) error {
+	resCh := r3PressStopWhileTheTurnLives(t, f, m, personID, zero)
 	t.Logf("r3 diag: ending turn 1's call at +%v", time.Since(zero))
-	p.r3EndFirstCall()
-	return <-resCh
+	p.r3EndCall(0)
+	err := <-resCh
+	require.NoError(t, err, "r3: the person's Stop is accepted")
+	return err
 }
 
 const (
