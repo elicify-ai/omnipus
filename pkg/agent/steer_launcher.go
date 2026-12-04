@@ -348,7 +348,8 @@ func ClampSubagentTaskLabel(label string) string {
 // from the persisted transcript on replay: an explicit label is clamped to
 // the wire cap (MaxSubagentTaskLabelUnits, #2094 — it used to be used as-is
 // and the over-cap record failed every later history read); the task-text
-// fallback is truncated to 60 RUNES.
+// fallback (also the follow-up title, via ensureFollowUpSpanStart) is
+// truncated to 60 RUNES and then clamped to the same wire cap.
 //
 // Fix for the "no row appears until reload" defect (reviewer finding,
 // 2026-09-24): the deleted subturn.go used to truncate this fallback; the
@@ -370,9 +371,15 @@ func subagentSpanTaskLabel(label, task string) string {
 	}
 	runes := []rune(task)
 	if len(runes) > 60 {
-		return string(runes[:60])
+		runes = runes[:60]
 	}
-	return task
+	// The fallback keeps its 60-rune display policy, then meets the same wire
+	// cap as the explicit label: 60 supplementary characters are 120 UTF-16
+	// units and the browser's z.string().max(100) drops the live frame above
+	// 100 units (#2094 round 2). Covers the no-label launch AND the follow-up
+	// span (ensureFollowUpSpanStart resolves its label through this fallback
+	// with the child's full stored title).
+	return ClampSubagentTaskLabel(string(runes))
 }
 
 // publishSteeredLaunch preserves the subagent span event while the old

@@ -21,6 +21,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -169,6 +170,44 @@ func TestResolveTaskLabel_ExplicitLabelClampedToWireCap(t *testing.T) {
 
 	got = resolveTaskLabel(session.ToolCall{Tool: "delegate", Parameters: map[string]any{"task": long}})
 	require.Equal(t, strings.Repeat("a", 60), got, "the task-text fallback keeps its 60-rune shortening")
+}
+
+// TestResolveTaskLabel_TaskFallbackFitsUTF16UnitsAndRunes (review round 2,
+// R2-1/F2): the replay task fallback is cut to 60 runes — but 60
+// supplementary characters are 120 UTF-16 code units, and the browser's
+// z.string().max(100) counts UTF-16 units, so the reconstructed live frame
+// is dropped client-side. The fallback must satisfy the same wire cap as the
+// explicit label: at most 100 UTF-16 units AND at most 100 runes, on a
+// whole-rune cut.
+func TestResolveTaskLabel_TaskFallbackFitsUTF16UnitsAndRunes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		taskRunes int
+	}{
+		{"60_supplementary_run_is_120_units", 60},
+		{"51_supplementary_run_is_102_units", 51},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := strings.Repeat("𠮷", tc.taskRunes) // U+20BB7: 1 rune, 2 UTF-16 units each
+			got := resolveTaskLabel(session.ToolCall{Tool: "delegate", Parameters: map[string]any{"task": task}})
+			require.LessOrEqual(t, labelUTF16Units(got), 100, "the reconstructed label fits the browser's UTF-16 count")
+			require.LessOrEqual(t, len([]rune(got)), 100, "the reconstructed label fits the server's rune count")
+			require.Equal(t, strings.Repeat("𠮷", 50), got,
+				"the 60-rune fallback is then cut to 100 UTF-16 units (50 whole supplementary characters)")
+			require.Equal(t, []rune(got), utf16.Decode(utf16.Encode([]rune(got))), "no surrogate pair is split")
+		})
+	}
+	// At or under the bound the fallback is unchanged.
+	require.Equal(t, strings.Repeat("𠮷", 50),
+		resolveTaskLabel(session.ToolCall{Tool: "delegate", Parameters: map[string]any{"task": strings.Repeat("𠮷", 50)}}),
+		"50 supplementary characters are exactly 100 UTF-16 units — kept whole")
+}
+
+// labelUTF16Units counts UTF-16 code units the way the browser's
+// z.string().max(100) does (JavaScript string length): one unit per BMP
+// rune, two per supplementary rune.
+func labelUTF16Units(s string) int {
+	return len(utf16.Encode([]rune(s)))
 }
 
 // TestHistoryProjectionFailure_ClassifiedAndCauseLogged (issue #2094 RED-3):

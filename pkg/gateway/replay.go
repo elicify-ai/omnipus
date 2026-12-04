@@ -1899,7 +1899,9 @@ func parseRetryAfterSeconds(content string) *float64 {
 // resolveTaskLabel extracts the task label from a spawn tool call's parameters.
 // Prefers Parameters["label"], clamped to the SubagentStartFrame wire cap
 // (agent.ClampSubagentTaskLabel, #2094); falls back to Parameters["task"]
-// truncated at 60 runes. A legacy call without either uses its recorded tool
+// truncated at 60 runes and clamped to the same wire cap (60 supplementary
+// runes are 120 UTF-16 units — the browser's z.string().max(100) drops the
+// frame above 100). A legacy call without either uses its recorded tool
 // name as a display label, not invented task text; generated span starts
 // require a nonempty label.
 func resolveTaskLabel(tc session.ToolCall) string {
@@ -1912,10 +1914,14 @@ func resolveTaskLabel(tc session.ToolCall) string {
 	if task, ok := tc.Parameters["task"].(string); ok {
 		runes := []rune(task)
 		if len(runes) > 60 {
-			return string(runes[:60])
+			runes = runes[:60]
 		}
 		if task != "" {
-			return task
+			// The fallback keeps its 60-rune display policy, then meets the
+			// same wire cap as the explicit label: 60 supplementary
+			// characters are 120 UTF-16 units and the browser drops the live
+			// frame above 100 (#2094 round 2).
+			return agent.ClampSubagentTaskLabel(string(runes))
 		}
 	}
 	return tc.Tool

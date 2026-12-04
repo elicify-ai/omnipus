@@ -48,18 +48,19 @@ properties:
     minLength: 1
     maxLength: 100
     description: >
-      Human-readable label for the subagent task. On the first span, an
-      explicit spawn-call "label" is clamped to this cap of 100 (counted as
-      UTF-16 code units, the way browsers measure string length, and
-      therefore at most 100 characters; a cut never splits a character or a
-      surrogate pair); if that label is empty, the "task" text is shortened
-      to 60 characters. A later follow-up span uses the child session's
-      title (that label, or the task text when there was no label),
-      shortened to 60 characters, or the word "follow-up" when the title is
-      empty. A legacy spawn with neither label nor task uses the recorded
-      tool name, not invented task text. A label already stored longer than
-      this cap is shortened to the cap when the frame is read, so that one
-      record does not fail the whole history page.
+      Human-readable label for the subagent task. Every resolved label meets
+      this cap of 100, counted as UTF-16 code units (the way browsers measure
+      string length) and therefore at most 100 characters; a cut never splits
+      a character or a surrogate pair. On the first span, an explicit
+      spawn-call "label" is clamped to the cap; if that label is empty, the
+      "task" text is shortened to 60 characters and then clamped the same
+      way. A later follow-up span uses the child session's title (that
+      label, or the task text when there was no label), shortened to 60
+      characters and clamped the same way, or the word "follow-up" when the
+      title is empty. A legacy spawn with neither label nor task uses the
+      recorded tool name, not invented task text. A label already stored
+      longer than this cap is shortened to the cap when the frame is read,
+      so that one record does not fail the whole history page.
   agent_id:
     type: string
     description: Agent running the sub-turn.

@@ -5,6 +5,14 @@ package gateway
 // ref rides its read-error prefix ("tool_result_store: read <ref>: ..."),
 // so the log's cause is a fixed, closed-set classification — never
 // dependency error text.
+//
+// Round 2 (pr-test-analyzer F3): the two failing-reference shapes get their
+// own subtests. prepareGroup returns on the FIRST preparation error, so one
+// entry carrying both refs exercises only the first: a future change could
+// scrub the directory-read error while leaking the ref through the
+// differently wrapped filename-too-long error and this test would stay
+// green. Each subtest below runs its own session, its own single failing
+// reference and its own captured production-chain log.
 
 import (
 	"bytes"
@@ -25,59 +33,71 @@ import (
 // TestHistoryProjectionLog_NeverCarriesStoredValues: a stored _ref result
 // whose read fails must fail the page with projection_error, and the
 // error-level log must name a safe classification — the stored ref (a
-// synthetic canary, short and overlong) appears in no log line.
+// synthetic canary) appears in no log line. Each failing-reference shape is
+// exercised on its own, because preparation stops at the first error.
 func TestHistoryProjectionLog_NeverCarriesStoredValues(t *testing.T) {
 	work := t.TempDir()
-	sessions := filepath.Join(work, "sessions")
-	store, err := session.NewUnifiedStore(sessions)
-	require.NoError(t, err)
-	sid := "hist-canary-leak"
-	_, err = store.GetOrCreateScheduledSession(sid, "mia")
-	require.NoError(t, err)
 
-	shortCanary := "PRIVATE_RECORD_CANARY"
-	longCanary := "PRIVATE_RECORD_CANARY_OVERLONG_" + strings.Repeat("x", 300)
-	resultsDir := filepath.Join(work, "tool_results", sid)
-	require.NoError(t, os.MkdirAll(resultsDir, 0o755))
-	// The short canary fails as a directory at the ref's path: the open
-	// succeeds, the read fails, and readByRef copies the stored ref into its
-	// error prefix — deterministic on every supported platform, no permission
-	// tricks. The overlong canary needs no fixture at all: its own name
-	// exceeds the filesystem's per-file limit, so the open itself fails and
-	// readByRef wraps that error with the stored ref verbatim — the exact
-	// production path an oversized saved ref takes.
-	require.NoError(t, os.Mkdir(filepath.Join(resultsDir, shortCanary+".json"), 0o755))
-	require.NoError(t, store.AppendTranscriptStrict(sid, session.TranscriptEntry{
-		ID: "canary-row", Role: "user", Content: "row with stored refs", AgentID: "mia",
-		Timestamp:      time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC),
-		ViewMembership: session.ViewMembershipChat,
-		ToolCalls: []session.ToolCall{
-			{ID: "call-canary-1", Tool: "read_result", Status: "success", Result: map[string]any{"_ref": true, "ref": shortCanary}},
-			{ID: "call-canary-2", Tool: "read_result", Status: "success", Result: map[string]any{"_ref": true, "ref": longCanary}},
-		},
-	}), "seed stored _ref results whose refs are the canaries")
+	for _, tc := range []struct {
+		name string
+		ref  string
+		// fixtureDir, when true, creates a DIRECTORY at the ref's path: the
+		// open succeeds, the read fails with "is a directory", and readByRef
+		// copies the stored ref into its error prefix — deterministic on
+		// every supported platform, no permission tricks. When false, no
+		// fixture is created and the ref's own name exceeds the filesystem's
+		// per-file limit, so the OPEN fails and readByRef wraps that error
+		// with the stored ref verbatim — the exact production path an
+		// oversized saved ref takes.
+		fixtureDir bool
+	}{
+		{name: "short_ref_failing_read", ref: "PRIVATE_RECORD_CANARY", fixtureDir: true},
+		{name: "overlong_ref_failing_open", ref: "PRIVATE_RECORD_CANARY_OVERLONG_" + strings.Repeat("x", 300), fixtureDir: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sessions := filepath.Join(work, "sessions-"+tc.name)
+			store, err := session.NewUnifiedStore(sessions)
+			require.NoError(t, err)
+			sid := "hist-canary-leak-" + tc.name
+			_, err = store.GetOrCreateScheduledSession(sid, "mia")
+			require.NoError(t, err)
 
-	deps := historyPageProjectionDeps{ToolStore: newToolResultStore(work), TerminalAsk: loadTerminalAskRecord(store, sid), Home: work}
-	req, err := newHistoryPageRequest(sid, session.ChatHistoryPageOptions{Limit: 40, MinRows: 20}, deps)
-	require.NoError(t, err)
-	req.keep = historyKeepBody
+			if tc.fixtureDir {
+				resultsDir := filepath.Join(work, "tool_results", sid)
+				require.NoError(t, os.MkdirAll(resultsDir, 0o755))
+				require.NoError(t, os.Mkdir(filepath.Join(resultsDir, tc.ref+".json"), 0o755))
+			}
+			require.NoError(t, store.AppendTranscriptStrict(sid, session.TranscriptEntry{
+				ID: "canary-row", Role: "user", Content: "row with a stored ref", AgentID: "mia",
+				Timestamp:      time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC),
+				ViewMembership: session.ViewMembershipChat,
+				ToolCalls: []session.ToolCall{
+					{ID: "call-canary-1", Tool: "read_result", Status: "success", Result: map[string]any{"_ref": true, "ref": tc.ref}},
+				},
+			}), "seed one stored _ref result whose ref is the canary")
 
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
+			deps := historyPageProjectionDeps{ToolStore: newToolResultStore(work), TerminalAsk: loadTerminalAskRecord(store, sid), Home: work}
+			req, err := newHistoryPageRequest(sid, session.ChatHistoryPageOptions{Limit: 40, MinRows: 20}, deps)
+			require.NoError(t, err)
+			req.keep = historyKeepBody
 
-	_, err = req.Read(context.Background(), store)
-	require.Error(t, err, "the unreadable stored refs must fail the page preparation")
-	var unavailable *session.ChatHistoryUnavailableError
-	require.ErrorAs(t, err, &unavailable, "the production wrap for a projection-layer failure")
-	require.Equal(t, "projection_error", unavailable.Reason)
+			var logs bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+			t.Cleanup(func() { slog.SetDefault(previous) })
 
-	historyHTTPFailure(context.Background(), httptest.NewRecorder(), sid, err)
+			_, err = req.Read(context.Background(), store)
+			require.Error(t, err, "the unreadable stored ref must fail the page preparation")
+			var unavailable *session.ChatHistoryUnavailableError
+			require.ErrorAs(t, err, &unavailable, "the production wrap for a projection-layer failure")
+			require.Equal(t, "projection_error", unavailable.Reason)
 
-	require.Contains(t, logs.String(), "rest: history projection failure", "the projection ERR is written")
-	require.NotContains(t, logs.String(), shortCanary, "the stored short canary must appear in no log line")
-	require.NotContains(t, logs.String(), longCanary, "the stored overlong canary must appear in no log line")
+			historyHTTPFailure(context.Background(), httptest.NewRecorder(), sid, err)
+
+			require.Contains(t, logs.String(), "rest: history projection failure", "the projection ERR is written")
+			require.NotContains(t, logs.String(), tc.ref, "the stored ref must appear in no log line")
+		})
+	}
 }
 
 // TestHistoryProjectionLog_FormatCheckClassNamesFrameType: a stored frame the

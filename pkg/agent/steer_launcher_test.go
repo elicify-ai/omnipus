@@ -1176,6 +1176,81 @@ func TestLaunch_LongTaskNoLabel_SubagentStartTaskLabelSurvivesContractCap(t *tes
 	}
 }
 
+// TestLaunch_NoLabel_SupplementaryTaskLabelFitsUTF16UnitsAndRunes (review
+// round 2, R2-1/F2): the no-label task fallback is cut to 60 runes — but 60
+// supplementary characters are 120 UTF-16 code units, and the browser's
+// z.string().max(100) counts UTF-16 units, so the LIVE subagent_start frame
+// is dropped client-side and the helper row never appears. The fallback must
+// satisfy the same wire cap as the explicit label: at most 100 UTF-16 units
+// AND at most 100 runes, on a whole-rune cut. The stored task text itself is
+// untouched — only the frame's display label is bounded.
+func TestLaunch_NoLabel_SupplementaryTaskLabelFitsUTF16UnitsAndRunes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		taskRunes int
+	}{
+		{"60_supplementary_run_is_120_units", 60},
+		{"51_supplementary_run_is_102_units", 51},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			al, cleanup := newSteerAL(t)
+			defer cleanup()
+			l := NewSteerLauncher(al)
+			steerer := newTestSteeringSession(t, al, "ws-1")
+
+			task := strings.Repeat("𠮷", tc.taskRunes) // U+20BB7: 1 rune, 2 UTF-16 units each
+			res, err := l.Launch(context.Background(), steer.LaunchRequest{
+				SteeringSessionID: steerer,
+				TargetAgentID:     testDefaultAgentID,
+				Task:              task, // no Label: the task-text fallback resolves the label
+				Origin:            steer.Origin{Kind: steer.OriginKindDelegate, CallID: "call-supplementary-task"},
+			})
+			if err != nil {
+				t.Fatalf("Launch: %v", err)
+			}
+			if res.SessionID == "" {
+				t.Fatal("Launch: empty SessionID")
+			}
+
+			entries, err := al.GetSessionStore().ReadTranscript(steerer)
+			if err != nil {
+				t.Fatalf("ReadTranscript(steerer): %v", err)
+			}
+			var frame *generated.SubagentStartFrame
+			for i := range entries {
+				if entries[i].SystemSubtype == session.SystemSubtypeSubagentStart {
+					frame = entries[i].SubagentStart
+					break
+				}
+			}
+			if frame == nil {
+				t.Fatal("no subagent_start frame was persisted for the steering session")
+			}
+			if n := testUTF16Units(frame.TaskLabel); n > 100 {
+				t.Fatalf("task_label = %d UTF-16 units, want <= 100 — the browser's z.string().max(100) "+
+					"counts UTF-16 units and silently drops the live frame above it", n)
+			}
+			if n := len([]rune(frame.TaskLabel)); n > 100 {
+				t.Fatalf("task_label = %d runes, want <= 100 (the server schema counts runes)", n)
+			}
+			if frame.TaskLabel != strings.Repeat("𠮷", 50) {
+				t.Fatalf("task_label = %d supplementary characters, want exactly 50 (100 UTF-16 units — "+
+					"the whole-rune cut of the 60-rune fallback)", len([]rune(frame.TaskLabel)))
+			}
+			// The stored task text is untouched: the child session keeps the
+			// full task as its title; only the frame's display label is bounded.
+			meta, err := al.GetSessionStore().GetMeta(res.SessionID)
+			if err != nil || meta == nil {
+				t.Fatalf("GetMeta(child): %v", err)
+			}
+			if meta.Title != task {
+				t.Fatalf("child session title = %q, want the full stored task %q — the clamp bounds the "+
+					"display label only, never the session title", meta.Title, task)
+			}
+		})
+	}
+}
+
 // TestLaunch_LongExplicitLabel_SubagentStartTaskLabelClampedToWireCap:
 // issue #2094 — an explicit Launch label was stored verbatim; the
 // SubagentStartFrame contract caps task_label at 100 UTF-16 units
