@@ -23781,7 +23781,7 @@ type PackageExportPlanRequest struct {
 	// AgentIds IDs of the agents chosen as roots: 1 to 500 for scope agents, 0 to 500 for pick or workspace; must be empty for everything.
 	AgentIds []string `json:"agent_ids"`
 
-	// Exclude Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts.
+	// Exclude Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts. An owned part may be excluded on its own (CA ruling 68).
 	Exclude *[]PackageElementRef `json:"exclude,omitempty"`
 
 	// Roots Further chosen items of any exportable kind (pick and workspace only).
@@ -24209,7 +24209,7 @@ type PackageImportResult struct {
 	// UndoUntil Until when "Undo this import" is offered: the apply time plus the server's UndoWindow of 7 days (founder Q139).
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
 
-	// Warnings Items the import changed or left out, including changed_since_preview, main_chat_pending, audit_failed, skill_renamed, connector_renamed and memory_kept_yours.
+	// Warnings Items the import changed or left out, including changed_since_preview, main_chat_pending, audit_failed, audit_off, skill_renamed, connector_renamed and memory_kept_yours. audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed; never both (CA ruling 70).
 	Warnings []struct {
 		// Code Machine-readable warning code.
 		Code string `json:"code"`
@@ -24295,6 +24295,21 @@ type PackageImportUndoResult struct {
 
 	// StagingId The staged upload the import was applied from (the import's ID).
 	StagingId string `json:"staging_id"`
+
+	// Warnings Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both.
+	Warnings *[]struct {
+		// Code Machine-readable warning code.
+		Code string `json:"code"`
+
+		// ElementSourceId Source ID of the element the warning is about, when it is about one.
+		ElementSourceId *string `json:"element_source_id,omitempty"`
+
+		// Items The items concerned.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-language explanation.
+		Message string `json:"message"`
+	} `json:"warnings,omitempty"`
 }
 
 // PackageImportUndoResultKeptItemsReason Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.

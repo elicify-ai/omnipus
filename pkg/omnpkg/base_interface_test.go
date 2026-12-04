@@ -565,6 +565,9 @@ func checkGeneratedGo(t *testing.T) {
 		require.True(t, gen.PackageImportStateState(st).Valid(), "I33 readback state %s", st)
 	}
 	requireMembers(t, "PackageImportUndoResult.kept_items", member(t, undo, "kept_items"), "holds")
+	// CA ruling 70 (decisions/2026-12-03-ca-1094-b3-b5-rulings.md, coordination
+	// repo): Undo answers warnings with the apply result's item shape.
+	requireMembers(t, "PackageImportUndoResult.warnings", member(t, undo, "warnings"), "code", "element_source_id", "message", "items")
 	for _, r := range []string{
 		omnpkg.UndoKeptChangedSinceImport, omnpkg.UndoKeptChangedDuringUndo, omnpkg.UndoKeptHoldsChangedItem,
 		omnpkg.UndoKeptFinalStateMissing, omnpkg.UndoKeptRemovalInterrupted, omnpkg.UndoKeptTooManyParts,
@@ -652,6 +655,13 @@ func checkGeneratedTS(t *testing.T) {
 	require.Contains(t, src, `"/packages/import/{staging_id}/undo"`, "TS paths carry Undo this import (founder Q128)")
 	require.Contains(t, src, "undoPackageImport", "founder Q128 operationId")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "staging_id", "removed_items", "kept_items", "holds")
+	// CA ruling 70: the apply result names audit_off among its warning codes,
+	// and the Undo result carries a warnings list.
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "warnings")
+	require.Contains(t, tsBlock(t, src, "PackageImportResult"), "audit_off", "ruling 70: audit_off in the apply warning codes")
+	// CA ruling 68 point 3 (same rulings file): the screen may leave out one
+	// owned part, so the plan request says so.
+	require.Contains(t, tsBlock(t, src, "PackageExportPlanRequest"), "An owned part may be excluded on its own", "ruling 68: exclude of one owned part")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportState"), "PackageImportState", "state", "result", "undo_until")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportResult"), "PackageImportResult", "undo_until")
 	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoneDetails"), "PackageImportUndoneDetails", "deferred")

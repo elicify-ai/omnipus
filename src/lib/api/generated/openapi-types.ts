@@ -15115,7 +15115,7 @@ export interface components {
             agent_ids: string[];
             /** @description Further chosen items of any exportable kind (pick and workspace only). */
             roots?: components["schemas"]["PackageElementRef"][];
-            /** @description Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts. */
+            /** @description Items left out on purpose; always wins over a dependency. Excluding an owner also leaves out its owned parts. An owned part may be excluded on its own (CA ruling 68). */
             exclude?: components["schemas"]["PackageElementRef"][];
             /** @description Owned parts to include for the chosen owners. Absent means the scope's default; an empty list means none. */
             types?: ("memory" | "knowledge" | "files")[];
@@ -15411,7 +15411,7 @@ export interface components {
                 /** @description The workspace the agent joined. */
                 workspace_id: string;
             }[];
-            /** @description Items the import changed or left out, including changed_since_preview, main_chat_pending, audit_failed, skill_renamed, connector_renamed and memory_kept_yours. */
+            /** @description Items the import changed or left out, including changed_since_preview, main_chat_pending, audit_failed, audit_off, skill_renamed, connector_renamed and memory_kept_yours. audit_off: audit logging was switched off when the import ran, so nothing was written to the audit log; audit_failed: audit logging was on but the write failed; never both (CA ruling 70). */
             warnings: {
                 /**
                  * @description Machine-readable warning code.
@@ -15817,6 +15817,20 @@ export interface components {
         PackageImportUndoResult: {
             /** @description The staged upload the import was applied from (the import's ID). */
             staging_id: string;
+            /** @description Optional (CA ruling 70). Warnings about the undo, with the same item shape as the apply result: audit_off (audit logging was switched off, so nothing was written to the audit log) or audit_failed (audit logging was on but the write failed); never both. */
+            warnings?: {
+                /**
+                 * @description Machine-readable warning code.
+                 * @example audit_off
+                 */
+                code: string;
+                /** @description Source ID of the element the warning is about, when it is about one. */
+                element_source_id?: string;
+                /** @description Plain-language explanation. */
+                message: string;
+                /** @description The items concerned. */
+                items?: string[];
+            }[];
             /** @description Every item the undo removed or put back, newest first (action removed or restore). */
             removed_items: components["schemas"]["PackageItemRow"][];
             /** @description Items the undo did not remove or put back, each with its reason; they are kept as they are now. Every item the undo cut short is listed here (named limit L-V). */

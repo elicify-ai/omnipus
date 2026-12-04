@@ -2974,6 +2974,14 @@ type PackageImportPlanRequest = {
 };
 type PackageImportUndoResult = {
   staging_id: string;
+  warnings?:
+    | Array<{
+        code: string;
+        element_source_id?: string | undefined;
+        message: string;
+        items?: Array<string> | undefined;
+      }>
+    | undefined;
   removed_items: Array<PackageItemRow>;
   kept_items: Array<{
     ref: string;
@@ -6500,6 +6508,16 @@ export const PackageImportApplyRequest: z.ZodType<PackageImportApplyRequest> =
 export const PackageImportUndoResult: z.ZodType<PackageImportUndoResult> =
   z.object({
     staging_id: z.string(),
+    warnings: z
+      .array(
+        z.object({
+          code: z.string(),
+          element_source_id: z.string().optional(),
+          message: z.string(),
+          items: z.array(z.string()).optional(),
+        })
+      )
+      .optional(),
     removed_items: z.array(PackageItemRow),
     kept_items: z.array(
       z.object({
