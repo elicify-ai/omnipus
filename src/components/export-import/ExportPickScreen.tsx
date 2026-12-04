@@ -65,8 +65,8 @@ export const EXPORT_PICK_TEXT = {
   preparing: 'Preparing the file…',
 } as const
 
-/** RED stub: the long-list button text (wireframe v2.3 long state). */
-export const showMoreText = (_n: number) => ''
+/** The long-list button: how many rows the next page adds (wireframe v2.3 long state). */
+export const showMoreText = (n: number) => `Show ${n} more`
 
 const noMatch = (query: string) => `Nothing matches “${query}”`
 const selectedLine = (on: number, of: number) => `${on} of ${of} selected`
@@ -74,6 +74,9 @@ const exportLabel = (n: number) => (n === 0 ? 'Export' : n === 1 ? 'Export 1 ite
 
 /** Groups with more rows than this start closed (B7U-02). */
 const LONG_GROUP = 20
+
+/** A list shows this many rows at a time, then Show more (wireframe v2.3 long state). */
+const PAGE = 25
 
 export interface ExportPickScreenProps {
   /** The address scope: everything (Back up everything) or a pick screen. */
@@ -164,16 +167,23 @@ interface TreeProps {
   sel: ExportSelection
   nodes: TreeNode[]
   path: string
+  /** The label of the group these rows belong to (none at the top). */
+  groupLabel?: string
   isOpen: (key: string) => boolean
   toggleOpen: (key: string) => void
+  /** How many rows of the list at this path are shown. */
+  limit: (path: string) => number
+  showMore: (path: string) => void
   busy: boolean
   change: (next: ExportSelection) => void
 }
 
-function TreeRows({ catalog, sel, nodes, path, isOpen, toggleOpen, busy, change }: TreeProps) {
+function TreeRows({ catalog, sel, nodes, path, groupLabel, isOpen, toggleOpen, limit, showMore, busy, change }: TreeProps) {
+  const shown = limit(path)
+  const next = Math.min(PAGE, nodes.length - shown)
   return (
     <ul className={cn('flex flex-col', path === '' ? '' : 'pl-[var(--space-6)]')}>
-      {nodes.map((node) => {
+      {nodes.slice(0, shown).map((node) => {
         const key = `${path}/${node.key}`
         const hasChildren = node.children.length > 0
         const open = hasChildren && isOpen(key)
@@ -217,8 +227,11 @@ function TreeRows({ catalog, sel, nodes, path, isOpen, toggleOpen, busy, change 
                 sel={sel}
                 nodes={node.children}
                 path={key}
+                groupLabel={node.label}
                 isOpen={isOpen}
                 toggleOpen={toggleOpen}
+                limit={limit}
+                showMore={showMore}
                 busy={busy}
                 change={change}
               />
@@ -226,6 +239,19 @@ function TreeRows({ catalog, sel, nodes, path, isOpen, toggleOpen, busy, change 
           </li>
         )
       })}
+      {next > 0 && (
+        <li className="flex min-h-[44px] items-center gap-[var(--space-2)]">
+          <span className="w-8 shrink-0" aria-hidden="true" />
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={groupLabel ? `${showMoreText(next)} in ${groupLabel}` : undefined}
+            onClick={() => showMore(path)}
+          >
+            {showMoreText(next)}
+          </Button>
+        </li>
+      )}
     </ul>
   )
 }
@@ -242,6 +268,8 @@ export function ExportPickScreen({ scope, preselect, notice, initialSelection, o
   // Path keys of groups the person opened or closed; the rest follow the default.
   const [toggled, setToggled] = useState<Record<string, boolean>>({})
   const longGroups = useMemo(() => new Set(longKeys(tree)), [tree])
+  // Pages shown per list path, beyond the first (Show more).
+  const [pages, setPages] = useState<Record<string, number>>({})
 
   const plan = useMutation({
     mutationFn: (selection: ExportSelection) => createPackageExportPlan(toRequest(catalog as PackageCatalog, selection)),
@@ -312,6 +340,8 @@ export function ExportPickScreen({ scope, preselect, notice, initialSelection, o
 
   const isOpen = (key: string) => searching || (toggled[key] ?? !longGroups.has(key))
   const toggleOpen = (key: string) => setToggled((t) => ({ ...t, [key]: !isOpen(key) }))
+  const limit = (path: string) => (pages[path] ?? 1) * PAGE
+  const showMore = (path: string) => setPages((p) => ({ ...p, [path]: (p[path] ?? 1) + 1 }))
   const setAll = (open: boolean) => setToggled(Object.fromEntries(parentKeys(tree).map((k) => [k, open])))
 
   return (
@@ -374,7 +404,18 @@ export function ExportPickScreen({ scope, preselect, notice, initialSelection, o
             </Button>
           </div>
         ) : (
-          <TreeRows catalog={catalog} sel={sel} nodes={shown} path="" isOpen={isOpen} toggleOpen={toggleOpen} busy={busy} change={change} />
+          <TreeRows
+            catalog={catalog}
+            sel={sel}
+            nodes={shown}
+            path=""
+            isOpen={isOpen}
+            toggleOpen={toggleOpen}
+            limit={limit}
+            showMore={showMore}
+            busy={busy}
+            change={change}
+          />
         )}
         {sharedRows && <p className={muted}>{EXPORT_PICK_TEXT.sharedNote}</p>}
       </div>
