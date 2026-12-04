@@ -193,6 +193,13 @@ func (al *AgentLoop) runRevivedOrdinaryTurnNotifying(msg bus.InboundMessage, ses
 					})
 			}
 		}()
+		// Every end of the turn (normal, error, panic) owes an unanswered
+		// request its one reminder (request_reminder.go), as the session
+		// worker's processTurn does: this turn does not run on a worker. It is
+		// registered here so it runs after onEnded has settled a withdrawn
+		// request and after the disposition is finished, inside the outer
+		// recover, and before endActiveRequest lets the caller see the end.
+		defer al.remindUnansweredRequests(msg.SessionID)
 
 		// #2043 FR-032: a caller with a hook owns this execution until the
 		// hook has classified the turn's end. The hook reads the Main's stop
