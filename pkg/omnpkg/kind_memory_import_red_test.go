@@ -16,6 +16,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,6 +39,26 @@ func b5ImportHost(t *testing.T, mode string, decisions map[string]Decision, targ
 	h.run.Decisions = decisions
 	h.run.Targets = targets
 	h.run.UndoPolicy = policy
+	// B5-14: Merge/Replace refer to an existing agent, whose record and
+	// Host.AgentHomeDir mapping must both exist. A disk folder alone is not
+	// an installed agent. Added agents deliberately have no published record.
+	for ref, d := range decisions {
+		if strings.HasPrefix(ref, "agent:") && (d.Action == ItemActionMerge || d.Action == ItemActionReplace) {
+			target := d.TargetID
+			if target == "" {
+				var ok bool
+				target, ok = targets.TargetOf(ref)
+				require.True(t, ok, "existing agent %s has a resolved target", ref)
+			}
+			require.NotEmpty(t, target, "existing agent target")
+			h.b5Agent(t, target, "Existing "+target)
+			_, err := h.AgentRecord(target)
+			require.NoError(t, err, "F12: the existing target record is registered")
+			home, err := h.AgentHomeDir(target)
+			require.NoError(t, err, "F12: the existing target home resolves through Host")
+			require.Equal(t, h.homeDirs[target], home)
+		}
+	}
 	return h
 }
 
@@ -62,15 +83,17 @@ func b5TmpName(it JournalItem, n int) string {
 	return ".import-" + it.Identity + "-" + strconv.Itoa(n) + ".tmp"
 }
 
-// b5TargetRoom is the room Write writes (B5-14): the added or target owner's
-// .omnipus under its default home.
+// b5TargetRoom resolves an existing target's registered home, or the allocated
+// default home of an added agent (B5-14). The fake's AgentHomeDir still fails
+// for unregistered records; this fixture helper does not change Host behaviour.
 func b5TargetRoom(h *b5Host, ownerTarget string) string {
-	return filepath.Join(h.home, "agents", ownerTarget, ".omnipus")
+	return filepath.Join(b5AgentHome(h, ownerTarget), ".omnipus")
 }
 
-// b5AgentHome is the default home of a target agent on this install (the room
-// is b5AgentRoom of it).
 func b5AgentHome(h *b5Host, ownerTarget string) string {
+	if home, ok := h.homeDirs[ownerTarget]; ok {
+		return home
+	}
 	return filepath.Join(h.home, "agents", ownerTarget)
 }
 
@@ -207,18 +230,21 @@ func TestB5PlanRowsFollowOwnerAction(t *testing.T) {
 
 	t.Run("merge counts added versus kept", func(t *testing.T) {
 		h := b5ImportHost(t, "merge", map[string]Decision{"agent:w": {Action: ItemActionMerge, TargetID: "here-w"}}, b5Targets{"agent:w": "here-w"}, UndoAutomatic)
-		person := b5TargetRoom(h, "here-w")
-		room := b5AgentRoom(t, person)
-		b5WriteFile(t, room, "memories/n1.md", b5Note("n1", "Person One", "here-w", "", "person bytes"))
+		room := b5AgentRoom(t, b5AgentHome(h, "here-w"))
+		personNote := b5Note("n1", "Person One", "here-w", "", "person bytes")
+		b5WriteFile(t, room, "memories/n1.md", personNote)
 		b5WriteFile(t, room, "memories/n9.md", b5Note("n9", "Person Nine", "here-w", "", "person bytes"))
+		// F9: prove the note is at the intended target BEFORE Plan. Passing an
+		// already-resolved room to b5AgentRoom would add a second .omnipus.
+		seeded, err := os.ReadFile(filepath.Join(b5TargetRoom(h, "here-w"), "memories", "n1.md"))
+		require.NoError(t, err, "F9: the kept note exists at the target, not a nested room")
+		require.Equal(t, personNote, string(seeded))
 
 		kp, _, _ := b5PlanMemory(t, h, el, p, true)
 		row := kp.Rows[0]
 		require.Equal(t, 1, row.FileCount, "B5-RM-01: the file key is the room-relative path after renaming")
-		require.Contains(t, strings.Join(row.Details, "\n"), "Will be added: 0",
-			"B5-RM-01/screen text: the bundle's one file key (n1) exists here, so nothing will be added")
-		require.Contains(t, strings.Join(row.Details, "\n"), "Kept as they are here: 1",
-			"B5-RM-01/screen text: the person's n1 is kept as it is here")
+		require.Equal(t, []string{"Will be added: nothing. Kept as they are here: 1."}, row.Details,
+			"B5-S-21 (nothing added) + screen text preview tense: zero parts omitted, one kept key")
 	})
 }
 
@@ -445,15 +471,27 @@ func TestB5WriteMergeAddsOnlyMissing(t *testing.T) {
 	w := b5WarningOf(t, warns, "memory_kept_yours")
 	require.LessOrEqual(t, len(w.Items), 50, "B5-RM-02: at most 50 paths")
 	require.Len(t, w.Items, 10, "B5-RM-02: the ten present files are listed as kept")
-	for _, it2 := range w.Items {
-		require.True(t, strings.HasPrefix(it2, "memories/"), "paths only, room-relative: %s", it2)
+	expectedKept := make([]string, 0, 10)
+	for i := 1; i <= 10; i++ {
+		expectedKept = append(expectedKept, "memories/n"+strconv.Itoa(i)+".md")
 	}
+	require.ElementsMatch(t, expectedKept, w.Items, "B5-RM-02: exact distinct kept paths, no addition in the kept list")
 
 	// Every added path is receipted; nothing else.
 	log := h.Run().Receipts(&it)
 	done, err := log.Completed()
 	require.NoError(t, err)
-	require.Len(t, done, 2, "B5-RM-02: only n11 and n12 are recorded as this import's additions")
+	require.ElementsMatch(t, []string{"memories/n11.md", "memories/n12.md"}, done,
+		"B5-RM-02: exact distinct done paths; no person file can substitute for an addition")
+
+	// Ruling 67: Result is an evidence reader, never a new observation of the
+	// live room. Remove one added and one kept file, then add an unrelated file.
+	require.NoError(t, os.Remove(filepath.Join(room, "memories", "n11.md")))
+	require.NoError(t, os.Remove(filepath.Join(room, "memories", "n1.md")))
+	b5WriteFile(t, room, "memories/late.md", b5Note("late", "Late", "here-w", "", "CANARY_LATE_BODY"))
+	afterRow, afterWarnings := b5ResultOf(t, k, h, it)
+	require.Equal(t, row, afterRow, "ruling 67: result is unchanged by later live files")
+	require.Equal(t, warns, afterWarnings, "ruling 67: kept paths come from write evidence, not the live room")
 }
 
 // B5-RM-02: a merge whose every planned file key is present adds nothing and
@@ -525,7 +563,7 @@ func TestB5WriteCompetitorWinsTheLink(t *testing.T) {
 	log := h.Run().Receipts(&it)
 	done, err := log.Completed()
 	require.NoError(t, err)
-	require.Len(t, done, 1, "B5-RM-02: n1 is never recorded")
+	require.Equal(t, []string{"memories/n2.md"}, done, "B5-RM-02: the genuine addition is recorded exactly once, never the competitor n1")
 
 	// B5-S-22 / B5-RM-02 / CA ruling 67: the kept listing comes from the
 	// Result reporter, read from the import's own write evidence after the
@@ -535,8 +573,8 @@ func TestB5WriteCompetitorWinsTheLink(t *testing.T) {
 	row, warns := b5ResultOf(t, k, h, it)
 	require.Equal(t, 1, row.Counts["kept_yours"], "B5-S-22: the competitor's n1 is kept, n2 added")
 	w := b5WarningOf(t, warns, "memory_kept_yours")
-	require.Contains(t, strings.Join(w.Items, ","), "memories/n1.md",
-		"B5-RM-02: the competitor's file is listed the same way (kept)")
+	require.Equal(t, []string{"memories/n1.md"}, w.Items,
+		"B5-RM-02: only the competitor is kept, with its exact room-relative path")
 	for _, rel := range b5RoomRel(t, person) {
 		require.NotContains(t, rel, ".import-", "the temporary file of the failed link is removed")
 	}
@@ -979,17 +1017,20 @@ func TestB5CleanOwnedRemovesWholeRoom(t *testing.T) {
 		room := b5AgentRoom(t, home)
 		b5WriteFile(t, room, "memories/n1.md", b5Note("n1", "One", "new-w", "", "approved"))
 
-		// the decide pass saw n1 and approved it; S9 was written afterwards
-		changed, _, parts, err := k.Changed(context.Background(), h, JournalItem{Ref: "agent_memory:agent:new-w", Kind: ElementTypeAgentMemory, Owner: "agent:new-w", OwnerTarget: "new-w", Action: ItemActionAdd})
-		require.NoError(t, err)
-		require.False(t, changed, "the decide pass approved the room as it was")
+		// Guard-only fixture (F13), not a claim about a real decide pass:
+		// the caller supplies already-approved parts, independently hashed.
+		// There is deliberately no Changed call on a fabricated bare item and
+		// no baseline recomputed at undo time (inherited U2g).
+		parts := UndoParts{"memory:agent:new-w/memories/n1.md": b5SHA(b5Note("n1", "One", "new-w", "", "approved"))}
 		b5WriteFile(t, room, "memories/s9.md", b5Note("s9", "Late note", "new-w", "", "written after the decide pass"))
 
-		guard := &UndoGuard{Approved: parts, Marks: UndoMarks{}, Mark: func(map[string]string) error { return nil }}
+		markCalls := 0
+		guard := &UndoGuard{Approved: parts, Marks: UndoMarks{}, Mark: func(map[string]string) error { markCalls++; return nil }}
 		cleaner, ok := any(k).(OwnedCleaner)
 		require.True(t, ok)
-		err = cleaner.CleanOwned(context.Background(), h, ElementRef{Type: ElementTypeAgent, ID: "new-w"}, "new-w", guard)
+		err := cleaner.CleanOwned(context.Background(), h, ElementRef{Type: ElementTypeAgent, ID: "new-w"}, "new-w", guard)
 		require.ErrorIs(t, err, ErrChangedSinceApproval, "B5-28(b): the guard refuses before the first removal")
+		require.Zero(t, markCalls, "B5-28: failed check comes before Mark and removal")
 		_, serr := os.Stat(filepath.Join(room, "memories", "s9.md"))
 		require.NoError(t, serr, "nothing was removed")
 		_, serr = os.Stat(filepath.Join(room, "memories", "n1.md"))
@@ -1120,17 +1161,36 @@ func TestB5GuardChecksMarksThenRemoves(t *testing.T) {
 
 		_, _, approved, err := k.Changed(context.Background(), h, it)
 		require.NoError(t, err, "the decide pass")
-		var markedEnds map[string]string
+		markedEnds := map[string]string{}
+		markCalls := 0
 		guard := &UndoGuard{Approved: approved, Marks: UndoMarks{}, Mark: func(ends map[string]string) error {
-			markedEnds = ends
+			markCalls++
+			for part, end := range ends {
+				require.Contains(t, approved, part, "only approved parts may be marked")
+				var rel string
+				for _, candidate := range []string{"memories/n1.md", "memories/n2.md"} {
+					if strings.HasSuffix(part, "/"+candidate) {
+						rel = candidate
+					}
+				}
+				require.NotEmpty(t, rel, "Mark names one of the two expected files")
+				raw, err := os.ReadFile(filepath.Join(room, filepath.FromSlash(rel)))
+				require.NoError(t, err, "U2a: %s is still LIVE inside Mark, before its removal", part)
+				require.Equal(t, approved[part], b5SHA(string(raw)), "U2a: Mark observes the approved bytes")
+				require.NotContains(t, markedEnds, part, "each part marked once")
+				markedEnds[part] = end
+			}
 			return nil
 		}}
 		h.run.Guard = guard
 
 		require.NoError(t, k.Undo(context.Background(), h, it), "B5-28(b): unchanged parts pass the guard")
-		_, err = os.Stat(filepath.Join(room, "memories", "n1.md"))
-		require.True(t, os.IsNotExist(err), "the removal happened")
-		require.NotEmpty(t, markedEnds, "B5-28(b): the marks are written before the removal (end state absent)")
+		for _, name := range []string{"n1.md", "n2.md"} {
+			_, err = os.Stat(filepath.Join(room, "memories", name))
+			require.True(t, os.IsNotExist(err), "U2a: %s removed only after Mark", name)
+		}
+		require.Positive(t, markCalls, "the Mark seam was reached")
+		require.Len(t, markedEnds, len(approved), "B5-28(b): every approved part was marked before removal")
 		for part, end := range markedEnds {
 			require.Equal(t, UndoEndAbsent, end, "a removal marks end state absent: %s", part)
 		}
@@ -1203,4 +1263,183 @@ func TestB5GuardChecksMarksThenRemoves(t *testing.T) {
 		_, serr := os.Stat(filepath.Join(room2, "memories", "n2.md"))
 		require.NoError(t, serr, "nothing more is removed; the item and its owner are kept")
 	})
+}
+
+// F12 / B5-14: an existing agent can have a non-default home. A decoy at
+// agents/<id> must neither receive additions nor have its bytes changed.
+func TestB5MergeUsesRegisteredCustomHome(t *testing.T) {
+	h := b5ImportHost(t, "merge", map[string]Decision{"agent:w": {Action: ItemActionMerge, TargetID: "here-w"}}, b5Targets{"agent:w": "here-w"}, UndoAutomatic)
+	h.homeDirs["here-w"] = filepath.Join(h.home, "custom-homes", "writer")
+	resolved, err := h.AgentHomeDir("here-w")
+	require.NoError(t, err)
+	require.Equal(t, h.homeDirs["here-w"], resolved)
+	room := b5AgentRoom(t, resolved)
+	decoy := b5AgentRoom(t, filepath.Join(h.home, "agents", "here-w"))
+	person := b5Note("n1", "Person", "here-w", "", "CUSTOM person bytes")
+	trap := b5Note("n1", "Decoy", "here-w", "", "DEFAULT trap bytes")
+	b5WriteFile(t, room, "memories/n1.md", person)
+	b5WriteFile(t, decoy, "memories/n1.md", trap)
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"}, map[string]string{
+		"memories/n1.md": b5Note("n1", "Bundle", "w", "", "different"),
+		"memories/n2.md": b5Note("n2", "Two", "w", "", "new"),
+	}, nil)
+	_, it, _ := b5PlanMemory(t, h, el, p, false)
+	k := memoryKind{}
+	require.NoError(t, k.Write(context.Background(), h, &it, p), "B5-14: resolve the installed home, never a fixed default")
+	for rel, want := range map[string]string{"memories/n1.md": person, "memories/n2.md": b5ImportedNote("n2", "Two", "here-w", "new")} {
+		raw, err := os.ReadFile(filepath.Join(room, filepath.FromSlash(rel)))
+		require.NoError(t, err)
+		require.Equal(t, want, string(raw))
+	}
+	raw, err := os.ReadFile(filepath.Join(decoy, "memories", "n1.md"))
+	require.NoError(t, err)
+	require.Equal(t, trap, string(raw), "the stray default home is untouched")
+	_, err = os.Stat(filepath.Join(decoy, "memories", "n2.md"))
+	require.True(t, os.IsNotExist(err), "no addition at the fixed default path")
+}
+
+// B5-27/28: do not invent the unspecified sorted-line encoding. Require hex,
+// repeatability, input sensitivity, and independently verified per-file parts.
+func TestB5FingerprintsDeterministicAndSensitive(t *testing.T) {
+	var planned, written []string
+	for _, body := range []string{"aaaa", "aaaa", "bbbb"} { // same-size edit: size-only fingerprints fail.
+		h := b5ImportHost(t, "new", nil, b5Targets{"agent:w": "new-w"}, UndoAutomatic)
+		el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"}, map[string]string{
+			"memories/n1.md": b5Note("n1", "One", "w", "s1", body),
+		}, nil)
+		_, it, _ := b5PlanMemory(t, h, el, p, false)
+		k := memoryKind{}
+		require.Regexp(t, "^[0-9a-f]{64}$", it.Fingerprint, "B5-27: SHA-256, not just length")
+		planned = append(planned, it.Fingerprint)
+		require.NoError(t, k.Write(context.Background(), h, &it, p))
+		require.Regexp(t, "^[0-9a-f]{64}$", it.WrittenFingerprint)
+		written = append(written, it.WrittenFingerprint)
+		changed, _, parts, err := k.Changed(context.Background(), h, it)
+		require.NoError(t, err)
+		require.False(t, changed, "the footprint agrees with the just-written evidence")
+		require.Len(t, parts, 1)
+		b5RequirePart(t, parts, "memories/n1.md", b5SHA(b5ImportedNote("n1", "One", "new-w", body)))
+	}
+	require.Equal(t, planned[0], planned[1], "same planned paths and bytes -> same Fingerprint, despite fresh identity")
+	require.NotEqual(t, planned[0], planned[2], "changed file bytes -> different plan fingerprint")
+	require.Equal(t, written[0], written[1], "same verified parts -> same WrittenFingerprint")
+	require.NotEqual(t, written[0], written[2], "different verified part hash -> different WrittenFingerprint")
+}
+
+// B5-RM-01/02 and CA ruling 67: Replace follows exactly the memory Merge
+// rule; work-file overwrites in ruling 66 do not extend to memory.
+func TestB5ReplacePreservesPersonBytes(t *testing.T) {
+	h := b5ImportHost(t, "replace", map[string]Decision{"agent:w": {Action: ItemActionReplace, TargetID: "here-w"}}, b5Targets{"agent:w": "here-w"}, UndoAutomatic)
+	room := b5AgentRoom(t, b5AgentHome(h, "here-w"))
+	person := b5Note("n1", "Person", "here-w", "person-session", "PERSON replacement must not touch these bytes")
+	b5WriteFile(t, room, "memories/n1.md", person)
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"}, map[string]string{
+		"memories/n1.md": b5Note("n1", "Bundle", "w", "s1", "different bundle bytes"),
+		"memories/n2.md": b5Note("n2", "Two", "w", "s2", "added"),
+	}, nil)
+	kp, it, log := b5PlanMemory(t, h, el, p, false)
+	require.Len(t, kp.Rows, 1)
+	require.Equal(t, RowActionMerge, kp.Rows[0].Action, "owner Replace -> memory Merge preview")
+	require.Equal(t, ItemActionMerge, it.Action, "owner Replace -> memory Merge journal")
+	k := memoryKind{}
+	require.NoError(t, k.Write(context.Background(), h, &it, p))
+	raw, err := os.ReadFile(filepath.Join(room, "memories", "n1.md"))
+	require.NoError(t, err)
+	require.Equal(t, person, string(raw), "Replace keeps the WHOLE person note byte for byte")
+	raw, err = os.ReadFile(filepath.Join(room, "memories", "n2.md"))
+	require.NoError(t, err)
+	require.Equal(t, b5ImportedNote("n2", "Two", "here-w", "added"), string(raw))
+	done, err := log.Completed()
+	require.NoError(t, err)
+	require.Equal(t, []string{"memories/n2.md"}, done)
+	row, warns := b5ResultOf(t, k, h, it)
+	require.Equal(t, RowActionMerge, row.Action)
+	require.Equal(t, "agent:w", row.Owner)
+	require.Equal(t, 1, row.Counts["kept_yours"])
+	require.Equal(t, []string{"memories/n1.md"}, b5WarningOf(t, warns, "memory_kept_yours").Items)
+}
+
+// B5-S-21 (4 Dec amendment) pins the all-zero sentence; ruling 67 caps the
+// path list, not the kept_yours count. This supplements, not replaces, n=1.
+func TestB5MergeSixtyKeptResult(t *testing.T) {
+	h := b5ImportHost(t, "merge", map[string]Decision{"agent:w": {Action: ItemActionMerge, TargetID: "here-w"}}, b5Targets{"agent:w": "here-w"}, UndoAutomatic)
+	room := b5AgentRoom(t, b5AgentHome(h, "here-w"))
+	notes := map[string]string{}
+	for i := 1; i <= 60; i++ {
+		id := "n" + strconv.Itoa(i)
+		notes["memories/"+id+".md"] = b5Note(id, id, "w", "", "bundle")
+		b5WriteFile(t, room, "memories/"+id+".md", b5Note(id, id, "here-w", "", "person"))
+	}
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"}, notes, nil)
+	_, it, log := b5PlanMemory(t, h, el, p, false)
+	k := memoryKind{}
+	require.NoError(t, k.Write(context.Background(), h, &it, p))
+	require.Equal(t, ItemStateUnchanged, it.State)
+	row, warns := b5ResultOf(t, k, h, it)
+	require.Equal(t, 60, row.Counts["kept_yours"])
+	require.Equal(t, []string{"Added: nothing. Kept as they were here: 60."}, row.Details, "B5-S-21: exact zero-parts sentence")
+	w := b5WarningOf(t, warns, "memory_kept_yours")
+	require.NotEmpty(t, w.Items, "B5-RM-02: kept paths are listed")
+	require.LessOrEqual(t, len(w.Items), 50, "ruling 67: at most 50 paths, with 60 kept")
+	seen := map[string]bool{}
+	for _, rel := range w.Items {
+		require.Contains(t, notes, rel, "only actual kept paths")
+		require.False(t, seen[rel], "distinct kept path %s", rel)
+		seen[rel] = true
+	}
+	done, err := log.Completed()
+	require.NoError(t, err)
+	require.Empty(t, done)
+}
+
+// U2a / B5-28: a failed mark must leave every live file intact.
+func TestB5GuardMarkFailureRemovesNothing(t *testing.T) {
+	h := b5ImportHost(t, "new", nil, b5Targets{"agent:w": "new-w"}, UndoPerson)
+	el, p := b5BundleMemoryElement(ElementRef{Type: ElementTypeAgent, ID: "w"}, map[string]string{
+		"memories/n1.md": b5Note("n1", "One", "w", "", "one"),
+		"memories/n2.md": b5Note("n2", "Two", "w", "", "two"),
+	}, nil)
+	_, it, _ := b5PlanMemory(t, h, el, p, false)
+	k := memoryKind{}
+	require.NoError(t, k.Write(context.Background(), h, &it, p))
+	changed, _, approved, err := k.Changed(context.Background(), h, it)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Len(t, approved, 2)
+	markFailure := errors.New("test: persisted Mark write failed")
+	calls := 0
+	h.run.Guard = &UndoGuard{Approved: approved, Marks: UndoMarks{}, Mark: func(map[string]string) error {
+		calls++
+		return markFailure
+	}}
+	err = k.Undo(context.Background(), h, it)
+	require.ErrorIs(t, err, markFailure, "U2a: failed Mark is returned, never ignored")
+	require.Equal(t, 1, calls, "stop at the failed Mark")
+	for name, want := range map[string]string{"n1": "one", "n2": "two"} {
+		raw, err := os.ReadFile(filepath.Join(b5TargetRoom(h, "new-w"), "memories", name+".md"))
+		require.NoError(t, err, "no file removed after a failed Mark")
+		title := "One"
+		if name == "n2" {
+			title = "Two"
+		}
+		require.Equal(t, b5ImportedNote(name, title, "new-w", want), string(raw))
+	}
+}
+
+// Missing seams are explicit RED obligations handed to team-lead. Do not
+// replace them with fake loops, source scans claimed as behaviour, or skips.
+func TestB5PersonUndoMissingBaselineKeepsOwner_BLOCKED(t *testing.T) {
+	t.Fatal("BLOCKED: item-aware person-undo decide/act loop not implemented in this checkout — required by inherited U2/U2g and B5-28: missing Baseline keeps memory and owner, reason final_state_not_recorded; never synthesize baseline at undo")
+}
+
+func TestB5RollbackListsUnverifiedAdditionAndRestarts_BLOCKED(t *testing.T) {
+	t.Fatal("BLOCKED: item-aware rollback result/restart seam not implemented; memory Undo returns error only, RunContext exposes no leftover collector — required by B5-RM-03 and DB5-5 rows 1/9: uncertain tmp listed path-only as unverified_addition and survives two starts")
+}
+
+func TestB5ReplaceWireRowNeverAdvertisesOverwrites_BLOCKED(t *testing.T) {
+	t.Fatal("BLOCKED: ruling-66 overwrites/overwrite_count wire fields and their engine-to-generated row mapping are not implemented in this checkout — required by ruling 67: memory preview/result/Undo rows never advertise overwrites, also under owner Replace")
+}
+
+func TestB5ResultPostCommitFailureIsWarning_BLOCKED(t *testing.T) {
+	t.Fatal("BLOCKED: item-aware post-commit ResultReporter loop not implemented in this checkout — required by ruling 67: call once per item after commit, report errors as warning, never rollback")
 }

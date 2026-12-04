@@ -24,7 +24,7 @@ import (
 // b5Hook installs a leaf-open hook that runs fn for room-relative name rel,
 // once per open attempt (counted per hook), and restores the previous state at
 // cleanup.
-func b5Hook(t *testing.T, rel string, fn func(call int)) {
+func b5Hook(t *testing.T, rel string, fn func(call int)) func() int {
 	t.Helper()
 	calls := 0
 	restore := SetBeforeLeafOpenForTest(func(name string) {
@@ -35,6 +35,7 @@ func b5Hook(t *testing.T, rel string, fn func(call int)) {
 		fn(calls)
 	})
 	t.Cleanup(restore)
+	return func() int { return calls }
 }
 
 // DB5-1 row 18 / B5-25 / B5-S-07: a file that changes during its copy is
@@ -51,9 +52,9 @@ func TestB5CollectFileChangeDuringCopy(t *testing.T) {
 		path := filepath.Join(room, "memories", "N1.md")
 		b5WriteFile(t, room, rel, b5Note("N1", "One", "w1", "s1", "first copy"))
 		b5WriteFile(t, room, "memories/N2.md", b5Note("N2", "Two", "w1", "s2", "second note"))
-		b5Hook(t, rel, func(call int) {
+		calls := b5Hook(t, rel, func(call int) {
 			if call == 1 {
-				_ = os.WriteFile(path, []byte(b5Note("N1", "One", "w1", "s1", "second copy is longer")), 0o644)
+				require.NoError(t, os.WriteFile(path, []byte(b5Note("N1", "One", "w1", "s1", "second copy is longer")), 0o644), "fault setup: replace the source on the first attempt")
 			}
 		})
 
@@ -61,19 +62,25 @@ func TestB5CollectFileChangeDuringCopy(t *testing.T) {
 		require.NoError(t, err, "B5-25: one change re-reads once")
 		require.Len(t, kc.Elements, 1)
 		require.Len(t, kc.Elements[0].Files, 2)
+		require.Equal(t, 2, calls(), "B5-25: the first before-open change forced exactly one retry")
+		prefix := memoryOwnerDir(ElementRef{Type: ElementTypeAgent, ID: "w1"})
+		paths := make([]string, 0, 2)
+		matched := 0
 		for _, f := range kc.Elements[0].Files {
-			if !strings.HasSuffix(f.Path, "memories/N1.md") {
-				continue
+			paths = append(paths, f.Path)
+			if f.Path == prefix+rel {
+				matched++
+				r, err := f.Open()
+				require.NoError(t, err)
+				raw, err := io.ReadAll(r)
+				require.NoError(t, err)
+				require.NoError(t, r.Close())
+				require.Equal(t, b5Note("N1", "One", "w1", "s1", "second copy is longer"), string(raw),
+					"B5-25: exact replacement bytes, no stale first copy")
 			}
-			r, err := f.Open()
-			require.NoError(t, err)
-			raw, err := io.ReadAll(r)
-			require.NoError(t, err)
-			require.NoError(t, r.Close())
-			require.Contains(t, raw, "second copy is longer",
-				"B5-25/DLJ-3: the bundle holds the second copy, never the first")
-			require.NotContains(t, raw, "first copy")
 		}
+		require.Equal(t, 1, matched, "B5-25: the target path is captured exactly once; an absent N1 cannot bypass the check")
+		require.ElementsMatch(t, []string{prefix + rel, prefix + "memories/N2.md"}, paths)
 	})
 
 	t.Run("changes twice: the export refuses", func(t *testing.T) {
@@ -83,13 +90,14 @@ func TestB5CollectFileChangeDuringCopy(t *testing.T) {
 		rel := "memories/N1.md"
 		path := filepath.Join(room, "memories", "N1.md")
 		b5WriteFile(t, room, rel, b5Note("N1", "One", "w1", "s1", "first copy"))
-		b5Hook(t, rel, func(call int) {
-			_ = os.WriteFile(path, []byte(b5Note("N1", "One", "w1", "s1", "changed again "+strings.Repeat("x", call))), 0o644)
+		calls := b5Hook(t, rel, func(call int) {
+			require.NoError(t, os.WriteFile(path, []byte(b5Note("N1", "One", "w1", "s1", "changed again "+strings.Repeat("x", call))), 0o644), "fault setup: change each open attempt")
 		})
 
 		_, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
 		require.Error(t, err, "B5-25: a second change refuses the export")
 		require.Equal(t, CodeMemoryNotExportable, CodeOf(err), "B5-25, got %v", err)
+		require.Equal(t, 2, calls(), "B5-25: both changing attempts actually reached the hook")
 		var pe *PackageError
 		require.ErrorAs(t, err, &pe)
 		require.Equal(t, MemoryReasonChangedWhileReading, pe.Detail["reason"], "details.reason")
@@ -108,12 +116,13 @@ func TestB5CollectFileVanishedAfterListingIsNotListed(t *testing.T) {
 	rel := "memories/gone.md"
 	b5WriteFile(t, room, rel, b5Note("gone", "Gone", "w1", "s1", "vanishing"))
 	b5WriteFile(t, room, "memories/stays.md", b5Note("stays", "Stays", "w1", "s2", "stable"))
-	b5Hook(t, rel, func(call int) {
-		_ = os.Remove(filepath.Join(room, "memories", "gone.md"))
+	calls := b5Hook(t, rel, func(call int) {
+		require.NoError(t, os.Remove(filepath.Join(room, "memories", "gone.md")), "fault setup: remove the listed note")
 	})
 
 	kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
 	require.NoError(t, err, "B5-25: a vanished candidate is never there, not a failure")
+	require.Equal(t, 1, calls(), "the disappearance hook was reached")
 	require.Len(t, kc.Elements, 1)
 	require.Len(t, kc.Elements[0].Files, 1, "only the stable note travels")
 	require.Contains(t, kc.Elements[0].Files[0].Path, "memories/stays.md")
@@ -135,13 +144,14 @@ func TestB5CollectLeafSwappedToLinkIsRefused(t *testing.T) {
 		b5WriteFile(t, room, rel, b5Note("swap", "Swap", "w1", "s1", "content"))
 		b5WriteFile(t, room, "memories/good.md", b5Note("good", "Good", "w1", "s2", "stable"))
 		b5WriteFile(t, room, "counters.jsonl", "CANARY_COUNTERS")
-		b5Hook(t, rel, func(call int) {
-			_ = os.Remove(path)
-			_ = os.Symlink(filepath.Join(room, "counters.jsonl"), path)
+		calls := b5Hook(t, rel, func(call int) {
+			require.NoError(t, os.Remove(path), "fault setup: remove the checked leaf")
+			require.NoError(t, os.Symlink(filepath.Join(room, "counters.jsonl"), path), "fault setup: swap to prohibited in-room target")
 		})
 
 		kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
 		require.NoError(t, err, "B5-04: the refusal is a listed rejection, not an export failure")
+		require.Equal(t, 1, calls(), "the in-room link swap actually occurred")
 		lo := b5LeftOutOf(t, kc, "unreadable")
 		require.Equal(t, []string{"memories/swap.md"}, lo.Items,
 			"B5-02: a leaf swapped to any link is listed unreadable (a link seen at Lstat is link)")
@@ -160,13 +170,14 @@ func TestB5CollectLeafSwappedToLinkIsRefused(t *testing.T) {
 		b5WriteFile(t, room, "memories/good.md", b5Note("good", "Good", "w1", "s2", "stable"))
 		outside := filepath.Join(h.home, "credentials.json")
 		require.NoError(t, os.WriteFile(outside, []byte("CANARY_CRED_VAULT"), 0o600))
-		b5Hook(t, rel, func(call int) {
-			_ = os.Remove(path)
-			_ = os.Symlink(outside, path)
+		calls := b5Hook(t, rel, func(call int) {
+			require.NoError(t, os.Remove(path), "fault setup: remove the checked leaf")
+			require.NoError(t, os.Symlink(outside, path), "fault setup: swap to outside target")
 		})
 
 		kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
 		require.NoError(t, err)
+		require.Equal(t, 1, calls(), "the outside link swap actually occurred")
 		b5LeftOutOf(t, kc, "unreadable")
 		require.NotContains(t, b5CaptureBytes(t, kc.Elements[0]), "CANARY_CRED_VAULT",
 			"B5-02: no file outside the memory room is opened")
