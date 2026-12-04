@@ -479,7 +479,7 @@ func (u *packageUndoRun) undoAgent(g *packageUndoAgent) {
 	for p := range live {
 		ends[p] = omnpkg.UndoEndAbsent
 	}
-	if err := guard.Mark(ends); err != nil {
+	if err = guard.Mark(ends); err != nil {
 		u.stopped = true
 		u.fail(packageUndoStepRemove, g.ref(), id, err)
 		return
@@ -690,7 +690,7 @@ func (u *packageUndoRun) refuse(w http.ResponseWriter, err error) {
 func (u *packageUndoRun) audit(outcome string, removed []gen.PackageItemRow, kept []packageKeptRow, extra map[string]string) {
 	fields := map[string]string{"request": "undo", "outcome": outcome, "staging_id": u.id,
 		"removed_count": strconv.Itoa(len(removed)), "kept_count": strconv.Itoa(len(kept))}
-	var refs, ids []string
+	refs, ids := make([]string, 0, len(removed)), make([]string, 0, len(removed))
 	for _, r := range removed {
 		refs = append(refs, r.Ref)
 		if r.NewId != nil {
