@@ -304,8 +304,8 @@ describe('D-9 rows 5-6, row 8 — Providers voice, moved-out skills, God Mode', 
     expect.soft(notice, 'landing state: the callout names the moved skill trust').toHaveTextContent(/skill trust/i)
     expect.soft(notice, 'landing state: the notice says the controls are handled on Skills & Tools').toHaveTextContent(/set (in|on) skills & tools/i)
     expect.soft(notice, 'landing state: the interim temporary-gap wording is gone').not.toHaveTextContent(/temporarily unavailable|until the skills & tools update lands/i)
-    const destinations = within(notice).queryAllByRole('link').map((link) => new URL(link.getAttribute('href')!, window.location.origin).pathname)
-    expect.soft(destinations, 'landing state: the notice points to /skills (spec line 501)').toEqual(expect.arrayContaining([expect.stringMatching(/^\/skills(?:\/|$)/)]))
+    const destinations = within(notice).queryAllByRole('link').map((link) => link.getAttribute('href') ?? '')
+    expect.soft(destinations, 'landing state: the notice opens Skills & Tools at its real address (FR-023 addendum 2026-12-04; CA "Hash-route deep link")').toEqual(expect.arrayContaining([expect.stringMatching(/^\/#\/skills(?:[/?#]|$)/)]))
   })
 
   it('Gateway has no God Mode control (FR-051)', async () => {

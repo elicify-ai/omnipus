@@ -138,7 +138,7 @@ function renderEditor(
 // does not say how the row is brought into view, so only the route is pinned.
 function expectOpensSkillsAndTools(link: HTMLElement) {
   const href = link.getAttribute('href') ?? ''
-  expect(href, 'the global-override link opens Skills & Tools (S-127)').toMatch(/^\/skills(\?|#|$)/)
+  expect(href, 'the global-override link opens Skills & Tools at its real address (S-127; FR-023 addendum 2026-12-04, CA "Hash-route deep link")').toMatch(/^\/#\/skills\?tool=[^#\s]+$/)
   expect(href, 'no link points to Settings for tool permissions (FR-049)').not.toMatch(/settings/i)
 }
 
