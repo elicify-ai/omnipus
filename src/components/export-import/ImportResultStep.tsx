@@ -34,7 +34,7 @@ interface ImportResultStepProps {
   onOpenTeam: () => void
   onImportAnother: () => void
   onOpenChat: (agentId: string) => void
-  /** Starts "Undo this import" (the wizard asks for the password). */
+  /** Starts "Undo this import" (one plain confirm, no password: CA ruling 55). */
   onUndo?: () => void
 }
 

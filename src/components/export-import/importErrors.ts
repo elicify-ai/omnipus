@@ -3,8 +3,8 @@
 // (src/lib/api/packages.ts), so a code has one text in one table; the codes
 // here are only codes that table does not hold yet (lead Q2 A, 3 Dec 2026).
 // The dependency goes one way only: packages.ts imports this file, never the
-// reverse (a two-way import can crash the page at start). The reauth check is
-// packages.ts::isReauthRequired.
+// reverse (a two-way import can crash the page at start). There is no
+// password step and no reauth text (CA rulings 55 and 81).
 //
 // Sources: spec-b8-replace-merge-undo.md UI text table, spec-base.md Part 3,
 // spec-large-files-jobs.md UI text table. Codes with no text in the specs
@@ -16,7 +16,6 @@
 const CHANGED_SINCE_PREVIEW = 'Something changed since your preview. Check it again.'
 
 export const importErrorText: Readonly<Record<string, string>> = {
-  reauth_required: 'The password was not accepted. Nothing was changed. Type it again to continue.',
   plan_digest_mismatch: CHANGED_SINCE_PREVIEW,
   plan_digest_required: CHANGED_SINCE_PREVIEW,
   target_ambiguous:
@@ -38,7 +37,6 @@ export const importErrorText: Readonly<Record<string, string>> = {
  * automatic resend.
  */
 export const REFUSED_BEFORE_WRITE_CODES: readonly string[] = [
-  'reauth_required',
   'plan_digest_required',
   'plan_digest_mismatch',
   'target_ambiguous',

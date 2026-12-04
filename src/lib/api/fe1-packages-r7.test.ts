@@ -7,12 +7,13 @@
 //   (GET readback, PackageImportState).
 // - CA ruling 55 (4 Dec, founder v2.2 feedback): no password step on Confirm
 //   or Undo, so the page never sends X-Reauth-Token on apply or undo.
-// - base 2.4 error table, GBR2-09 and Part 3 refusal rows: reauth_required,
+// - base 2.4 error table, GBR2-09 and Part 3 refusal rows:
 //   plan_digest_required, plan_digest_mismatch, target_ambiguous and
 //   target_not_allowed are refused before any write; target_changed shows the
 //   undone result; import_rollback_incomplete is cleanup pending; network,
-//   timeout, uncoded 5xx and an uncoded 403 stay unknown (BASE-S-34, S-43).
-// - B8R-22: undo answers 403 reauth_required, 404 import_not_found, 409
+//   timeout, uncoded 5xx and any 403 stay unknown (BASE-S-34, S-43). CA ruling
+//   81: reauth_required is gone (no password), so a 403 with it is unknown too.
+// - B8R-22: undo answers 404 import_not_found, 409
 //   import_in_progress / import_already_undone, 500 import_rollback_incomplete;
 //   a lost undo answer is read back with GET, never resent.
 // - B1 rule kept: no package call is resent automatically.
@@ -29,7 +30,6 @@ import {
   applyPackageImport,
   classifyApplyOutcome,
   getPackageImport,
-  isReauthRequired,
   listPackageImports,
   packageBaseErrorText,
   packageErrorText,
@@ -375,18 +375,6 @@ describe('undoAnswerKind — the undo answers (B8R-22)', () => {
     [new Error('aborted'), 'unknown'],
   ])('%o → %s', (err, kind) => {
     expect(undoAnswerKind(err)).toBe(kind)
-  })
-})
-
-describe('isReauthRequired — only the coded 403', () => {
-  it.each([
-    [coded(403, 'reauth_required'), true],
-    [coded(401, 'reauth_required'), false],
-    [coded(403), false],
-    [coded(403, 'csrf_missing'), false],
-    [new Error('x'), false],
-  ])('%o → %s', (err, expected) => {
-    expect(isReauthRequired(err)).toBe(expected)
   })
 })
 
