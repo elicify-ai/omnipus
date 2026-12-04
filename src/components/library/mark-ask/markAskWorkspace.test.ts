@@ -16,17 +16,14 @@
 // Mocked at the edges only: the socket (connection.send captures the frame),
 // the drift listing (fetchLibraryEntries) and uploadFiles (a tripwire).
 //
-// RED (mark-ask-workspace) rows, and why they fail today:
-// - known and equal / unknown: the frame carries the chat's own id or none,
-//   not an asserted id — the unknown case has no metadata.workspace_id.
-// - known and different: submitMarkAsk refuses on the client with
-//   MARK_ASK_TEXT.otherWorkspace (submitMarkAsk.ts, the chatWorkspace guard)
-//   and nothing is sent.
-// - the refusal row: same client refusal, so no frame and no server answer.
+// The rows labelled RED (mark-ask-workspace) were written red before the
+// implementation (b6d426f6f part 1, 7d127adfc part 2) and are green since.
 //
-// The refusal sentence is XD's choice: the row asserts a PLACEHOLDER
-// (REFUSAL_TEXT below, matched loosely on "workspace") until XD writes it;
-// it is then pinned exactly.
+// The refusal sentence is pinned EXACTLY (REFUSAL_TEXT below, a literal copy
+// of src/lib/asserted-workspace-refusal.ts::ASSERTED_WORKSPACE_REFUSAL_TEXT,
+// deliberately not imported, so a change to the product text fails here). It
+// cannot be confused with the server's raw text (SERVER_REFUSAL), which also
+// names the workspace.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
@@ -69,8 +66,9 @@ const FILE_WS = 'ws-file'
 const OTHER_WS = 'ws-other'
 // The server's ErrWorkspaceImmutable text today (pkg/session/workspace_binding.go).
 const SERVER_REFUSAL = 'this conversation cannot change workspace; open the conversation in the workspace you want'
-// PLACEHOLDER until XD writes the plain sentence the person sees; then pinned.
-const REFUSAL_TEXT = /workspace/i
+// The plain sentence the person sees for a refused asserted send.
+const REFUSAL_TEXT =
+  "I couldn't take this request: this chat belongs to a different workspace than the file you marked. Open a chat in the file's workspace and send it again."
 
 function makeEntry(): LibraryEntry {
   return {
@@ -158,7 +156,8 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(bucket, 'the chat has a bucket').toBeDefined()
     const errors = getMessages(bucket!).filter((m) => m.status === 'error')
     expect(errors.length, 'one visible error in that chat').toBeGreaterThanOrEqual(1)
-    expect(errors.map((m) => m.content).join('\n'), 'the error names the workspace refusal (placeholder until XD pins it)').toMatch(REFUSAL_TEXT)
+    expect(errors.map((m) => m.content), 'exactly the plain sentence, not the server raw text').toContain(REFUSAL_TEXT)
+    expect(errors.map((m) => m.content), 'the server raw text is not shown for the asserted send').not.toContain(SERVER_REFUSAL)
   })
 
   it('mark-ask-workspace: an ACCEPTED asserted send is answered; a later unrelated refusal with the same server text keeps the server words', async () => {
@@ -190,6 +189,7 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     const shown = errors.map((m) => m.content).join('\n')
     expect(errors.length, 'the refusal is visible in that chat').toBeGreaterThanOrEqual(1)
     expect(shown, 'the file sentence is not used for a refusal of something else').not.toMatch(/different workspace than the file/i)
+    expect(errors.map((m) => m.content), 'and not the exact file sentence').not.toContain(REFUSAL_TEXT)
     expect(shown, "the server's own words are shown").toContain(SERVER_REFUSAL)
   })
 
@@ -219,6 +219,7 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     const shown = errors.map((m) => m.content).join('\n')
     expect(errors.length, 'the refusal is visible in that chat').toBeGreaterThanOrEqual(1)
     expect(shown, 'the file sentence is not used for the plain send refusal').not.toMatch(/different workspace than the file/i)
+    expect(errors.map((m) => m.content), 'and not the exact file sentence').not.toContain(REFUSAL_TEXT)
     expect(shown, "the server's own words are shown").toContain(SERVER_REFUSAL)
   })
 })

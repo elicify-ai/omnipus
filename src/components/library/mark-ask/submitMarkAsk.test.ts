@@ -22,8 +22,10 @@
 // media field, no extra wire field — is chatSendPath.test.ts.
 //
 // Oracle: M-7's ordered pipeline as amended — freeze-then-refuse BEFORE
-// sending (busy, no chat open, foreign workspace; one honest sentence, nothing
-// sent), M-11's send-time drift re-read of the file's directory listing
+// sending (busy, no chat open, not connected; one honest sentence, nothing
+// sent; a chat of another workspace is NOT refused on the client since
+// founder Q3 A — the ask asserts the file's workspace and the server
+// refuses, see markAskWorkspace.test.ts), M-11's send-time drift re-read of the file's directory listing
 // (modified_at + size, entry missing = deleted/renamed), M-B4's pinned send
 // (captured session, text-only — no media refs), M-12's abort (nothing is
 // half-sent: an aborted submit never lands a message).
@@ -56,6 +58,7 @@ import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useConnectionStore } from '@/store/connection'
 import { queryClient } from '@/lib/queryClient'
 import type { LibraryEntry } from '@/lib/api'
+import type { ClientFrame, MessageFrame } from '@/lib/api/generated/asyncapi-types'
 
 // uploadFiles rides the api barrel (@/lib/api); fetchLibraryEntries lives in
 // its own module (@/lib/api/library) — mocked at each one's real home so the
@@ -124,6 +127,10 @@ function composedText(): string {
   return composeAskMessage({ path: PATH, place: PLACE, content: CONTENT, request: REQUEST })
 }
 
+// The store's real sendMessage, kept before beforeEach swaps in the spy:
+// the workspace row needs the frame the real pipeline builds.
+const realSendMessage = useChatStore.getState().sendMessage
+
 describe('submitMarkAsk', () => {
   const sendMessageSpy = vi.fn()
 
@@ -167,16 +174,30 @@ describe('submitMarkAsk', () => {
       expect(mockUploadFiles).not.toHaveBeenCalled()
     })
 
-    it('refuses when the open chat belongs to a different workspace than the file, before sending', async () => {
-      // The workspace guard reads the session's LOADED metadata from the
-      // query cache (outbound-lifecycle.ts::loadedSessionWorkspaceId), not
-      // from the chat bucket — seed the cache the way the app loads it
-      // (send-binding production-gaps test precedent).
+    it('does not refuse when the open chat belongs to a different workspace than the file: the ask goes to that chat carrying the FILE workspace, so the server refuses (founder Q3 A)', async () => {
+      // Replaces the client-side refusal row (founder Q3 A, 4 Dec): the old
+      // "nothing goes to the wrong chat" protection is now the server's. The
+      // ask is sent to the captured chat with the file's workspace as
+      // metadata.workspace_id, and the server's ValidateWorkspaceReuse
+      // refuses the mismatch (shown to the person: markAskWorkspace.test.ts).
+      // The chat's own workspace is seeded the way the app loads it (the
+      // query cache, outbound-lifecycle.ts::loadedSessionWorkspaceId).
       queryClient.setQueryData(['sessions'], [{ id: 'sess-1', agent_id: 'agent-1', workspace_id: 'ws-9', title: 'Another workspace' }])
+      // This row needs the real frame: the store's real sendMessage and a
+      // socket spy instead of the store-level spy.
+      const socketSend = vi.fn((frame: ClientFrame) => {
+        void frame
+        return true
+      })
+      useChatStore.setState({ sendMessage: realSendMessage })
+      useConnectionStore.setState({ isConnected: true, connection: { send: socketSend } as never })
 
-      await expect(submitMarkAsk(baseParams() as never)).rejects.toThrow(/different workspace|another workspace/i)
+      await expect(submitMarkAsk(baseParams() as never), 'no client refusal').resolves.toBeUndefined()
       expect(mockUploadFiles).not.toHaveBeenCalled()
-      expect(sendMessageSpy).not.toHaveBeenCalled()
+      const frames = socketSend.mock.calls.map((call) => call[0]).filter((f): f is MessageFrame => f.type === 'message')
+      expect(frames, 'exactly one ask on the wire').toHaveLength(1)
+      expect(frames[0].session_id, 'to the captured chat, not rerouted').toBe('sess-1')
+      expect(frames[0].metadata?.workspace_id, "the FILE's workspace, not the chat's ws-9: the server refuses the mismatch").toBe('ws-1')
     })
 
     it('refuses when the connection is down, before sending (US-M3: told plainly, nothing half-sent)', async () => {
