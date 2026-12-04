@@ -57,6 +57,21 @@ func TestToolSource_PanicInToolsSkipsTheRefresh(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestToolSourceAssignableIDs(t *testing.T) {
+	setToolSourceForTest(t, nil)
+	require.False(t, ToolSourceRegistered())
+	require.Nil(t, ToolSourceAssignableIDs(), "no source, no ids")
+
+	source := newFakeToolSource()
+	source.ids = []string{"src_one", "src_two"}
+	setToolSourceForTest(t, source)
+	require.True(t, ToolSourceRegistered())
+	require.Equal(t, []string{"src_one", "src_two"}, ToolSourceAssignableIDs())
+
+	source.setPanic("AssignableIDs")
+	require.NotPanics(t, func() { require.Nil(t, ToolSourceAssignableIDs()) })
+}
+
 // countLogLines counts the lines of a log file that contain every part.
 func countLogLines(t *testing.T, path string, parts ...string) int {
 	t.Helper()
@@ -266,6 +281,7 @@ type stagedToolSource struct {
 
 func (s *stagedToolSource) Name() string                  { return "staged source" }
 func (s *stagedToolSource) Start(context.Context, func()) {}
+func (s *stagedToolSource) AssignableIDs() []string       { return nil }
 func (s *stagedToolSource) Tools() []tools.Tool {
 	s.mu.Lock()
 	s.calls++

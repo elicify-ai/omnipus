@@ -243,7 +243,11 @@ func applyCapabilityArgs(a *config.AgentConfig, args map[string]any, known map[s
 		if err != nil {
 			return err
 		}
-		if err := validateMCPAssignment(vals, inv); err != nil {
+		var existing []config.AgentMCPServerBinding
+		if a.Tools != nil {
+			existing = a.Tools.MCP.Servers
+		}
+		if err := validateMCPAssignment(vals, existing, inv); err != nil {
 			return err
 		}
 		if a.Tools == nil {

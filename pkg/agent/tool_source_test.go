@@ -47,12 +47,13 @@ func (t toolSourceValueTool) Scope() tools.ToolScope { return tools.ScopeGeneral
 type fakeToolSource struct {
 	mu         sync.Mutex
 	list       []tools.Tool
+	ids        []string
 	toolsCalls int
 	nameCalls  int
 	started    chan func()
 	block      <-chan struct{}
 	done       chan struct{}
-	// panicIn names the method that panics: "Start" or "Tools".
+	// panicIn names the method that panics: "Start", "Tools" or "AssignableIDs".
 	panicIn string
 	// toolsEntered, when set, receives once each time Tools is entered;
 	// toolsBlock, when set, makes Tools wait until it is closed.
@@ -99,6 +100,15 @@ func (s *fakeToolSource) Tools() []tools.Tool {
 		<-block
 	}
 	return list
+}
+
+func (s *fakeToolSource) AssignableIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.panicIn == "AssignableIDs" {
+		panic("fake source: AssignableIDs")
+	}
+	return append([]string(nil), s.ids...)
 }
 
 func (s *fakeToolSource) setPanic(method string) {

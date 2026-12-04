@@ -311,14 +311,18 @@ func (rau *restAPIUpdateAgentTools) validateMCPBindings() bool {
 		}
 	}
 	if mcpBindings != nil {
-		configuredServers := rau.cfg.Tools.MCP.Servers
+		// An assignable id is accepted here. With a tool source registered, an
+		// id that is not assignable now is checked again in persistPolicy,
+		// against the agent's existing bindings read under the store lock;
+		// with no source it is refused here, before any policy work.
+		assignable := assignableServerIDs(rau.a.agentLoop.MCPServersSnapshot())
 		for _, s := range mcpBindings {
 			if s.Id == "" {
 				jsonErr(rau.w, http.StatusUnprocessableEntity, "mcp.servers[].id must not be empty")
 				return true
 			}
-			if _, exists := configuredServers[s.Id]; !exists {
-				jsonErr(rau.w, http.StatusUnprocessableEntity, fmt.Sprintf("MCP server %q is not configured", s.Id))
+			if _, ok := assignable[s.Id]; !ok && !toolSourceRegistered() {
+				jsonErr(rau.w, http.StatusUnprocessableEntity, mcpServerNotAssignableError{id: s.Id}.Error())
 				return true
 			}
 			var toolList []string
@@ -384,8 +388,12 @@ func (rau *restAPIUpdateAgentTools) persistPolicy() bool {
 		retainReservedBuiltinToolPolicies(overrides, agentRec.Tools.Builtin.Policies, rau.builtinPolicies)
 		agentRec.Tools.Builtin.Policies = overrides
 		if rau.mcpSpecified {
+			assignable := assignableServerIDs(rau.a.agentLoop.MCPServersSnapshot())
 			servers := make([]config.AgentMCPServerBinding, 0, len(rau.mcpServers))
 			for _, s := range rau.mcpServers {
+				if !mcpBindingIDAllowed(s.ID, assignable, agentRec.Tools.MCP.Servers) {
+					return mcpServerNotAssignableError{id: s.ID}
+				}
 				servers = append(servers, config.AgentMCPServerBinding{ID: s.ID, Tools: s.Tools, ToolsSpecified: s.ToolsSpecified})
 			}
 			agentRec.Tools.MCP.Servers = servers
@@ -394,7 +402,10 @@ func (rau *restAPIUpdateAgentTools) persistPolicy() bool {
 	}, nil)
 	if updateErr != nil {
 		var fieldErr *agentmutation.FieldError
+		var notAssignable mcpServerNotAssignableError
 		switch {
+		case errors.As(updateErr, &notAssignable):
+			jsonErr(rau.w, http.StatusUnprocessableEntity, notAssignable.Error())
 		case errors.Is(updateErr, agentstore.ErrInvalidRevision):
 			jsonErr(rau.w, http.StatusBadRequest, updateErr.Error())
 		case errors.Is(updateErr, agentstore.ErrRevisionConflict):
