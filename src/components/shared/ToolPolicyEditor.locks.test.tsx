@@ -83,20 +83,46 @@ function fileRow() {
   return within(screen.getByTestId('tool-row-write_file'))
 }
 
+// Spec line 1029: a locked badge is aria-disabled and stays focusable.
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+// FR-023/S-19: preserve focusability AND observe inert pointer/keyboard input.
+// Row 6 keeps its existing explicit click/no-write proof and body unchanged.
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
 describe('ToolPolicyEditor — global locks (order 22)', () => {
   it('S-19/D1#3: an agent Allow under a global Ask is disabled with the Ask tooltip', async () => {
-    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'ask' } })
+    const onChange = vi.fn()
+    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'ask' } }, onChange)
     await expandFilesCategory()
     const allow = fileRow().getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    await expectLockedFocusableAndInert(allow, onChange)
     expect(allow).toHaveAccessibleDescription(/the global setting is ask/i)
   })
 
   it('S-19/D1#4: an agent Allow under a global Deny is disabled with the Deny tooltip', async () => {
-    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'deny' } })
+    const onChange = vi.fn()
+    mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'deny' } }, onChange)
     await expandFilesCategory()
     const allow = fileRow().getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    await expectLockedFocusableAndInert(allow, onChange)
     expect(allow).toHaveAccessibleDescription(/the global setting is deny/i)
   })
 
@@ -110,7 +136,7 @@ describe('ToolPolicyEditor — global locks (order 22)', () => {
     // The no-op is OBSERVED, not inferred: the click fires no change and the
     // stored looser value is kept, never widened silently through the lock.
     expect(onChange).not.toHaveBeenCalled()
-    expect(fileRow().getByRole('button', { name: /^allow$/i })).toBeDisabled()
+    expectLockedFocusable(fileRow().getByRole('button', { name: /^allow$/i }))
   })
 
   it('FR-023: the tooltip names where to change it', async () => {
