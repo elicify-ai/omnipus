@@ -183,7 +183,7 @@ function cancelLanded(result: unknown): boolean {
 
 function runLaunchState(call: ToolCall | undefined): 'queued' | 'immediate' | 'unknown' {
   if (!call || call.status !== 'success') return 'unknown'
-  const state = parseLeadingJson(call.result)?.state
+  const state = parseLeadingJson(savedResultText(call.result))?.state
   if (state === 'queued') return 'queued'
   if (typeof state === 'string') return 'immediate'
   return 'unknown'
@@ -191,7 +191,7 @@ function runLaunchState(call: ToolCall | undefined): 'queued' | 'immediate' | 'u
 
 function runSessionId(call: ToolCall | undefined): string | undefined {
   if (!call) return undefined
-  return jsonString(parseLeadingJson(call.result), 'session_id')
+  return jsonString(parseLeadingJson(savedResultText(call.result)), 'session_id')
 }
 
 /** Lifecycle states that prove the child actually left the queue and ran (D10). */
@@ -257,10 +257,11 @@ function callError(call: ToolCall): string | undefined {
 }
 
 /**
- * A saved history page carries a tool result as `{ error, text }` — the text
- * is what the live frame carried bare (#2059 VA-01c: after a reload the
- * refusal lost its reason because the envelope, not its text, was parsed).
- * Anything else passes through unchanged.
+ * A saved history page carries a tool result as `{ text }`, plus `error: true`
+ * on a failure — the text is what the live frame carried bare (#2059 VA-01c:
+ * after a reload the refusal lost its reason, background commands lost their
+ * lines and a queued run read as delegated, because the envelope, not its
+ * text, was parsed). Anything else passes through unchanged.
  */
 function savedResultText(result: unknown): unknown {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return result
@@ -425,7 +426,8 @@ function bashFromText(text: string): { sessionId: string; status: string; exitCo
   return { sessionId, status, exitCode: finiteExit(exitCode) }
 }
 
-function parseBash(result: unknown): { sessionId: string; status: string; exitCode?: number } | null {
+function parseBash(saved: unknown): { sessionId: string; status: string; exitCode?: number } | null {
+  const result = savedResultText(saved)
   const json = parseLeadingJson(result)
   const sessionId = jsonString(json, 'sessionId')
   const status = jsonString(json, 'status')
