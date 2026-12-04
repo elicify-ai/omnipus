@@ -73,6 +73,10 @@ beforeEach(() => {
   useChatStore.setState(useChatStore.getInitialState(), true)
   useSessionStore.setState(useSessionStore.getInitialState(), true)
   useConnectionStore.setState(useConnectionStore.getInitialState(), true)
+  // A notice an earlier row's forceLogout wrote into the real session
+  // storage must not leak into this row's fresh module (the DOC-009 row's
+  // post-reload consume would otherwise find a stale notice).
+  window.sessionStorage.clear()
   vi.stubGlobal('Worker', undefined) // the inline parser path, no worker
   vi.stubGlobal('WebSocket', SocketEdge)
   window.location.hash = ''
