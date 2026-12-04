@@ -23,6 +23,11 @@
 > 5. **Recovered turns.** I said "a recovered turn" starts a new series. No in-process turn recovery exists at `f5fa94e1d` (a grep for `recover*Turn` and `resume*Turn` functions in `pkg` found none). A restart ends the turn (D1).
 > 6. **D7 is replaced.** The same-provider strip-and-retry is replaced, as the founder ruled, by the configured fallback with its visible chat line (D7).
 
+> **Dated erratum, 2026-12-04 (found by spec grill round 1 on `efc9222d5`; this is a factual correction, not a second review round).** Three statements below contradict the code or a later founder decision. The spec `docs/internal/specs/append-only-request-assembly-spec.md` carries the corrected rules and is authoritative for them:
+> 1. **D3, goal note.** The note is the goal-authoring rubric, and it holds while the session's active goal has **no criteria yet** (`pkg/agent/goal_loop_forcing.go::goalTurnRecordState` returns false when `len(g.Criteria) > 0`), not "while a goal with a checklist is active". It is withdrawn when registration succeeds or the goal ends (spec US-2 lifecycle table).
+> 2. **D10, tail marker.** "The last block of the request where no tool call is pending" can be a thinking or empty text block, which Anthropic does not let carry a marker (prompt-caching page, fetched 2026-12-04). The tail marker goes on the last block of a supported type (non-empty text, image, document, tool result) with no pending call, or nowhere. "Three breakpoints in total" is also wrong: `pkg/providers/anthropic/cache_marks.go::markCache` marks system and tools only with the one-hour lifetime (spec FR-022).
+> 3. **D5 and D11, admission edits.** "That reply only" holds only with provider-default effort. With an explicit effort, the request after an edited reply has its thinking setting withheld by the continuation guard, and the kept leave-out rule (D8) then leaves out all earlier reasoning of the turn. The founder accepted that as a counted, logged `reasoning_left_out` boundary ("Accept the extra loss", 2026-12-04; spec FD-8, FR-031).
+
 ## Summary (plain English)
 
 Newer Claude models (Opus 5.5, Sonnet 5.5, Haiku 5.5, Fable and Mythos 5.x) sign each piece of their reasoning, called a *thinking block*. The signature records everything that came before the block when it was written. When we send the reasoning back, the API checks that nothing before it changed. If something did, the request is refused, or, with a special setting, the reasoning is thrown away.
@@ -442,6 +447,9 @@ Stable rows become automated end-to-end tests over time (root `CLAUDE.md`, "Hand
 | Q3 tool-set changes | Accept the boundary, log and count it; no Anthropic beta now | D4, D6 |
 | Q4 OpenRouter | Claim coverage only after a real signed-replay and transition test, paid and approved separately | D9, U11 |
 | Standing rule | Every provider 400 that is not a refusal, overflow or Stop goes to the configured fallback with the chat line | D7 (dependency `26ce72189`) |
+| Spec grill r1, Q1 (2026-12-04) | "Name the rejection": a `request_rejected` fallback code in all three carriers; the line says "… because Y rejected the request." | D7; spec FD-6 |
+| Spec grill r1, Q2 (2026-12-04) | "Separate issue": instruction-file placement and trust go to #2081 | Out of scope; spec FD-7 |
+| Spec grill r1, Q3 (2026-12-04) | "Accept the extra loss" after an edited reply with explicit effort | D5, D8, D11 (erratum 3); spec FD-8 |
 
 ## Review resolution (grill `96abad482`)
 
