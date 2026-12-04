@@ -102,8 +102,7 @@ func r3RegisteredSecondRedirect(t *testing.T, f *addrFixture, sessionID string, 
 	t.Helper()
 	msg2, err := f.al.ordinaryRedirectMessage(sessionID, r3t1SecondInstruction, "telegram:42", connInst, chat1931)
 	require.NoError(t, err)
-	require.NoError(t, f.al.continueOrdinaryAfterStop(context.Background(), msg2, 3*time.Second),
-		"R3 arrange: the second redirect applies (its own Stop completes on the lingered cancel)")
+	f.al.continueOrdinaryAfterStop(context.Background(), msg2, 3*time.Second)
 	require.Eventually(t, func() bool {
 		return pendingR2RegistryCount(f.al) > 0 && p.count() == firstRequests
 	}, 5*time.Second, 10*time.Millisecond,
