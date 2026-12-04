@@ -23,6 +23,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { MAX_COLOURED_BLANKS, prepareXlsx } from './xlsxPrepare'
 import { MAX_RANGE_CELLS } from './xlsxFormulaFill'
+import { CELLS_PER_BUDGET_CHECK } from './xlsxColourRules'
 import { buildXlsxBytes, buildXlsxBytesWithChart, manyBlanksSpec, patchXlsxPart, sparseRuleSpec } from './testdata/xlsxTestBytes'
 
 /** The committed fixtures, read as bytes (same shape as the component suite's helper). */
@@ -45,6 +46,32 @@ describe('prepareXlsx — sparse used range with a wide rule (round 2)', () => {
     expect(prepared.workbook.sheets, 'the workbook itself came through').toHaveLength(1)
     // The far-column value survived the read: sparse columns are not dropped.
     expect(prepared.workbook.sheets[0].rows[0]?.[16_383]?.value, 'XFD1 keeps its value (42)').toBe(42)
+  })
+
+  it('prepares the sparse file visiting about its used cells, never the 60,000 x 16,384 rectangle (work counted, no stopwatch)', async () => {
+    // pta-r3 item 7: a deterministic work-bound check instead of a stopwatch.
+    // The work is counted from the test side through prepare's own injected
+    // clock: the colour pass reads it once every CELLS_PER_BUDGET_CHECK
+    // (4,096) cells it visits (xlsxPrepare.ts colourInput, late()), and the
+    // calculation reads it between formulas. The fake clock never moves, so
+    // the time budget never runs out by itself; after READ_LIMIT reads it
+    // jumps far ahead, so a walk past the limit stops instead of grinding.
+    // The used cells are ~76,000 (60,000 rows in A plus row 1 out to XFD), a
+    // few dozen reads. READ_LIMIT allows ~4 million visits; the full
+    // rectangle is 982,982,656 visits (~240,000 reads). Machine speed does
+    // not change the count.
+    const READ_LIMIT = 1_000
+    let reads = 0
+    const clock = (): number => (++reads > READ_LIMIT ? Number.MAX_SAFE_INTEGER : 0)
+    const prepared = await prepareXlsx(sparse, { budgetMs: 60_000, clock })
+    expect(
+      reads,
+      `clock reads during prepare (one per ${CELLS_PER_BUDGET_CHECK} cells visited, plus a few for formulas): ${reads}; the limit allows ${(READ_LIMIT * CELLS_PER_BUDGET_CHECK).toLocaleString('en-US')} visits, the rectangle is 982,982,656`,
+    ).toBeLessThanOrEqual(READ_LIMIT)
+    expect(prepared.notShown, 'the never-moving clock never ran out: no out-of-time notice').not.toContain(
+      'The preview ran out of time while colouring cells, so colour rules are not shown from that point on.',
+    )
+    expect(prepared.workbook.sheets[0].rows[5]?.[0]?.style?.fill, 'the colour pass completed: A6 (6 > 5) is painted').toBe('C6EFCE')
   })
 
   it('colours A6 (6 > 5) and not A5 (5) under the greaterThan-5 rule on A1:A60000', async () => {
@@ -76,8 +103,10 @@ describe('prepareXlsx — the MAX_COLOURED_BLANKS cap (200,000; CA ruling sectio
   })
 
   it('a rule over 570,000 blanks still finishes, and the notice says blanks past the cap are not shown', async () => {
-    // Completion is bounded by the vitest timeout; the cap's work-bounding is
-    // proven by the exact notice (no wall-clock stopwatch, round 3).
+    // pta-r3 item 7: deterministic checks instead of a stopwatch. This row
+    // pins the cap's exact notice (it fails when the cap is removed); that
+    // the WORK stops at the cap is pinned by the N4c row below (S30000, past
+    // the cap, stays uncoloured), not by this notice.
     const prepared = await prepareXlsx(blanks)
     // Round 3 (N4, fix 5cd1ba71d): the notice is pinned EXACTLY, character
     // for character. The number is built from MAX_COLOURED_BLANKS so the row

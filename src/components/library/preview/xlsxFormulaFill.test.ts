@@ -605,6 +605,9 @@ describe('piece 1 — the round-2 regression rows (A2 fixes, CA rulings)', () =>
   })
 
   it('whole-column SUMs over a sheet used to the row limit finish: the scan is the used rows, not the column height (X-5)', () => {
+    // pta-r3 item 7: a deterministic work-bound check instead of a stopwatch
+    // (it fails in milliseconds when the used-range clamp is removed; the
+    // removed 2,000 ms line could not fire, the unclamped read is synchronous).
     // The unbounded-scan fixture (Mac decision on 60b511a4a, item 7): the
     // formula reads a range whose NATURAL shape runs to the sheet's row
     // limit, and the sheet's used range is 30 rows. Correct behaviour clamps
