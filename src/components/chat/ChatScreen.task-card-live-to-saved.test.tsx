@@ -36,11 +36,10 @@
  *  - D8: with a known reason the card shows "I couldn't <verb> the task.
  *    <reason>" (reason UNCHANGED), keeps the "Open tasks" link, and the alert
  *    stays role="alert".
- *  - Round 5b, Q1 A + Q2 C (team-lead, 2026-11-09 — the link rule): a failed
- *    call keeps "Open tasks" with or without a reason; the link goes to
- *    /workspaces/<id>/chat?panel=tasks when the call's args name a workspace
- *    and to /tasks when they do not (real run_task / delete_task args carry
- *    only task_id); "Open calendar" appears only when workspace_id is present.
+ *  - Round 5b, Q1 A + Q2 C — RE-AIMED 2026-12-04 (CA decision + finding.md
+ *    Rulings; they supersede the 2026-11-09 link rule): the links follow ONLY
+ *    the workspace the task tool RESULT carries — no /tasks fallback, no args
+ *    fallback — and a result without workspace_id draws no links at all.
  *    Round 5b REPLACES the round-5 reading "keeps the link where the call's
  *    args name the workspace" (which left the task_id-only run_task refusal
  *    asserting its sentence alone): that row now pins the /tasks link too, live
@@ -435,10 +434,18 @@ const UPDATE_SENTENCE = `I couldn't update the task. ${UPDATE_REASON}`
 const UPDATE_LINE = failureLine('update', UPDATE_REASON)
 const UPDATE_ARGS = { task_id: 'task_99', title: 'Weekly report', workspace_id: 'ws_1' }
 
-// Round 5b / Q2 C: the link targets the decisions name, as literals.
-const WORKSPACE_TASKS_HREF = '/workspaces/ws_1/chat?panel=tasks'
-const WORKSPACE_CALENDAR_HREF = '/workspaces/ws_1/calendar'
-const TASKS_INDEX_HREF = '/tasks'
+// RE-AIMED (CA ruling 2026-12-04, finding.md Rulings): the links follow ONLY
+// the workspace the RESULT carries — no /tasks fallback, no args fallback.
+// Every failure below carries its reason in a workspace-LESS result (a
+// structured denial, a reason string, result null, or none at all), so the
+// ruled outcome is NO "Open tasks" link; the positive fixture (a result WITH
+// workspace_id, deliberately ws_9 ≠ the args' ws_1) is used where a link
+// must EXIST.
+const NO_LINK_WHY =
+  'the result names no workspace, so there is no "Open tasks" link (no /tasks fallback, no args fallback)'
+const RESULT_WORKSPACE_ID = 'ws_9'
+const RESULT_TASKS_HREF = '/workspaces/ws_9/chat?panel=tasks'
+const RESULT_CALENDAR_HREF = '/workspaces/ws_9/calendar'
 
 /** A live turn whose run_task came back refused by delegation policy, exactly as the gateway sends it. */
 async function startRefusedRun(): Promise<void> {
@@ -538,11 +545,10 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
       expectLiveRow(liveText)
       expect(ownText(liveText), 'live wording (D8)').toBe(DENIAL_SENTENCE)
       expect(liveText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, live').not.toBeNull()
-      // Round 5b / Q2 C: run_task's real args are task_id only, so the live row links to
-      // /tasks and shows no calendar link. (Round 5 asserted the sentence alone here.)
-      const open = screen.getByTestId('task-tool-link-open')
-      expect((open.textContent ?? '').trim()).toBe('Open tasks')
-      expect(open).toHaveAttribute('href', TASKS_INDEX_HREF)
+      // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings D1): the denial
+      // result names no workspace, so the live row draws no task link (and no
+      // calendar link). (The sentence assertions are unchanged.)
+      expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
       expect(screen.queryByTestId('task-tool-link-calendar')).toBeNull()
       expect(screen.queryByText(NO_REASON_RE)).toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
@@ -564,11 +570,8 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
         expectSavedRow(savedText)
         expect(ownText(savedText), 'saved wording (D8)').toBe(DENIAL_SENTENCE)
         expect(savedText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, saved').not.toBeNull()
-        // Round 5b / Q2 C: the saved row the live row becomes keeps the /tasks link and has
-        // no calendar link (the args name no workspace).
-        const open = screen.getByTestId('task-tool-link-open')
-        expect((open.textContent ?? '').trim()).toBe('Open tasks')
-        expect(open).toHaveAttribute('href', TASKS_INDEX_HREF)
+        // RE-AIMED: the saved row keeps the workspace-less denial result, so no task link.
+        expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
         expect(screen.queryByTestId('task-tool-link-calendar')).toBeNull()
         expect(screen.queryByText(NO_REASON_RE)).toBeNull()
         expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
@@ -580,7 +583,7 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
     })
   })
 
-  it('update_task refused with a plain-text reason (the text is the result): D8 and the Open tasks link in the LIVE row', async () => {
+  it('update_task refused with a plain-text reason (the text is the result): D8 in the LIVE row, and no task link', async () => {
     await withVirtualizerMetrics(async () => {
       await startRefusedUpdate()
 
@@ -588,15 +591,15 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
       expectLiveRow(liveText)
       expect(ownText(liveText), 'live wording (D8)').toBe(UPDATE_SENTENCE)
       expect(liveText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, live').not.toBeNull()
-      const open = screen.getByTestId('task-tool-link-open')
-      expect((open.textContent ?? '').trim()).toBe('Open tasks')
-      expect(open).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+      // RE-AIMED: the refusal text result names no workspace — no link (the
+      // args' ws_1 is never a fallback).
+      expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
       expect(screen.queryByText(NO_REASON_RE)).toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
     })
   })
 
-  it('update_task refused with a plain-text reason: the SAVED row keeps the same D8 sentence and the Open tasks link', async () => {
+  it('update_task refused with a plain-text reason: the SAVED row keeps the same D8 sentence, and no task link', async () => {
     await withVirtualizerMetrics(async () => {
       await startRefusedUpdate()
       await screen.findByText(UPDATE_LINE) // the live row exists first
@@ -611,9 +614,8 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
         expectSavedRow(savedText)
         expect(ownText(savedText), 'saved wording (D8)').toBe(UPDATE_SENTENCE)
         expect(savedText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, saved').not.toBeNull()
-        const open = screen.getByTestId('task-tool-link-open')
-        expect((open.textContent ?? '').trim()).toBe('Open tasks')
-        expect(open).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+        // RE-AIMED: the workspace-less refusal text survives the hand-off — no link.
+        expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
         expect(screen.queryByText(NO_REASON_RE)).toBeNull()
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
         expect(watcher.seen(), 'a generic badge was never added at any point of the hand-off').toBe(false)
@@ -625,16 +627,18 @@ describe('R2-4 / D8 — a refused task call: the live row, and the saved row it 
 })
 
 describe('R2-4 / D1 — saved task rows in the virtualized list a modern browser mounts', () => {
-  // Round 5b / Q2 C: each row also states where its links go. The create row names
-  // workspace_id (both links, workspace targets — the existing success-card behaviour);
-  // the others name none (the /tasks link, no calendar link). The new link columns are
-  // the Round 5b addition — the heading assertions are unchanged.
+  // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings): each row's result is
+  // the OLD saved shape (no workspace_id), so the ruled outcome is NO links —
+  // tasksHref/calendarHref null (no /tasks fallback, no args fallback). One
+  // added row pins the ruled positive: a result WITH workspace_id links both
+  // links to THAT workspace (deliberately ws_9 ≠ the create args' ws_1, so an
+  // args-reading implementation fails). The heading assertions are unchanged.
   const SAVED_ROWS: Array<{
     tool: string
     params: Record<string, unknown>
     result: unknown
     heading: string
-    tasksHref: string
+    tasksHref: string | null
     calendarHref: string | null
   }> = [
     {
@@ -642,15 +646,15 @@ describe('R2-4 / D1 — saved task rows in the virtualized list a modern browser
       params: { title: 'Weekly report', workspace_id: 'ws_1', trigger: RECURRING_TRIGGER },
       result: { text: JSON.stringify({ task_id: 'task_1', status: 'inbox' }) },
       heading: 'I scheduled the task',
-      tasksHref: WORKSPACE_TASKS_HREF,
-      calendarHref: WORKSPACE_CALENDAR_HREF,
+      tasksHref: null,
+      calendarHref: null,
     },
     {
       tool: 'update_task',
       params: { task_id: 'task_1', title: 'Weekly report' },
       result: { text: JSON.stringify({ task_id: 'task_1', status: 'inbox', updated_fields: ['title'] }) },
       heading: 'I updated the task',
-      tasksHref: TASKS_INDEX_HREF,
+      tasksHref: null,
       calendarHref: null,
     },
     {
@@ -658,7 +662,7 @@ describe('R2-4 / D1 — saved task rows in the virtualized list a modern browser
       params: { task_id: 'task_1' },
       result: { text: JSON.stringify({ task_id: 'task_1', status: 'in_progress', session_id: 'sess_1' }) },
       heading: 'I started the task',
-      tasksHref: TASKS_INDEX_HREF,
+      tasksHref: null,
       calendarHref: null,
     },
     {
@@ -666,7 +670,7 @@ describe('R2-4 / D1 — saved task rows in the virtualized list a modern browser
       params: { task_id: 'task_1' },
       result: { text: JSON.stringify({ task_id: 'task_1', status: 'in_progress', session_id: 'sess_1', note: 'already running' }) },
       heading: 'The task is already running',
-      tasksHref: TASKS_INDEX_HREF,
+      tasksHref: null,
       calendarHref: null,
     },
     {
@@ -674,8 +678,18 @@ describe('R2-4 / D1 — saved task rows in the virtualized list a modern browser
       params: { task_id: 'task_1' },
       result: { text: JSON.stringify({ deleted: 'task_1' }) },
       heading: 'I deleted the task',
-      tasksHref: TASKS_INDEX_HREF,
+      tasksHref: null,
       calendarHref: null,
+    },
+    {
+      // RE-AIMED positive row: the fixed server's result names the workspace
+      // the task went to; both links follow it, not the args' ws_1.
+      tool: 'create_task',
+      params: { title: 'Weekly report', workspace_id: 'ws_1', trigger: RECURRING_TRIGGER },
+      result: { text: JSON.stringify({ task_id: 'task_1', status: 'inbox', workspace_id: RESULT_WORKSPACE_ID }) },
+      heading: 'I scheduled the task',
+      tasksHref: RESULT_TASKS_HREF,
+      calendarHref: RESULT_CALENDAR_HREF,
     },
   ]
 
@@ -689,9 +703,18 @@ describe('R2-4 / D1 — saved task rows in the virtualized list a modern browser
         expectSavedRow(card)
         expect((within(card).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe(heading)
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
-        const open = within(card).getByTestId('task-tool-link-open')
-        expect((open.textContent ?? '').trim()).toBe('Open tasks')
-        expect(open).toHaveAttribute('href', tasksHref)
+        // RE-AIMED: a saved result without workspace_id draws no "Open tasks"
+        // link; with one, the link targets the result's workspace.
+        if (tasksHref === null) {
+          expect(
+            within(card).queryByTestId('task-tool-link-open'),
+            'the saved result names no workspace, so the card draws no "Open tasks" link (no /tasks fallback, no args fallback)',
+          ).toBeNull()
+        } else {
+          const open = within(card).getByTestId('task-tool-link-open')
+          expect((open.textContent ?? '').trim()).toBe('Open tasks')
+          expect(open).toHaveAttribute('href', tasksHref)
+        }
         if (calendarHref === null) {
           expect(within(card).queryByTestId('task-tool-link-calendar')).toBeNull()
         } else {
@@ -731,15 +754,14 @@ describe('Round 6 / R3-1 — a refused task call whose only reason is the call\'
       expectLiveRow(liveText)
       expect(ownText(liveText), 'R3-1 live wording: the call\'s error field is the reason when result is null (D5/D8)').toBe(UPDATE_SENTENCE)
       expect(liveText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, live').not.toBeNull()
-      const open = screen.getByTestId('task-tool-link-open')
-      expect((open.textContent ?? '').trim()).toBe('Open tasks')
-      expect(open).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+      // RE-AIMED (CA ruling 2026-12-04): result null names no workspace — no link.
+      expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
       expect(screen.queryByText(NO_REASON_RE)).toBeNull()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
     })
   })
 
-  it('update_task, result null + error: the SAVED row the live row becomes keeps the same D8 sentence and the Open tasks link', async () => {
+  it('update_task, result null + error: the SAVED row the live row becomes keeps the same D8 sentence, and no task link', async () => {
     await withVirtualizerMetrics(async () => {
       await startErrorOnlyUpdate()
       await screen.findByText(UPDATE_LINE) // the live row exists first
@@ -754,9 +776,8 @@ describe('Round 6 / R3-1 — a refused task call whose only reason is the call\'
         expectSavedRow(savedText)
         expect(ownText(savedText), 'R3-1 saved wording (D5/D8)').toBe(UPDATE_SENTENCE)
         expect(savedText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, saved').not.toBeNull()
-        const open = screen.getByTestId('task-tool-link-open')
-        expect((open.textContent ?? '').trim()).toBe('Open tasks')
-        expect(open).toHaveAttribute('href', WORKSPACE_TASKS_HREF)
+        // RE-AIMED: the saved row keeps the workspace-less result — no link.
+        expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
         expect(screen.queryByText(NO_REASON_RE)).toBeNull()
         expect(screen.queryByTestId('tool-call-badge')).toBeNull()
         expect(watcher.seen(), 'a generic badge was never added at any point of the hand-off').toBe(false)
@@ -767,15 +788,15 @@ describe('Round 6 / R3-1 — a refused task call whose only reason is the call\'
   })
 })
 
-// ── Round 6 / R3-2 — a refused call that names a workspace offers "Open tasks" only ───────────
+// ── RE-AIMED from Round 6 / R3-2 — a refused call whose result carries no workspace offers no action ───────────
 //
-// CHECK3 (R3-2): the accepted failure view is the alert followed by ONE action, "Open tasks"
-// (dev2-report.md, "Two choices, accepted by the coordinator" 12:59Z: "A failed call shows only
-// 'Open tasks', with no 'Open calendar', even when it names a workspace"; reaffirmed in the CHECK3
-// dispatch). The calendar-absence checks above are on calls that name NO workspace, where the
-// card's workspace guard hides the link on its own, so switching the failure view's calendar link
-// on passed unnoticed (CHECK3 mutant m08). update_task takes workspace_id as an optional
-// parameter; UPDATE_ARGS names it. Live row and saved row are separate tests, as above.
+// The R3-2 failure view ("only 'Open tasks', with no 'Open calendar'") is
+// superseded for the link TARGET by the CA ruling 2026-12-04 / finding.md
+// Rulings D1: the "Open tasks" link exists only when the failure RESULT
+// carries a workspace. UPDATE_ARGS names workspace_id in its params, but every
+// refusal here keeps its reason in a workspace-LESS result (a plain-text
+// reason, an empty string, or result null), so the ruled outcome is NO action
+// beside the alert. Live row and saved row are separate tests, as above.
 const NO_REASON_UPDATE_SENTENCE = "I couldn't update the task, and no reason was given. Try again."
 
 /** A live turn whose update_task (it names its workspace) came back refused with NO reason anywhere. */
@@ -785,18 +806,14 @@ async function startRefusedUpdateNoReason(): Promise<void> {
   sendFrames([startFrame('update_task', UPDATE_ARGS), resultFrame('update_task', '', 'error')])
 }
 
-/** The one action a failed call offers: "Open tasks" at `href`, alone in its group, with no calendar link or text anywhere. */
-function expectOnlyOpenTasksAction(href: string): void {
-  const open = screen.getByTestId('task-tool-link-open')
-  expect((open.textContent ?? '').trim()).toBe('Open tasks')
-  expect(open).toHaveAttribute('href', href)
-  const actions = Array.from(open.parentElement?.children ?? []).map((el) => (el.textContent ?? '').trim())
-  expect(actions, 'R3-2: "Open tasks" is the only action a failed call offers').toEqual(['Open tasks'])
-  expect(screen.queryByTestId('task-tool-link-calendar'), 'R3-2: a failed call has no calendar link').toBeNull()
-  expect(screen.queryByText(/open calendar/i), 'R3-2: a failed call says nothing about opening the calendar').toBeNull()
+/** The ruled failure view for a workspace-less result: the alert alone — no "Open tasks", no calendar link or text anywhere. */
+function expectFailureOffersNoActions(): void {
+  expect(screen.queryByTestId('task-tool-link-open'), NO_LINK_WHY).toBeNull()
+  expect(screen.queryByTestId('task-tool-link-calendar'), 'a failed call has no calendar link').toBeNull()
+  expect(screen.queryByText(/open calendar/i), 'a failed call says nothing about opening the calendar').toBeNull()
 }
 
-describe('Round 6 / R3-2 — a refused task call that names a workspace offers "Open tasks" only: the live row, and the saved row it becomes', () => {
+describe('RE-AIMED — a refused call whose result carries no workspace offers no action: the live row, and the saved row it becomes', () => {
   const STATES: Array<{ label: string; start: () => Promise<void>; locator: RegExp | string; sentence: string }> = [
     { label: 'a plain-text reason', start: startRefusedUpdate, locator: UPDATE_LINE, sentence: UPDATE_SENTENCE },
     // The locator is the loose "no reason was given" pattern on purpose: a wrong wording then fails the EXACT
@@ -804,19 +821,19 @@ describe('Round 6 / R3-2 — a refused task call that names a workspace offers "
     { label: 'no reason', start: startRefusedUpdateNoReason, locator: NO_REASON_RE, sentence: NO_REASON_UPDATE_SENTENCE },
   ]
 
-  it.each(STATES)('update_task with $label: the LIVE row offers Open tasks only', async ({ start, locator, sentence }) => {
+  it.each(STATES)('update_task with $label: the LIVE row offers no action', async ({ start, locator, sentence }) => {
     await withVirtualizerMetrics(async () => {
       await start()
       const liveText = await screen.findByText(locator)
       expectLiveRow(liveText)
       expect(ownText(liveText), 'live wording').toBe(sentence)
       expect(liveText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, live').not.toBeNull()
-      expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+      expectFailureOffersNoActions()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
     })
   })
 
-  it.each(STATES)('update_task with $label: the SAVED row the live row becomes offers Open tasks only', async ({ start, locator, sentence }) => {
+  it.each(STATES)('update_task with $label: the SAVED row the live row becomes offers no action', async ({ start, locator, sentence }) => {
     await withVirtualizerMetrics(async () => {
       await start()
       await screen.findByText(locator) // the live row exists first
@@ -828,7 +845,7 @@ describe('Round 6 / R3-2 — a refused task call that names a workspace offers "
       expectSavedRow(savedText)
       expect(ownText(savedText), 'saved wording').toBe(sentence)
       expect(savedText.closest('[role="alert"]'), 'the sentence is in the catalogued error region, saved').not.toBeNull()
-      expectOnlyOpenTasksAction(WORKSPACE_TASKS_HREF)
+      expectFailureOffersNoActions()
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
     })
   })
