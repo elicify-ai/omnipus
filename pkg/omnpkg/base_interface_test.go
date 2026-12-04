@@ -262,6 +262,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Approved omnpkg.UndoParts json:approved,omitempty", // I37
 			"Baseline omnpkg.UndoParts json:baseline,omitempty", // I40
 			"KeptReason string json:kept_reason,omitempty",      // U2e reason of a kept item
+			"Executable []string json:executable,omitempty",     // CA rulings 51 G2 and 52
 		), fieldSet(t, reflect.TypeOf(omnpkg.JournalItem{})))
 		jf := fieldSet(t, reflect.TypeOf(omnpkg.JournalFile{}))
 		for _, want := range []string{

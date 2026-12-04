@@ -133,6 +133,9 @@ type JournalItem struct {
 	// OwnerTarget is the owner's planned Target (its new ID here), filled by
 	// the loop before Write (B6 R4).
 	OwnerTarget string `json:"owner_target,omitempty"`
+	// Executable is the item's paths, relative to its target folder, written
+	// as executable files (CA rulings 51 G2 and 52).
+	Executable []string `json:"executable,omitempty"`
 }
 
 // Journal item actions and states (S8).
