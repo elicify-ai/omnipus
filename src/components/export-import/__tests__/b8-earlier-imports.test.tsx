@@ -8,8 +8,10 @@
  *   Undo is offered, newest first; state applying | committed | undone;
  *   undo_until; counts per element type.
  * - spec-b8 B8R-22 and line 114: one "Undo this import" for the whole import,
- *   offered for 7 days, with a fresh password (X-Reauth-Token); the UI text
- *   table "Undo button / confirm" and "Undo window".
+ *   offered for 7 days; the UI text table "Undo button / confirm" and "Undo
+ *   window". CA ruling 55: no password on any Undo; one plain confirm as in
+ *   wireframe v2.3 screen 8 ("Undo this import?", the count sentence, Cancel,
+ *   destructive "Undo {n} items").
  * - wireframe v2 screen 4 (CA Q2 A): a small box under the file picker,
  *   "Earlier import · <date>", "You can undo it until <date>."; screen 8:
  *   after 7 days the button is off and says so.
@@ -17,7 +19,7 @@
  * are FE2 wording to the omnipus-voice rules, named in the FE2 report.
  *
  * The network edge is mocked: listImports and undoImport are props (FE1's
- * packages.ts provides them), reAuth is mocked; ReAuthDialog stays real.
+ * packages.ts provides them); reAuth is mocked only to prove it is never called.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -70,7 +72,7 @@ const undoResult = { staging_id: 'st-new', removed_items: [], kept_items: [] } a
 
 function renderBox(
   listImports: () => Promise<PackageImportList>,
-  undoImport: (id: string, token: string) => Promise<PackageImportUndoResult> = vi.fn(),
+  undoImport: (id: string) => Promise<PackageImportUndoResult> = vi.fn(),
   onUndone = vi.fn(),
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -140,72 +142,72 @@ describe('Earlier imports box: rows', () => {
   })
 })
 
-describe('Earlier imports box: Undo this import', () => {
-  it('asks for the password with the B8 undo text and sends nothing before it', async () => {
+describe('Earlier imports box: Undo this import (one plain confirm, no password: CA ruling 55)', () => {
+  async function openConfirm(rowIndex = 0) {
+    await screen.findAllByRole('button', { name: 'Undo this import' })
+    const rows = screen.getAllByTestId('earlier-import-row')
+    fireEvent.click(within(rows[rowIndex]).getByRole('button', { name: 'Undo this import' }))
+    return screen.findByRole('alertdialog')
+  }
+
+  it('asks once with the B8 undo text and the item count, with no password field, and sends nothing before it', async () => {
     const undo = vi.fn()
     renderBox(vi.fn().mockResolvedValue({ imports: [committed] }), undo)
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import' }))
+    const dialog = await openConfirm()
+    expect(within(dialog).getByText('Undo this import?')).toBeInTheDocument()
     expect(
-      await screen.findByText('This takes back the 3 items this import added or changed. Items you changed since are kept.'),
+      within(dialog).getByText('This takes back the 3 items this import added or changed. Items you changed since are kept.'),
     ).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Undo 3 items' })).toBeInTheDocument()
+    expect(screen.queryByTestId('reauth-password-input')).not.toBeInTheDocument()
     expect(undo).not.toHaveBeenCalled()
     expect(api.reAuth).not.toHaveBeenCalled()
   })
 
-  it('the right password undoes that import once with the token, reports the result and reads the list again', async () => {
-    vi.mocked(api.reAuth).mockResolvedValue({ verified: true, token: 'tok-1', expires_in: 300 } as never)
+  it('Cancel closes the question and sends nothing', async () => {
+    const undo = vi.fn()
+    renderBox(vi.fn().mockResolvedValue({ imports: [committed] }), undo)
+    const dialog = await openConfirm()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(undo).not.toHaveBeenCalled()
+  })
+
+  it('confirming undoes that import once, reports the result and reads the list again', async () => {
     const list = vi
       .fn()
       .mockResolvedValueOnce({ imports: [committed] })
       .mockResolvedValueOnce({ imports: [{ ...committed, state: 'undone' }] })
     const undo = vi.fn().mockResolvedValue(undoResult)
     const { onUndone } = renderBox(list, undo)
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import' }))
-    fireEvent.change(await screen.findByTestId('reauth-password-input'), { target: { value: 'pw' } })
-    fireEvent.click(screen.getByTestId('reauth-confirm'))
+    const dialog = await openConfirm()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo 3 items' }))
     await waitFor(() => expect(onUndone).toHaveBeenCalledWith(undoResult))
-    expect(undo.mock.calls).toEqual([['st-new', 'tok-1']])
+    expect(undo.mock.calls).toEqual([['st-new']])
+    expect(api.reAuth).not.toHaveBeenCalled()
     expect(await screen.findByText('This import was undone.')).toBeInTheDocument()
     expect(list).toHaveBeenCalledTimes(2)
   })
 
-  it('a refused password (reauth_required) reopens the dialog and never resends', async () => {
-    vi.mocked(api.reAuth).mockResolvedValue({ verified: true, token: 'tok-1', expires_in: 300 } as never)
-    const undo = vi.fn().mockRejectedValue(new ApiError(403, 'refused', { code: 'reauth_required' }))
-    const { onUndone } = renderBox(vi.fn().mockResolvedValue({ imports: [committed] }), undo)
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import' }))
-    fireEvent.change(await screen.findByTestId('reauth-password-input'), { target: { value: 'pw' } })
-    fireEvent.click(screen.getByTestId('reauth-confirm'))
-    expect(
-      await screen.findByText('The password was not accepted. Nothing was changed. Type it again to continue.'),
-    ).toBeInTheDocument()
-    expect(undo).toHaveBeenCalledTimes(1)
-    expect(onUndone).not.toHaveBeenCalled()
-  })
-
-  it('another refusal shows its text in that row', async () => {
-    vi.mocked(api.reAuth).mockResolvedValue({ verified: true, token: 'tok-1', expires_in: 300 } as never)
+  it('a refusal shows its text in that row', async () => {
     const undo = vi.fn().mockRejectedValue(new ApiError(409, 'already undone', { code: 'import_already_undone' }))
     renderBox(vi.fn().mockResolvedValue({ imports: [committed] }), undo)
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo this import' }))
-    fireEvent.change(await screen.findByTestId('reauth-password-input'), { target: { value: 'pw' } })
-    fireEvent.click(screen.getByTestId('reauth-confirm'))
+    const dialog = await openConfirm()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo 3 items' }))
     const row = screen.getByTestId('earlier-import-row')
     expect(await within(row).findByText('This import was already undone.')).toHaveAttribute('role', 'alert')
+    expect(undo).toHaveBeenCalledTimes(1)
   })
 
   it('the undo goes to the row that was pressed', async () => {
-    vi.mocked(api.reAuth).mockResolvedValue({ verified: true, token: 'tok-1', expires_in: 300 } as never)
     const second = { ...committed, id: 'st-second', imported_at: '2026-12-04T12:00:00Z', undo_until: '2026-12-11T12:00:00Z' }
     const undo = vi.fn().mockResolvedValue(undoResult)
     renderBox(vi.fn().mockResolvedValue({ imports: [second, committed] }), undo)
-    await screen.findAllByRole('button', { name: 'Undo this import' })
-    const rows = screen.getAllByTestId('earlier-import-row')
-    fireEvent.click(within(rows[1]).getByRole('button', { name: 'Undo this import' }))
-    fireEvent.change(await screen.findByTestId('reauth-password-input'), { target: { value: 'pw' } })
-    fireEvent.click(screen.getByTestId('reauth-confirm'))
+    const dialog = await openConfirm(1)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Undo 3 items' }))
     await waitFor(() => expect(undo).toHaveBeenCalledTimes(1))
-    expect(undo.mock.calls[0]).toEqual(['st-new', 'tok-1'])
+    expect(undo.mock.calls[0]).toEqual(['st-new'])
   })
 })
 
@@ -255,22 +257,22 @@ describe('Earlier imports box: the list answer of 952e96959', () => {
     expect(within(rows[2]).getByText('An undo of this import is running.')).toBeInTheDocument()
 
     fireEvent.click(within(rows[1]).getByRole('button', { name: 'Undo this import' }))
+    const dialog = await screen.findByRole('alertdialog')
     expect(
-      await screen.findByText('This takes back the 12 items this import added or changed. Items you changed since are kept.'),
+      within(dialog).getByText('This takes back the 12 items this import added or changed. Items you changed since are kept.'),
     ).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Undo 12 items' })).toBeInTheDocument()
   })
 
   it('the undo route of 952e96959 (501 not_built) shows its text in that row and changes nothing', async () => {
-    vi.mocked(api.reAuth).mockResolvedValue({ verified: true, token: 'tok-1', expires_in: 300 } as never)
     const list = vi.fn(wireList)
     const undo = vi.fn().mockRejectedValue(new ApiError(501, 'not built', { code: 'not_built' }))
     const { onUndone } = renderBox(list, undo)
     const rows = await screen.findAllByTestId('earlier-import-row')
     fireEvent.click(within(rows[0]).getByRole('button', { name: 'Undo this import' }))
-    fireEvent.change(await screen.findByTestId('reauth-password-input'), { target: { value: 'pw' } })
-    fireEvent.click(screen.getByTestId('reauth-confirm'))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Undo 6 items' }))
     expect(await within(rows[0]).findByText('This version of Omnipus cannot do this yet.')).toHaveAttribute('role', 'alert')
-    expect(undo.mock.calls).toEqual([['stg-7f3a', 'tok-1']])
+    expect(undo.mock.calls).toEqual([['stg-7f3a']])
     expect(onUndone).not.toHaveBeenCalled()
     expect(list).toHaveBeenCalledTimes(1)
     expect(within(rows[1]).queryByRole('alert')).not.toBeInTheDocument()
