@@ -712,11 +712,10 @@ func TestB5WriteRefusedCreateIsDurableAndNeverRemoved(t *testing.T) {
 		err := k.Write(context.Background(), h, &it, p)
 		require.Error(t, err, "the refusal at file 3 is a step failure")
 
-		prefix := memoryOwnerDir(ElementRef{Type: ElementTypeAgent, ID: "w"})
 		done, cerr := log.Completed()
 		require.NoError(t, cerr)
-		require.Contains(t, done, prefix+"memories/n1.md", "B5-14: earlier additions keep their receipts")
-		require.Contains(t, done, prefix+"memories/n2.md")
+		require.Contains(t, done, "memories/n1.md", "B5-14: earlier additions keep their receipts")
+		require.Contains(t, done, "memories/n2.md")
 		require.Contains(t, done, "refused:"+b5TmpName(it, 3), "then one chunk with the refusal")
 		require.Equal(t, ItemStateApplying, it.State,
 			"B5-14: the item is not checkpointed refused when a done chunk exists; it stays applying")
