@@ -37,6 +37,7 @@
 // `async`.
 
 import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
+import type { DetailLevel } from '@/lib/detail-level'
 
 /**
  * Decide whether a tool call should render inline in the chat transcript.
@@ -169,6 +170,40 @@ export function shouldRenderToolCall(
       // an unknown tool is always shown rather than silently swallowed.
       return true
   }
+}
+
+// Notifications spec §12.2: tool calls that another row covers, so they are
+// NOT row L6 ("every other tool call"). L5 — tool calls with visible output
+// (files, web pages, images), which keep their cards at every level;
+// show_to_user, whose success surface is the Library (Chief Architect
+// addendum 4 Dec 11:10Z). L2 — set_goal and the task tools (goal and task
+// results). L7 — delegate (the delegation event line). Canonical names and
+// the legacy aliases old transcripts still carry.
+const NOT_ROW_L6_TOOLS: ReadonlySet<string> = new Set([
+  // L5: files
+  'read_file', 'file.read', 'write_file', 'file.write', 'edit_file', 'append_file',
+  'list_directory', 'list_dir', 'file.list',
+  // L5: web pages and previews
+  'search_web', 'web_search', 'fetch_url', 'web_fetch',
+  'serve_web', 'web_serve', 'serve_workspace', 'run_in_workspace',
+  'create_email_draft', 'create-email-draft', 'show_to_user',
+  // L2: goal and task results
+  'set_goal', 'create_task', 'update_task', 'run_task', 'delete_task',
+  // L7: delegation
+  'delegate',
+])
+
+/**
+ * Notifications spec §12.2 row L6 ("every other tool call") at Normal: one
+ * compact line that names the tool, no result and no raw details (D75 a;
+ * Chief Architect addendum 4 Dec 11:10Z). True only at the Normal level and
+ * only for an L6 tool — browser tools (L5, images) and the tools listed in
+ * NOT_ROW_L6_TOOLS keep their cards; Verbose and Debug keep every card.
+ */
+export function rendersCompactToolLine(tool: string, level: DetailLevel): boolean {
+  if (level !== 'normal') return false
+  if (/^browser[._]/.test(tool)) return false
+  return !NOT_ROW_L6_TOOLS.has(tool)
 }
 
 /**
