@@ -362,12 +362,7 @@ func (te *TaskExecutor) finishRunTurn(
 		te.finalizeTaskLifecycle(taskSessionID, current.Status)
 		te.closeRun(t.ID, run, current.Status, current.Result)
 		te.notifySourceChannel(current)
-		// T-37 (CA ruling 2026-12-04 20:58Z, U1L-02): the other writer (e.g. an
-		// agent's update_task) has no dispatch origin and publishes nothing, so
-		// this run publishes once the status actually written, with its own
-		// captured origin; a Stop (CancelReason) still gives nothing. This also
-		// consumes the origin, which would otherwise stay behind.
-		te.publishTaskOutcome(current, current.Result)
+		te.publishOtherWriterOutcome(current) // T-37, U1L-02
 		return runStepEnded, "", ""
 	}
 

@@ -161,6 +161,18 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
 	te.agentLoop.notifyTask(o.event(kind, final.ID, cause))
 }
 
+// publishOtherWriterOutcome is the one call for a run that finds another
+// writer already ended its task (the run-loop's already-terminal close and the
+// completion write's status conflict). T-37 (CA ruling 2026-12-04 20:58Z and
+// 21:40Z, U1L-02): that writer (e.g. an agent's update_task) has no dispatch
+// origin and publishes nothing, so the run publishes once the status actually
+// written, with its own captured origin; a Stop (CancelReason) still gives
+// nothing. publishTaskOutcome uses the origin up, so a second close cannot
+// publish again and the origin does not stay behind.
+func (te *TaskExecutor) publishOtherWriterOutcome(written *task.Task) {
+	te.publishTaskOutcome(written, written.Result)
+}
+
 func (o taskDispatchOrigin) event(kind generated.NotificationKind, taskID, cause string) TaskNotificationEvent {
 	return TaskNotificationEvent{
 		Kind: kind, TaskID: taskID, TaskTitle: o.title, WorkspaceID: o.workspaceID,

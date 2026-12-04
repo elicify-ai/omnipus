@@ -241,6 +241,7 @@ func (te *TaskExecutor) completeTaskWithResult(
 			if cur, getErr := te.store.Get(t.ID); getErr == nil && task.IsTerminal(cur.Status) {
 				te.deliverTaskCompletionUpward(context.Background(), cur, run)
 				te.closeRun(t.ID, run, cur.Status, cur.Result)
+				te.publishOtherWriterOutcome(cur) // T-37, U1L-02
 			} else {
 				te.closeRun(t.ID, run, status, result)
 			}
