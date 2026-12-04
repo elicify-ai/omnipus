@@ -269,12 +269,16 @@ func (connectorKind) Collect(_ context.Context, h Host, refs []ElementRef) (Kind
 		}
 		sid := ConnectorSourceID(name)
 		path := connectorRecordPath(sid)
+		bf, err := CaptureBytes(h, path, raw, 0o644)
+		if err != nil {
+			return KindCapture{}, fmt.Errorf("omnpkg: capture connector %q: %w", name, err)
+		}
 		kc.Elements = append(kc.Elements, BundleElement{
 			Element: ManifestElement{
 				Type: ElementTypeConnector, Schema: ConnectorRecordSchema, SourceID: sid, Name: name,
 				Files: []string{path}, Bytes: int64(len(raw)), Ref: ElementTypeConnector + ":" + sid,
 			},
-			Files: []BundleFile{CaptureBytes(h, path, raw, 0o644)},
+			Files: []BundleFile{bf},
 		})
 		for _, n := range rec.EnvNames {
 			kc.NeedsSecret = append(kc.NeedsSecret, NeedsSecret{Name: n, UsedBy: name, Kind: NeedsSecretKindConnectorEnv, UsedByRef: exportRef})

@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -176,15 +178,40 @@ func (skillKind) Collect(_ context.Context, h Host, refs []ElementRef) (KindCapt
 	}
 	sortSkillSlugs(slugs)
 	requiredBy := selectionRequiredBy(h)
+	var sroot *os.Root
+	if len(slugs) > 0 {
+		r, err := os.OpenRoot(root)
+		switch {
+		case err == nil:
+			defer r.Close()
+			sroot = r
+		case !errors.Is(err, fs.ErrNotExist):
+			return KindCapture{}, fmt.Errorf("omnpkg: open skills folder: %w", err)
+		}
+		// No skills folder: the capture below answers skill_not_found
+		// before any file is read.
+	}
 	for _, slug := range slugs {
 		if h.IsBuiltinSkill(slug) {
 			return KindCapture{}, newErr(CodeExportSelectionInvalid, "reason", "built_in_skill", "skill", slug)
 		}
-		capt, err := skills.CaptureForExport(root, slug)
+		var be BundleElement
+		var row ItemRow
+		var readErr error
+		capt, err := skills.CaptureForExportFn(root, slug, func(c *skills.ExportCapture) error {
+			if sroot == nil {
+				readErr = errors.New("omnpkg: skills folder appeared during export")
+				return readErr
+			}
+			be, row, readErr = skillElement(h, sroot, c)
+			return readErr
+		})
+		if readErr != nil {
+			return KindCapture{}, readErr
+		}
 		if err != nil {
 			return KindCapture{}, skillCaptureErr(slug, err)
 		}
-		be, row := skillElement(capt)
 		row.RequiredBy = requiredBy[ElementTypeSkill+":"+slug]
 		kc.Elements = append(kc.Elements, be)
 		kc.Rows = append(kc.Rows, row)
@@ -204,19 +231,21 @@ func (skillKind) Collect(_ context.Context, h Host, refs []ElementRef) (KindCapt
 	return kc, nil
 }
 
-// skillElement is the bundle element and review row of one capture. The
-// files are read at write time through the capture's verifying reader: a
-// file that no longer has the captured size and hash fails the export
-// (never a mixed file).
-func skillElement(c *skills.ExportCapture) (BundleElement, ItemRow) {
+// skillElement is the bundle element and review row of one capture. Every
+// file is read once, now, through the shared rooted capture (D3-12, B3S-04:
+// no link at any component, the leaf opened without blocking and checked on
+// its handle); the bundle carries those bytes, so size and hash are the
+// captured ones. root is the skills folder; the caller holds the skills
+// mutation lock.
+func skillElement(h Host, root *os.Root, c *skills.ExportCapture) (BundleElement, ItemRow, error) {
 	el := ManifestElement{
 		Type: ElementTypeSkill, Schema: 1, SourceID: c.Slug, Name: c.DisplayName,
-		Bytes: c.Bytes, Ref: ElementTypeSkill + ":" + c.Slug,
+		Ref: ElementTypeSkill + ":" + c.Slug,
 	}
 	be := BundleElement{}
 	row := ItemRow{
 		Ref: el.Ref, Kind: ElementTypeSkill, KindLabel: skillKindLabel, SourceID: c.Slug, Name: c.DisplayName,
-		Action: RowActionExport, Bytes: c.Bytes, FileCount: len(c.Files), OpenTarget: "skills",
+		Action: RowActionExport, FileCount: len(c.Files), OpenTarget: "skills",
 	}
 	for _, f := range c.Files {
 		p := skillPrefix + c.Slug + "/" + f.Path
@@ -225,16 +254,46 @@ func skillElement(c *skills.ExportCapture) (BundleElement, ItemRow) {
 			mode = 0o755
 			el.Executable = append(el.Executable, p)
 		}
-		el.Files = append(el.Files, p)
-		rel := f.Path
-		be.Files = append(be.Files, BundleFile{
-			Path: p, Mode: mode, Size: f.Size, SHA256: f.SHA256,
-			Open: func() (io.ReadCloser, error) { return c.Open(rel) },
+		limit := skills.MaxSkillFileBytes
+		if f.Path == skillInstruction {
+			limit = skills.MaxSkillMarkdownBytes
+		}
+		bf, err := CaptureFileInOpts(h, root, c.Slug+"/"+f.Path, p, mode, StableReadOptions{
+			File: f.Path, MaxBytes: limit, Code: CodeSkillNotExportable, Detail: []string{"skill", c.Slug},
 		})
-		row.Files = append(row.Files, PlanFileEntry{Path: p, Size: f.Size})
+		if err != nil {
+			return BundleElement{}, ItemRow{}, skillReadRefusal(err)
+		}
+		el.Files = append(el.Files, p)
+		el.Bytes += bf.Size
+		be.Files = append(be.Files, bf)
+		row.Files = append(row.Files, PlanFileEntry{Path: p, Size: bf.Size})
 	}
+	row.Bytes = el.Bytes
 	be.Element = el
-	return be, row
+	return be, row, nil
+}
+
+// skillReadRefusal turns a refusal of the shared capture (details.check) into
+// the skill's own wording (details.reason, B3S-04): a link stays link, a
+// file that is not regular is special_file, a file over the limit is
+// too_large, and a file that cannot be read or keeps changing is unreadable.
+// Any other error (the private store, for one) is returned as is.
+func skillReadRefusal(err error) error {
+	var pe *PackageError
+	if !errors.As(err, &pe) || pe.Code != CodeSkillNotExportable || pe.Detail["check"] == "" {
+		return err
+	}
+	reason := skills.ExportRefusalUnreadable
+	switch pe.Detail["check"] {
+	case CheckLink:
+		reason = skills.ExportRefusalLink
+	case CheckNotRegular:
+		reason = skills.ExportRefusalSpecialFile
+	case CheckTooLarge:
+		reason = skills.ExportRefusalTooLarge
+	}
+	return newErr(CodeSkillNotExportable, "skill", pe.Detail["skill"], "reason", reason, "file", pe.Detail["file"])
 }
 
 // skillCaptureErr maps a capture refusal onto the wire codes (B3S-03, B3S-04).

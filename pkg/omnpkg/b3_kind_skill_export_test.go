@@ -134,6 +134,33 @@ func TestB3SkillCollect(t *testing.T) {
 	require.Equal(t, []string{"ghost"}, byReason["not_installed"].Items)
 }
 
+// D3-12 / B3S-04: every skill file is read once at Collect through the shared
+// rooted capture (CaptureFileIn); the bundle carries those bytes, so an edit
+// after Collect neither changes nor breaks what is written.
+func TestB3SkillCollectCapturesAtCollect(t *testing.T) {
+	h := b3Host(t)
+	kc, err := skillKindUnderTest(t).Collect(context.Background(), h, []omnpkg.ElementRef{{Type: "skill", ID: "notes"}})
+	require.NoError(t, err)
+	require.Len(t, kc.Elements, 1)
+	ref := filepath.Join(h.HomeDir, "skills", "notes", "ref", "a.md")
+	require.NoError(t, os.WriteFile(ref, []byte("changed after collect"), 0o644))
+	var found bool
+	for _, f := range kc.Elements[0].Files {
+		if f.Path != "omnipus/skills/notes/ref/a.md" {
+			continue
+		}
+		found = true
+		require.Equal(t, int64(1), f.Size)
+		r, err := f.Open()
+		require.NoError(t, err)
+		b, err := io.ReadAll(r)
+		require.NoError(t, err)
+		require.NoError(t, r.Close())
+		require.Equal(t, "A", string(b), "the bytes captured at Collect")
+	}
+	require.True(t, found)
+}
+
 func TestB3SkillCollectRefusals(t *testing.T) {
 	h := b3Host(t)
 	k := skillKindUnderTest(t)

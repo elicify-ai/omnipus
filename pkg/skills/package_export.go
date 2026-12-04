@@ -36,6 +36,9 @@ const (
 	ExportRefusalSpecialFile = "special_file"
 	ExportRefusalFileName    = "file_name"
 	ExportRefusalTooLarge    = "too_large"
+	// ExportRefusalUnreadable: a file that cannot be read, or keeps changing
+	// after the one retry of the shared capture.
+	ExportRefusalUnreadable = "unreadable"
 	// ExportRefusalInvalidSkill: the instruction fails the install's check
 	// (for example frontmatter name not equal to the folder). Not in the
 	// frozen reason list yet: requested from BE1/CA in the BE3 report.
@@ -95,11 +98,22 @@ type ExportableSkill struct {
 // instruction the install's check refuses. Hidden (dot-named) paths are left
 // out and listed in Hidden (spec Q-B3-1 A).
 func CaptureForExport(root, slug string) (*ExportCapture, error) {
+	return CaptureForExportFn(root, slug, nil)
+}
+
+// CaptureForExportFn is CaptureForExport with fn run on the capture while the
+// mutation lock is still held, so the caller's own reads of the files (the
+// shared rooted capture, spec D3-12) see the tree the walk listed, with no
+// pipeline writer in between. An error from fn is returned as is.
+func CaptureForExportFn(root, slug string, fn func(*ExportCapture) error) (*ExportCapture, error) {
 	root = filepath.Clean(root)
 	var out *ExportCapture
 	var capErr error
 	if err := WithMutationLock(root, func() error {
 		out, capErr = captureForExportLocked(root, slug)
+		if capErr == nil && fn != nil {
+			capErr = fn(out)
+		}
 		return nil
 	}); err != nil {
 		return nil, err
