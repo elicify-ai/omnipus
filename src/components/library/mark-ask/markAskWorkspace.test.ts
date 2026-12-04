@@ -31,6 +31,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act } from 'react'
 import { submitMarkAsk } from './submitMarkAsk'
+import { sendToChat } from '@/lib/bound-send'
 import { queryClient } from '@/lib/queryClient'
 import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
@@ -158,5 +159,66 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     const errors = getMessages(bucket!).filter((m) => m.status === 'error')
     expect(errors.length, 'one visible error in that chat').toBeGreaterThanOrEqual(1)
     expect(errors.map((m) => m.content).join('\n'), 'the error names the workspace refusal (placeholder until XD pins it)').toMatch(REFUSAL_TEXT)
+  })
+
+  it('mark-ask-workspace: an ACCEPTED asserted send is answered; a later unrelated refusal with the same server text keeps the server words', async () => {
+    // The file sentence ("...a different workspace than the file you
+    // marked...") belongs only to a refusal of the asserted send itself.
+    // Here the asserted send is accepted, so a later refusal in the same
+    // chat with the same server text came from another path and must show
+    // the server's own words.
+    seedChatWorkspace(FILE_WS)
+    await ask()
+    const frames = messageFrames()
+    expect(frames, 'the ask reached the server').toHaveLength(1)
+    expect(frames[0].metadata?.workspace_id, 'instrument: the send asserted the file workspace').toBe(FILE_WS)
+    const clientMessageId = frames[0].client_message_id
+    expect(clientMessageId, 'instrument: the ask carries a client message id the server can answer').toBeTruthy()
+
+    // The server accepts the ask (message_status received; no done, so the
+    // acceptance alone must answer the asserted send). Through the store's
+    // handleFrame, as the socket delivers it.
+    act(() => {
+      useChatStore.getState().handleFrame({ type: 'message_status', session_id: SESSION, client_message_id: clientMessageId!, state: 'received' })
+    })
+    const before = getMessages(useChatStore.getState().sessionsById[SESSION]!).filter((m) => m.status === 'error')
+    expect(before, 'instrument: no error in the chat after the accepted send').toHaveLength(0)
+
+    // Later, unrelated: the same server text, same chat, no asserted send.
+    act(() => useChatStore.getState().handleFrame({ type: 'error', session_id: SESSION, message: SERVER_REFUSAL }))
+    const errors = getMessages(useChatStore.getState().sessionsById[SESSION]!).filter((m) => m.status === 'error')
+    const shown = errors.map((m) => m.content).join('\n')
+    expect(errors.length, 'the refusal is visible in that chat').toBeGreaterThanOrEqual(1)
+    expect(shown, 'the file sentence is not used for a refusal of something else').not.toMatch(/different workspace than the file/i)
+    expect(shown, "the server's own words are shown").toContain(SERVER_REFUSAL)
+  })
+
+  it('mark-ask-workspace: the next PLAIN send to the chat ends the asserted claim; a refusal after it keeps the server words', async () => {
+    // An asserted ask goes out and is never answered; the person then sends
+    // an ordinary message to the same chat. A refusal arriving after that
+    // belongs to the plain send, not to the file, so it keeps the server's
+    // own words.
+    seedChatWorkspace(OTHER_WS)
+    await ask()
+    expect(messageFrames(), 'the ask reached the server').toHaveLength(1)
+    expect(messageFrames()[0].metadata?.workspace_id, 'instrument: the ask asserted the file workspace').toBe(FILE_WS)
+
+    // The ask flipped the chat to streaming; reset only that flag so the plain
+    // send takes the ordinary send branch (same approach as chatSendPath.test.ts).
+    const bucket = useChatStore.getState().sessionsById[SESSION]
+    useChatStore.setState({ isStreaming: false, sessionsById: { [SESSION]: { ...bucket!, isStreaming: false } } as never })
+
+    await sendToChat('Plain follow-up', { text: 'A plain follow-up', sessionId: SESSION, agentId: AGENT, workspaceId: null, files: [] })
+    const frames = messageFrames()
+    expect(frames, 'instrument: the plain send reached the server').toHaveLength(2)
+    expect(frames[1].session_id).toBe(SESSION)
+    expect(frames[1].metadata?.workspace_id, 'instrument: the plain send asserts nothing beyond the chat own workspace').not.toBe(FILE_WS)
+
+    act(() => useChatStore.getState().handleFrame({ type: 'error', session_id: SESSION, message: SERVER_REFUSAL }))
+    const errors = getMessages(useChatStore.getState().sessionsById[SESSION]!).filter((m) => m.status === 'error')
+    const shown = errors.map((m) => m.content).join('\n')
+    expect(errors.length, 'the refusal is visible in that chat').toBeGreaterThanOrEqual(1)
+    expect(shown, 'the file sentence is not used for the plain send refusal').not.toMatch(/different workspace than the file/i)
+    expect(shown, "the server's own words are shown").toContain(SERVER_REFUSAL)
   })
 })
