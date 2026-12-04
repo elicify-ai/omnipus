@@ -150,8 +150,8 @@ describe('/export-import — the page (US-1, landing)', () => {
   it('an export wizard address opens the export Choose step', () => {
     mockSearch = { wizard: 'export' }
     renderPage()
-    // B2A-01: the Choose step's note is the 50-agent cap.
-    expect(screen.getByText('A bundle can hold up to 50 agents.')).toBeInTheDocument()
+    // B2A-01: the Choose step's note is the agent cap (500 since founder Q125, base r7 I28).
+    expect(screen.getByText('A bundle can hold up to 500 agents.')).toBeInTheDocument()
   })
 
   it('a forged ?wizard=import&step=result with no tab record claims nothing (D3-9a)', () => {
@@ -366,7 +366,7 @@ describe('/export-import — the header menu button (visual-QA finding F2)', () 
     // The wizard steps have no PageHeader (the ruling), so no title and no
     // page-header container is asserted here — the button's spot is proven
     // against the step's first content marker instead.
-    const note = screen.getByText('A bundle can hold up to 50 agents.')
+    const note = screen.getByText('A bundle can hold up to 500 agents.')
     expect(
       button.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING,
       'the menu button must sit above the Choose step content (the same spot the PageHeader states carry it)',

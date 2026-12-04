@@ -8,6 +8,8 @@ import { PACKAGE_TEXT, type PackageImportPreview } from '@/lib/api/packages'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { BusyNotice, StepHeading } from './shared'
+import { ItemRows } from './ItemRows'
+import { toItemMessages, toItemRows, toSkippedData } from './itemRowsAdapter'
 
 const sectionTitle = 'text-[length:var(--type-label-size)] font-semibold text-[var(--color-secondary)]'
 const bodyText = 'text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]'
@@ -81,10 +83,54 @@ interface ImportPreviewStepProps {
 }
 
 export function ImportPreviewStep({ preview, cancelError, cancelling, onCancel, onContinue }: ImportPreviewStepProps) {
+  // Every kind is in items (base 2.2); an answer without them keeps the landed agents-only form.
+  const items = preview.items && preview.items.length > 0 ? preview.items : undefined
   return (
     <section className="flex flex-col gap-[var(--space-4)]">
       <StepHeading>Preview</StepHeading>
 
+      {items ? (
+        <ItemRows
+          status="ready"
+          tense="planned"
+          rows={toItemRows(items, 'planned')}
+          warnings={toItemMessages(preview.warnings)}
+          skipped={toSkippedData(preview.skipped_elements)}
+        />
+      ) : (
+        <AgentsOnlyPreview preview={preview} />
+      )}
+
+      <SeveralAgentsNotice count={preview.will_add.length} />
+
+      <SecretList secrets={preview.needs_secrets} />
+
+      <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+        {`Can be imported until ${localTime(preview.expires_at)}`}
+      </p>
+
+      {cancelError && (
+        <Callout variant="warning">
+          <CalloutDescription>{cancelError}</CalloutDescription>
+        </Callout>
+      )}
+      {cancelling && <BusyNotice>Cancelling the upload…</BusyNotice>}
+      <div className="flex flex-wrap gap-[var(--space-2)]">
+        <Button variant="outline" disabled={cancelling} onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button disabled={cancelling} onClick={onContinue}>
+          Continue
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+/** The landed agents-only form (an answer without items). */
+function AgentsOnlyPreview({ preview }: { preview: PackageImportPreview }) {
+  return (
+    <>
       <div className="flex flex-col gap-[var(--space-2)]">
         <h3 className={sectionTitle}>Will be added</h3>
         <ul className="flex flex-col gap-[var(--space-2)]">
@@ -109,8 +155,6 @@ export function ImportPreviewStep({ preview, cancelError, cancelling, onCancel, 
         </ul>
       </div>
 
-      <SeveralAgentsNotice count={preview.will_add.length} />
-
       {preview.skipped_elements.length > 0 && (
         <div className="flex flex-col gap-[var(--space-2)]">
           <h3 className={sectionTitle}>Skipped</h3>
@@ -130,27 +174,6 @@ export function ImportPreviewStep({ preview, cancelError, cancelling, onCancel, 
           <MessageList rows={preview.warnings} />
         </div>
       )}
-
-      <SecretList secrets={preview.needs_secrets} />
-
-      <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-        {`Can be imported until ${localTime(preview.expires_at)}`}
-      </p>
-
-      {cancelError && (
-        <Callout variant="warning">
-          <CalloutDescription>{cancelError}</CalloutDescription>
-        </Callout>
-      )}
-      {cancelling && <BusyNotice>Cancelling the upload…</BusyNotice>}
-      <div className="flex flex-wrap gap-[var(--space-2)]">
-        <Button variant="outline" disabled={cancelling} onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button disabled={cancelling} onClick={onContinue}>
-          Continue
-        </Button>
-      </div>
-    </section>
+    </>
   )
 }

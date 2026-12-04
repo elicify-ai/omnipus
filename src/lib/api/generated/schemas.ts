@@ -2790,6 +2790,8 @@ type PackageItemRow = {
       }>
     | undefined;
   file_count?: number | undefined;
+  overwrites?: Array<string> | undefined;
+  overwrite_count?: number | undefined;
   counts?: {} | undefined;
   details?: Array<string> | undefined;
   required_by?: Array<string> | undefined;
@@ -2972,6 +2974,14 @@ type PackageImportPlanRequest = {
 };
 type PackageImportUndoResult = {
   staging_id: string;
+  warnings?:
+    | Array<{
+        code: string;
+        element_source_id?: string | undefined;
+        message: string;
+        items?: Array<string> | undefined;
+      }>
+    | undefined;
   removed_items: Array<PackageItemRow>;
   kept_items: Array<{
     ref: string;
@@ -6238,6 +6248,8 @@ export const PackageItemRow: z.ZodType<PackageItemRow> = z.object({
     .max(200)
     .optional(),
   file_count: z.number().int().gte(0).optional(),
+  overwrites: z.array(z.string().min(1).max(512)).max(50).optional(),
+  overwrite_count: z.number().int().gte(0).optional(),
   counts: z.record(z.number().int().gte(0)).optional(),
   details: z.array(z.string()).max(20).optional(),
   required_by: z.array(z.string()).optional(),
@@ -6496,6 +6508,16 @@ export const PackageImportApplyRequest: z.ZodType<PackageImportApplyRequest> =
 export const PackageImportUndoResult: z.ZodType<PackageImportUndoResult> =
   z.object({
     staging_id: z.string(),
+    warnings: z
+      .array(
+        z.object({
+          code: z.string(),
+          element_source_id: z.string().optional(),
+          message: z.string(),
+          items: z.array(z.string()).optional(),
+        })
+      )
+      .optional(),
     removed_items: z.array(PackageItemRow),
     kept_items: z.array(
       z.object({
@@ -14727,7 +14749,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import/:staging_id/apply",
     alias: "applyPackageImport",
-    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is always added as new. Replace and merge take the plan_digest of the preview for the same mode and decisions (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed) and need the X-Reauth-Token header (403 before any write; the staged upload stays ready); a target edited since the plan undoes the import (409 target_changed).
+    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 500) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time. Landing 1 (epic #1094): items of every kind are written in a fixed order (skills and MCP servers first, then the agents stored invisible with their memory, then workspace settings, then the agents joined and published, then workspace parts, delegation lines last); a later failure undoes every item, newest first (details.removed_items, details.failed_ref). A bundled workspace is matched by name like other items: no match adds it under its own name, one match takes the chosen mode, several matches need a pick (422 target_ambiguous). Replace and merge take the plan_digest of the preview for the same mode, decisions and listed overwrites (400 plan_digest_required when absent, 409 plan_digest_mismatch when the plan changed). No password is asked (founder, 4 Dec 2026). A target edited since the plan undoes the import (409 target_changed). Each apply outcome is written to the audit log: actor, staging and import ID, mode, affected IDs and result.
 `,
     requestFormat: "json",
     parameters: [
@@ -14752,11 +14774,6 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 403,
-        description: `The password confirmation (X-Reauth-Token) for replace or merge was refused (reauth_required). Nothing was written; the staged upload stays ready.`,
         schema: ErrorResponse,
       },
       {
@@ -14868,7 +14885,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import/:staging_id/undo",
     alias: "undoPackageImport",
-    description: `Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole committed import with the same steps as the automatic undo, newest first. Every item the import added is removed and every item it replaced or merged into is put back; an item changed after the import is kept and listed (kept_items). There is no per-item undo and no request body. Needs the X-Reauth-Token header (403 before any change). Only one apply or undo runs at a time. Offered for 7 days after the import (founder Q139); after that the import is unknown here (404).
+    description: `Undo this import (founder answer Q128, 3 Dec 2026): undoes the whole committed import with the same steps as the automatic undo, newest first. Every item the import added is removed and every item it replaced or merged into is put back; an item changed after the import is kept and listed (kept_items). There is no per-item undo and no request body. No password is asked (founder, 4 Dec 2026). Each Undo outcome is written to the audit log. Only one apply or undo runs at a time. Offered for 7 days after the import (founder Q139); after that the import is unknown here (404).
 `,
     requestFormat: "json",
     parameters: [
@@ -14883,11 +14900,6 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       {
         status: 401,
         description: `Authentication required or credentials invalid.`,
-        schema: ErrorResponse,
-      },
-      {
-        status: 403,
-        description: `The password confirmation (X-Reauth-Token) was refused (reauth_required). Nothing was changed.`,
         schema: ErrorResponse,
       },
       {
