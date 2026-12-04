@@ -61,7 +61,9 @@ import (
 )
 
 const (
-	legacySkillTrustPath   = "/api/v1/security/skill-trust"
+	// legacySkillTrustPath moved to the untagged skills_tools_shared_helpers_test.go
+	// (the untagged security_permissions_red_test.go asserts the 404 against the
+	// same string; both build modes must compile).
 	legacyToolPoliciesPath = "/api/v1/security/tool-policies"
 
 	// This file drives the retired routes through the mux to prove the 404,

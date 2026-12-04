@@ -22,7 +22,7 @@
 // anchor carries no data-inline-touch/relative.
 import { describe, it, expect } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
-import { parse } from 'postcss'
+import type { Root } from 'postcss'
 import type { RegistryTool } from '@/lib/api'
 import { ToolPolicyEditor } from './ToolPolicyEditor'
 import { compiledCssU5, inlineTouchU5 } from '../../../tests/helpers/settings-u5-css'
@@ -70,11 +70,10 @@ describe('V-2 — the global-setting links go through the hash route (FR-023, ST
 
     const row = screen.getByTestId('tool-row-bash')
     const link = within(row).getByRole('link', { name: 'Change the global setting' })
-    expect(link).toHaveAttribute(
-      'href',
-      '/#/skills?tool=bash',
+    expect(
+      link,
       'FR-023/ST-07: the link must reach Skills & Tools through the hash route (the app mounts createHashHistory); a plain path lands on the workspace chat',
-    )
+    ).toHaveAttribute('href', '/#/skills?tool=bash')
   })
 
   it('the "Global: Ask" badge link targets the same hash address', async () => {
@@ -83,11 +82,10 @@ describe('V-2 — the global-setting links go through the hash route (FR-023, ST
 
     const row = screen.getByTestId('tool-row-bash')
     const badgeLink = within(row).getByRole('link', { name: /Global: Ask/i })
-    expect(badgeLink).toHaveAttribute(
-      'href',
-      '/#/skills?tool=bash',
+    expect(
+      badgeLink,
       'the badge link shares the row address and must use the hash route too (ST-24)',
-    )
+    ).toHaveAttribute('href', '/#/skills?tool=bash')
   })
 })
 
@@ -98,7 +96,7 @@ describe('V-5 — the link keeps the FR-070 inline coarse-pointer contract', () 
 
     const row = screen.getByTestId('tool-row-bash')
     const link = within(row).getByRole('link', { name: 'Change the global setting' })
-    const css: parse.Root = await compiledCssU5([link])
+    const css: Root = await compiledCssU5([link])
     const contract = inlineTouchU5(css, link)
     expect(
       contract.pass,

@@ -66,36 +66,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// seedKeyValidationMounts establishes real workspace membership AND protected
-// mounts. AgentConfig.Home is not mount authority. Host folders stay outside
-// OMNIPUS_HOME, as required by CreateMount; deleting a workspace must never
-// delete the mounted host folder. Every skill's frontmatter matches its slug.
-func seedKeyValidationMounts(t *testing.T, api *restAPI, agentID string) (w1, w2 string) {
-	t.Helper()
-	w1, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	w2, err = filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	for _, row := range []struct{ id, slug, root string }{{"w1", "notes", w1}, {"w2", "todo", w2}} {
-		dir := filepath.Join(row.root, ".claude", "skills", row.slug)
-		require.NoError(t, os.MkdirAll(dir, 0o755))
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"),
-			[]byte("---\nname: "+row.slug+"\ndescription: Project skill fixture "+row.slug+".\n---\n\nBody."), 0o644))
-		members := []string{}
-		if row.id == "w1" {
-			members = []string{agentID}
-		}
-		require.NoError(t, workspace.SaveRecord(api.homePath, workspace.Workspace{ID: row.id, Name: row.id, Status: "active", CoreTeam: members}))
-		_, err := workspace.EnsureWorkDir(api.homePath, row.id)
-		require.NoError(t, err)
-		_, warning, err := workspace.CreateMount(api.homePath, row.id, "project", row.root)
-		require.NoError(t, err)
-		require.Empty(t, warning)
-		require.Equal(t, []string{row.root}, workspace.AllowedMountRoots(api.homePath, row.id))
-	}
-	return w1, w2
-}
-
 // deleteKeyValidationWorkspace is a direct native action, not a replaceable
 // reconciliation callback. Independent file/mount observers certify the action
 // occurred and that the host folder was not deleted along with the workspace.
@@ -313,19 +283,6 @@ func sysDepsFor(t *testing.T, api *restAPI) *systools.Deps {
 		},
 		UpdateConfigLocked: cfgfile.UpdateLocked(cfgPath, api.agentLoop.GetConfig),
 	}
-}
-
-// sysStoredSkillOverrides reads C-4's per-agent skill overrides from the flat
-// durable record: tools.skills.policies at the top level of the entity file
-// (config.AgentConfig.Tools is json:"tools"; the store marshals AgentConfig
-// directly), never the unrelated builtin policy map, never an outer wrapper and
-// never tools_cfg, which is only the REST request name for that object. This
-// JSON storage observation deliberately does not depend on the old AgentConfig
-// decoder, which has no skills member. The shared reader
-// (tests/helpers/agentrecord) is shown against a record the real store wrote.
-func sysStoredSkillOverrides(t *testing.T, home, agentID string) map[string]any {
-	t.Helper()
-	return agentrecord.Policies(t, home, agentID, agentrecord.Skills)
 }
 
 // sysSetAgentPermissions drives the real set_agent_permissions tool with the

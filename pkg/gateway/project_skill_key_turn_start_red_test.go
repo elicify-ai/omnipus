@@ -2,6 +2,8 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
+//go:build goolm && stdjson
+
 package gateway
 
 import (

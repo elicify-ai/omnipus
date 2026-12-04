@@ -49,11 +49,10 @@ describe('V-2 (ST-24) — the Protection moved-permissions notice link', () => {
     const notice = await screen.findByTestId('protection-moved-permissions', {}, { timeout: 5000 })
     const link = within(notice).getByRole('link', { name: 'Skills & Tools' })
     expect(link.tagName, 'the notice keeps a real anchor').toBe('A')
-    expect(link).toHaveAttribute(
-      'href',
-      '/#/skills',
+    expect(
+      link,
       'ST-24: the notice must open Skills & Tools; under createHashHistory a plain /skills href never navigates there',
-    )
+    ).toHaveAttribute('href', '/#/skills')
   })
 })
 
@@ -63,7 +62,7 @@ describe('F56 — the Credential Vault text keeps a readable width beside its bu
     const rotate = await screen.findByTestId('rotate-master-key', {}, { timeout: 5000 })
     // The squeezed container is the smallest ancestor that carries the
     // heading and its two action buttons (the header row of the section).
-    let container: HTMLElement | null = rotate.closest('section') ?? rotate.parentElement
+    const container: HTMLElement | null = rotate.closest('section') ?? rotate.parentElement
     expect(container, 'the Credential Vault section renders').not.toBeNull()
     const header = container!.querySelector('.flex.items-center.justify-between')
     expect(

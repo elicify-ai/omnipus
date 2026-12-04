@@ -116,7 +116,8 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 				}
 				delete(node, parts[len(parts)-1])
 				for i := len(chain) - 1; i >= 0; i-- {
-					out, err := json.Marshal(chain[i].body)
+					var out []byte
+					out, err = json.Marshal(chain[i].body)
 					require.NoError(t, err)
 					chain[i].parent[chain[i].key] = out
 				}

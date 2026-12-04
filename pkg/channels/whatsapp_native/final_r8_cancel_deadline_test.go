@@ -113,6 +113,16 @@ func finalNativeDeadlineCase(t *testing.T) {
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(resume) }) }
 	configPath := filepath.Join(t.TempDir(), "config.json")
+	// R2-01 (frozen spec line 438: the config.json lock is a leaf; a callback
+	// inside a config transaction never calls an agent-loop accessor) and
+	// cfgfile.UpdateLocked's own contract: constructing the save IS the
+	// accessor call — it captures the live config by calling live() once at
+	// construction. The callback below runs inside MutateConfig's write lock,
+	// so per-save construction re-entered that lock here and deadlocked the
+	// writer (the captured red run's goroutine dump). The save is constructed
+	// once at fixture build time, outside any transaction; the callback only
+	// invokes it.
+	save := cfgfile.UpdateLocked(configPath, al.GetConfig)
 	d := &systools.Deps{ConfigPath: configPath, GetCfg: al.GetConfig, MutateConfig: al.MutateConfig, PairingAttempts: func() *channels.PairingAttempts { return f.store },
 		LockConfigWrites: func() func() { writeMu.Lock(); return writeMu.Unlock },
 		// The settings writer stalls at its write, inside the held order lock, as
@@ -121,7 +131,7 @@ func finalNativeDeadlineCase(t *testing.T) {
 		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
 			close(held)
 			<-resume
-			return cfgfile.UpdateLocked(configPath, al.GetConfig)(change, opts...)
+			return save(change, opts...)
 		},
 	}
 	revision := finalNativeRevision(t, d)

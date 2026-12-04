@@ -365,11 +365,19 @@ func TestPlanSupervisorSeed_ExactlyPlanCorrect(t *testing.T) {
 	require.NotNil(t, ps.Tools, "PlanSupervisor must carry an explicit tools policy")
 	pol := ps.Tools.Builtin.Policies
 	catalog := coreagent.AllStaticToolNames()
-	require.Len(t, pol, len(catalog),
-		"policy must enumerate the whole static catalog, one literal entry each (Constraint #6)")
+	// C-21 (frozen spec lines 481 and 2589): the seeds no longer write a
+	// per-agent `Skill` value — `Skill` has no permission of its own (C-6,
+	// permission_fixed) — so the map enumerates the catalog minus `Skill`.
+	require.Len(t, pol, len(catalog)-1,
+		"policy must enumerate the whole static catalog minus `Skill` (C-21), one literal entry each (Constraint #6)")
 
-	allowedNames := map[string]bool{"plan_correct": true, "ToolSearch": true, "Skill": true, "grep": true, "get_agent": true, "get_skill": true} // get_agent: r17 FR-143, every agent; get_skill: r15 §10
+	allowedNames := map[string]bool{"plan_correct": true, "ToolSearch": true, "grep": true, "get_agent": true, "get_skill": true} // get_agent: r17 FR-143, every agent; get_skill: r15 §10; Skill: no per-agent value (C-21)
 	for _, name := range catalog {
+		if name == "Skill" {
+			_, stored := pol["Skill"]
+			assert.False(t, stored, "C-21: the PlanSupervisor seed must not write a per-agent `Skill` value")
+			continue
+		}
 		p, ok := pol[name]
 		require.Truef(t, ok, "policy must enumerate tool %q (no default fallback)", name)
 		if allowedNames[name] {

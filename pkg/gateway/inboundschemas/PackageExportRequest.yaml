@@ -1,7 +1,8 @@
 title: PackageExportRequest
 description: >
-  Request body of POST /api/v1/packages/export. S1 accepts exactly one agent
-  ID; any other count is refused with 400 export_selection_invalid.
+  Request body of POST /api/v1/packages/export. 1 to 50 distinct agent IDs;
+  no ID, more than 50 or the same ID twice is refused with 400
+  export_selection_invalid.
 type: object
 required:
   - agent_ids
@@ -9,7 +10,7 @@ additionalProperties: false
 properties:
   agent_ids:
     type: array
-    description: IDs of the agents to export (exactly one in S1).
+    description: IDs of the agents to export (1 to 50, distinct).
     items:
       type: string
     example:

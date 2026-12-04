@@ -36,8 +36,26 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/agentrecord"
 	"github.com/stretchr/testify/require"
 )
+
+// sysStoredSkillOverrides reads C-4's per-agent skill overrides from the flat
+// durable record: tools.skills.policies at the top level of the entity file
+// (config.AgentConfig.Tools is json:"tools"; the store marshals AgentConfig
+// directly), never the unrelated builtin policy map, never an outer wrapper and
+// never tools_cfg, which is only the REST request name for that object. This
+// JSON storage observation deliberately does not depend on the old AgentConfig
+// decoder, which has no skills member. The shared reader
+// (tests/helpers/agentrecord) is shown against a record the real store wrote.
+//
+// This file has no build tag, so the helper lives here (not in the
+// goolm,stdjson-gated skill_key_validation_writers_red_test.go it used to
+// share): both build modes must compile, and agentrecord is itself untagged.
+func sysStoredSkillOverrides(t *testing.T, home, agentID string) map[string]any {
+	t.Helper()
+	return agentrecord.Policies(t, home, agentID, agentrecord.Skills)
+}
 
 // installPlanSkillFixture writes the plan skill under the harness home so
 // C-23's known-skill rule accepts the key and the grants bind.

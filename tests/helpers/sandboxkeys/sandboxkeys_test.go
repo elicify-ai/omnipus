@@ -66,13 +66,39 @@ func TestSandboxKeys_CarriedScalarKeyReachesTheLiveConfig(t *testing.T) {
 	require.True(t, loop.cfg.Sandbox.AutoApprove)
 }
 
-func TestSandboxKeys_ADecoderRejectionIsNotCarriedAndNothingIsPublished(t *testing.T) {
+func TestSandboxKeys_AnUnrecognisedTrustWordIsCarriedVerbatimAndReadsAsDeny(t *testing.T) {
 	loop := newFakeLoop(t, true)
-	// No release accepts this trust word: the real SkillTrustLevel decoder
-	// rejects it, which is the same "config cannot carry it" obligation.
+	// C-3 / CA ruling Q-A (frozen spec lines 162, 164-170): a stored
+	// sandbox.skill_trust outside allow/ask/deny — an earlier release's word
+	// or any other text — is an unrecognised stored value. The decoder never
+	// rejects it and the load goes on (line 181: "The file is loaded; the
+	// value never refuses the load"); no writer converts it ("The file is
+	// not rewritten for it", founder Q39 A: "No stored value is converted at
+	// start"), so the helper must carry the word verbatim and publish it.
+	// Its observable read is Deny (C-3 table: any other value → Deny),
+	// resolved by the config layer's own EffectiveSkillTrust. The one Error
+	// log line per load naming the file and key path is production logging,
+	// which this instrument's fake loop does not observe.
 	err := Apply(loop.live, loop.publish, map[string]any{"skill_trust": "no_such_trust_vocabulary"})
+	require.NoError(t, err, "an unrecognised stored trust value never refuses the load (CA ruling Q-A)")
+	require.Equal(t, 1, loop.published, "the carried write is made live exactly once")
+	require.Equal(t, config.SkillTrustLevel("no_such_trust_vocabulary"), loop.cfg.Sandbox.SkillTrust,
+		"the value is stored verbatim; no writer converts it (C-19: each writer writes only its own change)")
+	require.Equal(t, config.SkillTrustDeny, loop.cfg.Sandbox.EffectiveSkillTrust(),
+		"the unrecognised value reads as Deny (C-3, CA ruling Q-A)")
+}
+
+func TestSandboxKeys_AModeTypoIsNotCarriedAndNothingIsPublished(t *testing.T) {
+	loop := newFakeLoop(t, true)
+	// The decoder-rejection obligation the old skill_trust test carried is
+	// still real for decoders that keep a closed vocabulary: sandbox.mode
+	// rejects any word outside enforce/permissive/off at load time (a typo
+	// fails decoding rather than silently resolving). The config cannot
+	// carry such a value, so the helper reports ErrNotCarried and nothing is
+	// published.
+	err := Apply(loop.live, loop.publish, map[string]any{"mode": "enfroce"})
 	require.ErrorIs(t, err, ErrNotCarried)
-	require.Contains(t, err.Error(), "sandbox.skill_trust: the config decoder rejects it")
+	require.Contains(t, err.Error(), "sandbox.mode: the config decoder rejects it")
 	require.Zero(t, loop.calls, "a refused write never reaches the reload")
 }
 
@@ -98,8 +124,10 @@ func TestSandboxKeys_PartiallyCarriedPatchPublishesNothing(t *testing.T) {
 
 func TestSandboxKeys_TheFirstKeyTheProductCannotCarryIsReportedInSortedOrder(t *testing.T) {
 	loop := newFakeLoop(t, true)
-	// skill_trust is rejected by the decoder and no_such_a is silently dropped;
-	// sorted order puts no_such_a first, and that is the key reported.
+	// skill_trust is carried since the C-3 decoder change (CA ruling Q-A: an
+	// unrecognised stored value never refuses the load), and no_such_a is
+	// silently dropped; the only uncarried key is no_such_a, and sorted order
+	// is what puts it in the report either way.
 	err := Apply(loop.live, loop.publish, map[string]any{"skill_trust": "no_such_trust_vocabulary", "no_such_a": "x"})
 	require.ErrorIs(t, err, ErrNotCarried)
 	require.Contains(t, err.Error(), "sandbox.no_such_a")

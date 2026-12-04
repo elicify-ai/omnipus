@@ -653,7 +653,7 @@ func TestImportFieldCoverage_ResolvesEveryEditableName(t *testing.T) {
 		// Per-agent skill permissions: the stored record field the import
 		// keeps (spec 475: "tools.skills.policies"; C-4 via tools_cfg).
 		"tools.skills.policies": true,
-		"figure": true, "role": true, "color": true,
+		"figure":                true, "role": true, "color": true,
 		"voice": true, "memory_enabled": true, "context_window_override": true,
 		"subagents.allow_agents": true, "subagents.model": true,
 		"subagents.executor.kind": true, "subagents.executor.cli": true,
@@ -682,7 +682,7 @@ func TestImportFieldCoverage_ResolvesEveryEditableName(t *testing.T) {
 		// 560) is the change-instruction form of the same stored record field
 		// the import transports (import_map.go::mapSkillToolPolicy).
 		"skill_policy_changes": {"tools.skills.policies"},
-		"mcp_servers":         {"tools.mcp.servers"},
+		"mcp_servers":          {"tools.mcp.servers"},
 		"executor": {"subagents.executor.kind", "subagents.executor.cli",
 			"subagents.executor.env_overrides", "subagents.executor.cli_args", "subagents.executor.cli_path"},
 		"cli": {"subagents.executor.kind", "subagents.executor.cli",
