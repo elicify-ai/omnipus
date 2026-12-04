@@ -18,9 +18,14 @@
 // auth store; the network boundary (@/lib/api login/logout/validateToken),
 // framer-motion and window.location are doubled.
 //
-// RED: on 04c6ffb1f (fe-r11) SignOutFailedError/useSignedInCheck do not
-// exist — this file fails to resolve its imports there (V4 not implemented);
-// recorded in the red12b report.
+// RED (proven, red12b): on 04c6ffb1f (fe-r11) SignOutFailedError and
+// useSignedInCheck do not exist and the screen has no startup check at all —
+// this file fails there at its own pins, not at import resolution (it imports
+// neither symbol): the check is never asked, Sign in is clickable before any
+// check answers (the BLOCKED message at the toBeDisabled pin), the check-error
+// testid never renders, the signed-in answer is not recorded, and the
+// sign-out-first order is missing. Recorded in the red12b report
+// (red-cloneB-04c6ffb1f-2.log, exit 1: 11 failed | 12 passed, 2 files).
 
 import React from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
