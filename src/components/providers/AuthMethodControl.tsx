@@ -36,8 +36,9 @@
 import * as React from 'react'
 import { Key, SignIn } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
+import { cn } from '@/lib/utils'
 
 /** The closed auth-method set (contract `Provider.auth_method`, X-25). */
 export type AuthMethod = 'api_key' | 'sign_in'
@@ -95,6 +96,44 @@ export interface AuthMethodControlProps {
   /** Rendered under the segment while the API-key method is selected. */
   apiKeyField?: React.ReactNode
   'data-testid'?: string
+}
+
+/** Inside of one sign-in option card: the radio dot, the catalog name and the helper line. */
+function SignInOptionContent({
+  checked,
+  label,
+  helper,
+  helperId,
+}: {
+  checked: boolean
+  label: string
+  helper?: string
+  helperId?: string
+}) {
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'mt-[var(--space-0-5)] inline-block h-3.5 w-3.5 shrink-0 rounded-full border-2 transition-colors motion-reduce:transition-none',
+          checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)]' : 'border-[var(--color-border)]',
+        )}
+      />
+      <span className="block min-w-0 flex-1">
+        <span className="block text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">
+          {label}
+        </span>
+        {helper && (
+          <span
+            id={helperId}
+            className="block text-[length:var(--type-utility-xs-size)] font-[var(--font-weight-regular)] leading-snug text-[var(--color-muted)]"
+          >
+            {helper}
+          </span>
+        )}
+      </span>
+    </>
+  )
 }
 
 export function AuthMethodControl({
@@ -199,60 +238,44 @@ export function AuthMethodControl({
             <>
               <span
                 id={radioGroupLabelId}
-                className="text-[length:var(--type-utility-xs-size)] uppercase"
-                style={{ color: 'var(--color-muted)' }}
+                className="text-[length:var(--type-utility-xs-size)] uppercase text-[var(--color-muted)]"
               >
                 Sign-in method
               </span>
-              <div
-                role="radiogroup"
+              {/* Task #2083: the kit RadioGroup, as in Sandbox and Protection.
+                  Each option card IS the radio (a Button-based RadioGroupItem):
+                  the whole card is the clickable label (U4-C4), the Button base
+                  gives it the coarse-pointer 44 px minimum (FR-070), and the
+                  group has one Tab stop with arrow-key selection. */}
+              <RadioGroup
+                orientation="vertical"
                 aria-labelledby={radioGroupLabelId}
+                value={providerId}
+                onValueChange={chooseProvider}
                 data-testid={`${testId}-signin-options`}
-                className="flex flex-col gap-[var(--space-1)]"
               >
                 {options.map((option) => {
                   const helper = option.helper ?? signInHelperCopy(option.providerId)
-                  const inputId = `${testId}-signin-${option.providerId}`
-                  const helperId = helper ? `${inputId}-helper` : undefined
+                  const helperId = helper ? `${testId}-signin-${option.providerId}-helper` : undefined
                   return (
-                    <Label
+                    <RadioGroupItem
                       key={option.providerId}
-                      htmlFor={inputId}
+                      value={option.providerId}
+                      aria-label={option.label}
+                      aria-describedby={helperId}
                       data-testid={`${testId}-signin-option-${option.providerId}`}
-                      className="flex pointer-coarse:min-h-[var(--target-touch-minimum)] cursor-pointer items-start gap-[var(--space-2)] rounded border p-[var(--space-2)]"
-                      style={{ borderColor: 'var(--color-border)' }}
+                      className="items-start gap-[var(--space-2)] whitespace-normal p-[var(--space-2)]"
                     >
-                      {/* U8-A / FR-070: coarse-pointer tap area around the glyph
-                          (globals.css [data-radio-target]); it reaches 2.5 px
-                          above this card, inside the 4 px gap to the card above. */}
-                      <span data-radio-target="" className="relative mt-[var(--space-1)] inline-flex shrink-0">
-                        <input
-                          id={inputId}
-                          type="radio"
-                          tabIndex={0}
-                          name={`${testId}-signin-provider`}
-                          value={option.providerId}
-                          checked={providerId === option.providerId}
-                          aria-describedby={helperId}
-                          onChange={() => chooseProvider(option.providerId)}
-                        />
-                      </span>
-                      <span className="flex flex-col">
-                        <span style={{ color: 'var(--color-secondary)' }}>{option.label}</span>
-                        {helper && (
-                          <span
-                            id={helperId}
-                            className="text-[length:var(--type-utility-xs-size)]"
-                            style={{ color: 'var(--color-muted)' }}
-                          >
-                            {helper}
-                          </span>
-                        )}
-                      </span>
-                    </Label>
+                      <SignInOptionContent
+                        checked={providerId === option.providerId}
+                        label={option.label}
+                        helper={helper}
+                        helperId={helperId}
+                      />
+                    </RadioGroupItem>
                   )
                 })}
-              </div>
+              </RadioGroup>
             </>
           )}
 
