@@ -22,6 +22,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -99,23 +100,47 @@ func TestHistoryProjectionLog_NeverCarriesStoredValues(t *testing.T) {
 			require.ErrorAs(t, err, &unavailable, "the production wrap for a projection-layer failure")
 			require.Equal(t, "projection_error", unavailable.Reason)
 
-			// Precondition (pta round 3, F3): the failing shape must be the
-			// INTENDED ref-bearing one, or the privacy assertion below would
-			// pass vacuously. Neither case may degrade to the ref-free
-			// ErrToolResultNotFound sentinel (that happens when the fixture's
-			// per-session directory is missing), and the typed open/read
-			// error must survive the whole production chain. The overlong
-			// case must fail the OPEN itself with ENAMETOOLONG (darwin/linux
-			// NAME_MAX 255) — the differently wrapped branch this test
-			// exists to cover.
+			// Precondition (pta round 3, F3; portability pta round 4, F4): the
+			// failing shape must be the INTENDED ref-bearing one, or the
+			// privacy assertion below would pass vacuously. On EVERY platform
+			// neither case may degrade to the ref-free ErrToolResultNotFound
+			// sentinel (that happens when the fixture's per-session directory
+			// is missing), and the typed open/read error must survive the
+			// whole production chain. The overlong case must fail the OPEN on
+			// the name itself. Only the errno spelling is platform-specific:
 			var pathErr *fs.PathError
 			require.ErrorAs(t, err, &pathErr,
 				"the typed open/read error must ride the production chain to the page failure")
 			require.NotErrorIs(t, err, ErrToolResultNotFound,
 				"a missing per-session directory degrades to the ref-free sentinel — the fixture must exist")
 			if !tc.fixtureDir {
-				require.ErrorIs(t, pathErr.Err, syscall.ENAMETOOLONG,
-					"the overlong ref must fail the OPEN on its own name, not on a missing parent directory")
+				switch runtime.GOOS {
+				case "windows":
+					// The errno-specific line does not translate to Windows,
+					// so only that one line is skipped here (the PathError and
+					// not-NotFound checks above still run). Go's Windows
+					// syscall defines ENAMETOOLONG as an INVENTED constant in
+					// the APPLICATION_ERROR (1<<29) range
+					// (go1.27.4 src/syscall/zerrors_windows.go) — not a native
+					// code — and errnoErr returns the native CreateFile code
+					// unchanged (zsyscall_windows.go::errnoErr), while
+					// Errno.Is (syscall_windows.go) maps only
+					// permission/existence/unsupported classes, never name
+					// length: errors.Is(<native code>, syscall.ENAMETOOLONG)
+					// is always false on Windows. The native overlong-name
+					// codes are 206 (ERROR_FILENAME_EXCED_RANGE) and 123
+					// (ERROR_INVALID_NAME); which of the two CreateFile
+					// returns for this fixture's exact path cannot be
+					// established without a Windows runtime, so asserting
+					// either would be a guess. syscall on windows does not
+					// even export ERROR_FILENAME_EXCED_RANGE (it exists only
+					// in cmd's vendored x/sys copy).
+					t.Log("overlong-name errno assertion not portable to windows — " +
+						"the PathError and not-ErrToolResultNotFound checks above still bound the shape")
+				default: // darwin, linux: one NAME_MAX (255) governs each component
+					require.ErrorIs(t, pathErr.Err, syscall.ENAMETOOLONG,
+						"the overlong ref must fail the OPEN on its own name, not on a missing parent directory")
+				}
 			}
 
 			historyHTTPFailure(context.Background(), httptest.NewRecorder(), sid, err)
