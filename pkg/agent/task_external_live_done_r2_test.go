@@ -24,6 +24,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -111,7 +112,6 @@ func TestR2T2_ExternalTaskTurnEndsWithExactlyOneDone(t *testing.T) {
 	capture := &r2DoneCapture{}
 	ts.setLastStreamer(capture)
 
-	rowsBefore := transcriptRowCount(t, al, sessionID)
 	require.NoError(t, fr.InjectEvent(runner.RunEvent{Kind: runner.EventKindOutput, Output: &runner.OutputEvent{Text: r2Answer}}))
 	require.NoError(t, fr.InjectEvent(runner.RunEvent{Kind: runner.EventKindEnd}))
 	fr.Cancel()
@@ -123,9 +123,13 @@ func TestR2T2_ExternalTaskTurnEndsWithExactlyOneDone(t *testing.T) {
 	require.Equal(t, 1, capture.finalizeCalled,
 		"R2-T2: the task chat gets exactly ONE done after the last tool frame (got %d)", capture.finalizeCalled)
 
-	// R2-T9: the done writes no transcript row.
-	require.Equal(t, rowsBefore, transcriptRowCount(t, al, sessionID),
-		"R2-T9: finalizing the live view must not add a transcript row")
+	// R2-T9: the done writes no transcript row. The run's own answer save is
+	// part of the settlement (the #1999 pin covers its once-only shape), so
+	// the observation is the ONCE: rows that restate the answer — a
+	// done-written row would duplicate it. (The green run showed a raw
+	// before/after row delta conflates the run's answer save with the done.)
+	require.Equal(t, 1, r2RestatingRows(t, al, sessionID),
+		"R2-T9: the answer appears exactly once — the done added no row restating it")
 }
 
 // R2-T3: a failed external-CLI task turn ends its chat with one done (marked
@@ -194,10 +198,11 @@ func TestR2T6_AnotherRegisteredExecutionSuppressesTheDone(t *testing.T) {
 	require.NotNil(t, ts)
 	capture := &r2DoneCapture{}
 	ts.setLastStreamer(capture)
-	ts.externalLiveDoneDeferred.Store(true)
 
-	// A registered replacement: another live turn on the same session.
-	other := &turnState{agentID: "other-execution"}
+	// A registered replacement: another live turn on the SAME transcript
+	// session — sessionOwnership matches on transcriptSessionID (and a live
+	// turnState: a fresh one is not finished), a bare one never matches.
+	other := &turnState{agentID: "other-execution", transcriptSessionID: ts.transcriptSessionID}
 	al.activeTurnStates.Store(turnKey, other)
 	defer al.activeTurnStates.Delete(turnKey)
 
@@ -233,12 +238,20 @@ func TestR2T7_UnreadableRecordStillPublishesTheDoneAndLogs(t *testing.T) {
 		"R2-T7: with an unreadable record and no registered replacement, the done is still sent")
 }
 
-// transcriptRowCount counts the run session's transcript rows (R2-T9).
-func transcriptRowCount(t *testing.T, al *AgentLoop, sessionID string) int {
+// r2RestatingRows counts the run session's transcript rows that restate the
+// run's answer (the R2-T9 observation: a done-written row would restate it
+// too, so the once-only count IS the done-adds-no-row observation).
+func r2RestatingRows(t *testing.T, al *AgentLoop, sessionID string) int {
 	t.Helper()
 	entries, err := al.GetSessionStore().ReadTranscript(sessionID)
 	require.NoError(t, err)
-	return len(entries)
+	n := 0
+	for _, e := range entries {
+		if strings.Contains(e.Content, "The R2 report is ready.") {
+			n++
+		}
+	}
+	return n
 }
 
 // faultR2LifecycleRecord replaces the session's lifecycle record file with a

@@ -1,23 +1,21 @@
-// Omnipus - Ultra-lightweight personal AI agent
+// Omnipus - Ultra-lightweight personal agent
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
 package agent
 
-// R3-T5 (be-report.md Round 3, sfh-3): a repeat Stop on an already-stopped
-// session while a redirect waits is COUNTED AS ACCEPTED — it drops the
-// waiting instruction exactly once (L-6, byte-exact, one message) and the
-// second Stop is itself accepted without error.
+// R3-T5 (be-report.md Round 3, sfh-3 companion): a repeat Stop on an
+// already-stopped session while a redirect's wait is REGISTERED is COUNTED AS
+// ACCEPTED — the waiting instruction is dropped exactly once (one L-6 line,
+// byte-exact) and BOTH presses are accepted without error.
 //
 // Oracle: the be-report R3-T5 row + spec 00a3b7086 table L, never this code.
-// Arrange: the R3-T1 double-redirect shape (redirect #1 running inside the
-// model call, redirect #2 waiting); the person presses Stop twice in quick
-// succession — the second press is the repeat on an already-(being-)
-// stopped session. Both must be accepted; the waiting instruction is
-// dropped once.
 //
-// Red proof: FAILS at 477f0d47a^ (no machinery sees any Stop in the wait:
-// no L-6 at all, and the second instruction runs), PASSES at 9fc9e8118.
+// Arrange: the R3-T1 shape (r3StopAwareProvider so the second redirect's own
+// Stop completes and the wait really opens; the registration confirmed before
+// the presses). Proof shape: GUARD leg — the drop-on-repeat works before AND
+// after 477f0d47a (the pre-fix code marked on arrival), so this passes at
+// 477f0d47a^ and at 9fc9e8118.
 import (
 	"context"
 	"strings"
@@ -33,18 +31,19 @@ func TestR3T5_RepeatStopWhileARedirectWaitsIsAcceptedAndDropsOnce(t *testing.T) 
 	f, _ := bound1931Fixture(t)
 	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
 	require.NoError(t, err)
-	p := provider1931(t, f.al, r3t1FirstAnswer)
+	p := newR3StopAwareProvider(t, f.al)
 
 	msg1, err := f.al.ordinaryRedirectMessage(m.ID, r3t1FirstInstruction, "telegram:42", connInst, chat1931)
 	require.NoError(t, err)
 	go f.al.continueOrdinaryAfterStop(context.Background(), msg1, 10*time.Second)
-	r1AwaitProvider(t, p, 0) // turn 1 held inside the model call
+	require.Eventually(t, func() bool { return p.count() > 0 },
+		10*time.Second, 20*time.Millisecond,
+		"R3-T5 arrange: turn 1 is inside the model call")
 
-	msg2, err := f.al.ordinaryRedirectMessage(m.ID, r3t1SecondInstruction, "telegram:42", connInst, chat1931)
-	require.NoError(t, err)
-	go f.al.continueOrdinaryAfterStop(context.Background(), msg2, 10*time.Second)
+	r3RegisteredSecondRedirect(t, f, m.ID, p, 1)
 
-	// The person presses Stop twice: the second press is the repeat.
+	// The person presses Stop twice inside the open window: the second press
+	// is the repeat on an already-(being-)stopped session.
 	person := steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person-r3t5"}
 	for i := 0; i < 2; i++ {
 		_, stopErr := f.al.StopSession(context.Background(), StopRequest{
@@ -53,8 +52,6 @@ func TestR3T5_RepeatStopWhileARedirectWaitsIsAcceptedAndDropsOnce(t *testing.T) 
 		})
 		require.NoError(t, stopErr, "R3-T5: every Stop press is accepted (press %d)", i+1)
 	}
-
-	p.open(0) // turn 1 ends; the wait observes the stop and the drop
 
 	// Exactly ONE L-6 line reaches the chat, byte-exact.
 	l6Count := 0
@@ -86,7 +83,7 @@ func TestR3T5_RepeatStopWhileARedirectWaitsIsAcceptedAndDropsOnce(t *testing.T) 
 		"R3-T5: the waiting instruction is dropped exactly once — one L-6 line (got %d)", l6Count)
 
 	// The second instruction never runs and is never recorded.
-	require.Never(t, func() bool { return len(p.Requests()) > 1 },
+	require.Never(t, func() bool { return p.count() > 1 },
 		500*time.Millisecond, 50*time.Millisecond,
 		"R3-T5: the dropped instruction's turn must never reach the provider")
 	entries, err := f.al.GetSessionStore().ReadTranscript(m.ID)

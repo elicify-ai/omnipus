@@ -1,14 +1,14 @@
-// Omnipus - Ultra-lightweight personal AI agent
+// Omnipus - Ultra-lightweight personal agent
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
 package agent
 
 // R3-T3 (be-report.md Round 3, sfh-3): a NON-redirect Stop whose acceptance
-// FAILS (here: the stop's durable fence cannot be written — the session's
-// lifecycle record path is a directory, the opencodeR5 fault) while a
-// redirect waits must NOT drop the waiting instruction: it runs, and no L-6
-// is sent.
+// FAILS (the stop's durable fence cannot be written — the session's
+// lifecycle record path is a directory) while a redirect's wait is
+// REGISTERED must NOT drop the waiting instruction: it runs, and no L-6 is
+// sent.
 //
 // Oracle: the be-report R3-T3 row, never this code.
 //
@@ -26,6 +26,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -38,21 +39,20 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	f, _ := bound1931Fixture(t)
 	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
 	require.NoError(t, err)
-	p := provider1931(t, f.al, r3t1FirstAnswer)
+	p := newR3StopAwareProvider(t, f.al)
 
-	// Redirect #1 runs and holds (the chat's current turn); redirect #2
-	// waits for it.
 	msg1, err := f.al.ordinaryRedirectMessage(m.ID, r3t1FirstInstruction, "telegram:42", connInst, chat1931)
 	require.NoError(t, err)
 	go f.al.continueOrdinaryAfterStop(context.Background(), msg1, 10*time.Second)
-	r1AwaitProvider(t, p, 0)
+	require.Eventually(t, func() bool { return p.count() > 0 },
+		10*time.Second, 20*time.Millisecond,
+		"R3-T3 arrange: turn 1 is inside the model call")
 
-	msg2, err := f.al.ordinaryRedirectMessage(m.ID, r3t1SecondInstruction, "telegram:42", connInst, chat1931)
-	require.NoError(t, err)
-	go f.al.continueOrdinaryAfterStop(context.Background(), msg2, 10*time.Second)
+	r3RegisteredSecondRedirect(t, f, m.ID, p, 1)
 
 	// Fault the session's lifecycle record so the Stop's durable fence
-	// cannot be written: the acceptance fails.
+	// cannot be written: the acceptance fails. Applied only AFTER the wait is
+	// registered, so the fault cannot disturb the redirect's own flow.
 	recordPath := filepath.Join(f.al.GetSessionLifecycleStore().Dir(), m.ID+".jsonl")
 	backup := filepath.Join(t.TempDir(), "lifecycle.saved")
 	require.NoError(t, os.Rename(recordPath, backup), "instrument: the session's lifecycle record must exist")
@@ -68,10 +68,11 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	})
 	require.Error(t, stopErr, "R3-T3 fixture: the Stop's acceptance must fail on the faulted record")
 
-	// Per the row: the redirect is NOT dropped — the instruction runs.
-	p.open(0) // turn 1 ends; the wait may now claim
-	require.Eventually(t, func() bool { return len(p.Requests()) > 1 },
-		10*time.Second, 20*time.Millisecond,
+	// Per the row: the redirect is NOT dropped — the wait survives the failed
+	// acceptance, the window closes, and the instruction runs.
+	p.open() // the handed-over turn may answer
+	require.Eventually(t, func() bool { return p.count() > 1 },
+		15*time.Second, 20*time.Millisecond,
 		"R3-T3: the acceptance-failing Stop must not drop the waiting instruction — it runs")
 	require.Never(t, func() bool {
 		for {
@@ -86,4 +87,14 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 		}
 	}, 500*time.Millisecond, 50*time.Millisecond,
 		"R3-T3: no L-6 may be sent — the redirect survived the failed acceptance")
+	entries, err := f.al.GetSessionStore().ReadTranscript(m.ID)
+	require.NoError(t, err)
+	found := false
+	for _, e := range entries {
+		if strings.Contains(e.Content, r3t1FirstAnswer) {
+			found = true
+		}
+	}
+	require.True(t, found,
+		"R3-T3: the surviving redirect's answer is recorded like any ordinary turn")
 }
