@@ -91,6 +91,12 @@ func r3RegisteredSecondRedirect(t *testing.T, f *addrFixture, sessionID string, 
 		"R3 arrange: turn 1 ended on the own Stop's cancel and the second redirect's wait is registered")
 }
 
+const (
+	r3t1FirstInstruction  = "R3T1 first instruction: summarise the inbox"
+	r3t1SecondInstruction = "R3T1 second instruction: this one is dropped by the Stop"
+	r3t1FirstAnswer       = "the first instruction's answer"
+)
+
 func TestR3T1_StopDuringTheRedirectWaitDropsTheInstructionWithL6(t *testing.T) {
 	f, _ := bound1931Fixture(t)
 	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
@@ -104,7 +110,7 @@ func TestR3T1_StopDuringTheRedirectWaitDropsTheInstructionWithL6(t *testing.T) {
 		10*time.Second, 20*time.Millisecond,
 		"R3-T1 arrange: turn 1 is inside the model call")
 
-	r3RegisteredSecondRedirect(t, f, m, p, 1)
+	r3RegisteredSecondRedirect(t, f, m.ID, p, 1)
 
 	_, stopErr := f.al.StopSession(context.Background(), StopRequest{
 		SessionID: m.ID,
