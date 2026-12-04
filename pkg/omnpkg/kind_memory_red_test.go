@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -257,8 +258,9 @@ func TestB5OwnedAddsMemoryRefForAgentAndWorkspace(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, got)
 
-	_, err = k.Owned(h, ElementRef{Type: ElementTypeSkill, ID: "s1"}, []string{IncludeMemory})
-	require.Error(t, err, "B5-01: memory is owned by agent and workspace only")
+	got, err = k.Owned(h, ElementRef{Type: ElementTypeSkill, ID: "s1"}, []string{IncludeMemory})
+	require.NoError(t, err, "B5-01: the Owned row names no error for a non-owner type; the sibling kinds answer nil, nil (kind_work_files.go::Owned)")
+	require.Empty(t, got, "B5-01: memory is owned by agent and workspace only; a skill gets no memory ref")
 }
 
 // ---------------------------------------------------------------------------
@@ -350,7 +352,9 @@ func TestB5CollectNotesThenRetrospectivesInOrder(t *testing.T) {
 		require.Equal(t, string(src), string(raw), "B5-S-03: %s copied byte for byte", f.Path)
 		require.Equal(t, int64(len(src)), f.Size, "BundleFile.Size matches the captured bytes")
 		require.Len(t, f.SHA256, 64, "BundleFile carries the lowercase hex SHA-256")
-		require.Equal(t, int64(0o644), f.Mode, "bundle files are 0644")
+		// No assertion on BundleFile.Mode: B5-07 pins the bundle bytes
+		// ("copied byte for byte") and no spec line names a bundle file mode,
+		// so any mode literal here would track the fixture, not the spec.
 	}
 
 	row := kc.Rows[0]
@@ -360,7 +364,8 @@ func TestB5CollectNotesThenRetrospectivesInOrder(t *testing.T) {
 	require.Len(t, row.Details, 1, "B5-06: details is one plain line")
 	require.Contains(t, row.Details[0], "3 saved notes", "screen text: review row detail")
 	require.Contains(t, row.Details[0], "1 retrospective", "screen text: singular for 1")
-	require.Contains(t, row.Details[0], "0 end-of-chat summaries", "screen text: zero parts present")
+	require.NotContains(t, row.Details[0], "summaries",
+		"screen text: zero parts are left out of the sentence (the counts map still carries summaries: 0)")
 
 	require.Len(t, kc.Disclosures, 1, "B5-09: one disclosure when memory travels")
 	require.Equal(t, "memory_copied", kc.Disclosures[0].Code)
@@ -453,22 +458,22 @@ func TestB5CollectNoteNameAndFormatRejections(t *testing.T) {
 	kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
 	require.NoError(t, err, "B5-04: rejected notes never block the export")
 	require.Len(t, kc.Elements, 1)
-	require.Len(t, kc.Elements[0].Files, 4, "keep.md and the 1- and 128-character ids travel")
+	require.Len(t, kc.Elements[0].Files, 3, "keep.md and the 1- and 128-character ids travel (DB5-1 row 6)")
 	paths := []string{}
 	for _, f := range kc.Elements[0].Files {
 		paths = append(paths, strings.TrimPrefix(f.Path, memoryOwnerDir(ElementRef{Type: ElementTypeAgent, ID: "w1"})))
 	}
 	require.ElementsMatch(t, []string{
 		"memories/keep.md", "memories/a.md",
-		"memories/" + id128 + ".md", "memories/" + id129 + ".md",
-	}, paths, "B5-04: an id of 129 characters is rejected, 1 and 128 travel")
+		"memories/" + id128 + ".md",
+	}, paths, "B5-04/DB5-1 row 6: ids of 1 and 128 characters travel")
 
 	lo := b5LeftOutOf(t, kc, "wrong_format")
 	require.ElementsMatch(t, []string{
 		"memories/nofm.md", "memories/mismatch.md",
 		"memories/with space.md", "memories/-lead.md",
 		"memories/" + id129 + ".md",
-	}, lo.Items, "B5-04: each failing candidate listed by room-relative path with its observed reason")
+	}, lo.Items, "B5-04/DB5-1 row 6: an id of 129 characters is rejected, listed by room-relative path")
 	require.Equal(t, "agent_memory:agent:w1", lo.Ref)
 }
 
@@ -510,8 +515,8 @@ func TestB5CollectRetroDateAndNameBoundaries(t *testing.T) {
 }
 
 // DB5-1 row 20 / B5-05: a left-out row carries at most 50 items and the
-// message gives the total when over 50; several days' retros are distinct
-// paths in the same row.
+// message gives the total when over 50; two same-name retros in different
+// (invalid) date folders are distinct paths in the same row.
 func TestB5CollectLeftOutItemsBoundedAtFifty(t *testing.T) {
 	k := memoryKind{}
 	h := newB5Host(t)
@@ -519,24 +524,40 @@ func TestB5CollectLeftOutItemsBoundedAtFifty(t *testing.T) {
 	room := b5AgentRoom(t, h.homeDirs["w1"])
 
 	b5WriteFile(t, room, "memories/good.md", b5Note("good", "Good", "w1", "s1", "b"))
-	for i := 0; i < 60; i++ {
-		b5WriteFile(t, room, "retros/2026-01-02/bad"+strings.Repeat("a", i+1)+"_retro.md", "# bad\n")
-		b5WriteFile(t, room, "retros/2026-02-03/worse"+strings.Repeat("b", i+1)+"_retro.md", "# worse\n")
+	// 60 candidates that really fail B5-04 (wrong_format). The two s_retro.md
+	// sit in invalid date folders that sort first, so the 50-item cap still
+	// shows both paths (DB5-1 row 20: same name, distinct paths). The other
+	// 58 are over the 200-character retro-name limit, in a later invalid day.
+	stem201 := "r" + strings.Repeat("x", 200) // 201 characters before _retro.md
+	rejected := map[string]bool{
+		"retros/2026-13-01/s_retro.md": true,
+		"retros/2026-13-02/s_retro.md": true,
+	}
+	b5WriteFile(t, room, "retros/2026-13-01/s_retro.md", "# bad month\n")
+	b5WriteFile(t, room, "retros/2026-13-02/s_retro.md", "# bad month again\n")
+	for i := 0; i < 58; i++ {
+		rel := "retros/2026-14-01/" + stem201 + strconv.Itoa(i) + "_retro.md"
+		rejected[rel] = true
+		b5WriteFile(t, room, rel, "# over the pattern limit\n")
 	}
 
 	kc, err := k.Collect(context.Background(), h, []ElementRef{memoryRef(ElementRef{Type: ElementTypeAgent, ID: "w1"})})
 	require.NoError(t, err)
+	require.Len(t, kc.Elements, 1, "the good note still travels: a rejected file never blocks the export")
 	lo := b5LeftOutOf(t, kc, "wrong_format")
 	require.Len(t, lo.Items, 50, "B5-05: at most 50 items per row")
-	require.NotEmpty(t, lo.Message, "B5-05: the message gives the total when over 50")
-	require.Contains(t, lo.Message, "120", "120 rejected files: the message says the total")
-	require.Contains(t, lo.Message, "more", "screen text: … and {n} more.")
+	require.Contains(t, lo.Message, "and 10 more",
+		"B5-05/DB5-1 row 20: the message gives the total (60 rejected: 50 listed and 10 more)")
 	seen := map[string]bool{}
 	for _, it := range lo.Items {
 		seen[it] = true
-		require.True(t, strings.HasPrefix(it, "retros/"), "listed by room-relative path: %s", it)
+		require.True(t, rejected[it], "listed by room-relative path among the rejected candidates: %s", it)
 	}
-	require.Len(t, seen, 50, "two days of retros are distinct paths in one row")
+	require.Len(t, seen, 50, "the listed paths are distinct (no name collapsing)")
+	require.Contains(t, lo.Items, "retros/2026-13-01/s_retro.md",
+		"DB5-1 row 20: the two s_retro.md in different days stay distinct paths")
+	require.Contains(t, lo.Items, "retros/2026-13-02/s_retro.md",
+		"DB5-1 row 20: the second day's s_retro.md is listed too, not collapsed to the name")
 }
 
 // ---------------------------------------------------------------------------
@@ -564,6 +585,8 @@ func TestB5CollectNeverMemoryEntries(t *testing.T) {
 	for _, canary := range []string{"CANARY_INDEX", "CANARY_COUNTERS", "CANARY_SUB", "CANARY_TXT", "CANARY_SIBLING"} {
 		require.NotContains(t, payload, canary, "B5-03/B5-19: %s was never opened", canary)
 	}
+	require.Contains(t, payload, "CANARY_NOTE_BODY",
+		"DB5-3 row 1: positive control — the travelling note's body does reach the payload, so this capture can see a leak")
 	require.Empty(t, kc.LeftOut, "B5-03: never memory is never listed, silently documented")
 	require.Equal(t, map[string]int{"notes": 1, "retrospectives": 0, "summaries": 0}, kc.Rows[0].Counts)
 }
