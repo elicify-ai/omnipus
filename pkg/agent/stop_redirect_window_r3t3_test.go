@@ -51,7 +51,7 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	require.NoError(t, os.Rename(recordPath, backup), "instrument: the session's lifecycle record must exist")
 	require.NoError(t, os.Mkdir(recordPath, 0o700))
 	restoreRecord := func() {
-		if _, err := os.Stat(backup); err != nil {
+		if _, statErr := os.Stat(backup); statErr != nil {
 			return // already restored (the backup only exists while faulted)
 		}
 		require.NoError(t, os.Remove(recordPath))
