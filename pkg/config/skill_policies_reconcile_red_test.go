@@ -201,7 +201,8 @@ func TestSkillPolicyReconcile_LoadPathRunsTheSelfHeal(t *testing.T) {
 			SkillVisibility map[string]string `json:"skill_visibility"`
 		} `json:"sandbox"`
 	}
-	if err := json.Unmarshal(view, &stored); err != nil {
+	err = json.Unmarshal(view, &stored)
+	if err != nil {
 		t.Fatalf("parse stored document: %v", err)
 	}
 	if got := stored.Sandbox.SkillPolicies["weatherskill"]; got != "ask" {
@@ -219,7 +220,8 @@ func TestSkillPolicyReconcile_LoadPathRunsTheSelfHeal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read settled document: %v", err)
 	}
-	if _, err := LoadConfig(configPath); err != nil {
+	_, err = LoadConfig(configPath)
+	if err != nil {
 		t.Fatalf("second load: %v", err)
 	}
 	again, err := os.ReadFile(configPath)

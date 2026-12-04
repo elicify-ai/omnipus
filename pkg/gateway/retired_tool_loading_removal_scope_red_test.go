@@ -226,7 +226,8 @@ func TestSettingsSave_RemovesStoredRetiredToolLoadingKeys(t *testing.T) {
 				break
 			}
 			var child map[string]json.RawMessage
-			if err := json.Unmarshal(msg, &child); err != nil {
+			err = json.Unmarshal(msg, &child)
+			if err != nil {
 				reachable = false
 				break
 			}
