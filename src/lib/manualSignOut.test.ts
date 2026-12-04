@@ -145,7 +145,7 @@ afterEach(() => {
 describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper', () => {
   it('a 204 saves: no notice, local state still cleared, one logout request', async () => {
     const { auth, calls, teardown } = await runManual([
-      logoutStep(() => new Response('', { status: 204 })),
+      logoutStep(() => new Response(null, { status: 204 })),
     ])
     expect(postCount(calls)).toBe(1)
     expect(teardown, 'FR-105: always clear local state and go to the sign-in screen').toHaveBeenCalledTimes(1)
@@ -188,7 +188,7 @@ describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper
         logoutStep(
           () =>
             new Promise<Response>((resolve) => {
-              pending.push(() => resolve(new Response('', { status: 204 })))
+              pending.push(() => resolve(new Response(null, { status: 204 })))
             }),
         ),
       ])
@@ -215,7 +215,7 @@ describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper
         logoutStep(
           () =>
             new Promise<Response>((resolve) => {
-              release = () => resolve(new Response('', { status: 204 }))
+              release = () => resolve(new Response(null, { status: 204 }))
             }),
         ),
       ])
@@ -242,7 +242,7 @@ describe('The CSRF recovery rides the same 15-second limit (FR-106)', () => {
     const { auth, calls } = await runManual([
       logoutStep(() => jsonResp({ error: 'csrf cookie missing' }, 403)),
       stateStep(() => jsonResp({ onboarding_complete: true })),
-      logoutStep(() => new Response('', { status: 204 })),
+      logoutStep(() => new Response(null, { status: 204 })),
     ])
     expect(postCount(calls), 'the original request and the one retry').toBe(2)
     expect(calls.some((c) => c.url.endsWith(STATE_URL_SUFFIX)), 'the /state re-mint fetch').toBe(true)
