@@ -90,12 +90,14 @@ When items in the bundle have the same name as items already here, **Confirm** s
 | Choice | What it does |
 |---|---|
 | **Add as new** | "Keep what you have and add the bundle's items next to it, with new names." |
-| **Replace** | "Update your items with the bundle's settings and instructions. Notes, files, team members and lists are added to. A skill's files and an MCP server's settings are replaced as a whole." |
+| **Replace** | "Update your items with the bundle's settings and instructions. Notes, team members and lists are added to. Work files are added; one at the same place as yours is overwritten, after a warning. A skill's files and an MCP server's settings are replaced as a whole." |
 | **Merge** | "Only add what is missing. Nothing you have is changed or removed." |
 
 With Replace or Merge the step warns: "This overwrites the settings and instructions of {n} items. You can undo the whole import afterwards; items you change after the import are kept." **Restore from a backup** opens this step with Replace already chosen.
 
 **When Replace overwrites work files.** If Replace would put the bundle's copy of a work file in place of a file you already have at the same path, the step also shows a warning for that item, between the list of items and **Import**. Its title gives the full number, for example "14 work files will be overwritten" ("1 work file will be overwritten" for one). The text names the item and the first three files and counts the rest: "Replace puts the file's copies in place of these files in Research's work files: notes/plan.md, data/leads.csv, reports/q3-summary.pdf and 11 more. Undo this import brings your old copies back for 7 days." With more than three files, **Show all 14 files** opens the full list. The list holds at most 50 names: with more, the button says **Show the first 50 files** and the list ends with the rest counted, for example "and 180 more". Each item that overwrites files gets its own warning. Add as new and Merge never overwrite a file, so they show no such warning.
+
+**What Replace will do, in one line.** With Replace, a sentence above the buttons sums up the whole import, for example "Replace changes 3 items you have to match the file, adds 1, and overwrites 14 work files." The **Import** button then names the same numbers, for example **Replace 3, add 1 and overwrite 14 files**. With Merge or Add as new the button stays **Import**.
 
 After you change the choice, Omnipus prepares the preview for it; meanwhile the **Import** button says "Checking…". If that fails, the page says "The preview for this choice could not be loaded." with **Retry**.
 
