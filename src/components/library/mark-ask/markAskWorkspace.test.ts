@@ -495,4 +495,87 @@ describe('submitMarkAsk — the file workspace goes to the server (founder Q3 A)
     expect(getDraft('sess-created').text, 'instrument: the text moved').toContain('Recovered ask text')
     expect(getDraft('sess-created').assertedWorkspaceId, 'the asserted workspace moved with its text').toBe(FILE_WS)
   })
+
+  // ── Reader #3: same File line from two workspaces. Rule: N identical
+  // `File:` lines in the box keep at most N asks (occurrence count, not
+  // just the line text).
+
+  const W1 = 'ws-file'
+  const W2 = 'ws-file-2'
+
+  /** Ask A (W1) and ask B (W2) on the SAME path, both refused into the box. */
+  async function twoAsksSamePathInTheBox(): Promise<{ a: MessageFrame; b: MessageFrame }> {
+    seedChatWorkspace(OTHER_WS)
+    const a = await askFor(W1, 'Ask A: move the totals row')
+    refuseLastMessage()
+    const b = await askFor(W2, 'Ask B: colour the header')
+    refuseLastMessage()
+    expect(a.metadata?.workspace_id, 'instrument: ask A asserted W1').toBe(W1)
+    expect(b.metadata?.workspace_id, 'instrument: ask B asserted W2').toBe(W2)
+    const fileLine = a.content.split('\n')[0]
+    expect(fileLine, 'instrument: ask A starts with its File line').toMatch(/^File: /)
+    expect(b.content.split('\n')[0], 'instrument: both asks name the same File line').toBe(fileLine)
+    const box = getDraft(SESSION).text
+    expect(box, 'instrument: ask A is in the box').toContain(a.content)
+    expect(box, 'instrument: ask B is in the box').toContain(b.content)
+    return { a, b }
+  }
+
+  function withoutBlock(box: string, block: string): string {
+    const next = box.replace(`${block}\n`, '').replace(`\n${block}`, '').replace(block, '')
+    expect(next, 'instrument: the block was removed').not.toContain(block)
+    return next
+  }
+
+  function fileLineCount(text: string, fileLine: string): number {
+    return text.split('\n').filter((line) => line === fileLine).length
+  }
+
+  it('RED (mark-ask-sameline): two asks on the same path from two workspaces; the person deletes ask B: Send asserts W1 only, no local refusal', async () => {
+    const { a, b } = await twoAsksSamePathInTheBox()
+    const left = withoutBlock(getDraft(SESSION).text, b.content)
+    expect(fileLineCount(left, a.content.split('\n')[0]), 'instrument: one File line remains').toBe(1)
+    act(() => setDraftText(SESSION, left))
+    const before = messageFrames().length
+    act(() => { submitDraft() })
+    expect(messageFrames().length, 'Send is not refused: one ask, one workspace').toBe(before + 1)
+    const out = messageFrames()[messageFrames().length - 1]
+    expect(out.content).toContain('Ask A: move the totals row')
+    expect(out.metadata?.workspace_id, "ask A's workspace").toBe(W1)
+  })
+
+  it('RED (mark-ask-sameline): mirror: the person deletes ask A: Send asserts W2 only, no local refusal', async () => {
+    const { a, b } = await twoAsksSamePathInTheBox()
+    const left = withoutBlock(getDraft(SESSION).text, a.content)
+    expect(fileLineCount(left, b.content.split('\n')[0]), 'instrument: one File line remains').toBe(1)
+    act(() => setDraftText(SESSION, left))
+    const before = messageFrames().length
+    act(() => { submitDraft() })
+    expect(messageFrames().length, 'Send is not refused: one ask, one workspace').toBe(before + 1)
+    const out = messageFrames()[messageFrames().length - 1]
+    expect(out.content).toContain('Ask B: colour the header')
+    expect(out.metadata?.workspace_id, "ask B's workspace").toBe(W2)
+  })
+
+  it('mark-ask-sameline guard: both asks kept (two identical File lines, two workspaces): Send is refused locally, no frame, box unchanged', async () => {
+    await twoAsksSamePathInTheBox()
+    const boxBefore = getDraft(SESSION).text
+    const before = messageFrames().length
+    act(() => { submitDraft() })
+    expect(messageFrames().length, 'no frame for a box naming two workspaces').toBe(before)
+    expect(getDraft(SESSION).text, 'the box is unchanged').toBe(boxBefore)
+  })
+
+  it('RED (mark-ask-sameline): the SAME ask recovered twice into the box is one workspace: Send asserts it, no local refusal', async () => {
+    seedChatWorkspace(OTHER_WS)
+    const first = await askFor(W1, 'Ask A: move the totals row')
+    refuseLastMessage()
+    const again = await askFor(W1, 'Ask A: move the totals row')
+    refuseLastMessage()
+    expect(again.content, 'instrument: the same ask text twice').toBe(first.content)
+    const before = messageFrames().length
+    act(() => { submitDraft() })
+    expect(messageFrames().length, 'Send is not refused').toBe(before + 1)
+    expect(messageFrames()[messageFrames().length - 1].metadata?.workspace_id, 'the one workspace').toBe(W1)
+  })
 })
