@@ -723,6 +723,9 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 	// FIX 5: register for the run's duration — see this function's doc
 	// comment for the full reachability analysis.
 	al.registerActiveTurn(ts)
+	if hook := taskExternalTurnStarted; hook != nil {
+		hook(ts, resume)
+	}
 	// FINAL-GATE FIX (2026-07-13, cancel audit-trail gap): FIX 5 registered
 	// this turnState so a RequestCancel could reach and ClaimCancel it, but
 	// nothing on this path ever called ts.Finish — the ONE place that fires
@@ -825,6 +828,15 @@ func (al *AgentLoop) runTaskExternalCLIOnce(
 	}
 	return result.ForLLM, nil
 }
+
+// taskExternalTurnStarted is a test seam and is nil in production. When a
+// test sets it, runTaskExternalCLIOnce calls it with each invocation's turn
+// right after the turn is registered and before the CLI run starts: resume is
+// false for the first invocation and true for every continuation after a
+// steer. A test of a steered task run uses it to watch every invocation,
+// including one that a steer continuation supersedes. Set it before the run
+// starts and clear it in t.Cleanup; it is read without a lock.
+var taskExternalTurnStarted func(ts *turnState, resume bool)
 
 // taskExternalOutcome reports how one external-CLI task invocation ended.
 type taskExternalOutcome struct {
