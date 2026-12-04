@@ -1,0 +1,37 @@
+name: W8 Windows preview tests (scratch)
+
+# Scratch only: runs two Windows-only pkg/preview tests alone on the release
+# commit, to tell a real failure from a hosted-runner effect (#2054 W8). Not for
+# the landing branch. No secrets.
+on:
+  push:
+    branches: [scratch/2054-w8-release]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  w8:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Record the code under test
+        run: |
+          echo "HEAD $(git rev-parse HEAD)"
+          echo "parent (release commit) $(git rev-parse HEAD~1)"
+          git diff --stat HEAD~1 HEAD | tail -3
+      - name: The two Windows-only tests, alone
+        run: |
+          go test -tags goolm,stdjson -count=1 -p 1 -v -timeout 15m -run '^(TestWindowsExtractTextAndAllocationBombInside512MiBJob|TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps)$' ./pkg/preview/
