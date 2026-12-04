@@ -70,6 +70,7 @@ func packageAPI(t *testing.T) *restAPI {
 	t.Helper()
 	api := newTestRestAPIWithHome(t)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", packageTestBearer)
+	t.Setenv("OMNIPUS_HOME", api.homePath)
 	// ARCH-RULING-T5-A-D: the harness uses the reconciled ceiling. Seeded agents
 	// ride it. There is no per-agent backfill and no production bypass.
 	cfg := api.agentLoop.GetConfig()
