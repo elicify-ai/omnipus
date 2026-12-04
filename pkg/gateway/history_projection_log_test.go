@@ -17,11 +17,13 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"log/slog"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -45,10 +47,13 @@ func TestHistoryProjectionLog_NeverCarriesStoredValues(t *testing.T) {
 		// open succeeds, the read fails with "is a directory", and readByRef
 		// copies the stored ref into its error prefix — deterministic on
 		// every supported platform, no permission tricks. When false, no
-		// fixture is created and the ref's own name exceeds the filesystem's
-		// per-file limit, so the OPEN fails and readByRef wraps that error
-		// with the stored ref verbatim — the exact production path an
-		// oversized saved ref takes.
+		// file fixture is created and the ref's own name exceeds the
+		// filesystem's per-file limit, so the OPEN fails and readByRef wraps
+		// that error with the stored ref verbatim — the exact production
+		// path an oversized saved ref takes. BOTH cases need the per-session
+		// result directory to exist: without it the open fails ENOENT on the
+		// missing parent and readByRef degrades to the ref-free
+		// ErrToolResultNotFound sentinel before the ref-bearing wrapper.
 		fixtureDir bool
 	}{
 		{name: "short_ref_failing_read", ref: "PRIVATE_RECORD_CANARY", fixtureDir: true},
@@ -62,9 +67,11 @@ func TestHistoryProjectionLog_NeverCarriesStoredValues(t *testing.T) {
 			_, err = store.GetOrCreateScheduledSession(sid, "mia")
 			require.NoError(t, err)
 
+			// The per-session result directory exists for BOTH subtests, so
+			// each open actually reaches the ref's own path segment.
+			resultsDir := filepath.Join(work, "tool_results", sid)
+			require.NoError(t, os.MkdirAll(resultsDir, 0o755))
 			if tc.fixtureDir {
-				resultsDir := filepath.Join(work, "tool_results", sid)
-				require.NoError(t, os.MkdirAll(resultsDir, 0o755))
 				require.NoError(t, os.Mkdir(filepath.Join(resultsDir, tc.ref+".json"), 0o755))
 			}
 			require.NoError(t, store.AppendTranscriptStrict(sid, session.TranscriptEntry{
@@ -91,6 +98,25 @@ func TestHistoryProjectionLog_NeverCarriesStoredValues(t *testing.T) {
 			var unavailable *session.ChatHistoryUnavailableError
 			require.ErrorAs(t, err, &unavailable, "the production wrap for a projection-layer failure")
 			require.Equal(t, "projection_error", unavailable.Reason)
+
+			// Precondition (pta round 3, F3): the failing shape must be the
+			// INTENDED ref-bearing one, or the privacy assertion below would
+			// pass vacuously. Neither case may degrade to the ref-free
+			// ErrToolResultNotFound sentinel (that happens when the fixture's
+			// per-session directory is missing), and the typed open/read
+			// error must survive the whole production chain. The overlong
+			// case must fail the OPEN itself with ENAMETOOLONG (darwin/linux
+			// NAME_MAX 255) — the differently wrapped branch this test
+			// exists to cover.
+			var pathErr *fs.PathError
+			require.ErrorAs(t, err, &pathErr,
+				"the typed open/read error must ride the production chain to the page failure")
+			require.NotErrorIs(t, err, ErrToolResultNotFound,
+				"a missing per-session directory degrades to the ref-free sentinel — the fixture must exist")
+			if !tc.fixtureDir {
+				require.ErrorIs(t, pathErr.Err, syscall.ENAMETOOLONG,
+					"the overlong ref must fail the OPEN on its own name, not on a missing parent directory")
+			}
 
 			historyHTTPFailure(context.Background(), httptest.NewRecorder(), sid, err)
 
