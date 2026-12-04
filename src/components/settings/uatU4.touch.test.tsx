@@ -79,16 +79,19 @@ it.each(SECTIONS)('T4-5 — every visible control in loaded $section (including 
   }
   const inventory = await assertSweep(`loaded:${section}`)
   if (section === 'sandbox') {
+    // F60 radios B / U8-A: the option card IS the radio (kit RadioGroupItem),
+    // so the sweep must find each card as its own coarse touch target — there
+    // is no separate input/label pair to credit any more (U4-C4).
     const ids = ['sandbox-workspace-limit-on', 'sandbox-workspace-limit-off']
     for (const id of ids) {
-      const radio = screen.getByTestId(id) as HTMLInputElement
+      const radio = screen.getByTestId(id)
       expect(radio).toBeVisible()
-      expect(radio).toHaveAttribute('type', 'radio')
-      expect(radio.labels, 'U4-C4: the real radio must have its clickable label').toHaveLength(1)
-      expect(radio.labels![0]).toBeVisible()
+      expect(radio, 'F60 radios B / U8-A: the option card itself is the radio').toHaveAttribute('role', 'radio')
     }
-    expect(inventory.filter((row) => ids.includes(row.id)).map(({ id, labelTarget }) => ({ id, labelPass: labelTarget?.pass })),
-      'U4-C4: both Shell workspace limit labels must actually be swept and have their own touch contract').toEqual(ids.map((id) => ({ id, labelPass: true })))
+    expect(inventory.filter((row) => ids.includes(row.id)).map(({ id, pass, height, width, labelTarget }) => ({
+      id, ownBox: pass && height && width, labelTarget,
+    })),
+      'U4-C4: each option card passes the coarse sweep on its OWN touch contract, not a label credit').toEqual(ids.map((id) => ({ id, ownBox: true, labelTarget: null })))
   }
   expect(t.writes()).toEqual([])
 })

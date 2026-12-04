@@ -25,8 +25,9 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import type { SettingsSectionId } from './settingsSections'
-import { jsonG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { catalogG1, jsonG1, providersG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
@@ -132,6 +133,26 @@ describe('F60 — selects are one shared control with the catalogued look (main 
         'F60 (selects A): audit — "Selects: native browser selects in Gateway" looked different from the pickers elsewhere; every settings drop-down is the shared SettingsSelect with one catalogued look',
       ).toEqual(first)
     }
+  })
+  it('the AWS region drop-down in the provider key-entry flow wears the same SettingsSelect look (PM 6a — plain pin)', async () => {
+    // PLAIN PIN, not a fix pin: this mount already renders the shared
+    // SettingsSelect (the selects A release shipped it), so there is no
+    // fixing commit and no red proof — this test travels green from birth.
+    // Own fixture (round-2 scope note, PM condition 6a): a catalog provider
+    // carrying `regions`, opened key-entry flow.
+    const t = transportG1()
+    t.on('GET', '/providers', () => jsonG1([{ ...providersG1[0], id: 'amazon-bedrock', name: 'amazon-bedrock', display_name: 'Amazon Bedrock' }]))
+    t.on('GET', '/providers/catalog', () => jsonG1({ ...catalogG1, providers: [{ ...catalogG1.providers[0],
+      id: 'amazon-bedrock', name: 'Amazon Bedrock', company: 'Amazon Bedrock', region: 'us-east-1',
+      regions: [{ id: 'us-east-1', group: 'us' }, { id: 'eu-central-1', group: 'eu' }],
+    }] }))
+    sectionG1('providers')
+    await userEvent.click(await screen.findByTestId('configure-btn-amazon-bedrock'))
+    const awsRegion = await screen.findByTestId('aws-region-input-amazon-bedrock')
+    assertSettingsSelectLook(awsRegion, 'AWS region (Providers key entry)')
+    // The AWS region options are the catalog rows themselves (exact strings).
+    const options = Array.from(awsRegion.querySelectorAll('option'))
+    expect(options.map((option) => option.textContent)).toEqual(['us-east-1', 'eu-central-1'])
   })
 })
 
