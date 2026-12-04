@@ -6,10 +6,10 @@ package agent
 // Accepted answer_request and discard end that debt. The two real nil-hook
 // callers are exercised here; only the model boundary is scripted.
 //
-// Stop's specified property is non-revival: the request-reminder header and
-// Scenario 24 forbid admitting a reminder as a turn on a stopped chat. For
-// a peer request on these nil-hook callers, zero published envelopes after
-// Stop is NOT specified: expected behaviour needs a Chief Architect decision.
+// CA addenda 2026-12-04 20:10Z / 20:17Z specify Stop for a peer request:
+// zero reminder envelopes while stopped, no revival, still answerable, then
+// real redelivery and one reminder after an unanswered human Resume. The main
+// connector discards only its own redirect instruction, not the peer request.
 // No reminder-versus-disposition ordering is specified, so none is asserted.
 
 import (
@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/addressing"
@@ -30,7 +31,7 @@ import (
 
 const l4PeerQuestion = "Please send the L4 caller budget to agent ray."
 const l4ReminderPerson = "l4-reminder-person"
-const l4PendingStop = "person Stop (pending Chief Architect decision)"
+const l4PersonStop = "person Stop holds peer request until human Resume"
 
 func TestRevivedCallerReminder_WebchatRedirectHonorsRequestLifetime(t *testing.T) {
 	l4CallerReminderCases(t, "webchat redirect")
@@ -40,23 +41,32 @@ func TestRevivedCallerReminder_SteeringReviveHonorsRequestLifetime(t *testing.T)
 	l4CallerReminderCases(t, "steering revive")
 }
 
+// NEW row, re-aim: no. CA 20:17Z: the connector instruction and another
+// agent's peer request are different objects; withdrawing one never drops both.
+func TestRevivedCallerReminder_MainConnectorDiscardsOnlyItsInstruction(t *testing.T) {
+	h := newL4ReminderFixture(t, "main connector")
+	h.start(t, 1, "Continue the separate L4 connector instruction.")
+	h.assertStopHoldsRequestUntilResume(t)
+}
+
 type l4ReminderFixture struct {
-	f            *addrFixture
-	p            *r1CompletionProvider
-	caller       string
-	requestID    string
-	sessionID    string
-	askerSession string
+	f                  *addrFixture
+	p                  *r1CompletionProvider
+	caller             string
+	requestID          string
+	sessionID          string
+	askerSession       string
+	connectorRequestID string
 }
 
 func l4CallerReminderCases(t *testing.T, caller string) {
 	t.Helper()
-	for _, ending := range []string{"unanswered", "accepted answer", "discard", l4PendingStop} {
+	for _, ending := range []string{"unanswered", "accepted answer", "discard", l4PersonStop} {
 		t.Run(ending, func(t *testing.T) {
 			h := newL4ReminderFixture(t, caller)
 			h.start(t, 1, "Continue the peer request in this chat.")
-			if ending == l4PendingStop {
-				h.assertStopKeepsReminderOutOfTurn(t)
+			if ending == l4PersonStop {
+				h.assertStopHoldsRequestUntilResume(t)
 				return
 			}
 			h.finish(t, 1)
@@ -126,7 +136,7 @@ func newL4ReminderFixture(t *testing.T, caller string) *l4ReminderFixture {
 	require.True(t, got, "instrument: consume the actual admitted request wake")
 	require.Equal(t, id, wake.TranscriptEntryID)
 	require.Equal(t, sid, wake.SessionID)
-	p := provider1931(t, f.al, "initial request turn", "a plain caller answer", "another plain caller answer")
+	p := provider1931(t, f.al, "initial request turn", "a plain caller answer", "another plain caller answer", "the redelivered peer request's plain answer")
 	h := &l4ReminderFixture{f: f, p: p, caller: caller, requestID: id, sessionID: sid, askerSession: asker.ID}
 	done := make(chan error, 1)
 	go func() {
@@ -180,6 +190,8 @@ func (h *l4ReminderFixture) start(t *testing.T, index int, instruction string) {
 	switch h.caller {
 	case "webchat redirect":
 		require.NoError(t, h.f.al.RedirectSessionTurn(context.Background(), h.sessionID, instruction, l4ReminderPerson, "webchat"))
+	case "main connector":
+		require.NoError(t, h.f.al.redirectOrdinarySession(context.Background(), h.sessionID, instruction, l4ReminderPerson, connInst, chat1931))
 	case "steering revive":
 		msg, err := h.f.al.ordinaryRedirectMessage(h.sessionID, instruction, l4ReminderPerson, "webchat", h.sessionID)
 		require.NoError(t, err)
@@ -194,6 +206,18 @@ func (h *l4ReminderFixture) start(t *testing.T, index int, instruction string) {
 	}
 	r1AwaitProvider(t, h.p, index)
 	require.Len(t, h.p.Requests(), index+1, "instrument: the selected caller admitted exactly one turn")
+	if h.caller == "main connector" {
+		captures := captures1931(t, h.f, h.sessionID)
+		require.Len(t, captures, 2, "instrument: one peer request and one distinct connector instruction")
+		for id, capture := range captures {
+			if id != h.requestID {
+				h.connectorRequestID = id
+				require.True(t, capture.Delivered, "instrument: the real hook owns an admitted connector instruction")
+			}
+		}
+		require.NotEmpty(t, h.connectorRequestID)
+		require.NotEqual(t, h.requestID, h.connectorRequestID)
+	}
 }
 
 func (h *l4ReminderFixture) finish(t *testing.T, index int) {
@@ -250,7 +274,7 @@ func l4AssertReminder(t *testing.T, message bus.InboundMessage, sid, requestID s
 	require.False(t, reviveInboundIsHumanTurn(message))
 }
 
-func (h *l4ReminderFixture) assertStopKeepsReminderOutOfTurn(t *testing.T) {
+func (h *l4ReminderFixture) assertStopHoldsRequestUntilResume(t *testing.T) {
 	t.Helper()
 	h.stop(t)
 	await1931Requests(t, h.f.al)
@@ -260,8 +284,25 @@ func (h *l4ReminderFixture) assertStopKeepsReminderOutOfTurn(t *testing.T) {
 	require.NoError(t, err)
 	_, open := h.f.al.pendingRequests.Load(h.requestID)
 	_, delivered := h.f.al.deliveredRequests.Load(h.requestID)
-	t.Logf("Stop trace: caller=%s published_reminders=%d pending=%v delivered_mark=%v ledger_found=%v ledger_delivered=%v ledger_discarded=%v; zero-envelope expected behaviour needs a Chief Architect decision",
+	t.Logf("Stop trace: caller=%s published_reminders=%d pending=%v delivered_mark=%v ledger_found=%v ledger_delivered=%v ledger_discarded=%v; CA 20:10Z expects zero envelopes and a held answerable peer request",
 		h.caller, len(reminders), open, delivered, found, stored.Delivered, stored.Discarded)
+	// Nonfatal but exact: continue the same RED to establish the other three
+	// CA requirements too, never normalize a published envelope into a PASS.
+	assert.Len(t, reminders, 0, "L4 %s: CA 20:10Z requires zero reminder envelopes while the person's Stop remains landed", h.caller)
+	require.True(t, found, "L4 %s: Stop must retain the peer request in the ledger", h.caller)
+	require.False(t, stored.Discarded, "L4 %s: Stop must not discard the peer request", h.caller)
+	require.True(t, open, "L4 %s: Stop must not settle the peer request as answered or discarded", h.caller)
+	answerable, err := h.f.al.RequestLedger().Resolve(h.sessionID, addressing.Pair{WorkspaceID: addrWS, AgentID: addrReceiver}, h.requestID)
+	require.NoError(t, err, "L4 %s: the stopped peer request must still be answerable", h.caller)
+	require.Equal(t, h.requestID, answerable.RequestID)
+	if h.connectorRequestID != "" {
+		instruction, captured, readErr := h.f.al.RequestLedger().Get(h.sessionID, h.connectorRequestID)
+		require.NoError(t, readErr)
+		require.True(t, captured)
+		require.True(t, instruction.Discarded, "CA 20:17Z / FR-033: only the connector's own instruction is withdrawn")
+		_, instructionOpen := h.f.al.pendingRequests.Load(h.connectorRequestID)
+		require.False(t, instructionOpen, "the connector's own instruction is settled, not the peer request")
+	}
 	// Always drive a non-human reminder INPUT control too, even if this turn
 	// emitted no envelope. It is never counted as a product publication. The
 	// real processMessage owner-wake admission, not a fake consumer, must refuse
@@ -282,12 +323,14 @@ func (h *l4ReminderFixture) assertStopKeepsReminderOutOfTurn(t *testing.T) {
 	require.NoError(t, err)
 	calls := len(h.p.Requests())
 	require.Equal(t, 2, calls, "instrument: initial delivery and the nil-hook caller each actually ran")
-	// If admission wrongly reaches the model, fail at the call-count assertion
-	// rather than hanging on the unused fake-provider gate.
-	h.p.openAll()
 	for _, reminder := range reminders {
 		l4AssertReminder(t, reminder, h.sessionID, h.requestID)
-		response, _, consumeErr := h.f.al.processMessage(context.Background(), reminder)
+		// The same five-second bound as r1AwaitProvider only releases an
+		// erroneously admitted external call. The actual invariant is counted
+		// model calls plus exact lifecycle/journal equality, not elapsed time.
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		response, _, consumeErr := h.f.al.processMessage(ctx, reminder)
+		cancel()
 		require.Len(t, h.p.Requests(), calls, "L4 %s: a reminder after the person's Stop must not admit another model turn", h.caller)
 		require.NoError(t, consumeErr, "a retained owner wake is not a turn failure")
 		require.Equal(t, "", response, "a refused wake sends no answer")
@@ -300,4 +343,92 @@ func (h *l4ReminderFixture) assertStopKeepsReminderOutOfTurn(t *testing.T) {
 	require.Equal(t, journal, afterJournal, "no lifecycle write may continue the stopped chat")
 	t.Logf("Stop result: caller=%s published_reminders=%d pending=%v delivered_mark=%v ledger_found=%v ledger_delivered=%v ledger_discarded=%v owner_wake_refused=true model_calls_before=%d model_calls_after=%d lifecycle_unchanged=true",
 		h.caller, len(reminders)-1, open, delivered, found, stored.Delivered, stored.Discarded, calls, len(h.p.Requests()))
+	h.assertFreshRedeliveryAfterResume(t)
+}
+
+func (h *l4ReminderFixture) assertFreshRedeliveryAfterResume(t *testing.T) {
+	t.Helper()
+	// A real human message resumes the stopped ordinary root, as the web
+	// intake and existing held-request tests do; do not edit the lifecycle.
+	resume, err := h.f.al.ordinaryRedirectMessage(h.sessionID, "Resume the held peer request.", l4ReminderPerson, "webchat", h.sessionID)
+	require.NoError(t, err)
+	require.NoError(t, h.f.al.GetSessionStore().AppendTranscriptStrict(h.sessionID, session.TranscriptEntry{
+		ID: "l4-human-resume", Role: "user", Content: resume.Content,
+		AgentID: addrReceiver, Timestamp: time.Now().UTC(),
+	}))
+	require.NoError(t, h.f.al.enqueueSteeringFromMessage(resume))
+	r1AwaitProvider(t, h.p, 2)
+	require.Len(t, h.p.Requests(), 3, "instrument: the human Resume actually ran")
+
+	// Accept either documented delivery form: direct fresh input, or the real
+	// held wake. Looking across ALL old model history would falsely pass for
+	// the original pre-Stop delivery, so inspect only the latest user input.
+	wake, got := addrDrainInbound(t, h.f.bus)
+	if !got {
+		l4AssertFreshPeerInput(t, h.p, 2, h.requestID)
+		h.finish(t, 2)
+	} else {
+		require.Equal(t, h.sessionID, wake.SessionID)
+		require.Equal(t, h.requestID, wake.TranscriptEntryID, "CA 20:10Z: Resume republishes the held peer request, not the connector instruction")
+		require.Contains(t, wake.Content, h.requestID)
+		require.Contains(t, wake.Content, l4PeerQuestion)
+		require.Equal(t, "1", wake.Metadata[ownerWakeMetadataKey])
+		require.Empty(t, wake.Metadata[requestReminderMetadataKey], "redelivery is not a turn-end reminder")
+		require.False(t, reviveInboundIsHumanTurn(wake))
+		// With no message pump in this fixture, consume the actual publication
+		// through a real worker after the human turn; never synthesize the wake
+		// or fake its delivery mark. This is the documented queued delivery form.
+		h.finish(t, 2)
+		scope, _, routed := h.f.al.resolveSteeringTarget(wake)
+		require.True(t, routed)
+		worker := newSessionWorker(scope, h.f.al, func() {})
+		workerDone := make(chan struct{})
+		t.Cleanup(func() {
+			h.p.openAll()
+			worker.cancel()
+			select {
+			case <-workerDone:
+			case <-time.After(10 * time.Second):
+				t.Error("L4 redelivery worker did not join")
+			}
+		})
+		go func() {
+			defer close(workerDone)
+			worker.processTurn(context.Background(), wake)
+		}()
+		r1AwaitProvider(t, h.p, 3)
+		l4AssertFreshPeerInput(t, h.p, 3, h.requestID)
+		h.p.open(3)
+		select {
+		case <-workerDone:
+		case <-time.After(10 * time.Second):
+			t.Fatal("L4 redelivery worker did not finish")
+		}
+		await1931Requests(t, h.f.al)
+	}
+	reminders := l4DrainReminders(h.f.bus)
+	t.Logf("Resume trace: caller=%s actual_republished_peer_wake=%v model_calls=%d post_resume_reminders=%d", h.caller, got, len(h.p.Requests()), len(reminders))
+	require.Len(t, reminders, 1, "L4 %s: CA 20:10Z requires exactly one reminder after the resumed peer request ends unanswered", h.caller)
+	l4AssertReminder(t, reminders[0], h.sessionID, h.requestID)
+	capture, err := h.f.al.RequestLedger().Resolve(h.sessionID, addressing.Pair{WorkspaceID: addrWS, AgentID: addrReceiver}, h.requestID)
+	require.NoError(t, err)
+	require.True(t, capture.Delivered, "the fresh model-visible delivery must also be durable")
+	_, open := h.f.al.pendingRequests.Load(h.requestID)
+	require.True(t, open, "the unanswered resumed request is still open")
+}
+
+func l4AssertFreshPeerInput(t *testing.T, p *r1CompletionProvider, index int, requestID string) {
+	t.Helper()
+	calls := p.Requests()
+	require.Len(t, calls, index+1)
+	var latestUser string
+	for _, message := range calls[index] {
+		if message.Role == "user" {
+			latestUser = message.Content
+		}
+	}
+	// Keep these exact value checks nonfatal so this same RED also measures
+	// the post-Resume reminder debt; any missing redelivery still fails it.
+	assert.Contains(t, latestUser, requestID, "L4: CA 20:10Z requires fresh peer redelivery after Resume, not its old history")
+	assert.Contains(t, latestUser, l4PeerQuestion, "the freshly redelivered input must carry the peer request's body")
 }
