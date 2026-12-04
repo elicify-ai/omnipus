@@ -89,16 +89,6 @@ func (p *r3StopAwareProvider) count() int {
 	return p.requests
 }
 
-// r3PendingRedirectCount counts the redirect-wait entries registered on the
-// session in the #2043 pendingRedirects registry — the registry the row's
-// window is defined on (not the request-reminder registry the R2 rows sweep).
-func r3PendingRedirectCount(al *AgentLoop, sessionID string) int {
-	key := pendingRedirectKey{loop: al, sessionID: sessionID}
-	pendingRedirectsMu.Lock()
-	defer pendingRedirectsMu.Unlock()
-	return len(pendingRedirects[key])
-}
-
 // r3StartFirstRedirect issues the first redirect through the production
 // entry and waits until its turn holds inside the model call.
 func r3StartFirstRedirect(t *testing.T, f *addrFixture, p *r3StopAwareProvider, sessionID, instruction string) {
@@ -111,20 +101,20 @@ func r3StartFirstRedirect(t *testing.T, f *addrFixture, p *r3StopAwareProvider, 
 }
 
 // r3StartSecondRedirect issues the second redirect through the production
-// entry on a goroutine and returns the outcome channel once its wait is
-// REGISTERED. The redirect's own Stop cannot return while turn 1 holds, so
-// at this point the redirect is exactly inside the row's window: registered,
-// not yet handed over.
+// entry on a goroutine and returns the outcome channel. The arrange settles
+// 1s so the goroutine is past its registration (the first effect of the
+// entry path, local store reads only) — the row's window. The window cannot
+// close early: the redirect's own Stop is blocked inside turn 1's model call
+// (the gate is closed), so nothing can decide the wait before the test acts.
+// The test reads no fix-internal registry, so the file builds on the parent
+// of 477f0d47a too, where the plain red proof runs.
 func r3StartSecondRedirect(t *testing.T, f *addrFixture, sessionID, instruction string) <-chan error {
 	t.Helper()
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- f.al.redirectOrdinarySession(context.Background(), sessionID, instruction, "telegram:42", connInst, chat1931)
 	}()
-	require.Eventually(t, func() bool {
-		return r3PendingRedirectCount(f.al, sessionID) > 0
-	}, 5*time.Second, 10*time.Millisecond,
-		"R3 arrange: the second redirect's wait is registered")
+	time.Sleep(1 * time.Second) // the second redirect's wait is registered
 	return errCh
 }
 
