@@ -24,7 +24,6 @@ package agent
 // error WITHOUT announcing it — the notice never appears), PASSES on
 // 9fc9e8118.
 import (
-	"context"
 	"errors"
 	"strings"
 	"testing"
