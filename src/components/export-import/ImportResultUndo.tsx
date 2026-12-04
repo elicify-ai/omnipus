@@ -1,8 +1,9 @@
 // ImportResultWithUndo — the Result step with "Undo this import" wired (FE1,
 // epic #1094 landing 1; B8R-16, B8R-22, B8R-27; Q128, Q139).
 //
-// The password step is FE2's useImportPassword (the dialog, the reauth
-// retry); its text names the number of items. One undo request per press. A
+// One plain confirm (wireframe v2.3 screen 8): "Undo this import?", the
+// item-count sentence and "Undo {n} items"; no password (CA ruling 55; the
+// step is in the git history of ImportPasswordPrompt.tsx). One undo request per press. A
 // refusal shows its text on the Result. A lost answer (no answer, or one that
 // proves nothing) is read back with GET /packages/import/{staging_id} and
 // never resent: undone shows the undone notice, committed offers Undo again,
@@ -12,6 +13,7 @@
 // finishes at the next start and hides it (B8R-22).
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { isApiError } from '@/lib/api-error'
 import {
@@ -24,9 +26,8 @@ import {
   type PackageImportUndoResult,
 } from '@/lib/api/packages'
 import { ImportResultStep, ImportUndoOutcome } from './ImportResultStep'
-import { useImportPassword } from './ImportPasswordPrompt'
 import { importErrorText } from './importErrors'
-import { undoConfirmText, ITEM_ROWS_TEXT } from './itemRowsText'
+import { undoButtonText, undoConfirmText, ITEM_ROWS_TEXT } from './itemRowsText'
 import { StepHeading } from './shared'
 
 export const UNDO_READBACK_TEXT = {
@@ -75,6 +76,8 @@ export function ImportResultWithUndo({
   onUndone,
 }: ImportResultWithUndoProps) {
   const [phase, setPhase] = useState<Phase>({ kind: 'result', offered: true })
+  const [asking, setAsking] = useState(false)
+  const [sending, setSending] = useState(false)
 
   const showState = (state: PackageImportState['state']) => {
     if (state === 'undone') {
@@ -103,16 +106,11 @@ export function ImportResultWithUndo({
     )
   }
 
-  const { start, prompt } = useImportPassword<PackageImportUndoResult>({
-    ask: undoConfirmText(itemCount(result)),
-    apply: (token) =>
-      // The Import page exists only in the self-hosted edition, where the password step gives a token.
-      token === undefined ? Promise.reject(new Error('Undo needs the password step.')) : undoPackageImport(stagingId, token),
-    onApplied: (outcome) => {
-      onUndone()
-      setPhase({ kind: 'outcome', outcome })
-    },
-    onFailed: (err) => {
+  const onApplied = (outcome: PackageImportUndoResult) => {
+    onUndone()
+    setPhase({ kind: 'outcome', outcome })
+  }
+  const onFailed = (err: unknown) => {
       // A plain 500 without a code on a person undo: the policy write failed,
       // nothing changed and nothing was recorded (CA ruling 45).
       if (isApiError(err) && err.status === 500 && !err.code) {
@@ -127,8 +125,19 @@ export function ImportResultWithUndo({
       const code = isApiError(err) ? err.code : undefined
       const closed = kind === 'cleanup_pending' || (code !== undefined && UNDO_CLOSED_CODES.includes(code))
       setPhase({ kind: 'result', offered: !closed, notice: packageErrorMessage(err, 'import') })
-    },
-  })
+  }
+
+  // The one undo request of a press; never resent.
+  const sendUndo = () => {
+    if (sending) return
+    setSending(true)
+    undoPackageImport(stagingId)
+      .then(onApplied, onFailed)
+      .finally(() => {
+        setSending(false)
+        setAsking(false)
+      })
+  }
 
   if (phase.kind === 'outcome') return <ImportUndoOutcome result={phase.outcome} onStartOver={onStartOver} />
   if (phase.kind === 'undone') {
@@ -162,7 +171,7 @@ export function ImportResultWithUndo({
         onOpenTeam={onOpenTeam}
         onImportAnother={onImportAnother}
         onOpenChat={onOpenChat}
-        onUndo={offered ? start : undefined}
+        onUndo={offered ? () => setAsking(true) : undefined}
       />
       {notice && (
         <Callout variant="warning">
@@ -176,7 +185,18 @@ export function ImportResultWithUndo({
           </Button>
         </div>
       )}
-      {prompt}
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={(open) => {
+          if (!sending) setAsking(open)
+        }}
+        title={ITEM_ROWS_TEXT.undoConfirmTitle}
+        description={undoConfirmText(itemCount(result))}
+        confirmLabel={undoButtonText(itemCount(result))}
+        destructive
+        pending={sending}
+        onConfirm={sendUndo}
+      />
     </>
   )
 }

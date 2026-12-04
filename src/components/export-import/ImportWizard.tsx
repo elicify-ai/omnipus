@@ -18,12 +18,15 @@ import { isApiError } from '@/lib/api-error'
 import {
   cancelPackageImport,
   isSessionRefusal,
+  listPackageImports,
+  undoPackageImport,
   packageErrorText,
   PACKAGE_TEXT,
   refreshSession,
   type PackageImportPreview,
   type PackageImportRemovedAgent,
   type PackageImportResult,
+  type PackageImportUndoResult,
 } from '@/lib/api/packages'
 import { mainSessionIdOfMember } from '@/lib/nav/sessionCoreSeam'
 import { Button } from '@/components/ui/button'
@@ -50,7 +53,8 @@ import {
 import { ImportFileStep } from './ImportFileStep'
 import { ImportPreviewStep } from './ImportPreviewStep'
 import { ImportConfirmStep } from './ImportConfirmStep'
-import { ImportUndoneResult } from './ImportResultStep'
+import { ImportUndoneResult, ImportUndoOutcome } from './ImportResultStep'
+import { EarlierImportsBox } from './EarlierImportsBox'
 import { ImportResultWithUndo } from './ImportResultUndo'
 
 export const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
@@ -127,6 +131,8 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
   }
   const { view, go, show } = useAddressView(search, seed)
 
+  // An earlier import undone from the Earlier imports box: its outcome replaces the file step.
+  const [earlierUndone, setEarlierUndone] = useState<PackageImportUndoResult | null>(null)
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
 
@@ -276,7 +282,11 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
   return (
     <>
       <WizardStepper steps={IMPORT_STEPS} current={stepIndex} label="Import steps" />
-      {view.kind === 'file' && (
+      {view.kind === 'file' && earlierUndone && (
+        <ImportUndoOutcome result={earlierUndone} onStartOver={() => setEarlierUndone(null)} />
+      )}
+      {view.kind === 'file' && !earlierUndone && (
+        <>
         <ImportFileStep
           notices={view.notices}
           onUploaded={(preview) => {
@@ -286,6 +296,9 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
             go({ kind: 'preview', preview }, { wizard: 'import', step: 'preview', staging_id: preview.staging_id })
           }}
         />
+        {/* Earlier imports under the file picker (Q5 A); Undo sends no password token (CA ruling 55). */}
+        <EarlierImportsBox listImports={listPackageImports} undoImport={(id) => undoPackageImport(id)} onUndone={setEarlierUndone} />
+        </>
       )}
       {view.kind === 'reloading' && (
         <section className="flex flex-col gap-[var(--space-3)]">

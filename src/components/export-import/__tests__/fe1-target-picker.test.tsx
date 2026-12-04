@@ -43,29 +43,19 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
   useNavigate: () => navigateSpy,
 }))
 
-vi.mock('../ImportPasswordPrompt', () => ({
-  useImportPassword: <T,>(opts: {
-    apply: (token: string | undefined) => Promise<T>
-    onApplied: (r: T) => void
-    onFailed: (e: unknown) => void
-  }) => ({
-    start: () => {
-      void opts.apply('tok').then(opts.onApplied, opts.onFailed)
-    },
-    prompt: null,
-  }),
-}))
 
 // The catalogued Select driven through its accessibility contract (the repo's
 // Radix-select test precedent, ImportConfirmStep.test.tsx): options are always
-// rendered; a click on one chooses it.
+// rendered; a click on one chooses it. The trigger is a plain element with
+// the combobox role: the design-system lint allows neither a raw button
+// (controls/raw-button) nor a ui-kit import (shadcn-low-level-import) here.
 vi.mock('@/components/ui/select', () => {
   type SelectProps = { value?: string; onValueChange?: (v: string) => void; children?: React.ReactNode }
   const Ctx = React.createContext<{ value?: string; onValueChange?: (v: string) => void }>({})
   const Select = ({ value, onValueChange, children }: SelectProps) =>
     React.createElement(Ctx.Provider, { value: { value, onValueChange } }, children)
   const SelectTrigger = ({ children, ...rest }: { children?: React.ReactNode } & Record<string, unknown>) =>
-    React.createElement('button', { type: 'button', role: 'combobox', ...rest }, children)
+    React.createElement('div', { role: 'combobox', tabIndex: 0, ...rest }, children)
   const SelectValue = ({ placeholder }: { placeholder?: string }) => {
     const { value } = React.useContext(Ctx)
     return React.createElement('span', {}, value || placeholder)
@@ -189,11 +179,11 @@ describe('A row with several matches asks which one to update', () => {
     await waitFor(() => expect(importButton).toBeEnabled())
     fireEvent.click(importButton)
     await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1))
-    expect(mockApply).toHaveBeenCalledWith(
+    // No password step and no token (CA ruling 55).
+    expect(mockApply.mock.calls[0]).toEqual([
       'S1',
       { mode: 'replace', workspace_id: 'ws-1', plan_digest: 'c'.repeat(64), decisions: [decision] },
-      'tok',
-    )
+    ])
   })
 
   it('Add as new sends the decision {ref, action: add} with no target', async () => {

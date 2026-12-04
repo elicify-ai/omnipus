@@ -223,4 +223,10 @@ export const ITEM_ROWS_TEXT = {
   loadFailed: 'Your items could not be loaded.',
   nothingToExport: 'Nothing to export yet.',
   startOver: 'Start over',
+  undoConfirmTitle: 'Undo this import?',
 } as const
+
+/** The Undo confirm button says what happens (wireframe v2.3 screen 8): "Undo 14 items". */
+export function undoButtonText(count: number): string {
+  return `Undo ${items(count)}`
+}

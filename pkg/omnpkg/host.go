@@ -37,6 +37,12 @@ type Host interface { //nolint:interfacebloat // one registration contract for e
 	// DeleteCredentials removes the named credentials (I29: Persistence of
 	// the credential store write).
 	DeleteCredentials(names []string) (WriteResult, error)
+	// CredentialInUse reports whether anything in the config references the
+	// credential name (B4 request R4, B4C-29; Chief Architect ruling 51 G1),
+	// answered from the names-only enumeration shared with pkg/credentials,
+	// never by resolving a value. On an error the caller keeps the
+	// credential.
+	CredentialInUse(name string) (bool, error)
 	// AgentRecord returns the stored record JSON of agent id (as
 	// ExportSource.AgentRecord).
 	AgentRecord(id string) ([]byte, error)

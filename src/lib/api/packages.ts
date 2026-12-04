@@ -31,7 +31,6 @@ import {
 import type { ZodType } from 'zod'
 import { BASE_URL, request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
-import { REAUTH_HEADER } from './auth'
 import { importErrorText } from '@/components/export-import/importErrors'
 
 export type {
@@ -383,19 +382,14 @@ export async function uploadPackageImport(file: File): Promise<PackageImportPrev
   )
 }
 
-// Replace and Merge send the preview's plan_digest in the body and a fresh,
-// single-use password token in X-Reauth-Token (D8-4); mode new needs neither.
-export async function applyPackageImport(
-  stagingId: string,
-  body: PackageImportApplyRequest,
-  reauthToken?: string,
-): Promise<PackageImportResult> {
+// Replace and Merge send the preview's plan_digest in the body (D8-4). No
+// password token: CA ruling 55 removed the password step from the page.
+export async function applyPackageImport(stagingId: string, body: PackageImportApplyRequest): Promise<PackageImportResult> {
   return request<PackageImportResult>(
     `/packages/import/${encodeURIComponent(stagingId)}/apply`,
     {
       method: 'POST',
       body: JSON.stringify(body),
-      headers: reauthToken ? { [REAUTH_HEADER]: reauthToken } : undefined,
     },
     PackageImportResultSchema as ZodType<PackageImportResult>,
     undefined,
@@ -516,13 +510,13 @@ export async function replanPackageImport(stagingId: string, body: PackageImport
 }
 
 /**
- * "Undo this import" (Q128): no body, a fresh single-use password token.
+ * "Undo this import" (Q128): no body and no password token (CA ruling 55).
  * Never resent; a lost answer is read back with getPackageImport.
  */
-export async function undoPackageImport(stagingId: string, reauthToken: string): Promise<PackageImportUndoResult> {
+export async function undoPackageImport(stagingId: string): Promise<PackageImportUndoResult> {
   return request<PackageImportUndoResult>(
     `/packages/import/${encodeURIComponent(stagingId)}/undo`,
-    { method: 'POST', headers: { [REAUTH_HEADER]: reauthToken } },
+    { method: 'POST' },
     PackageImportUndoResultSchema as ZodType<PackageImportUndoResult>,
     undefined,
     NO_REPLAY,

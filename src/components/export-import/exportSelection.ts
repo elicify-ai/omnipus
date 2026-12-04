@@ -47,6 +47,8 @@ export interface TreeNode { // not-wire-format: page state
   label: string
   /** Why the item cannot be exported (catalog reason). */
   reason?: string
+  /** The kind, where the name alone does not say it (a skill under an agent; a work-root knowledge base). */
+  tag?: string
   children: TreeNode[]
 }
 
@@ -246,8 +248,18 @@ function itemNode(it: Item, children: TreeNode[]): TreeNode {
   return { key: it.ref, ref: it.ref, label: it.name, ...(it.exportable ? {} : { reason: it.reason }), children }
 }
 
+function kindLabel(catalog: PackageCatalog, kind: string): string | undefined {
+  return catalog.kinds.find((k) => k.kind === kind)?.label_one
+}
+
+/** An owner's parts; a part whose name is not its kind carries the kind (BE1 review: work-root knowledge vs Work files). */
 function ownedNodes(catalog: PackageCatalog, ownerRef: string): TreeNode[] {
-  return catalog.items.filter((i) => i.owner === ownerRef).map((i) => itemNode(i, []))
+  return catalog.items
+    .filter((i) => i.owner === ownerRef)
+    .map((i) => {
+      const tag = kindLabel(catalog, i.kind)
+      return { ...itemNode(i, []), ...(tag !== undefined && tag !== i.name ? { tag } : {}) }
+    })
 }
 
 /** An agent with what it uses (its requires) and its own parts (Memory). */
@@ -255,7 +267,10 @@ function agentNode(catalog: PackageCatalog, agent: Item): TreeNode {
   const uses = agent.requires
     .map((ref) => itemOf(catalog, ref))
     .filter((it): it is Item => it !== undefined)
-    .map((it) => itemNode(it, []))
+    .map((it) => {
+      const tag = kindLabel(catalog, it.kind)
+      return { ...itemNode(it, []), ...(tag !== undefined ? { tag } : {}) }
+    })
   return itemNode(agent, [...uses, ...ownedNodes(catalog, agent.ref)])
 }
 
@@ -328,4 +343,48 @@ export function filterTree(tree: TreeNode[], query: string): TreeNode[] {
       return children.length > 0 ? [{ ...n, children }] : []
     })
   return walk(tree)
+}
+
+// ---- Memory rows and counts (CA ruling 56; BE1 review catalog-for-tree.md) ----
+
+/**
+ * The catalog lists no memory rows yet (B5 Catalog is none). Every exportable
+ * owner of a kind in options[memory].owner_kinds without one gets a Memory
+ * row: ref {type: the kinds[] row whose include_option is memory, id: the
+ * owner row's ref}. No kind name is known to the page.
+ */
+export function withMemoryRows(catalog: PackageCatalog): PackageCatalog {
+  const memoryKinds = catalog.kinds.filter((k) => k.include_option === 'memory')
+  const option = catalog.options.find((o) => o.type === 'memory')
+  if (memoryKinds.length === 0 || !option) return catalog
+  const kind = memoryKinds[0]
+  const kindNames = new Set(memoryKinds.map((k) => k.kind))
+  const listed = new Set(catalog.items.filter((i) => i.owner !== undefined && kindNames.has(i.kind)).map((i) => i.owner))
+  const added: Item[] = catalog.items
+    .filter((i) => i.owner === undefined && i.exportable && option.owner_kinds.includes(i.kind) && !listed.has(i.ref))
+    .map((owner) => ({
+      ref: `${kind.kind}:${owner.ref}`,
+      kind: kind.kind,
+      id: owner.ref,
+      name: kind.label_one,
+      exportable: true,
+      requires: [],
+      owner: owner.ref,
+    }))
+  return added.length === 0 ? catalog : { ...catalog, items: [...catalog.items, ...added] }
+}
+
+/** "N of M": ticked rows of the exportable rows under the nodes, each row once even when it shows twice. */
+export function countRows(catalog: PackageCatalog, sel: ExportSelection, nodes: TreeNode[]): { on: number; of: number } {
+  const refs = new Set<string>()
+  const walk = (ns: TreeNode[]) => {
+    for (const n of ns) {
+      if (n.ref !== undefined && itemOf(catalog, n.ref)?.exportable) refs.add(n.ref)
+      walk(n.children)
+    }
+  }
+  walk(nodes)
+  let on = 0
+  for (const ref of refs) if (rowState(catalog, sel, ref).ticked) on++
+  return { on, of: refs.size }
 }

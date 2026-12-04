@@ -3,7 +3,8 @@
 // Oracles:
 // - base 2.3: POST …/preview {mode} re-plans a staged upload and returns a
 //   preview with plan_digest; apply sends mode, workspace_id and plan_digest;
-//   replace and merge send X-Reauth-Token (password at apply, B8R-26).
+//   no step asks for a password and no X-Reauth-Token is sent (CA ruling 55,
+//   founder v2.2 feedback: Replace and Merge apply at once, like Add as new).
 // - Q126 B: Restore pre-chooses Replace (the route's mode=replace).
 // - GBR2-09 / Part 3: 409 plan_digest_mismatch and the replan codes are
 //   refused before any write: re-plan, show the text, never resend.
@@ -11,19 +12,18 @@
 // - Lead decision (3 Dec): mode cards on RadioGroup; "Checking…" while the
 //   preview for the chosen mode has not come back (wireframe v2.1 05d).
 //
-// packages.ts is mocked at its edge (replan and apply); FE2's password hook is
-// a stand-in that confirms at once with token "tok" and records its ask.
+// packages.ts is mocked at its edge (replan and apply). No password hook is
+// mocked: the step must not use one.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ApiError } from '@/lib/api-error'
 
-const { mockReplan, mockApply, mockWorkspaces, navigateSpy, passwordStarts } = vi.hoisted(() => ({
+const { mockReplan, mockApply, mockWorkspaces, navigateSpy } = vi.hoisted(() => ({
   mockReplan: vi.fn(),
   mockApply: vi.fn(),
   mockWorkspaces: vi.fn(),
   navigateSpy: vi.fn(),
-  passwordStarts: { count: 0 },
 }))
 
 vi.mock('@/lib/api/packages', async (importOriginal) => ({
@@ -42,19 +42,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
   useNavigate: () => navigateSpy,
 }))
 
-vi.mock('../ImportPasswordPrompt', () => ({
-  useImportPassword: <T,>(opts: {
-    apply: (token: string | undefined) => Promise<T>
-    onApplied: (r: T) => void
-    onFailed: (e: unknown) => void
-  }) => ({
-    start: () => {
-      passwordStarts.count += 1
-      void opts.apply('tok').then(opts.onApplied, opts.onFailed)
-    },
-    prompt: null,
-  }),
-}))
 
 import { ImportConfirmStep } from '../ImportConfirmStep'
 import { MODE_TEXT, overwriteWarningText } from '../ModeChoice'
@@ -126,7 +113,6 @@ beforeEach(() => {
   mockApply.mockReset()
   mockWorkspaces.mockReset().mockResolvedValue([{ id: 'ws-1', name: 'Main workspace', is_default: true, pinned: false }])
   onApplied.mockReset()
-  passwordStarts.count = 0
   sessionStorage.removeItem(IMPORT_RECORD_KEY)
   writeImportRecord({ staging_id: 'S1', phase: 'previewed' })
 })
@@ -177,26 +163,39 @@ describe('Mode on the Confirm step', () => {
   })
 })
 
-describe('Import sends the mode, the plan digest and, for Replace and Merge, the password token', () => {
-  it('Add as new: no password step; mode new, the workspace and the digest; no token', async () => {
+describe('Import sends the mode and the plan digest; no password step for any mode (CA ruling 55)', () => {
+  it('Add as new: mode new, the workspace and the digest; no token', async () => {
     mockApply.mockResolvedValue(okResult('new'))
     renderConfirm()
     fireEvent.click(await importButton())
     await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1))
-    expect(passwordStarts.count).toBe(0)
     expect(mockApply).toHaveBeenCalledTimes(1)
-    expect(mockApply).toHaveBeenCalledWith('S1', { mode: 'new', workspace_id: 'ws-1', plan_digest: DIGEST_NEW }, undefined)
+    expect(mockApply.mock.calls[0]).toEqual(['S1', { mode: 'new', workspace_id: 'ws-1', plan_digest: DIGEST_NEW }])
   })
 
-  it('Replace: the password step, then mode replace with its digest and the token', async () => {
+  it('Replace: no password dialog; mode replace with its digest and no token', async () => {
     mockReplan.mockResolvedValue(REPLACE_PLAN)
     mockApply.mockResolvedValue(okResult('replace'))
     renderConfirm('replace')
     await screen.findByText('Will replace Writer')
     fireEvent.click(await importButton())
     await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1))
-    expect(passwordStarts.count).toBe(1)
-    expect(mockApply).toHaveBeenCalledWith('S1', { mode: 'replace', workspace_id: 'ws-1', plan_digest: DIGEST_REPLACE }, 'tok')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(mockApply).toHaveBeenCalledTimes(1)
+    expect(mockApply.mock.calls[0]).toEqual(['S1', { mode: 'replace', workspace_id: 'ws-1', plan_digest: DIGEST_REPLACE }])
+  })
+
+  it('Merge: no password dialog; mode merge with its digest and no token', async () => {
+    mockReplan.mockResolvedValue(MERGE_PLAN)
+    mockApply.mockResolvedValue(okResult('merge'))
+    renderConfirm()
+    fireEvent.click(await screen.findByRole('radio', { name: /Merge/ }))
+    await screen.findByText('Will be merged into Writer')
+    fireEvent.click(await importButton())
+    await waitFor(() => expect(onApplied).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(mockApply.mock.calls[0]).toEqual(['S1', { mode: 'merge', workspace_id: 'ws-1', plan_digest: DIGEST_MERGE }])
   })
 
   it('the record is apply_sent before the request leaves', async () => {

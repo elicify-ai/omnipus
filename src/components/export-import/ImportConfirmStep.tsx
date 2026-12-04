@@ -20,8 +20,8 @@
 // Landing 1 (#1094): the mode choice (Add as new, Replace, Merge) on the
 // RadioGroup. Replace and Merge re-plan the upload (POST …/preview) and show
 // "Checking…" until that plan answers; Import sends the mode, the workspace and
-// the plan's digest, and for Replace and Merge the password token from FE2's
-// password step. A changed plan (plan_digest_mismatch, the replan codes) is
+// the plan's digest; no mode asks for a password (CA ruling 55; the step is in
+// the git history of ImportPasswordPrompt.tsx). A changed plan (plan_digest_mismatch, the replan codes) is
 // refused before any write: the text, a fresh plan, and Import again on purpose.
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -58,7 +58,6 @@ import { decisionFor, rowsWithChoices, staleDecisionRefs, TargetPicker } from '.
 import { toItemMessages, toItemRows, toPlaceRows, toSkippedData } from './itemRowsAdapter'
 import { outcomeUnknownPlaces } from './itemRowsText'
 import { ModeChoice, overwriteWarningText, type ImportMode } from './ModeChoice'
-import { useImportPassword } from './ImportPasswordPrompt'
 
 interface ImportConfirmStepProps {
   stagingId: string
@@ -205,17 +204,13 @@ export function ImportConfirmStep({
   }
 
   const apply = useMutation({
-    mutationFn: ({ wsId, token }: { wsId: string; wsName: string; token?: string }) =>
-      applyPackageImport(
-        stagingId,
-        {
+    mutationFn: ({ wsId }: { wsId: string; wsName: string }) =>
+      applyPackageImport(stagingId, {
           mode,
           workspace_id: wsId,
           ...(plan?.plan_digest ? { plan_digest: plan.plan_digest } : {}),
           ...(decisionList.length > 0 ? { decisions: decisionList } : {}),
-        },
-        token,
-      ),
+      }),
     retry: false,
     onMutate: ({ wsId, wsName }) => {
       setOutcome(null)
@@ -279,13 +274,6 @@ export function ImportConfirmStep({
     },
   })
 
-  // Replace and Merge ask for the password (B8R-26); the mutation reads every answer.
-  const password = useImportPassword<PackageImportResult>({
-    apply: (token) => apply.mutateAsync({ wsId: workspaceId, wsName: workspaceName, token }),
-    onApplied: () => {},
-    onFailed: () => {},
-  })
-
   // The one Import: never sent while one is in flight, nor again once the tab
   // record says Import was sent for this upload (its outcome is unknown).
   function sendImport() {
@@ -295,11 +283,7 @@ export function ImportConfirmStep({
       setOutcome({ kind: 'unknown' })
       return
     }
-    if (mode === 'new') {
-      apply.mutate({ wsId: workspaceId, wsName: workspaceName })
-      return
-    }
-    password.start()
+    apply.mutate({ wsId: workspaceId, wsName: workspaceName })
   }
 
   function chooseMode(next: ImportMode) {
@@ -483,7 +467,6 @@ export function ImportConfirmStep({
           </Button>
         )}
       </div>
-      {password.prompt}
     </section>
   )
 }

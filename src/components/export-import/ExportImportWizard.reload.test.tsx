@@ -142,10 +142,12 @@ interface Counters {
   other: number
   upload: number
   readback: number
+  /** GET /packages/imports: the Earlier imports box on the File step (FE1 step 6, Q5 A); a read only. */
+  list: number
 }
 
 function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<void> } {
-  const counts: Counters = { cancel: 0, apply: 0, other: 0, upload: 0, readback: 0 }
+  const counts: Counters = { cancel: 0, apply: 0, other: 0, upload: 0, readback: 0, list: 0 }
   let resolveApplyDispatch: () => void = () => {}
   const applyDispatched = new Promise<void>((resolve) => {
     resolveApplyDispatch = resolve
@@ -170,6 +172,10 @@ function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<vo
       if (u.endsWith('/api/v1/packages/import/S') && method === 'GET') {
         counts.readback += 1
         return row.readback ? row.readback() : jsonResponse(404, { code: 'staging_not_found' })
+      }
+      if (u.endsWith('/api/v1/packages/imports') && method === 'GET') {
+        counts.list += 1
+        return jsonResponse(200, { imports: [] })
       }
       if (u.includes('/apply')) {
         counts.apply += 1
