@@ -630,6 +630,38 @@ func TestB6WorkFilesUndo_FolderAlreadyGone(t *testing.T) {
 	assert.Equal(t, omnpkg.ItemStateUndone, h.Checkpoints[len(h.Checkpoints)-1].State)
 }
 
+// A work file the manifest marks executable is written 0700 and stays
+// executable for its owner after the import; every other work file is
+// written 0600 (CA ruling 52 on D6-10). The executable paths come from
+// omnpkg.ElementExecutables (CA ruling 51 G2) and are stored by the plan:
+// the item goes through a JSON round trip, the way the journal keeps it
+// between preview and apply, so an in-memory-only copy does not pass.
+func TestB6WorkFilesWrite_ExecutableStaysExecutable(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("file mode bits are POSIX")
+	}
+	h := wiHost(t, "wsN")
+	wiNew(t, h.Home(), "wsN")
+	el, p := wiFilesElement(map[string]string{"bin/run.sh": "#!/bin/sh\necho hi\n", "notes/plain.md": "P"})
+	el.Executable = []string{wiPkg("bin/run.sh")}
+	require.True(t, omnpkg.ElementExecutables(el)[wiPkg("bin/run.sh")], "helper of ruling 51 G2")
+
+	planned, _ := wiPlanOne(t, h, omnpkg.ElementTypeWorkFiles, el, p, false)
+	raw, err := json.Marshal(planned)
+	require.NoError(t, err)
+	var it omnpkg.JournalItem
+	require.NoError(t, json.Unmarshal(raw, &it))
+	require.NoError(t, wiKind(t, omnpkg.ElementTypeWorkFiles).Write(context.Background(), h, &it, p))
+
+	work := filepath.Join(h.Home(), "workspaces", "wsN", "work")
+	fi, err := os.Stat(filepath.Join(work, "bin", "run.sh"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm(), "the exported script is still executable by its owner")
+	fi, err = os.Stat(filepath.Join(work, "notes", "plain.md"))
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm(), "a file not listed as executable is not")
+}
+
 // A hand-made bundle cannot plant a .git folder (a hook would run on the
 // next git command) or the installed runtimes folder: Check refuses the
 // element; ordinary paths pass (B6W-08 with D6-1's "never").

@@ -376,7 +376,7 @@ func (knowledgeKind) Write(ctx context.Context, h Host, it *JournalItem, payload
 		return err
 	}
 	prefix, relBase := kbNotesPrefix(ws, folder)
-	set := workSet{dirs: kbDirs(folder, desc.Markers), files: workFilesUnder(payload, prefix, relBase)}
+	set := workSet{dirs: kbDirs(folder, desc.Markers), files: workFilesUnder(payload, prefix, relBase)}.withExecutableRels(it.Executable)
 	if set.fingerprint() != it.Fingerprint {
 		set.files = nil // the notes are work_files' (or the payload is not the planned one: refused in writeWorkItem)
 	}

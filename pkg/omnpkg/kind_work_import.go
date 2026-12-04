@@ -53,8 +53,13 @@ const (
 // import may not write into (a file, a link, a special file). Kept yours.
 var errWorkCollision = errors.New("omnpkg: path is taken on this install")
 
-// workFile is one file an item writes: rel to work/ and its bundle path.
-type workFile struct{ rel, pkg string }
+// workFile is one file an item writes: rel to work/, its bundle path, and
+// whether the manifest marks it executable (CA ruling 52: written 0700,
+// every other work file 0600, D6-10).
+type workFile struct {
+	rel, pkg string
+	exec     bool
+}
 
 // workSet is what one file item writes into the target's work/ folder.
 type workSet struct {
@@ -71,9 +76,52 @@ func (s workSet) fingerprint() string {
 		fmt.Fprintf(h, "d\t%s\n", d)
 	}
 	for _, f := range s.files {
-		fmt.Fprintf(h, "f\t%s\n", f.rel)
+		tag := "f"
+		if f.exec {
+			tag = "x"
+		}
+		fmt.Fprintf(h, "%s\t%s\n", tag, f.rel)
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// withExecutables marks the files whose bundle path is in byPkg (the
+// manifest's executable list, ElementExecutables) as executable.
+func (s workSet) withExecutables(byPkg map[string]bool) workSet {
+	files := make([]workFile, len(s.files))
+	for i, f := range s.files {
+		f.exec = byPkg[f.pkg]
+		files[i] = f
+	}
+	s.files = files
+	return s
+}
+
+// withExecutableRels marks the files whose rel path is in rels (the
+// item's stored JournalItem.Executable) as executable.
+func (s workSet) withExecutableRels(rels []string) workSet {
+	set := make(map[string]bool, len(rels))
+	for _, r := range rels {
+		set[r] = true
+	}
+	files := make([]workFile, len(s.files))
+	for i, f := range s.files {
+		f.exec = set[f.rel]
+		files[i] = f
+	}
+	s.files = files
+	return s
+}
+
+// executableRels lists the rel paths of the executable files, sorted.
+func (s workSet) executableRels() []string {
+	var out []string
+	for _, f := range s.files {
+		if f.exec {
+			out = append(out, f.rel)
+		}
+	}
+	return out
 }
 
 func workEntry(tag, sum, rel string) string { return tag + "\t" + sum + "\t" + rel }
@@ -315,7 +363,11 @@ func createFile(root *os.Root, identity string, f workFile, payload PayloadSourc
 		return dirs, "", false, err
 	}
 	tmp := filepath.FromSlash(workTempName(identity, f.rel))
-	out, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	mode := os.FileMode(0o600)
+	if f.exec {
+		mode = 0o700 // CA ruling 52: owner-executable, nothing for others
+	}
+	out, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
 		return dirs, "", false, fmt.Errorf("omnpkg: create %s: %w", f.rel, err)
 	}
@@ -389,6 +441,7 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (Journal
 	if _, err := workspace.WorkRel(target); err != nil {
 		return JournalItem{}, ItemRow{}, err
 	}
+	set = set.withExecutables(ElementExecutables(el))
 	identity, err := newWorkIdentity()
 	if err != nil {
 		return JournalItem{}, ItemRow{}, err
@@ -401,6 +454,7 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (Journal
 		Ref: ref, Kind: el.Type, Target: target, Action: action, State: ItemStatePlanned,
 		Phase: PhaseBeforeAgents, Owner: ownerRef, OwnerTarget: target, Identity: identity,
 		Fingerprint: set.fingerprint(), Receipts: workReceiptsName(el.Type, ref),
+		Executable: set.executableRels(),
 	}
 	row.Ref, row.Kind, row.SourceID, row.Owner, row.Action = ref, el.Type, el.SourceID, ownerRef, action
 	row.WorkspaceID, row.Bytes = target, el.Bytes
@@ -473,6 +527,7 @@ func (b *workBatch) flush() error {
 
 // writeWorkItem is the one Write of a file item (W2, W5, D6-10).
 func writeWorkItem(ctx context.Context, h Host, it *JournalItem, set workSet, payload PayloadSource) (err error) {
+	set = set.withExecutableRels(it.Executable)
 	if set.fingerprint() != it.Fingerprint {
 		return fmt.Errorf("omnpkg: %s: the payload does not hold the planned files", it.Ref)
 	}
