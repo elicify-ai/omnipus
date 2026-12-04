@@ -55,7 +55,7 @@ import type { ReactNode } from 'react'
 
 import type { KnowledgeIndexProgressFrame } from '@/lib/api/generated/asyncapi-types'
 import type { KnowledgeBaseInfo } from '@/lib/api/generated/openapi-types'
-import { fetchKnowledgeBaseInfo } from '@/lib/api'
+import { fetchKnowledgeBaseInfo, getErrorMessage, isApiError } from '@/lib/api'
 import { useKnowledgeIndexStore } from '@/store/knowledgeIndex'
 import { cn } from '@/lib/utils'
 
@@ -261,7 +261,13 @@ export function KnowledgePanel({
     // one layer out: there, detection ran and could not finish; here, we could
     // not ask at all. Either way the verdict is unknown, and saying "not a
     // knowledge base" would be an answer we do not have.
-    const reason = getLibraryErrorMessage(query.error, query.error instanceof Error ? query.error.message : String(query.error))
+    // The server's own reason only for a 4xx (its guidance, or "workspace not
+    // found"); a 5xx body can carry internal errors or paths, so it keeps the
+    // app-wide generic text (CA ruling, #2085).
+    const fallback = query.error instanceof Error ? query.error.message : String(query.error)
+    const reason = isApiError(query.error) && query.error.status >= 400 && query.error.status < 500
+      ? getLibraryErrorMessage(query.error, fallback)
+      : getErrorMessage(query.error, fallback)
     // #2085: a 404 "workspace not found" is a definite answer, not an unknown
     // one, and checking again cannot change it.
     const workspaceMissing = isWorkspaceNotFound(query.error)
