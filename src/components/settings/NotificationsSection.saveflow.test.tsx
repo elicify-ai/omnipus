@@ -806,6 +806,11 @@ describe('round 9 N2: a refused reason stays under its own switch after a queued
       '§9.3 line 879: with its own Retry action',
     ).toBeInTheDocument()
 
+    expect(
+      within(a.closest('li') as HTMLElement).getByTestId('preferences-save-failure').textContent,
+      '§9.3 / N2: A’s refusal reason stays beside A’s switch after B’s save fails',
+    ).toContain('This switch is always on.')
+
     const bRow = b.closest('li') as HTMLElement
     const bBox = within(bRow).queryByTestId('preferences-save-failure')
     expect(
