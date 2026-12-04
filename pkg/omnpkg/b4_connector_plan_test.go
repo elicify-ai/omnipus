@@ -219,12 +219,14 @@ func TestB4ConnectorUndoAdd(t *testing.T) {
 		h := newCredHost(t)
 		items, err := planAndWrite(t, h, stdioRecord("a", "K"))
 		require.NoError(t, err)
-		plain := h.fakeHost // a Host without CredentialInUse
-		err = k.Undo(context.Background(), plain, *items[0])
+		// Since G1 (88005b5ce, CA ruling 51) every Host has CredentialInUse;
+		// "unavailable" is now the gateway stub's answer, not_built.
+		h.InUseErr = &omnpkg.PackageError{Code: omnpkg.CodeNotBuilt}
+		err = k.Undo(context.Background(), h, *items[0])
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "connector_key:a/K")
-		require.Empty(t, plain.DeletedCredentials)
-		last := lastCheckpoint(t, plain, items[0].Ref)
+		require.Empty(t, h.DeletedCredentials)
+		last := lastCheckpoint(t, h.fakeHost, items[0].Ref)
 		require.NotEqual(t, omnpkg.ItemStateUndone, last.State)
 		require.Equal(t, []string{"cred:mcp_a_K"}, last.Pending)
 	})
