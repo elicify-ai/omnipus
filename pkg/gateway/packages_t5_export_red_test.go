@@ -526,8 +526,7 @@ func TestPackages_S1aRefusals(t *testing.T) {
 		require.Equal(t, res.Created[0].NewId, agents[0].ID)
 		_, err = os.Stat(filepath.Join(api.homePath, "skills", "writing", "SKILL.md"))
 		require.ErrorIs(t, err, os.ErrNotExist, "unknown skill is not installed")
-		_, err = os.Stat(filepath.Join(api.homePath, "backups", ".staging", prev.StagingId))
-		require.ErrorIs(t, err, os.ErrNotExist, "skipped files disappear with their staging")
+		requireRetainedStaging(t, api.homePath, prev.StagingId)
 		require.Equal(t, cfgBefore, configBytes(t, api.homePath), "unknown type cannot alter host configuration")
 	})
 }
