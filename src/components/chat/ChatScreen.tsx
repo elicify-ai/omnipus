@@ -25,6 +25,7 @@ import { renderHistoricalToolCall } from './tools/HistoricalToolCallBlock'
 import { classifySetGoalCall } from './tools/SetGoalToolUI'
 import { RateLimitIndicator } from './RateLimitIndicator'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
+import { ChatSystemLines } from './SystemLine'
 import { ProviderWaitingIndicator } from './ProviderWaitingIndicator'
 import { ProviderHelperRows } from './ProviderHelperRows'
 import { useNoticeClock } from './useNoticeClock'
@@ -273,62 +274,11 @@ export function UserMessage() {
   )
 }
 
-// Caps a context-specific thinking label (a bash `description`) to a single
-// line and ~48 chars — long enough to be informative, short enough to read
-// as a status word rather than a wrapped paragraph.
-const THINKING_LABEL_MAX_CHARS = 48
-
-/** Trims `value` to its first line and caps it at THINKING_LABEL_MAX_CHARS, appending an ellipsis when cut. */
-function truncateThinkingLabel(value: string): string {
-  const firstLine = value.split(/\r?\n/, 1)[0]?.trim() ?? ''
-  if (firstLine.length === 0) return ''
-  if (firstLine.length <= THINKING_LABEL_MAX_CHARS) return firstLine
-  return `${firstLine.slice(0, THINKING_LABEL_MAX_CHARS).trimEnd()}…`
-}
-
-// Maps the first token of a background `bash` command to a short verb
-// phrase for the thinking indicator (deriveBashThinkingLabel's step 2).
-// Deliberately closed/exact-match — an unrecognized command falls through
-// to the generic "Running a command…" rather than guessing.
-const BASH_COMMAND_VERBS: Record<string, string> = {
-  git: 'Running git…',
-  npm: 'Running npm…',
-  npx: 'Running npm…',
-  pnpm: 'Running npm…',
-  yarn: 'Running npm…',
-  go: 'Running Go…',
-  python: 'Running a script…',
-  python3: 'Running a script…',
-  curl: 'Fetching…',
-  wget: 'Fetching…',
-  docker: 'Running Docker…',
-  make: 'Building…',
-  bash: 'Running a script…',
-  sh: 'Running a script…',
-}
-
-/**
- * Derives the thinking-indicator label for an in-progress `bash` call that
- * is hidden from the thread (background dispatch, or the poll/read
- * sub-case on an already-running background session — toolVisibility.ts).
- * NEVER renders the raw `command` string (length + secret-leak risk) —
- * only the call's own `description` (capped to one line/~48 chars) or a
- * verb mapped from the command's first token.
- */
-function deriveBashThinkingLabel(args: Record<string, unknown> | undefined): string {
-  const description = typeof args?.description === 'string' ? args.description : ''
-  const truncatedDescription = truncateThinkingLabel(description)
-  if (truncatedDescription) return truncatedDescription
-
-  const command = typeof args?.command === 'string' ? args.command.trim() : ''
-  if (command) {
-    const firstToken = command.split(/\s+/)[0] ?? ''
-    const verbKey = firstToken.split('/').pop() ?? firstToken
-    return BASH_COMMAND_VERBS[verbKey] ?? 'Running a command…'
-  }
-
-  return 'Working in the background…'
-}
+// `deriveBashThinkingLabel` and its BASH_COMMAND_VERBS map are deleted
+// (notifications #1604 landing 2): every bash call now shows at every detail
+// level (toolVisibility.ts, spec §12.2 L6), so a running bash call is never
+// hidden and never needs a thinking-indicator label of its own (its
+// truncateThinkingLabel helper went with it).
 
 // `deriveDelegateThinkingLabel` stays deleted. A hidden `delegate` call
 // (every action, unless verbose chat is on) has no tool-specific label.
@@ -373,10 +323,7 @@ function deriveHiddenRunningToolLabel(
         return null
       }
 
-      if (toolName === 'bash') {
-        return deriveBashThinkingLabel(args)
-      }
-      return null // ToolSearch, any delegate action, or another hidden tool without specific copy.
+      return null // Any delegate action, or another hidden tool without specific copy.
     }
     return null
   } catch {
@@ -394,7 +341,6 @@ function derivePositionedHiddenRunningLabel(
       const call = calls[i]
       if (!call || call.status !== 'running') continue
       if (shouldRenderToolCall(call.tool, call.params, verboseChatEnabled, false)) return null
-      if (call.tool === 'bash') return deriveBashThinkingLabel(call.params)
       return null
     }
     return null
@@ -1805,10 +1751,15 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
           {/* #2059 F07: every notice between the list and the composer sits in
               the composer's own centred column (ChatColumn), so its edges line
               up with the composer card instead of the whole chat pane. */}
-          <ChatColumn>
+          <ChatColumn spacing="notice">
             <ChatConnectionNotice />
             <RestartInterruptedNotice />
           </ChatColumn>
+
+          {/* Notifications spec §7.5/§11.1: this chat's server-authored system
+              lines (system_line frames), one SystemLine each, shown by detail
+              level (src/lib/detail-level.ts). */}
+          <ChatSystemLines sessionId={activeSessionId} />
 
           {/* Rate-limit indicator — shown above composer. Tool-approval requests
               (including `bash`) are handled by the app-wide ToolApprovalModal
@@ -1841,6 +1792,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
                 attempt={providerRetryEvent.attempt}
                 maxAttempts={providerRetryEvent.maxAttempts}
                 errorCode={providerRetryEvent.errorCode}
+                text={providerRetryEvent.text}
                 previousProvider={providerRetryEvent.previousProvider}
                 previousModel={providerRetryEvent.previousModel}
               />

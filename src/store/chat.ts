@@ -88,6 +88,7 @@ registerReadPendingFirstSend(() => {
 export * from './chat/frames'
 export * from './chat/messages'
 export * from './chat/store'
+export { getSystemLines, type SystemLineEntry } from './chat/system-lines'
 export { selectSessionHistory, emptyHistoryState } from './chat/history'
 export type { SessionHistoryState, HistoryActionKind, HistoryPageSizing, HistoryRequestState, SessionHistoryRange, HistorySlice } from './chat/types'
 export type { ChatMessage, ClientTruncatedResult, MediaAttachment, OutboundQueueItem, PositionedToolCall, QueuedOutboundMessage, RateLimitEventData, SessionChatState, SubagentSpan, SubagentSpanRunning, SubagentSpanTerminal } from './chat/types'

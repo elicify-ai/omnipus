@@ -35,14 +35,23 @@ export interface ProviderRetryIndicatorProps {
   attempt: number
   maxAttempts: number
   /**
-   * The retry cause class the backend classified the failure under — the
-   * `provider_retry` frame's `error_code` (issues #1280/#1478 wording
-   * round). The line says WHAT IS WRONG in plain English per code and never
-   * renders the code text itself; a missing or unrecognized code (a newer
-   * backend, an older frame) gets the generic clause.
+   * Notifications spec §7.4 (R2-MAJ-006): the frame's `text`, the finished
+   * cause sentence the server assembled WITHOUT a retry clause, e.g.
+   * "I can't reach OpenRouter: connection refused." The line is this text
+   * followed by the one fixed retry clause filled from the typed facts.
+   */
+  text: string
+  /**
+   * The frame's `error_code` (pkg/providers/retry_plan.go cause class). Kept
+   * only to tell one attempt from the next for the announcement; the
+   * browser never words a cause from it (§11.4).
    */
   errorCode?: string
-  /** The chain's previous candidate — present only on a within-provider move (MIN-104). */
+  /**
+   * The chain's previous candidate (MIN-104). Landing 2: the server's `text`
+   * names the provider, so these no longer change the words; they still
+   * mark a new attempt for the announcement.
+   */
   previousProvider?: string
   previousModel?: string
   /**
@@ -59,39 +68,6 @@ export interface ProviderRetryIndicatorProps {
   liveRegion?: boolean
   /** Root test id; defaults to "provider-retry-indicator". */
   testId?: string
-}
-
-/**
- * Plain-English cause clause per `provider_retry` `error_code`. The code set
- * is the backend's own retry-cause vocabulary (pkg/providers/retry_plan.go):
- * `network` (DNS, refused, reset, TLS, connection lost, 408), `rate_limited`
- * (429; the gateway's providerRetryErrorCode maps the C-8 `rate_limit`
- * spelling onto this before the frame ships), `overloaded` (5xx/529) and
- * `stream_interrupted` (provider error mid-answer). Anything else — a code a
- * newer backend adds that this build doesn't know, or an older frame without
- * the field — gets the generic clause. NEVER the raw code text.
- */
-export function retryProblemClause(errorCode: string | undefined): string {
-  switch (errorCode) {
-    case 'rate_limited':
-      return 'is rate-limiting requests right now'
-    case 'network':
-      return 'could not be reached (network problem)'
-    case 'overloaded':
-      return 'is overloaded or returning server errors'
-    case 'stream_interrupted':
-      return 'stopped responding mid-answer'
-    // Issue #1664 B5 (founder Q2): a header timeout, or a stall before
-    // anything streamed, made the loop retry the call.
-    case 'no_response':
-      return 'did not start answering in time'
-    // Issue #1664 Q4 A (founder 2026-11-08): the stream ended with nothing
-    // in it — no text, no tool call, no finish reason.
-    case 'empty_reply':
-      return 'sent an empty reply'
-    default:
-      return 'ran into a problem'
-  }
 }
 
 /** C-15 mm:ss — "2:00", "1:59", "0:20". Negative clamps to "0:00". */
@@ -142,29 +118,13 @@ export function remainingRetrySeconds(
 }
 
 /**
- * Causes whose founder-approved sentence names the MODEL as the subject
- * (issue #1664 B5 and Q4 A): "<model> did not start answering in time …",
- * "<model> sent an empty reply …". The other causes describe the provider
- * (rate limits, reachability, server errors) and keep the provider subject.
+ * §7.4 R2-MAJ-006: the frame text followed by the ONE fixed retry clause,
+ * `Retrying in {countdown} (attempt {attempt} of {max})…`. The browser fills
+ * numbers only; every other word is the server's.
  */
-const MODEL_SUBJECT_CAUSES: ReadonlySet<string> = new Set(['no_response', 'empty_reply'])
-
 function buildWaitingLine(props: ProviderRetryIndicatorProps, remainingSecondsValue: number): string {
-  const { provider, model, previousProvider, previousModel, attempt, maxAttempts, errorCode } = props
   const countdown = formatRetryCountdown(remainingSecondsValue)
-  if (errorCode !== undefined && MODEL_SUBJECT_CAUSES.has(errorCode)) {
-    return `${model} ${retryProblemClause(errorCode)}. Retrying automatically in ${countdown} (attempt ${attempt} of ${maxAttempts}).`
-  }
-  // MIN-104 — the model-switch qualifier applies only when the chain moved
-  // within ONE provider (openrouter/model-a → openrouter/model-b). A
-  // same-model retry or a cross-provider move renders the plain provider line.
-  const showModelQualifier =
-    previousProvider === provider && previousModel !== undefined && previousModel !== model
-  const displayName = showModelQualifier ? `${provider} (${model})` : provider
-  // Issues #1280/#1478 wording round — the cause in plain words per
-  // error_code (retryProblemClause), never the blanket "is busy" and never
-  // the raw code.
-  return `${displayName} ${retryProblemClause(errorCode)}. Retrying automatically in ${countdown} (attempt ${attempt} of ${maxAttempts}).`
+  return `${props.text} Retrying in ${countdown} (attempt ${props.attempt} of ${props.maxAttempts})…`
 }
 
 /**
@@ -183,15 +143,15 @@ export function providerRetryLineAt(props: ProviderRetryIndicatorProps, nowMs: n
 // now(). Shared by the initial state and the attempt-change effect so the
 // two never drift.
 function computeAnnouncement(props: ProviderRetryIndicatorProps): { key: string; text: string } {
-  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, errorCode } = props
+  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, errorCode, text } = props
   return {
-    key: `${provider}|${model}|${retryAt}|${attempt}|${maxAttempts}|${errorCode ?? ''}`,
+    key: `${provider}|${model}|${retryAt}|${attempt}|${maxAttempts}|${errorCode ?? ''}|${text}`,
     text: buildWaitingLine(props, remainingRetrySeconds(retryAt, sentAt, receivedAt, Date.now())),
   }
 }
 
 export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
-  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, label, liveRegion = true, testId = 'provider-retry-indicator' } = props
+  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, text, label, liveRegion = true, testId = 'provider-retry-indicator' } = props
   const [nowMs, setNowMs] = useState(() => Date.now())
 
   useEffect(() => {
@@ -234,7 +194,7 @@ export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
     const next = computeAnnouncement(props)
     if (announcement.key === next.key) return
     setAnnouncement(next)
-  }, [provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, announcement.key, props])
+  }, [provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, text, announcement.key, props])
 
   const announcementText = waiting ? announcement.text : 'Retrying now…'
   const visibleText = waiting ? buildWaitingLine(props, remaining) : 'Retrying now…'

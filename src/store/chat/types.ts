@@ -25,6 +25,7 @@ import type {
 import { type LLMErrorCode } from '@/lib/llm-error'
 import type { UserDeliveryState } from '@/lib/userDeliveryState'
 import type { SessionModelChoice } from './model-choice'
+import type { SystemLineEntry } from './system-lines'
 
 /**
  * #823 catch-up redesign (BE-DESIGN.md §6.1) — the SPA's per-session
@@ -483,12 +484,16 @@ export interface ProviderRetryEventData {
   /**
    * The retry cause the backend classified this failure under (the
    * `provider_retry` frame's `error_code` — pkg/providers/retry_plan.go:
-   * network, rate_limited, overloaded, stream_interrupted). The indicator
-   * words the cause from this field in plain English; a missing or
-   * unrecognized code renders the generic clause, never the code text
-   * (issues #1280/#1478 wording round).
+   * network, rate_limited, overloaded, stream_interrupted). Landing 2: the
+   * words come from `text`, never from this code (§11.4).
    */
   errorCode?: string
+  /**
+   * Notifications spec §7.4: the frame's `text`, the server's finished cause
+   * sentence without a retry clause. The indicator appends the one fixed
+   * retry clause filled from the facts above.
+   */
+  text: string
   previousProvider?: string
   previousModel?: string
 }
@@ -586,6 +591,12 @@ export interface SessionChatState {
   historyExpandedText?: Record<string, true>
   /** Private source hydration only: a synthetic tool owner is not yet narration coverage. */
   historyPendingNarrationId?: string
+  /**
+   * Notifications spec §7.5: this chat's server-authored system lines
+   * (`system_line` frames), in arrival order, de-duplicated by `line_id`.
+   * Absent until the first line arrives. Read with getSystemLines(sessionId).
+   */
+  systemLines?: SystemLineEntry[]
   // Map-indexed ring buffer. Use getMessages(bucket) to get the ordered array.
   messagesById: Record<string, ChatMessage>
   messageOrder: string[]

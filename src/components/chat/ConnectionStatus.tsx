@@ -471,6 +471,18 @@ function useConnectionNow(active: boolean): number {
   return now
 }
 
+/**
+ * Notifications spec §11.3 (D84, R2-MAJ-013): the browser↔server loss
+ * sentences, shared by the chat line and the app-wide banner (AppShell). The
+ * browser cannot tell a dropped connection from a stopped server, so neither
+ * sentence says what the server or the agents are doing. The offline form is
+ * VOICE samples §18 (FE-077).
+ */
+export const CONNECTION_LOSS_TEXT = {
+  unreachable: "Can't reach the server right now. This page reconnects on its own when it's back.",
+  offline: "Your device isn't connected to the internet. This page reconnects on its own when it's back — your messages and your agents' work are kept.",
+} as const
+
 export function ChatConnectionStatusLine({ state, onRetry }: { state: ChatConnectionState; onRetry?: () => void }) {
   if (state === 'back') {
     return (
@@ -482,19 +494,11 @@ export function ChatConnectionStatusLine({ state, onRetry }: { state: ChatConnec
   }
 
   const offline = state === 'offline'
-  const copy = offline
-    ? 'No internet connection. Your agents keep working.'
-    : "Can't reach Omnipus right now. Your agents keep working."
-  const tooltip = offline
-    ? "Your device isn't connected to the internet. Omnipus reconnects on its own when it's back — your messages and your agents' work are kept."
-    : "Omnipus isn't responding at the moment. It will keep trying on its own — your messages and your agents' work are kept."
-  const label = offline ? 'No internet connection. Your agents keep working.' : "Can't reach Omnipus right now. Your agents keep working."
+  const copy = CONNECTION_LOSS_TEXT[state]
 
   return (
-    <div role="status" aria-live="polite" data-testid="connection-status-line" className="flex min-h-8 items-center justify-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
-      <StatusTooltip label={label} tooltip={tooltip}>
-        {offline ? <WifiSlash size={15} aria-hidden="true" /> : <CloudSlash size={15} aria-hidden="true" />}
-      </StatusTooltip>
+    <div role="status" aria-live="polite" data-testid="connection-status-line" className="flex min-h-8 flex-wrap items-center justify-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
+      {offline ? <WifiSlash size={15} aria-hidden="true" /> : <CloudSlash size={15} aria-hidden="true" />}
       <span>{copy}</span>
       <span aria-hidden="true">{' · '}</span>
       <Button variant="ghost" size="sm" onClick={onRetry} className="h-8 px-[var(--space-2)] text-[var(--color-secondary)]">

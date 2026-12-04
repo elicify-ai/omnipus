@@ -30,6 +30,7 @@ import type { ChatMessage, ChatStore, RateLimitEventData, SessionChatState, Sess
 import { handleReplayAndStatusFrame } from './replay-and-status-frames'
 import { handleCatchUpFrame } from './catchup-frames'
 import { handleProviderFrame } from './provider-frames'
+import { handleSystemLineFrame } from '../system-lines'
 import { handleMailPanelObserverFrame } from './mail-panel-observer-frames'
 import { handleBoundSendFrame } from './bound-send-frames'
 import { handleTurnStartedFrame } from './turn-started-frames'
@@ -1133,8 +1134,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
         return
       }
 
-      // Mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
-      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
+      // System lines (§7.5), mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
+      if (handleSystemLineFrame(frame, targetSid, withBucket) || handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
         syncForeground()
         return
       }

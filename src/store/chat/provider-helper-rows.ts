@@ -115,6 +115,7 @@ export function buildRetryEventData(
     receivedAt,
     attempt: retryFrame.attempt,
     maxAttempts: retryFrame.max_attempts,
+    text: retryFrame.text,
     ...(typeof retryFrame.error_code === 'string' && retryFrame.error_code.length > 0
       ? { errorCode: retryFrame.error_code }
       : {}),

@@ -23,6 +23,12 @@ function formatSeconds(raw: number): string {
   return rem > 0 ? `${m}m ${rem}s` : `${m}m`
 }
 
+/** The own limiter's line label (SEC-26); shared with the §11.2 adapter. */
+export function rateLimitLabel(resource: string, tool?: string): string {
+  const isToolCall = resource === 'tool_call' || !!tool
+  return isToolCall ? `Tool call rate limited${tool ? ` (${tool})` : ''}` : 'LLM call rate limited'
+}
+
 export function RateLimitIndicator({
   resource,
   retryAfterSeconds,
@@ -50,10 +56,7 @@ export function RateLimitIndicator({
     return () => clearInterval(id)
   }, [remaining])
 
-  const isToolCall = resource === 'tool_call' || !!tool
-  const label = isToolCall
-    ? `Tool call rate limited${tool ? ` (${tool})` : ''}`
-    : 'LLM call rate limited'
+  const label = rateLimitLabel(resource, tool)
 
   const canRetry = remaining <= 0
 

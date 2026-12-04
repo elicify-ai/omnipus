@@ -29,6 +29,7 @@ import { SidePanelShell } from '@/components/panel-shell/SidePanelShell'
 import { PanelTabPresenceBridge } from '@/components/panel-shell/PanelTabPresenceBridge'
 import { panels } from '@/components/panel-shell/registry'
 import { computeAppMetrics } from './appShellViewport'
+import { CONNECTION_LOSS_TEXT } from '@/components/chat/ConnectionStatus'
 
 // US-4: Application shell — sidebar + main content area
 // #1604 S1: the cached notification list and preferences belong to the user
@@ -45,6 +46,11 @@ onAccountChange((signedIn) => {
 export function AppShell() {
   const connectionError = useConnectionStore((s) => s.connectionError)
   const reconnect = useConnectionStore((s) => s.reconnect)
+  const connectionLoss = useConnectionStore((s) => (
+    s.isConnected || s.reconnectPhase === null
+      ? null
+      : (typeof navigator !== 'undefined' && navigator.onLine === false ? 'offline' : 'unreachable')
+  ))
   const setNotificationsLoad = useNotificationsStore((s) => s.setListLoad)
   const username = useAuthStore((s) => s.username)
   // FR-068 (Settings redesign, U1-3): Settings renders its own "Skip to
@@ -323,6 +329,20 @@ export function AppShell() {
                   >
                     Retry
                   </Button>
+                </div>
+              )}
+
+              {/* Notifications spec §11.3: the app-wide browser↔server loss
+                  indicator, shown in every reconnecting phase, with the same
+                  sentence as the chat line. A polite status, not an alert. */}
+              {connectionLoss !== null && (
+                <div
+                  data-testid="connection-loss-banner"
+                  role="status"
+                  aria-live="polite"
+                  className="flex items-center justify-center px-[var(--space-3)] py-[var(--space-1)] border-b border-[var(--color-border)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)] shrink-0"
+                >
+                  <span>{CONNECTION_LOSS_TEXT[connectionLoss]}</span>
                 </div>
               )}
 
