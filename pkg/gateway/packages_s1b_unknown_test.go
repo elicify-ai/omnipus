@@ -25,8 +25,8 @@ func TestPackagesS1b_UnknownElementsSkippedOnlyAfterUniversalChecks(t *testing.T
 		schema       int
 		unknownFirst bool
 	}{
-		{"skill after agent", "skill", 1, false},
-		{"skill before agent", "skill", 1, true},
+		{"skill after agent", "future-widget", 1, false},
+		{"skill before agent", "future-widget", 1, true},
 		{"opaque future type and schema before agent", "future-widget", 2, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
