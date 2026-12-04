@@ -7,9 +7,12 @@
 // non-wrapping row, wider than the box. The steer's allowance applies:
 // jsdom cannot measure layout, so this pins the class rule — this dialog's
 // box must not stay capped at the 448px default (a wider content class) or
-// its footer must stack from sm (flex-col). The measured 1440px fact stays
-// with the frontend visual pass — listed "needs visual check" in the
-// round-8 report.
+// its footer must stop being a row inside that cap (drop `sm:flex-row`;
+// the kit's DEFAULT footer already carries `flex flex-col … sm:flex-row`,
+// which stacks only below sm and rows inside the 448px box at sm+ — the
+// clipped shape itself, so a plain flex-col check would pass the defect).
+// The measured 1440px fact stays with the frontend visual pass — listed
+// "needs visual check" in the round-8 report.
 //
 // RED today: McpServerModal renders the ConfirmDialog with no content
 // className at all, so the kit's bare max-w-md + sm:flex-row footer apply.
@@ -75,12 +78,21 @@ describe('V-7 — the runs-a-program confirm dialog keeps its text and buttons r
     await waitFor(() => expect(dialog.className).toBeTruthy())
     const classes = dialog.className
 
+    // Either remedy removes the 1440 clip:
+    //  - the box is widened past the bare 448px cap (max-w-lg or larger);
+    //  - or the footer no longer lays the two long buttons out in a row
+    //    inside that cap — the kit's default footer IS `flex flex-col …
+    //    sm:flex-row …`, which stacks only below sm and rows from sm inside
+    //    the 448px box: exactly the clipped shape the Mac saw, so a plain
+    //    "has flex-col" check would pass the defect. The stacking remedy
+    //    therefore requires the footer to drop its `sm:flex-row`.
     const widened = /max-w-(lg|xl|2xl|3xl|4xl|\[)/.test(classes) || /max-w-\[[^"]*px\]/.test(classes)
-    const footer = dialog.querySelector('.sm\\:flex-row, [class*="sm:flex-row"]')
-    const footerStacksFromSm = footer !== null && /flex-col/.test(footer.className)
+    const footer = dialog.querySelector('[class*="flex-col"], [class*="sm\\:flex-row"]')
+    const footerIsRowInsideCap =
+      footer !== null && /(?:^|\s)sm:flex-row(?:\s|$)/.test(footer.className)
     expect(
-      widened || footerStacksFromSm,
-      `V-7: the "runs a program" dialog clips its text at 1440 under the bare max-w-md + sm:flex-row footer; the box must be widened or the footer stacked from sm, got dialog classes: ${classes}`,
+      widened || (footer !== null && !footerIsRowInsideCap),
+      `V-7: the "runs a program" dialog clips its text at 1440 under the bare max-w-md + sm:flex-row footer; the box must be widened past 448px or the footer must stop being a row inside that cap, got dialog classes: ${classes}`,
     ).toBe(true)
   })
 })

@@ -117,7 +117,7 @@ describe('V-5 — 44px coarse-pointer targets and no clipped row (FR-051, ST-18,
     // ToolPolicyEditor's `tool-row-<name>` (the row that carries the
     // "Change the global setting" link pinned in the hashLinks file) — not a
     // row of this page's Omnipus tools tab.
-    const { ToolPolicyEditor } = await import('../../shared/ToolPolicyEditor')
+    const { ToolPolicyEditor } = await import('../shared/ToolPolicyEditor')
     const { default: userEvent } = await import('@testing-library/user-event')
     const user = userEvent.setup()
     render(
