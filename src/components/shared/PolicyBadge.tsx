@@ -52,7 +52,11 @@ export function PolicyBadge({ policy, onClick, active, disabled, title, describe
       disabled={locked ? undefined : disabled}
       aria-disabled={locked ? true : undefined}
       title={locked ? undefined : title}
-      aria-describedby={describedBy}
+      // While the reason is open, the kit tooltip adds its own content to the
+      // description, and that content is the same lock sentence the row's
+      // describedBy element holds; the badge then drops describedBy, so the
+      // sentence is described once, open or closed (S-127).
+      aria-describedby={locked && reasonOpen ? undefined : describedBy}
       aria-pressed={active}
       className={cn(
         'h-auto items-center gap-[var(--space-1)] rounded px-[var(--space-2)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] font-medium border hover:bg-[var(--color-surface-2)]',
