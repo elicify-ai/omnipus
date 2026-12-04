@@ -26,6 +26,14 @@ import (
 // withdrawn tool only when the registry still holds the exact instance the
 // source registered, checked and removed under the registry's own lock; a tool
 // it cannot compare, or one that something else has since replaced, stays put.
+//
+// Registration grants no access. A source's tools go through the normal tool
+// policy: a name with no policy entry resolves as any uncatalogued tool does,
+// to deny. Under God Mode the global layer allows it, as for any other tool,
+// while per-agent policy and always-ask still apply. A build that registers a
+// source therefore supplies policy entries for its tools. A source
+// tool that should be subject to the MCP server assignment check implements
+// tools.MCPSource.
 type ToolSource interface {
 	// Name identifies the source in logs.
 	Name() string
@@ -129,8 +137,9 @@ func (al *AgentLoop) refreshToolSource() {
 		}
 		next[reg] = newOwned
 	}
-	// ponytail: A changed definition under an unchanged name applies at the next
-	// registry rebuild. The upgrade path is a replace-in-place registry call.
+	// Note: a changed definition under an unchanged name applies at the next
+	// registry rebuild. Applying it at once would need a replace-in-place
+	// registry call.
 	al.toolSrc.owned = next
 }
 

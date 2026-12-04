@@ -27,6 +27,23 @@ func (t *toolSourceTestTool) Execute(context.Context, map[string]any) *tools.Too
 }
 func (t *toolSourceTestTool) Scope() tools.ToolScope { return tools.ScopeGeneral }
 
+// toolSourceValueTool is a tool held by value, which the engine cannot compare
+// by identity.
+type toolSourceValueTool struct {
+	tools.BaseTool
+	name string
+}
+
+func (t toolSourceValueTool) Name() string        { return t.name }
+func (t toolSourceValueTool) Description() string { return "A tool held by value." }
+func (t toolSourceValueTool) Parameters() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{}}
+}
+func (t toolSourceValueTool) Execute(context.Context, map[string]any) *tools.ToolResult {
+	return &tools.ToolResult{}
+}
+func (t toolSourceValueTool) Scope() tools.ToolScope { return tools.ScopeGeneral }
+
 type fakeToolSource struct {
 	mu         sync.Mutex
 	list       []tools.Tool
@@ -306,6 +323,30 @@ func TestToolSource_WithdrawalLeavesAReplacedToolAlone(t *testing.T) {
 				require.NotContains(t, owned, mine.Name(), "registry %p", reg)
 			}
 		})
+	}
+}
+
+// A tool held by value is registered, but the engine cannot prove later that
+// the registry still holds it, so it never claims the name and a withdrawal
+// leaves the tool in place until a rebuild.
+func TestToolSource_ValueToolIsRegisteredButNeverWithdrawn(t *testing.T) {
+	value := toolSourceValueTool{name: "ext_value"}
+	source := newFakeToolSource(value)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	al.refreshToolSource()
+	for _, reg := range toolSourceRegistries(t, al) {
+		got, ok := reg.GetIncludingHidden(value.Name())
+		require.True(t, ok, "a value tool must still be registered")
+		require.Equal(t, value, got)
+		require.NotContains(t, al.toolSrc.owned[reg], value.Name())
+	}
+	source.setTools()
+	al.refreshToolSource()
+	for _, reg := range toolSourceRegistries(t, al) {
+		got, ok := reg.GetIncludingHidden(value.Name())
+		require.True(t, ok, "a tool the engine cannot compare must stay put")
+		require.Equal(t, value, got)
 	}
 }
 
