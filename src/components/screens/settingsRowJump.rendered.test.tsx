@@ -1906,3 +1906,34 @@ describe('FR-075 reach — every setting the search index names is reachable and
     )
   }, 20_000)
 })
+
+// The same reach outside the self-hosted edition (#1094 FE2, integrity pass
+// C1): the sweep above runs in the local edition, so a row that breaks only
+// in the platform edition, or while the edition is not yet known, would pass
+// there. Every indexed row except Backup and restore (local-only, B7S-02;
+// search does not offer it there) must be reached and marked the same way.
+// Additive: the cases above are unchanged.
+const ROW_ENTRIES_OUTSIDE_LOCAL = ROW_ENTRIES.filter((e) => e.row !== 'backup-and-restore')
+
+describe.each([
+  ['the platform edition', 'platform'],
+  ['an edition not yet known', undefined],
+] as const)('FR-075 reach in %s — every indexed row but Backup and restore is reachable and marks exactly its row', (_edition, mode) => {
+  beforeEach(() => rememberIdentityMode(mode))
+
+  it.each(ROW_ENTRIES_OUTSIDE_LOCAL)('search reaches "$label" and marks exactly that row', async (entry) => {
+    const queryClient = await openSettings()
+    await jumpViaEntry(entry.label)
+    expect(
+      await screen.findByRole('heading', { name: sectionInfo(entry.section).label, level: 2 }),
+      `FR-075: the search result for "${entry.label}" must open its own section (${sectionInfo(entry.section).label})`,
+    ).toBeInTheDocument()
+    await expectExactlyThisRowMarked(
+      await rowFor(
+        entry.row,
+        `RED (FR-075): the setting row the index names for "${entry.label}" (${entry.row}) must be reachable outside the self-hosted edition — the row must render in its opened section`,
+      ),
+      { entryRowId: entry.row, queryClient },
+    )
+  }, 20_000)
+})

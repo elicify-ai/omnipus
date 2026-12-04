@@ -11,6 +11,7 @@ import type {
 } from '@/lib/api/generated/openapi-types'
 import { packageErrorMessage } from '@/lib/api/packages'
 import { importErrorTextFor } from './importErrors'
+import { ITEM_ROWS_TEXT, undoButtonText, undoConfirmText } from './itemRowsText'
 
 // "Earlier imports" on the Import page (#1094, CA ruling on wireframe Q2;
 // WORK IN PROGRESS on BE1's contract commit 093d3dd87). It lists the imports
@@ -150,13 +151,9 @@ export function EarlierImportsBox({ listImports, undoImport, onUndone, now = () 
         onOpenChange={(open) => {
           if (!open) setAsking(null)
         }}
-        title="Undo this import?"
-        description={
-          asking
-            ? `This takes back the ${itemCount(asking)} items this import added or changed. Items you changed since are kept.`
-            : ''
-        }
-        confirmLabel={asking ? `Undo ${itemCount(asking)} items` : ''}
+        title={ITEM_ROWS_TEXT.undoConfirmTitle}
+        description={asking ? undoConfirmText(itemCount(asking)) : ''}
+        confirmLabel={asking ? undoButtonText(itemCount(asking)) : ''}
         destructive
         onConfirm={() => {
           if (asking) undo.mutate(asking.id)

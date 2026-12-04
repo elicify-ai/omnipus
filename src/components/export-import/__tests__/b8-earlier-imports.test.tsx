@@ -68,7 +68,9 @@ const windowOver = {
   counts: { agent: 1 },
 }
 
-const undoResult = { staging_id: 'st-new', removed_items: [], kept_items: [] } as unknown as PackageImportUndoResult
+// `satisfies`, not a cast: the typecheck holds the fixture to the generated
+// PackageImportUndoResult (#1094 FE2 integrity pass C7).
+const undoResult = { staging_id: 'st-new', removed_items: [], kept_items: [] } satisfies PackageImportUndoResult
 
 function renderBox(
   listImports: () => Promise<PackageImportList>,
@@ -163,6 +165,15 @@ describe('Earlier imports box: Undo this import (one plain confirm, no password:
     expect(screen.queryByTestId('reauth-password-input')).not.toBeInTheDocument()
     expect(undo).not.toHaveBeenCalled()
     expect(api.reAuth).not.toHaveBeenCalled()
+  })
+
+  it('one item reads in the singular, as on the Result (FE1 itemRowsText, fe1-voice-strings)', async () => {
+    renderBox(vi.fn().mockResolvedValue({ imports: [{ ...committed, counts: { agent: 1 } }] }), vi.fn())
+    const dialog = await openConfirm()
+    expect(
+      within(dialog).getByText('This takes back the 1 item this import added or changed. Items you changed since are kept.'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Undo 1 item' })).toBeInTheDocument()
   })
 
   it('Cancel closes the question and sends nothing', async () => {
