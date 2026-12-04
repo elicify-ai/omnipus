@@ -236,7 +236,7 @@ func TestPackageUndo_RemovesTheImport(t *testing.T) {
 	undoRouteAlreadyUndone(t, f)
 }
 
-// Q139 A / D8-14 / B8R-22. Correct: clock-relative seven-day expiry, no sleep.
+// Q139 A / D8-14 / B8R-22 / CA ruling 79: closed at equality; no sleep.
 // Mutants: 24-hour window, grace after the deadline, or deadline off by one.
 func TestPackageUndo_ExpiredAfterSevenDays(t *testing.T) {
 	require.Equal(t, 7*24*time.Hour, omnpkg.UndoWindow, "Q139 A fixes seven days; do not mirror a wrong constant")
