@@ -58,6 +58,7 @@ import { decisionFor, rowsWithChoices, staleDecisionRefs, TargetPicker } from '.
 import { toItemMessages, toItemRows, toPlaceRows, toSkippedData } from './itemRowsAdapter'
 import { outcomeUnknownPlaces } from './itemRowsText'
 import { ModeChoice, overwriteWarningText, type ImportMode } from './ModeChoice'
+import { OverwriteWarnings } from './OverwriteWarnings'
 
 interface ImportConfirmStepProps {
   stagingId: string
@@ -383,6 +384,7 @@ export function ImportConfirmStep({
           <CalloutDescription>{overwriteWarningText(changing)}</CalloutDescription>
         </Callout>
       )}
+      {mode === 'replace' && planQuery.isSuccess && items && <OverwriteWarnings rows={items} />}
       {legacy && willAdd.length === 1 && (
         <p className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">
           {willAdd[0].proposed_name}
