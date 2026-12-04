@@ -21,7 +21,6 @@ package fspolicy
 
 import (
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
