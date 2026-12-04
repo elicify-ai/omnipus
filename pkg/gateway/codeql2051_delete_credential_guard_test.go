@@ -35,6 +35,12 @@ func TestDeleteCredentialControlCharacterKeyStaysDeletable(t *testing.T) {
 		"invalid_utf-8": "k\xffx",
 	} {
 		t.Run(name, func(t *testing.T) {
+			if name == "invalid_utf-8" {
+				// CA be99652, credential-names ruling addendum: this name
+				// must be refused at Store.Set, never saved for deletion.
+				codeQL2051InvalidNameRefusal(t, key)
+				return
+			}
 			api, _ := codeQL2051LoopAPI(t)
 			require.NoError(t, api.credStore.Set(key, "codeql2051-secret"),
 				"fixture: the store must accept the key at create time (keys are chosen freely)")
