@@ -225,3 +225,47 @@ describe('Import sends the mode and the plan digest; no password step for any mo
     expect(onApplied).not.toHaveBeenCalled()
   })
 })
+
+// Founder Q3 B "overwrite, but warn" (#2091) and wireframe v2.6: the Replace
+// review names the files it overwrites, between the rows and Import; the
+// count warning above stays as it is (docs/export-import.md quotes it).
+describe('Replace names the files it overwrites (founder Q3 B, CA rulings 66 and 68)', () => {
+  const FILES = ['notes/plan.md', 'data/leads.csv', 'reports/q3-summary.pdf', 'notes/a.md']
+  const REPLACE_OVERWRITES = plan(
+    'replace',
+    [row('workspace:r', 'Research', 'replace', { target_name: 'Research', overwrites: FILES, overwrite_count: 4 }), row('skill:pdf', 'pdf', 'replace', { target_name: 'pdf' })],
+    DIGEST_REPLACE,
+  )
+  const MERGE_OVERWRITES = plan(
+    'merge',
+    [row('workspace:r', 'Research', 'merge', { target_name: 'Research', overwrites: FILES, overwrite_count: 4 })],
+    DIGEST_MERGE,
+  )
+
+  it('Replace: the warning with the title, the names and Show all 4 files, next to the unchanged count warning', async () => {
+    mockReplan.mockResolvedValue(REPLACE_OVERWRITES)
+    renderConfirm('replace')
+    expect(await screen.findByText('4 work files will be overwritten')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        "Replace puts the file's copies in place of these files in Research's work files: notes/plan.md, data/leads.csv, reports/q3-summary.pdf and 1 more. Undo this import brings your old copies back for 7 days.",
+      ),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show all 4 files' })).toBeInTheDocument()
+    expect(screen.getByText(overwriteWarningText(2))).toBeInTheDocument()
+  })
+
+  it('Merge: no file warning, even if a row carried names (Merge never overwrites)', async () => {
+    mockReplan.mockResolvedValue(MERGE_OVERWRITES)
+    renderConfirm()
+    fireEvent.click(await screen.findByRole('radio', { name: /Merge/ }))
+    expect(await screen.findByText('Will be merged into Research')).toBeInTheDocument()
+    expect(screen.queryByText(/work files? will be overwritten/)).toBeNull()
+  })
+
+  it('Add as new: no file warning', async () => {
+    renderConfirm()
+    expect(await screen.findByRole('radio', { name: /Add as new/ })).toBeInTheDocument()
+    expect(screen.queryByText(/work files? will be overwritten/)).toBeNull()
+  })
+})
