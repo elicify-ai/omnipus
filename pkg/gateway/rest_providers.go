@@ -1074,7 +1074,7 @@ func (a *restAPI) providerPutPersist(p *providerPut) bool {
 			jsonErr(p.w, http.StatusConflict, errProviderRowChanged.Error())
 			return false
 		}
-		slog.Error("rest: save config for provider update", "error", err)
+		logsafeError("rest: save config for provider update", "error", err)
 		if writeRequestRefusal(p.w, err) {
 			return false
 		}

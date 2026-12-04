@@ -133,7 +133,7 @@ func searchProviderEnabled(web *config.WebToolsConfig, id string) bool {
 func (a *restAPI) integrationRoleSnapshot(state integrationRolesFileState) (tools.SearchRoleSnapshot, bool) {
 	fresh, err := config.LoadConfig(a.configPath())
 	if err != nil {
-		slog.Error("integrations: could not load config for role resolution",
+		logsafeError("integrations: could not load config for role resolution",
 			"path", a.configPath(), "error", err)
 		return tools.SearchRoleSnapshot{}, false
 	}

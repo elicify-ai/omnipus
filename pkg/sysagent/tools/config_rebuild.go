@@ -62,7 +62,7 @@ func rebuildMember(key string, r, o, n docMember, t reflect.Type) (docMember, er
 }
 
 func rebuildObject(key string, r, o, n map[string]any, t reflect.Type) (map[string]any, error) {
-	out := make(map[string]any, len(r)+len(n))
+	out := make(map[string]any, max(len(r), len(n)))
 	for k, v := range r {
 		out[k] = v
 	}
