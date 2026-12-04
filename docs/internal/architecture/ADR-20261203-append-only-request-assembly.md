@@ -23,10 +23,15 @@
 > 5. **Recovered turns.** I said "a recovered turn" starts a new series. No in-process turn recovery exists at `f5fa94e1d` (a grep for `recover*Turn` and `resume*Turn` functions in `pkg` found none). A restart ends the turn (D1).
 > 6. **D7 is replaced.** The same-provider strip-and-retry is replaced, as the founder ruled, by the configured fallback with its visible chat line (D7).
 
-> **Dated erratum, 2026-12-04 (found by spec grill round 1 on `efc9222d5`; this is a factual correction, not a second review round).** Three statements below contradict the code or a later founder decision. The spec `docs/internal/specs/append-only-request-assembly-spec.md` carries the corrected rules and is authoritative for them:
+> **Dated erratum (factual), 2026-12-04.** Found by spec grill round 1 on `efc9222d5` and classified as factual by spec grill round 2 on `6e2ae5275`. These three statements below contradict the code or the API; the decision text is left as written, and the spec `docs/internal/specs/append-only-request-assembly-spec.md` carries the corrected rules:
 > 1. **D3, goal note.** The note is the goal-authoring rubric, and it holds while the session's active goal has **no criteria yet** (`pkg/agent/goal_loop_forcing.go::goalTurnRecordState` returns false when `len(g.Criteria) > 0`), not "while a goal with a checklist is active". It is withdrawn when registration succeeds or the goal ends (spec US-2 lifecycle table).
 > 2. **D10, tail marker.** "The last block of the request where no tool call is pending" can be a thinking or empty text block, which Anthropic does not let carry a marker (prompt-caching page, fetched 2026-12-04). The tail marker goes on the last block of a supported type (non-empty text, image, document, tool result) with no pending call, or nowhere. "Three breakpoints in total" is also wrong: `pkg/providers/anthropic/cache_marks.go::markCache` marks system and tools only with the one-hour lifetime (spec FR-022).
-> 3. **D5 and D11, admission edits.** "That reply only" holds only with provider-default effort. With an explicit effort, the request after an edited reply has its thinking setting withheld by the continuation guard, and the kept leave-out rule (D8) then leaves out all earlier reasoning of the turn. The founder accepted that as a counted, logged `reasoning_left_out` boundary ("Accept the extra loss", 2026-12-04; spec FD-8, FR-031).
+> 3. **D5 and D11, scope of "that reply only".** The statement holds only with provider-default effort. With an explicit effort, the continuation guard (`pkg/providers/anthropic/provider.go::applyEffort`, `::currentLoopLacksThinkingBlocks`) withholds the thinking setting on the request after an edited reply, and the leave-out rule D8 keeps (hotfix `thinking_binding.go::bindReplayedThinking`) then leaves out all earlier reasoning of the turn. Whether that loss is acceptable is a decision, recorded under "Founder amendments" (FD-8).
+
+> **Founder amendments, 2026-12-04.** Decision record: `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-coordination-staging/decisions/2026-12-04-founder-1604-V5-and-append-only-spec-r1.md` (founder answers to spec grill round 1). These change the decisions; they are not factual corrections:
+> - **FD-6, "Name the rejection."** A fallback caused by a rejected request carries a new `request_rejected` code in all three fallback carriers (live frame, replay frame, REST history message), and the line reads "… because Y rejected the request." live, after reload and in paged history. This supersedes two statements below that assumed no contract or wording change: the affected-documents row for `docs/providers-and-models.md` and `docs/troubleshooting.md` ("… because Y was unavailable.") and the accidental-findings row that offered `request_rejected` as an option. D7 otherwise stands. Spec: "Contract and data changes", FR-026.
+> - **FD-7, "Separate issue."** Placement and trust of workspace instruction files go to elicify-ai/omnipus#2081; D4 only keeps them fixed for a turn.
+> - **FD-8, "Accept the extra loss."** The explicit-effort loss in erratum item 3 is accepted as a counted, logged `reasoning_left_out` boundary; no unredacted arguments are kept, the loss is never hidden, and the configured fallback stays. Spec: FR-031.
 
 ## Summary (plain English)
 
@@ -447,9 +452,6 @@ Stable rows become automated end-to-end tests over time (root `CLAUDE.md`, "Hand
 | Q3 tool-set changes | Accept the boundary, log and count it; no Anthropic beta now | D4, D6 |
 | Q4 OpenRouter | Claim coverage only after a real signed-replay and transition test, paid and approved separately | D9, U11 |
 | Standing rule | Every provider 400 that is not a refusal, overflow or Stop goes to the configured fallback with the chat line | D7 (dependency `26ce72189`) |
-| Spec grill r1, Q1 (2026-12-04) | "Name the rejection": a `request_rejected` fallback code in all three carriers; the line says "… because Y rejected the request." | D7; spec FD-6 |
-| Spec grill r1, Q2 (2026-12-04) | "Separate issue": instruction-file placement and trust go to #2081 | Out of scope; spec FD-7 |
-| Spec grill r1, Q3 (2026-12-04) | "Accept the extra loss" after an edited reply with explicit effort | D5, D8, D11 (erratum 3); spec FD-8 |
 
 ## Review resolution (grill `96abad482`)
 

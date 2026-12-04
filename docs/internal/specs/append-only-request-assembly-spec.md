@@ -1,18 +1,19 @@
 # Feature Specification: Append-only request assembly (keep Claude's reasoning within a turn)
 
 **Created**: 2026-12-04
-**Status**: Draft (grill round 1 fixed; before grill round 2 of 2)
+**Status**: Draft (grill rounds 1 and 2 fixed; final spec text, no further grill)
 **Epic**: elicify-ai/omnipus#2079, "Epic: Anthropic reasoning replay and prompt caching (reliable long agent turns)" (P1); sub-issues #750, #654, #943, #815, #1323, #1456, and #2081 (out of scope here, see FD-7).
 **Input**:
 - The corrected ADR `docs/internal/architecture/ADR-20261203-append-only-request-assembly.md` (branch `architect/append-only-request`, commit `8b2f6d7f8`, plus the dated erratum of 2026-12-04 that this fix round adds). Its decisions are D1 to D13.
 - The ADR grill report `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-coordination-staging/reviews-append-only-adr/grill-adr-96abad482.md`.
 - The founder decisions `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-coordination-staging/decisions/2026-12-04-founder-append-only-adr-questions.md` and `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-coordination-staging/decisions/2026-12-04-founder-1604-V5-and-append-only-spec-r1.md`.
 - The spec grill round 1 report on `efc9222d5`: `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-coordination-staging/reviews-append-only-adr/grill-spec-r1-efc9222d5.md`. Every finding is answered in "Review resolution (spec grill round 1)" at the end.
+- The spec grill round 2 report on `6e2ae5275` (final round): `/Users/danielpiatkowski/AI-Agent-Workspace/omnipus-scratch/append-only-adr/spec-grill2-result.md`. Its five findings are answered in "Review resolution (spec grill round 2)" at the end.
 - Code read at `release/v0.1.1` `f5fa94e1d` (re-checked in this worktree for the round-1 fixes), plus the hotfix `landing/anthropic-thinking-replay` at `b2ce84cfe`.
 
 **Depends on:** the landed commit of the hotfix fix round on `landing/anthropic-thinking-replay` (refusal classification, the effort-resend error, and the recovered-rejection warning). That round was still in progress when this was written. The implementing lead records the landed SHA here before RED starts, and the test author re-reads those three parts of the landed code before RED. No requirement below may be implemented on a base that lacks it.
 
-**Work-package riders:** none are confirmed. The one candidate rider (the REST `Message` enum that already lacks `model_not_found`) is listed under "Rider proposal for team-lead". Rider selection and ownership need the chief's confirmation before RED (❓ Unknown today).
+**Work-package riders:** one, approved by team-lead on 2026-12-04: the REST `Message` enum gains `model_not_found` in the same contract edit as `request_rejected` ("Rider: `model_not_found` in the REST history enum"). team-lead informs the PM; no other rider is in this package.
 
 **Process note:** the plan-spec skill's two confirmation gates (Phase 1 and Phase 5.5) are met by the process, not by this draft. The requirements come from the corrected ADR and the founder decisions. Anything still open would be listed under "Open questions for the founder" (none after this round) or "Ambiguity Warnings", and is settled in the founder interview after grill round 2.
 
@@ -31,18 +32,13 @@
 
 ## Open questions for the founder
 
-None after grill round 1. The two earlier questions were answered (FD-6, FD-7), and the conflict the grill found in the admission rule was answered too (FD-8). The one remaining choice is a work-package rider, which is team-lead's and the chief's to make, not the founder's.
+None. The earlier questions were answered (FD-6, FD-7, FD-8), and grill round 2 states that its findings need no new founder decision. The rider below was decided by team-lead.
 
-### Rider proposal for team-lead (not a founder question)
+### Rider: `model_not_found` in the REST history enum (approved by team-lead, 2026-12-04)
 
 **Context.** The REST history `Message` schema (`contracts/components/schemas/Message.yaml`, `unavailable_code`) allows only `rate_limited` and `model_retired`, while the live and replay fallback schemas also allow `model_not_found`. The history projection validates that enum, and a value that fails it becomes the malformed-item placeholder (`pkg/gateway/history_page_prepare.go::historyProviderFallbackProfile`, comment "whatever fails it degrades through the D4 malformed-item placeholder"). So a model-not-found fallback line can turn into a placeholder in paged history. That is an existing defect, found by the grill, not caused by this feature. FD-6 edits the same enum line.
 
-| Option | Meaning |
-|---|---|
-| **A (recommended)** | Ride along: add `model_not_found` in the same edit as `request_rejected`, with one extra row in the history test (test 34). Same file, same tests, about one line. |
-| B | Leave it out of this package; team-lead proposes an issue to the founder (memory rule: align before filing). |
-
-Recommendation: **A**, because the change sits on the line FD-6 already edits and the line otherwise disappears from history (real functionality lost). Until the chief confirms, test 34 covers `request_rejected` only, and the `model_not_found` row is marked "[rider]".
+**Decision:** ride along (team-lead, 2026-12-04, after spec grill round 2). `backend-lead` adds `model_not_found` to `Message.yaml` `unavailable_code` in the same edit and regeneration as `request_rejected`; test 34 covers both values, and S-39's "model not found" example is therefore required through all three carriers.
 
 ---
 
@@ -181,13 +177,13 @@ A future code change might again rewrite something before reasoning. With this s
 
 **Why this priority**: without it, the outage can return silently.
 
-**Independent Test**: a deliberately broken build that re-renders the system prompt on every request fails the test suite, even though every request succeeds.
+**Independent Test**: a deliberately broken build that re-renders the instruction content on every request fails the test suite, even though every request succeeds.
 
 **Acceptance Scenarios**:
 1. **Given** a change to the instructions or tool descriptions that no code declared, **When** the next request is checked, **Then** the earlier reasoning is left out, the request is sent, and an error-level line with cause "undeclared" is logged.
 2. **Given** an attachment whose access was revoked between two attempts, **When** the next attempt is checked, **Then** the revoked content is not sent, a boundary with cause "attachments" is recorded, and no error-level line is logged.
 3. **Given** a request retried after an effort rejection, or moved to a fallback candidate, **When** that attempt is checked, **Then** the check runs on that attempt's final form, and only an attempt that produced an eligible reply becomes the comparison baseline.
-4. **Given** a legitimate boundary (for example a tool load) and, in the same attempt, an unrelated change (for example a changed system prompt), **When** the attempt is checked, **Then** the boundary is recorded with its cause **and** the unrelated change is logged as undeclared at error level; a declared cause never excuses a change outside its scope.
+4. **Given** a legitimate boundary (for example a tool load) and, in the same attempt, an unrelated change (for example a changed instruction block in the system field), **When** the attempt is checked, **Then** the boundary is recorded with its cause **and** the unrelated change is logged as undeclared at error level; a declared cause never excuses a change outside its scope.
 
 ### User Story 5: Hidden secrets and oversized arguments never travel with reasoning (P0)
 
@@ -385,12 +381,17 @@ Boundary conditions (timeline rule of US-3):
 **Refusal classification:**
 - A provider response with HTTP 400, error type `invalid_request_error`, and a message containing "is bound to a different conversation" is classified as a reasoning refusal. Nothing else is.
 
-**Declared causes and their scope.** A boundary cause excuses only the parts listed for it. The system prompt (frozen instructions, FR-008) is in no cause's scope: it stays byte-identical for the whole series. Any difference outside the scope of the declared causes since the baseline is an undeclared change, logged in addition to the boundary. One attempt raises the generation once, however many causes and undeclared parts it reports.
+**Declared causes and their scope.** A boundary cause excuses only the parts listed for it. The native request's top-level system field holds two different kinds of content (ADR D4), and the check keeps them apart:
+- **Instructions** (`instructions`): the static prompt, dynamic-context lines, active skills, workspace-instructions note and web-rendering note, rendered once per series. They are in **no** cause's scope and stay byte-identical for the whole series (FR-008).
+- **History projections** (`projections`): the relief breadcrumb (a part of the leading system message, rewritten by `pkg/agent/window_relief.go::rebuildBreadcrumb`) and the relief notice (a system-role message placed by `pkg/agent/context_relief_notice.go::injectContextReliefNotice`, refreshed by `::refreshNotice`). The Anthropic adapter lifts both into the top-level system field (`pkg/providers/anthropic/provider.go::buildParams`, `case "system"`). They may change only under `relief` or `rebuild`.
+
+Each system block carries a private kind (`instructions`, `breadcrumb`, `relief_notice`) set by the code that renders it; the check compares the instruction blocks and the projection blocks separately and never infers a kind from text. Any difference outside the scope of the declared causes since the baseline is an undeclared change, logged in addition to the boundary. One attempt raises the generation once, however many causes and undeclared parts it reports.
 
 | Cause | Parts it may change |
 |---|---|
 | `tools` | Tool membership: definitions added or removed. The bytes of a definition present before and after must not change. |
-| `relief`, `recall`, `rebuild`, `continuation_strip` | Messages: earlier messages removed, replaced or spliced; notes removed and reseeded. |
+| `relief`, `rebuild` | Messages (earlier messages removed, replaced or spliced; notes removed and reseeded) and the history projections (breadcrumb, relief notice). Never the instructions. |
+| `recall`, `continuation_strip` | Messages: earlier messages removed, replaced or spliced; notes removed and reseeded. |
 | `media_strip`, `attachments` | Messages: the affected image, PDF or attachment content and its replacement note. |
 | `graceful_stop` | Tools (all removed) and messages (the stop note). |
 | `binding_rejected`, `reasoning_left_out` | Nothing in the request content; reasoning eligibility only. |
@@ -399,7 +400,7 @@ Boundary conditions (timeline rule of US-3):
 
 **Log lines** (names are part of the contract; fields are numbers, fixed words and identifiers only):
 - `replay_boundary`, level warn, one per cause per attempt: `cause` (from the table above), `session`, `turn`, `iteration`, `attempt`, `index`, `role`.
-- `replay_undeclared_change`, level error, one per changed part per attempt: `session`, `turn`, `iteration`, `attempt`, `index`, `role`, `part` (one of `system`, `tools`, `messages`), and `alongside` (the declared causes of the same attempt, or `none`).
+- `replay_undeclared_change`, level error, one per changed part per attempt: `session`, `turn`, `iteration`, `attempt`, `index`, `role`, `part` (one of `instructions`, `projections`, `tools`, `messages`), and `alongside` (the declared causes of the same attempt, or `none`).
 - `thinking_replay`, level info, **one per actual send**, written when the send ends: `provider`, `model`, `session`, `turn`, `iteration`, `attempt`, `outcome` (`ok`, `rejected`, `error` or `cancelled`), `sent` (reasoning blocks in the request body), `left_out` (eligible blocks not sent), `returned` (reasoning blocks in the response; 0 unless `ok`), `messages` (number of messages in the request body, so a relief shrink is visible), and note counts carried by this request: `notes_clock`, `notes_scratchpad`, `notes_goal_rubric`, `notes_manifest`, `notes_other_series` (notes whose private series marker is not the current series; must be 0).
 - `replay_turn_summary`, level info, one per turn: `session`, `turn`, `sends` (actual sends), `sends_rejected`, `boundaries_<cause>` per cause, `undeclared`, `returned`, `sent_total`, `refusals`, `fallbacks`, `notes_added_<kind>` per note kind, `instruction_renders` (times the instruction content was rendered in this turn; 1 expected), `steering_delivered` (steering messages placed into a request for the first time).
 
@@ -425,12 +426,12 @@ No user-visible nominal type is added. Private state (the replay stamp, the note
 |---|---|---|---|
 | Live frame `provider_fallback` | `contracts/components/schemas/ProviderFallbackFrame.yaml` and the inline `ProviderFallbackFrame` in `contracts/asyncapi.yaml` | `src/lib/ws.ts::parseFrameSafe` (generated Zod), then `src/store/chat/slices/provider-frames.ts::handleProviderFrame` | An invalid known frame is dropped: no line live. |
 | Replay frame `replay_provider_fallback` | `contracts/components/schemas/ProviderFallbackNote.yaml` and the inline `ProviderFallbackNote` in `contracts/asyncapi.yaml` | `parseFrameSafe`, then the `replay_provider_fallback` case of `handleProviderFrame` | No line after reload. |
-| REST history `Message` | `contracts/components/schemas/Message.yaml` (`unavailable_code`) | `pkg/gateway/history_page_prepare.go::historyWireMessage` (validates against the generated `Message`), then `src/lib/api/sessions.ts` (history projection) | The note becomes the malformed-item placeholder in paged history. |
+| REST history `Message` (also gains `model_not_found`, the approved rider) | `contracts/components/schemas/Message.yaml` (`unavailable_code`) | `pkg/gateway/history_page_prepare.go::historyWireMessage` (validates against the generated `Message`), then `src/lib/api/sessions.ts` (history projection) | The note becomes the malformed-item placeholder in paged history. |
 
 The two inline AsyncAPI copies are maintained by hand next to the component files; no tool is known to keep them in step (❓ Unknown; not checked). Both must change.
 
 **Contract-first order (root `CLAUDE.md`, Hard Constraint #8):**
-1. `architect` fixes the shape (this section): add `request_rejected` to the three enums and the two inline copies; descriptions say "the primary's request was rejected (HTTP 400) and the chain moved to the fallback".
+1. `architect` fixes the shape (this section): add `request_rejected` to the three enums and the two inline copies, and `model_not_found` to the REST `Message` enum (the approved rider); descriptions say "the primary's request was rejected (HTTP 400) and the chain moved to the fallback".
 2. `backend-lead` edits the five places, runs `scripts/gen-contracts.sh`, and commits the spec change with the regenerated `pkg/api/generated/` and `src/lib/api/generated/` in one commit. `make verify-contracts` must pass.
 3. Only then: `backend-lead` changes `fallbackUnavailableCode` and `fallbackNoteText`; `frontend-lead` changes `assembleFallbackNoteMessage`, using the generated types only.
 
@@ -483,17 +484,36 @@ Catalogue checked (`design-system/catalog.json`): the existing domain renderer `
 - **Required runtimes**: Go at least the version in the checked-out `go.mod` `go` directive (no number copied here, because it moves; `go 1.27.4` at the time of grill round 1); live builds use the release-pinned toolchain. Node and npm for the SPA and Playwright.
 - **Required services**: none beyond the gateway.
 - **Network assumptions**: outbound HTTPS to `api.anthropic.com` for UAT rows U1 to U9; to `openrouter.ai` for U10 and U11 only with approval.
-- **Accounts / credentials**: the founder's Anthropic API key for paid UAT, with run-specific approval; an OpenRouter key for U11 with separate approval. Automated tests need no account.
+- **Accounts / credentials**: none for automated tests and unpaid rows (U12, U12b), which use a fixed dummy key against the local stand-in ("Test setups: unpaid and paid"). The founder's Anthropic API key only for paid rows, with run-specific approval; an OpenRouter key for U11 with separate approval.
 
 ## Development Setup
 
 1. Work in the feature worktree on the feature branch (one writer per worktree).
 2. If `pkg/gateway/spa/` is missing, add the SPA embed stub (root `CLAUDE.md`, "SPA embed stub trap").
 3. Run one narrow Go test at a time through the slot runner, with tags `goolm,stdjson` and `CGO_ENABLED=0` (root `CLAUDE.md`, "Build, test, and quality gates"). Never run the full suite locally.
-4. Frontend: `npm run typecheck`, one `npx vitest run <file>` at a time, and one `npx playwright test <x>.spec.ts` at a time.
+4. Frontend: `npm run typecheck`, one `npx vitest run <file>` at a time, and one Playwright spec at a time. Tests 28 and 29 run without any live key through the keyless configuration: `npx playwright test -c playwright.standin.config.ts tests/e2e/reasoning-refusal-fallback.spec.ts` (and the same for the no-fallback spec). See "Test setups: unpaid and paid".
 
 **Expected first-run behaviour**: the new tests fail red on the unchanged code (TDD order).
 **Common first-run failures**: a missing build tag shows as "build constraints exclude all Go files in .../matrix" (not a defect).
+
+## Test setups: unpaid and paid
+
+Two setups exist, and they never share an instance, a credential or a stand-in process. Every row and test names which one it uses.
+
+### Unpaid setup (automated tests 28 and 29; hands-on rows U12 and U12b)
+
+| Requirement | Contract |
+|---|---|
+| Runner | A keyless Playwright configuration, `playwright.standin.config.ts`, written by the test author: **no `globalSetup`** (so neither `tests/e2e/global-setup.ts::preflightCheck` with `requireLiveModelKeys` nor live onboarding runs; precedent: `playwright.design-system.config.ts` has no `globalSetup`), `testMatch` limited to the two stand-in specs. Invocation: `npx playwright test -c playwright.standin.config.ts <spec>`. The two specs stay discoverable by the default configuration too, so CI (which has the keys) runs them like the existing isolated mock-provider specs (`tests/e2e/provider-retry.spec.ts`). |
+| Instance | Automated: an isolated `tests/e2e/fixtures/gateway-process.ts::GatewayProcess` (own data folder, port, admin account and browser context). The test author adds an Anthropic option to its mock path, which today onboards an OpenAI-compatible provider (`::onboardAndLogin`). Hands-on: a standing UAT instance with a fresh data folder, built from the exact candidate. |
+| Credentials | A fixed dummy key only (for example `standin-dummy-key`, like the existing `MOCK_PROVIDER_KEY`). No real key is ever entered in this setup. |
+| Onboarding order | Start the stand-in **first**. Then onboard provider `anthropic` with the dummy key and `endpoint` = the stand-in URL (`POST /api/v1/onboarding/complete` with `provider.endpoint`, the `OnboardingProviderApiKey.endpoint` field the existing mock path already uses). The key check then probes the stand-in (`GET {endpoint}/v1/models`, `pkg/providers/validate.go`), which answers with the main and fallback model ids. Then set the agent's fallback model to the stand-in's fallback model id through the agent settings. Loopback endpoints are accepted the same way the existing mock gateways' are (🔶 Inferred from the working mock path; mechanism not re-read). |
+| Network | Unpaid stand-in modes open no outbound connection at all; the stand-in refuses to start a forwarding mode without the paid flags below. |
+| Trigger arming | The stand-in starts **disarmed**. Setup traffic (the key probe and anything before arming) never triggers a fault and is marked `armed=false` in its log. The tester or test calls `POST /__standin/reset`, then `POST /__standin/arm`, immediately before the target turn. |
+
+### Paid setup (U1 to U9, U11, U13; each run separately approved)
+
+A separate instance with a fresh data folder, onboarded with the founder's Anthropic key, with the founder's approval receipt for that run recorded before onboarding. U11 and U13 additionally start the stand-in in its forwarding mode, which requires `--forward https://api.anthropic.com` and `--paid-approved <receipt id>`; it forwards every request, including the key probe, with the caller's key, and injects only when armed. An unpaid instance is never switched to paid, or the reverse.
 
 ## Tech Stack
 
@@ -670,6 +690,8 @@ Catalogue checked (`design-system/catalog.json`): the existing domain renderer `
 - **When** relief, before request k, first removes the notes (pre-relief cleanup), then evicts history as it does today, down to 20 entries
 - **Then** one boundary with cause "relief" is recorded
 - **And** request k carries the notes once each, at the end, and no reasoning from before the relief
+- **And** the breadcrumb and the relief notice in the system field differ from the baseline, and **no** `replay_undeclared_change` line is logged (they are in the `relief` scope)
+- **And** the instruction blocks of the system field are byte-identical to the baseline
 - **And** the steering message is delivered exactly once
 - **And** request k+1 carries the reasoning of reply k
 
@@ -938,7 +960,9 @@ Catalogue checked (`design-system/catalog.json`): the existing domain renderer `
 
 | legitimate | injected | cause | part |
 |---|---|---|---|
-| a tool loaded via ToolSearch | the system prompt regenerated with a new timestamp | tools | system |
+| a tool loaded via ToolSearch | an instruction block regenerated with a new timestamp | tools | instructions |
+| relief (breadcrumb and relief notice change legitimately) | an instruction block regenerated with a new timestamp | relief | instructions |
+| a tool loaded via ToolSearch | the relief notice changed without any relief | tools | projections |
 | relief | a description of an already-present tool changed | relief | tools |
 | a tool loaded via ToolSearch | a description of an already-present tool changed | tools | tools |
 
@@ -962,6 +986,15 @@ Catalogue checked (`design-system/catalog.json`): the existing domain renderer `
 - **Given** a built request in which every block at a position with no pending tool call is a thinking block or an empty text block, with no system prompt and no tools
 - **When** cache markers are placed
 - **Then** no marker is placed at all, and the request is still sent
+
+#### Scenario S-47: Live cache reuse within a turn (approved paid run only)
+**Traces to**: User Story 8, Acceptance Scenario 3
+**Category**: Happy Path
+**Scope**: live acceptance only (U9, SC-007); no automated or fake cache-savings assertion substitutes for it.
+- **Given** the paid setup with U9's prerequisites recorded as met (prefix above the model's minimum cacheable length, the first send wrote the cache, same route, model and tools, sends under 5 minutes apart, no boundary)
+- **When** the turn's later sends complete
+- **Then** each send whose previous send wrote the cache reports `cache_read > 0` in its `llm_usage` line
+- **And** if any prerequisite is not met, the result is "not demonstrated", never PASS
 
 #### Scenario S-43: Technical detail depends on Verbose chat at delivery
 **Traces to**: User Story 12, Acceptance Scenarios 3 and 4
@@ -1036,9 +1069,9 @@ Tests that assert note or instruction content compare bytes **between requests**
 | 8 | `anthropic/TestContinuationGuard_OpenToolCallOnly` | Unit | S-15, S-20, S-41 | Preserved models: only the open tool call counts; an open call whose reply has no sendable reasoning withholds the setting under explicit effort only |
 | 9 | `anthropic/TestLeaveOutReported` | Unit | S-15, S-20, S-41 | Withheld or off reports the left-out count; zero carried blocks reports nothing |
 | 10 | `anthropic/TestMarkCache_TailPlacement` (table) | Unit | S-29, S-30, S-42 | Supported non-empty block only; thinking before an open call; empty text; no eligible block; marker count by lifetime and by presence of system and tools |
-| 11 | `agent/TestTurnNotes_Lifecycle` (table) | Unit | S-07, S-08, S-11, S-45 | Clock, scratchpad, goal-authoring rubric (registration success, failed registration, narrowing escape, no goal) and manifest (first eligible request only) |
+| 11 | `agent/TestTurnNotes_Lifecycle` (table) | Unit | S-07, S-08, S-11, S-45 | Exact clock-note counts under a controlled clock (the only exact clock proof; U4 is a live sanity check), scratchpad, goal-authoring rubric (registration success, failed registration, narrowing escape, no goal) and manifest (first eligible request only) |
 | 12 | `agent/TestReplayStamp_Eligibility` | Unit | S-12, S-13 | Generation rules; history shrink; request/reply timeline |
-| 13 | `agent/TestAttemptCheck_DeclaredVsUndeclared` | Unit | S-16, S-17, S-19, S-40 | Classification by cause scope; log level; `alongside` field |
+| 13 | `agent/TestAttemptCheck_DeclaredVsUndeclared` | Unit | S-13, S-16, S-17, S-19, S-40 | Classification by cause scope, with instruction and projection blocks compared separately; relief changing only projections is not undeclared; log level; `alongside` field |
 | 14 | `agent/TestAdmission_EditedReplyNotReplayable` | Unit | S-20 | Redaction and elision make the whole reply ineligible; no unredacted copy retained |
 | 15 | `agent/TestInstructionsFrozenPerSeries` | Unit | S-10 | Bytes equal within a series; `instruction_renders` = 1 |
 | 16 | `agent/TestReplayIntegration_SixSteps` | Integration | S-01, S-02, S-03 | Oracle retention over HTTP bodies; steering delivered once |
@@ -1059,8 +1092,9 @@ Tests that assert note or instruction content compare bytes **between requests**
 | 31 | `agent/TestReplayIntegration_EveryActualSend` | Integration | S-18 | Effort rejection → resend → fallback with a PDF and a request-size limit: every actual HTTP send captured; checked form equals sent body; preparation before check; failed attempts never baseline; size measurements produce no send, no line and no state change |
 | 32 | `agent/TestReplayIntegration_CompoundChanges` (table) | Integration | S-40 | Each S-40 row: boundary line plus undeclared line with the right `part` and `alongside` |
 | 33 | `agent/TestFallbackNote_RequestRejected` | Unit | S-21, S-39 | `fallbackUnavailableCode` precedence (bad model, retired, 400 rejection, other) and the saved sentence |
-| 34 | `gateway/TestHistoryWireMessage_ProviderFallbackCodes` (table) | Unit | S-44 | A raw saved note with each code goes through `historyWireMessage`: `request_rejected` accepted, not a placeholder; `model_not_found` row marked [rider] |
+| 34 | `gateway/TestHistoryWireMessage_ProviderFallbackCodes` (table) | Unit | S-39, S-44 | A raw saved note with each code goes through `historyWireMessage`: `request_rejected` and `model_not_found` (rider) accepted, not a placeholder; an unknown code still becomes the placeholder |
 | 35 | `src/lib/ws.provider-fallback-codes.test.ts` and `src/lib/api/sessions.history-provider-fallback.test.ts` | Unit (Vitest) | S-44 | Raw JSON (not pre-typed objects) through `parseFrameSafe` for both frames, and a raw REST page through the history projection, each yielding the line once |
+| 36 | Live acceptance U9 (approved paid run; not an automated test) | UAT | S-47 | Real `llm_usage` cache reads under the recorded prerequisites; no fake substitute |
 
 ### Test datasets
 
@@ -1145,7 +1179,10 @@ Tests that assert note or instruction content compare bytes **between requests**
 
 | # | Input | Boundary type | Expected | Traces to |
 |---|---|---|---|---|
-| 1 | Tool load + system timestamp change | Cross-part | `tools` boundary + undeclared `system` | S-40 |
+| 1 | Tool load + instruction timestamp change | Cross-part | `tools` boundary + undeclared `instructions` | S-40 |
+| 1a | Relief alone, breadcrumb and relief notice change | In scope | `relief` boundary; **no** undeclared | S-13 |
+| 1b | Relief + instruction timestamp change | Cross-part | `relief` boundary + undeclared `instructions` | S-40 |
+| 1c | Tool load + relief notice change without relief | Out of scope | `tools` boundary + undeclared `projections` | S-40 |
 | 2 | Relief + changed description of an existing tool | Cross-part | `relief` boundary + undeclared `tools` | S-40 |
 | 3 | Tool load + changed description of another existing tool | Same part, outside scope | `tools` boundary + undeclared `tools` | S-40 |
 | 4 | Tool load + relief | Two declared | two boundary lines; generation rises once; no undeclared | S-12, S-40 |
@@ -1167,7 +1204,7 @@ Tests that assert note or instruction content compare bytes **between requests**
 | # | Input | Boundary type | Expected | Traces to |
 |---|---|---|---|---|
 | 1 | `request_rejected` through live, replay and REST history | New value | accepted on all three; one line each | S-44 |
-| 2 | `model_not_found` through REST history | Existing gap [rider] | accepted only if the rider is confirmed | S-44 |
+| 2 | `model_not_found` through REST history | Existing gap, fixed by the rider | accepted, not a placeholder | S-39, S-44 |
 | 3 | Model names of 60 characters at 320 pixels | Long text | wraps, no horizontal scroll | S-46 |
 | 4 | Verbose on before delivery | Detail present | disclosure shown | S-38 |
 | 5 | Verbose off at delivery, on later | Detail absent | no disclosure for that failure | S-43 |
@@ -1198,14 +1235,14 @@ Tests that assert note or instruction content compare bytes **between requests**
 | FR-005 | A block left out once MUST NOT be sent again in the same turn. | D2, D8 |
 | FR-006 | Each turn note (clock, scratchpad, goal-authoring rubric, manifest) MUST follow its row of the US-2 lifecycle table exactly: the goal-authoring rubric uses the `goalTurnRecordState` predicate (active goal with no criteria yet); the manifest appears once, at the first eligible request, and is not re-sent on a mid-turn load. Copies already sent MUST NOT be rewritten or removed during ordinary operation. | D3 (with erratum) |
 | FR-007 | Notes MUST NOT be written to the session store. | D3 |
-| FR-008 | The instruction content MUST be rendered once per turn and reused byte for byte, including after a boundary. | D4 |
+| FR-008 | The instruction content MUST be rendered once per turn and reused byte for byte, including after a boundary. The history projections (breadcrumb, relief notice) are not instruction content and MAY change only under a `relief` or `rebuild` boundary. | D4 |
 | FR-009 | At a relief boundary, the pre-relief cleanup MUST remove only notes; ordinary relief eviction then runs unchanged; the notes MUST be reseeded once each. Steering and continuation controls MUST stay protected. | D3 |
 | FR-010 | Each reply MUST be stored once in received order as the single authority for replay; replies MUST be sent back in that order. | D5 |
 | FR-011 | A reply changed by admission (redaction, elision) MUST NOT have any of its reasoning sent, and no unredacted or full-length copy of its arguments may be kept. | D5 |
 | FR-012 | Every actual send (plain, effort resend, fallback candidate) MUST be checked after its own preparation and before sending, and the sent body MUST equal the checked form. A body built only to measure size is not a send. | D6 |
 | FR-013 | The comparison baseline MUST be the attempt that produced the newest eligible reply; a rejected, errored or cancelled attempt MUST NOT become the baseline. | D6 |
 | FR-014 | A declared rewrite MUST record one boundary per cause at warn level. A cause excuses only the parts in its scope (cause-scope table). | D6, D11 |
-| FR-015 | Any difference outside the scope of the declared causes, including one in the same attempt as a legitimate boundary, MUST leave out earlier reasoning, still send the request, and log `replay_undeclared_change` at error level with `part` and `alongside`. The system prompt is in no cause's scope. | D6 |
+| FR-015 | Any difference outside the scope of the declared causes, including one in the same attempt as a legitimate boundary, MUST leave out earlier reasoning, still send the request, and log `replay_undeclared_change` at error level with `part` and `alongside`. The instruction blocks of the system field are in no cause's scope; the projection blocks are in the scope of `relief` and `rebuild` only. | D4, D6 |
 | FR-016 | Native requests to preserved-thinking models carrying reasoning MUST use explicit `"error"` mode with the beta header, and MUST NEVER use `"drop_block"`. | D7, FD-2 |
 | FR-017 | A reasoning refusal MUST be classified separately, MUST NOT be treated as an effort rejection, MUST end eligibility of current reasoning, and MUST enter the configured fallback chain. | D7, FD-2, FD-5 |
 | FR-018 | After a refusal, the existing fallback frame and saved note MUST be produced; with no candidate able to answer, the existing `provider_request_rejected` outcome MUST be shown. | D7 |
@@ -1236,7 +1273,7 @@ Tests that assert note or instruction content compare bytes **between requests**
 - **SC-006**: Zero log lines contain prompt text, a signature, tool arguments or raw provider error bodies (scanned in test 23).
 - **SC-007**: U9: with its prerequisites recorded as met, `llm_usage cache_read` is above zero on each send whose previous send wrote the cache with no boundary between them.
 - **SC-008**: docs-verifier reports zero FALSE claims on the updated pages.
-- **SC-009**: U13: within one turn, main → fallback → main on two native Claude models, with zero `replay_boundary` lines, zero 400 responses, and the return send's `sent` equal to the sum of `returned` over the earlier sends.
+- **SC-009**: U13: within one turn, main (1, 1) → injected 400 at (2, 1) → fallback (2, 2) → main (3, 1) on two native Claude models, with zero `replay_boundary` lines, exactly one 400 in the turn (the injected one, identified in the proxy log) and zero 400 responses originating from Anthropic, and the `sent` of (3, 1) equal to the sum of `returned` over the earlier `ok` sends.
 
 ## Traceability Matrix (ADR decision → requirement → scenario → test → UAT row)
 
@@ -1262,7 +1299,7 @@ Tests that assert note or instruction content compare bytes **between requests**
 | D8 | FR-019 | US-3 | S-15 | 8, 9, 17 | U3 |
 | D9 | FR-020 | US-7 | S-26, S-27 | 3, 21 | U10, U13 |
 | D9 | FR-021 | US-7 | S-28 | 30 | U11 |
-| D10 | FR-022 | US-8 | S-29, S-30, S-42 | 10 | U9 |
+| D10 | FR-022 | US-8 | S-29, S-30, S-42, S-47 | 10, 36 | U9 |
 | D13 | FR-023 | US-9 | S-14, S-18, S-31, S-32 | 23, 31 | U1 to U9 (evidence lines) |
 | D7 | FR-024 | US-10, US-11 | S-33, S-34, S-35, S-36, S-37 | 25, 26, 28 | U12 |
 | D7 | FR-025 | US-12 | S-23, S-38 | 29 | U12 |
@@ -1276,7 +1313,7 @@ Tests that assert note or instruction content compare bytes **between requests**
 | DoD | FR-033 | US-10, US-13 | S-46 | 28 | U12 (e) |
 | D3, D13 | FR-034 | US-2, US-9 | S-31 | 23 | U2, U4, U5 |
 
-Completeness check: every FR has at least one scenario and one test. Every scenario S-01 to S-46 appears in at least one row.
+Completeness check: every FR has at least one scenario and one test. Every scenario S-01 to S-47 appears in at least one row.
 
 ---
 
@@ -1297,31 +1334,32 @@ Delivery is reported in two separate lines: "code correct and tested", and "reac
 ## Spec-time UAT rows (hands-on, exact candidate commit)
 
 **Common setup (every row):**
-1. Build the exact candidate commit and start a standing UAT instance with `OMNIPUS_LOG_LEVEL=info`. Record the commit SHA. Paid rows (U1 to U9, U11, U13) also record the founder's approval receipt for that run; no paid route is implied by this spec.
-2. Agent "UAT Append-only": provider `anthropic` with the founder's key, model `claude-sonnet-5-5` (a second run on `claude-opus-5-5` where a row says so). Reasoning effort set to an explicit level other than Off, unless the row says "default effort". Fallback models only where the row says so.
-3. Tools, checked in the agent's Tools panel before the run: `read_file` is available from turn start (it is an always-sent tool, `pkg/tools/manifest.go`); `bash` is set to **Ask** for this agent and its "Never auto-approve" switch is on, so every `bash` step waits for the tester's approval. These approval prompts are the **synchronization points** used by U4 to U6.
+1. Use the setup the row names ("Test setups: unpaid and paid"). Build the exact candidate commit, start the instance with `OMNIPUS_LOG_LEVEL=info`, and record the commit SHA. Paid rows (U1 to U9, U11, U13) record the founder's approval receipt for that run before onboarding; no paid route is implied by this spec. Unpaid rows (U12, U12b) use only the dummy key and the stand-in.
+2. Agent "UAT Append-only". Paid: provider `anthropic` with the founder's key, model `claude-sonnet-5-5` (a second run on `claude-opus-5-5` where a row says so). Unpaid: provider `anthropic` with the dummy key and the stand-in's model ids. Reasoning effort set to an explicit level other than Off, unless the row says "default effort". Fallback models only where the row says so.
+3. Tools, checked in the agent's Tools panel before the run: `read_file` is available from turn start (it is an always-sent tool, `pkg/tools/manifest.go`); `bash` is set to **Ask** for this agent and its "Never auto-approve" switch is on, so every `bash` step waits for the tester's approval. These approval prompts are the **synchronization points** used by U5 and U6. They are not clock evidence.
 4. The workspace holds files `a.txt` to `f.txt`, one line each, and for U7 the seed files named there.
 5. Evidence: a screenshot with the workspace and agent visible, plus an extract of the named log lines from `$OMNIPUS_HOME/logs/gateway.log` (they carry no prompt text). Setup receipts are kept apart from the product verdict.
 6. Tester and validator use separate instances and accounts and do not confer before ruling (root `CLAUDE.md`, "Hands-on pipeline").
-7. **Browser stand-in** (U12, U12b) and **fault proxy** (U11, U13): `node tests/e2e/fixtures/anthropic-standin-provider.mjs --port <p> --mode <mode>`, the instance's `anthropic` provider `api_base` pointed at it (Ambiguity 7). Its request log (`GET /__standin/log`) is part of the evidence.
-8. A row whose evidence is incomplete, or whose preconditions did not hold (for example no reasoning returned), is "not demonstrated", never PASS.
+7. Rows that use the stand-in or the forwarding proxy finish setup first (onboarding, agent settings, fallback configuration), then call `POST /__standin/reset` and `POST /__standin/arm` immediately before the target turn. Requests before arming, including the key probe, never count. The stand-in log is part of the evidence.
+8. Sends are identified by `(iteration, attempt)` from `thinking_replay`, never by a running "send number".
+9. A row whose evidence is incomplete, or whose preconditions did not hold (for example no reasoning returned), is "not demonstrated", never PASS.
 
 | Row | Steps | PASS when |
 |---|---|---|
 | U1 | New chat. Send: "Read a.txt, b.txt, c.txt, d.txt, e.txt and f.txt one at a time with separate read_file calls, waiting for each result before the next, then tell me all six lines." Repeat in a new chat on Opus 5.5. | SC-003: at least 6 sequential `thinking_replay` lines with `outcome=ok` in the turn; `returned > 0` on at least one send before the last; at each send, `sent` equals the sum of `returned` over the earlier sends of the turn. The answer lists the six lines. Zero `replay_boundary`, zero `replay_undeclared_change`, no fallback line, no 400 in the log. |
 | U2 | In the U1 chat, send U1's prompt twice more, as two further turns. | Each turn meets U1's PASS. The first `thinking_replay` of each new turn shows `sent=0` and `notes_other_series=0`; every `thinking_replay` of the run shows `notes_other_series=0`; each `replay_turn_summary` shows `instruction_renders=1`. |
 | U3 | New chat. Precondition: `list_skills` is Allow for this agent and is not an always-sent tool (it is loaded on demand). Send: "Use ToolSearch to load the list_skills tool, call it once, then read a.txt and b.txt with separate read_file calls." Run once with explicit effort and once with default effort. | In each run: exactly one `replay_boundary cause=tools`; a `ToolSearch` call is visible in the chat before the `list_skills` call; on the two read sends after the boundary, `returned > 0` on the first, and `sent` equals the blocks returned since the boundary; zero undeclared; no 400. |
-| U4 | New chat. Send: "Run `cat a.txt` with bash, then `cat b.txt`, then `cat c.txt`, one command per step." Approve the first prompt at once. Wait at the second prompt until the system clock's minute changes, then approve. Approve the third prompt within the same minute. Record the clock time of each approval. | `replay_turn_summary.notes_added_clock` = 1 + the number of minute changes between consecutive sends, computed from the recorded approval times (expected 2). Each `thinking_replay.notes_clock` equals the number added so far. Zero boundaries, zero undeclared. |
+| U4 | Paid setup. New chat. Send: "Run `sleep 70; cat a.txt` with bash, then `sleep 70; cat b.txt`, then `cat c.txt`, one command per step." Approve each prompt when it appears. | Live sanity only; the exact clock-note count is proven by the controlled-clock automated test 11, not here. PASS: the log times of the turn's first and last `thinking_replay` lines are at least 3 minutes apart; `replay_turn_summary.notes_added_clock` is at least 2 and at most the number of sends; across consecutive sends `notes_clock` never decreases and rises by at most 1; zero boundaries, zero undeclared. |
 | U5 | New chat. Send U4's prompt. At the approval prompt for `cat c.txt`, before approving, type "Also count the characters of each line." and send it; then approve. | The final answer includes the character counts; the steering text appears once in the chat; `replay_turn_summary.steering_delivered=1`; zero boundaries; `sent` keeps growing across the sends after the steering. |
 | U6 | New chat. Send: "Run `sleep 20; cat c.txt` with bash, then `cat d.txt`." (a) Approve the first prompt and press Stop once while the sleep is running. (b) New chat, same prompt; approve, and press Stop twice while the sleep is running. | (a) The running command finishes or is shown as stopped; no tool card is created after the Stop press (the `cat d.txt` prompt never appears); a final summary arrives; one `replay_boundary cause=graceful_stop`. (b) The turn ends in the stopped state, with no fallback line and no further send in the log. |
 | U7 | Agent with `context_window_override` set to the value recorded in the UAT runbook (owner: the implementing backend lead, who calibrates it before UAT so that the seed below triggers exactly one relief), and the default tool-result share. Seed files `big1.txt` to `big3.txt` of the sizes in the runbook. Send: "Read big1.txt, big2.txt and big3.txt one at a time, then read a.txt and b.txt, then summarise." While the second read runs, send the steering message "Also say which file was longest." | Exactly one `replay_boundary cause=relief`; the `messages` field of `thinking_replay` drops at the send after it (history actually shrank); the steering message is answered once (`steering_delivered=1`); on the two sends after the boundary, `sent` equals the blocks returned since the boundary; zero undeclared. Zero or two relief boundaries: "not demonstrated"; recalibrate and rerun. |
 | U8 | Run U1. Restart the gateway between turns. Send U1's prompt again in the same chat. | The new turn completes; its first `thinking_replay` shows `sent=0`; no refusal. This is between-turn restart evidence only, not interrupted-turn evidence. |
 | U9 | Run U1 on a prompt whose system prompt and tools exceed the model's minimum cacheable length (taken from Anthropic's prompt-caching page at run time and recorded), with sends under 5 minutes apart, the same model, route and tools, and no boundary. | The first send's `llm_usage` shows `cache_write > 0` (the cache was written); every later send whose previous send wrote the cache shows `cache_read > 0`. Any precondition not met: "not demonstrated". No growth-per-step claim. |
 | U10 | Non-Anthropic regression. Default: automated with the scripted provider. A paid live route runs only with the founder's approval receipt for that run; DeepSeek additionally needs explicit consent. | Automated: test 21 green on the candidate. Live (only if approved): one tool turn completes, with no native reasoning sent to that route. |
-| U11 | OpenRouter acceptance, paid, separately approved (FD-4). (a) Agent on OpenRouter's Claude Sonnet 5.5 model (exact id from the OpenRouter model list at run time, recorded); run U1's prompt. (b) Native Sonnet 5.5 as main and the OpenRouter model as fallback; the fault proxy in `inject-400` mode rejects the main model's second send with a non-binding 400; run U1's prompt once with explicit effort and once with default effort. (c) Outside the product, a scripted probe sends one captured OpenRouter conversation twice: verbatim, then with the system prompt changed. | (a) Each later send's captured request carries the earlier sends' reasoning details; zero errors. (b) Native → OpenRouter → native happens within the turn: the proxy log shows the injected 400, the fallback answers send 2, and send 3 goes back to native. Explicit effort: send 3 shows one `replay_boundary cause=reasoning_left_out` and no 400 from Anthropic. Default effort: send 3 shows no boundary; if Anthropic returns a 400 there, the fallback line appears (never silent) and the result is recorded as evidence for Ambiguity 4, not PASS. One fallback line per run. (c) Verbatim succeeds, and the changed one is refused or reports a drop. If (c) shows no check at all, the result is "OpenRouter: not applicable", not PASS. The documentation claims OpenRouter coverage only after PASS. |
-| U12 | Unpaid. Browser stand-in in `refuse-main` mode (refuses every main-model request that carries reasoning with the documented binding 400; serves the fallback model normally). Fallback model configured. (a) Send U1's prompt. (b) Reload the page. (c) Remove the fallback model; switch Verbose chat **on**; send the prompt again. (d) Switch Verbose chat **off**; send the prompt again; after the message arrives switch Verbose on; then reload. (e) At a 320-pixel window width, with focus in the composer, repeat (a) in a new chat. | (a) "Answered by the Fallback model (X) because Y rejected the request." appears live, once; the answer appears once; one `replay_boundary cause=binding_rejected`. (b) After the reload, the same line once, in the same place. (c) "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Open Verbose chat for technical details." with a "Technical details" disclosure that opens by keyboard; restore the fallback and a second message completes. (d) The message shows no technical detail, neither after switching Verbose on nor after the reload, and nothing broken in its place. (e) Focus stays in the composer; the line wraps with no horizontal scrolling. |
-| U12b | Unpaid, mandatory (FD-6). (a) As U12 (a). Then send short messages (stand-in `healthy` mode) until the line is no longer in the first loaded page of history (the tester confirms the line is absent after reopening the chat until scrolling back loads an earlier page); reopen the chat and scroll back to it. (b) New chat with the stand-in in `rate-limit-main` mode (main model answers 429); send a message. | (a) The line reads "Answered by the Fallback model (X) because Y rejected the request." live, after reopening, and when loaded by scrolling back, once each time, and never as a placeholder. (b) The line reads "… because Y was unavailable." (unchanged wording for other causes). |
-| U13 | Paid, separately approved. Native Sonnet 5.5 main, native Opus 5.5 fallback, explicit effort. Fault proxy in `inject-400` mode rejects the main model's second send with a non-binding 400 (no cooldown follows a 400). Run U1's prompt. | SC-009: send 2 goes to the fallback and send 3 back to the main model within the turn (proxy log and `thinking_replay.model`); zero `replay_boundary`; zero 400 from Anthropic (the injected one is identified in the proxy log); send 3's `sent` equals the sum of `returned` over the earlier sends; one fallback line reading "… because Y rejected the request." |
+| U11 | Paid setup, separately approved (FD-4). (a) Agent on OpenRouter's Claude Sonnet 5.5 model (exact id from the OpenRouter model list at run time, recorded); run U1's prompt. (b) Native Sonnet 5.5 as main through the forwarding proxy, the OpenRouter model as fallback. After setup, reset and arm `forward-inject-400` with `--nth 2`; run U1's prompt once with explicit effort; reset, re-arm and run it again in a new chat with default effort. (c) Outside the product, a scripted probe sends one captured OpenRouter conversation twice: verbatim, then with the system prompt changed. | (a) Each later send's captured request carries the earlier sends' reasoning details; zero errors. (b) In each run the sends are: (iteration 1, attempt 1) native, `ok`; (2, 1) native, `rejected`, marked injected in the proxy log; (2, 2) OpenRouter fallback, `ok`; (3, 1) native again. Explicit effort: (3, 1) is preceded by one `replay_boundary cause=reasoning_left_out` and gets no 400 from Anthropic. Default effort: no boundary at (3, 1); if Anthropic returns a 400 there, the fallback line appears (never silent) and the result is recorded as evidence for Ambiguity 4, not PASS. One fallback line per run. (c) Verbatim succeeds, and the changed one is refused or reports a drop. If (c) shows no check at all, the result is "OpenRouter: not applicable", not PASS. The documentation claims OpenRouter coverage only after PASS. |
+| U12 | Unpaid setup; stand-in in `refuse-main-once`; agent fallback set to the stand-in's fallback model. Each subcase starts in a new chat, after `reset` and `arm`, from the stated state. (a) Fallback configured: send "Read a.txt and tell me its line." (b) Reload the page after (a). (c) New state: remove the agent's fallback model and confirm it is gone in the agent settings; switch Verbose chat **on**; send the same message. Then, with the stand-in reset and not re-armed, send "Hello." (d) New state, independent of (c): fallback removed (confirm in the agent settings), Verbose chat **off**; send the same message; after the message arrives, switch Verbose chat on; then reload. (e) New state: fallback configured again; window 320 pixels wide; focus in the composer; send the same message. | (a) Stand-in log: exactly one refusal and one fallback request. "Answered by the Fallback model (X) because Y rejected the request." appears live, once; the answer appears once; exactly one `replay_boundary cause=binding_rejected`. (b) The same line once, in the same place. (c) The rejected-request message "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Open Verbose chat for technical details." actually arrives (stand-in log: one refusal, no fallback request) with a "Technical details" disclosure that opens by keyboard; "Hello." then completes normally. (d) The rejected-request message actually arrives (stand-in log: one refusal, no fallback request); it shows no technical detail, neither after switching Verbose on nor after the reload, and nothing broken in its place. (e) As (a), and focus stays in the composer and the line wraps with no horizontal scrolling. |
+| U12b | Unpaid setup, mandatory (FD-6). (a) As U12 (a). Then reset the stand-in (now `healthy` behaviour, unarmed) and send short messages until the line is no longer in the first loaded page of history (the tester confirms the line is absent after reopening the chat until scrolling back loads an earlier page); reopen the chat and scroll back to it. (b) New chat, stand-in switched to `rate-limit-main` and armed; send a message. | (a) The line reads "Answered by the Fallback model (X) because Y rejected the request." live, after reopening, and when loaded by scrolling back, once each time, and never as a placeholder. (b) The line reads "… because Y was unavailable." (unchanged wording for other causes). |
+| U13 | Paid setup, separately approved. Native Sonnet 5.5 main through the forwarding proxy, native Opus 5.5 fallback, explicit effort. After setup, reset and arm `forward-inject-400` with `--nth 2` (a 400 does not cool the main model down). Run U1's prompt. | SC-009. Sends: (iteration 1, attempt 1) main, `ok`; (2, 1) main, `rejected`, marked injected in the proxy log; (2, 2) fallback, `ok`; (3, 1) main again. Zero `replay_boundary`; exactly one 400 in the turn, the injected one, and no 400 from Anthropic; the `sent` of (3, 1) equals the sum of `returned` over the earlier `ok` sends; one fallback line reading "… because Y rejected the request." |
 
 ---
 
@@ -1350,7 +1388,7 @@ Delivery is reported in two separate lines: "code correct and tested", and "reac
 | 4 | Whether the real API accepts (i) the explicit-effort request with the thinking setting withheld, and (ii) the default-effort request that sends earlier reasoning while the open tool call's reply has none | Assume always | ❓ Unknown. Evidence: U3 (both efforts, after a tools boundary) and U11 (b) (both efforts, after a non-native fallback reply). A refusal there goes to the fallback with a visible line (FR-017, FD-5) and is recorded as evidence, not PASS; a recurring refusal goes to the founder. |
 | 5 | The hotfix fix round's final refusal classification, effort-resend error precedence, recovered-rejection warning, and the classification symbol for "an HTTP 400 rejection" that FD-6's mapping uses; also that a 400 still does not cool the main model down | Assume they match FR-017 and S-22 | Record the landed SHA; the test author re-reads those parts of the landed code before RED. This spec certifies none of the unfinished round. |
 | 6 | OQ-1 and OQ-2 | — | Resolved: FD-6 and FD-7. |
-| 7 | The runnable stand-in for the browser rows and the fault proxy | Reuse an e2e mock ad hoc | Pinned. One plain-JavaScript module, `tests/e2e/fixtures/anthropic-standin-provider.mjs`, written by the test author before RED. It exports a start function for tests 28 and 29 (in-process, like the other `tests/e2e/fixtures/*-provider.ts` fixtures) and runs from the command line for U11 to U13 (`node … --port <p> --mode <mode>`). It speaks the Anthropic Messages API: JSON for non-streamed calls and the documented server-sent-event sequence for streamed calls. Modes: `healthy` (scripted replies), `refuse-main` (documented binding 400 for main-model requests that carry reasoning), `rate-limit-main` (429 for the main model), `inject-400` (forwards to `https://api.anthropic.com` with the caller's key and answers the main model's Nth send with a non-binding 400; N set by `--nth`, default 2). Control: `POST /__standin/mode`, `POST /__standin/reset`, `GET /__standin/log` (per-request model, mode, outcome; never bodies). It does not enforce the prefix check; retention claims rest only on the Go strict fake. |
+| 7 | The runnable stand-in for the browser rows and the fault proxy | Reuse an e2e mock ad hoc | Pinned. One plain-JavaScript module, `tests/e2e/fixtures/anthropic-standin-provider.mjs`, written by the test author before RED. It exports a start function for tests 28 and 29 (in-process, like the other `tests/e2e/fixtures/*-provider.ts` fixtures) and runs from the command line for U11 to U13 (`node … --port <p> --mode <mode>`). It speaks the Anthropic Messages API: `GET /v1/models` (answers the configured main and fallback model ids; setup traffic, never a trigger), JSON for non-streamed calls and the documented server-sent-event sequence for streamed calls. **Unpaid modes** (no outbound connection): `healthy`; `refuse-main-once` (after arming, the first main-model request that carries reasoning gets the documented binding 400, exactly once); `rate-limit-main` (after arming, every main-model request gets 429 until reset). In unpaid modes replies follow one fixed script: main iteration 1 returns reasoning and one `read_file a.txt` call; main iteration 2 and later return reasoning and a final text; the fallback model always returns a final text with no tool call, so a fallback ends the turn and the refusal count is deterministic. **Paid mode** `forward-inject-400` (only with `--forward https://api.anthropic.com --paid-approved <receipt id>`): forwards everything with the caller's key; after arming, answers the main model's Nth request (`--nth`, default 2, counted from arming) with a non-binding 400 (`invalid_request_error`, message "standin: injected rejection") without forwarding it, then disarms itself. Control: `POST /__standin/reset` (disarms, clears counters), `POST /__standin/arm`, `GET /__standin/log` (per request: sequence, path, model, armed, outcome, injected; never bodies or keys). It does not enforce the prefix check; retention claims rest only on the Go strict fake. |
 
 ## Evaluation Scenarios (Holdout)
 
@@ -1360,7 +1398,7 @@ Delivery is reported in two separate lines: "code correct and tested", and "reac
 - **Happy 2**: a goal-driven turn that widens its tools after step 1. Expected: one tools boundary; the tool summary appears once.
 - **Happy 3**: a 3-turn conversation on Sonnet 5.5 with a long tool loop in each. Expected: no refusals; each turn starts with no earlier reasoning.
 - **Error 1**: a refusal forced by the stand-in with no fallback. Expected: the rejected-request message; the next message works.
-- **Error 2**: a build with a deliberately injected per-request timestamp in the system prompt. Expected: an error-level undeclared line per request, and the test suite fails.
+- **Error 2**: a build with a deliberately injected per-request timestamp in the instruction content. Expected: an error-level undeclared line per request, and the test suite fails.
 - **Edge 1**: a turn that crosses midnight during a long loop. Expected: one clock note at 00:00 and no boundary.
 - **Edge 2**: two browser tabs on the same chat during a refusal fallback. Expected: one line in each tab, once.
 
@@ -1411,3 +1449,17 @@ All 9 MAJOR and 6 MINOR findings and the observation are accepted; none is dispu
 | AQ2 fixtures | Answered A: one pinned runnable stand-in and fault proxy, with modes, streaming and reset controls. | Ambiguity 7; UAT common setup item 7 |
 | Structural: riders | Rider confirmation recorded as Unknown; one rider proposed to team-lead. | Header; "Rider proposal for team-lead" |
 | Docs refinements | Observability correlation and counting, Verbose-first in troubleshooting, scoped security sentence, tools sentence on permissions, `docs/agents.md` cross-reference. | Documentation TODO |
+
+## Review resolution (spec grill round 2, `6e2ae5275`, final)
+
+All five findings are accepted; none is disputed. No founder decision was needed (grill round 2, "Questions for the founder").
+
+| Finding | Change | Section(s) |
+|---|---|---|
+| R2-MAJ-001 freezing the whole system field breaks relief | Restored ADR D4's split: instruction blocks stay byte-identical for the series and are in no cause's scope; the history projections (breadcrumb from `rebuildBreadcrumb`, relief notice from `injectContextReliefNotice` / `refreshNotice`, both lifted into the system field by `buildParams`) may change only under `relief` or `rebuild`. Blocks carry a private kind; `part` now distinguishes `instructions` and `projections`. Relief alone: boundary, no undeclared (S-13, dataset row 1a). Relief plus an instruction change: boundary and undeclared `instructions` (S-40, row 1b). A projection change without relief: undeclared `projections` (S-40, row 1c). | "Declared causes and their scope"; log `part`; FR-008, FR-015; S-13; S-40; dataset "Combined changes"; test 13 |
+| R2-MAJ-002 "unpaid" path needs live keys | New "Test setups: unpaid and paid": keyless `playwright.standin.config.ts` with no `globalSetup` (so no `preflightCheck` / `requireLiveModelKeys` and no live onboarding); isolated instance; dummy key only; stand-in started first and onboarded as provider `anthropic` with `endpoint`, so the key probe (`GET /v1/models`) hits the stand-in; unpaid modes open no outbound connection; the forwarding proxy is a separate paid setup that needs `--forward` and `--paid-approved`. | "Test setups: unpaid and paid"; Prerequisites; Development Setup; UAT common setup 1, 2, 7; Ambiguity 7 |
+| R2-MAJ-003 UAT contradictions | U12: each subcase starts from a stated state in a new chat; (c) and (d) confirm the fallback is removed and assert that the rejected-request message actually arrived; `refuse-main-once` plus a terminating fallback script makes the refusal count exactly one. U11 and U13: sends named by `(iteration, attempt)`. SC-009: exactly the injected 400, zero from Anthropic. Faults are armed only after setup; setup probes never count. U4: approval times are no longer clock evidence; exact clock counts stay in controlled-clock test 11, and U4 is a bounded live sanity check. | U4, U11, U12, U12b, U13; SC-009; UAT common setup 3, 7, 8; Ambiguity 7; test 11 |
+| R2-MIN-001 rider inconsistency | Rider approved by team-lead (2026-12-04); every reference is now unconditional (header, rider section, contract steps and carrier table, test 34, UI/history dataset row 2, S-39). | Header; "Rider: `model_not_found` …"; "Contract and data changes"; test 34; dataset "UI and history" |
+| R2-MIN-002 live cache reuse not in BDD | New S-47 (approved paid run only) traces US-8 AS-3 to U9 and SC-007; test-order row 36 names it as live acceptance, with no fake substitute. | S-47; test 36; matrix FR-022 |
+| ADR addition "not purely factual" | Split into "Dated erratum (factual)" (D3, D10, D5/D11 scope wording) and "Founder amendments, 2026-12-04" (FD-6, FD-7, FD-8, citing the decision record and naming the two statements FD-6 supersedes). The three rows added to the ADR's founder table last round were moved into the amendments; no decision text changed. | ADR header block |
+
