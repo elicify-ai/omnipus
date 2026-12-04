@@ -293,22 +293,6 @@ const pdfJSWorkerPath = pdfJSAssetPathPrefix + "pdf.worker.min.mjs"
 // go blank with nothing naming the cause.
 const officeRenderHostPath = "office-render.html"
 
-// officeRenderContentSecurityPolicy is the host page's own policy (Chief
-// Architect ruling 3 Dec 2026, from A1's frame spike). It is NOT derived from
-// the SPA policy: the page parses untrusted Office files, so it gets nothing
-// it does not need. sandbox allow-scripts keeps the document at an opaque
-// origin even when it is opened directly (no cookies, no storage, no
-// same-origin requests); connect-src 'none' means a file cannot make the page
-// fetch anything; pictures, fonts and media come only from blob:/data: URLs
-// the viewers create from the file itself. frame-ancestors 'self' is the
-// single widening against the SPA's frame-ancestors 'none', and it is scoped
-// to this one path — TestSpaCsp_FrameAncestorsNoneOnEveryOtherPath pins that
-// the exception cannot spread.
-const officeRenderContentSecurityPolicy = "sandbox allow-scripts; default-src 'none'; script-src 'self'; " +
-	"style-src 'self' 'unsafe-inline'; img-src blob: data:; font-src blob: data:; media-src blob: data:; " +
-	"connect-src 'none'; frame-src 'none'; worker-src 'none'; object-src 'none'; base-uri 'none'; " +
-	"form-action 'none'; frame-ancestors 'self'"
-
 // spaAssetsPathPrefix is the folder of Vite's hashed build output.
 const spaAssetsPathPrefix = "assets/"
 
