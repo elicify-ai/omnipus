@@ -33,6 +33,7 @@ import { discardHistoryStaging } from '../history'
 import { settleAllCancelAcks, shownCheckpointFor } from '../stop-checkpoint'
 import { buildMessageFrame, originForTarget, refuseNoChatOpen, sendCommand, submissionForMessage, type Submission } from '@/lib/bound-send'
 import { useDraftStore } from '@/store/chat/drafts'
+import { noteAssertedWorkspaceSend } from '@/lib/asserted-workspace-refusal'
 
 /** Accepted sends request a fresh current window; failures never move a reader. */
 function followAcceptedHistorySend(get: () => ChatStore, sid: string): void {
@@ -206,15 +207,21 @@ function sendTargetOf(submission: Submission | undefined): { rawActiveSessionId:
     const { activeSessionId, activeAgentId } = useSessionStore.getState()
     return { rawActiveSessionId: activeSessionId, activeAgentId, origin: originForTarget(activeSessionId), workspaceId: outboundWorkspaceId(activeSessionId) }
   }
-  // An asserted workspace (Mark & ask, founder Q3 A) replaces the chat's own
-  // when given; the server's workspace check then decides. It is never
-  // swapped for the chat's own id (that would skip the check). Without it,
-  // nothing changes.
-  const asserted = submission.assertedWorkspaceId
-  const workspaceId = asserted !== undefined && asserted.length > 0
-    ? asserted
-    : submission.target === null ? (submission.workspaceId ?? '') : outboundWorkspaceId(submission.target)
+  const workspaceId = assertedWorkspaceOf(submission)
+    ?? (submission.target === null ? (submission.workspaceId ?? '') : outboundWorkspaceId(submission.target))
   return { rawActiveSessionId: submission.target, activeAgentId: submission.agentId, origin: submission.origin, workspaceId }
+}
+
+/**
+ * The workspace a submission asserts to the server (Mark & ask, founder Q3
+ * A), or undefined. When given it replaces the chat's own in
+ * metadata.workspace_id, on the first send and on Retry alike; the server's
+ * workspace check then decides. It is never swapped for the chat's own id
+ * (that would skip the check). Without it, nothing changes.
+ */
+function assertedWorkspaceOf(submission: Submission | undefined): string | undefined {
+  const asserted = submission?.assertedWorkspaceId
+  return asserted !== undefined && asserted.length > 0 ? asserted : undefined
 }
 
 /** #1428 step 2 (spec 4.7, r4): the #1534 checkpoint of the open answer, read without freezing it. */
@@ -364,7 +371,9 @@ function performResendMessage(
     return
   }
 
-  const workspaceId = targetSid === '__pending' ? '' : outboundWorkspaceId(targetSid)
+  // A Retry asserts what the first send asserted (sendTargetOf's rule).
+  const asserted = targetSid === '__pending' ? undefined : assertedWorkspaceOf(submissionForMessage(messageId))
+  const workspaceId = targetSid === '__pending' ? '' : (asserted ?? outboundWorkspaceId(targetSid))
   const payload = buildMessageFrame({
     content,
     session_id: targetSid === '__pending' ? undefined : targetSid,
@@ -388,6 +397,9 @@ function performResendMessage(
     )
     return
   }
+  // The retried asserted send awaits the server's answer again, so a
+  // workspace refusal shows the plain sentence (asserted-workspace-refusal.ts).
+  if (asserted) noteAssertedWorkspaceSend(targetSid, messageId)
   // FR-030/031 (U10b): a Retry that puts a /clear back on the wire arms the
   // same transcript re-read the original send would have (review round 1,
   // F3) — the retry IS the send, so the refresh belongs to it.

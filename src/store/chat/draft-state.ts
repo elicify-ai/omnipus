@@ -31,6 +31,10 @@ export interface Draft { // not-wire-format: client-side draft
   updatedAt: number
   workspaceId: string | null
   recovery?: DraftRecovery
+  /** The workspace recovered Mark & ask text asserts (founder Q3 A, CA
+   *  ruling a): it lives and dies with the draft text, so the next Send of
+   *  that text carries it; a blank box drops it. */
+  assertedWorkspaceId?: string
 }
 
 /**

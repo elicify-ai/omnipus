@@ -89,7 +89,12 @@ export function isDraftEmpty(draft: Draft | undefined): boolean {
 export function updateDraft(key: string, update: (draft: Draft) => Draft): void {
   const k = canonical(key)
   useDraftStore.setState((state) => {
-    const next = update(state.drafts[k] ?? { ...EMPTY_DRAFT, workspaceId: state.newChats[k]?.workspaceId ?? null })
+    let next = update(state.drafts[k] ?? { ...EMPTY_DRAFT, workspaceId: state.newChats[k]?.workspaceId ?? null })
+    // The asserted workspace goes with its text: a blank box drops it.
+    if (next.assertedWorkspaceId !== undefined && next.text.trim() === '') {
+      next = { ...next }
+      delete next.assertedWorkspaceId
+    }
     const drafts = { ...state.drafts }
     if (isDraftEmpty(next)) delete drafts[k]
     else drafts[k] = { ...next, updatedAt: Date.now() }
@@ -159,11 +164,12 @@ function sameFile(a: DraftFile, b: DraftFile): boolean {
 /** Restores input into its origin draft once (spec 4.8, BR-7b). */
 export function restoreIntoDraft(
   key: string,
-  input: { text: string; files: DraftFile[]; libraryPicks: LibraryPick[] },
+  input: { text: string; files: DraftFile[]; libraryPicks: LibraryPick[]; assertedWorkspaceId?: string },
   reason: string | null,
 ): void {
   updateDraft(key, (draft) => ({
     ...draft,
+    ...(input.assertedWorkspaceId ? { assertedWorkspaceId: input.assertedWorkspaceId } : {}),
     text: mergeRestoredText(input.text, draft.text),
     files: [...input.files.filter((file) => !draft.files.some((have) => sameFile(have, file))), ...draft.files],
     libraryPicks: [

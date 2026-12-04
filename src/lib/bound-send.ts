@@ -157,7 +157,7 @@ export function modelChoiceNow(): ModelChoice | undefined {
 }
 
 /** Capture of the open chat for a composer path: the open key's own inputs. */
-export function captureForOpenKey(path: string, key: string, inputs: Pick<SubmissionInputs, 'text' | 'files' | 'libraryPicks'>, navigationSensitive = true): Submission {
+export function captureForOpenKey(path: string, key: string, inputs: Pick<SubmissionInputs, 'text' | 'files' | 'libraryPicks' | 'assertedWorkspaceId'>, navigationSensitive = true): Submission {
   const newChat = isNewChatKey(key) && canonical(key) === key ? useDraftStore.getState().newChats[key] : undefined
   const session = useSessionStore.getState()
   return captureSubmission(path, {
@@ -184,7 +184,14 @@ export function submitDraft(path = 'Composer Send'): boolean {
   }
   const draft = getDraft(key)
   if (draft.text.trim() === '' && draft.files.length === 0) return false
-  const submission = captureForOpenKey(path, key, { text: draft.text, files: draft.files, libraryPicks: draft.libraryPicks })
+  // Recovered Mark & ask text still asserts its file's workspace (CA ruling
+  // a); clearing the text below drops it from the draft.
+  const submission = captureForOpenKey(path, key, {
+    text: draft.text,
+    files: draft.files,
+    libraryPicks: draft.libraryPicks,
+    ...(draft.assertedWorkspaceId ? { assertedWorkspaceId: draft.assertedWorkspaceId } : {}),
+  })
   updateDraft(key, (current) => ({ ...current, text: '', files: [], libraryPicks: [], recovery: undefined }))
   mirrorOpenDraft('submit-clear')
   void sendBound(submission)
@@ -265,15 +272,16 @@ export function currentSendCapability(): SendState {
 function restoreSubmission(sub: Submission, reason: string | null, files?: DraftFile[]): void {
   const key = keyOfOrigin(sub.origin)
   const input = { text: sub.text, files: files ?? [...sub.files], libraryPicks: [...sub.libraryPicks] }
-  restoreIntoDraft(key, input, reason)
+  restoreIntoDraft(key, { ...input, ...(sub.assertedWorkspaceId ? { assertedWorkspaceId: sub.assertedWorkspaceId } : {}) }, reason)
   addUnsentItem({ kind: 'not_sent', key, ...input, reason, agentId: sub.agentId, workspaceId: sub.workspaceId })
   if (canonical(key) === openDraftKey()) mirrorOpenDraft('restore')
 }
 
 /** Unsupported mode: the input stays in its draft, with no recovery line (4.10). */
-function keepInDraft(key: string, text: string, files: DraftFile[] = [], picks: LibraryPick[] = []): void {
+function keepInDraft(key: string, text: string, files: DraftFile[] = [], picks: LibraryPick[] = [], assertedWorkspaceId?: string): void {
   updateDraft(key, (draft) => ({
     ...draft,
+    ...(assertedWorkspaceId ? { assertedWorkspaceId } : {}),
     text: mergeRestoredText(text, draft.text),
     files: [...files, ...draft.files.filter((have) => !files.some((f) => f.id === have.id))],
     libraryPicks: [...picks, ...draft.libraryPicks.filter((have) => !picks.some((p) => p.ref === have.ref))],
@@ -329,7 +337,7 @@ function passGate(sub: Submission): boolean {
   const state = currentSendCapability()
   if (state === 'supported') return true
   if (state === 'unsupported') {
-    keepInDraft(keyOfOrigin(sub.origin), sub.text, [...sub.files], [...sub.libraryPicks])
+    keepInDraft(keyOfOrigin(sub.origin), sub.text, [...sub.files], [...sub.libraryPicks], sub.assertedWorkspaceId)
     return false
   }
   const queued = useChatStore.getState().enqueueOutboundMessage(sub.text, {
@@ -436,7 +444,9 @@ function deliver(sub: Submission, target: string | null, files: DraftFile[]): vo
   }
   const bound = target === sub.target ? sub : Object.freeze({ ...sub, target })
   sentMessages.set(sub.clientMessageId, { submission: bound, files })
-  // Only now does the message go on the wire.
+  // Past every local gate: the chat store now sends it, at once or, while
+  // the chat's turn runs, from its queue afterwards. Either way the record
+  // waits for the server's answer to this message.
   if (target && sub.assertedWorkspaceId) noteAssertedWorkspaceSend(target, sub.clientMessageId)
   useChatStore.getState().sendMessage(sub.text, {
     submission: bound,
