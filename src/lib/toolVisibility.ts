@@ -65,8 +65,8 @@ function paramBool(params: Record<string, unknown> | undefined, key: string): bo
  *   - `ToolSearch` and `Skill`: visible at every detail level, success or
  *     error (notifications spec §12.2 row L6 at Normal, D75 a: every other
  *     tool call shows as a compact line, including calls hidden at Normal
- *     before). The legacy `load_tool` name keeps the older rule below
- *     (hidden on success, forced visible on error).
+ *     before). The legacy `load_tool` name (ToolSearch before ADR-071 D1)
+ *     follows the same rule.
  *   - `delegate`: hidden for every action when verbose chat is off. The
  *     event line carries the story (a `status`/`peek`/`inbox` call produces
  *     no line either — that is the event derivation's job). `isError` is
@@ -84,7 +84,7 @@ function paramBool(params: Record<string, unknown> | undefined, key: string): bo
  * @param params The tool call's arguments, if any.
  * @param verboseChatEnabled When true, every tool call renders — this function short-circuits to `true`.
  * @param isError When true, the call's outcome was an error/denial/failure. Only honored by the
- *   `load_tool` and `show_to_user` cases (see above) — every other case decides visibility from tool+params alone.
+ *   `show_to_user` case (see above) — every other case decides visibility from tool+params alone.
  *   Defaults to `false` so existing call sites that haven't been updated with an outcome signal
  *   keep their current (name/params-only) behavior unchanged.
  */
@@ -103,21 +103,11 @@ export function shouldRenderToolCall(
   switch (tool) {
     // --- Hidden by default: noisy infra with no standalone chat meaning ---
 
-    case 'load_tool':
-      // `load_tool` is the pre-ADR-071-D1 name of ToolSearch, kept here
-      // (mirroring humanizeToolName.ts's EXPLICIT_LABELS entry, FR-015) for
-      // conversation transcripts recorded before the rename. It keeps the
-      // older rule — hidden on success, an error/failure outcome forces
-      // visibility — and was deliberately not moved with ToolSearch to the
-      // landing-2 L6 rule below (that change was scoped to ToolSearch and
-      // Skill only).
-      return isError
-
     case 'show_to_user':
       // chat-links spec FR-018: a successful call's reader-facing surface is
       // the Library opening (or the "Open in Library" notice), not the call
       // chip. A refusal (other workspace, missing file, rate limit, …) has no
-      // other surface, so an error still forces visibility, like load_tool.
+      // other surface, so an error still forces visibility.
       return isError
 
     case 'set_goal':
@@ -132,7 +122,7 @@ export function shouldRenderToolCall(
       // reader-facing meaning). This `false` governs only the RAW call
       // chip's own visibility (GenericToolCall/the Fallback, which a
       // registered dedicated tool UI bypasses entirely) — it does not hide
-      // the card itself. No error exception HERE: unlike load_tool,
+      // the card itself. No error exception HERE: unlike show_to_user,
       // a failed/rejected `set_goal` submission does not bring the RAW call
       // chip back — but it is not invisible either (ADR-082 D9 review S4):
       // the dedicated UI renders a one-line quiet "Goal registration
@@ -182,10 +172,14 @@ export function shouldRenderToolCall(
     // glance these were a deliberate inclusion, not an oversight.
 
     case 'ToolSearch':
+    case 'load_tool':
     case 'Skill':
       // Notifications spec §12.2 row L6, D75 a: at Normal every other tool
-      // call shows as a compact line — including these two, which were
-      // hidden on success before (a failure was already visible).
+      // call shows as a compact line — including these, which were hidden on
+      // success before (a failure was already visible). `load_tool` is the
+      // pre-ADR-071-D1 name of ToolSearch (mirroring humanizeToolName.ts's
+      // EXPLICIT_LABELS entry, FR-015), kept so a transcript recorded before
+      // the rename renders exactly like a new one.
       return true
 
     case 'remember':
