@@ -13,6 +13,9 @@
  *    card has no link unless its result carries a workspace; old saved results
  *    without workspace_id show no link; "Open calendar" follows the same rule,
  *    following the result workspace.
+ *  - Round 2, CA 3ff564f (finding.md Rulings, calendar narrowing): "Open
+ *    calendar" shows ONLY when the card shows a schedule AND the result carries
+ *    a workspace. Not on unscheduled, start (run) or delete cards.
  *  - session-core-spec.md C-TASK-TOOLS: the fixed server result carries the
  *    workspace the task actually belongs to.
  *
@@ -49,6 +52,21 @@ const ARGS_NO_WS = {
 }
 const ARGS_WS1 = { ...ARGS_NO_WS, workspace_id: 'ws_1' }
 
+// Unscheduled calls (round 2, CA 3ff564f): NO trigger — the card shows no
+// schedule, so no "Open calendar" whatever the workspaces say. The args name
+// ws_1 deliberately: an args workspace is not a schedule.
+const ARGS_UNSCHED_CREATE = {
+  title: 'One-off report',
+  prompt: 'Write the one-off report',
+  agent_id: 'agent_mia',
+  workspace_id: 'ws_1',
+}
+const ARGS_UNSCHED_UPDATE = { task_id: 'task_1', title: 'Rename', workspace_id: 'ws_1' }
+// start (run) and delete cards never show a schedule and their arguments never
+// carry a workspace — the result's workspace is the only one in play.
+const ARGS_RUN = { task_id: 'task_1' }
+const ARGS_DELETE = { task_id: 'task_1' }
+
 // The workspace the RESULT carries — deliberately not ws_1 (see header).
 const RESULT_WORKSPACE_ID = 'ws_9'
 const RESULT_TASKS_HREF = `/workspaces/${RESULT_WORKSPACE_ID}/chat?panel=tasks`
@@ -66,10 +84,14 @@ const RESULT_WS9 = JSON.stringify({
 
 const COMPLETE = { type: 'complete' } as const
 
-async function renderCard(args: unknown, result: unknown, opts?: { isError?: boolean }) {
+async function renderCard(
+  args: unknown,
+  result: unknown,
+  opts?: { isError?: boolean; toolName?: 'create_task' | 'update_task' | 'run_task' | 'delete_task' },
+) {
   const node: ReactNode = (
     <TaskToolCardBlock
-      toolName="create_task"
+      toolName={opts?.toolName ?? 'create_task'}
       args={args}
       result={result}
       status={COMPLETE}
@@ -199,5 +221,47 @@ describe('task tool card links follow the result\'s workspace (CA ruling 2026-12
       'href',
       RESULT_TASKS_HREF,
     )
+  })
+
+  // ── Round 2 (CA 3ff564f): "Open calendar" ONLY on a card that shows a
+  // schedule AND whose result carries a workspace — never on unscheduled,
+  // start or delete cards. One test each way. ──
+
+  it('an unscheduled create offers no "Open calendar" even with a result workspace — and keeps "Open tasks" at the result workspace', async () => {
+    // args name ws_1 deliberately: an args workspace is not a schedule.
+    await renderCard(ARGS_UNSCHED_CREATE, RESULT_WS9)
+    const card = screen.getByTestId('task-tool-card')
+    expect(
+      within(card).queryByTestId('task-tool-link-calendar'),
+      'the card shows no schedule, so no "Open calendar" — the args workspace is not a schedule (CA 3ff564f: calendar ONLY when the card shows a schedule AND the result carries a workspace)',
+    ).toBeNull()
+    expect(
+      within(card).getByTestId('task-tool-link-open'),
+      'the result workspace still drives "Open tasks" on the unscheduled card',
+    ).toHaveAttribute('href', RESULT_TASKS_HREF)
+  })
+
+  it('an unscheduled update offers no "Open calendar" even with a result workspace', async () => {
+    await renderCard(ARGS_UNSCHED_UPDATE, RESULT_WS9, { toolName: 'update_task' })
+    expect(
+      screen.queryByTestId('task-tool-link-calendar'),
+      'an unscheduled update card has no schedule ⇒ no "Open calendar" (CA 3ff564f), whatever the args or result workspace say',
+    ).toBeNull()
+  })
+
+  it('a run_task success never offers "Open calendar" (start cards show no schedule)', async () => {
+    await renderCard(ARGS_RUN, RESULT_WS9, { toolName: 'run_task' })
+    expect(
+      screen.queryByTestId('task-tool-link-calendar'),
+      'CA 3ff564f: the calendar link is not on start cards, even when the result carries a workspace',
+    ).toBeNull()
+  })
+
+  it('a delete_task success never offers "Open calendar" (delete cards show no schedule)', async () => {
+    await renderCard(ARGS_DELETE, RESULT_WS9, { toolName: 'delete_task' })
+    expect(
+      screen.queryByTestId('task-tool-link-calendar'),
+      'CA 3ff564f: the calendar link is not on delete cards, even when the result carries a workspace',
+    ).toBeNull()
   })
 })
