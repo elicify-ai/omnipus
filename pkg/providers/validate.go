@@ -1071,25 +1071,15 @@ func validateProbeURL(rawURL string) error {
 	return nil
 }
 
-// cleanProbeURLForLog reduces a probe address to its parsed host — the one
-// part that says where the check went without echoing the raw
-// operator-supplied string (path, userinfo, control characters) into the log.
-// Unparseable or hostless addresses log as "(unparsed)".
-func cleanProbeURLForLog(rawURL string) string {
-	parsed, err := url.Parse(rawURL)
-	if err != nil || parsed.Host == "" {
-		return "(unparsed)"
-	}
-	return parsed.Host
-}
-
 // probeConstructionFailed is the one answer both a refused probe address and
 // a request-construction error return: unreachable, with the detail for
-// server debug only (SEC-16), and a warning whose address field carries the
-// CLEANED host — never the raw operator-supplied value.
-func probeConstructionFailed(rawURL string, err error) probeAnswer {
-	slog.Warn("providers: probe request construction failed",
-		"probe_url", cleanProbeURLForLog(rawURL), "error", err)
+// server debug only (SEC-16), and a fixed-text warning that carries no
+// operator-supplied value.
+func probeConstructionFailed(err error) probeAnswer {
+	// Neither the address nor the parser's error text is logged: both carry the
+	// operator-supplied string (CodeQL go/log-injection). The detail stays in
+	// the answer's raw field for the server-side debug path.
+	slog.Warn("providers: probe request construction failed")
 	return probeAnswer{outcome: OutcomeUnreachable, raw: fmt.Sprintf("request construction: %v", err)}
 }
 
@@ -1106,11 +1096,11 @@ func postProbe(
 	defer cancel()
 
 	if err := validateProbeURL(url); err != nil {
-		return probeConstructionFailed(url, err)
+		return probeConstructionFailed(err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(payload))
 	if err != nil {
-		return probeConstructionFailed(url, err)
+		return probeConstructionFailed(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
