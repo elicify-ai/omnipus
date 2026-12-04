@@ -50,6 +50,27 @@ func suFree(t *testing.T, free int64) *atomic.Int64 {
 	return &calls
 }
 
+// suFreeOnDisk sets the free space to budget minus the bytes of the regular
+// files under dir, read fresh at every admission like a real disk.
+func suFreeOnDisk(t *testing.T, budget int64, dir string) {
+	t.Helper()
+	t.Cleanup(SetFreeBytesForTest(func(string) (int64, error) {
+		var used int64
+		err := filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			info, err := d.Info()
+			if err != nil {
+				return err
+			}
+			used += info.Size()
+			return nil
+		})
+		return budget - used, err
+	}))
+}
+
 func suCode(t *testing.T, err error, code string, kv ...string) {
 	t.Helper()
 	require.Error(t, err)
@@ -141,16 +162,20 @@ func TestLJStageUpload(t *testing.T) {
 		raw, total := suBundle(t)
 		require.Positive(t, total)
 		n := int64(len(raw))
-		suFree(t, n+total+LedgerMarginBytes-1)
+		// The free space is a disk's: the budget minus what the upload has
+		// written, so the copied body is out of it when the extraction asks
+		// (DLJ-20 r3: the body's counted write leaves nothing outstanding).
 		dir := t.TempDir()
+		suFreeOnDisk(t, n+total+LedgerMarginBytes-1, dir)
 		_, err := StageUpload(ctx, bytes.NewReader(raw), dir, StageOptions{ContentLength: n, Ledger: NewDiskLedger(t.TempDir())})
 		suCode(t, err, codeInsufficientDisk)
 		ents, err := os.ReadDir(filepath.Join(dir, StagedPayloadDir))
 		require.NoError(t, err)
 		require.Empty(t, ents, "nothing unpacked")
 
-		suFree(t, n+total+LedgerMarginBytes)
-		_, err = StageUpload(ctx, bytes.NewReader(raw), t.TempDir(), StageOptions{ContentLength: n, Ledger: NewDiskLedger(t.TempDir())})
+		dir = t.TempDir()
+		suFreeOnDisk(t, n+total+LedgerMarginBytes, dir)
+		_, err = StageUpload(ctx, bytes.NewReader(raw), dir, StageOptions{ContentLength: n, Ledger: NewDiskLedger(t.TempDir())})
 		require.NoError(t, err)
 	})
 

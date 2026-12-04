@@ -3,6 +3,7 @@ package omnpkg
 import (
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"strconv"
 	"sync"
@@ -21,18 +22,21 @@ const codeInsufficientDisk = CodeInsufficientDisk
 const LedgerMarginBytes int64 = 1 << 30
 
 // DiskLedger is the one in-process account of disk space promised to uploads
-// and exports on one data folder (spec-large-files-jobs.md r2 DLJ-20, LJ-36):
-// reserved bytes of running operations and retained bytes of files whose
-// removal failed. An admission succeeds only when
-// FreeBytes(dir) - reserved - retained >= request + LedgerMarginBytes, with
-// every sum checked for overflow; admissions are serialised under one mutex.
-// Writers outside Omnipus are not accounted for; a disk-full write error still
-// fails the operation that meets it.
+// and exports on one data folder (spec-large-files-jobs.md r3 DLJ-20, LJ-36,
+// LJ2-07). It holds only outstanding promises: bytes reserved and not yet
+// written or released. An admission succeeds only when
+// FreeBytes(dir) - outstanding >= request + LedgerMarginBytes, with every sum
+// checked for overflow; admissions are serialised under one mutex. FreeBytes
+// is read fresh at each admission, so written bytes are already out of it and
+// are never subtracted again. A failed removal is kept as a retained cleanup
+// row that Sweep retries; its bytes are physical, so it is not part of the
+// arithmetic. Writers outside Omnipus are not accounted for; a disk-full
+// write error still fails the operation that meets it.
 type DiskLedger struct {
-	dir      string
-	mu       sync.Mutex
-	reserved int64
-	retained []*retainedRow
+	dir         string
+	mu          sync.Mutex
+	outstanding int64
+	retained    []*retainedRow
 }
 
 type retainedRow struct {
@@ -44,29 +48,30 @@ type retainedRow struct {
 // folder for the life of the process.
 func NewDiskLedger(dir string) *DiskLedger { return &DiskLedger{dir: dir} }
 
-// Reservation is one operation's share of the ledger.
+// Reservation is one operation's share of the ledger: reserved bytes and the
+// counted writes against them; outstanding = reserved - wrote, never below 0.
 type Reservation struct {
 	l        *DiskLedger
 	bytes    int64
+	wrote    int64
 	released bool
 }
 
-// Reserve admits n more bytes for a new operation, or refuses with
+// Reserve admits n bytes for a new operation, or refuses with
 // insufficient_disk (details.needed_bytes = n + margin, details.free_bytes =
-// what is free after the ledger's own reservations and retained rows).
+// what is free after the ledger's outstanding promises).
 func (l *DiskLedger) Reserve(n int64) (*Reservation, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if err := l.admitLocked(n); err != nil {
 		return nil, err
 	}
-	l.reserved += n
+	l.outstanding += n
 	return &Reservation{l: l, bytes: n}, nil
 }
 
-// Grow admits n more bytes for this reservation (an upload's manifest total
-// after its body; an export whose capture counts grew). A refusal changes
-// nothing.
+// Grow promises n more bytes for this reservation (an upload's manifest
+// total after its body). A refusal changes nothing.
 func (r *Reservation) Grow(n int64) error {
 	l := r.l
 	l.mu.Lock()
@@ -74,28 +79,99 @@ func (r *Reservation) Grow(n int64) error {
 	if r.released {
 		return errors.New("omnpkg: disk ledger: grow after release")
 	}
-	if n > math.MaxInt64-r.bytes {
+	if n < 0 || n > math.MaxInt64-r.bytes {
 		return fmt.Errorf("omnpkg: disk ledger: reservation of %d + %d bytes overflows", r.bytes, n)
 	}
-	if err := l.admitLocked(n); err != nil {
+	return r.raiseLocked(r.bytes + n)
+}
+
+// Ensure raises the reservation to total bytes when it is smaller, through a
+// new admission for the shortfall only; a total within the reservation needs
+// no admission (a capture drawing from the run's estimate, LJ-S-09c). A
+// refusal changes nothing.
+func (r *Reservation) Ensure(total int64) error {
+	l := r.l
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r.released {
+		return errors.New("omnpkg: disk ledger: ensure after release")
+	}
+	if total <= r.bytes {
+		return nil
+	}
+	return r.raiseLocked(total)
+}
+
+// raiseLocked sets the reservation to total (> r.bytes), admitting the rise
+// in outstanding bytes.
+func (r *Reservation) raiseLocked(total int64) error {
+	l := r.l
+	before := r.outstandingLocked()
+	after := total - r.wrote
+	if after < 0 {
+		after = 0
+	}
+	if err := l.admitLocked(after - before); err != nil {
 		return err
 	}
-	l.reserved += n
-	r.bytes += n
+	l.outstanding += after - before
+	r.bytes = total
 	return nil
 }
 
-// Bytes is the reservation's current size.
+// Wrote counts n bytes this operation has written: they leave the
+// outstanding promise (they are now out of FreeBytes). A write beyond the
+// reservation leaves outstanding at 0; a count after Release, or a negative
+// count, changes nothing.
+func (r *Reservation) Wrote(n int64) {
+	if n <= 0 {
+		return
+	}
+	l := r.l
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if r.released {
+		return
+	}
+	before := r.outstandingLocked()
+	if n > math.MaxInt64-r.wrote {
+		r.wrote = math.MaxInt64
+	} else {
+		r.wrote += n
+	}
+	l.outstanding -= before - r.outstandingLocked()
+}
+
+// Bytes is the reservation's reserved size (written bytes included).
 func (r *Reservation) Bytes() int64 {
 	r.l.mu.Lock()
 	defer r.l.mu.Unlock()
 	return r.bytes
 }
 
+// Outstanding is what the reservation still promises: reserved - wrote,
+// never below 0; 0 after Release.
+func (r *Reservation) Outstanding() int64 {
+	r.l.mu.Lock()
+	defer r.l.mu.Unlock()
+	if r.released {
+		return 0
+	}
+	return r.outstandingLocked()
+}
+
+func (r *Reservation) outstandingLocked() int64 {
+	if r.wrote >= r.bytes {
+		return 0
+	}
+	return r.bytes - r.wrote
+}
+
 // Release ends the reservation after running remove (the operation's own
-// clean-up; nil when nothing is left on disk). When remove fails, the bytes
-// stay counted as a retained row that Sweep retries, and the error is
-// returned. A second Release does nothing.
+// clean-up; nil when nothing is left on disk): its outstanding bytes go back
+// at once. When remove fails, a retained cleanup row (the reserved size, for
+// the log) is kept for Sweep, and the error is returned. A second Release
+// does nothing.
 func (r *Reservation) Release(remove func() error) error {
 	l := r.l
 	l.mu.Lock()
@@ -103,19 +179,18 @@ func (r *Reservation) Release(remove func() error) error {
 		l.mu.Unlock()
 		return nil
 	}
+	l.outstanding -= r.outstandingLocked()
 	r.released = true
 	l.mu.Unlock()
 
-	var err error
-	if remove != nil {
-		err = remove()
+	if remove == nil {
+		return nil
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.reserved -= r.bytes
-	if err != nil {
+	if err := remove(); err != nil {
+		l.mu.Lock()
 		l.retained = append(l.retained, &retainedRow{bytes: r.bytes, remove: remove})
-		return fmt.Errorf("omnpkg: disk ledger: removal failed, %d bytes kept as retained: %w", r.bytes, err)
+		l.mu.Unlock()
+		return fmt.Errorf("omnpkg: disk ledger: removal failed, %d bytes kept as a retained cleanup row: %w", r.bytes, err)
 	}
 	return nil
 }
@@ -145,14 +220,15 @@ func (l *DiskLedger) Sweep() error {
 	return errors.Join(errs...)
 }
 
-// Reserved is the sum of the open reservations.
+// Reserved is the sum of the outstanding promises of the open reservations.
 func (l *DiskLedger) Reserved() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.reserved
+	return l.outstanding
 }
 
-// Retained is the sum of the retained rows.
+// Retained is the sum of the retained cleanup rows (reported, not part of
+// the admission arithmetic).
 func (l *DiskLedger) Retained() int64 {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -180,10 +256,10 @@ func (l *DiskLedger) admitLocked(n int64) error {
 	if err != nil {
 		return fmt.Errorf("omnpkg: disk ledger: free space of the data folder: %w", err)
 	}
-	// reserved and retained are each at most MaxInt64 by construction; the
-	// subtraction from a non-negative free count cannot overflow downwards
-	// past MinInt64.
-	avail := free - l.reserved - l.retainedLocked()
+	// outstanding is at most MaxInt64 by construction; the subtraction from
+	// a non-negative free count cannot overflow downwards past MinInt64.
+	// Retained rows are not subtracted: their bytes are in free already.
+	avail := free - l.outstanding
 	if avail < needed {
 		if avail < 0 {
 			avail = 0
@@ -192,4 +268,19 @@ func (l *DiskLedger) admitLocked(n int64) error {
 			"needed_bytes", strconv.FormatInt(needed, 10), "free_bytes", strconv.FormatInt(avail, 10))
 	}
 	return nil
+}
+
+// countedWriter counts every byte written to w on r (nil r counts nothing):
+// the counted writes of DLJ-20 (upload copy, extraction write).
+type countedWriter struct {
+	w io.Writer
+	r *Reservation
+}
+
+func (c countedWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if c.r != nil {
+		c.r.Wrote(int64(n))
+	}
+	return n, err
 }
