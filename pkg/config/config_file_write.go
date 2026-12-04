@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
@@ -132,6 +133,7 @@ func updateConfigFile(path string, change func(m map[string]any) error, opts ...
 			return err
 		})
 	}()
+	lockErr = oneLineError(lockErr)
 	if lockErr != nil {
 		if res.Committed {
 			logger.ErrorCF("config", "config.json was saved, but releasing its writer lock failed",
@@ -142,7 +144,7 @@ func updateConfigFile(path string, change func(m map[string]any) error, opts ...
 	if effects != nil {
 		if err := effects(); err != nil {
 			logger.ErrorCF("config", "skill self-heal: work outside config.json did not finish; the next reconcile finishes it",
-				map[string]any{"path": path, "error": err.Error()})
+				map[string]any{"path": path, "error": oneLineError(err).Error()})
 		}
 	}
 	return res, nil
@@ -316,7 +318,35 @@ func CreateConfigFileIfAbsent(path string, data []byte) (created bool, err error
 		created = true
 		return nil
 	})
-	return created, err
+	return created, oneLineError(err)
+}
+
+// configWriteError is an error of the config.json writer with its text kept
+// on one line. The text can carry a file path or a value from a request
+// (through a change or BeforeRename step), and every caller logs it; a CR
+// or LF in it would let that text start a forged log line. Unwrap keeps the
+// cause, so errors.Is and errors.As see the original error as before.
+type configWriteError struct {
+	msg string
+	err error
+}
+
+func (e *configWriteError) Error() string { return e.msg }
+func (e *configWriteError) Unwrap() error { return e.err }
+
+// oneLineError returns err with CR and LF in its text shown as the escapes
+// \r and \n, so the message stays readable and stays one log line. nil stays
+// nil, and an error that is already one line is returned unchanged.
+func oneLineError(err error) error {
+	if err == nil {
+		return nil
+	}
+	text := err.Error()
+	safe := strings.ReplaceAll(strings.ReplaceAll(text, "\r", `\r`), "\n", `\n`)
+	if safe == text {
+		return err
+	}
+	return &configWriteError{msg: safe, err: err}
 }
 
 // ReadConfigView returns the stored config.json bytes, checked to be one
