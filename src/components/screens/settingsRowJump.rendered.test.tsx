@@ -271,6 +271,32 @@ vi.mock('@/lib/api', async (importOriginal) => {
       memory_entry_count: 5,
       warnings: [],
     })),
+    // FR-103's Sign-in section: the list read (C-1 wire shape, exactly the
+    // seven properties per row, current first). Without it the section never
+    // reaches its loaded state and neither indexed sign-in row renders.
+    listBrowserSessions: vi.fn(async () => ({
+      max_sessions: 10,
+      sessions: [
+        {
+          id: 'AAAAAAAAAAAAAAAA',
+          label: 'Chrome on macOS',
+          device_kind: 'desktop',
+          signed_in_at: new Date().toISOString(),
+          last_used_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          current: true,
+        },
+        {
+          id: 'BBBBBBBBBBBBBBBB',
+          label: 'Safari on iPadOS',
+          device_kind: 'tablet',
+          signed_in_at: new Date().toISOString(),
+          last_used_at: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+          current: false,
+        },
+      ],
+    })),
   }
 })
 
@@ -426,6 +452,10 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'clear-all-chat-history': ['Clear all chat history'],
   'backup-and-restore': ['Back up everything', 'Restore from a backup'], // #1094 B7S-01: the group's two buttons
   version: ['Version'],
+  // FR-103 (signed-in-browsers spec): the list card's own heading row and the
+  // bulk control (exact accessible name carries the ellipsis).
+  'signed-in-browsers': ['Signed-in browsers'],
+  'sign-out-other-browsers': ['Sign out other browsers…'],
 }
 
 /**
@@ -508,6 +538,10 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'keep-memory-for': 'control', // row 73: number field
   'clear-all-chat-history': 'control', // row 64 + badge corrections: the button
   'backup-and-restore': 'control', // #1094 B7S-01: Back up everything, Restore from a backup
+  // FR-103: the list card's own heading row; the bulk control (exact-name
+  // match, ellipsis carried by the button's accessible name).
+  'signed-in-browsers': 'heading',
+  'sign-out-other-browsers': 'control',
   // heading rows — the map/ruling names the row by its heading
   'model-providers': 'heading', // ruling B, FR-001: the row's own "Providers" heading
   'connected-programs': 'heading', // S1: Connected programs
