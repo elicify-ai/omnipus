@@ -80,19 +80,18 @@ describe('V-7 — the runs-a-program confirm dialog keeps its text and buttons r
 
     // Either remedy removes the 1440 clip:
     //  - the box is widened past the bare 448px cap (max-w-lg or larger);
-    //  - or the footer no longer lays the two long buttons out in a row
-    //    inside that cap — the kit's default footer IS `flex flex-col …
-    //    sm:flex-row …`, which stacks only below sm and rows from sm inside
-    //    the 448px box: exactly the clipped shape the Mac saw, so a plain
-    //    "has flex-col" check would pass the defect. The stacking remedy
-    //    therefore requires the footer to drop its `sm:flex-row`.
+    //  - or NO element inside the capped dialog lays its children out in a
+    //    row from sm up — the kit's default footer IS `flex flex-col …
+    //    sm:flex-row …`, which stacks only below sm and rows inside the
+    //    448px box at sm+: exactly the clipped shape the Mac saw. (A
+    //    single querySelector cannot express this: the first flex-col hit
+    //    may be an inner wrapper, not the footer, so the row check is made
+    //    over every sm:flex-row element in the dialog.)
     const widened = /max-w-(lg|xl|2xl|3xl|4xl|\[)/.test(classes) || /max-w-\[[^"]*px\]/.test(classes)
-    const footer = dialog.querySelector('[class*="flex-col"], [class*="sm\\:flex-row"]')
-    const footerIsRowInsideCap =
-      footer !== null && /(?:^|\s)sm:flex-row(?:\s|$)/.test(footer.className)
+    const rowsInsideCap = dialog.querySelectorAll('[class*="sm\\:flex-row"]').length
     expect(
-      widened || (footer !== null && !footerIsRowInsideCap),
-      `V-7: the "runs a program" dialog clips its text at 1440 under the bare max-w-md + sm:flex-row footer; the box must be widened past 448px or the footer must stop being a row inside that cap, got dialog classes: ${classes}`,
+      widened || rowsInsideCap === 0,
+      `V-7: the "runs a program" dialog clips its text at 1440 under the bare max-w-md + sm:flex-row footer; the box must be widened past 448px or no element inside the capped dialog may lay a row at sm+ (${rowsInsideCap} sm:flex-row element(s) found), got dialog classes: ${classes}`,
     ).toBe(true)
   })
 })
