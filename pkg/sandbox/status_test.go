@@ -180,10 +180,47 @@ func TestDescribeBackendWithState_DisabledByConfig(t *testing.T) {
 	assert.False(t, status.PolicyApplied)
 	require.Len(t, status.Notes, 1)
 	note := status.Notes[0]
-	assert.Contains(t, note, "gateway.sandbox.mode=off",
+	// Settings #1519 FU-30: the config key is sandbox.mode (pkg/config/keys.go
+	// SandboxModeKey). The old note spelled it "gateway.sandbox.mode=off", a
+	// key that does not exist in config.json, so the person it addresses could
+	// not have found it.
+	assert.Contains(t, note, "sandbox.mode=off",
 		"note must name the config key")
+	assert.NotContains(t, note, "gateway.sandbox.mode",
+		"note must not name the retired gateway.sandbox.mode spelling")
 	assert.Contains(t, note, "operator choice")
 	assert.NotContains(t, note, "Apply() has not been called")
+}
+
+// TestDescribeBackendWithState_CLIFlagNoteNamesOnlyStartOptionWays pins the
+// CA ruling 2026-11-30 (Settings #1519, decisions/2026-11-30-ca-1519-sandbox-
+// mode-flag.md) on the server's own note for DisabledBy "cli_flag": while a
+// --sandbox start option is in force it outranks the saved sandbox.mode, and
+// a restart keeps it — so the note must not tell the person to "set
+// gateway.sandbox.mode" (a key that neither exists nor could apply), and it
+// must offer only the ways that actually work: start with --sandbox=enforce
+// or drop the option to use the saved mode.
+func TestDescribeBackendWithState_CLIFlagNoteNamesOnlyStartOptionWays(t *testing.T) {
+	mock := &mockABIBackend{abiVersion: 3, applied: false}
+	status := DescribeBackendWithState(mock, ApplyState{
+		Mode:       ModeOff,
+		DisabledBy: "cli_flag",
+	})
+
+	require.Len(t, status.Notes, 1, "expect exactly one note for this branch")
+	note := status.Notes[0]
+	assert.Contains(t, note, "--sandbox CLI flag",
+		"note must reference the CLI flag as the reason")
+	assert.Contains(t, note, "operator choice",
+		"note must frame the state as a deliberate operator choice")
+	assert.NotContains(t, note, "set gateway.sandbox.mode",
+		"the saved sandbox.mode cannot apply while the start option is in force; the note must not send the person there")
+	assert.Contains(t, note, "--sandbox=enforce",
+		"note must name the start option that turns the sandbox back on")
+	assert.Contains(t, note, "outranks",
+		"note must say the start option outranks the saved mode (CA ruling 2026-11-30)")
+	assert.NotContains(t, note, "Apply() has not been called",
+		"must not use the gap-warning wording when operator disabled explicitly")
 }
 
 // TestDescribeBackendWithState_UnexpectedGapKeepsWarning verifies that when
