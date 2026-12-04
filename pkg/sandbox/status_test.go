@@ -184,12 +184,14 @@ func TestDescribeBackendWithState_DisabledByConfig(t *testing.T) {
 	// SandboxModeKey). The old note spelled it "gateway.sandbox.mode=off", a
 	// key that does not exist in config.json, so the person it addresses could
 	// not have found it.
-	assert.Contains(t, note, "sandbox.mode=off",
-		"note must name the config key")
-	assert.NotContains(t, note, "gateway.sandbox.mode",
-		"note must not name the retired gateway.sandbox.mode spelling")
-	assert.Contains(t, note, "operator choice")
-	assert.NotContains(t, note, "Apply() has not been called")
+	// Round 2 re-aim (PM condition 2): the EXACT new wording as a
+	// whole-string equality — no contains check. The wording lives in
+	// notAppliedNote (sandbox.go, DisabledBy "config"). The former
+	// Contains/NotContains lines (sandbox.mode=off present, gateway.sandbox.mode
+	// absent, "operator choice" present, gap wording absent) are all subsumed
+	// by the equality — stricter, not looser.
+	assert.Equal(t, "Sandbox disabled via sandbox.mode=off in config.json (operator choice).", note,
+		"FU-30: the operator-choice note must state exactly this wording with the sandbox.mode=off key")
 }
 
 // TestDescribeBackendWithState_CLIFlagNoteNamesOnlyStartOptionWays pins the
