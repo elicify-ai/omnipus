@@ -434,6 +434,17 @@ export type PackageImportState = components['schemas']['PackageImportState']
 export type PackageImportUndoResult = components['schemas']['PackageImportUndoResult']
 export type PackageImportList = components['schemas']['PackageImportList']
 export type PackageImportSummary = components['schemas']['PackageImportSummary']
+export type PackageCatalog = components['schemas']['PackageCatalog']
+
+/** RED stub (FE1 one-screen export step 1): GET /packages/catalog, not built yet. */
+export async function getPackageCatalog(): Promise<PackageCatalog> {
+  throw new Error('getPackageCatalog: not built yet')
+}
+
+/** RED stub (FE1 one-screen export step 1): the plain plan file link, not built yet. */
+export function exportPlanFileUrl(_planId: string): string {
+  return ''
+}
 
 /**
  * Where the page goes after a failed apply (base Part 3 rows, GBR2-09):
