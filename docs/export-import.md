@@ -1,6 +1,6 @@
 # Export & Import
 
-Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 500 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds the items of a bundle to one workspace you choose. Items whose name already exists here can be added as new, replaced or merged, and a finished import can be undone for 7 days (see [Replace and Merge](#replace-and-merge) and [Undo this import](#undo-this-import)).
+Move your own agents, skills, MCP servers and workspaces to another Omnipus you run yourself. **Export** saves the items you pick as one **bundle**, one file ending in `.omnpkg`. **Import** adds the items of a bundle to one workspace you choose. Items whose name already exists here can be added as new, replaced or merged, and a finished import can be undone for 7 days (see [Replace and Merge](#replace-and-merge) and [Undo this import](#undo-this-import)).
 
 The page is in the sidebar under **Assets → Export & Import**. It is available in the self-hosted edition only. In any other edition, and while the app has not yet learned which edition it runs, the sidebar entry is hidden and the page says "Export & Import is not available in this edition."
 
@@ -8,31 +8,41 @@ The command line does the same with the same bundle file: see [How to move an ag
 
 ```mermaid
 flowchart LR
-  Page[Export & Import page] --> Choose[Choose agents]
-  Choose --> Review[Review]
-  Review --> Download[Download: the bundle file]
+  Page[Export & Import page] --> Pick[Pick items]
+  Pick --> Download[Download: the bundle file]
   Download -.copy the file.-> File[Choose file on the other install]
   File --> Preview[Preview]
   Preview --> Confirm[Confirm: choose a workspace]
   Confirm --> Result[Result: the new agents]
 ```
 
-## How to export agents
+## How to export
 
-1. Open **Export & Import** and select **Start export**.
-2. **Choose agents.** The list holds only your own agents, sorted by name, each with a checkbox, its kind (Main, Worker or External worker) and description. Tick 1 to 500 agents; the step shows how many you chose. Type in the filter field to narrow the list. Built-in agents (Omnipus, Mia, Jim, the shipped workers and the internal agents) are on every install and are not listed. Two agents with the same name both appear; the first eight characters of each agent's id tell them apart.
-3. Select **Review**. Omnipus checks every chosen agent and prepares the review. If an agent cannot be exported (for example it has no prompt, or a file of it cannot be read safely), the reason is shown above **Review**, starting with that agent's name, and you stay on this step. Nothing is exported until every chosen agent can be.
-4. **Review** shows what goes into the bundle, as Omnipus measured it:
-   - each agent's name and kind, in name order;
-   - each agent's files with a plain label and size: Settings (`agent.json`), Prompt (`SOUL.md`), Instructions (`AGENT.md`);
-   - **Left out**: memory, chats, workspace files, team membership and delegation lines, skills and connector settings, each with the reason;
-   - **Enter again after import**: names of secrets the agent needs, such as an external worker's environment overrides (names only, never values);
-   - a warning that text you wrote is copied exactly as it is;
-   - the fixed statement of what is never included.
-5. Select **Download**. While Omnipus reads your choice the page says "Preparing your file…" ("A large file can take a few minutes before your browser shows the download."). Then **Your file is ready** shows the file name and its size estimate, for example "Writer.omnpkg · about 3.1 KB", and the box **Left out of the file** lists what does not travel, with the names concerned. One agent gets its own name, for example `Writer.omnpkg`; several agents get `omnipus-<number>-agents-<date>.omnpkg`, for example `omnipus-3-agents-2026-12-02.omnpkg`.
-6. Select **Download file**. It opens in a new tab, Omnipus builds the file as it sends it, and your browser saves it. The page itself never holds a copy of the file. "If nothing appears in your browser's download list after a few minutes, press Download file again." A bundle over 8 GB, or with more than 250,000 files, is refused before anything is downloaded: export fewer items at a time. **Change choice** goes back to your choice. If your choice no longer matches what is here (an item changed or was deleted), or more than 30 minutes have passed, the page also goes back to your choice so you can check it and export again. **Export another** starts over; **Done** returns to the page.
+1. Open **Export & Import** and select **Start export**. The page can also open from another place, with items already ticked: see [Where an export starts](#where-an-export-starts).
+2. **Pick items.** The **Export** screen says "Pick what goes into one file." and lists your own items as a tree:
+   - each workspace, with its **Memory**, **Knowledge** and **Work files** and its agents; agents in no workspace are under **Not in a workspace**;
+   - under each agent, its memory and the skills and MCP servers it uses, each tagged **Skill** or **MCP server**;
+   - the groups **Skills** and **MCP servers**. "Skills and MCP servers are also listed under each agent that uses them. Ticking one ticks both."
 
-**Quick Export.** In an agent's edit sheet (open the agent's card on the workspace **Team**, then **Edit**), the **Export** button next to the agent's badges closes the sheet and opens the export with that agent already chosen. Built-in agents have no Export button.
+   Each group shows how many of its items are ticked ("{n} of {m}"), and the top line shows "{n} of {m} selected" with **Select all**. **Expand all** and **Collapse all** open or close every group. When you tick an agent, its memory is ticked with it; you can untick it. A workspace's **Memory**, **Knowledge** and **Work files** start unticked. While the list loads the screen says "Loading your items…"; if it cannot be read: "The item list could not be loaded." with **Retry**. With nothing of your own: "You have nothing of your own to export yet."
+3. **Search.** Type in **Search** (agents, skills, MCP servers, workspaces) to narrow the tree; **Select all** then reads **Select all matches**. With no match the screen says "Nothing matches "{query}"", "Check the spelling, or search for part of a name. Skills and MCP servers are listed by name." and offers **Clear search**.
+4. Read the note under the list: "Stored keys and passwords never go into the file. Text you wrote is copied as written, so a key pasted into it goes too." Then select **Export {n} items** (**Export 1 item** for one). With nothing ticked the button is off and says "Pick at least one item." While Omnipus prepares the file the screen says "Preparing the file…".
+5. The **Download** step opens. While it reads the prepared file the page says "Preparing your file…" ("A large file can take a few minutes before your browser shows the download."). Then **Your file is ready** shows the file name and its size estimate, for example "Writer.omnpkg · about 3.1 KB", and the box **Left out of the file** lists what does not travel, with the names concerned. One agent gets its own name, for example `Writer.omnpkg`; several agents get `omnipus-<number>-agents-<date>.omnpkg`, for example `omnipus-3-agents-2026-12-02.omnpkg`.
+6. Select **Download file**. It opens in a new tab, Omnipus builds the file as it sends it, and your browser saves it. The page itself never holds a copy of the file. "If nothing appears in your browser's download list after a few minutes, press Download file again." A bundle over 8 GB, or with more than 250,000 files, is refused before anything is downloaded: export fewer items at a time. **Change choice** goes back to the **Export** screen with your ticks kept. If your items changed after you pressed Export (an item changed or was deleted), or more than 30 minutes have passed, the page also goes back there and says "Your items changed since you pressed Export. Check your choice and press Export again." **Export another** starts over; **Done** returns to the page.
+
+### Where an export starts
+
+Every way in opens the same **Export** screen. Only the place you start from decides what is already ticked; you can change every tick.
+
+| Where | What is ticked |
+|---|---|
+| **Start export** on the Export & Import page | Nothing |
+| **Export** in an agent's edit sheet (open the agent's card on the workspace **Team**, then **Edit**) | That agent with its memory, and the skills and MCP servers it uses. Built-in agents have no Export button |
+| **Export** on a workspace's **Settings** tab (Manage card) | That workspace with its **Memory**, **Knowledge** and **Work files** |
+| **Export** next to a skill on the **Skills** screen | That skill. Built-in skills have no Export button |
+| **Back up everything** in Settings → Data & retention | Everything of your own, with **Memory**, **Knowledge** and **Work files** (see [Backup and restore](#backup-and-restore)) |
+
+If the item you started from is no longer here, the screen says "That item is no longer on this install." and nothing is ticked. Memory, knowledge and work files have no Export button of their own: they travel with their agent or workspace. The command line exports only what you name: see [How to move an agent to another install](using-omnipus-cli.md#how-to-move-an-agent-to-another-install).
 
 ### What is never included
 
@@ -55,7 +65,7 @@ flowchart LR
    - "Can be imported until" a time 30 minutes after the upload;
    - with more than one agent: "Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically."
 4. Select **Continue**. When items have the same name as items here, **Confirm** shows **How to import** with Add as new, Replace and Merge (see [Replace and Merge](#replace-and-merge)). With Add as new, **Confirm** says "Added as new. Existing agents are never changed." Choose the workspace. The default workspace is chosen for you when there is one. With no active workspace the step says "Create a workspace first." and offers no Import. With more than one agent, **Confirm** also shows the loss warning: "If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept."
-5. Select **Import**. All agents go into the one workspace you chose. Each item's row then says "Added", "Added as {new name}", "Replaced {item}" or "Merged into {item}". The **Result** says, for example, "Writer (imported) was added to Marketing." with any warnings and secrets to enter again. **Open Team** opens the workspace's Team. **Open chat** appears only for a Main agent that is active. **Import another** starts over.
+5. Select **Import**. All agents go into the one workspace you chose. Each item's row then says "Added", "Added as {new name}", "Replaced {item}" or "Merged into {item}". The **Result** says, for example, "Writer (imported) was added to Marketing." with any warnings and secrets to enter again. **Open Team** opens the workspace's Team. **Open chat** appears only when the import added one agent, that agent is active, and it is not a worker or an external worker. **Import another** starts over.
 
 ### If an import of several agents fails
 
@@ -114,7 +124,7 @@ If the page has to read the state again (after a reload, or when the answer to U
 
 **Keys and passwords.** A key, token or password in an MCP server's settings is removed from the bundle. On the other computer the server is marked **Needs a key** with the name of each missing key, and it arrives switched off: "Added switched off. Enter its keys and replaced values in Skills → MCP Servers, then switch it on." Nothing connects until you switch it on.
 
-**Installed programs.** Programs Omnipus installed for a workspace (for example LibreOffice) are left out of every export. The review lists each one as "installed runtime, reinstalled on the other computer".
+**Installed programs.** Programs Omnipus installed for a workspace (for example LibreOffice) are left out of every export. **Left out of the file** on the Download step lists each one as "installed runtime, reinstalled on the other computer".
 
 ## If Omnipus stops during an import
 
@@ -163,7 +173,7 @@ The wizard keeps a small note in this browser tab (never the bundle, a password 
 - Reload, Back or Forward while the answer to an import is still awaited or unknown: no cancel is sent and Import is not sent again; the page reads the import's state once (see [When the connection drops](#when-the-connection-drops)).
 - Reload on the Result when this tab stored the completed import: the summary is shown again under "Import finished".
 - A Result address without this tab's note (for example opened in another tab): the export and import page is shown, once with the note "This link shows an import result only in the tab where the import ran."
-- Reload on Review: the review is read again from Omnipus. A review older than 30 minutes, or one lost when Omnipus restarted, returns you to Choose with "The review expired. Check your choice and review again."
+- Reload on the **Export** screen: the list is read again from Omnipus. Only the item the export was opened from stays ticked; other ticks are not kept.
 
 ## How long an upload is kept
 
