@@ -81,7 +81,6 @@ async function plain401(): Promise<ApiError> {
 beforeEach(() => {
   vi.mocked(checkTokenValidityMock).mockReset()
   mockForceLogout.mockClear()
-  logoutDispatched = false
 })
 
 describe('handleAuthError — planted-cookie recovery (order 28, S-4.4)', () => {
