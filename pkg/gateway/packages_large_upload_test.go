@@ -67,4 +67,22 @@ func TestPackagesLargeUploadStagesOnDisk(t *testing.T) {
 		_, err := os.Stat(filepath.Join(api.homePath, "backups", ".staging"))
 		require.ErrorIs(t, err, os.ErrNotExist, "the refused upload keeps no staging folder")
 	})
+	t.Run("a_registered_kind_with_a_bad_layout_is_refused_at_upload", func(t *testing.T) {
+		// LJ-13: the upload runs every registered kind's checks on the
+		// unpacked files (checkKindsOnDisk). The fixture the S1b unknown rows
+		// used before skill was registered: its skills/writing/SKILL.md is
+		// outside the skill layout, so the skill kind refuses it.
+		api := packageAPI(t)
+		before := snapshotHome(t, api.homePath)
+		manifest, parts := s1bMixedParts(t, "skill", 1, false)
+		got := callPackageImport(t, api, s1bArchive(t, manifest, parts))
+		er := requirePackageStatus(t, got, http.StatusUnprocessableEntity, omnpkg.CodeInvalidElement)
+		require.NotNil(t, er.Details, "body=%s", got.Body)
+		require.Equal(t, "skill", (*er.Details)["element_type"], "body=%s", got.Body)
+		require.Equal(t, "writing", (*er.Details)["element"], "body=%s", got.Body)
+		require.Equal(t, "file_layout", (*er.Details)["reason"], "body=%s", got.Body)
+		require.Equal(t, s1bOpaquePath, (*er.Details)["file"], "body=%s", got.Body)
+		require.Empty(t, packageStagingIDs(t, api.homePath), "the refused upload releases its staging")
+		requireHomeUnchangedExcept(t, before, snapshotHome(t, api.homePath))
+	})
 }
