@@ -431,14 +431,47 @@ describe('llm-error — sanitizeLegacyErrorMessage (D5)', () => {
 // The unflagged halves are characterization pins — the spec keeps today's
 // rendering for every entry without the flag.
 // ═══════════════════════════════════════════════════════════════════════════
+// The §13.2 provider/model set (CA ruling 21:17Z, coordination cd7e13a):
+// codes whose WORDING §1 row builds its copy from {provider}/{model} facts
+// alone — the codes that carry a provider_message variant. Listed explicitly
+// with the WORDING line cite per code; NEVER derived from the generated
+// catalogue (a list read from the catalogue passes by construction).
+// Source read at 095a8520b: docs/internal/specs/
+// notifications-and-chat-system-messages-wording-2026-10-22.md.
+const SPEC_PROVIDER_MODEL_CODES: Array<{ code: LLMErrorCode; wording: string }> = [
+  { code: 'media_unsupported', wording: '§1 line 13' },
+  { code: 'provider_rejected', wording: '§1 line 14' },
+  { code: 'request_too_large', wording: '§1 line 15' },
+  { code: 'provider_auth_failed', wording: '§1 line 16' },
+  { code: 'rate_limited', wording: '§1 line 17' },
+  { code: 'quota_billing', wording: '§1 line 18' },
+  { code: 'content_policy', wording: '§1 line 21' },
+  { code: 'context_too_long', wording: '§1 line 22' },
+  { code: 'tool_args', wording: '§1 line 23' },
+  { code: 'tool_call_truncated', wording: '§1 line 24' },
+  { code: 'schema', wording: '§1 line 25' },
+  { code: 'model_retired', wording: '§1 line 29' },
+  { code: 'needs_provider', wording: '§1 line 30' },
+  { code: 'turn_timed_out', wording: '§1 line 33' },
+  { code: 'context_window_unknown', wording: '§1 line 37' },
+  { code: 'bad_model', wording: '§1 line 38' },
+  { code: 'provider_request_rejected', wording: '§1 line 39' },
+  { code: 'model_route_unavailable', wording: '§1 line 40' },
+]
+
+// Out of the set (CA ruling 21:17Z exclusion rule; spec §13.2 at 095a8520b):
+const SPEC_EXCLUDED: Array<{ code: LLMErrorCode; why: string }> = [
+  { code: 'network', why: '§13.2 line 1056: the N2 retrying/final variants replace provider_message' },
+  { code: 'provider_stalled', why: '§13.2 line 1071: the N2 final variants replace provider_message' },
+  { code: 'unknown', why: 'WORDING §1 line 41: {provider} appears only beside {provider_says} — provider_message_quoted only' },
+  { code: 'model_unavailable', why: 'WORDING §1 line 28: uses {model_requested}/{model_used}, not {provider}/{model}' },
+]
+
 describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
-  // The codes whose catalogue entries carry the provider_message template
-  // variant (§6/OBS-002) — derived from the generated catalogue, not from a
-  // hand-kept list.
-  const TEMPLATED = Object.keys(llmErrorProviderMessages) as LLMErrorCode[]
+  const TEMPLATED = SPEC_PROVIDER_MODEL_CODES.map((row) => row.code)
 
   it('row 12/RG-3: a flagged entry renders le.message for every templated code', () => {
-    expect(TEMPLATED.length).toBe(7) // #1340 contract: the template map must not silently shrink
+    expect(TEMPLATED.length).toBe(18) // §13.2 set (CA 21:17Z): the count follows the explicit list above, never the catalogue
     for (const code of TEMPLATED) {
       const assembled = `PROBE-ASSEMBLED-SENTENCE-${code}`
       const le: LLMError = {
@@ -547,21 +580,26 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
 // from the contract, never from the generated catalogue being checked.
 // ═══════════════════════════════════════════════════════════════════════════
 describe('provider-messages — row 6 TS half: provider_message catalogue bijection + closed slots (C-3/C-4, OBS-002)', () => {
-  const SPEC_TEMPLATED = [
-    'provider_auth_failed',
-    'rate_limited',
-    'quota_billing',
-    'model_retired',
-    'bad_model',
-    'provider_request_rejected',
-    'model_route_unavailable',
+  // §13.2's closed slot vocabulary ("Naming things" plus {host} and {fix});
+  // CA ruling 4 Dec 20:29Z: the slot set comes from the spec, not a
+  // hand-kept list.
+  const CLOSED_SLOTS = [
+    'provider', 'model', 'provider_says', 'reason', 'status', 'n', 'seconds',
+    'minutes', 'tool', 'agent', 'path', 'model_requested', 'model_used',
+    'limit_name', 'value', 'task', 'attempt', 'max', 'countdown',
+    'answered_model', 'unavailable_model', 'host', 'fix',
   ]
-  const CLOSED_SLOTS = ['provider', 'model', 'attempt', 'max', 'countdown', 'answered_model', 'unavailable_model']
 
-  it('C-3/C-4 bijection: exactly the §6 templated codes carry a provider_message variant, both directions', () => {
+  it('C-3/C-4 bijection: exactly the §13.2 provider/model codes carry a provider_message variant, both directions', () => {
     const keys = Object.keys(llmErrorProviderMessages).sort()
-    expect(keys).toEqual([...SPEC_TEMPLATED].sort())
-    expect(keys.length).toBe(7) // #1340 contract: exactly seven provider-message variants
+    expect(keys).toEqual(SPEC_PROVIDER_MODEL_CODES.map((row) => row.code).sort())
+    // The count follows the explicit list above (18), never the catalogue.
+    expect(keys.length).toBe(18)
+    // The four excluded codes carry NO provider_message, so the one-to-one
+    // check holds in both directions (CA 21:17Z exclusion rule).
+    for (const { code, why } of SPEC_EXCLUDED) {
+      expect(llmErrorProviderMessages[code], `${code} must have no provider_message variant (${why})`).toBeUndefined()
+    }
   })
 
   it('OBS-002 closed-slot check: every template uses only the closed slot vocabulary', () => {

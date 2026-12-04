@@ -131,7 +131,7 @@ describe('§11.2 adapter — ErrorFrame/ReplayErrorFrame (turn ended in failure)
     expect(line!.text).toBe('The Judge could not conclude: its reason was recorded.')
   })
 
-  it('§11.2 RateLimitFrame row: the own limiter has its own carrier (RateLimitIndicator), so the adapter maps a rate_limited ErrorFrame by its code like any error row — the suppression is upstream, not here', () => {
+  it('§11.4 item 4 (R2-MAJ-007): the unflagged own-limiter rate_limited row is never the main line — its catalogue copy shows instead', () => {
     const internalRow = {
       type: 'error',
       session_id: 'sess-adapter',
@@ -145,13 +145,18 @@ describe('§11.2 adapter — ErrorFrame/ReplayErrorFrame (turn ended in failure)
         },
       },
     } as unknown as ErrorFrame
-    // The adapter maps an ErrorFrame by its CODE, like any error row — the
-    // own limiter's suppression lives upstream: §11.2 gives the limiter its
-    // own carrier (RateLimitFrame → RateLimitIndicator), so a plain
-    // provider rate_limited ErrorFrame still maps normally. The old
-    // assertion (.not.toBe) passed on empty text and pinned nothing.
+    // Spec §11.4 item 4 (notifications-spec.md line 994 at 095a8520b): text
+    // that did not pass the assembly — the own limiter's internal
+    // rate_limited row — never carries the flag and is never shown as the
+    // main line; the code's catalogue copy shows instead. Literal pin (CA
+    // ruling 21:17Z, option (a)): contracts/components/schemas/LLMError.yaml
+    // line 128 at 095a8520b (rate_limited message, no facts). The expected
+    // text is never read from the generated catalogue constant — that would
+    // pass by construction.
     const line = carrierToSystemLine(internalRow)
-    expect(line!.text).toBe('rate limit: llm_calls_per_minute (retry after 30s)')
+    expect(line!.text).toBe('The model provider is limiting requests. Retry in a moment, or switch model.')
+    expect(line!.text).not.toBe('rate limit: llm_calls_per_minute (retry after 30s)')
+    expect(line!.text).not.toContain('llm_calls_per_minute')
     expect(line!.line_type).toBe('warning')
   })
 
