@@ -429,6 +429,7 @@ export function fileNameFromDisposition(header: string | null): string {
 // ---------------------------------------------------------------------------
 
 export type PackageImportPlanRequest = components['schemas']['PackageImportPlanRequest']
+export type PackageImportDecision = components['schemas']['PackageImportDecision']
 export type PackageImportState = components['schemas']['PackageImportState']
 export type PackageImportUndoResult = components['schemas']['PackageImportUndoResult']
 export type PackageImportList = components['schemas']['PackageImportList']
