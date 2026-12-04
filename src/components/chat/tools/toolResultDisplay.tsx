@@ -44,6 +44,7 @@ import {
 } from '@phosphor-icons/react'
 import { useQuery } from '@tanstack/react-query'
 import { fetchToolResult } from '@/lib/api'
+import { savedResultText } from '@/lib/savedToolResult'
 import { Button } from '@/components/ui/button'
 import { humanByteSize } from '@/lib/historyPreview'
 import type { TruncatedResult, MarshalErrorResult } from '@/lib/ws'
@@ -199,6 +200,9 @@ export function resolveToolResult(result: unknown, error?: unknown): ResolvedToo
   if (isProtectedFileRefusal(result)) return { kind: 'protectedFile', message: result }
   if (typeof result === 'string') return { kind: 'text', text: result }
   if (isTextEnvelopeResult(result)) return { kind: 'text', text: result.text }
+  // A saved synchronous delegate failure is { error: true, text }; live it is the text (#2059).
+  const savedText = savedResultText(result)
+  if (typeof savedText === 'string') return { kind: 'text', text: savedText }
   try {
     return { kind: 'json', text: JSON.stringify(result, null, 2) }
   } catch {

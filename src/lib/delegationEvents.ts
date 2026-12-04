@@ -19,6 +19,7 @@
 
 import type { ToolCall } from '@/lib/api'
 import type { DelegationEvent, DelegationEventKind } from '@/lib/delegationEvents.types'
+import { savedResultText } from './savedToolResult'
 
 /** Child lifecycle values the store reduces from `subagent_state`. */
 export type DelegationLifecycleState =
@@ -254,20 +255,6 @@ function agentIdFor(span: DelegationSpanView | undefined, runCall: ToolCall | un
 
 function callError(call: ToolCall): string | undefined {
   return typeof call.error === 'string' && call.error.trim() !== '' ? call.error.trim() : undefined
-}
-
-/**
- * A saved history page carries a tool result as `{ text }`, plus `error: true`
- * on a failure — the text is what the live frame carried bare (#2059 VA-01c:
- * after a reload the refusal lost its reason, background commands lost their
- * lines and a queued run read as delegated, because the envelope, not its
- * text, was parsed). Anything else passes through unchanged.
- */
-export function savedResultText(result: unknown): unknown {
-  if (!result || typeof result !== 'object' || Array.isArray(result)) return result
-  const record = result as Record<string, unknown>
-  const envelope = typeof record.text === 'string' && Object.keys(record).every((key) => key === 'text' || key === 'error')
-  return envelope ? record.text : result
 }
 
 function refusalReason(call: ToolCall): string | undefined {

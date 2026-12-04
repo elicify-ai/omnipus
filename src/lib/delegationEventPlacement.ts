@@ -15,7 +15,8 @@
  * message's own span (`parentCallId`).
  */
 import type { DelegationEvent, DelegationEventKind } from './delegationEvents.types'
-import { parseLeadingJson, savedResultText } from './delegationEvents'
+import { parseLeadingJson } from './delegationEvents'
+import { savedResultText } from './savedToolResult'
 
 function byTime(a: DelegationEvent, b: DelegationEvent): number {
   // `at` is anchor-message time plus sequence, not wall-clock event time — order only, never render it.
