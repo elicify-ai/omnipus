@@ -213,6 +213,7 @@ func (a *restAPI) registerPackageRoutes(cm httpHandlerRegistrar) {
 	cm.RegisterHTTPHandler("/api/v1/packages/import",
 		a.withAuthAndBodyLimit(middleware.RequireNotBypass(a.handlePackageImport), packageUploadBodyLimit))
 	cm.RegisterHTTPHandler("/api/v1/packages/import/", a.adminWrap(a.handlePackageImportApply))
+	cm.RegisterHTTPHandler("/api/v1/packages/imports", a.adminWrap(a.handlePackageImportsList))
 	// Landing 1 base (BASE-19): the catalog, with B1's guards from the
 	// interface commit on.
 	cm.RegisterHTTPHandler("/api/v1/packages/catalog", a.adminWrap(a.handlePackageCatalog))

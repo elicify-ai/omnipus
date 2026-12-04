@@ -148,7 +148,7 @@ func (c ctxReader) Read(p []byte) (int, error) {
 
 // extractAndCheck is the one checker of Verify and the upload (LJ-19): the
 // extraction of the package at path into payloadDir (an existing, empty
-// folder), growing res by the manifest's file total when res is set, then
+// folder; only entries of imported types are written, CA ruling 49), growing res by the manifest's file total when res is set, then
 // the deferred content checks over the unpacked files in this order: the
 // landed record identity rule, then each registered kind's Check.
 func extractAndCheck(ctx context.Context, path, payloadDir string, res *Reservation) (*ExtractReport, error) {
@@ -157,7 +157,7 @@ func extractAndCheck(ctx context.Context, path, payloadDir string, res *Reservat
 		return nil, fmt.Errorf("omnpkg: open package: %w", err)
 	}
 	defer f.Close()
-	x, err := ExtractPackage(ctx, f, ExtractOptions{PayloadDir: payloadDir, Reservation: res})
+	x, err := ExtractPackage(ctx, f, ExtractOptions{PayloadDir: payloadDir, ImportedOnly: true, Reservation: res})
 	if err != nil {
 		return nil, err
 	}

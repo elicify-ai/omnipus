@@ -26,6 +26,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -170,6 +171,9 @@ type packageApplyRun struct {
 	// agents are the bundle's agents in manifest order (B2A-11, B2A-12).
 	agents   []*packageApplyAgent
 	warnings []packageWarning
+	// committedAt is the commit time (UTC), set with the committed journal
+	// write; nil before. undo_until is committedAt plus omnpkg.UndoWindow.
+	committedAt *time.Time
 }
 
 // packageApplyAgent is one agent of an apply and how far the apply got with it.
@@ -336,9 +340,12 @@ func onlyIn(a, b []string) []string {
 }
 
 // journal writes the import journal: the ordered list of new agent IDs and
-// the workspace, no secret and no file content (B2A-15).
+// the workspace, no secret and no file content (B2A-15). Once the import is
+// committed every write carries its commit time (committed_at).
 func (p *packageApplyRun) journal(state omnpkg.JournalState) error {
-	return omnpkg.WriteJournal(p.stagingDir, omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids()))
+	j := omnpkg.NewImportJournal(state, p.stagingID, p.workspaceID, p.ids())
+	j.CommittedAt = p.committedAt
+	return omnpkg.WriteJournal(p.stagingDir, j)
 }
 
 // execute runs the apply and writes the answer (B2A-12): the journal before
