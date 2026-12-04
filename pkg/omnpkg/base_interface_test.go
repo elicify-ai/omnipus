@@ -161,8 +161,9 @@ func TestBaseInterfaceShape(t *testing.T) {
 		require.Equal(t, sorted(
 			"Op string", "Selection *omnpkg.ResolvedSelection", "Mode string",
 			"Decisions map[string]omnpkg.Decision", "Targets omnpkg.TargetLookup", "UndoPolicy string",
-			"Private omnpkg.PrivateStore", // I23
-			"Guard *omnpkg.UndoGuard",     // I38
+			"Private omnpkg.PrivateStore",   // I23
+			"Guard *omnpkg.UndoGuard",       // I38
+			"unverified func(string) error", // CA ruling 78: KeepUnverified collector
 		), fieldSet(t, reflect.TypeOf(omnpkg.RunContext{})), "r3 I1")
 		require.Equal(t, sorted(
 			"Create func(string) (io.WriteCloser, error)",
@@ -257,6 +258,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Identity string json:identity,omitempty",
 			"WrittenFingerprint string json:written_fingerprint,omitempty",
 			"TargetRevision string json:target_revision,omitempty",
+			"Unverified []string json:unverified,omitempty", // CA ruling 78
 			// r7 S8 (Added replaced by the receipt log):
 			"Receipts string json:receipts,omitempty",           // I29
 			"Pending []string json:pending,omitempty",           // S8

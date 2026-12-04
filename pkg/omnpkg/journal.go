@@ -122,6 +122,12 @@ type JournalItem struct {
 	// and before the apply answer (U2g); the decide pass compares with it.
 	// It is never recomputed at undo time.
 	Baseline UndoParts `json:"baseline,omitempty"`
+	// Unverified (CA ruling 78) is the sorted paths, relative to the item's
+	// folder, that an undo of this item listed through
+	// RunContext.KeepUnverified: possibly created by the import, never
+	// proven, kept and never removed. Saved when listed, so every later
+	// start still reports them (unverified_addition:<ref>/<path>).
+	Unverified []string `json:"unverified,omitempty"`
 	// KeptReason is why person undo kept the item (an UndoKept* value), set
 	// together with state kept. It feeds kept_items[].reason.
 	KeptReason string `json:"kept_reason,omitempty"`
