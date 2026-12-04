@@ -128,6 +128,9 @@ export async function submitMarkAsk({ entry, place, request, context, content, s
     sessionId,
     agentId,
     workspaceId,
+    // The file's workspace goes to the server as the asserted workspace
+    // (founder Q3 A): the server's own check refuses a chat bound elsewhere.
+    assertedWorkspaceId: workspaceId,
     files: [],
     ...(model ? { model } : {}),
   })

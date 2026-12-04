@@ -206,7 +206,14 @@ function sendTargetOf(submission: Submission | undefined): { rawActiveSessionId:
     const { activeSessionId, activeAgentId } = useSessionStore.getState()
     return { rawActiveSessionId: activeSessionId, activeAgentId, origin: originForTarget(activeSessionId), workspaceId: outboundWorkspaceId(activeSessionId) }
   }
-  const workspaceId = submission.target === null ? (submission.workspaceId ?? '') : outboundWorkspaceId(submission.target)
+  // An asserted workspace (Mark & ask, founder Q3 A) replaces the chat's own
+  // when given; the server's workspace check then decides. It is never
+  // swapped for the chat's own id (that would skip the check). Without it,
+  // nothing changes.
+  const asserted = submission.assertedWorkspaceId
+  const workspaceId = asserted !== undefined && asserted.length > 0
+    ? asserted
+    : submission.target === null ? (submission.workspaceId ?? '') : outboundWorkspaceId(submission.target)
   return { rawActiveSessionId: submission.target, activeAgentId: submission.agentId, origin: submission.origin, workspaceId }
 }
 

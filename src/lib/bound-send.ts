@@ -110,6 +110,11 @@ export interface SubmissionInputs { // not-wire-format: what a send path freezes
   clientMessageId?: string
   model?: ModelChoice
   workflowStart?: MessageFrame['workflow_start']
+  /** A workspace the send asserts to the server (Mark & ask: the file's
+   *  workspace, founder Q3 A). When given, it is the frame's
+   *  metadata.workspace_id instead of the chat's own, and the server's
+   *  workspace check decides a mismatch. Absent = unchanged behaviour. */
+  assertedWorkspaceId?: string
 }
 
 export interface Submission extends Readonly<SubmissionInputs> { // not-wire-format: a frozen submission
@@ -181,7 +186,7 @@ export function submitDraft(path = 'Composer Send'): boolean {
 }
 
 /** A send pinned to a saved chat by its caller (4.6.1 non-navigation rows, e.g. the browser annotation). */
-export function sendToChat(path: string, pinned: { text: string; sessionId: string; agentId: string; workspaceId: string | null; files: DraftFile[]; model?: ModelChoice }): Promise<void> {
+export function sendToChat(path: string, pinned: { text: string; sessionId: string; agentId: string; workspaceId: string | null; files: DraftFile[]; model?: ModelChoice; assertedWorkspaceId?: string }): Promise<void> {
   return sendBound(captureSubmission(path, {
     text: pinned.text,
     files: pinned.files,
@@ -192,6 +197,7 @@ export function sendToChat(path: string, pinned: { text: string; sessionId: stri
     target: pinned.sessionId,
     navigationSensitive: false,
     ...(pinned.model ? { model: pinned.model } : {}),
+    ...(pinned.assertedWorkspaceId !== undefined ? { assertedWorkspaceId: pinned.assertedWorkspaceId } : {}),
   }))
 }
 
