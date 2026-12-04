@@ -26,8 +26,8 @@ import (
 // an atomic write when it differs from the stored bytes. written reports
 // whether a write happened. A missing record is entity.ErrNotFound.
 func (s *Store) UpdateRaw(id string, change func(stored []byte) (next []byte, err error)) (written bool, err error) {
-	if err := ValidateAgentID(id); err != nil {
-		return false, err
+	if idErr := ValidateAgentID(id); idErr != nil {
+		return false, idErr
 	}
 	var next []byte
 	err = s.inner.WithLock(id, func(path string) error {

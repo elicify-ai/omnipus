@@ -149,7 +149,7 @@ func agentRecordIDs(home string) ([]string, error) {
 // removeGoneProjectKeysFromConfig removes the gone project keys from the two
 // raw config maps and reports whether one changed.
 func removeGoneProjectKeysFromConfig(home string, rawPolicies, rawVisibility map[string]any) (bool, error) {
-	var keys []string
+	keys := make([]string, 0, len(rawPolicies)+len(rawVisibility))
 	for k := range rawPolicies {
 		keys = append(keys, k)
 	}
@@ -180,7 +180,9 @@ func removeGoneProjectKeysFromAgents(home string) error {
 		_, uerr := store.UpdateRaw(id, func(converted []byte) ([]byte, error) {
 			var rec map[string]any
 			if json.Unmarshal(converted, &rec) != nil {
-				return nil, nil
+				// A record that cannot be read is left as it is (doc above):
+				// a nil result writes nothing.
+				return nil, nil //nolint:nilerr // deliberate: an unreadable record is not this pass's to change
 			}
 			policies := childMap(childMap(childMap(rec, "tools"), "skills"), "policies")
 			keys := make([]string, 0, len(policies))
