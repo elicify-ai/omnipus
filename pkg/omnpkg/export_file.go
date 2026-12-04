@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -68,42 +69,16 @@ type ExportedFile struct {
 // response ends, on success and on every refusal; ExportToFile removes the
 // part file it wrote when it fails. ctx is checked between captures and
 // before writing; a cancelled export returns ctx.Err().
-func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, dir string, o ExportOptions) (*ExportedFile, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	rc := h.Run()
-	if rc == nil {
-		return nil, errors.New("omnpkg: export needs the request's run context")
-	}
-	switch rc.Op {
-	case "":
-		rc.Op = RunOpExport
-	case RunOpExport:
-	default:
-		return nil, fmt.Errorf("omnpkg: export run has op %q", rc.Op)
-	}
-	rs, err := ResolveSelection(h, src, sel)
+func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, dir string, o ExportOptions) (ef *ExportedFile, err error) {
+	c, rs, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpExport)
 	if err != nil {
 		return nil, err
 	}
-	rc.Selection = rs
-	if rc.Private == nil {
-		store, serr := OpenDirStore(filepath.Join(dir, ExportPrivateDir))
-		if serr != nil {
-			return nil, serr
+	defer func() {
+		if eerr := end(); eerr != nil && err == nil {
+			ef, err = nil, eerr
 		}
-		defer store.Close()
-		rc.Private = store
-	}
-	defer EndRunCaptures(rc)
-	if err = refuseCoreAgents(src, sel, rs); err != nil {
-		return nil, err
-	}
-	c, err := collectExport(ctx, h, src, rs, effectiveTypes(sel, rs.Scope))
-	if err != nil {
-		return nil, err
-	}
+	}()
 	digest := ShapeDigest(exportShape(c))
 	if o.PlanDigest != "" && digest != o.PlanDigest {
 		return nil, newErr(CodePlanStale)
@@ -144,6 +119,132 @@ func ExportToFile(ctx context.Context, h Host, src ExportSource, sel Selection, 
 		AgentIDs: c.agentIDs, Counts: elementCounts(c.elements),
 		LeftOut: c.leftOut, NeedsSecret: c.needs,
 	}, nil
+}
+
+// ReviewDigest is the review's half of the plan binding (DLJ-4, base I17):
+// it runs the export's capture exactly as ExportToFile does (ResolveSelection,
+// the core-agent refusal, the agents and every kind's Collect through the
+// run's capture sink, R5) and returns the capture digest the review stores
+// with its plan, so the file route's export can compare it. It packs
+// nothing. While every capture stays in memory it writes nothing; a capture
+// beyond the memory rule creates dir/private on first use, and the caller
+// removes dir when the review ends (dir need not exist).
+//
+// h.Run() must be this request's run: Op RunOpReview (or empty, then set);
+// Selection is set here to the resolved selection.
+func ReviewDigest(ctx context.Context, h Host, src ExportSource, sel Selection, dir string) (string, error) {
+	c, _, end, err := runExportCapture(ctx, h, src, sel, dir, RunOpReview)
+	if err != nil {
+		return "", err
+	}
+	digest := ShapeDigest(exportShape(c))
+	if err = end(); err != nil {
+		return "", err
+	}
+	return digest, nil
+}
+
+// runExportCapture is the capture both ExportToFile and ReviewDigest run: it
+// checks ctx and the run's op (op, or empty, then set to op), resolves sel,
+// gives a run without a private store one over dir/private that is created
+// only when a capture first needs it, refuses core agents and collects. On
+// success the caller must call end once it no longer reads the captures (its
+// error is the private folder's close failure); on an error everything is
+// already ended.
+func runExportCapture(ctx context.Context, h Host, src ExportSource, sel Selection, dir, op string) (c *exportCapture, rs *ResolvedSelection, end func() error, err error) {
+	if err = ctx.Err(); err != nil {
+		return nil, nil, nil, err
+	}
+	rc := h.Run()
+	if rc == nil {
+		return nil, nil, nil, fmt.Errorf("omnpkg: %s needs the request's run context", op)
+	}
+	switch rc.Op {
+	case "":
+		rc.Op = op
+	case op:
+	default:
+		return nil, nil, nil, fmt.Errorf("omnpkg: %s run has op %q", op, rc.Op)
+	}
+	rs, err = ResolveSelection(h, src, sel)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	rc.Selection = rs
+	var lazy *lazyDirStore
+	if rc.Private == nil {
+		lazy = &lazyDirStore{dir: filepath.Join(dir, ExportPrivateDir)}
+		rc.Private = lazy
+	}
+	end = func() error {
+		EndRunCaptures(rc)
+		if lazy == nil {
+			return nil
+		}
+		if cerr := lazy.Close(); cerr != nil {
+			return fmt.Errorf("omnpkg: close the run's private folder: %w", cerr)
+		}
+		return nil
+	}
+	if err = refuseCoreAgents(src, sel, rs); err == nil {
+		c, err = collectExport(ctx, h, src, rs, effectiveTypes(sel, rs.Scope))
+	}
+	if err != nil {
+		if eerr := end(); eerr != nil {
+			err = errors.Join(err, eerr)
+		}
+		return nil, nil, nil, err
+	}
+	return c, rs, end, nil
+}
+
+// lazyDirStore is a PrivateStore over dir that opens (and creates) dir only
+// at the first Create, so a run whose captures all stay in memory leaves no
+// folder behind. Before that, Open finds nothing, Remove has nothing to
+// remove and List is empty. One run uses it from one goroutine.
+type lazyDirStore struct {
+	dir   string
+	store *DirStore
+}
+
+func (l *lazyDirStore) Create(name string) (io.WriteCloser, error) {
+	if l.store == nil {
+		s, err := OpenDirStore(l.dir)
+		if err != nil {
+			return nil, err
+		}
+		l.store = s
+	}
+	return l.store.Create(name)
+}
+
+func (l *lazyDirStore) Open(name string) (io.ReadCloser, error) {
+	if l.store == nil {
+		return nil, fmt.Errorf("omnpkg: private store %q: %w", name, fs.ErrNotExist)
+	}
+	return l.store.Open(name)
+}
+
+func (l *lazyDirStore) Remove(name string) error {
+	if l.store == nil {
+		return nil
+	}
+	return l.store.Remove(name)
+}
+
+func (l *lazyDirStore) List(prefix string) ([]string, error) {
+	if l.store == nil {
+		return nil, nil
+	}
+	return l.store.List(prefix)
+}
+
+// Close closes the folder if it was opened.
+func (l *lazyDirStore) Close() error {
+	if l.store == nil {
+		return nil
+	}
+	return l.store.Close()
 }
 
 // refuseCoreAgents refuses the first core agent in selection order (B2):
