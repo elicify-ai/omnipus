@@ -18,11 +18,11 @@
  *
  * The section heading is a programmatic focus target (tabIndex -1, spec
  * FR-035: focus moves to the open section's heading after a restart), never a
- * Tab stop, so the keyboard ring never needs to appear on it. jsdom cannot
- * compute :focus-visible matching, so the DOM contract asserted here is the
- * attribute that keeps the global ring off the heading — needs visual check
- * in a browser (mouse-open shows no outline; keyboard use elsewhere
- * unaffected).
+ * Tab stop. The shipped contract (second look, second-look-r2.md section 4,
+ * W5) is input-dependent: after a pointer the heading carries
+ * data-no-focus-ring; after a key it does not, including when the section was
+ * opened from the keyboard. jsdom cannot compute :focus-visible matching, so
+ * the DOM contract asserted here is that attribute.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -80,6 +80,39 @@ describe('F57 — the section title shows no focus ring after a mouse-driven ope
     expect(
       heading,
       'F57 (W5): after a keydown the focused title must NOT carry data-no-focus-ring — the ring is the keyboard user’s only focus cue, and the pointer escape is pointer-driven only; a title that stays ring-less across keyboard use fails here',
+    ).not.toHaveAttribute('data-no-focus-ring')
+  })
+
+  it('opening a section with Enter on the nav item leaves the focused title without data-no-focus-ring', async () => {
+    // W5 keyboard-open case (second-look-r2.md section 4). The mouse-then-keydown
+    // test above stays exactly as strict: it still requires the pointer escape
+    // after a click, and it still requires a later keydown to clear it. This
+    // test is the case that test misses. A focus handler that puts the
+    // attribute back on every focus survives a keydown that clears it, because
+    // nothing focuses the title again. Opening from the keyboard focuses the
+    // title AFTER the key, so the attribute must still be absent once that
+    // focus has landed.
+    //
+    // jsdom treats only a click as an activation event
+    // (jsdom EventTarget-impl isActivationEvent), so Enter on a link does not
+    // follow it. A browser fires keydown Enter and then a click with no
+    // pointerdown. The test fires that same pair: keydown Enter on the nav
+    // item, then click with no pointer event. A pointerdown would be the mouse
+    // path and would hide this bug.
+    transportG1()
+    await act(async () => { await appG1('/settings?tab=gateway') })
+    await screen.findByRole('spinbutton', { name: 'Port' })
+    const nav = screen.getByTestId('settings-nav-memory')
+    nav.focus()
+    fireEvent.keyDown(nav, { key: 'Enter', code: 'Enter' })
+    fireEvent.click(nav)
+    const heading = await screen.findByRole('heading', { name: 'Memory & recaps', level: 2 })
+    await waitFor(() =>
+      expect(heading, 'premise: Enter on the nav item opened the section and focus landed on its title').toHaveFocus(),
+    )
+    expect(
+      heading,
+      'F57 (W5 keyboard open): after Enter on the nav item, once focus has landed on the title, the title must NOT carry data-no-focus-ring — a handler that puts the attribute back on every focus leaves a keyboard user ring-less',
     ).not.toHaveAttribute('data-no-focus-ring')
   })
 })

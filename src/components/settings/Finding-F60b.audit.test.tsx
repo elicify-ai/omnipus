@@ -7,16 +7,27 @@
  *     rendered a <p> wrapping a Badge (a <div>) — invalid HTML nesting that
  *     React reports as a validateDOMNesting console error in development and
  *     that browsers re-parent in real DOM.
- *   - Observable outcome under test: no <div> inside the group has a <p>
- *     ancestor.
+ *   - Observable outcome under test: rendering the web search group logs no
+ *     such nesting warning, and no <div> inside the group has a <p> ancestor.
  *
  * The fixture puts the group in the state that renders the status badge
  * (one current, usable search provider) — the state that showed the
  * div-in-p nesting in the audit.
+ *
+ * Round 3c restores the console half that round 3b dropped. React 19 logs a
+ * format string ("In HTML, %s cannot be a descendant of <%s>.…") and passes
+ * the tags as later arguments, so the round-3 matcher over
+ * args.map(String).join(' ') never saw "<div>…<p>". The matcher below runs
+ * node:util format over every argument first — the same words the old spy
+ * targeted, plus the two sentences React 19 actually prints
+ * ("cannot be a descendant of", "cannot contain a nested"). console.error
+ * and console.warn are both watched for the whole render and the row click.
  */
 
+import { format } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { IntegrationsSection } from './IntegrationsSection'
 import { jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
@@ -32,17 +43,27 @@ const SEARCH_FIXTURE = {
   default_search: 'brave',
 }
 
+// Old spy (161c452d7f) filtered /validateDOMNesting|<div>.*<p>/i over a joined
+// string of the raw arguments. That stays. The two extra phrases are the
+// sentences React 19 prints once the format string is filled in
+// (react-dom-client.development.js validateDOMNesting).
+const NESTING_WARNING = /validateDOMNesting|<div>.*<p>|cannot be a descendant of|cannot contain a nested/i
+
+function formattedConsoleLine(args: unknown[]): string {
+  return format(...(args as [unknown, ...unknown[]]))
+}
+
 describe('F60b — the web search group nests validly (no div inside p)', () => {
-  it('no div rendered by the web search group has a p ancestor', async () => {
-    // The structural walk below is the whole test, by decision (round 3b):
-    // the former console-spy half is dropped. Its matcher
-    // (/validateDOMNesting|<div>.*<p>/ over stringified args) cannot match
-    // React 19's logging — React 19 logs a format string with %s
-    // placeholders and passes <div> and p as separate arguments, so neither
-    // the word nor the literal markup appears in any joined string — and it
-    // demonstrably caught nothing (round-2 red run, TA note 2 confirmed by
-    // the FE second look). The structural walk is implementation-independent
-    // and was the half that carried the red proof (red-r3-a2cc80be7.log).
+  it('rendering the web search group logs no validateDOMNesting error and no div has a p ancestor', async () => {
+    const errorLines: string[] = []
+    const warnLines: string[] = []
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errorLines.push(formattedConsoleLine(args))
+    })
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      warnLines.push(formattedConsoleLine(args))
+    })
+
     const t = transportG1()
     t.on('GET', '/integrations/providers', () => jsonG1(SEARCH_FIXTURE))
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
@@ -52,11 +73,26 @@ describe('F60b — the web search group nests validly (no div inside p)', () => 
       </QueryClientProvider>,
     )
 
-    // Wait for the group to render its provider row (fixture: brave).
-    await waitFor(() => expect(screen.getByTestId('search-row-brave')).toBeInTheDocument(), { timeout: 10_000 })
+    // Wait for the group to render its provider row (fixture: brave), then
+    // click that row — the spy stays up for the render and the interaction.
+    const row = await waitFor(() => screen.getByTestId('search-row-brave'), { timeout: 10_000 })
+    await userEvent.click(row)
 
-    // Across the rendered section, no <div> sits inside a <p> — paragraphs
-    // carry only text.
+    const errorNesting = errorLines.filter((line) => NESTING_WARNING.test(line))
+    const warnNesting = warnLines.filter((line) => NESTING_WARNING.test(line))
+    errorSpy.mockRestore()
+    warnSpy.mockRestore()
+    expect(
+      errorNesting,
+      `F60b: rendering the web search group logged React DOM-nesting errors on console.error (a <p> wrapping a Badge <div>): ${JSON.stringify(errorNesting)}`,
+    ).toEqual([])
+    expect(
+      warnNesting,
+      `F60b: rendering the web search group logged React DOM-nesting errors on console.warn (a <p> wrapping a Badge <div>): ${JSON.stringify(warnNesting)}`,
+    ).toEqual([])
+
+    // Structural half, independent of the console: across the rendered
+    // section, no <div> sits inside a <p> — paragraphs carry only text.
     const divsInP = Array.from(document.querySelectorAll('p div'))
     expect(
       divsInP,
