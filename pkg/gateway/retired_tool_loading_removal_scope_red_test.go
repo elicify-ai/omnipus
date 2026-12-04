@@ -12,9 +12,15 @@ package gateway
 // writes through it) into the user-initiated paths only: the Settings/tool
 // save and the C-19 conversion.
 //
-// (i) TestStart_LeavesStoredRetiredToolLoadingKeysUnchanged is RED on the
-// current head: one start (the load, which is a writer) removes the keys
-// from the file. GREEN once the removal lives only in user-initiated paths.
+// (i) TestStart_LeavesStoredRetiredToolLoadingKeysUnchanged was RED in
+// round 31 on the pre-round-6 head: one start (the load, then a writer that
+// stripped) removed the keys from the file AND derived levels from them.
+// GREEN on the round-6 head for the disk half (no start removes a stored
+// key); its no-effect oracle is pinned differentially since round 32 — the
+// levels with the keys stored equal the levels without them — because the
+// C-2 self-heal legitimately fills the fresh-install starting levels either
+// way (spec line 229), so emptiness was never the right oracle for "no
+// effect".
 //
 // (ii) TestSettingsSave_RemovesStoredRetiredToolLoadingKeys is GREEN on the
 // current head — by the same shared writer the ruling removes — and is
@@ -127,12 +133,29 @@ func TestStart_LeavesStoredRetiredToolLoadingKeysUnchanged(t *testing.T) {
 	al := mustAgentLoop(t, loaded, msgBus, &restMockProvider{})
 	t.Cleanup(al.Close)
 
-	// No effect (founder Q39 A, spec line 228-229): nothing reads the keys
-	// into the running config and no level is derived from the old
-	// switches — derivation is withdrawn, the fresh-install starting levels
-	// apply. The typed config has no field for any of the three keys.
-	assert.Empty(t, loaded.Sandbox.ToolVisibility,
-		"no tool level may be derived from the retired switches on a start")
+	// No effect (founder Q39 A, spec line 228), pinned differentially: the
+	// levels a start ends with are exactly the levels the same document
+	// WITHOUT the retired keys produces. The C-2 self-heal (spec line 229)
+	// legitimately fills ToolVisibility with the fresh-install starting
+	// levels for every tool with no stored level, so "no effect" cannot be
+	// pinned as emptiness — the r31 Empty oracle predates that reading of
+	// line 229 and was corrected in r32 (the keys-on-disk half below passed
+	// on the round-6 head; only this oracle stayed red). The control
+	// document is the seed minus the retired keys, removed by the product's
+	// own allow-listed helper.
+	var withDoc map[string]any
+	rawWith, readErr := os.ReadFile(path)
+	require.NoError(t, readErr)
+	require.NoError(t, json.Unmarshal(rawWith, &withDoc), "the seed config.json must decode: %s", rawWith)
+	config.StripRetiredToolLoadingKeys(withDoc)
+	controlRaw, marshalErr := json.Marshal(withDoc)
+	require.NoError(t, marshalErr)
+	controlPath := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(controlPath, controlRaw, 0o600))
+	loadedWithout, err := config.LoadConfig(controlPath)
+	require.NoError(t, err, "the control document (retired keys removed) still loads")
+	assert.Equal(t, loadedWithout.Sandbox.ToolVisibility, loaded.Sandbox.ToolVisibility,
+		"a stored retired tool-loading key has no effect on a start: the levels with the keys stored are exactly the levels without them (founder Q39 A, spec line 228; the C-2 self-heal fills the starting levels either way, spec line 229)")
 	var typed map[string]any
 	rawTyped, marshalErr := json.Marshal(loaded)
 	require.NoError(t, marshalErr)
