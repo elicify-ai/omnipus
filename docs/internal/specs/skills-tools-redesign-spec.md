@@ -1812,6 +1812,8 @@ It compared captured requests before and after the start-up conversion of the to
 - **When** its group is opened
 - **Then** an error notice shows that reason with Retry and Edit
 
+**Reason text (2026-12-04, CA ruling, `/workspace/omnipus-coordination/decisions/2026-12-04-ca-2051-s03-s68-readings.md`; #2051).** The reason is the full string the server forms, with the server name as its prefix: `server <name>: missing secret reference <KEY>`. Examples: a missing header reference for `context7` gives `server context7: missing secret reference CONTEXT7_KEY`; a missing environment reference for `context7` gives the same `server context7: missing secret reference CONTEXT7_KEY`; a missing header reference for `research-service` gives `server research-service: missing secret reference RESEARCH_API_KEY`. The screen shows the reason as the server forms it and never cuts text out of it.
+
 #### Scenario: S-62 Removing a service asks first
 
 **Traces to**: User Story 8, Acceptance Scenario 4
