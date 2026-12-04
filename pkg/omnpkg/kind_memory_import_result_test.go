@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -217,9 +216,9 @@ func TestMemoryImportWriteClearsBornIn(t *testing.T) {
 	require.NoError(t, memoryKind{}.Write(context.Background(), h, &it, p))
 	raw, err := os.ReadFile(filepath.Join(b5TargetRoom(h, "new-w"), "memories", "n1.md"))
 	require.NoError(t, err)
-	require.Contains(t, string(raw), "\nborn_in: \"\"\n")
-	require.Contains(t, string(raw), "\nauthor: new-w\n")
-	require.True(t, strings.HasSuffix(string(raw), "body\n") || strings.HasSuffix(string(raw), "body"), "body kept")
+	// B5-15: only the author and born_in lines change; every other byte of the
+	// bundle note (here: no final newline after the body) is kept.
+	require.Equal(t, b5Note("n1", "One", "new-w", `""`, "body"), string(raw))
 }
 
 // DB5-5 row 11: a refusal of temporary k; names numbered above k (planted by
