@@ -12,13 +12,17 @@ package gateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/google/uuid"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
@@ -33,23 +37,32 @@ const (
 	packagePlanReadPrefix = "/api/v1/packages/export/plan/"
 )
 
-// packagePlanStore holds reviews in memory, keyed by plan_id. It keeps only
-// the response (the generated wire value): never bundle bytes. Plans do not
-// survive a gateway restart.
+// packagePlanStore holds reviews in memory, keyed by plan_id. It keeps the
+// response (the generated wire value), the selection the review resolved and
+// its capture digest (large files DLJ-4, base I17): never bundle bytes. Plans
+// do not survive a gateway restart.
 type packagePlanStore struct {
-	plans map[string]gen.PackageExportPlan
+	plans map[string]packageHeldPlan
+}
+
+// packageHeldPlan is one held review: what GET …/plan/{plan_id} answers, and
+// what GET …/plan/{plan_id}/file exports and compares.
+type packageHeldPlan struct {
+	wire   gen.PackageExportPlan
+	sel    omnpkg.Selection
+	digest string
 }
 
 // put stores p, first making room when the store is full: expired reviews
 // are dropped, then the oldest by created_at until one place is free (FR-008).
-func (s *packagePlanStore) put(p gen.PackageExportPlan) {
+func (s *packagePlanStore) put(p packageHeldPlan) {
 	if s.plans == nil {
-		s.plans = map[string]gen.PackageExportPlan{}
+		s.plans = map[string]packageHeldPlan{}
 	}
 	if len(s.plans) >= packagePlanStoreCap {
 		now := packageNow()
 		for id, held := range s.plans {
-			if !now.Before(held.ExpiresAt) {
+			if !now.Before(held.wire.ExpiresAt) {
 				delete(s.plans, id)
 			}
 		}
@@ -60,36 +73,36 @@ func (s *packagePlanStore) put(p gen.PackageExportPlan) {
 			ids = append(ids, id)
 		}
 		sort.Slice(ids, func(i, j int) bool {
-			return s.plans[ids[i]].CreatedAt.Before(s.plans[ids[j]].CreatedAt)
+			return s.plans[ids[i]].wire.CreatedAt.Before(s.plans[ids[j]].wire.CreatedAt)
 		})
 		for _, id := range ids[:over] {
 			delete(s.plans, id)
 		}
 	}
-	s.plans[p.PlanId.String()] = p
+	s.plans[p.wire.PlanId.String()] = p
 }
 
 // get returns the review while now is before its expires_at (FR-007). An
 // expired review is dropped on the way.
-func (s *packagePlanStore) get(id string) (gen.PackageExportPlan, bool) {
+func (s *packagePlanStore) get(id string) (packageHeldPlan, bool) {
 	p, ok := s.plans[id]
 	if !ok {
-		return gen.PackageExportPlan{}, false
+		return packageHeldPlan{}, false
 	}
-	if !packageNow().Before(p.ExpiresAt) {
+	if !packageNow().Before(p.wire.ExpiresAt) {
 		delete(s.plans, id)
-		return gen.PackageExportPlan{}, false
+		return packageHeldPlan{}, false
 	}
 	return p, true
 }
 
-func (a *restAPI) storePackagePlan(p gen.PackageExportPlan) {
+func (a *restAPI) storePackagePlan(p packageHeldPlan) {
 	a.packages.mu.Lock()
 	defer a.packages.mu.Unlock()
 	a.packages.plans.put(p)
 }
 
-func (a *restAPI) loadPackagePlan(id string) (gen.PackageExportPlan, bool) {
+func (a *restAPI) loadPackagePlan(id string) (packageHeldPlan, bool) {
 	a.packages.mu.Lock()
 	defer a.packages.mu.Unlock()
 	return a.packages.plans.get(id)
@@ -128,8 +141,9 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 	if packageT5.PlanOpenSecretFile != nil {
 		packageT5.PlanOpenSecretFile()
 	}
+	sel := omnpkg.Selection{AgentIDs: req.AgentIds}
 	src := &packageExportSource{a: a}
-	plan, err := omnpkg.BuildExportPlan(&packageHost{a: a}, src, omnpkg.Selection{AgentIDs: req.AgentIds}, packageNow())
+	plan, err := omnpkg.BuildExportPlan(&packageHost{a: a}, src, sel, packageNow())
 	if err != nil {
 		writePackageErr(w, "export plan", err)
 		return
@@ -139,9 +153,36 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 		writePackageErr(w, "export plan", err)
 		return
 	}
-	a.storePackagePlan(wire)
+	digest, err := a.packageReviewDigest(r.Context(), a.packageActor(r), sel)
+	if err != nil {
+		writePackageErr(w, "export plan", err)
+		return
+	}
+	a.storePackagePlan(packageHeldPlan{wire: wire, sel: sel, digest: digest})
 	writeJSON(w, http.StatusCreated, wire)
 }
+
+// packageReviewDigest runs the export's capture for the review and returns
+// the capture digest the file route compares (DLJ-4). Its run folder under
+// backups/.exports/ is only a path: it is created only when a capture is
+// over the memory rule, and removed when the review ends either way.
+func (a *restAPI) packageReviewDigest(ctx context.Context, actor string, sel omnpkg.Selection) (string, error) {
+	dir := filepath.Join(omnpkg.ExportsDir(a.homePath), uuid.NewString())
+	defer removePackageExportRun(dir)
+	h := &packageHost{a: a, actor: actor, run: &omnpkg.RunContext{Op: omnpkg.RunOpReview}}
+	return omnpkg.ReviewDigest(ctx, h, packageReviewSource{s: &packageExportSource{a: a}}, sel, dir)
+}
+
+// packageReviewSource is the export's store edge for the review: the same
+// reads, but not an omnpkg.AgentLocker. The agent's entity lock is taken
+// through a lock file in the store, and the review writes nothing (FR-006,
+// TestExportPlanHandler_WritesNothing). The export's own capture is the one
+// under the lock (DLJ-3); the review only needs the shape for its digest.
+type packageReviewSource struct{ s *packageExportSource }
+
+func (r packageReviewSource) AgentRecord(id string) ([]byte, error)  { return r.s.AgentRecord(id) }
+func (r packageReviewSource) AgentHomeDir(id string) (string, error) { return r.s.AgentHomeDir(id) }
+func (r packageReviewSource) IsCoreAgent(id string) bool             { return r.s.IsCoreAgent(id) }
 
 // handlePackageExportPlanRead is GET /api/v1/packages/export/plan/{plan_id}
 // (FR-007): the stored review unchanged while held, else 404 plan_not_found.
@@ -152,19 +193,18 @@ func (a *restAPI) handlePackageExportPlanRead(w http.ResponseWriter, r *http.Req
 	}
 	id, _ := strings.CutPrefix(r.URL.Path, packagePlanReadPrefix)
 	// Landing 1 (CA ruling 09:52Z, Q-LJ-3 A): GET …/plan/{plan_id}/file is
-	// the plain download link of a review (downloadPackageExport; an unknown
-	// or expired plan answers 409 plan_stale, base r5 K27); the interface
-	// commit answers 501 not_built.
+	// the plain download link of a review (downloadPackageExport,
+	// rest_packages_download.go).
 	if planID, sub, _ := strings.Cut(id, "/"); planID != "" && sub == "file" {
-		writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
+		a.handlePackageExportDownload(w, r, planID)
 		return
 	}
-	plan, ok := a.loadPackagePlan(id)
+	held, ok := a.loadPackagePlan(id)
 	if !ok {
 		writePackageError(w, packageErr(packageCodePlanNotFound), nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, plan)
+	writeJSON(w, http.StatusOK, held.wire)
 }
 
 // decodePackagePlanRequest decodes the review request strictly (an unknown
