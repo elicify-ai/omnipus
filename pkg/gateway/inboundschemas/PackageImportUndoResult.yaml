@@ -52,6 +52,27 @@ properties:
     items:
       $ref: './PackageItemRow.yaml'
       x-go-type: PackageItemRow
+  leftovers:
+    type: array
+    maxItems: 50
+    description: >
+      Optional (CA ruling 78). Things the undo kept on purpose, in the same
+      string format as PackageImportUndoneDetails.leftovers:
+      unverified_addition:<ref>/<path> (a file the import may have added
+      whose ownership could not be proven; <path> is relative to the item's
+      folder with "/" separators, never a host path) and unverified_item:<ref>
+      (an item the import may have changed but cannot prove it did). A ref
+      never contains "/", so the entry splits at the first "/" after the
+      code prefix (CA ruling 80). Names, never content. At most 50 entries
+      (CA ruling 80); leftover_count gives the full number.
+    items:
+      type: string
+  leftover_count:
+    type: integer
+    minimum: 0
+    description: >
+      CA ruling 80. The full number of leftovers (leftovers lists at most
+      50; the screen shows "and N more"). Set whenever leftovers is set.
   kept_items:
     type: array
     description: >

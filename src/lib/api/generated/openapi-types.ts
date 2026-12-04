@@ -15486,15 +15486,17 @@ export interface components {
         };
         /**
          * PackageImportUndoneDetails
-         * @description details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+         * @description details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means the undo finished; its leftovers can only name unverified_addition and unverified_item entries, which are kept on purpose (CA ruling 78). import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
          */
         PackageImportUndoneDetails: {
             /** @description The staged upload the import was applied from. */
             staging_id: string;
             /** @description The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet. */
             removed_with_work?: components["schemas"]["PackageImportRemovedAgent"][];
-            /** @description import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref> (a merge addition whose ownership could not be proven; kept), unverified_item:<ref> (an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version) or before_image_missing:<ref> (names, never values). */
+            /** @description What could not be removed or was kept on purpose. On import_rollback_incomplete: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref> or before_image_missing:<ref> (names, never values). On import_rolled_back (CA ruling 78): only unverified_addition and unverified_item entries, which never make the undo incomplete. unverified_addition:<ref>/<path>: a file the import may have added whose ownership could not be proven, so it is kept; <path> is relative to the item's folder with "/" separators, never a host path. unverified_item:<ref>: an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version. A ref never contains "/", so an entry splits at the first "/" after the code prefix (CA ruling 80). At most 50 entries (CA ruling 80); leftover_count gives the full number. */
             leftovers?: string[];
+            /** @description CA ruling 80. The full number of leftovers on import_rolled_back and import_rollback_incomplete (leftovers lists at most 50). Set whenever leftovers is set. */
+            leftover_count?: number;
             /**
              * @description import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, remove for an agent that was already published, or the kind whose undo failed (skill, connector, memory, workspace, work_files, knowledge, edges, restore; failed_ref names the item).
              * @example C1
@@ -15833,6 +15835,10 @@ export interface components {
             }[];
             /** @description Every item the undo removed or put back, newest first (action removed or restore). */
             removed_items: components["schemas"]["PackageItemRow"][];
+            /** @description Optional (CA ruling 78). Things the undo kept on purpose, in the same string format as PackageImportUndoneDetails.leftovers: unverified_addition:<ref>/<path> (a file the import may have added whose ownership could not be proven; <path> is relative to the item's folder with "/" separators, never a host path) and unverified_item:<ref> (an item the import may have changed but cannot prove it did). A ref never contains "/", so the entry splits at the first "/" after the code prefix (CA ruling 80). Names, never content. At most 50 entries (CA ruling 80); leftover_count gives the full number. */
+            leftovers?: string[];
+            /** @description CA ruling 80. The full number of leftovers (leftovers lists at most 50; the screen shows "and N more"). Set whenever leftovers is set. */
+            leftover_count?: number;
             /** @description Items the undo did not remove or put back, each with its reason; they are kept as they are now. Every item the undo cut short is listed here (named limit L-V). */
             kept_items: {
                 /** @description Bundle ref of the item ("<type>:<source_id>"). */
@@ -15858,10 +15864,10 @@ export interface components {
          */
         PackageImportState: {
             /**
-             * @description staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. expired: committed, but older than the 7 days Undo is offered.
+             * @description staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
              * @enum {string}
              */
-            state: "staging" | "applying" | "committed" | "undone" | "expired";
+            state: "staging" | "applying" | "committed" | "undone" | "partly_undone" | "expired";
             result?: components["schemas"]["PackageImportResult"];
             /**
              * Format: date-time
@@ -15887,10 +15893,10 @@ export interface components {
              */
             undo_until: string;
             /**
-             * @description Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+             * @description Same meaning as PackageImportState.state, derived the same way by the server. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished. partly_undone (CA ruling 80): "Undo this import" ran but kept at least one item that changed after the import. expired (CA ruling 81): committed, but the current time is at or after undo_until, so Undo is closed (CA ruling 79). The screen shows this state and never decides from its own clock. Undo is offered only while the state is committed.
              * @enum {string}
              */
-            state: "applying" | "committed" | "undone";
+            state: "applying" | "committed" | "undone" | "partly_undone" | "expired";
             /** @description How many items the import added or changed, per element type (for example agent, skill, connector, workspace). A type with no items is left out. */
             counts: {
                 [key: string]: number;
