@@ -122,14 +122,12 @@ export async function openTab(name: RegExp) {
   await userEvent.setup().click(await screen.findByRole('tab', { name }))
 }
 
-// Keep the old broad disclosure population: an extra or malformed group must
-// still be counted even when it lacks data-group-header (S_EXTRAHDR_NOATTR).
-// Exclude only the sidebar opener's own stable identity, never all unmarked
-// headers. S_EXTRAHDR_ATTR and S_EXTRAHDR_NOATTR therefore reach the same oracles.
+// The disclosure button of a group on the visible tab: it is the button that has
+// aria-expanded and is not a menu trigger (a menu trigger carries aria-haspopup).
 export function groupDisclosures(): HTMLElement[] {
   return screen
     .queryAllByRole('button')
-    .filter((button) => button.hasAttribute('aria-expanded') && !button.hasAttribute('aria-haspopup') && button.id !== 'sidebar-hamburger')
+    .filter((button) => button.hasAttribute('aria-expanded') && !button.hasAttribute('aria-haspopup'))
 }
 
 // A header draws the group's name and its count as two spans with no space between them
