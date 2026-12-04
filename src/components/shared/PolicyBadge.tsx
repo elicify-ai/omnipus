@@ -42,7 +42,13 @@ export function PolicyBadge({ policy, onClick, active, disabled, title, describe
     <Button
       type="button"
       variant="ghost"
-      onClick={locked ? () => setReasonOpen(true) : onClick}
+      onClick={locked ? (event) => {
+        // A tap on a touch screen focuses the badge first, which already opens
+        // the reason; preventDefault stops the kit trigger's own click handler
+        // from closing it again, so the tap leaves the reason open (spec 1031, ST-31).
+        event.preventDefault()
+        setReasonOpen(true)
+      } : onClick}
       disabled={locked ? undefined : disabled}
       aria-disabled={locked ? true : undefined}
       title={locked ? undefined : title}
