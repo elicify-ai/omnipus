@@ -104,28 +104,20 @@ describe('AuthMethodControl — sign-in options are the kit RadioGroup (task #20
     ).toHaveAttribute('id', 'auth-method-control-signin-openai-codex-helper')
   })
 
-  it('gives the group a single Tab stop: focus lands on the checked option, then leaves the group', async () => {
-    const user = userEvent.setup()
+  it('gives the group one Tab stop: the checked radio is tabindex 0 and every other radio is tabindex -1', () => {
     render(<AuthMethodControl companyName="OpenAI" signInOptions={TWO_SIGN_IN_ROWS} />)
 
-    const group = screen.getByRole('radiogroup', { name: 'Sign-in method' })
-    const checked = within(group).getAllByRole('radio')[0]
-
-    await user.tab()
-    expect(screen.getByTestId('auth-method-control-segment-sign_in')).toHaveFocus()
-    await user.tab()
-    expect(screen.getByTestId('auth-method-control-segment-api_key')).toHaveFocus()
-    await user.tab()
+    const radios = within(screen.getByRole('radiogroup', { name: 'Sign-in method' })).getAllByRole('radio')
+    expect(radios, 'plan §4c case 3: two sign-in radios').toHaveLength(2)
+    expect(radios[0], 'the checked option is the one Tab stop').toHaveAttribute('tabindex', '0')
     expect(
-      checked,
-      "roving tabindex: the checked option is the group's one Tab stop",
-    ).toHaveFocus()
-
-    await user.tab()
+      radios[1],
+      'roving tabindex: the unchecked option is not a second Tab stop (today every native input is tabindex 0)',
+    ).toHaveAttribute('tabindex', '-1')
     expect(
-      screen.getByTestId('auth-method-control-signin-start'),
-      'roving tabindex: the unchecked option is not a second Tab stop — focus leaves the group (WAI-ARIA radio group pattern)',
-    ).toHaveFocus()
+      radios.filter((radio) => radio.getAttribute('tabindex') === '0'),
+      'exactly one Tab stop in the group',
+    ).toHaveLength(1)
   })
 
   it('selects the next option with ArrowDown, moving focus and reporting the change to the caller', async () => {
