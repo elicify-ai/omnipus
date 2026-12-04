@@ -179,11 +179,11 @@ func storeLive(path string, cfg *config.Config) error {
 	case errors.Is(err, os.ErrNotExist):
 		return Save(path, cfg)
 	case err != nil:
-		return nil // unreadable (a directory, a fault): the update reports it
+		return nil //nolint:nilerr // deliberate: unreadable (a directory, a fault), the update reports it
 	}
 	view, err := config.DecodeConfigView(path, stored)
 	if err != nil {
-		return nil // an invalid stored document is the update's to refuse
+		return nil //nolint:nilerr // deliberate: an invalid stored document is the update's to refuse
 	}
 	want, err := json.Marshal(cfg)
 	if err != nil {

@@ -13,6 +13,7 @@ package tools
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
@@ -66,7 +67,7 @@ func installedSkillGate(folder, slug string, d SkillDecision) (fspolicy.ProjectS
 func installedSkillGates(skillsDir string, refused []refusedSkill) []fspolicy.ProjectSkillGate {
 	var gates []fspolicy.ProjectSkillGate
 	for _, r := range refused {
-		folder, err := filepath.EvalSymlinks(filepath.Join(skillsDir, r.slug))
+		folder, err := installedSkillFolderRealpath(skillsDir, r.slug)
 		if err != nil {
 			continue
 		}
@@ -75,6 +76,20 @@ func installedSkillGates(skillsDir string, refused []refusedSkill) []fspolicy.Pr
 		}
 	}
 	return gates
+}
+
+// installedSkillFolderRealpath returns the real path of an existing installed
+// skill folder. It resolves through the sanctioned realpath layer
+// (resolvepath.go), not a direct filepath.EvalSymlinks (FR-034's chokepoint
+// rule; the lint allowlist is not widened). The must-exist check keeps the
+// EvalSymlinks contract: a missing folder or a dangling link is an error, so
+// the resolver's not-yet-existing-leaf fallback never invents a folder.
+func installedSkillFolderRealpath(skillsDir, slug string) (string, error) {
+	folder := filepath.Join(skillsDir, slug)
+	if _, err := os.Stat(folder); err != nil {
+		return "", err
+	}
+	return resolveRealpathUnderWorkDir(folder, skillsDir)
 }
 
 // installedSkillOperandRefusal is bash's sentence for an operand the
