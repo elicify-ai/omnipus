@@ -117,11 +117,11 @@ describe('SP-27 full-screen panel sign-in return (re-aimed: reload onto the capt
     await waitFor(() => {
       expect(reloadMock, 'BLOCKED: the simpler design not implemented — the sign-in did not end in the reload').toHaveBeenCalled()
     })
-    expect(historyReplaceState, 'SP-27: the reload lands on the captured full-screen panel target').toHaveBeenLastCalledWith(
-      expect.anything(),
-      '',
-      `#${target}`,
-    )
+    // The state argument production passes is window.history.state — null on
+    // a fresh page — so the target is asserted from the captured call, not
+    // with expect.anything() (which never matches null).
+    const lastReplace = historyReplaceState.mock.calls[historyReplaceState.mock.calls.length - 1]
+    expect(lastReplace?.[2], 'SP-27: the reload lands on the captured full-screen panel target').toBe(`#${target}`)
     expect(navigate, 'the sign-in decides nothing — no navigation (V3-1)').not.toHaveBeenCalled()
   })
 })

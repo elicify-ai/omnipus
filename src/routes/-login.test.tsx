@@ -131,6 +131,33 @@ async function fillAndSubmit(username = 'admin', password = 'secret'): Promise<v
   fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
 }
 
+/**
+ * Re-materialize the login module graph (vi.resetModules + re-import). The
+ * design REPLACES this module after every sign-in — the page reloads, and
+ * that reload is what clears the one-sign-in-per-tab guard by design — so a
+ * test that completes a sign-in must continue in a fresh graph, exactly as
+ * the reloaded page does. Without it, `signInRunning` stays true after the
+ * first completed sign-in and every later sign-in in the file is refused.
+ * Returns the fresh query client the fresh graph uses, for cache assertions.
+ */
+async function freshLogin(): Promise<{
+  queryClient: typeof import('@/lib/queryClient')['queryClient']
+  ApiError: typeof import('@/lib/api-error')['ApiError']
+}> {
+  vi.resetModules()
+  const mod = await import('./login')
+  LoginComponent = ((mod.Route as unknown) as { component: React.ComponentType }).component
+  const { queryClient } = await import('@/lib/queryClient')
+  // Re-seed the defaults the fresh graph classifies with instanceof: after
+  // the reset, instances of the OLD ApiError class are no longer "an
+  // ApiError" to the fresh graph (isApiError is instanceof-based), so the
+  // startup-check default (plain 401 = nobody signed in) must be rebuilt.
+  const { ApiError } = await import('@/lib/api-error')
+  mockValidateToken.mockRejectedValue(new ApiError(401))
+  mockLogout.mockResolvedValue(undefined)
+  return { queryClient, ApiError }
+}
+
 // ---------------------------------------------------------------------------
 // #25 — No re-onboard button or Rocket icon on the login screen
 // ---------------------------------------------------------------------------
@@ -182,6 +209,7 @@ describe('#26 re-aimed — a sign-in signs out first, then reloads; the login re
     // A fresh browser: the startup check's server answer is a plain 401.
     const { ApiError } = await import('@/lib/api-error')
     mockValidateToken.mockRejectedValue(new ApiError(401))
+    await freshLogin()
     const order: string[] = []
     mockLogout.mockImplementation(() => {
       order.push('logout')
@@ -208,6 +236,7 @@ describe('#26 re-aimed — a sign-in signs out first, then reloads; the login re
     mockValidateToken.mockRejectedValue(new ApiError(401))
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
     sessionStorage.setItem('omnipus_login_return', '/workspaces/ws-9/chat?panel=calendar')
+    await freshLogin()
     renderLogin()
 
     await fillAndSubmit()
@@ -240,7 +269,8 @@ describe('Bugfix re-aimed: a sign-in clears the whole query cache by signing out
   it('a successful sign-in clears the query cache (sign-out first) and ends in the reload', async () => {
     const { ApiError } = await import('@/lib/api-error')
     mockValidateToken.mockRejectedValue(new ApiError(401))
-    const clearSpy = vi.spyOn(queryClient, 'clear')
+    const { queryClient: freshClient } = await freshLogin()
+    const clearSpy = vi.spyOn(freshClient, 'clear')
     const order: string[] = []
     mockLogout.mockImplementation(() => {
       order.push('logout')
@@ -260,10 +290,9 @@ describe('Bugfix re-aimed: a sign-in clears the whole query cache by signing out
   })
 
   it('a refused sign-in (401) still cleared the cache (the sign-out happened first) and keeps its reason for the reloaded screen', async () => {
-    const { ApiError } = await import('@/lib/api-error')
-    mockValidateToken.mockRejectedValue(new ApiError(401))
+    const { ApiError, queryClient: freshClient } = await freshLogin()
     mockLogin.mockRejectedValue(new ApiError(401))
-    const clearSpy = vi.spyOn(queryClient, 'clear')
+    const clearSpy = vi.spyOn(freshClient, 'clear')
     renderLogin()
 
     await fillAndSubmit('admin', 'wrong')
@@ -293,22 +322,22 @@ describe('Bugfix re-aimed: the landing race is removed — no workspaces cache e
   it('after the sign-in the cache holds no stale workspaces entry: it was cleared by the sign-out and the page reloads', async () => {
     const { ApiError } = await import('@/lib/api-error')
     mockValidateToken.mockRejectedValue(new ApiError(401))
+    const { queryClient: freshClient } = await freshLogin()
     // A stale entry from the previous session, as the race needed one.
-    queryClient.setQueryData(['workspaces'], [{ id: 'ws-stale', name: 'Stale' }])
+    freshClient.setQueryData(['workspaces'], [{ id: 'ws-stale', name: 'Stale' }])
     renderLogin()
 
     await fillAndSubmit()
 
     await waitFor(() => expect(reloadMock).toHaveBeenCalled())
     expect(
-      queryClient.getQueryData(['workspaces']),
+      freshClient.getQueryData(['workspaces']),
       'BLOCKED: the stale workspaces entry survived the sign-in — the sign-out-first cache clear is not in place',
     ).toBeUndefined()
   })
 
   it('a refused sign-in leaves no reason-less dead end: the refusal reason is kept for the reloaded login screen', async () => {
-    const { ApiError } = await import('@/lib/api-error')
-    mockValidateToken.mockRejectedValue(new ApiError(401))
+    const { ApiError } = await freshLogin()
     mockLogin.mockRejectedValue(new ApiError(401))
     renderLogin()
 
@@ -459,7 +488,15 @@ describe('simpler design — one sign-in per tab survives a remount; the refusal
   })
 
   it('case d: a second attempt from a REMOUNTED login screen is refused visibly while the first is still running', async () => {
+    // ONE fresh graph for BOTH renders: the remount must see the SAME module
+    // (that is the pin — the guard survives the remount because it lives in
+    // the module, which the reloaded page replaces).
+    await freshLogin()
     const logoutGate = deferredLogout()
+    // The FIRST sign-in must stay mid-sign-out for the whole pin: the gate
+    // holds the logout request open, so the guard stays set and no login can
+    // go out until the gate is released.
+    mockLogout.mockImplementation(() => logoutGate.promise)
     renderLogin()
     await fillAndSubmit('bob', 'pw')
     await waitFor(() => expect(mockLogout).toHaveBeenCalledTimes(1))
@@ -484,6 +521,9 @@ describe('simpler design — one sign-in per tab survives a remount; the refusal
     // Through the real api layer a contract-violating reply (the contract
     // ValidateTokenResponse requires `username`) REJECTS — this mock mirrors
     // that; the guard-level pin for the raw shape lives in -app-auth.test.ts.
+    // Set AFTER freshLogin: the re-materialized graph resets the mock
+    // defaults, and this pin's rejection must survive into the fresh graph.
+    await freshLogin()
     mockValidateToken.mockRejectedValue(
       new (class extends Error {
         code = 'schema_validation_failed'

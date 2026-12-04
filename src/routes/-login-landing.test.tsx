@@ -111,6 +111,26 @@ beforeAll(async () => {
   WorkspaceRedirect = redirectMod.DefaultWorkspaceRedirect
 })
 
+/**
+ * Re-materialize the login module graph (vi.resetModules + re-import) — see
+ * -login.test.tsx freshLogin. The design replaces the module at the reload
+ * (which is what clears the one-sign-in-per-tab guard); this test completes
+ * TEN sign-ins, so each iteration starts in a fresh graph, exactly as the
+ * reloaded page does, and lands on the fresh query client that graph cleared.
+ */
+async function freshLogin(): Promise<{ queryClient: typeof import('@/lib/queryClient')['queryClient'] }> {
+  vi.resetModules()
+  const loginMod = await import('./login')
+  LoginComponent = (loginMod.Route as unknown as { component: React.ComponentType }).component
+  const { queryClient } = await import('@/lib/queryClient')
+  // Re-seed the defaults the fresh graph classifies with instanceof (see
+  // -login.test.tsx freshLogin).
+  const { ApiError } = await import('@/lib/api-error')
+  mockValidateToken.mockRejectedValue(new ApiError(401))
+  mockLogout.mockResolvedValue(undefined)
+  return { queryClient }
+}
+
 async function signIn(): Promise<{ unmount: () => void }> {
   if (!LoginComponent) throw new Error('LoginComponent not loaded')
   const utils = render(<LoginComponent />)
@@ -123,10 +143,10 @@ async function signIn(): Promise<{ unmount: () => void }> {
   return utils
 }
 
-function landOnRoot() {
+function landOnRoot(client: typeof import('@/lib/queryClient')['queryClient']) {
   if (!WorkspaceRedirect) throw new Error('DefaultWorkspaceRedirect not loaded')
   return render(
-    <QueryClientProvider client={queryClient}>
+    <QueryClientProvider client={client}>
       <WorkspaceRedirect />
     </QueryClientProvider>,
   )
@@ -161,6 +181,10 @@ describe('Bugfix: repeated sign-ins land on the CURRENT default workspace (landi
         },
       ])
 
+      // A fresh graph per sign-in: the reloaded page's guard, cache and
+      // one-sign-in-per-tab guard all start anew, exactly as in the browser.
+      const { queryClient: freshClient } = await freshLogin()
+
       const { unmount: unmountLogin } = await signIn()
       // The sign-in no longer navigates anywhere — the page RELOADS (design
       // point 3), and the reloaded page's "/" mounts DefaultWorkspaceRedirect.
@@ -170,7 +194,7 @@ describe('Bugfix: repeated sign-ins land on the CURRENT default workspace (landi
       unmountLogin()
       reloadMock.mockClear()
 
-      const { unmount: unmountRedirect } = landOnRoot()
+      const { unmount: unmountRedirect } = landOnRoot(freshClient)
       await waitFor(
         () => {
           expect(mockNavigate).toHaveBeenCalledWith({

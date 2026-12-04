@@ -141,7 +141,14 @@ describe('V4-2 — the login screen asks who is signed in before a sign-in can s
     const button = screen.getByRole('button', { name: /sign in/i })
     expect(button, 'BLOCKED: V4-2 not implemented — Sign in was clickable before the check answered').toBeDisabled()
     gate.reject(new ApiError(401))
-    await vi.waitFor(() => expect(button).not.toBeDisabled())
+    // A plain 401 is CONCLUSIVE ("nobody signed in"): the screen must become
+    // usable (check 'done'), never land on the failed state.
+    const failedErr = await screen.findByTestId('signed-in-check-error').catch(() => null)
+    expect(failedErr, 'a plain 401 answers the question — the check must not fail on it').toBeNull()
+    // Re-query inside the wait: the check-state transition re-renders the
+    // form, so a node reference captured while the check was pending can be
+    // a detached element that never updates.
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: /sign in/i })).not.toBeDisabled())
   })
 
   it('when the check cannot be asked (network error), a visible Retry error shows and the sign-in stays disabled; Retry asks again', async () => {
@@ -184,6 +191,10 @@ describe('V4-2 — the login screen asks who is signed in before a sign-in can s
     await vi.waitFor(() => {
       expect(useAuthStore.getState().username, 'BLOCKED: the startup answer was not recorded').toBe('carol')
     })
+    // "Usable" means a sign-in can start: the fields must hold credentials —
+    // the button is also disabled while they are empty (the form's own rule).
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'bob' } })
+    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'pw' } })
     await waitFor(() => expect(screen.getByRole('button', { name: /sign in/i })).not.toBeDisabled())
   })
 
@@ -201,8 +212,13 @@ describe('V4-3 — a failed server sign-out stops the sign-in, visibly, with Ret
     const logoutGate = deferred<void>()
     mocks.logout.mockImplementation(() => logoutGate.promise)
     render(<LoginScreen />)
+    // Fill the credentials BEFORE waiting: the button is also disabled while
+    // they are empty (the form's own rule), so "usable" means check done AND
+    // credentials in.
+    fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'bob' } })
+    fireEvent.change(document.getElementById('login-password')!, { target: { value: 'pw' } })
     await waitFor(() => expect(screen.getByRole('button', { name: /sign in/i })).not.toBeDisabled())
-    fillAndClick()
+    fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
     await vi.waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
 
     logoutGate.reject(new ApiError(500))

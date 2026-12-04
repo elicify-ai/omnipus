@@ -133,6 +133,29 @@ async function fillAndSubmit(password = 'secret'): Promise<void> {
   fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
 }
 
+/**
+ * Re-materialize the local-screen module graph per completed sign-in — see
+ * -login.test.tsx freshLogin: the design replaces the module at the reload,
+ * which is what clears the one-sign-in-per-tab guard; a test that completes
+ * a sign-in must continue in a fresh graph. Returns the fresh query client
+ * the fresh graph uses, for cache assertions.
+ */
+async function freshLocal(): Promise<{
+  queryClient: typeof import('@/lib/queryClient')['queryClient']
+  ApiError: typeof import('@/lib/api-error')['ApiError']
+}> {
+  vi.resetModules()
+  const mod = await import('./-login-local')
+  LoginComponent = mod.LoginLocal
+  const { queryClient } = await import('@/lib/queryClient')
+  // Re-seed the defaults the fresh graph classifies with instanceof (see
+  // -login.test.tsx freshLogin).
+  const { ApiError } = await import('@/lib/api-error')
+  mockValidateToken.mockRejectedValue(new ApiError(401))
+  mockLogout.mockResolvedValue(undefined)
+  return { queryClient, ApiError }
+}
+
 // ---------------------------------------------------------------------------
 // #25 — No re-onboard button or Rocket icon on the login screen
 // ---------------------------------------------------------------------------
@@ -178,6 +201,7 @@ describe('#26 re-aimed — the local sign-in signs out first, then reloads; no n
   })
 
   it('signs out on the server first, then reloads — the login response decides nothing', async () => {
+    await freshLocal()
     const order: string[] = []
     mockLogout.mockImplementation(() => {
       order.push('logout')
@@ -201,6 +225,7 @@ describe('#26 re-aimed — the local sign-in signs out first, then reloads; no n
 
   it('reloads (the onboarding-complete detail belongs to the reloaded page, not this screen)', async () => {
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
+    await freshLocal()
     renderLogin()
 
     await fillAndSubmit()
@@ -227,7 +252,8 @@ describe('Bugfix: successful login invalidates the commands cache (slash palette
   })
 
   it('RE-AIMED (simpler design): a successful sign-in clears the whole query cache (sign-out first) and ends in the reload', async () => {
-    const clearSpy = vi.spyOn(queryClient, 'clear')
+    const { queryClient: freshClient } = await freshLocal()
+    const clearSpy = vi.spyOn(freshClient, 'clear')
     const order: string[] = []
     mockLogout.mockImplementation(() => {
       order.push('logout')
@@ -247,8 +273,9 @@ describe('Bugfix: successful login invalidates the commands cache (slash palette
   })
 
   it('RE-AIMED (simpler design): a refused sign-in (401) still cleared the cache and keeps its reason for the reloaded screen', async () => {
+    const { ApiError, queryClient: freshClient } = await freshLocal()
     mockLogin.mockRejectedValue(new ApiError(401))
-    const clearSpy = vi.spyOn(queryClient, 'clear')
+    const clearSpy = vi.spyOn(freshClient, 'clear')
     renderLogin()
 
     await fillAndSubmit('wrong')
@@ -276,20 +303,22 @@ describe('Bugfix: successful login invalidates the workspaces cache (landing-rac
   })
 
   it('RE-AIMED (simpler design): no stale workspaces entry rides through a sign-in — the sign-out clears the cache and the page reloads', async () => {
+    const { queryClient: freshClient } = await freshLocal()
     // A stale entry from the previous session, as the landing race needed one.
-    queryClient.setQueryData(['workspaces'], [{ id: 'ws-stale', name: 'Stale' }])
+    freshClient.setQueryData(['workspaces'], [{ id: 'ws-stale', name: 'Stale' }])
     renderLogin()
 
     await fillAndSubmit()
 
     await waitFor(() => expect(reloadMock).toHaveBeenCalled())
     expect(
-      queryClient.getQueryData(['workspaces']),
+      freshClient.getQueryData(['workspaces']),
       'BLOCKED: the stale workspaces entry survived the sign-in',
     ).toBeUndefined()
   })
 
   it('RE-AIMED (simpler design): a refused sign-in keeps its reason for the reloaded login screen', async () => {
+    const { ApiError } = await freshLocal()
     mockLogin.mockRejectedValue(new ApiError(401))
     renderLogin()
 
@@ -315,9 +344,13 @@ describe('Bugfix: successful login invalidates the workspaces cache (landing-rac
 // ---------------------------------------------------------------------------
 describe('V4-2 — the local login screen asks who is signed in before a sign-in can start', () => {
   it('asks on load, Sign in is disabled while the check is unanswered, and enables once it answers', async () => {
+    // freshLocal FIRST: the hold-then-reject fixture must be built from the
+    // fresh graph's own ApiError class (isApiError is instanceof-based), or
+    // the check lands on 'failed' instead of 'done'.
+    const { ApiError: FreshApiError } = await freshLocal()
     const gate = createDeferred<void>()
     vi.clearAllMocks()
-    mockValidateToken.mockImplementationOnce(() => gate.promise.then(() => Promise.reject(new ApiError(401))))
+    mockValidateToken.mockImplementationOnce(() => gate.promise.then(() => Promise.reject(new FreshApiError(401))))
     mockLogout.mockResolvedValue(undefined)
 
     renderLogin()

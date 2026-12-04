@@ -33,7 +33,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ApiError } from '@/lib/api-error'
+type ApiErrorCtor = typeof import('@/lib/api-error')['ApiError']
 
 const mocks = vi.hoisted(() => ({
   login: vi.fn(),
@@ -84,14 +84,20 @@ async function loadModule() {
   const { useAuthStore } = await import('@/store/auth')
   const { queryClient } = await import('@/lib/queryClient')
   const { getAccountEpoch } = await import('@/lib/accountEpoch')
-  return { ...signInMod, useAuthStore, queryClient, getAccountEpoch }
+  // The error fixtures MUST be built from the SAME module registry as the
+  // signIn under test: isApiError is instanceof-based, and after
+  // vi.resetModules() a statically imported ApiError is a DIFFERENT class —
+  // production would classify every fixture as "not an ApiError" and the
+  // boundaries (plain vs planted 401, network, 429) would not discriminate.
+  const { ApiError } = await import('@/lib/api-error')
+  return { ...signInMod, useAuthStore, queryClient, getAccountEpoch, ApiError }
 }
 
-function plain401(): ApiError {
+function plain401(ApiError: ApiErrorCtor): InstanceType<ApiErrorCtor> {
   return new ApiError(401)
 }
 
-function planted401(): ApiError {
+function planted401(ApiError: ApiErrorCtor): InstanceType<ApiErrorCtor> {
   return new ApiError(401, 'planted', { code: 'planted_cookie_cleared' })
 }
 
@@ -123,6 +129,7 @@ describe('simpler sign-in design — point 1: a sign-in signs out fully first', 
     const loginGate = deferred<{ username: string }>()
     const seen: string[] = []
     const epochAtLogin: number[] = []
+    const usernameAtLogin: (string | null)[] = []
     mocks.logout.mockImplementation(() => {
       seen.push('logout')
       return logoutGate.promise
@@ -130,6 +137,10 @@ describe('simpler sign-in design — point 1: a sign-in signs out fully first', 
     mocks.login.mockImplementation(() => {
       seen.push('login')
       epochAtLogin.push(getAccountEpoch())
+      // Captured INSIDE the login request: by the time signIn resolves, the
+      // login response has already re-recorded the username, so only this
+      // capture can prove the store was cleared BEFORE the request went out.
+      usernameAtLogin.push(useAuthStore.getState().username)
       return loginGate.promise
     })
 
@@ -144,7 +155,7 @@ describe('simpler sign-in design — point 1: a sign-in signs out fully first', 
 
     // Order and completeness of the sign-out (oracle point 1).
     expect(seen[0], 'the server logout goes out before anything else').toBe('logout')
-    expect(useAuthStore.getState().username, 'local state cleared before the login request').toBeNull()
+    expect(usernameAtLogin[0], 'local state cleared before the login request').toBeNull()
     expect(clearSpy, 'the query cache (the previous person’s data) is cleared').toHaveBeenCalled()
     expect(
       epochAtLogin[0],
@@ -156,7 +167,7 @@ describe('simpler sign-in design — point 1: a sign-in signs out fully first', 
   })
 
   it('V4-3: a server logout that fails (500) stops the sign-in — no login request, nothing cleared', async () => {
-    const { signIn, SignOutFailedError, useAuthStore, queryClient } = await loadModule()
+    const { signIn, SignOutFailedError, useAuthStore, queryClient, ApiError } = await loadModule()
     useAuthStore.getState().setUsername('alice')
     const clearSpy = vi.spyOn(queryClient, 'clear')
     mocks.logout.mockRejectedValue(new ApiError(500))
@@ -168,8 +179,8 @@ describe('simpler sign-in design — point 1: a sign-in signs out fully first', 
   })
 
   it('V4-3 boundary: a plain 401 from logout proves nobody is signed in — the sign-in proceeds', async () => {
-    const { signIn, useAuthStore } = await loadModule()
-    mocks.logout.mockRejectedValue(plain401())
+    const { signIn, useAuthStore, ApiError } = await loadModule()
+    mocks.logout.mockRejectedValue(plain401(ApiError))
     mocks.login.mockResolvedValue({ username: 'bob' })
 
     await signIn('bob', 'pw', () => '/')
@@ -178,8 +189,8 @@ describe('simpler sign-in design — point 1: a sign-in signs out fully first', 
   })
 
   it('V4-3 boundary: a planted-cookie 401 proves nothing — the sign-in stops like any other failure', async () => {
-    const { signIn, SignOutFailedError } = await loadModule()
-    mocks.logout.mockRejectedValue(planted401())
+    const { signIn, SignOutFailedError, ApiError } = await loadModule()
+    mocks.logout.mockRejectedValue(planted401(ApiError))
 
     await expect(signIn('bob', 'pw', () => '/')).rejects.toBeInstanceOf(SignOutFailedError)
     expect(mocks.login, 'a planted-cookie 401 counts as failure (founder 2026-12-04)').not.toHaveBeenCalled()
@@ -195,14 +206,19 @@ describe('simpler sign-in design — point 2: one sign-in at a time per tab', ()
     mocks.login.mockImplementation(() => loginGate.promise)
 
     const first = signIn('bob', 'pw', () => '/')
-    await vi.waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
+    // The sign-in starts with the sign-out: while the logout is still in
+    // flight (gated below), the login request must NOT have gone out — that
+    // ordering IS design point 1, so the wait here is on the logout.
+    await vi.waitFor(() => expect(mocks.logout).toHaveBeenCalledTimes(1))
 
     await expect(signIn('carol', 'pw', () => '/'), 'BLOCKED: one-sign-in-per-tab not implemented — the second attempt was not refused').rejects.toBeInstanceOf(
       SignInBusyError,
     )
     expect(mocks.logout).toHaveBeenCalledTimes(1)
-    expect(mocks.login).toHaveBeenCalledTimes(1)
+    expect(mocks.login, 'no login request while the first sign-out is still in flight').not.toHaveBeenCalled()
 
+    logoutGate.resolve()
+    await vi.waitFor(() => expect(mocks.login).toHaveBeenCalledTimes(1))
     loginGate.resolve({ username: 'bob' })
     await first
     expect(reload).toHaveBeenCalledTimes(1)
@@ -211,23 +227,22 @@ describe('simpler sign-in design — point 2: one sign-in at a time per tab', ()
 
 describe('simpler sign-in design — point 3: every outcome ends in the reload, with the reason kept', () => {
   it('a refusal (401) reloads onto the login screen and keeps its reason there', async () => {
-    const { signIn, consumeSignInOutcome } = await loadModule()
+    const { signIn, consumeSignInOutcome, ApiError } = await loadModule()
     mocks.logout.mockResolvedValue(undefined)
-    mocks.login.mockRejectedValue(plain401())
+    mocks.login.mockRejectedValue(plain401(ApiError))
 
     await signIn('bob', 'wrong', () => '/')
     expect(reload, 'BLOCKED: reload-after-any-outcome not implemented').toHaveBeenCalledTimes(1)
-    expect(replaceState, 'a refusal lands back on the login screen').toHaveBeenCalledWith(
-      expect.anything(),
-      '',
-      '#/login',
-    )
+    // The state argument production passes is window.history.state — null on
+    // a fresh page — so the target is asserted from the captured call.
+    const lastReplace = replaceState.mock.calls[replaceState.mock.calls.length - 1]
+    expect(lastReplace?.[2], 'a refusal lands back on the login screen').toBe('#/login')
     expect(consumeSignInOutcome()).toBe('Incorrect username or password.')
     expect(consumeSignInOutcome(), 'the reason is consumed once').toBeNull()
   })
 
   it('a failure (network down) keeps ITS reason, distinct from a refusal', async () => {
-    const { signIn, consumeSignInOutcome } = await loadModule()
+    const { signIn, consumeSignInOutcome, ApiError } = await loadModule()
     mocks.logout.mockResolvedValue(undefined)
     mocks.login.mockRejectedValue(new ApiError(0, 'Could not reach the server.'))
 
@@ -237,7 +252,7 @@ describe('simpler sign-in design — point 3: every outcome ends in the reload, 
   })
 
   it('a 429 keeps its own reason too', async () => {
-    const { signIn, consumeSignInOutcome } = await loadModule()
+    const { signIn, consumeSignInOutcome, ApiError } = await loadModule()
     mocks.logout.mockResolvedValue(undefined)
     mocks.login.mockRejectedValue(new ApiError(429))
 

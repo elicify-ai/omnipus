@@ -14,9 +14,6 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
-import { IdentityCheckError } from '@/lib/accountEpoch'
-import { useAuthStore } from '@/store/auth'
-
 // #1604 S1-R7-2 re-aim (founder 2026-12-03, simpler sign-in design; oracle
 // decisions/2026-12-03-founder-1604-S1-R7-2-simpler-signin-design.md):
 // the verdict-only checkTokenValidity mocks cannot answer the question the
@@ -88,6 +85,24 @@ async function getBeforeLoad(): Promise<() => Promise<void>> {
   return () => beforeLoad({ location: { href: '/workspaces/ws-9/chat?panel=calendar' } })
 }
 
+/**
+ * Fresh (post-resetModules) instances of the modules the guard RECORDS into.
+ * vi.resetModules() in beforeEach gives the dynamically imported './_app' a
+ * fresh module registry; a static top-level import here would hand the test a
+ * DIFFERENT store instance and a DIFFERENT IdentityCheckError class than the
+ * guard's — assertions would read a store nobody wrote and an instanceof
+ * check would fail against the wrong class. Importing them AFTER (and in the
+ * same registry as) './_app' makes the assertions observe the real record.
+ */
+async function freshModules(): Promise<{
+  useAuthStore: typeof import('@/store/auth')['useAuthStore']
+  IdentityCheckError: typeof import('@/lib/accountEpoch')['IdentityCheckError']
+}> {
+  const { useAuthStore } = await import('@/store/auth')
+  const { IdentityCheckError } = await import('@/lib/accountEpoch')
+  return { useAuthStore, IdentityCheckError }
+}
+
 describe('_app.tsx beforeLoad — auth-check branch (D2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -151,6 +166,7 @@ describe('_app.tsx beforeLoad — auth-check branch (D2)', () => {
     // nothing, so the mock now runs the real validate callback.
     answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(mockForceLogout).not.toHaveBeenCalled()
     expect(useAuthStore.getState().username, 'the recorded identity is the server\'s answer').toBe('admin')
@@ -165,6 +181,7 @@ describe('_app.tsx beforeLoad — auth-check branch (D2)', () => {
     Object.defineProperty(window, 'location', { value: { reload: reloadSpy }, writable: true })
     answerNothing()
     const beforeLoad = await getBeforeLoad()
+    const { IdentityCheckError } = await freshModules()
     await expect(beforeLoad()).rejects.toBeInstanceOf(IdentityCheckError)
     expect(mockForceLogout, 'fail closed is not a forced sign-out').not.toHaveBeenCalled()
     expect(reloadSpy, 'CA condition 1: no automatic reload, no reload loop').not.toHaveBeenCalled()
@@ -239,6 +256,7 @@ describe('_app.tsx beforeLoad — skip validateToken for a never-signed-in brows
     localStorage.setItem('omnipus_auth_username', 'admin')
     answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
 
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(mockCheckTokenValidity).toHaveBeenCalledOnce()
@@ -295,6 +313,7 @@ describe('_app.tsx beforeLoad — identity-driven boot path (WP1/WP5a)', () => {
     })
     answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
 
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(mockCheckTokenValidity, 'BLOCKED: the simpler design not implemented — the first check of a page load must reach the server').toHaveBeenCalledOnce()
@@ -327,6 +346,7 @@ describe('_app.tsx beforeLoad — identity-driven boot path (WP1/WP5a)', () => {
     localStorage.setItem('omnipus_auth_username', 'admin')
     answerWith('admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
 
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(mockCheckTokenValidity).toHaveBeenCalledOnce()
@@ -349,8 +369,9 @@ describe('_app.tsx beforeLoad — the startup identity record (simpler design)',
     mockFetchAppState.mockResolvedValue({ onboarding_complete: true })
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     localStorage.clear()
+    const { useAuthStore } = await import('@/store/auth')
     useAuthStore.getState().clearAuth()
   })
 
@@ -358,6 +379,7 @@ describe('_app.tsx beforeLoad — the startup identity record (simpler design)',
     localStorage.setItem('omnipus_auth_username', 'admin')
     answerWith('bob')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
 
     await expect(beforeLoad()).resolves.toBeUndefined()
     expect(
@@ -370,6 +392,7 @@ describe('_app.tsx beforeLoad — the startup identity record (simpler design)',
     localStorage.setItem('omnipus_auth_username', 'admin')
     answerWith('bob')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore } = await freshModules()
     await beforeLoad()
     expect(useAuthStore.getState().username).toBe('bob')
 
@@ -395,9 +418,13 @@ describe('_app.tsx beforeLoad — the startup identity record (simpler design)',
     })
     localStorage.setItem('omnipus_auth_username', 'admin')
     const beforeLoad = await getBeforeLoad()
+    const { useAuthStore, IdentityCheckError } = await freshModules()
 
     await expect(beforeLoad()).rejects.toBeInstanceOf(IdentityCheckError)
-    expect(useAuthStore.getState().username, 'nothing recorded, nothing cleared by the failed check').toBeNull()
+    expect(
+      useAuthStore.getState().username,
+      'the failed check neither recorded nor cleared: the stored display identity is untouched',
+    ).toBe('admin')
     expect(mockForceLogout, 'fail closed is not a forced sign-out').not.toHaveBeenCalled()
     expect(reloadSpy, 'CA condition 1: the page never reloads by itself').not.toHaveBeenCalled()
   })

@@ -98,6 +98,24 @@ let LoginComponent: React.ComponentType
   LoginComponent = (mod.Route as unknown as { component: React.ComponentType }).component
 }
 
+/**
+ * Re-materialize the login module graph (vi.resetModules + re-import) — see
+ * -login.test.tsx freshLogin. The design replaces the module at the reload
+ * (which is what clears the one-sign-in-per-tab guard); every flow test here
+ * completes a sign-in, so each starts in a fresh graph, exactly as the
+ * reloaded page does.
+ */
+async function freshLogin(): Promise<void> {
+  vi.resetModules()
+  const mod = await import('./login')
+  LoginComponent = (mod.Route as unknown as { component: React.ComponentType }).component
+  // Re-seed the defaults the fresh graph classifies with instanceof (see
+  // -login.test.tsx freshLogin).
+  const { ApiError } = await import('@/lib/api-error')
+  mockValidateToken.mockRejectedValue(new ApiError(401))
+  mockLogout.mockResolvedValue(undefined)
+}
+
 async function fillAndSubmit(): Promise<void> {
   fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'dana' } })
   fireEvent.change(document.getElementById('login-password')!, { target: { value: 'secret' } })
@@ -120,6 +138,7 @@ describe('sign-in returns to the opened link (§12 #18, SP-27 — re-aimed: relo
 
   it('RE-AIMED — a sign-in signs out first, then reloads onto the linked workspace + panel, never /', async () => {
     if (!LoginComponent) throw new Error('LoginComponent not loaded')
+    await freshLogin()
     const order: string[] = []
     mockLogout.mockImplementation(() => {
       order.push('logout')
@@ -136,9 +155,11 @@ describe('sign-in returns to the opened link (§12 #18, SP-27 — re-aimed: relo
       expect(reloadMock, 'BLOCKED: the simpler design not implemented — the sign-in did not end in the reload').toHaveBeenCalled()
     })
     expect(order, 'design point 1: the sign-out happens BEFORE the login request').toEqual(['logout', 'login'])
-    expect(historyReplaceState, 'SP-27: the reload lands on the ORIGINAL hash URL — workspace AND panel').toHaveBeenLastCalledWith(
-      expect.anything(),
-      '',
+    // The state argument production passes is window.history.state — null on
+    // a fresh page — so the target is asserted from the captured call, not
+    // with expect.anything() (which never matches null).
+    const lastReplace = historyReplaceState.mock.calls[historyReplaceState.mock.calls.length - 1]
+    expect(lastReplace?.[2], 'SP-27: the reload lands on the ORIGINAL hash URL — workspace AND panel').toBe(
       '#/workspaces/ws-9/chat?panel=calendar',
     )
     expect(mockNavigate, 'the sign-in decides nothing — no navigation (V3-1)').not.toHaveBeenCalled()
@@ -234,6 +255,7 @@ describe('N1 — sign-in from a hostile hash reloads onto / through the real flo
   })
 
   async function signInFromHash(hash: string): Promise<void> {
+    await freshLogin()
     window.location.hash = hash
     if (!LoginComponent) throw new Error('LoginComponent not loaded')
     render(<LoginComponent />)
@@ -245,22 +267,16 @@ describe('N1 — sign-in from a hostile hash reloads onto / through the real flo
 
   it('a protocol-relative hostile hash ("#//evil.example") reloads onto /, never off-origin', async () => {
     await signInFromHash('#//evil.example')
-    expect(historyReplaceState, 'the sanitizer rejected the hash — the reload lands on the safe default').toHaveBeenLastCalledWith(
-      expect.anything(),
-      '',
-      '#/',
-    )
+    const lastReplace = historyReplaceState.mock.calls[historyReplaceState.mock.calls.length - 1]
+    expect(lastReplace?.[2], 'the sanitizer rejected the hash — the reload lands on the safe default').toBe('#/')
     expect(JSON.stringify(historyReplaceState.mock.calls)).not.toContain('evil.example')
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 
   it('a backslash hostile hash ("#/\\evil.example") reloads onto /, never off-origin', async () => {
     await signInFromHash('#/\\evil.example')
-    expect(historyReplaceState).toHaveBeenLastCalledWith(
-      expect.anything(),
-      '',
-      '#/',
-    )
+    const lastReplace = historyReplaceState.mock.calls[historyReplaceState.mock.calls.length - 1]
+    expect(lastReplace?.[2], 'the sanitizer rejected the hash — the reload lands on the safe default').toBe('#/')
     expect(JSON.stringify(historyReplaceState.mock.calls)).not.toContain('evil.example')
     expect(mockNavigate).not.toHaveBeenCalled()
   })
