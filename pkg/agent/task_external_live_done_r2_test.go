@@ -243,7 +243,10 @@ func transcriptRowCount(t *testing.T, al *AgentLoop, sessionID string) int {
 
 // faultR2LifecycleRecord replaces the session's lifecycle record file with a
 // directory, so the ownership Load fails while everything else still works
-// (the opencodeR5FaultLifecycle technique, local to this package).
+// (the opencodeR5FaultLifecycle technique, local to this package). Returns
+// nil: the instrumented Load failure is itself asserted inside (require.Error)
+// — the caller's NoError is about the fault being ESTABLISHED, not about the
+// read failing.
 func faultR2LifecycleRecord(t *testing.T, al *AgentLoop, sessionID string) error {
 	t.Helper()
 	path := filepath.Join(al.GetSessionLifecycleStore().Dir(), sessionID+".jsonl")
@@ -254,9 +257,10 @@ func faultR2LifecycleRecord(t *testing.T, al *AgentLoop, sessionID string) error
 		require.NoError(t, os.Remove(path))
 		require.NoError(t, os.Rename(backup, path))
 	})
-	_, err := al.GetSessionLifecycleStore().Load(sessionID)
-	require.Error(t, err, "instrument: the lifecycle Load must actually fail")
-	return err
+	if _, err := al.GetSessionLifecycleStore().Load(sessionID); err == nil {
+		t.Fatal("instrument: the lifecycle Load must actually fail on the faulted record")
+	}
+	return nil
 }
 
 // R2-T5 (steer continuation: no done between the first and the resumed
