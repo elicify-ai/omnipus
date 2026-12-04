@@ -41,7 +41,18 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 	opts map[string]any,
 ) (response *providers.LLMResponse, err error) {
 	sentPDF := false
+	// callStarted (notifications spec §14.2, R2-MAJ-008) is set immediately
+	// before the provider is called, so the per-attempt observation sees
+	// every dispatched request exactly once and nothing that failed during
+	// the preparation below.
+	callStarted := false
 	defer func() {
+		// D81: the provider's response is masked before anything reads it.
+		maskProviderErrorText(err)
+		if callStarted {
+			rt.observeProviderAttempt(providerName, model, err)
+			rt.reportIncidentOutcome(providerName, err)
+		}
 		rt.accountProviderAttempt(providerName, model, response, err)
 		rt.recordPDFAttempt(providerName, model, sentPDF, err)
 	}()
@@ -115,6 +126,7 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 		// entry identical — and both clean. See
 		// providers.StreamTextFilter.
 		var streamFilter providers.StreamTextFilter
+		callStarted = true
 		resp, streamErr := sp.ChatStream(ctx, messagesForCall, toolDefsForCall, model, opts, func(accumulated string) {
 			// B4: if the turn has been abandoned (stuck-goroutine detach),
 			// suppress further frame emits so a zombie goroutine cannot
@@ -186,6 +198,7 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 		rt.ts.setStopShown(shownBeforeStop, streamErr == nil)
 		return resp, streamErr
 	}
+	callStarted = true
 	return p.Chat(ctx, messagesForCall, toolDefsForCall, model, opts)
 }
 

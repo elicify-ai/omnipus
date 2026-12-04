@@ -12,7 +12,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
-	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -184,15 +183,14 @@ func cancelIncompleteSubtreeSummary(report steer.CancelReport) string {
 	return summary + "; " + stillRunning
 }
 
-// sendCancelPartialNotice persists and pushes the PARTIAL-STOP sentence as
-// a non-terminal, recipient-scoped header notice. Cascade facts remain on
-// cancel_stage; the notice must not finish this session's newer reply.
+// sendCancelPartialNotice saves and pushes the partial-Stop line (§13.2) as
+// a non-terminal warning system line in this chat. Cascade facts remain on
+// cancel_stage; the line must not finish this session's newer reply.
 func (h *WSHandler) sendCancelPartialNotice(wc *wsConn, sessionID string, report steer.CancelReport) {
-	message := cancelPartialSummary(report)
-	if message == "" {
+	if cancelPartialSummary(report) == "" {
 		return
 	}
-	h.publishStopNotice(wc, sessionID, "partial", "Stop was incomplete", message, notifications.SeverityWarning)
+	h.publishStopLine(wc, sessionID, stopClassPartial, 0)
 }
 
 func (h *WSHandler) sendExternalCancelPartialNotice(ctx context.Context, sessionID string, report steer.CancelReport) {
@@ -322,12 +320,11 @@ func (h *WSHandler) buildCancelHooksWithReport(wc *wsConn, report *steer.CancelR
 		// no-active-turn case just above does, deliberately, for the
 		// still-pending case) would claim progress that never happened —
 		// over-signaling in exactly the place this fix must not. These are
-		// operational Stop outcomes, not chat-turn exits: use the persisted,
-		// recipient-scoped notification path so a later reply stays intact.
+		// operational Stop outcomes, not chat-turn exits: a warning system
+		// line in this chat (§11.2, D68) leaves a later reply intact.
 		OnStopSettled: func(sid string, err error) {
 			if err != nil && wc != nil {
-				h.publishStopNotice(wc, sid, "settled", "Stop could not finish",
-					"Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.", notifications.SeverityError)
+				h.publishStopLine(wc, sid, stopClassSettled, 0)
 			}
 		},
 		OnLatchExpired: func(scope agent.CancelScope, canceller agent.CancelCanceller) {
@@ -348,8 +345,7 @@ func (h *WSHandler) buildCancelHooksWithReport(wc *wsConn, report *steer.CancelR
 				)
 				return
 			}
-			h.publishStopNotice(wc, scope.SessionID, "latch", "Stop did not take effect",
-				"Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.", notifications.SeverityWarning)
+			h.publishStopLine(wc, scope.SessionID, stopClassLatch, 0)
 		},
 	}
 }
@@ -441,8 +437,7 @@ func (h *WSHandler) handleCancelShown(wc *wsConn, sessionID string, stopAll bool
 	if err != nil {
 		slog.Warn("ws: handleCancel: RequestCancel error",
 			"session_id", sessionID, "error", err)
-		h.publishStopNotice(wc, sessionID, "failed", "Stop could not be completed",
-			"cancel failed: the Stop request could not be completed. Details are in the server log.", notifications.SeverityError)
+		h.publishStopLine(wc, sessionID, stopClassFailed, 0)
 		return
 	}
 	if !outcome.Fired {

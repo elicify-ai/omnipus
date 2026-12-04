@@ -58,13 +58,17 @@ func SetSensitiveMaskValues(values []string) (restore func()) {
 }
 
 // splitValuePattern matches v with any run of whitespace (a line break
-// included) between any two of its characters — rule M2.
+// included) between any two of its characters — rule M2. A whitespace
+// character written as a JSON or C escape (\n, \r, \t) counts as whitespace:
+// the whole response is masked before a JSON body is decoded (D81), and a
+// value split by "\n" inside a JSON string is split by a line break once
+// decoded, after the known-prefix rule could already have taken its first half.
 func splitValuePattern(v string) *regexp.Regexp {
 	var b strings.Builder
 	first := true
 	for _, r := range v {
 		if !first {
-			b.WriteString(`\s*`)
+			b.WriteString(`(?:\s|\\[nrt])*`)
 		}
 		first = false
 		b.WriteString(regexp.QuoteMeta(string(r)))
@@ -123,7 +127,7 @@ func MaskSecretText(s string) (masked string, ok bool) {
 	}
 	if set := sensitiveMaskValues.Load(); set != nil {
 		s = set.exact.Replace(s)
-		if strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		if strings.IndexFunc(s, unicode.IsSpace) >= 0 || strings.Contains(s, `\`) {
 			for _, re := range set.split {
 				s = re.ReplaceAllString(s, maskReplacement)
 			}

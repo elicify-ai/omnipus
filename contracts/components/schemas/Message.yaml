@@ -308,6 +308,23 @@ properties:
       - rate_limited
       - model_retired
     description: Recorded fallback condition; model_retired controls the existing model-settings hint.
+  provider_says:
+    type: string
+    readOnly: true
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      On a provider_fallback note: the first model's own error message,
+      extracted and masked (notifications spec §7.4); omitted when unknown.
+  failure_class:
+    type: string
+    readOnly: true
+    enum:
+      - network
+      - api
+    description: >-
+      On a provider_fallback note: the network-vs-API class of the first
+      model's failure (notifications spec §7.4); omitted when unknown.
   verdict:
     $ref: './JudgeVerdict.yaml'
   context_window_notice:
@@ -323,6 +340,7 @@ properties:
       - subagent_state
       - subagent_message
       - subagent_end
+      - system_line
     description: >
       BROWSER-FR-043a (C-83) — a second, orthogonal axis on a
       `type: system` entry, discriminating WHICH kind of system entry this
@@ -356,6 +374,13 @@ properties:
     example: "browser_handover_notice"
   goal_outcome:
     $ref: './GoalOutcome.yaml'
+  # system_line is present only on the matching `system_subtype: system_line`
+  # entry (notifications spec §7.5 history item 1). The Go type is the WS
+  # SystemLine generated from the asyncapi.yaml inline copy (x-go-type), so
+  # it is not declared twice.
+  system_line:
+    $ref: './SystemLine.yaml'
+    x-go-type: SystemLine
   helper_event:
     $ref: './HelperEvent.yaml'
   # subagent_start/state/message/end below are present only on the

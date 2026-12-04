@@ -205,6 +205,7 @@ describe('ChatScreen — the waiting notice shows the frame attempt through the 
       attempt: 2,
       max_attempts: 3,
       error_code: errorCode,
+      text: 'The provider did not answer.',
       seq: 1,
     }
     expect(frame.provider).not.toBe(frame.model)

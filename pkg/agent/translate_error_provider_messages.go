@@ -10,7 +10,8 @@
 package agent
 
 import (
-	"regexp"
+	"errors"
+	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -85,21 +86,14 @@ func isModelRetiredBody(body string, status int) bool {
 	return false
 }
 
-// providerMessageFor assembles the §6 sentence for code with the provider's
-// display name and failing model substituted into their slots. Every slot
-// must have a fact; otherwise keep the catalogue copy, never a literal slot.
+// providerMessageFor assembles the code's provider-naming catalogue sentence
+// from identity alone (no provider message, no failure cause): the provider
+// form, or the N2 final form with the provider's host where the code has one
+// (§13.2). Every slot must have a fact; otherwise "" (keep the catalogue copy).
 func providerMessageFor(code LLMErrorCode, providerID, modelID string) string {
-	if providerID == "" {
-		return ""
-	}
-	tmpl, ok := generated.LLMErrorProviderMessages[string(code)]
-	if !ok || (strings.Contains(tmpl, "{model}") && modelID == "") {
-		return ""
-	}
-	return strings.NewReplacer(
-		"{provider}", scrubDetailText(providers.DisplayName(providerID)),
-		"{model}", scrubDetailText(modelID),
-	).Replace(tmpl)
+	return providerSentence(code, providerSentenceFacts{
+		provider: providerID, model: modelID, host: providerHost(providerID),
+	})
 }
 
 // WireLLMError is the ONE assembly point from an ErrorPayload to the
@@ -157,17 +151,35 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	}
 	if assembled || providerMessageFor(code, providerID, modelID) != "" {
 		flag := true
-		out.ProviderMessage = &flag
+		out.MessageAssembled = &flag
 	}
-	if providerID != "" || modelID != "" || requestID != "" {
+	if says, ok := providerSaysOf(p.ProviderError); ok {
+		out.ProviderSays = &says
+	}
+	if class, _, ok := providers.ClassifyFailure(providerErrorCause(p.ProviderError)); ok {
+		if fc := wireFailureClass(string(class)); fc != "" {
+			out.FailureClass = &fc
+		}
+	}
+	host, status := providerHost(providerID), 0
+	if pe := p.ProviderError; pe != nil {
+		status = pe.Status
+	}
+	if providerID != "" || modelID != "" || requestID != "" || host != "" || status > 0 {
 		out.Facts = &struct {
-			Model     *string `json:"model,omitempty"`
-			Provider  *string `json:"provider,omitempty"`
-			RequestId *string `json:"request_id,omitempty"`
+			Host       *string `json:"host,omitempty"`
+			HttpStatus *int    `json:"http_status,omitempty"`
+			Model      *string `json:"model,omitempty"`
+			Provider   *string `json:"provider,omitempty"`
+			RequestId  *string `json:"request_id,omitempty"`
 		}{
+			Host:      stringPtr(host),
 			Model:     stringPtr(modelID),
 			Provider:  stringPtr(providerID),
 			RequestId: stringPtr(requestID),
+		}
+		if status > 0 {
+			out.Facts.HttpStatus = &status
 		}
 	}
 	return out
@@ -182,20 +194,18 @@ func stringPtr(s string) *string {
 	return &s
 }
 
-// keyShapedToken matches API-key-shaped fragments in diagnostic text
-// (C-19, TestKeyFragment_NeverInMessage_C19): "sk-" followed by a key body.
-// Broader than any one vendor's format on purpose — a provider body may
-// echo the key in a partial or masked form ("sk-proj-****abcd"), and the
-// requirement is that NO "sk-" fragment survives into the user-visible
-// detail, whatever the masking.
-var keyShapedToken = regexp.MustCompile(`sk-[A-Za-z0-9][A-Za-z0-9_-]{4,}`)
-
-// scrubDetailText scrubs every registered credential out of diagnostic text
-// and, on top, redacts key-shaped fragments the credential replacer cannot
-// know (the provider may echo an unregistered key). The detail crosses the
-// WebSocket on every error frame, so neither path may leak it.
+// scrubDetailText is the one masking function of notifications spec §15.1:
+// every registered credential (the log replacer, logger.ScrubSensitiveValues),
+// then rules M1–M6 (logger.MaskSecretText). It runs before persistence and
+// before the wire on provider_says, technical details, the fallback note and
+// the retry frame text. When masking itself fails the text is dropped (""),
+// never shown unmasked (§15.1, failure path).
 func scrubDetailText(s string) string {
-	return keyShapedToken.ReplaceAllString(logger.ScrubSensitiveValues(s), "[redacted]")
+	masked, ok := logger.MaskSecretText(logger.ScrubSensitiveValues(s))
+	if !ok {
+		return ""
+	}
+	return masked
 }
 
 // wireDetailMaxBytes keeps a controller-authored detail inside the
@@ -214,4 +224,65 @@ func boundWireDetail(detail string) string {
 		cut--
 	}
 	return detail[:cut] + " … [truncated]"
+}
+
+// providerSaysOf extracts provider_says (§13.3) from a failed call: the
+// response body, else the provider's stream error message.
+func providerSaysOf(pe *ProviderError) (string, bool) {
+	if pe == nil {
+		return "", false
+	}
+	if says, ok := extractProviderSays(pe.Body); ok {
+		return says, true
+	}
+	var spe *common.StreamProviderError
+	if errors.As(pe.Err, &spe) && spe.Cause == nil {
+		return extractProviderSays(spe.Message)
+	}
+	return "", false
+}
+
+// providerErrorCause is the error the §14.1 class reads: the wrapped call
+// error, or a status-only ProviderError rebuilt from the recorded status.
+func providerErrorCause(pe *ProviderError) error {
+	if pe == nil {
+		return nil
+	}
+	if pe.Err != nil {
+		return pe.Err
+	}
+	if pe.Status > 0 {
+		return &common.ProviderError{Status: pe.Status, Body: pe.Body}
+	}
+	return nil
+}
+
+// wireFailureClass is the failure_class a user-facing record carries
+// (notifications spec §7.4): network or api, and "" — field absent — for the
+// unknown class, which the LLMError, the replayed error, the transcript and
+// the fallback note never carry. Only the per-attempt WARN (§14.2) logs
+// unknown.
+func wireFailureClass(class string) string {
+	switch providers.FailureClass(class) {
+	case providers.FailureClassNetwork, providers.FailureClassAPI:
+		return class
+	}
+	return ""
+}
+
+// providerHost is the host of the provider's API base (facts.host), or ""
+// when the provider has no known base.
+func providerHost(providerID string) string {
+	if providerID == "" {
+		return ""
+	}
+	base := providers.APIBaseFor(providerID)
+	if base == "" {
+		return ""
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }

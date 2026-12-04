@@ -242,6 +242,13 @@ type AgentLoop struct {
 	// reply (clear_held.go). Set once by the gateway's WS handler.
 	clearHeldHook  atomic.Pointer[ClearHeldFunc]
 	goalPausedHook atomic.Pointer[GoalPausedFunc]
+	// incidents is the process's §14.3 incident tracker (IncidentTracker);
+	// incidentSink receives its actions (SetIncidentActionSink).
+	incidents    incidentTrackerHolder
+	incidentSink atomic.Pointer[IncidentActionSink]
+	// turnWaitBudget is the D14 per-turn retry-wait budget in nanoseconds
+	// (SetTurnWaitBudget); 0 means providers.MaxWaitBudgetPerTurn.
+	turnWaitBudget atomic.Int64
 	// goalOutcomeHook and goalResumedHook feed the notification centre
 	// (goal_outcome_notify.go). Set once by the gateway at boot.
 	goalOutcomeHook atomic.Pointer[GoalOutcomeFunc]

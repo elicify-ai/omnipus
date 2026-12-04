@@ -17,6 +17,8 @@ export interface ImportRecordResult { // not-wire-format: per-tab session-storag
   new_id: string
   workspace_name: string
   activation: string
+  /** How many agents were added; absent on a record written before B2 (one agent). */
+  count?: number
 }
 
 export interface ImportRecord { // not-wire-format: per-tab session-storage reload evidence (spec "Per-tab import record"), never sent

@@ -14,6 +14,7 @@ required:
   - answered_model
   - unavailable_model
   - unavailable_code
+  - text
 additionalProperties: false
 properties:
   type:
@@ -46,6 +47,29 @@ properties:
       - model_retired
       - model_not_found
     description: The classified provider condition that made the unavailable candidate miss the turn. Gates the D12 pick-a-new-model hint in the persisted note (§6) — the hint still fires only for model_retired. model_not_found (founder decision 2026-10-24, Q70) means the provider reported the model as not found or not offered; the hop falls back to the next candidate instead of stopping the turn.
+  text:
+    type: string
+    minLength: 1
+    maxLength: 4096
+    description: >-
+      The finished fallback note sentence, byte-identical to the note text
+      persisted for this turn and replayed as ProviderFallbackNote.message
+      (notifications spec §7.4, §11.4 item 3).
+  provider_says:
+    type: string
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      The provider's own error message, extracted and masked (notifications
+      spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
+  failure_class:
+    type: string
+    enum:
+      - network
+      - api
+    description: >-
+      Network-vs-API class of the provider failure (notifications spec §7.4,
+      §14.1). Absent for non-provider codes and for the unknown class.
   seq:
     type: integer
     format: int64

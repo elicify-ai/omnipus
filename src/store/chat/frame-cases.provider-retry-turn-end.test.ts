@@ -64,6 +64,7 @@ function providerRetryFrame(fields: { seq: number; turnId: string; attempt?: num
     attempt: fields.attempt ?? 2,
     max_attempts: 6,
     error_code: 'network',
+    text: 'The provider did not answer.',
     seq: fields.seq,
   }
 }

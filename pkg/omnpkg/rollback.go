@@ -27,6 +27,9 @@ const (
 	LeftoverDelegation    = "delegation_edges"
 	LeftoverPendingRecord = "pending_record"
 	LeftoverAgentFolder   = "agent_folder"
+	// LeftoverAgentRecord names an agent the import had already published
+	// that an undo could not remove (slice B2, B2A-18).
+	LeftoverAgentRecord = "agent_record"
 )
 
 // CompensationResult reports a rollback outcome: Complete, the failed step

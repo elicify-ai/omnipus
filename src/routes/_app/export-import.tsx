@@ -6,7 +6,6 @@ import { currentIdentityMode } from '@/lib/api/identityMode'
 import { ExportImportLanding, ExportImportUnavailable } from '@/components/export-import/landing'
 import { ExportWizard } from '@/components/export-import/ExportWizard'
 import { ImportWizard } from '@/components/export-import/ImportWizard'
-import { readImportRecord } from '@/components/export-import/importRecord'
 
 // /export-import — the Export & Import page (epic #1094 slice B1, issue
 // #1967). The URL state is the validated search of the spec's "Address
@@ -84,15 +83,22 @@ function ExportImportContent() {
   if (search.wizard === 'export') {
     body = <ExportWizard search={search} />
   } else if (search.wizard === 'import') {
-    // A Result address claims nothing without this tab's finished record.
-    const finished = search.step === 'result' && readImportRecord()?.phase === 'done'
-    body = search.step === 'result' && !finished ? <ExportImportLanding /> : <ImportWizard search={search} />
+    // Every valid import address goes to the wizard. Its seed keeps the
+    // claim rule: a Result address without this tab's finished record shows
+    // the landing, while a result the wizard itself just reached (for
+    // example the undone form after a rolled-back apply) stays on screen.
+    body = <ImportWizard search={search} />
   } else {
     body = <ExportImportLanding />
   }
+  // The app shell's <main> does not scroll; like the other full screens
+  // (ProfileScreen, SkillsScreen) the page fills it and owns the one
+  // vertical scroll area, so tall steps stay reachable.
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--space-4)] px-[var(--space-3)] py-[var(--space-4)]">
-      {body}
+    <div className="absolute inset-0 overflow-y-auto pb-[env(safe-area-inset-bottom,var(--space-0))]">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-[var(--space-4)] px-[var(--space-3)] py-[var(--space-4)]">
+        {body}
+      </div>
     </div>
   )
 }

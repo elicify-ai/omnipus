@@ -531,6 +531,14 @@ func (sr *streamReplayState) dispatchSpecialEntry(entry session.TranscriptEntry,
 	// entry stamped goal_outcome but carrying no outcome is malformed: it
 	// is logged and falls through to the ordinary rendering below so its
 	// text is not lost.
+	// §7.5 item 2: a saved system line replays as the same system_line frame
+	// the live line sent, discriminated on the stamped SystemSubtype.
+	if entry.Type == session.EntryTypeSystem && entry.SystemSubtype == session.SystemSubtypeSystemLine {
+		if err := emitFrame(systemLineReplayFrame(sr.sessionID, entry)); err != nil {
+			return streamReplayStateReturn, err
+		}
+		return streamReplayStateContinue, nil
+	}
 	if entry.Type == session.EntryTypeSystem && entry.SystemSubtype == "helper_event" && entry.HelperEvent != nil {
 		if err := emitFrame(agent.HelperEventFrameFor(sr.sessionID, entry.ID, *entry.HelperEvent)); err != nil {
 			return streamReplayStateReturn, err
@@ -1678,7 +1686,23 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// MAJ-104/C-14: round-trip the persisted assembled-sentence
 			// marker so the SPA renders the reloaded error exactly like
 			// the live frame did.
-			ProviderMessage: llmErrorReplayFlag(entry.ProviderMessage),
+			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
+		}
+		// §11.4 item 5: the persisted provider words, class and host replay
+		// with the entry (http_status and request_id stay live-only).
+		if entry.ProviderSays != "" {
+			says := entry.ProviderSays
+			replay.ProviderSays = &says
+		}
+		if entry.FailureClass != "" {
+			class := entry.FailureClass
+			replay.FailureClass = &class
+		}
+		if entry.ErrorFacts != nil && entry.ErrorFacts.Host != "" {
+			host := entry.ErrorFacts.Host
+			replay.Facts = &struct {
+				Host *string `json:"host,omitempty"`
+			}{Host: &host}
 		}
 		frame.Payload = &generated.ReplayErrorPayload{
 			LlmError: replay,
@@ -1704,6 +1728,8 @@ func buildReplayFallbackNote(sessionID string, entry session.TranscriptEntry) ge
 		AnsweredModel:    strPtr(entry.Model),
 		UnavailableModel: strPtr(entry.UnavailableModel),
 		UnavailableCode:  strPtr(entry.UnavailableCode),
+		ProviderSays:     strPtr(entry.ProviderSays),
+		FailureClass:     strPtr(entry.FailureClass),
 	}
 	return note
 }

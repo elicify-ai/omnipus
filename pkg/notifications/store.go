@@ -60,6 +60,7 @@ type Target struct { // not-wire-format: on-disk form; the wire form is gen.Noti
 	AgentID      string `json:"agent_id,omitempty"`
 	RootPath     string `json:"root_path,omitempty"`
 	CollectionID string `json:"collection_id,omitempty"`
+	ProviderID   string `json:"provider_id,omitempty"`
 }
 
 // Notification is the stored entry. Wire() projects it onto the contract type.
@@ -91,6 +92,13 @@ type Notification struct { // not-wire-format: on-disk entry; the wire form is g
 	ScheduleID string `json:"schedule_id,omitempty"`
 	SessionID  string `json:"session_id,omitempty"`
 	AgentID    string `json:"agent_id,omitempty"`
+	// Incident fields (§7.1, §14.3): set only on the system-wide provider and
+	// resource kinds the incident tracker produces.
+	ProviderID        string          `json:"provider_id,omitempty"`
+	Provider          string          `json:"provider,omitempty"`
+	AffectedChatCount int             `json:"affected_chat_count,omitempty"`
+	Causes            []IncidentCause `json:"causes,omitempty"`
+	CausesOmitted     int             `json:"causes_omitted,omitempty"`
 }
 
 // recipientDoc is one recipient's entries file.
@@ -385,6 +393,8 @@ func (s *Store) upsert(n Notification, now time.Time) (upsertResult, error) {
 			it.Title, it.Body, it.Severity, it.Category = n.Title, n.Body, n.Severity, n.Category
 			it.Target, it.WorkspaceID = n.Target, n.WorkspaceID
 			it.SessionID, it.AgentID, it.ScheduleID = n.SessionID, n.AgentID, n.ScheduleID
+			it.ProviderID, it.Provider = n.ProviderID, n.Provider
+			it.AffectedChatCount, it.Causes, it.CausesOmitted = n.AffectedChatCount, n.Causes, n.CausesOmitted
 			it.UpdatedAtMs = nowMs
 			it.Revision = doc.Revision
 			res.item = *it

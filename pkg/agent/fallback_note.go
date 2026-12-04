@@ -115,6 +115,11 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		return
 	}
 	code := fallbackUnavailableCode(attemptErr)
+	text := fallbackNoteText(answeredModel, unavailableModel, code, attemptErr)
+	cause := observedRetryCause(attemptErr)
+	// The frame and the note carry network or api only; unknown is absent
+	// (§7.4).
+	failureClass := wireFailureClass(cause.class)
 	ts.al.emitEvent(
 		EventKindProviderFallback,
 		ts.eventMeta("runTurn", "turn.llm.fallback"),
@@ -126,6 +131,9 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 			AnsweredModel:    answeredModel,
 			UnavailableModel: unavailableModel,
 			UnavailableCode:  code,
+			Text:             text,
+			ProviderSays:     cause.says,
+			FailureClass:     failureClass,
 		},
 	)
 
@@ -142,7 +150,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 
 	// Session-level check (restart-safe once-per-pair): the transcript is
 	// the authority.
-	noted, err := sessionTranscriptHasFallbackNote(ts.transcriptStore, ts.transcriptSessionID, unavailableModel, answeredModel)
+	noted, err := sessionTranscriptHasFallbackNote(ts.transcriptStore, ts.transcriptSessionID, ts.turnID, unavailableModel, answeredModel)
 	if err != nil {
 		// Read failure: suppress the note (fail toward silence, never toward
 		// duplicate notes — a chat must not fill with notes, C-17).
@@ -157,13 +165,15 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		ID:               uuid.New().String(),
 		Type:             session.EntryTypeProviderFallback,
 		Role:             "system",
-		Content:          fallbackNoteText(answeredModel, unavailableModel, code, attemptErr),
+		Content:          text,
 		Timestamp:        time.Now().UTC(),
 		AgentID:          ts.resolveActiveAgentID(),
 		TurnID:           ts.turnID,
 		Model:            answeredModel,
 		UnavailableModel: unavailableModel,
 		UnavailableCode:  code,
+		ProviderSays:     cause.says,
+		FailureClass:     failureClass,
 	}
 	ts.mu.Lock()
 	// Re-check under the lock: two candidates may queue in the same turn.
@@ -203,14 +213,17 @@ func (ts *turnState) writePendingFallbackNotes() {
 }
 
 // sessionTranscriptHasFallbackNote reports whether the session transcript
-// already holds a provider_fallback note for the pair.
-func sessionTranscriptHasFallbackNote(store *session.UnifiedStore, sessionID, unavailableModel, answeredModel string) (bool, error) {
+// already holds this turn's provider_fallback note for the pair. The note is
+// saved once per (turn, unavailable model, answering model) (R2-MAJ-011), so
+// a later reply with the same pair and another cause saves its own.
+func sessionTranscriptHasFallbackNote(store *session.UnifiedStore, sessionID, turnID, unavailableModel, answeredModel string) (bool, error) {
 	entries, err := store.ReadTranscript(sessionID)
 	if err != nil {
 		return false, err
 	}
 	for _, e := range entries {
 		if e.Type == session.EntryTypeProviderFallback &&
+			e.TurnID == turnID &&
 			e.UnavailableModel == unavailableModel &&
 			e.Model == answeredModel {
 			return true, nil
@@ -225,7 +238,29 @@ func (ts *turnState) turnWaitBudgetForChain() *providers.WaitBudget {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if ts.turnWaitBudget == nil {
-		ts.turnWaitBudget = providers.NewWaitBudget(providers.MaxWaitBudgetPerTurn)
+		ts.turnWaitBudget = providers.NewWaitBudget(ts.al.turnWaitBudgetTotal())
 	}
 	return ts.turnWaitBudget
+}
+
+// SetTurnWaitBudget sets the D14 per-turn total retry-wait budget for turns
+// that start after the call; d <= 0 restores the default,
+// providers.MaxWaitBudgetPerTurn. It is not a configuration setting: it lets
+// a test run failing turns without the retry plan's real waits (a wait the
+// budget cannot cover in full is skipped, never shortened).
+func (al *AgentLoop) SetTurnWaitBudget(d time.Duration) {
+	if d < 0 {
+		d = 0
+	}
+	al.turnWaitBudget.Store(int64(d))
+}
+
+// turnWaitBudgetTotal is the budget a new turn starts with.
+func (al *AgentLoop) turnWaitBudgetTotal() time.Duration {
+	if al != nil {
+		if d := al.turnWaitBudget.Load(); d > 0 {
+			return time.Duration(d)
+		}
+	}
+	return providers.MaxWaitBudgetPerTurn
 }

@@ -105,7 +105,7 @@ function display(
     code,
     message,
     retryable: false,
-    ...(providerMessage === undefined ? {} : { provider_message: providerMessage }),
+    ...(providerMessage === undefined ? {} : { message_assembled: providerMessage }),
   }
   const frame = { payload: { llm_error: wire } }
   const typed = path === 'live' ? readLLMErrorFromFrame(frame) : readLLMErrorFromReplayFrame(frame)
@@ -166,7 +166,7 @@ describe('#1857 D-A SPA layer — property: no raw slot ever reaches the screen'
         for (const path of paths) {
           warn.mockClear()
           const message = messageFor(code, kind)
-          const where = `code=${code} provider_message=${String(flag)} message=${kind} path=${path}`
+          const where = `code=${code} message_assembled=${String(flag)} message=${kind} path=${path}`
           const out = display(code, message, flag, path).message
 
           // Property: output never matches the slot pattern (D-A, both layers).
@@ -225,7 +225,7 @@ describe('#1857 D-A SPA layer — a filled, flagged message is shown byte for by
     const out = display(code, filled, undefined, 'live').message
     expect(
       out,
-      'D-A SPA layer: with no provider_message flag the SPA must not trust the text; a slotted code shows codeToDisplay.unknown',
+      'D-A SPA layer: with no message_assembled flag the SPA must not trust the text; a slotted code shows codeToDisplay.unknown',
     ).toBe(codeToDisplay.unknown)
   })
 })

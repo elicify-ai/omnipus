@@ -95,7 +95,8 @@ it.each(cases)('frozen old $name schema drops the named copy, then the real gap 
   // Use the frozen old validator, not a mock of the current generated parser.
   const first = oldRetry.safeParse(own)
   expect(first.success, 'instrument: the old tab accepts a normal own retry').toBe(true)
-  if (first.success) useChatStore.getState().handleFrame(first.data)
+  // Type-only cast: the frozen old-tab output predates the required `text` (§7.4).
+  if (first.success) useChatStore.getState().handleFrame(first.data as never)
   const before = structuredClone(useChatStore.getState().sessionsById.top.providerRetryEvent)
   useConnectionStore.setState({ connection: { send: (value: unknown) => { sent.push(value); return true } } as never })
   const named = old.safeParse({ ...frame, ...identity })
@@ -105,7 +106,7 @@ it.each(cases)('frozen old $name schema drops the named copy, then the real gap 
   for (const seq of [7, 8]) {
     const next = oldRetry.safeParse({ ...retry, seq })
     expect(next.success).toBe(true)
-    if (next.success) useChatStore.getState().handleFrame(next.data)
+    if (next.success) useChatStore.getState().handleFrame(next.data as never)
   }
   expect(sent).toEqual([{ type: 'attach_session', session_id: 'top', since_seq: 5, boot_id: '' }])
   expect(useChatStore.getState().sessionsById.top.providerRetryEvent).toEqual(before)

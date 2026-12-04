@@ -108,7 +108,7 @@ function deliver(...frames: ServerFrame[]) {
 }
 
 function live(facts = KNOWN): ProviderFallbackFrame {
-  return { type: 'provider_fallback', session_id: sid, turn_id: 'later-live-turn', ...facts }
+  return { type: 'provider_fallback', session_id: sid, turn_id: 'later-live-turn', text: 'Answered by a fallback model.', ...facts }
 }
 
 function HistoricalRows() {
@@ -267,7 +267,7 @@ it('seeds the existing per-chat pair guard from REST without suppressing a chang
     'Q4: accepted REST ingestion seeds the existing guard, not a second guard').toStrictEqual(new Set([PAIR]))
   // C-8: this announces call2 of3, after a60s honored retry (not a timing oracle).
   deliver({ type: 'provider_retry', session_id: sid, turn_id: 'later-live-turn', provider: 'openrouter', model: PRIMARY,
-    retry_at: '2026-10-21T10:01:00Z', retry_after_seconds: 60, sent_at: STAMP, attempt: 2, max_attempts: 3, error_code: 'rate_limited' })
+    retry_at: '2026-10-21T10:01:00Z', retry_after_seconds: 60, sent_at: STAMP, attempt: 2, max_attempts: 3, error_code: 'rate_limited', text: 'The provider did not answer.' })
   expect(useChatStore.getState().sessionsById[sid].providerRetryEvent?.turnId).toBe('later-live-turn')
   deliver(live())
   expect.soft(useChatStore.getState().sessionsById[sid].providerRetryEvent, 'pair suppression still clears the live retry slot').toBeNull()

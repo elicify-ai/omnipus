@@ -1,23 +1,32 @@
 // ExportChooseStep — the export wizard's agent choice (spec "Export · Choose
-// agent"): the person's own agents only (built-in, locked and system agents
-// are never offered), a radio group with kind labels, a search field, the
-// one-agent note, Review gating, the empty state and the refusal shown inline.
+// agent", B2A-01): the person's own agents only (built-in, locked and system
+// agents are never offered), a group of checkboxes with kind labels, a search
+// field, the 50-agent note and the "<n> chosen" count, Review gating, the
+// empty state and the refusal shown inline. A bundle holds 1 to 50 agents;
+// at 50 every unticked box is unavailable.
 //
-// Review asks the server for the review (POST /packages/export/plan); a
-// refusal there (blank prompt, unreadable file, a broken agent rule) is shown
-// above Review and the step stays.
+// Review asks the server for the review of every ticked agent (POST
+// /packages/export/plan); a refusal there (blank prompt, unreadable file, a
+// broken agent rule) is shown above Review, prefixed with the refused agent's
+// name when the answer names one (B2A-03), and the step stays with its ticks.
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { Check } from '@phosphor-icons/react'
+import { cn } from '@/lib/utils'
 import { fetchAgents, type Agent } from '@/lib/api'
-import { createPackageExportPlan, packageErrorMessage } from '@/lib/api/packages'
+import { createPackageExportPlan, packageErrorAgentId, packageErrorMessage } from '@/lib/api/packages'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { SearchField } from '@/components/ui/search-field'
 import { QueryErrorState } from '@/components/ui/query-error-state'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
 import { BusyNotice, InlineError, StepHeading } from './shared'
+
+/** Most agents one bundle holds (B2A-01, B2A-03). */
+export const MAX_AGENTS_PER_BUNDLE = 50
+
+export const EXPORT_CAP_NOTE = 'A bundle can hold up to 50 agents.'
 
 export const EXPORT_EXPIRED_NOTICE = 'The review expired. Check your choice and review again.'
 
@@ -47,17 +56,19 @@ function resolvePreselect(preselect: string | undefined, agents: Agent[]): Prese
 
 interface ExportChooseStepProps {
   preselect?: string
-  /** The agent chosen before going to Review and back. */
-  initialChosen?: string
+  /** The agents chosen before going to Review and back. */
+  initialChosen?: string[]
   /** A notice from a later step (the review expired). */
   notice?: string
-  onReviewed: (planId: string, agentId: string) => void
+  onReviewed: (planId: string, agentIds: string[]) => void
 }
 
 export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed }: ExportChooseStepProps) {
   const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
   const [filter, setFilter] = useState('')
-  const [chosen, setChosen] = useState<string | null>(initialChosen ?? null)
+  // null until the person ticks or unticks a box: until then the choice is
+  // the preselected agent (Quick Export), if any.
+  const [chosen, setChosen] = useState<string[] | null>(initialChosen && initialChosen.length > 0 ? initialChosen : null)
 
   const agents = useMemo(() => agentsQuery.data ?? [], [agentsQuery.data])
   const own = useMemo(
@@ -74,22 +85,44 @@ export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed 
   }, [own])
 
   const preselected = agentsQuery.data ? resolvePreselect(preselect, agents) : null
-  const chosenId = chosen ?? (preselected && 'id' in preselected ? preselected.id : '')
+  // Only agents still offered count: an id that left the list is never sent.
+  const chosenIds = useMemo(() => {
+    const base = chosen ?? (preselected && 'id' in preselected ? [preselected.id] : [])
+    const offered = new Set(own.map((a) => a.id))
+    return base.filter((id) => offered.has(id))
+  }, [chosen, preselected, own])
+  const chosenSet = new Set(chosenIds)
+  const atCap = chosenIds.length >= MAX_AGENTS_PER_BUNDLE
+
+  function toggle(id: string, tick: boolean) {
+    if (tick && (chosenSet.has(id) || atCap)) return
+    setChosen(tick ? [...chosenIds, id] : chosenIds.filter((c) => c !== id))
+  }
 
   const plan = useMutation({
-    mutationFn: (agentId: string) => createPackageExportPlan({ scope: 'agents', agent_ids: [agentId] }),
+    mutationFn: (agentIds: string[]) => createPackageExportPlan({ scope: 'agents', agent_ids: agentIds }),
     retry: false,
-    onSuccess: (result, agentId) => onReviewed(result.plan_id, agentId),
+    onSuccess: (result, agentIds) => onReviewed(result.plan_id, agentIds),
   })
+
+  // The refusal text; an answer that names one agent (details.agent_id) is
+  // prefixed with that agent's name (B2A-03).
+  let refusalText: string | null = null
+  if (plan.isError) {
+    const base = packageErrorMessage(plan.error, 'export')
+    const refusedId = packageErrorAgentId(plan.error)
+    const refused = refusedId ? agents.find((a) => a.id === refusedId) : undefined
+    refusalText = refused ? `${refused.name}: ${base}` : base
+  }
 
   const query = filter.trim().toLowerCase()
   const shown = query === '' ? own : own.filter((a) => a.name.toLowerCase().includes(query))
 
   return (
     <section className="flex flex-col gap-[var(--space-3)]">
-      <StepHeading>Choose agent</StepHeading>
-      <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">
-        A bundle holds one agent in this version.
+      <StepHeading>Choose agents</StepHeading>
+      <p id="export-cap-note" className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">
+        {EXPORT_CAP_NOTE}
       </p>
       {/* Shown with the list it refers to, once the list has loaded. */}
       {notice && !agentsQuery.isPending && (
@@ -131,42 +164,81 @@ export function ExportChooseStep({ preselect, initialChosen, notice, onReviewed 
           {shown.length === 0 ? (
             <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">No agent matches.</p>
           ) : (
-            <RadioGroup
-              aria-label="Agent to export"
-              orientation="vertical"
-              value={chosenId}
-              onValueChange={(id) => setChosen(id)}
-            >
+            <fieldset className="flex flex-col gap-[var(--space-1)]">
+              <legend className="sr-only">Agents to export</legend>
               {shown.map((agent) => {
                 const kind = KIND_LABELS[agent.type]
                 const label = duplicateNames.has(agent.name) ? `${agent.name} (${agent.id.slice(0, 8)})` : agent.name
+                const ticked = chosenSet.has(agent.id)
+                const unavailable = !ticked && atCap
+                const disabled = unavailable || plan.isPending
                 return (
-                  <RadioGroupItem key={agent.id} value={agent.id} aria-label={label}>
-                    <span className="flex min-w-0 flex-col items-start gap-[var(--space-1)]">
-                      <span className="flex flex-wrap items-center gap-[var(--space-2)]">
-                        <span>{label}</span>
-                        {kind && <Badge variant="outline">{kind}</Badge>}
-                      </span>
-                      {agent.description && (
-                        <span className="whitespace-normal text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-                          {agent.description}
-                        </span>
-                      )}
+                  <label
+                    key={agent.id}
+                    className="grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-center gap-x-[var(--space-2-5)] gap-y-[var(--space-1)] rounded-[var(--radius-small)] px-[var(--space-2)] py-[var(--space-1)] has-[:disabled]:cursor-not-allowed"
+                  >
+                    {/*
+                      A native checkbox, not the catalogued Radix Checkbox: this
+                      list is a plain multi-select whose rows read the box's own
+                      checked and disabled state (Space toggles, the disabled
+                      state at 50 is announced with the cap note through
+                      aria-describedby); the Radix Checkbox is a button that
+                      exposes neither as element properties. It wears the
+                      catalogued Checkbox's look (src/components/ui/checkbox.tsx:
+                      border and surface when unticked, accent fill with a dark
+                      tick when ticked, the same forced-colors pairs) instead of
+                      the browser's white native box. The disabled dim rides
+                      this wrapper, the catalogued Checkbox root's analogue, so
+                      box and tick fade together. The row is a two-column grid:
+                      the box shares the first grid row with the name line and
+                      is centred on it (whatever the badge's height), the
+                      description sits under the name in the second column.
+                    */}
+                    <span className={cn('relative flex h-4 w-4 shrink-0', disabled ? 'opacity-50' : '')}>
+                      <input
+                        type="checkbox"
+                        tabIndex={0}
+                        checked={ticked}
+                        disabled={disabled}
+                        aria-label={label}
+                        aria-describedby={unavailable ? 'export-cap-note' : undefined}
+                        onChange={(event) => toggle(agent.id, event.target.checked)}
+                        className="peer m-0 h-4 w-4 shrink-0 cursor-pointer appearance-none rounded-sm border border-[var(--color-border)] bg-[var(--color-surface-1)] checked:border-[var(--color-accent)] checked:bg-[var(--color-accent)] checked:forced-colors:border-[HighlightText] checked:forced-colors:bg-[Highlight] disabled:cursor-not-allowed"
+                      />
+                      <Check
+                        size={10}
+                        weight="bold"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 m-auto hidden text-[var(--color-primary)] peer-checked:block peer-checked:forced-colors:text-[HighlightText]"
+                      />
                     </span>
-                  </RadioGroupItem>
+                    <span className="flex min-w-0 flex-wrap items-center gap-[var(--space-2)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+                      <span>{label}</span>
+                      {kind && <Badge variant="outline">{kind}</Badge>}
+                    </span>
+                    {agent.description && (
+                      <span className="col-start-2 justify-self-start whitespace-normal text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+                        {agent.description}
+                      </span>
+                    )}
+                  </label>
                 )
               })}
-            </RadioGroup>
+            </fieldset>
           )}
-          <InlineError text={plan.isError ? packageErrorMessage(plan.error, 'export') : null} />
+          <InlineError text={refusalText} />
           {plan.isPending && <BusyNotice>Preparing the review…</BusyNotice>}
           <div className="flex flex-wrap items-center gap-[var(--space-2-5)]">
-            <Button disabled={!chosenId || plan.isPending} onClick={() => plan.mutate(chosenId)}>
+            <Button disabled={chosenIds.length === 0 || plan.isPending} onClick={() => plan.mutate(chosenIds)}>
               Review
             </Button>
-            {!chosenId && (
+            {chosenIds.length === 0 ? (
               <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-                Choose an agent to continue.
+                Choose at least one agent to continue.
+              </span>
+            ) : (
+              <span aria-live="polite" className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+                {`${chosenIds.length} chosen`}
               </span>
             )}
           </div>

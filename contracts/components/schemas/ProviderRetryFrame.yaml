@@ -30,6 +30,7 @@ required:
   - attempt
   - max_attempts
   - error_code
+  - text
 additionalProperties: false
 anyOf:
   - required:
@@ -111,6 +112,27 @@ properties:
       its stream without sending anything). Plain string, not an enum — the
       spec pins an explicit enum only for unavailable_code, and a renderer must
       never turn this frame's copy into display text (C-2).
+  text:
+    type: string
+    minLength: 1
+    maxLength: 4096
+    description: >-
+      The finished cause sentence, assembled by the server WITHOUT the retry
+      clause (notifications spec §7.4, §11.4 item 3; R2-MAJ-006), e.g. "I can't
+      reach OpenRouter: connection refused." The browser appends the one fixed
+      retry clause filled from retry_at, sent_at, attempt and max_attempts.
+  reason:
+    $ref: ./FailureReason.yaml
+  http_status:
+    type: integer
+    description: HTTP status of the failed attempt; technical details only (notifications spec §7.4).
+  provider_says:
+    type: string
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      The provider's own error message, extracted and masked (notifications
+      spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
   seq:
     type: integer
     format: int64

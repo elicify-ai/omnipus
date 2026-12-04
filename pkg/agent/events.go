@@ -179,6 +179,12 @@ const (
 	// never emit it: their echo stays websocket_chat.go's publishUserMessage,
 	// so no turn is echoed twice. Payload: UserMessagePersistedPayload.
 	EventKindUserMessagePersisted
+	// EventKindSystemLine (notifications spec §7.5) carries one
+	// server-authored chat line the agent loop produced (the retry-outcome
+	// record line, §11.3). The session-hub sync tap turns it into a
+	// system_line frame for the viewers bound to that session. Payload:
+	// SystemLinePayload.
+	EventKindSystemLine
 
 	eventKindCount
 )
@@ -227,6 +233,7 @@ var eventKindNames = [...]string{
 	"helper_event",
 	"provider_status",
 	"user_message_persisted",
+	"system_line",
 }
 
 // String returns the stable string form of an EventKind.
@@ -416,6 +423,14 @@ type LLMRetryPayload struct {
 	// ContextWindowNotice is the already-persisted context diagnostic. The hub
 	// publishes this generated frame once; no ordinary chat message is produced.
 	ContextWindowNotice *generated.ContextWindowNoticeFrame
+	// The observed cause of the failure being retried (notifications spec
+	// §7.4, §14.1): its class and reason, the HTTP status when the provider
+	// answered, and the provider's masked words. All empty when no cause
+	// was observed.
+	FailureClass  string
+	FailureReason string
+	HTTPStatus    int
+	ProviderSays  string
 }
 
 // ContextCompressReason identifies why emergency compression ran.
@@ -1069,6 +1084,12 @@ type ProviderFallbackPayload struct {
 	AnsweredModel    string
 	UnavailableModel string
 	UnavailableCode  string
+	// Text is the finished note sentence, byte-identical to the note saved
+	// for this turn; ProviderSays and FailureClass say why the first model
+	// failed (notifications spec §7.4).
+	Text         string
+	ProviderSays string
+	FailureClass string
 }
 
 // SubagentStatePayload is EventKindSubagentState's payload: one lifecycle

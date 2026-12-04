@@ -1,11 +1,11 @@
 // stop_notice_empty_session_test.go — Chief Architect ruling 2026-12-02
-// 14:13Z (recorded b639524): a Stop latch with no session is ACCEPTED for
-// landing 1, with one guard — publishStopNotice must log an ERROR naming the
-// recipient and the stop class, and store nothing and push nothing. This is
-// the same contract as the store-unavailable branch of publishStopNotice
-// (pkg/gateway/stop_notice.go), which already logs session_id, recipient and
-// class. The log is captured by swapping the slog default handler, as the
-// boot-log tests do.
+// 14:13Z (recorded b639524), carried onto the landing-2 carrier (brief 11
+// W8): a Stop latch with no session has no chat to show a line in —
+// publishStopLine (pkg/gateway/stop_line.go) must log an ERROR naming the
+// recipient and the stop class, and store nothing and push nothing. The
+// contract is unchanged from the landing-1 guard on publishStopNotice; only
+// the producer moved (D68). The log is captured by swapping the slog default
+// handler, as the boot-log tests do.
 
 package gateway
 

@@ -33,20 +33,27 @@ import (
 // model-absence subject as capability/format, so the conductor wrongly recovers
 // in two calls.
 
-// Contract literals for the fact-bearing templates
+// Contract sentences for the fact-bearing §13.2 variants
 // (contracts/components/schemas/LLMError.yaml, entries bad_model and
-// provider_request_rejected). Slots are filled from the fixture's own
-// candidate identity — never from observed output.
-const (
-	routing1340SubjectBadModelTemplate = "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
-	routing1340SubjectFormatTemplate   = "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
-)
+// provider_request_rejected; §13.2's catalogue variant rule — no clause
+// logic in code — with the Chief Architect 2026-12-02 23:20Z dated line
+// fixing bad_model's tail to "Pick a new model in the agent's settings.").
+// Every case body in these tests carries a provider message, so
+// provider_says is present and the provider_message_quoted variant
+// applies; its slot is hand-filled with the case's own message — never
+// derived from the generated catalogue. The earlier flat sentences
+// ("Model {model} is not offered by provider {provider} (bad_model)…",
+// "Provider {provider} rejected the request for model {model}
+// (HTTP 400…)") are the pre-re-freeze wording the variant system
+// replaced; their tails are long gone either way.
+func routing1340SubjectBadModelSentence(model, providerSays string) string {
+	return providers.DisplayName("openrouter") + " doesn't offer the model " + model +
+		": \"" + providerSays + "\". Pick a new model in the agent's settings."
+}
 
-// routing1340SubjectContractSentence fills a contract template with the
-// fixture's own failing-attempt facts: candidate model m and the provider's
-// catalog display name.
-func routing1340SubjectContractSentence(tmpl, model string) string {
-	return strings.NewReplacer("{model}", model, "{provider}", providers.DisplayName("openrouter")).Replace(tmpl)
+func routing1340SubjectRejectedSentence(model, providerSays string) string {
+	return providers.DisplayName("openrouter") + " rejected the request for " + model +
+		": \"" + providerSays + "\". Retry; if it repeats, please report it to the Omnipus.ai team."
 }
 
 // routing1340SubjectAgentBody renders the upstream error envelope the
@@ -123,8 +130,6 @@ func routing1340SubjectMedia(pdf bool) string {
 // the real recovery conductor and the safe-message translation.
 func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 	const wantModel = "m"
-	wantBadModelSentence := routing1340SubjectContractSentence(routing1340SubjectBadModelTemplate, wantModel)
-	wantFormatSentence := routing1340SubjectContractSentence(routing1340SubjectFormatTemplate, wantModel)
 
 	t.Run("model_absence_is_terminal", func(t *testing.T) {
 		cases := []struct {
@@ -149,6 +154,10 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				// The §13.2 provider_message_quoted bad_model sentence for THIS
+				// case: provider_says is the case's own message (the body always
+				// carries one), hand-filled — never observed output.
+				wantSentence := routing1340SubjectBadModelSentence(wantModel, tc.message)
 				first := &common.ProviderError{Status: 400, Body: routing1340SubjectAgentBody(t, "", tc.message)}
 				client, f := runRouting1340SubjectTurn(t, first, routing1340SubjectMedia(tc.pdf))
 				// Terminal: exactly one provider call, no recovery, no answer.
@@ -170,8 +179,8 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 				if llm.Code != CodeBadModel {
 					t.Errorf("translated code=%q, want bad_model for %q", llm.Code, tc.message)
 				}
-				if llm.Message != wantBadModelSentence {
-					t.Errorf("translated message=%q, want contract sentence %q", llm.Message, wantBadModelSentence)
+				if llm.Message != wantSentence {
+					t.Errorf("translated message=%q, want contract sentence %q", llm.Message, wantSentence)
 				}
 				if llm.Retryable || !llm.ProviderMessage {
 					t.Errorf("retriable=%t providerMessage=%t, want non-retriable fact-bearing sentence", llm.Retryable, llm.ProviderMessage)
@@ -260,6 +269,9 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				// The §13.2 provider_message_quoted provider_request_rejected
+				// sentence for THIS case; provider_says is the case's message.
+				wantSentence := routing1340SubjectRejectedSentence(wantModel, tc.message)
 				first := &common.ProviderError{Status: 400, Body: routing1340SubjectAgentBody(t, "", tc.message)}
 				client, f := runRouting1340SubjectTurn(t, first, "")
 				if len(client.seen) != 1 {
@@ -278,8 +290,8 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 				if llm.Code != CodeProviderRequestRejected {
 					t.Errorf("translated code=%q, want provider_request_rejected (never bad_model) for %q", llm.Code, tc.message)
 				}
-				if llm.Message != wantFormatSentence {
-					t.Errorf("translated message=%q, want contract sentence %q", llm.Message, wantFormatSentence)
+				if llm.Message != wantSentence {
+					t.Errorf("translated message=%q, want contract sentence %q", llm.Message, wantSentence)
 				}
 				if llm.Retryable || !llm.ProviderMessage {
 					t.Errorf("retriable=%t providerMessage=%t, want non-retriable fact-bearing sentence", llm.Retryable, llm.ProviderMessage)
@@ -298,6 +310,9 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				// Same §13.2 quoted bad_model sentence, per case; the structured
+				// verdict keeps provider_says (the body's message) on the wire.
+				wantSentence := routing1340SubjectBadModelSentence(wantModel, tc.message)
 				first := &common.ProviderError{Status: 400, Body: routing1340SubjectAgentBody(t, "model_not_found", tc.message)}
 				client, f := runRouting1340SubjectTurn(t, first, routing1340SubjectMedia(tc.pdf))
 				if len(client.seen) != 1 {
@@ -310,8 +325,8 @@ func TestRouting1340_AvailabilitySubjectRecoveryOracle(t *testing.T) {
 					t.Error("structured wrong-model verdict consumed an attachment recovery guard")
 				}
 				llm := TranslateTurnError(f.rf.err)
-				if llm.Code != CodeBadModel || llm.Message != wantBadModelSentence || llm.Retryable || !llm.ProviderMessage {
-					t.Errorf("structured verdict translation=%+v, want non-retriable bad_model sentence %q", llm, wantBadModelSentence)
+				if llm.Code != CodeBadModel || llm.Message != wantSentence || llm.Retryable || !llm.ProviderMessage {
+					t.Errorf("structured verdict translation=%+v, want non-retriable bad_model sentence %q", llm, wantSentence)
 				}
 			})
 		}

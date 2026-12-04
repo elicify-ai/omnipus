@@ -115,6 +115,10 @@ func historyWireMessage(sid string, e session.ChatHistoryEntry) (generated.Messa
 	}
 	position := string(e.Position)
 	message.HistoryPosition = &position
+	if e.Entry.Type == session.EntryTypeSystem && e.Entry.SystemSubtype == session.SystemSubtypeSystemLine {
+		line := systemLineOfEntry(sid, e.Entry)
+		message.SystemLine = &line
+	}
 	// A2.1/A2.2: map the session reader's private display records to the
 	// generated fields. A full-content read never carries either record.
 	if n := e.Entry.DisplayContentOriginalSizeBytes(); n > 0 {
@@ -314,7 +318,7 @@ func validateHistorySourceFrame(raw []byte) error {
 	if err := json.Unmarshal(raw, &kind); err != nil {
 		return err
 	}
-	names := map[string]string{"replay_message": "ReplayMessageFrame", "tool_call_start": "ToolCallStartFrame", "tool_call_result": "ToolCallResultFrame", "replay_error": "ReplayErrorFrame", "replay_provider_fallback": "ProviderFallbackNote", "context_window_notice": "ContextWindowNoticeFrame", "judge_verdict": "JudgeVerdictFrame", "browser_handover_notice": "BrowserHandoverNoticeFrame", "helper_event": "HelperEventFrame", "goal_outcome": "GoalOutcomeFrame", "subagent_start": "SubagentStartFrame", "subagent_state": "SubagentStateFrame", "subagent_message": "SubagentMessageFrame", "subagent_end": "SubagentEndFrame", "media": "MediaFrame", "ask_user_question": "AskUserQuestionFrame"}
+	names := map[string]string{"replay_message": "ReplayMessageFrame", "tool_call_start": "ToolCallStartFrame", "tool_call_result": "ToolCallResultFrame", "replay_error": "ReplayErrorFrame", "replay_provider_fallback": "ProviderFallbackNote", "context_window_notice": "ContextWindowNoticeFrame", "judge_verdict": "JudgeVerdictFrame", "browser_handover_notice": "BrowserHandoverNoticeFrame", "helper_event": "HelperEventFrame", "goal_outcome": "GoalOutcomeFrame", "system_line": "SystemLineFrame", "subagent_start": "SubagentStartFrame", "subagent_state": "SubagentStateFrame", "subagent_message": "SubagentMessageFrame", "subagent_end": "SubagentEndFrame", "media": "MediaFrame", "ask_user_question": "AskUserQuestionFrame"}
 	schema := names[kind.Type]
 	if schema == "" {
 		return errors.New("unclassified historical frame")

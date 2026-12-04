@@ -1512,6 +1512,9 @@ func (stg *setupAndStartServicesState) buildRESTAPI() {
 	stg.agentLoop.SetGoalResumedHook(goalResumedNotifier(stg.runningServices.notifStore, stg.agentLoop))
 	stg.agentLoop.SetTaskNotificationHook(taskNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
 	startNotificationRetention(stg.runningServices.notifStore, stg.agentLoop, stg.ctx.Done())
+	// §14.3 incident tracker: provider attempts, memory (D74) and disk (D73).
+	startIncidentTracker(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig,
+		stg.homePath, stg.ctx.Done())
 
 	startKnowledgeLifecycle(stg.homePath, stg.wsHandler, 0,
 		knowledgeDriftNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))

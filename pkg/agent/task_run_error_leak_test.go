@@ -64,6 +64,19 @@ const leakPayloadEcho = "PAYLOAD-ECHO-7719"
 const leakBody = `{"error":{"message":"Incorrect API key provided: ` + leakSecret +
 	`","echo":"` + leakPayloadEcho + `"}}`
 
+// taskResultPlainMessage is the plain message a TASK RESULT carries for a
+// code: the outside-chat form — the neutral twin when the code has one, else
+// the chat sentence that serves both voices (notifications spec §13.8.4 rule
+// 4 / R-WD-8: "a code absent from this map has a chat sentence with no first
+// person, which serves both voices"; the neutral map's own header names the
+// task surfaces). Brief 13 Part B: the result used the chat voice before.
+func taskResultPlainMessage(code LLMErrorCode) string {
+	if twin := generated.LLMErrorNeutralMessages[string(code)]; twin != "" {
+		return twin
+	}
+	return UserMessageForCode(code)
+}
+
 // isolateSensitiveValueReplacer clears the process-wide credential replacer for
 // the test and restores it afterwards. Call it BEFORE the test registers a
 // credential of its own.
@@ -98,8 +111,9 @@ func temporaryLeakErrors() []struct {
 			Reason: providers.FailoverRateLimit, Provider: "acme-llm", Model: "test-model", Status: 429,
 			Wrapped: &common.ProviderError{Status: 429, Body: leakBody, BodyPreview: leakBody},
 		}), CodeRateLimited},
+		// §7.4 (landing 2): a 5xx outage is CodeProviderError — see the 404 row.
 		{"provider_outage_503_with_body", fmt.Errorf("LLM call failed after retries: %w",
-			&common.ProviderError{Status: 503, Body: leakBody, BodyPreview: leakBody}), CodeNetwork},
+			&common.ProviderError{Status: 503, Body: leakBody, BodyPreview: leakBody}), CodeProviderError},
 		{"provider_stalled_after_partial_body", fmt.Errorf("LLM call failed after retries: %w",
 			fmt.Errorf("stream from acme-llm went silent after %s: %w", leakBody, common.NewStallError(5*time.Minute))),
 			CodeProviderStalled},
@@ -124,7 +138,7 @@ func TestTaskRun_TemporaryErrorNeverLeaksProviderText(t *testing.T) {
 			if !strings.Contains(tc.err.Error(), leakSecret) {
 				t.Fatalf("BLOCKED: the fixture error's text does not carry the planted secret: %q", tc.err.Error())
 			}
-			plain := UserMessageForCode(tc.wantCode)
+			plain := taskResultPlainMessage(tc.wantCode)
 
 			al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
 			t.Cleanup(tools.SetTaskGoalEndedHook(al.recordTaskGoalOutcome))
@@ -456,8 +470,12 @@ func TestChatTurn_ProviderErrorNeverLeaksProviderText(t *testing.T) {
 		if strings.Contains(detail, leakSecret) {
 			t.Errorf("the Verbose-chat detail carries the registered credential: %q", detail)
 		}
-		if p.ProviderError != nil && !strings.Contains(detail, "[FILTERED]") {
-			t.Errorf("the Verbose-chat detail %q does not show where the credential was scrubbed", detail)
+		// §15.1 M1–M6 (brief 13 W24): the replacement token is "[redacted]" —
+		// landing 2's D81 masking runs at the attempt's ingress, before any
+		// detail is built, so the old "[FILTERED]" scrubber marker never
+		// appears on this surface.
+		if p.ProviderError != nil && !strings.Contains(detail, "[redacted]") {
+			t.Errorf("the Verbose-chat detail %q does not show where the credential was redacted (§15.1: the replacement is [redacted])", detail)
 		}
 	}
 	if !sawError {

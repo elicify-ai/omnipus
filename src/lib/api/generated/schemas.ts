@@ -290,6 +290,8 @@ type Message = {
   model?: string | undefined;
   unavailable_model?: string | undefined;
   unavailable_code?: ("rate_limited" | "model_retired") | undefined;
+  provider_says?: string | undefined;
+  failure_class?: ("network" | "api") | undefined;
   verdict?: JudgeVerdict | undefined;
   context_window_notice?: ContextWindowNotice | undefined;
   system_subtype?:
@@ -302,9 +304,19 @@ type Message = {
         | "subagent_state"
         | "subagent_message"
         | "subagent_end"
+        | "system_line"
       )
     | undefined;
   goal_outcome?: GoalOutcome | undefined;
+  system_line?:
+    | {
+        line_id: string;
+        line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+        text: string;
+        min_level: "normal" | "verbose";
+        created_at: string;
+      }
+    | undefined;
   helper_event?: HelperEvent | undefined;
   subagent_start?:
     | {
@@ -2730,7 +2742,7 @@ type PackageImportPreview = {
 type PackageManifest = {
   format: "omnpkg";
   format_version: number;
-  scope: "workspace" | "system" | "custom";
+  scope: "workspace" | "system" | "custom" | "agents";
   elements: Array<
     {
       type: string;
@@ -2738,6 +2750,7 @@ type PackageManifest = {
       source_id: string;
       name: string;
       files: Array<string>;
+      bytes?: number | undefined;
     } & {
       [key: string]: any;
     }
@@ -2752,8 +2765,45 @@ type PackageManifest = {
     used_by: string;
     kind: string;
   }>;
+  left_out?:
+    | Array<{
+        type: string;
+        reason: string;
+        message: string;
+        items?: Array<string> | undefined;
+        source_id?: string | undefined;
+      }>
+    | undefined;
+  selection?:
+    | Partial<
+        {
+          scope: string;
+          agent_ids: Array<string>;
+        } & {
+          [key: string]: any;
+        }
+      >
+    | undefined;
 } & {
   [key: string]: any;
+};
+type PackageImportUndoneDetails = {
+  staging_id: string;
+  removed_with_work?: Array<PackageImportRemovedAgent> | undefined;
+  leftovers?: Array<string> | undefined;
+  failed_step?: string | undefined;
+  agent_id?: string | undefined;
+} & {
+  [key: string]: any;
+};
+type PackageImportRemovedAgent = {
+  new_id: string;
+  name: string;
+  sessions_deleted: number;
+  sessions_kept_shared: number;
+  tasks_unassigned: number;
+  workspaces_updated: number;
+  delegation_lines_removed: number;
 };
 type OperationResult = {
   success: boolean;
@@ -3084,8 +3134,7 @@ type NotificationKind =
   | "connection_restored"
   | "resources_low"
   | "concurrency_reduced"
-  | "knowledge_drift"
-  | "stop_notice";
+  | "knowledge_drift";
 type FailureReason =
   | "dns_failure"
   | "connection_refused"
@@ -4398,6 +4447,8 @@ export const Message: z.ZodType<Message> = z.object({
   model: z.string().optional(),
   unavailable_model: z.string().min(1).max(256).optional(),
   unavailable_code: z.enum(["rate_limited", "model_retired"]).optional(),
+  provider_says: z.string().min(1).max(2000).optional(),
+  failure_class: z.enum(["network", "api"]).optional(),
   verdict: JudgeVerdict.optional(),
   context_window_notice: ContextWindowNotice.optional(),
   system_subtype: z
@@ -4410,9 +4461,19 @@ export const Message: z.ZodType<Message> = z.object({
       "subagent_state",
       "subagent_message",
       "subagent_end",
+      "system_line",
     ])
     .optional(),
   goal_outcome: GoalOutcome.optional(),
+  system_line: z
+    .object({
+      line_id: z.string().min(1).max(128),
+      line_type: z.enum(["info", "warning", "error", "resolved", "needs_you"]),
+      text: z.string().min(1).max(4096),
+      min_level: z.enum(["normal", "verbose"]),
+      created_at: z.string().datetime({ offset: true }),
+    })
+    .optional(),
   helper_event: HelperEvent.optional(),
   subagent_start: z
     .object({
@@ -6052,20 +6113,20 @@ export const PackageExportPlan = z.object({
       reason: z.string(),
       message: z.string(),
       items: z.array(z.string()).optional(),
+      source_id: z.string().optional(),
     })
   ),
   needs_secrets: z.array(
     z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
   ),
   disclosures: z.array(z.object({ code: z.string(), message: z.string() })),
-  size_bytes: z.number().int(),
   file_name: z.string(),
 });
 export const PackageManifest: z.ZodType<PackageManifest> = z
   .object({
     format: z.literal("omnpkg"),
     format_version: z.number().int().gte(1),
-    scope: z.enum(["workspace", "system", "custom"]),
+    scope: z.enum(["workspace", "system", "custom", "agents"]),
     elements: z.array(
       z
         .object({
@@ -6074,6 +6135,7 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
           source_id: z.string(),
           name: z.string(),
           files: z.array(z.string()),
+          bytes: z.number().int().gte(0).optional(),
         })
         .passthrough()
     ),
@@ -6090,6 +6152,22 @@ export const PackageManifest: z.ZodType<PackageManifest> = z
     needs_secrets: z.array(
       z.object({ name: z.string(), used_by: z.string(), kind: z.string() })
     ),
+    left_out: z
+      .array(
+        z.object({
+          type: z.string(),
+          reason: z.string(),
+          message: z.string(),
+          items: z.array(z.string()).optional(),
+          source_id: z.string().optional(),
+        })
+      )
+      .optional(),
+    selection: z
+      .object({ scope: z.string(), agent_ids: z.array(z.string()) })
+      .partial()
+      .passthrough()
+      .optional(),
   })
   .passthrough();
 export const PackageImportPreview: z.ZodType<PackageImportPreview> = z.object({
@@ -6982,7 +7060,6 @@ export const NotificationKind = z.enum([
   "resources_low",
   "concurrency_reduced",
   "knowledge_drift",
-  "stop_notice",
 ]);
 export const FailureReason = z.enum([
   "dns_failure",
@@ -7002,6 +7079,15 @@ export const NotificationList: z.ZodType<NotificationList> = z.object({
   unread_count: z.number().int().gte(0),
   revision: z.number().int().gte(0),
 }).strict();
+export const ConnectionOutageReport = z.object({
+  report_id: z.string().uuid(),
+  kind: z.enum(["offline", "server_unreachable"]),
+  started_at: z.string().datetime({ offset: true }),
+  last_confirmed_at: z.string().datetime({ offset: true }),
+  ended_at: z.string().datetime({ offset: true }),
+  reconnect_attempts: z.number().int().gte(0),
+  page_reloaded: z.boolean(),
+});
 export const NotificationPreferences: z.ZodType<NotificationPreferences> =
   z.object({
     revision: z.number().int().gte(0),
@@ -8868,6 +8954,26 @@ export const CreateEmailDraftResult = z.object({
   chat_link: z.string().nullable(),
   chat_link_reason: z.string().nullable(),
 });
+export const PackageImportRemovedAgent: z.ZodType<PackageImportRemovedAgent> =
+  z.object({
+    new_id: z.string(),
+    name: z.string(),
+    sessions_deleted: z.number().int().gte(0),
+    sessions_kept_shared: z.number().int().gte(0),
+    tasks_unassigned: z.number().int().gte(0),
+    workspaces_updated: z.number().int().gte(0),
+    delegation_lines_removed: z.number().int().gte(0),
+  });
+export const PackageImportUndoneDetails: z.ZodType<PackageImportUndoneDetails> =
+  z
+    .object({
+      staging_id: z.string(),
+      removed_with_work: z.array(PackageImportRemovedAgent).optional(),
+      leftovers: z.array(z.string()).optional(),
+      failed_step: z.string().optional(),
+      agent_id: z.string().optional(),
+    })
+    .passthrough();
 export const OnboardingStatusResponse = z
   .object({ onboarding_complete: z.boolean() })
   .passthrough();
@@ -11158,6 +11264,39 @@ Includes session_start events from all agent stores and task lifecycle events.
       {
         status: 404,
         description: `Channel ID not found.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/client-events/connection-outage",
+    alias: "reportConnectionOutage",
+    description: `A tab reports one lost connection after it reconnects (notifications spec §14.4). The server writes one WARN &quot;client connection outage&quot; per report_id and stores nothing. A repeated report_id returns 204 and writes nothing new while it is among the last 1,000 ids of this process (kept 24 h). The body is at most 4 KiB. At most 10 reports per minute per user.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "body",
+        type: "Body",
+        schema: ConnectionOutageReport,
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 400,
+        description: `Bad request — missing or invalid field.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 429,
+        description: `Rate limit exceeded.`,
         schema: ErrorResponse,
       },
     ],
@@ -14104,7 +14243,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export",
     alias: "exportPackage",
-    description: `Packs exactly one user-created agent (its cleaned record, SOUL.md and, when present, AGENT.md) into a zstd-compressed tar whose first entry is manifest.json. Built-in agents are refused, and so are external workers until S1b. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+    description: `Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
 `,
     requestFormat: "json",
     parameters: [
@@ -14118,7 +14257,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids does not hold exactly one ID (export_selection_invalid).`,
+        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid).`,
         schema: ErrorResponse,
       },
       {
@@ -14138,7 +14277,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).`,
+        description: `An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large).`,
         schema: ErrorResponse,
       },
       {
@@ -14157,7 +14296,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export/plan",
     alias: "createPackageExportPlan",
-    description: `Runs the same capture, cleaning and refusals as POST /packages/export for exactly one agent, builds the bundle in memory only to measure it, discards the bytes and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+    description: `Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
 `,
     requestFormat: "json",
     parameters: [
@@ -14171,7 +14310,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     errors: [
       {
         status: 400,
-        description: `agent_ids does not hold exactly one ID (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
+        description: `agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents.`,
         schema: ErrorResponse,
       },
       {
@@ -14196,7 +14335,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet).`,
+        description: `An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it).`,
         schema: ErrorResponse,
       },
       {
@@ -14277,7 +14416,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).`,
+        description: `The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet).`,
         schema: ErrorResponse,
       },
       {
@@ -14339,7 +14478,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import/:staging_id/apply",
     alias: "applyPackageImport",
-    description: `Re-runs the preview checks on the current state, then imports in the requested mode (S1: new only). The new agent stays invisible until the commit point; a failure before it is rolled back (import_rolled_back), and a rollback that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+    description: `Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
 `,
     requestFormat: "json",
     parameters: [
@@ -14388,7 +14527,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `The import failed before the commit point and was rolled back (import_rolled_back), or the rollback could not finish (import_rollback_incomplete).`,
+        description: `The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id).`,
         schema: ErrorResponse,
       },
       {
@@ -20358,7 +20497,7 @@ export function createApiClient(baseUrl: string, options?: ZodiosOptions) {
 // Do not edit directly — re-run: node scripts/_gen-asyncapi-types.mjs
 // These extend the REST schemas above with all WS frame types.
 
-export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "notification_changed", "notification_deleted", "notification_cleared", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
+export const WsFrameType = z.enum(["auth", "message", "cancel", "redirect", "ping", "attach_session", "device_pairing_response", "session_started", "message_status", "token", "done", "error", "tool_call_start", "tool_call_result", "tool_result_projection", "subagent_start", "subagent_message", "subagent_state", "subagent_end", "task_status_changed", "task_run_status", "replay_message", "replay_error", "replay_provider_fallback", "rate_limit", "provider_retry", "provider_status", "context_window_notice", "provider_fallback", "media", "tool_approval_required", "tool_approval_resolved", "session_state", "system_overload", "replay_warning", "cancel_stage", "pong", "session_mode_update", "session_mode_updated", "device_pairing_request", "whatsapp_pairing", "whatsapp_pairing_subscribe", "notification_created", "system_line", "notification_changed", "notification_deleted", "notification_cleared", "browser_attach", "browser_input", "browser_control", "browser_detach", "browser_status", "browser_tab_action", "browser_tabs", "browser_viewport", "browser_webrtc_offer", "browser_webrtc_answer", "browser_webrtc_state", "browser_capture_hello", "browser_capture_offer", "browser_capture_answer", "browser_capture_control", "browser_video_health", "goal_status", "loop_status", "plan_status", "judge_verdict", "ask_user_question", "ask_user_answer", "browser_input_offer", "browser_input_answer", "browser_input_state", "browser_input_control_ack", "browser_handover_notice", "goal_outcome", "helper_event", "library_changed", "session_snapshot", "catch_up_complete", "user_message", "agent_created", "mail_panel_observer", "mail_panel_observer_ack", "mail_panel_observer_error", "secret_request", "secret_request_resolved", "attach_room", "room_snapshot", "room_entry", "room_member_state", "room_meta", "open_in_library", "chat_presence", "cancel_idle", "send_refused", "server_capabilities", "command_received", "turn_started"]);
 
 export const HistoryEntryOrigin = z
   .object({
@@ -20819,15 +20958,19 @@ export const LLMError = z
     code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
+    message_assembled: z.boolean().optional(),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
     detail: z.string().max(2048).optional(),
     facts: z
     .object({
       provider: z.string().max(256).optional(),
       model: z.string().max(256).optional(),
       request_id: z.string().max(256).optional(),
+      http_status: z.number().int().optional(),
+      host: z.string().min(1).max(253).optional(),
     })
     .strict().optional(),
-    provider_message: z.boolean().optional(),
   })
   .strict();
 
@@ -20836,7 +20979,14 @@ export const LLMErrorReplay = z
     code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
-    provider_message: z.boolean().optional(),
+    message_assembled: z.boolean().optional(),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
+    facts: z
+    .object({
+      host: z.string().min(1).max(253).optional(),
+    })
+    .strict().optional(),
   })
   .strict();
 
@@ -21171,6 +21321,10 @@ export const ProviderRetryFrameBase = z
     attempt: z.number().int().min(2),
     max_attempts: z.number().int().min(1),
     error_code: z.string().max(64),
+    text: z.string().min(1).max(4096),
+    reason: z.enum(["dns_failure", "connection_refused", "network_unreachable", "tls_failure", "timed_out", "connection_dropped", "http_status", "invalid_response", "unknown"]).optional(),
+    http_status: z.number().int().optional(),
+    provider_says: z.string().min(1).max(2000).optional(),
     seq: z.number().int().min(1).optional(),
   })
   .strict();
@@ -21230,6 +21384,9 @@ export const ProviderFallbackFrame = z
     answered_model: z.string().min(1).max(256),
     unavailable_model: z.string().min(1).max(256),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]),
+    text: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
     seq: z.number().int().min(1).optional(),
   })
   .strict();
@@ -21245,6 +21402,8 @@ export const ProviderFallbackNote = z
     unavailable_model: z.string().min(1).max(256).optional(),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]).optional(),
     message: z.string().min(1).max(4096),
+    provider_says: z.string().min(1).max(2000).optional(),
+    failure_class: z.enum(["network", "api"]).optional(),
   })
   .strict();
 
@@ -21591,7 +21750,7 @@ export const NotificationTarget = NotificationTargetBase.refine((v) => ((v["scre
 export const Notification = z
   .object({
     id: z.string().min(1),
-    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift", "stop_notice"]),
+    type: z.enum(["approval_requested", "question_asked", "goal_paused", "task_started", "task_finished", "task_failed", "schedule_finished", "schedule_failed", "goal_reached", "goal_given_up", "provider_unreachable", "provider_error", "provider_quota_exhausted", "provider_rate_limited", "provider_connections_failing", "connection_restored", "resources_low", "concurrency_reduced", "knowledge_drift"]),
     category: z.enum(["needs_you", "tasks_plans", "system_wide"]),
     severity: z.enum(["info", "success", "warning", "error", "needs_you"]),
     title: z.string().min(1),
@@ -22053,6 +22212,30 @@ export const GoalOutcomeFrameOutcome = z
   })
   .strict();
 
+export const SystemLine = z
+  .object({
+    line_id: z.string().min(1).max(128),
+    line_type: z.enum(["info", "warning", "error", "resolved", "needs_you"]),
+    text: z.string().min(1).max(4096),
+    min_level: z.enum(["normal", "verbose"]),
+    created_at: z.string(),
+  })
+  .strict();
+
+export const SystemLineFrameBase = z
+  .object({
+    type: z.literal("system_line"),
+    session_id: z.string().min(1).max(255),
+    seq: z.number().int().min(1).optional(),
+    history_origin: HistoryEntryOrigin.optional(),
+    line: SystemLine,
+  })
+  .strict();
+
+export const SystemLineFrame = SystemLineFrameBase.refine((v) => (v["seq"] !== undefined) || (v["history_origin"] !== undefined), {
+  message: "does not satisfy the schema's anyOf constraint",
+});
+
 export const GoalOutcomeFrame = z
   .object({
     history_origin: HistoryEntryOrigin.optional(),
@@ -22361,6 +22544,7 @@ export const WsFrame = z.discriminatedUnion("type", [
   JudgeVerdictFrame,
   BrowserHandoverNoticeFrame,
   HelperEventFrame,
+  SystemLineFrameBase,
   GoalOutcomeFrame,
   KnowledgeIndexProgressFrame,
   BrowserInputOfferFrame,
@@ -22379,6 +22563,7 @@ export const WsFrame = z.discriminatedUnion("type", [
     "message": MessageFrame,
     "provider_retry": ProviderRetryFrame,
     "provider_status": ProviderStatusFrame,
+    "system_line": SystemLineFrame,
   } as Record<string, z.ZodTypeAny>)[v.type];
   if (!refined) return;
   const result = refined.safeParse(v);

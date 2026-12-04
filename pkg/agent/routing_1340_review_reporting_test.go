@@ -26,7 +26,15 @@ func TestRouting1340_ReviewUnknownCompletionSanitized(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, cause := providers.NewFallbackChain(providers.NewCooldownTracker()).Execute(context.Background(), []providers.FallbackCandidate{{Provider: "openrouter", Model: "m"}}, func(context.Context, string, string) (*providers.LLMResponse, error) { return nil, tc.cause })
 			outcome, state, reason := completionDisposition(turnResult{}, cause, "")
-			want := "failed: " + UserMessageForCode(CodeUnknown)
+			// §7.4/§14.1 (traced, brief 14 A: pkg/agent/translate_error.go
+			// ::TranslateTurnError's StreamProviderError branch — an error code
+			// the kind table does not know is StreamErrorOther →
+			// CodeProviderError, a dispatched provider failure; `network` keeps
+			// only network-class failures).
+			want := "failed: " + UserMessageForCode(CodeProviderError)
+			if tc.name == "plain" {
+				want = "failed: " + UserMessageForCode(CodeUnknown)
+			}
 			if outcome != steer.OutcomeFailed || state != session.LifecycleFailed || reason != want || strings.Contains(reason, canary) {
 				t.Errorf("untrusted provider failure persisted raw: outcome=%s state=%s reason=%q, want %q", outcome, state, reason, want)
 			}
@@ -59,11 +67,18 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				body := `{"error":{"message":"account header missing sk-proj-review1340SECRET"}}`
 				code := "provider_request_rejected"
-				want := "Provider OpenRouter rejected the request for model attempted (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+				// §13.2 / WORDING §1 final sentences (landing 2), pinned as
+				// literals with the slots filled by hand — CHECK finding 3:
+				// the expected sentence must not move with the generated
+				// catalogue. The provider's own message was received, so the
+				// QUOTED wording applies; its {provider_says} is the masked
+				// body — §15.1 M6 folds the ≥24-char mixed run into
+				// "[redacted]". "OpenRouter" is the catalog display name.
+				want := `OpenRouter rejected the request for attempted: "account header missing [redacted]". Retry; if it repeats, please report it to the Omnipus.ai team.`
 				if badModel {
 					body = `{"error":{"code":"model_not_found","message":"not found sk-proj-review1340SECRET"}}`
 					code = "bad_model"
-					want = "Model attempted is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+					want = `OpenRouter doesn't offer the model attempted: "not found [redacted]". Pick a new model in the agent's settings.`
 				}
 				cause := &common.ProviderError{Status: 400, Body: body, RequestID: "review-request"}
 				err := providers.ClassifyError(cause, "openrouter", "attempted")
@@ -82,7 +97,7 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 					t.Fatalf("actual live payload=%+v, want code=%s message=%q with attempt facts", p, code, want)
 				}
 				wire := WireLLMError(p)
-				if wire.Code != code || wire.Message != want || wire.ProviderMessage == nil || !*wire.ProviderMessage || wire.Detail == nil || strings.Contains(*wire.Detail, "sk-proj") {
+				if wire.Code != code || wire.Message != want || wire.MessageAssembled == nil || !*wire.MessageAssembled || wire.Detail == nil || strings.Contains(*wire.Detail, "sk-proj") {
 					t.Errorf("actual event wire loses safe sentence: %+v", wire)
 				}
 				entry := f.errorEntry(t)
@@ -134,7 +149,10 @@ func TestRouting1340_ReviewRealHookFailureIdentity(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("failed hook-modified request did not exit")
 	}
-	const want = "Model hook-model is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+	// §13.2 / WORDING §1 final sentence for bad_model, pinned as a literal
+	// (CHECK finding 3); the fixture body's message has no secret-run, so
+	// {provider_says} is verbatim (§15.1 M6). Brief 14 A.
+	want := `OpenRouter doesn't offer the model hook-model: "model not found". Pick a new model in the agent's settings.`
 	p := f.errorPayload(t)
 	entry := f.errorEntry(t)
 	if p.Message != want || p.ProviderError == nil || p.ProviderError.Model != "hook-model" || entry.Content != want || entry.ErrorCode != "bad_model" {
@@ -152,7 +170,15 @@ func TestRouting1340_ReviewRouteCauseIsLiveOnly(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("route refusal did not end the turn")
 	}
-	const want = "OpenRouter cannot serve model m: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
+	// §13.2 / WORDING §1 final sentence for model_route_unavailable
+	// (wording 2026-10-22), pinned as a literal (CHECK finding 3), with
+	// {provider} hand-filled from the catalog display name. Note: the
+	// wording row reads "…so nothing was sent: {reason}." — the shipped
+	// sentence carries no reason clause because no {reason} source exists
+	// for this code (§13.2's reason words are the network classes only);
+	// that wording-vs-catalogue drift is reported to team-lead, not
+	// silently absorbed here.
+	want := `I couldn't connect to OpenRouter with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.`
 	p, entry := f.errorPayload(t), f.errorEntry(t)
 	wire := WireLLMError(p)
 	if p.Code != "model_route_unavailable" || p.Message != want || p.ProviderError == nil || p.ProviderError.Status != 0 || entry.Content != want || entry.ErrorCode != "model_route_unavailable" || !entry.ProviderMessage {

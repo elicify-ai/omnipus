@@ -63,7 +63,7 @@ it('R4-RED-10: generated contract declares the refusal code, CLI slot and ambigu
 // Inject through the generated wire type; regeneration now supplies the code.
 // Do not cast away a missing enum member or introduce a handwritten wire type.
 function payload(sentence: string): LLMError {
-  return { code: CODE, message: sentence, retryable: false, provider_message: true }
+  return { code: CODE, message: sentence, retryable: false, message_assembled: true }
 }
 
 function assertOwnRefusal(container: HTMLElement, sentence: string) {

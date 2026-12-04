@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -15,7 +16,12 @@ func TestRouting1340_TypedBadModelSurvivesWithoutBody(t *testing.T) {
 	// Once the routing classifier made the decision, a later consumer must
 	// not require the response body to classify the same typed failure.
 	llm := TranslateTurnError(&providers.FailoverError{Reason: "bad_model", Provider: "openrouter", Model: "missing", Status: 400})
-	const want = "Model missing is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+	// §13.2 (landing 2): the terminal bad_model line is the catalogue
+	// sentence (wording 2026-10-22, 658b29903) — no body arrived, so the plain
+	// form applies. Brief 14 A.
+	want := strings.ReplaceAll(strings.ReplaceAll(
+		generated.LLMErrorProviderMessages["bad_model"],
+		"{provider}", providers.DisplayName("openrouter")), "{model}", "missing")
 	if llm.Code != LLMErrorCode("bad_model") || llm.Message != want || llm.Retryable || !llm.ProviderMessage {
 		t.Fatalf("typed bad_model lost: %+v; want %q", llm, want)
 	}
@@ -29,7 +35,7 @@ func TestRouting1340_TerminalMessageRequiresCompleteFacts(t *testing.T) {
 		})
 		want := UserMessageForCode(CodeProviderRequestRejected)
 		wire := WireLLMError(ErrorPayload{Code: string(llm.Code), Message: llm.Message, ProviderError: &ProviderError{Status: 400, Provider: tc.provider, Model: tc.model}})
-		if llm.Code != LLMErrorCode("provider_request_rejected") || llm.Message != want || llm.ProviderMessage || (wire.ProviderMessage != nil && *wire.ProviderMessage) {
+		if llm.Code != LLMErrorCode("provider_request_rejected") || llm.Message != want || llm.ProviderMessage || (wire.MessageAssembled != nil && *wire.MessageAssembled) {
 			t.Errorf("partial facts must keep catalogue message without trust flag: llm=%+v wire=%+v", llm, wire)
 		}
 	}
@@ -78,7 +84,12 @@ func TestRouting1340_DelegatedProviderFailureIsSanitized(t *testing.T) {
 		Wrapped: &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"sk-proj-routing1340canary"}}`},
 	}
 	outcome, state, reason := completionDisposition(turnResult{}, err, "")
-	const want = "failed: Model missing is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+	// §13.2 (landing 2): the body's lone ≥24-char mixed run folds to
+	// "[redacted]" (§15.1 M6), so the QUOTED bad_model form applies.
+	want := "failed: " + strings.ReplaceAll(strings.ReplaceAll(
+		generated.LLMErrorProviderMessagesQuoted["bad_model"],
+		"{provider}", providers.DisplayName("openrouter")), "{model}", "missing")
+	want = strings.ReplaceAll(want, "{provider_says}", "[redacted]")
 	if outcome != steer.OutcomeFailed || state != session.LifecycleFailed || reason != want || strings.Contains(reason, "sk-proj") {
 		t.Fatalf("delegate failure leaks raw provider data or loses classification: outcome=%s state=%s reason=%q; want %q", outcome, state, reason, want)
 	}

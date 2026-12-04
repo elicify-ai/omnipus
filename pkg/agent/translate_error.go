@@ -17,7 +17,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -395,6 +397,11 @@ type LLMError struct {
 	Model           string
 	RequestID       string
 	ProviderMessage bool
+	// ProviderSays is the provider's own masked words (§13.3) and
+	// FailureClass the §14.1 class of the failed attempt; both "" when the
+	// error did not come from a dispatched provider call.
+	ProviderSays string
+	FailureClass string
 
 	// NeutralMessage is Message in the neutral voice (#1857 design note
 	// D-B B1), Go-only and never on the wire: set by a known-cause producer
@@ -736,7 +743,9 @@ func isSchemaMessage(body string) bool {
 //     CodeMediaUnsupported, regardless of the 4xx status code (the xAI
 //     incident: 400 with "valid JPG, PNG, WebP, or ICO image" body).
 //
-// 408 / 5xx / timeout / transient → CodeNetwork.
+// 408 / 5xx (529 included) → CodeProviderError (notifications spec §7.4:
+// network keeps only network-class failures).
+// timeout / transport wording → CodeNetwork.
 // 429 / quota → CodeRateLimited.
 // 413 → CodeRequestTooLarge (NOT context_too_long — the model never got as
 // far as the conversation; the request payload itself is oversized, and we
@@ -765,9 +774,11 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 		// says (dataset D2: "402 any body").
 		return CodeQuotaBilling
 	case status == 408:
-		return CodeNetwork
+		// §7.4 (network split): the provider answered with a status, so
+		// this is an API failure, never network.
+		return CodeProviderError
 	case status >= 500 && status <= 599:
-		return CodeNetwork
+		return CodeProviderError
 	case status == 413:
 		// Issue #1435: a 413 whose body names an image is an image-size
 		// rejection, not a generic oversized request — the honest cause is
@@ -965,10 +976,17 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 		llm.Provider = pe.Provider
 		llm.Model = pe.Model
 		llm.RequestID = pe.RequestID
-		if sentence := providerMessageFor(code, pe.Provider, pe.Model); sentence != "" {
+		llm.ProviderSays, _ = providerSaysOf(pe)
+		if class, _, ok := providers.ClassifyFailure(providerErrorCause(pe)); ok {
+			llm.FailureClass = wireFailureClass(string(class))
+		}
+		if sentence := providerSentence(code, sentenceFactsOf(pe)); sentence != "" {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}
+	}
+	if code == CodeProviderError && providerErrorRetryable(pe) {
+		llm.Retryable = true
 	}
 	return llm
 }
@@ -1035,20 +1053,7 @@ func TranslateTurnError(err error) LLMError {
 	// for the same reason as the ToolArgumentsError branch below: the typed
 	// value carries information a string match cannot.
 	if errors.Is(err, common.ErrStreamStalled) {
-		code := CodeProviderStalled
-		var se *common.StallError
-		if errors.As(err, &se) && se.SilentFor > 0 {
-			// The curated copy names the shipped default; the Detail carries
-			// the operator's actual limit for Verbose chat.
-			return LLMError{
-				Code:      code,
-				Message:   defaultUserMessage(code),
-				Retryable: isRetryable(code),
-				Detail: buildDetail(nil, fmt.Sprintf(
-					"the model provider stopped responding for %s", se.SilentFor)),
-			}
-		}
-		return typedExitError(code, err)
+		return translateStalledTurnError(err)
 	}
 	// Issue #1664: an empty stream is its own typed code, checked before the
 	// StreamProviderError branch that carries it.
@@ -1068,7 +1073,9 @@ func TranslateTurnError(err error) LLMError {
 		code := CodeUnknown
 		switch streamErr.Kind() {
 		case common.StreamErrorTransient:
-			code = CodeNetwork
+			// §7.4/§14.1: a provider error event inside a 200 stream is
+			// the provider answering with an error (api), not network.
+			code = CodeProviderError
 		case common.StreamErrorRateLimit:
 			code = CodeRateLimited
 		case common.StreamErrorBilling:
@@ -1086,9 +1093,11 @@ func TranslateTurnError(err error) LLMError {
 			code = CodeProviderError
 		}
 		return LLMError{
-			Code:      code,
-			Message:   defaultUserMessage(code),
-			Retryable: isRetryable(code),
+			Code:    code,
+			Message: defaultUserMessage(code),
+			// A transient stream error stays retryable after the §7.4
+			// split, as it was under network.
+			Retryable: isRetryable(code) || streamErr.Kind() == common.StreamErrorTransient,
 			Detail:    buildDetail(nil, err.Error()),
 		}
 	}
@@ -1220,7 +1229,7 @@ func TranslateTurnError(err error) LLMError {
 		llm.Code = CodeNetwork
 		llm.Message = defaultUserMessage(CodeNetwork)
 		llm.Retryable = isRetryable(CodeNetwork)
-		if sentence := providerMessageFor(CodeNetwork, llm.Provider, llm.Model); sentence != "" {
+		if sentence := providerSentence(CodeNetwork, turnSentenceFacts(pe, llm)); sentence != "" {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}
@@ -1250,12 +1259,54 @@ func TranslateTurnError(err error) LLMError {
 		llm.Code = code
 		llm.Message = defaultUserMessage(llm.Code)
 		llm.Retryable = false
-		if sentence := providerMessageFor(llm.Code, llm.Provider, llm.Model); sentence != "" {
+		if sentence := providerSentence(llm.Code, turnSentenceFacts(pe, llm)); sentence != "" {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}
 	}
 	return llm
+}
+
+// translateStalledTurnError is the provider_stalled presentation (§13.2
+// stalled final, §13.7): the N2 final line "{provider} ({host}) stopped
+// sending data for {minutes} min, so I ended the call. Fix: {fix}" when the
+// failing attempt's provider and the silence limit that fired are known
+// (the no-host form when the host is not), else the catalogue copy. The
+// Detail carries the operator's actual limit for Verbose chat.
+func translateStalledTurnError(err error) LLMError {
+	llm := typedExitError(CodeProviderStalled, err)
+	var se *common.StallError
+	minutes := 0
+	if errors.As(err, &se) && se.SilentFor > 0 {
+		llm.Detail = buildDetail(nil, fmt.Sprintf("the model provider stopped responding for %s", se.SilentFor))
+		minutes = stallMinutes(se.SilentFor)
+	}
+	pe := errorToProviderError(err)
+	if pe == nil || pe.Provider == "" {
+		return llm
+	}
+	llm.Provider, llm.Model = pe.Provider, pe.Model
+	f := providerSentenceFacts{provider: pe.Provider, model: pe.Model, host: providerHost(pe.Provider), minutes: minutes}
+	if class, reason, ok := providers.ClassifyFailure(err); ok {
+		llm.FailureClass = wireFailureClass(string(class))
+		f.class, f.reason = string(class), reason
+	}
+	if sentence := providerSentence(CodeProviderStalled, f); sentence != "" {
+		llm.Message = sentence
+		llm.ProviderMessage = true
+	}
+	return llm
+}
+
+// stallMinutes renders the silence limit as the {minutes} fact: whole
+// minutes, rounded to the nearest, never below 1 (a sub-minute limit reads
+// "1 min", not "0 min").
+func stallMinutes(d time.Duration) int {
+	m := int(math.Round(d.Minutes()))
+	if m < 1 {
+		return 1
+	}
+	return m
 }
 
 // previousReplyStillFinishingMessage is the user text for an admission refused
@@ -1726,4 +1777,12 @@ func providerErrorFromChain(err error) *ProviderError {
 		return ProviderErrorFromFailover(fe)
 	}
 	return nil
+}
+
+// providerErrorRetryable keeps the retryable flag that 408 and 5xx carried
+// as network before the §7.4 split: the condition is transient on the
+// provider's side. A residual provider_error (an unmatched 4xx) stays
+// non-retryable.
+func providerErrorRetryable(pe *ProviderError) bool {
+	return pe != nil && (pe.Status == 408 || pe.Status >= 500)
 }

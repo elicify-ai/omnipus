@@ -52,6 +52,10 @@ type userMessageEntry struct {
 	// neutralVariants is the optional neutral twin of each variant, with
 	// exactly the variants' keys when present (#1857 D-B B1).
 	neutralVariants map[string]string
+	// providerMessageQuoted is the optional form used when the provider's own
+	// message (provider_says) was received (notifications spec §13.2): it
+	// carries the {provider_says} slot. "" when the code has no quoted form.
+	providerMessageQuoted string
 }
 
 // userMessageCatalogue is the validated catalogue extracted from the contract.
@@ -60,6 +64,9 @@ type userMessageEntry struct {
 type userMessageCatalogue struct {
 	attributions []string
 	entries      []userMessageEntry
+	// fixes maps a fix key to its Fix sentence (notifications spec §13.2,
+	// the closed `{fix}` slot), from the optional x-user-message-fixes block.
+	fixes map[string]string
 }
 
 const (
@@ -71,6 +78,15 @@ const (
 	// providerMessageKey is the optional per-entry key carrying the templated
 	// provider variant of the sentence (provider-messages spec §6, OBS-002).
 	providerMessageKey = "provider_message"
+
+	// providerMessageQuotedKey is the optional per-entry key carrying the form
+	// used when the provider's own message was received (notifications spec
+	// §13.2): it must carry the {provider_says} slot.
+	providerMessageQuotedKey = "provider_message_quoted"
+
+	// fixesKey is the optional schema-level mapping of fix key → Fix sentence
+	// that fills the closed `{fix}` slot (notifications spec §13.2).
+	fixesKey = "x-user-message-fixes"
 
 	// variantsKey is the optional per-entry mapping of variant key → sentence
 	// (#1857, notifications spec §13.8).
@@ -90,28 +106,81 @@ const (
 // scripts/_gen-asyncapi-types.mjs (FIRST_PERSON) — keep the two identical.
 var firstPersonPattern = regexp.MustCompile(`\bI\b|(?i:\bme\b|\bmy\b)`)
 
-// messageSlots is the CLOSED slot vocabulary for `message` and `variants`
-// sentences (#1857, notifications spec §13.8): facts the server fills at the
-// emit site. Mirrored in scripts/_gen-asyncapi-types.mjs (MESSAGE_SLOTS) —
-// keep the two sets identical.
-var messageSlots = map[string]bool{
-	"{cli}":     true,
-	"{model}":   true,
-	"{n}":       true,
-	"{minutes}": true,
-}
-
-// providerMessageSlots is the CLOSED slot vocabulary for provider_message
-// templates (provider-messages spec §6). Both generators hard-fail on any
-// other slot, so a template can never silently render a raw "{oops}".
-var providerMessageSlots = map[string]bool{
+// slotVocabulary is the ONE closed slot vocabulary for every catalogue
+// sentence — `message`, `provider_message`, `provider_message_quoted`,
+// `variants` and the neutral twins (notifications spec §13.2 bullet 2): the
+// omnipus-voice skill's "Naming things" list, plus {host} and {fix} (both new
+// with the N2 final lines, VS-3), plus {cli} (#1857, the CLI worker's name).
+// A template naming any other slot fails generation. Mirrored in
+// scripts/_gen-asyncapi-types.mjs (SLOT_VOCABULARY) — keep the two identical.
+var slotVocabulary = map[string]bool{
 	"{provider}":          true,
 	"{model}":             true,
+	"{provider_says}":     true,
+	"{reason}":            true,
+	"{status}":            true,
+	"{n}":                 true,
+	"{seconds}":           true,
+	"{minutes}":           true,
+	"{tool}":              true,
+	"{agent}":             true,
+	"{path}":              true,
+	"{model_requested}":   true,
+	"{model_used}":        true,
+	"{limit_name}":        true,
+	"{value}":             true,
+	"{task}":              true,
 	"{attempt}":           true,
 	"{max}":               true,
 	"{countdown}":         true,
 	"{answered_model}":    true,
 	"{unavailable_model}": true,
+	"{host}":              true,
+	"{fix}":               true,
+	"{cli}":               true,
+}
+
+// messageSlots and providerMessageSlots name the one vocabulary at their
+// historical call sites; both are slotVocabulary (§13.2: one closed list).
+var (
+	messageSlots         = slotVocabulary
+	providerMessageSlots = slotVocabulary
+)
+
+// closedFixSentences is the closed list of values the `{fix}` slot may take
+// (notifications spec §13.2, "{fix} values (closed list)"). An
+// x-user-message-fixes value outside this list fails generation. Mirrored in
+// scripts/_gen-asyncapi-types.mjs (CLOSED_FIX_SENTENCES).
+var closedFixSentences = map[string]bool{
+	"check your network or the provider's address in Settings → Providers.": true,
+	"check your proxy or certificate settings.":                             true,
+	"check your network or proxy.":                                          true,
+	"retry in a moment; if it repeats, switch model.":                       true,
+	"retry; if it happens again, switch model.":                             true,
+}
+
+// extractFixes reads the optional schema-level fix mapping. Every key must be
+// non-empty and every value one of closedFixSentences. Absent → empty map.
+func extractFixes(raw any) (map[string]string, error) {
+	if raw == nil {
+		return map[string]string{}, nil
+	}
+	rawMap, ok := raw.(map[string]any)
+	if !ok || len(rawMap) == 0 {
+		return nil, fmt.Errorf("must be a non-empty mapping of fix key → Fix sentence, got %T", raw)
+	}
+	out := make(map[string]string, len(rawMap))
+	for key, rawSentence := range rawMap {
+		sentence, _ := rawSentence.(string)
+		if strings.TrimSpace(key) == "" {
+			return nil, fmt.Errorf("fix keys must be non-empty")
+		}
+		if !closedFixSentences[sentence] {
+			return nil, fmt.Errorf("fix %q value %q is not in the closed {fix} list (notifications spec §13.2)", key, sentence)
+		}
+		out[key] = sentence
+	}
+	return out, nil
 }
 
 // extractUserMessageCatalogue reads the copy catalogue off
@@ -194,6 +263,10 @@ func extractUserMessageCatalogue(doc map[string]any, schemaName string) (*userMe
 		if err := validateTemplateSlots(providerMessage); err != nil {
 			return nil, fmt.Errorf("%s.%s.%s: %w", schemaName, userMessagesKey, code, err)
 		}
+		providerMessageQuoted, quotedErr := extractProviderMessageQuoted(rawEntry[providerMessageQuotedKey])
+		if quotedErr != nil {
+			return nil, fmt.Errorf("%s.%s.%s: %w", schemaName, userMessagesKey, code, quotedErr)
+		}
 		if err := validateSlots("message", message, messageSlots); err != nil {
 			return nil, fmt.Errorf("%s.%s.%s: %w", schemaName, userMessagesKey, code, err)
 		}
@@ -209,6 +282,7 @@ func extractUserMessageCatalogue(doc map[string]any, schemaName string) (*userMe
 			code: code, message: message, attribution: attribution,
 			providerMessage: providerMessage, variants: variants,
 			neutral: neutral, neutralVariants: neutralVariants,
+			providerMessageQuoted: providerMessageQuoted,
 		})
 		seen[code] = true
 	}
@@ -227,7 +301,32 @@ func extractUserMessageCatalogue(doc map[string]any, schemaName string) (*userMe
 			schemaName, userMessagesKey, strings.Join(orphans, ", "))
 	}
 
-	return &userMessageCatalogue{attributions: attributions, entries: entries}, nil
+	fixes, fixesErr := extractFixes(rawSchema[fixesKey])
+	if fixesErr != nil {
+		return nil, fmt.Errorf("%s.%s: %w", schemaName, fixesKey, fixesErr)
+	}
+
+	return &userMessageCatalogue{attributions: attributions, entries: entries, fixes: fixes}, nil
+}
+
+// extractProviderMessageQuoted reads an entry's optional quoted form: a
+// non-empty sentence in the slot vocabulary that carries {provider_says}
+// (a quoted form without the quote is the provider_message form).
+func extractProviderMessageQuoted(raw any) (string, error) {
+	if raw == nil {
+		return "", nil
+	}
+	s, _ := raw.(string)
+	if strings.TrimSpace(s) == "" {
+		return "", fmt.Errorf("%s must be a non-empty string when present", providerMessageQuotedKey)
+	}
+	if err := validateSlots(providerMessageQuotedKey, s, slotVocabulary); err != nil {
+		return "", err
+	}
+	if !strings.Contains(s, "{provider_says}") {
+		return "", fmt.Errorf("%s must carry the {provider_says} slot", providerMessageQuotedKey)
+	}
+	return s, nil
 }
 
 // validateTemplateSlots enforces the closed slot vocabulary on a
@@ -403,8 +502,8 @@ func templateSlots(t string) []string {
 
 // slotVocabularyList renders the closed vocabulary for messages, sorted.
 func slotVocabularyList() string {
-	keys := make([]string, 0, len(providerMessageSlots))
-	for k := range providerMessageSlots {
+	keys := make([]string, 0, len(slotVocabulary))
+	for k := range slotVocabulary {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
@@ -525,10 +624,30 @@ func generateUserMessages(cat *userMessageCatalogue) ([]byte, error) {
 	}
 	buf.WriteString("}\n\n")
 
+	buf.WriteString("// LLMErrorProviderMessagesQuoted maps the codes that carry a quoted form to\n")
+	buf.WriteString("// it: the sentence used when the provider's own message (provider_says) was\n")
+	buf.WriteString("// received (notifications spec §13.2). It always carries {provider_says}.\n")
+	buf.WriteString("var LLMErrorProviderMessagesQuoted = map[string]string{\n")
+	for _, e := range cat.entries {
+		if e.providerMessageQuoted != "" {
+			fmt.Fprintf(&buf, "\t%q: %q,\n", e.code, e.providerMessageQuoted)
+		}
+	}
+	buf.WriteString("}\n\n")
+
+	buf.WriteString("// LLMErrorFixes maps a fix key to the Fix sentence that fills the closed\n")
+	buf.WriteString("// {fix} slot (notifications spec §13.2). Codegen rejects any value outside\n")
+	buf.WriteString("// the spec's closed list.\n")
+	buf.WriteString("var LLMErrorFixes = map[string]string{\n")
+	for _, k := range sortedKeys(cat.fixes) {
+		fmt.Fprintf(&buf, "\t%q: %q,\n", k, cat.fixes[k])
+	}
+	buf.WriteString("}\n\n")
+
 	buf.WriteString("// LLMErrorMessageVariants maps the codes that carry catalogue variants to\n")
 	buf.WriteString("// their variant key → sentence map (#1857, notifications spec §13.8). A code\n")
 	buf.WriteString("// absent from this map has only its catalogue message. Sentences may carry\n")
-	buf.WriteString("// the closed message slots ({cli} {model} {n} {minutes}); the TypeScript\n")
+	buf.WriteString("// slots from the one closed vocabulary (§13.2); the TypeScript\n")
 	buf.WriteString("// half is llmErrorMessageVariants in src/lib/api/generated/llm-error-messages.ts.\n")
 	buf.WriteString("var LLMErrorMessageVariants = map[string]map[string]string{\n")
 	for _, e := range cat.entries {

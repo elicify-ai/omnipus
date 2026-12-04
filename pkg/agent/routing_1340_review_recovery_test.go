@@ -37,29 +37,60 @@ func TestRouting1340_ReviewRecoveryDistinguishesModelAndCapability(t *testing.T)
 		err          error
 		wantCalls    int
 		wantBadModel bool
+		// The §13.2 bad_model sentence for the case, pinned as a literal
+		// with the slots filled by hand (brief 18 item 1: never derived
+		// from the generated catalogue). Tail per the Chief Architect
+		// ruling of 2026-12-02 23:20Z, recorded as a dated §13.2 line:
+		// "Its copy says `Pick a new model in the agent's settings.`
+		// (all forms, chat and neutral) … The WORDING row's 'Pick a
+		// different model' is superseded by this line." Variants per the
+		// spec's own wire contract
+		// (contracts/components/schemas/LLMError.yaml::bad_model):
+		// provider_says present → provider_message_quoted ("{provider}
+		// doesn't offer the model {model}: "{provider_says}". Pick a new
+		// model in the agent's settings."); no provider message (the
+		// typed error without a body) → provider_message ("{provider}
+		// doesn't offer the model {model}. …"). The still-older sentence
+		// ("Model m is not offered by provider OpenRouter (bad_model).
+		// Pick a …") is a different wording and stays superseded; the
+		// model-versus-capability distinction this test pins is
+		// untouched.
+		wantMessage string
 	}{
-		{"capability_image_strip_retry", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm' is not available for image input"}}`}, 2, false},
-		{"colon_capability_subject", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm': image input is not available."}}`}, 2, false},
-		{"colon_capability_no_period", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm': image input is not available"}}`}, 2, false},
+		{"capability_image_strip_retry", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm' is not available for image input"}}`}, 2, false, ""},
+		{"colon_capability_subject", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm': image input is not available."}}`}, 2, false, ""},
+		{"colon_capability_no_period", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm': image input is not available"}}`}, 2, false, ""},
 		// CR R3-1 / SFH R3-N1: input is the subject; a model suffix cannot
 		// suppress the real attachment retry, including PDF-to-text recovery.
-		{"input_first_image_quoted", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Image input for model 'm' is not available."}}`}, 2, false},
-		{"input_first_image_this_model", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Image input for this model is not available."}}`}, 2, false},
-		{"prefixed_input_first_image", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Request rejected: image input for model 'm' is not available."}}`}, 2, false},
-		{"input_first_pdf_quoted", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"PDF input for model 'm' is not available."}}`}, 2, false},
-		{"input_first_pdf_this_model", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"PDF input for this model is not available."}}`}, 2, false},
-		{"prefixed_input_first_pdf", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Request rejected: PDF input for this model is not offered by this provider."}}`}, 2, false},
-		{"leading_article_pdf_absence", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"The model 'm' is not available."}}`}, 1, true},
-		{"pdf_absence_offered_by_provider", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Request rejected: the model 'm' is not offered by this provider."}}`}, 1, true},
-		{"structured_input_first_image", false, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"Image input for this model is not available."}}`}, 1, true},
-		{"structured_input_first_pdf", true, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"PDF input for model 'm' is not available."}}`}, 1, true},
-		{"leading_article_model_absent", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"The model 'm' is not available."}}`}, 1, true},
-		{"model_not_offered_by_provider", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm' is not offered by this provider."}}`}, 1, true},
-		{"leading_article_not_offered", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"The model 'm' is not offered."}}`}, 1, true},
-		{"explicit_bad_model_image", false, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"model not found"}}`}, 1, true},
-		{"explicit_bad_model_pdf", true, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"model not found"}}`}, 1, true},
-		{"typed_bad_model_pdf_without_body", true, &providers.FailoverError{Reason: "bad_model", Provider: "openrouter", Model: "m", Status: 400}, 1, true},
-		{"structured_model_beats_media_words", false, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"image input not supported; requested model not found"}}`}, 1, true},
+		{"input_first_image_quoted", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Image input for model 'm' is not available."}}`}, 2, false, ""},
+		{"input_first_image_this_model", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Image input for this model is not available."}}`}, 2, false, ""},
+		{"prefixed_input_first_image", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Request rejected: image input for model 'm' is not available."}}`}, 2, false, ""},
+		{"input_first_pdf_quoted", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"PDF input for model 'm' is not available."}}`}, 2, false, ""},
+		{"input_first_pdf_this_model", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"PDF input for this model is not available."}}`}, 2, false, ""},
+		{"prefixed_input_first_pdf", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Request rejected: PDF input for this model is not offered by this provider."}}`}, 2, false, ""},
+		{"leading_article_pdf_absence", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"The model 'm' is not available."}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "The model 'm' is not available.". Pick a new model in the agent's settings.`},
+		{"pdf_absence_offered_by_provider", true, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Request rejected: the model 'm' is not offered by this provider."}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "Request rejected: the model 'm' is not offered by this provider.". Pick a new model in the agent's settings.`},
+		{"structured_input_first_image", false, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"Image input for this model is not available."}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "Image input for this model is not available.". Pick a new model in the agent's settings.`},
+		{"structured_input_first_pdf", true, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"PDF input for model 'm' is not available."}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "PDF input for model 'm' is not available.". Pick a new model in the agent's settings.`},
+		{"leading_article_model_absent", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"The model 'm' is not available."}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "The model 'm' is not available.". Pick a new model in the agent's settings.`},
+		{"model_not_offered_by_provider", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"Model 'm' is not offered by this provider."}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "Model 'm' is not offered by this provider.". Pick a new model in the agent's settings.`},
+		{"leading_article_not_offered", false, &common.ProviderError{Status: 400, Body: `{"error":{"message":"The model 'm' is not offered."}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "The model 'm' is not offered.". Pick a new model in the agent's settings.`},
+		{"explicit_bad_model_image", false, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"model not found"}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "model not found". Pick a new model in the agent's settings.`},
+		{"explicit_bad_model_pdf", true, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"model not found"}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "model not found". Pick a new model in the agent's settings.`},
+		// No provider message → the provider_message variant, no quote.
+		{"typed_bad_model_pdf_without_body", true, &providers.FailoverError{Reason: "bad_model", Provider: "openrouter", Model: "m", Status: 400}, 1, true,
+			`OpenRouter doesn't offer the model m. Pick a new model in the agent's settings.`},
+		{"structured_model_beats_media_words", false, &common.ProviderError{Status: 400, Body: `{"error":{"code":"model_not_found","message":"image input not supported; requested model not found"}}`}, 1, true,
+			`OpenRouter doesn't offer the model m: "image input not supported; requested model not found". Pick a new model in the agent's settings.`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -90,9 +121,8 @@ func TestRouting1340_ReviewRecoveryDistinguishesModelAndCapability(t *testing.T)
 				if f.rf.err == nil || !errors.Is(f.rf.err, tc.err) {
 					t.Errorf("permanent model error was replaced: got=%v want original=%v", f.rf.err, tc.err)
 				}
-				const wantMessage = "Model m is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
-				if llm := TranslateTurnError(f.rf.err); llm.Code != LLMErrorCode("bad_model") || llm.Message != wantMessage || llm.Retryable || !llm.ProviderMessage {
-					t.Errorf("permanent model verdict lost: %+v; want non-retriable bad_model and safe message %q", llm, wantMessage)
+				if llm := TranslateTurnError(f.rf.err); llm.Code != LLMErrorCode("bad_model") || llm.Message != tc.wantMessage || llm.Retryable || !llm.ProviderMessage {
+					t.Errorf("permanent model verdict lost: %+v; want non-retriable bad_model and the §13.2 sentence %q", llm, tc.wantMessage)
 				}
 				if f.rt.ts.imageRetryDone.Load() || f.rt.ts.mediaRetryDone.Load() {
 					t.Error("bad_model consumed attachment recovery budget")

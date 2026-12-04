@@ -24,6 +24,13 @@ import (
 // file is refused before it is read into memory.
 const maxUploadBytes = 64 << 20
 
+// lossWarning is printed on stderr before apply when an import adds more than
+// one agent, with and without --yes (slice B2, B2A-20; the spec's
+// user-facing texts table, exact).
+const lossWarning = "If this import fails partway, Omnipus removes every agent it already added, " +
+	"together with chats, task assignments and delegation lines made with them in the meantime. " +
+	"Files you put in an agent's folder are kept."
+
 // importFlags are the parsed `omnipus import` flags.
 type importFlags struct {
 	workspace string
@@ -75,6 +82,9 @@ func runImport(cmd *cobra.Command, opts Options, path string, fl importFlags) er
 		return failErr(cmd, err)
 	}
 	printPreview(cmd, &preview)
+	if len(preview.WillAdd) > 1 {
+		fmt.Fprintln(cmd.ErrOrStderr(), lossWarning)
+	}
 
 	if !fl.yes && !confirm(cmd, len(preview.WillAdd), fl.mode) {
 		fmt.Fprintln(stdout, "Import cancelled.")
@@ -255,7 +265,9 @@ func applyAmbiguous(cmd *cobra.Command, p *gen.PackageImportPreview) error {
 
 // applyFailure prints the apply refusal: the rollback texts of the CLI rows
 // for import_rolled_back and import_rollback_incomplete (FR-037), the
-// error line otherwise.
+// error line otherwise. An undone import of several agents also names each
+// agent it had already added and removed again, with the work removed with it
+// (B2A-21).
 func applyFailure(cmd *cobra.Command, err error, stagingID string) error {
 	var ae *apiError
 	if !errors.As(err, &ae) {
@@ -263,21 +275,94 @@ func applyFailure(cmd *cobra.Command, err error, stagingID string) error {
 	}
 	switch ae.code() {
 	case omnpkg.CodeImportRolledBack:
+		removed := printRemovedWithWork(cmd, ae)
 		reason := ae.body.Error
 		if reason == "" {
 			reason = ae.code()
 		}
+		if removed > 0 {
+			return failLine(cmd, fmt.Sprintf("Import failed and was undone; no agent from the package is left: %s.", reason))
+		}
 		return failLine(cmd, fmt.Sprintf("Import failed; nothing was imported: %s.", reason))
 	case omnpkg.CodeImportRollbackIncomplete:
+		removed := printRemovedWithWork(cmd, ae)
 		staging := ae.detail("staging_id")
 		if staging == "" {
 			staging = stagingID
 		}
-		return failLine(cmd, fmt.Sprintf("Import failed and could not be fully undone. The agent was never visible. "+
-			"Agent %s, staging %s. Restart the gateway to finish the clean-up; "+
-			"see 'Recover from a failed import' in the CLI guide.", ae.detail("agent_id"), staging))
+		if removed == 0 && ae.detail("agent_id") != "" {
+			return failLine(cmd, fmt.Sprintf("Import failed and could not be fully undone. The agent was never visible. "+
+				"Agent %s, staging %s. Restart the gateway to finish the clean-up; "+
+				"see 'Recover from a failed import' in the CLI guide.", ae.detail("agent_id"), staging))
+		}
+		return failLine(cmd, fmt.Sprintf("Import failed and could not be fully undone (staging %s%s). "+
+			"Restart the gateway to finish the clean-up; "+
+			"see 'Recover from a failed import' in the CLI guide.", staging, leftoversSuffix(ae)))
 	}
 	return failErr(cmd, err)
+}
+
+// undoneDetails decodes the details of an undone import's 500 answer into the
+// generated PackageImportUndoneDetails. A body that does not decode is
+// reported as a warning line and treated as naming no removed agent.
+func undoneDetails(cmd *cobra.Command, ae *apiError) gen.PackageImportUndoneDetails {
+	var d gen.PackageImportUndoneDetails
+	if ae.body.Details == nil {
+		return d
+	}
+	raw, err := json.Marshal(*ae.body.Details)
+	if err == nil {
+		err = json.Unmarshal(raw, &d)
+	}
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: the gateway's details of the undone import could not be read: %v\n", err)
+		return gen.PackageImportUndoneDetails{}
+	}
+	return d
+}
+
+// printRemovedWithWork prints one line per agent the undo removed after it
+// had been added, with the cascade's counts (B2A-21), and returns how many.
+func printRemovedWithWork(cmd *cobra.Command, ae *apiError) int {
+	d := undoneDetails(cmd, ae)
+	if d.RemovedWithWork == nil {
+		return 0
+	}
+	out := cmd.ErrOrStderr()
+	for _, r := range *d.RemovedWithWork {
+		fmt.Fprintf(out, "Removed %q (%s) with its work: %s deleted, %s kept because shared, %s unassigned, "+
+			"%s updated, %s removed.\n", r.Name, r.NewId,
+			plural(r.SessionsDeleted, "chat"), plural(r.SessionsKeptShared, "chat"),
+			plural(r.TasksUnassigned, "task"), plural(r.WorkspacesUpdated, "workspace"),
+			plural(r.DelegationLinesRemoved, "delegation line"))
+	}
+	return len(*d.RemovedWithWork)
+}
+
+// leftoversSuffix names what an incomplete undo left behind (names only).
+func leftoversSuffix(ae *apiError) string {
+	if ae.body.Details == nil {
+		return ""
+	}
+	items, ok := (*ae.body.Details)["leftovers"].([]any)
+	if !ok || len(items) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(items))
+	for _, it := range items {
+		if s, ok := it.(string); ok {
+			names = append(names, s)
+		}
+	}
+	return "; left: " + strings.Join(names, ", ")
+}
+
+// plural renders "1 chat" or "3 chats".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // printResult prints the outcome lines of a committed import: the result

@@ -206,17 +206,14 @@ func TestNotificationCentreContract_Notification(t *testing.T) {
 			saved["persisted"] = true
 			schema.fail(t, "Notification", saved, "persisted was dropped (N2 = A)")
 
-			// stop_notice keeps working as today until landing 2 (spec §1.6 Out;
-			// CA ruling): it is a valid centre kind again, carried as a
-			// system_wide entry. Its configurability is separate — the
-			// preferences catalogue stays at the 11 landing-1 kinds.
+			// D68 (landing 2, spec a194b2d98 §11.2): stop_notice is removed —
+			// the Stop outcome is a system line in the chat, never a centre
+			// carrier. The landing-1 allowance ("valid until landing 2",
+			// §1.6 Out) expired with this landing: the kind is now invalid.
 			stop := centreAsMap(t, centreNotification())
 			stop["type"] = "stop_notice"
 			stop["category"] = "system_wide"
-			// pass takes no message; the reason lives in this comment:
-			// stop_notice is a valid centre kind until landing 2 (spec §1.6
-			// Out, a194b2d98; CA ruling on D68).
-			schema.pass(t, "Notification", stop)
+			schema.fail(t, "Notification", stop, "stop_notice was removed at landing 2 (D68)")
 		})
 	}
 	strictDecodeFails(t, map[string]any{"session_id": "sess-1"}, &Notification{})
@@ -258,8 +255,10 @@ func TestNotificationCentreContract_KindAndFailureReason(t *testing.T) {
 	mustPassComponent(t, "FailureReason", "connection_refused")
 	mustFailComponent(t, "FailureReason", "network", "not a failure reason")
 	require.True(t, NotificationKind("goal_paused").Valid())
-	require.True(t, NotificationKind("stop_notice").Valid(),
-		"§1.6: stop_notice keeps working as today until landing 2 — it stays in the contract enum")
+	// D68 (landing 2): stop_notice is REMOVED from the centre — its outcomes
+	// are §11.2 system lines in the chat where Stop was pressed. Brief 14 A.
+	require.False(t, NotificationKind("stop_notice").Valid(),
+		"D68: landing 2 removed stop_notice from the contract enum — a Stop outcome is a §11.2 system line, never a centre kind")
 }
 
 func centrePreferences() map[string]any {

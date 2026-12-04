@@ -51,6 +51,14 @@ import (
 //	// Public readable file
 //	err := utils.WriteFileAtomic("public.txt", data, 0o644)
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	err := writeFileAtomic(path, data, perm)
+	observeWrite(path, err)
+	return err
+}
+
+// writeFileAtomic is WriteFileAtomic's body; the exported wrapper reports
+// each outcome to the disk observer (disk_observer.go).
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("failed to create directory: %w", err)

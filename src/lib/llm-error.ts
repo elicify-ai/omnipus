@@ -147,14 +147,14 @@ export function getLLMErrorDisplay(
     message: string
     retryable: boolean
     detail?: string
-    /** MAJ-104 — the server's explicit "this message text is user-facing" flag. */
-    provider_message?: boolean
+    /** §11.4 item 4 — the server's explicit "this message text is user-facing" flag (was provider_message). */
+    message_assembled?: boolean
   },
   verboseChatEnabled: boolean,
 ): { message: string; detail?: string } {
   const delegatedLimitMessage = le.message.trim()
   // MAJ-104/C-14 — subtype trust gate: the SPA renders the server-assembled
-  // `le.message` ONLY when the entry carries the explicit `provider_message`
+  // `le.message` ONLY when the entry carries the explicit `message_assembled`
   // subtype flag — never keyed on error code alone. The own-limiter persists
   // `rate_limited` rows with its internal text ("rate limit:
   // llm_calls_per_minute (retry after Ns)") and NO flag, so that text can
@@ -162,7 +162,7 @@ export function getLLMErrorDisplay(
   // exception is unchanged (controller-authored, always user-facing).
   // Conclusion handling is never provider-authored copy, even if a sender flags it.
   const providerMessageTrusted =
-    le.code !== 'judge_conclusion_failed' && le.provider_message === true && delegatedLimitMessage.length > 0
+    le.code !== 'judge_conclusion_failed' && le.message_assembled === true && delegatedLimitMessage.length > 0
   const delegatedLimitTrusted =
     le.code === 'delegated_task_limit' && delegatedLimitMessage.length > 0
   const trusted = providerMessageTrusted || delegatedLimitTrusted
@@ -205,7 +205,7 @@ function isTypedLLMError(value: unknown): value is {
   message: string
   retryable: boolean
   detail?: string
-  provider_message?: boolean
+  message_assembled?: boolean
   facts?: GeneratedLLMError['facts']
 } {
   if (typeof value !== 'object' || value === null) return false
@@ -226,8 +226,8 @@ export function readLLMErrorFromFrame(frame: unknown): LLMError | undefined {
   if (typeof payload !== 'object' || payload === null) return undefined
   const p = payload as { llm_error?: unknown }
   if (!isTypedLLMError(p.llm_error)) return undefined
-  // `detail` / `provider_message` / `facts` are optional on the wire; copy
-  // each through only when present (provider_message only when true —
+  // `detail` / `message_assembled` / `facts` are optional on the wire; copy
+  // each through only when present (message_assembled only when true —
   // MAJ-104's trust flag is meaningful only in its affirmative form).
   const le = p.llm_error
   return {
@@ -235,7 +235,7 @@ export function readLLMErrorFromFrame(frame: unknown): LLMError | undefined {
     message: le.message,
     retryable: le.retryable,
     ...(typeof le.detail === 'string' ? { detail: le.detail } : {}),
-    ...(le.provider_message === true ? { provider_message: true as const } : {}),
+    ...(le.message_assembled === true ? { message_assembled: true as const } : {}),
     ...(le.facts ? { facts: le.facts } : {}),
   }
 }
@@ -257,7 +257,7 @@ export function readLLMErrorFromReplayFrame(frame: unknown): LLMErrorReplay | un
     code: le.code as LLMErrorCode,
     message: le.message,
     retryable: le.retryable,
-    ...(le.provider_message === true ? { provider_message: true as const } : {}),
+    ...(le.message_assembled === true ? { message_assembled: true as const } : {}),
   }
 }
 

@@ -38,13 +38,18 @@ var landing1ProducedKinds = []string{
 	"goal_reached", "goal_given_up", "knowledge_drift",
 }
 
-// the8NotYetProducedKinds — §1.6: a PATCH naming one of these answers
-// 400 unknown_notification_kind until landing 2.
-var the8NotYetProducedKinds = []string{
+// landing2NewKinds — §6/§14.3: the incident, memory and disk kinds landing 2
+// adds to the catalogue (landing 1 named them 400 unknown_notification_kind).
+var landing2NewKinds = []string{
 	"provider_unreachable", "provider_error", "provider_quota_exhausted",
 	"provider_rate_limited", "provider_connections_failing", "connection_restored",
 	"resources_low", "concurrency_reduced",
 }
+
+// landing2ProducedKinds is the full §6 catalogue from landing 2 on: the 11
+// landing-1 kinds plus the 8 landing-2 kinds. stop_notice is NOT a member —
+// D68 removed the kind outright (§1.6 Out).
+var landing2ProducedKinds = append(append([]string(nil), landing1ProducedKinds...), landing2NewKinds...)
 
 func newNotificationsRESTAPI(t *testing.T) (*restAPI, *notifications.Store, string) {
 	t.Helper()
@@ -240,7 +245,7 @@ func TestNotificationCentreREST(t *testing.T) {
 // from the centre table to stay under the 240-line function budget: the
 // §9.3 codes, the G2 conflict bodies and the DS-PREF rows 5 and 10.
 func TestNotificationPreferencesREST(t *testing.T) {
-	t.Run("prefs_get_lists_exactly_the_11_kinds", func(t *testing.T) {
+	t.Run("prefs_get_lists_exactly_the_produced_kinds", func(t *testing.T) {
 		api, _, _ := newNotificationsRESTAPI(t)
 
 		resp := notifPrefsRequest(t, api, http.MethodGet, nil)
@@ -253,19 +258,24 @@ func TestNotificationPreferencesREST(t *testing.T) {
 		for _, row := range prefs.Catalogue {
 			kinds = append(kinds, string(row.Kind))
 		}
-		assert.ElementsMatch(t, landing1ProducedKinds, kinds,
-			"§1.6: the catalogue lists exactly the 11 landing-1 kinds — no more, no fewer")
+		assert.ElementsMatch(t, landing2ProducedKinds, kinds,
+			"§1.6/SC-001: the catalogue lists exactly the produced kinds — the 11 landing-1 kinds plus landing 2's 8; stop_notice is removed by D68 and must not be listed")
+		assert.NotContains(t, kinds, "stop_notice", "§1.6 Out/D68: the removed kind is not in the catalogue")
 		assert.True(t, prefs.Global["approval_requested"].Notify, "§6/D69: approval_requested ships notify on")
 	})
 
-	t.Run("prefs_patch_unknown_kind_is_400", func(t *testing.T) {
+	t.Run("prefs_patch_removed_or_unknown_kind_is_400", func(t *testing.T) {
 		api, _, _ := newNotificationsRESTAPI(t)
-		for _, kind := range the8NotYetProducedKinds {
+		// D68 (§1.6 Out): stop_notice existed as a kind through landing 1 and
+		// is REMOVED at landing 2 — a switch naming the removed kind is
+		// rejected exactly like a never-known kind. (The landing-2 kinds'
+		// own 200 flip is pinned by landing2_prefs_new_kinds_test.go.)
+		for _, kind := range []string{"stop_notice", "totally_unknown_kind"} {
 			resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
 				"base_revision": 0,
 				"global":        map[string]any{kind: map[string]any{"notify": false}},
 			})
-			require.Equal(t, 400, resp.Code, "§1.6/§9.3: kind %s is not produced in landing 1", kind)
+			require.Equal(t, 400, resp.Code, "§1.6/§9.3: kind %q is not in the contract enum", kind)
 			assert.Equal(t, "unknown_notification_kind", errBodyCode(t, resp),
 				"§9.3: the rejection names unknown_notification_kind, body %s", resp.Body.String())
 		}
@@ -358,20 +368,24 @@ func TestNotificationPreferencesREST(t *testing.T) {
 	t.Run("prefs_stop_notice_is_not_configurable", func(t *testing.T) {
 		api, _, _ := newNotificationsRESTAPI(t)
 
+		// D68 (§1.6 Out, landing 2): the stop_notice kind is REMOVED — the
+		// Stop outcomes are chat system lines now (§11.2), never centre
+		// entries — so there is no switch to configure, and none may
+		// resurrect.
 		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
 			"base_revision": 0,
 			"global":        map[string]any{"stop_notice": map[string]any{"notify": false}},
 		})
 		require.Equal(t, 400, resp.Code,
-			"§1.6: stop_notice works as today until landing 2 but is not a configurable kind, got %d body %s",
+			"§1.6 Out/D68: the removed kind is not configurable, got %d body %s",
 			resp.Code, resp.Body.String())
 		assert.Equal(t, "unknown_notification_kind", errBodyCode(t, resp),
-			"§1.6: a switch for a kind that can never be configured is rejected, body %s", resp.Body.String())
+			"§1.6 Out/D68: a switch for the removed kind answers unknown_notification_kind, body %s", resp.Body.String())
 
 		get := notifPrefsRequest(t, api, http.MethodGet, nil)
 		require.Equal(t, 200, get.Code)
 		assert.NotContains(t, get.Body.String(), "stop_notice",
-			"§1.6: GET lists only the 11 landing-1 kinds — stop_notice is not among them")
+			"§1.6 Out/D68: GET's catalogue has no stop_notice row")
 	})
 }
 

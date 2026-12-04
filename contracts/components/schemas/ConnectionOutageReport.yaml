@@ -1,0 +1,43 @@
+type: object
+description: >
+  One browser tab's record of a lost connection to the server, sent after the
+  tab reconnects (notifications spec §14.4, R-LOG-3). The server logs it once
+  per report_id (idempotent within its bounds) and stores nothing else. The
+  body is at most 4 KiB; there is no free-text field, so nothing user-typed
+  reaches the log.
+additionalProperties: false
+required:
+  - report_id
+  - kind
+  - started_at
+  - last_confirmed_at
+  - ended_at
+  - reconnect_attempts
+  - page_reloaded
+properties:
+  report_id:
+    type: string
+    format: uuid
+    description: Tab-generated id; a repeated id is accepted and not logged again.
+  kind:
+    type: string
+    enum: [offline, server_unreachable]
+    description: offline when the browser reported no network at the first unexpected close, else server_unreachable.
+  started_at:
+    type: string
+    format: date-time
+    description: The first unexpected close the tab observed.
+  last_confirmed_at:
+    type: string
+    format: date-time
+    description: The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+  ended_at:
+    type: string
+    format: date-time
+    description: The next successful authentication; not before started_at.
+  reconnect_attempts:
+    type: integer
+    minimum: 0
+  page_reloaded:
+    type: boolean
+    description: True when the page was reloaded during the outage.

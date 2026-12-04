@@ -96,43 +96,43 @@ var LLMErrorCodes = []string{
 // LLMErrorUserMessages maps every LLMError code to the sentence a user sees.
 // Exhaustive by construction: codegen aborts if any code lacks an entry.
 var LLMErrorUserMessages = map[string]string{
-	"media_unsupported":              "This model can’t use that kind of attachment. Try a different file format, or switch to a model that supports it.",
-	"media_too_large":                "An image in this conversation is too large for this model’s size limit, even after Omnipus resized it automatically. Try a smaller image, or open Verbose chat for details.",
-	"provider_rejected":              "The model declined to respond to this request. Try rephrasing it, or switch models.",
-	"request_too_large":              "We built a request that was too large for this model to accept. Try shortening your message, or switch to a model with a larger limit.",
-	"provider_auth_failed":           "The model provider rejected our credentials. Check this provider’s API key in Settings.",
-	"rate_limited":                   "The model provider is temporarily overloaded. Wait a moment, then retry.",
-	"quota_billing":                  "The model provider says your account is out of credit.",
-	"network":                        "We couldn’t reach the model provider. Check your internet connection and retry.",
-	"provider_stalled":               "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, open Verbose chat for details.",
+	"media_unsupported":              "This model can't read this attachment. Send the file in another format, or switch to a model that reads it.",
+	"media_too_large":                "An image in this conversation is too large for this model's size limit, even after I resized it. Send a smaller image, or switch to a model with a larger limit.",
+	"provider_rejected":              "The model declined to answer. Rephrase the request, or switch model.",
+	"request_too_large":              "The request was too large for this model. Shorten the message or attachments, or switch to a model with a larger limit.",
+	"provider_auth_failed":           "The model provider rejected the API key. Update the key in Settings → Providers.",
+	"rate_limited":                   "The model provider is limiting requests. Retry in a moment, or switch model.",
+	"quota_billing":                  "The model provider says your account is out of credit. Top up the account, or switch to another provider.",
+	"network":                        "I couldn't reach the model provider. Fix: check your network or proxy.",
+	"provider_stalled":               "The model provider stopped sending data, so I ended the call. Fix: retry; if it happens again, switch model.",
 	"provider_empty_reply":           "The model provider ended its answer without sending anything. Retry — if it keeps happening, open Verbose chat for details.",
-	"content_policy":                 "The model provider blocked this request under its content policy. Try rephrasing to remove the flagged content.",
-	"context_too_long":               "This turn needed more context than the model can hold, even after trimming older turns automatically. Try a model with a larger context window, or shorten this message.",
-	"tool_args":                      "The model filled in a tool’s arguments incorrectly. Retry — Verbose chat shows which tool and what went wrong.",
-	"tool_call_truncated":            "The model's tool call was cut off at its output limit before it finished. Ask for less in one step, or split the work.",
-	"schema":                         "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or open Verbose chat for technical details.",
-	"agent_not_configured":           "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started.",
-	"workspace_unavailable":          "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable.",
-	"model_unavailable":              "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings.",
-	"model_retired":                  "This model is no longer offered by its provider. Pick a new model in the agent's settings.",
-	"needs_provider":                 "Your sign-in for this provider expired. Sign in again under Settings → Providers.",
+	"content_policy":                 "The model provider blocked this request under its content policy. Rephrase the request.",
+	"context_too_long":               "This conversation is too long for this model, even after I trimmed older turns. Start a new chat, shorten the message, or switch to a model with a larger context.",
+	"tool_args":                      "The model sent invalid input to a tool. Retry — if it repeats, try another model.",
+	"tool_call_truncated":            "The model ran out of output space while writing a tool call, so the call was cut off. Ask for the work in smaller steps.",
+	"schema":                         "I sent the model provider a request it could not process — a bug on my side, not your input. Retry; if it repeats, please report it to the Omnipus.ai team.",
+	"agent_not_configured":           "This agent isn't on any workspace team yet, so it has nowhere to work. Add it to a workspace team.",
+	"workspace_unavailable":          "I couldn't open my working folder. Check disk space and folder permissions.",
+	"model_unavailable":              "The requested model isn't available right now, so this reply used the previous model. Check the model in the agent's settings.",
+	"model_retired":                  "The model provider no longer offers this model. Pick a new model in the agent's settings.",
+	"needs_provider":                 "Your sign-in to this provider expired. Sign in again under Settings → Providers.",
 	"model_unassigned":               "This agent has no model. Pick one in the agent's settings.",
-	"turn_canceled":                  "This turn was stopped before it finished.",
-	"turn_timed_out":                 "The model provider didn’t answer this request in time. Retry — if it keeps happening, open Verbose chat for details.",
-	"judge_time_limit":               "The Judge reached its own check time limit before it finished checking this work. Raise judge.timeout_sec in config.json if checks need longer, then check again.",
-	"judge_conclusion_failed":        "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Open Verbose chat for details.",
-	"delegated_task_limit":           "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed.",
-	"context_window_unknown":         "This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length.",
-	"bad_model":                      "The model configured for this agent is not offered by its provider (bad_model). Pick a new model in the agent's settings.",
-	"provider_request_rejected":      "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Open Verbose chat for technical details.",
-	"model_route_unavailable":        "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings.",
+	"turn_canceled":                  "You stopped this reply.",
+	"turn_timed_out":                 "The model provider didn't answer in time, so I ended the call. Retry; if it repeats, try another model.",
+	"judge_time_limit":               "The Judge ran out of time before it finished checking this work. Raise the Judge time limit in Settings, then check again.",
+	"judge_conclusion_failed":        "I couldn't save the Judge's conclusion. Reload the chat; if it repeats, check disk space.",
+	"delegated_task_limit":           "A delegated task stopped at one of its limits. Open the task to raise the limit or continue.",
+	"context_window_unknown":         "The model provider didn't report how much context this model can hold. Set it under Settings → Limits → Model overrides → Context length.",
+	"bad_model":                      "The model provider doesn't offer this model. Pick a new model in the agent's settings.",
+	"provider_request_rejected":      "The model provider rejected the request. Retry; if it repeats, please report it to the Omnipus.ai team.",
+	"model_route_unavailable":        "I couldn't connect to the model provider with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
 	"external_cli_invalid_args":      "I couldn't start {cli}: it rejected its own command line, so nothing ran. Check the worker's Additional CLI arguments setting.",
 	"external_cli_model_unavailable": "I couldn't run the task in {cli}: it couldn't use the model {model}. Set this worker's model to one {cli} supports, in the agent's settings.",
 	"external_cli_needs_signin":      "{cli} is not signed in on the machine it runs on, so the run stopped. Sign in to {cli} there, then retry the task.",
 	"external_cli_failed":            "I couldn't finish the run in {cli}: it stopped with an error I couldn't identify. Retry the task; if it keeps happening, check that {cli} works on its own.",
 	"external_cli_turn_limit":        "I stopped the run in {cli}: it reached its limit of {n} turns for this task. Split the work into smaller steps, or raise the limit in the agent's settings.",
 	"external_cli_upstream_refused":  "The model {cli} uses is limiting requests right now. Try the task again in a moment.",
-	"provider_error":                 "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.",
+	"provider_error":                 "The model provider answered with an error. Fix: retry in a moment; if it repeats, switch model.",
 	"agent_request_limit":            "I've reached my limit of model requests for this hour. I can continue in {minutes} minutes, or you can raise the limit in Settings.",
 	"tool_assembly_duplicate":        "I couldn't get my tools ready because two of them have the same name, so this turn didn't run. We don't know why this happened; if it keeps happening, please report it to the Omnipus.ai team.",
 	"transcript_save_failed":         "This turn finished, but I couldn't save its final state. Recent messages may be missing from your history; check the answer above before repeating anything.",
@@ -141,7 +141,7 @@ var LLMErrorUserMessages = map[string]string{
 	"external_cli_invalid_config":    "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
 	"model_list_unavailable":         "PDF not sent: the model list is not loaded, so Omnipus cannot check whether this model reads PDFs. Restart Omnipus; if this persists, check the \"catalog\" error in the log.",
 	"delegation_not_resumable":       "I couldn't continue this delegation in {cli}: its previous conversation can't be resumed. Start a new delegation.",
-	"unknown":                        "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.",
+	"unknown":                        "This reply failed with an error. Retry, or switch model if it repeats.",
 }
 
 // LLMErrorUserAttributions maps every LLMError code to its fault attribution.
@@ -201,28 +201,89 @@ var LLMErrorUserAttributions = map[string]LLMErrorAttribution{
 // from the closed vocabulary enforced above; the TypeScript half is
 // llmErrorProviderMessages in src/lib/api/generated/llm-error-messages.ts.
 var LLMErrorProviderMessages = map[string]string{
-	"provider_auth_failed":      "{provider} rejected the API key. Check the key in Settings → Providers.",
-	"rate_limited":              "{provider} is busy right now. You can retry the turn.",
-	"quota_billing":             "{provider} says your account is out of credit.",
-	"model_retired":             "This model is no longer offered by {provider}. Pick a new model in the agent's settings.",
-	"bad_model":                 "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings.",
-	"provider_request_rejected": "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details.",
-	"model_route_unavailable":   "{provider} cannot serve model {model}: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings.",
+	"media_unsupported":         "{model} can't read this attachment. Send the file in another format, or switch to a model that reads it.",
+	"provider_rejected":         "{model} declined to answer. Rephrase the request, or switch model.",
+	"request_too_large":         "The request was too large for {model}. Shorten the message or attachments, or switch to a model with a larger limit.",
+	"provider_auth_failed":      "{provider} rejected the API key. Update the key in Settings → Providers.",
+	"rate_limited":              "{provider} is limiting requests. Retry in a moment, or switch model.",
+	"quota_billing":             "{provider} says your account is out of credit. Top up your {provider} account, or switch to another provider.",
+	"content_policy":            "{provider} blocked this request under its content policy. Rephrase the request.",
+	"context_too_long":          "This conversation is too long for {model}, even after I trimmed older turns. Start a new chat, shorten the message, or switch to a model with a larger context.",
+	"tool_args":                 "{model} sent invalid input to a tool. Retry — if it repeats, try another model.",
+	"tool_call_truncated":       "{model} ran out of output space while writing a tool call, so the call was cut off. Ask for the work in smaller steps.",
+	"schema":                    "I sent {provider} a request it could not process — a bug on my side, not your input. Retry; if it repeats, please report it to the Omnipus.ai team.",
+	"model_retired":             "{provider} no longer offers {model}. Pick a new model in the agent's settings.",
+	"needs_provider":            "Your sign-in to {provider} expired. Sign in again under Settings → Providers.",
+	"turn_timed_out":            "{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.",
+	"context_window_unknown":    "{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length.",
+	"bad_model":                 "{provider} doesn't offer the model {model}. Pick a new model in the agent's settings.",
+	"provider_request_rejected": "{provider} rejected the request for {model}. Retry; if it repeats, please report it to the Omnipus.ai team.",
+	"model_route_unavailable":   "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
 	"model_list_unavailable":    "PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the \"catalog\" error in the log.",
+}
+
+// LLMErrorProviderMessagesQuoted maps the codes that carry a quoted form to
+// it: the sentence used when the provider's own message (provider_says) was
+// received (notifications spec §13.2). It always carries {provider_says}.
+var LLMErrorProviderMessagesQuoted = map[string]string{
+	"media_unsupported":         "{model} can't read this attachment. {provider} said: \"{provider_says}\". Send the file in another format, or switch to a model that reads it.",
+	"provider_rejected":         "{model} declined to answer: \"{provider_says}\". Rephrase the request, or switch model.",
+	"request_too_large":         "The request was too large for {model}. {provider} said: \"{provider_says}\". Shorten the message or attachments, or switch to a model with a larger limit.",
+	"provider_auth_failed":      "{provider} rejected the API key: \"{provider_says}\". Update the key in Settings → Providers.",
+	"rate_limited":              "{provider} is limiting requests: \"{provider_says}\". Retry in a moment, or switch model.",
+	"quota_billing":             "{provider} says your account is out of credit: \"{provider_says}\". Top up your {provider} account, or switch to another provider.",
+	"content_policy":            "{provider} blocked this request under its content policy: \"{provider_says}\". Rephrase the request.",
+	"context_too_long":          "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, shorten the message, or switch to a model with a larger context.",
+	"schema":                    "I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
+	"model_retired":             "{provider} no longer offers {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
+	"bad_model":                 "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
+	"provider_request_rejected": "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
+	"unknown":                   "This reply failed with an error. {provider} said: \"{provider_says}\". Retry, or switch model if it repeats.",
+}
+
+// LLMErrorFixes maps a fix key to the Fix sentence that fills the closed
+// {fix} slot (notifications spec §13.2). Codegen rejects any value outside
+// the spec's closed list.
+var LLMErrorFixes = map[string]string{
+	"api_final":     "retry in a moment; if it repeats, switch model.",
+	"network_dns":   "check your network or the provider's address in Settings → Providers.",
+	"network_other": "check your network or proxy.",
+	"network_tls":   "check your proxy or certificate settings.",
+	"stalled_final": "retry; if it happens again, switch model.",
 }
 
 // LLMErrorMessageVariants maps the codes that carry catalogue variants to
 // their variant key → sentence map (#1857, notifications spec §13.8). A code
 // absent from this map has only its catalogue message. Sentences may carry
-// the closed message slots ({cli} {model} {n} {minutes}); the TypeScript
+// slots from the one closed vocabulary (§13.2); the TypeScript
 // half is llmErrorMessageVariants in src/lib/api/generated/llm-error-messages.ts.
 var LLMErrorMessageVariants = map[string]map[string]string{
+	"network": {
+		"final":             "I couldn't reach {provider} ({host}): {reason}. Fix: {fix}",
+		"final_bare":        "I couldn't reach {provider}. Fix: {fix}",
+		"final_no_host":     "I couldn't reach {provider}: {reason}. Fix: {fix}",
+		"final_no_reason":   "I couldn't reach {provider} ({host}). Fix: {fix}",
+		"retrying":          "I can't reach {provider}: {reason}.",
+		"retrying_no_cause": "I can't get a reply from {provider} yet.",
+	},
+	"provider_stalled": {
+		"final":         "{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: {fix}",
+		"final_no_host": "{provider} stopped sending data for {minutes} min, so I ended the call. Fix: {fix}",
+	},
 	"external_cli_failed": {
 		"start":       "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
 		"stream_read": "I couldn't finish the run in {cli}: reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",
 	},
 	"external_cli_upstream_refused": {
 		"out_of_credit": "{cli}'s model provider account is out of credit. Top up that account to run tasks with {cli}.",
+	},
+	"provider_error": {
+		"final":                  "{provider} ({host}) answered with an error: \"{provider_says}\". Fix: {fix}",
+		"final_no_host":          "{provider} answered with an error: \"{provider_says}\". Fix: {fix}",
+		"final_no_host_no_quote": "{provider} answered with an error. Fix: {fix}",
+		"final_no_quote":         "{provider} ({host}) answered with an error. Fix: {fix}",
+		"retrying":               "{provider} answered with an error: \"{provider_says}\".",
+		"retrying_no_quote":      "{provider} answered with an error.",
 	},
 	"tool_assembly_duplicate": {
 		"mcp": "I couldn't get my tools ready: two tools have the same name, and one comes from a connected MCP server. Check this agent's tools and MCP servers.",
@@ -242,6 +303,15 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 // sentence with no first person, which serves both voices. Go-only: no SPA
 // surface renders the neutral form.
 var LLMErrorNeutralMessages = map[string]string{
+	"media_too_large":                "An image in this conversation is too large for this model's size limit, even after it was resized. Send a smaller image, or switch to a model with a larger limit.",
+	"network":                        "The model provider can't be reached. Fix: check your network or proxy.",
+	"provider_stalled":               "The model provider can't be reached: it did not answer in time. Fix: retry; if it happens again, switch model.",
+	"context_too_long":               "This conversation is too long for this model, even after older turns were trimmed. Start a new chat, shorten the message, or switch to a model with a larger context.",
+	"schema":                         "The model provider could not process the request it was sent — a bug in the product, not the input. Retry; if it repeats, please report it to the Omnipus.ai team.",
+	"workspace_unavailable":          "The agent's working folder could not be opened. Check disk space and folder permissions.",
+	"turn_timed_out":                 "The model provider didn't answer in time, so the call was ended. Retry; if it repeats, try another model.",
+	"judge_conclusion_failed":        "The Judge's conclusion could not be saved. Reload the chat; if it repeats, check disk space.",
+	"model_route_unavailable":        "The model provider could not be connected with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
 	"external_cli_invalid_args":      "{cli} rejected its own command line, so nothing ran. Check the worker's Additional CLI arguments setting.",
 	"external_cli_model_unavailable": "The run in {cli} could not use the model {model}. Set this worker's model to one {cli} supports, in the agent's settings.",
 	"external_cli_failed":            "The run in {cli} stopped with an error that could not be identified. Retry the task; if it keeps happening, check that {cli} works on its own.",
@@ -259,9 +329,29 @@ var LLMErrorNeutralMessages = map[string]string{
 // twins to their variant key → neutral sentence map, with exactly the keys of
 // LLMErrorMessageVariants for that code (#1857, design note D-B B1).
 var LLMErrorNeutralVariants = map[string]map[string]string{
+	"network": {
+		"final":             "{provider} can't be reached: {reason}",
+		"final_bare":        "{provider} can't be reached",
+		"final_no_host":     "{provider} can't be reached: {reason}",
+		"final_no_reason":   "{provider} can't be reached",
+		"retrying":          "{provider} can't be reached: {reason}",
+		"retrying_no_cause": "{provider} isn't answering",
+	},
+	"provider_stalled": {
+		"final":         "{provider} can't be reached: it did not answer in time",
+		"final_no_host": "{provider} can't be reached: it did not answer in time",
+	},
 	"external_cli_failed": {
 		"start":       "{cli} could not be launched. Check the CLI worker's program path in Settings.",
 		"stream_read": "The run in {cli} ended because reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",
+	},
+	"provider_error": {
+		"final":                  "{provider} returned an error",
+		"final_no_host":          "{provider} returned an error",
+		"final_no_host_no_quote": "{provider} returned an error",
+		"final_no_quote":         "{provider} returned an error",
+		"retrying":               "{provider} returned an error",
+		"retrying_no_quote":      "{provider} returned an error",
 	},
 	"tool_assembly_duplicate": {
 		"mcp": "The agent's tools could not be made ready: two tools have the same name, and one comes from a connected MCP server. Check the agent's tools and MCP servers.",

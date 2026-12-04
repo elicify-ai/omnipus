@@ -648,10 +648,16 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		// "the write happened to use the provider stage". The replay path
 		// round-trips it.
 		ProviderMessage: providerMessage,
+		ProviderSays:    llm.ProviderSays,
+		FailureClass:    llm.FailureClass,
+		TurnID:          ts.turnID,
 		// Status="error" lets the replay path distinguish error entries from
 		// informational system entries (e.g. compaction summaries) without
 		// parsing the free-text Content.
 		Status: "error",
+	}
+	if host := providerHost(llm.Provider); host != "" {
+		entry.ErrorFacts = &session.ErrorFacts{Host: host}
 	}
 	if err := ts.transcriptStore.AppendTranscriptStrict(ts.transcriptSessionID, entry); err != nil {
 		transcriptWriteFailures.Add(1)

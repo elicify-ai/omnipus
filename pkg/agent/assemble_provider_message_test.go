@@ -82,18 +82,39 @@ func exhaustedFromChain(t *testing.T, failStatus int, failBody string) error {
 // ── Row 7 (A-5): terminal line in the catalogue, live line client-only ─────
 
 func TestCatalogue_TerminalLineOnly_A5(t *testing.T) {
-	// Exact §6 terminal sentence.
-	if got, want := generated.LLMErrorProviderMessages["rate_limited"], "{provider} is busy right now. You can retry the turn."; got != want {
-		t.Fatalf("terminal rate_limited provider_message = %q, want %q (§6, A-5)", got, want)
+	// The terminal rate_limited sentence is the WORDING §1 baseline (spec
+	// a97d2d388 §13.2: x-user-messages takes the WORDING §1 final sentences;
+	// §13.5 names the founder review data as that baseline; the old
+	// provider-messages spec's §6 wording is superseded — brief 12 W16).
+	// Both provider-known forms carry it, the quoted one verbatim.
+	if got, want := generated.LLMErrorProviderMessages["rate_limited"], "{provider} is limiting requests. Retry in a moment, or switch model."; got != want {
+		t.Fatalf("terminal rate_limited provider_message = %q, want %q (§13.2 / WORDING §1, A-5)", got, want)
 	}
-	// The live retry line is CLIENT-assembled (C-1/C-15): no server entry may
-	// carry it.
-	for code, tmpl := range generated.LLMErrorProviderMessages {
-		if strings.Contains(tmpl, "Retrying automatically") {
-			t.Fatalf("catalogue entry %q carries the live retry line %q — that line is client-assembled from provider_retry facts (A-5/C-1)", code, tmpl)
+	if got, want := generated.LLMErrorProviderMessagesQuoted["rate_limited"], `{provider} is limiting requests: "{provider_says}". Retry in a moment, or switch model.`; got != want {
+		t.Fatalf("terminal rate_limited provider_message_quoted = %q, want %q (WORDING §1 final sentence verbatim)", got, want)
+	}
+	// The live retry line is CLIENT-assembled (C-1/C-15; §13.2 R2-MAJ-006:
+	// the retry clause is browser-filled and "no server text contains a
+	// countdown"): no server entry, in any form, may carry it.
+	for _, catalogue := range []map[string]string{
+		generated.LLMErrorProviderMessages,
+		generated.LLMErrorProviderMessagesQuoted,
+		generated.LLMErrorUserMessages,
+	} {
+		for code, tmpl := range catalogue {
+			if strings.Contains(tmpl, "Retrying automatically") {
+				t.Fatalf("catalogue entry %q carries the live retry line %q — that line is client-assembled from provider_retry facts (A-5/C-1)", code, tmpl)
+			}
+			if strings.Contains(tmpl, "{countdown}") {
+				t.Fatalf("catalogue entry %q carries {countdown} — a client-side slot that must never exist server-side (A-5/§13.2 R2-MAJ-006)", code)
+			}
 		}
-		if strings.Contains(tmpl, "{countdown}") {
-			t.Fatalf("catalogue entry %q carries {countdown} — a client-side slot that must never exist server-side (A-5)", code)
+	}
+	for code, variants := range generated.LLMErrorMessageVariants {
+		for variant, tmpl := range variants {
+			if strings.Contains(tmpl, "Retrying automatically") || strings.Contains(tmpl, "{countdown}") {
+				t.Fatalf("variant %s/%q carries the live retry line or {countdown}: %q — the retry clause is browser-appended (§13.2 R2-MAJ-006)", code, variant, tmpl)
+			}
 		}
 	}
 }
@@ -109,9 +130,21 @@ func TestTemplate_SubstitutesFailingAttemptProvider_C16(t *testing.T) {
 	}
 	// The chain skipped the cooling primary; the FALLBACK attempt (anthropic)
 	// is the failing one — C-16 says the line names IT, never the primary.
-	want := templateWith("provider_auth_failed", "anthropic")
-	if llm.Message != want {
-		t.Fatalf("message = %q, want the §6 template naming the failing attempt's provider: %q (C-16/MAJ-110)", llm.Message, want)
+	// §13.2 (landing 2): the provider's own message was received, so the
+	// QUOTED catalogue form applies; its {provider_says} is the masked body
+	// (§15.1 M5 redacts the sk- fragment), so the fixed halves around the
+	// quote are the oracle, not the whole string (brief 13 Part B).
+	quoted := generated.LLMErrorProviderMessagesQuoted["provider_auth_failed"]
+	prefix, suffix, hasQuote := strings.Cut(quoted, "{provider_says}")
+	if !hasQuote {
+		t.Fatal("SETUP: provider_auth_failed's quoted form carries {provider_says}")
+	}
+	prefix = strings.ReplaceAll(prefix, "{provider}", providers.DisplayName("anthropic"))
+	if !strings.HasPrefix(llm.Message, prefix) || !strings.HasSuffix(llm.Message, suffix) {
+		t.Fatalf("message = %q, want the §13.2 quoted form for provider_auth_failed naming the failing attempt (%q…%q)", llm.Message, prefix, suffix)
+	}
+	if !strings.Contains(llm.Message, "Incorrect API key provided") {
+		t.Fatalf("message = %q, want the provider's (masked) message inside the quote", llm.Message)
 	}
 	// AU-3: the key fragment from the body never reaches the message.
 	if strings.Contains(llm.Message, "sk-proj") {
@@ -129,10 +162,15 @@ func TestChannelReplyTranslator_FactsAware_DG8(t *testing.T) {
 		t.Fatalf("code = %q, want %q (DG-8, B-1 scenario)", llm.Code, CodeQuotaBilling)
 	}
 	// Both candidates failed billing; the last failing attempt is the
-	// fallback (anthropic) — the sentence names it.
-	want := templateWith("quota_billing", "anthropic")
+	// fallback (anthropic) — the sentence names it. §13.2 (landing 2): the
+	// provider's own message was received, so the QUOTED catalogue form
+	// applies. Brief 14 A.
+	want := strings.ReplaceAll(
+		generated.LLMErrorProviderMessagesQuoted["quota_billing"],
+		"{provider}", providers.DisplayName("anthropic"))
+	want = strings.ReplaceAll(want, "{provider_says}", "insufficient credits")
 	if llm.Message != want {
-		t.Fatalf("message = %q, want the §6 sentence naming the failing attempt: %q (DG-8/C-16)", llm.Message, want)
+		t.Fatalf("message = %q, want the §13.2 quoted quota_billing sentence naming the failing attempt: %q (DG-8/C-16)", llm.Message, want)
 	}
 	if llm.Retryable {
 		t.Fatal("retryable = true, want false (B-1: no auto-retry for billing)")

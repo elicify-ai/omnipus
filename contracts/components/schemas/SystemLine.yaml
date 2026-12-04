@@ -1,0 +1,59 @@
+title: SystemLine
+description: >
+  A server-authored, persisted chat line for a message that has no
+  structured carrier (notifications spec §7.5, D79). The persisted content,
+  shared by the live SystemLineFrame and by history (Message.system_line).
+  Trimmed by the Chief Architect landing-2 spec check (2026-12-02): only the
+  fields its landing-2 producers fill (the network/API retry-outcome record
+  line and the Stop outcome line). `details`, `in_progress`,
+  `replaces_line_id`, `action` and `provider_says` are added when a first
+  producer needs them.
+
+
+  Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at
+  components.schemas.SystemLine (the generating copy for the Go and WS
+  types) — keep both copies in sync by hand.
+type: object
+required:
+  - line_id
+  - line_type
+  - text
+  - min_level
+  - created_at
+additionalProperties: false
+properties:
+  line_id:
+    type: string
+    minLength: 1
+    maxLength: 128
+    description: >-
+      Stable id of the line. The client de-duplicates the live and history
+      copies of one line by this id.
+  line_type:
+    type: string
+    enum:
+      - info
+      - warning
+      - error
+      - resolved
+      - needs_you
+    description: Visual type of the line (notifications spec §7.5, R-SL-3).
+  text:
+    type: string
+    minLength: 1
+    maxLength: 4096
+    description: >-
+      Final wording, server-authored and written with the voice skill
+      (notifications spec §7.5, §13.2). The browser never composes it.
+  min_level:
+    type: string
+    enum:
+      - normal
+      - verbose
+    description: >-
+      The lowest detail level that shows the line (notifications spec §7.5,
+      R-SL-5): record lines are verbose; Debug shows everything Verbose shows.
+  created_at:
+    type: string
+    format: date-time
+    description: RFC 3339 time the line was created.

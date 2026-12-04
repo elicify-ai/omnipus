@@ -61,7 +61,7 @@ func r3AssertConclusionFailureWire(t *testing.T, events *eventCollector, sid, pa
 		if p.Message != wantCopy || wire.Message != wantCopy {
 			t.Errorf("G5 %s: payload/wire Message must be the exact agreed catalogue sentence, got %q / %q", path, p.Message, wire.Message)
 		}
-		if p.SessionID != sid || wire.Retryable || (wire.ProviderMessage != nil && *wire.ProviderMessage) {
+		if p.SessionID != sid || wire.Retryable || (wire.MessageAssembled != nil && *wire.MessageAssembled) {
 			t.Errorf("G5 %s: wrong session/retry/trust shape: payload=%+v wire=%+v", path, p, wire)
 		}
 	}

@@ -1775,8 +1775,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Export one custom agent as an .omnpkg package
-         * @description Packs exactly one user-created agent (its cleaned record, SOUL.md and, when present, AGENT.md) into a zstd-compressed tar whose first entry is manifest.json. Built-in agents are refused, and so are external workers until S1b. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
+         * Export 1 to 50 custom agents as one .omnpkg package
+         * @description Packs 1 to 50 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent.
          */
         post: operations["exportPackage"];
         delete?: never;
@@ -1795,8 +1795,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Review what a bundle of one agent would contain (export review)
-         * @description Runs the same capture, cleaning and refusals as POST /packages/export for exactly one agent, builds the bundle in memory only to measure it, discards the bytes and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
+         * Review what a bundle of 1 to 50 agents would contain (export review)
+         * @description Runs the same capture, cleaning and refusals as POST /packages/export for 1 to 50 agents without building the bundle, and keeps the review in memory for 30 minutes (at most 32 reviews; adding one more drops expired reviews first, then the oldest). Writes nothing to the data folder, writes no audit entry and uses no upload slot. The review never carries a removed value, only names. Reviews do not survive a gateway restart. Local mode only; refused while developer bypass mode is on.
          */
         post: operations["createPackageExportPlan"];
         delete?: never;
@@ -1876,7 +1876,7 @@ export interface paths {
         put?: never;
         /**
          * Apply a staged package import
-         * @description Re-runs the preview checks on the current state, then imports in the requested mode (S1: new only). The new agent stays invisible until the commit point; a failure before it is rolled back (import_rolled_back), and a rollback that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
+         * @description Re-runs the preview checks on the current state, then imports every agent of the package (1 to 50) in the requested mode (new only). Names and new IDs are settled before anything is written; every agent is first stored invisible, then the agents join the workspace and are published one at a time. A failure before the commit point undoes the whole import: every agent already added is removed again, newest first, with the chats, task assignments and delegation lines made with it in the meantime (import_rolled_back, details.removed_with_work); files put in an agent folder are kept. An undo that could not finish is reported with its leftovers (import_rollback_incomplete) and finished at the next gateway start. Only one apply runs at a time.
          */
         post: operations["applyPackageImport"];
         delete?: never;
@@ -2999,6 +2999,26 @@ export interface paths {
          * @description The change is pushed to every connection of the caller (FR-007). 404 when the caller has no entry with this id. 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
          */
         post: operations["markNotificationRead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/client-events/connection-outage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a browser-to-server connection outage
+         * @description A tab reports one lost connection after it reconnects (notifications spec §14.4). The server writes one WARN "client connection outage" per report_id and stores nothing. A repeated report_id returns 204 and writes nothing new while it is among the last 1,000 ids of this process (kept 24 h). The body is at most 4 KiB. At most 10 reports per minute per user.
+         */
+        post: operations["reportConnectionOutage"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4589,7 +4609,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
              * @example csrf_missing
              */
             code?: string;
@@ -5490,6 +5510,13 @@ export interface components {
              * @enum {string}
              */
             readonly unavailable_code?: "rate_limited" | "model_retired";
+            /** @description On a provider_fallback note: the first model's own error message, extracted and masked (notifications spec §7.4); omitted when unknown. */
+            readonly provider_says?: string;
+            /**
+             * @description On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+             * @enum {string}
+             */
+            readonly failure_class?: "network" | "api";
             verdict?: components["schemas"]["JudgeVerdict"];
             context_window_notice?: components["schemas"]["ContextWindowNotice"];
             /**
@@ -5497,8 +5524,9 @@ export interface components {
              * @example browser_handover_notice
              * @enum {string}
              */
-            system_subtype?: "browser_handover_notice" | "expiry_notice" | "goal_outcome" | "helper_event" | "subagent_start" | "subagent_state" | "subagent_message" | "subagent_end";
+            system_subtype?: "browser_handover_notice" | "expiry_notice" | "goal_outcome" | "helper_event" | "subagent_start" | "subagent_state" | "subagent_message" | "subagent_end" | "system_line";
             goal_outcome?: components["schemas"]["GoalOutcome"];
+            system_line?: components["schemas"]["SystemLine"];
             helper_event?: components["schemas"]["HelperEvent"];
             subagent_start?: components["schemas"]["SubagentStartFrame"];
             subagent_state?: components["schemas"]["SubagentStateFrame"];
@@ -14853,7 +14881,7 @@ export interface components {
         };
         /**
          * PackageManifest
-         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+         * @description The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
          */
         PackageManifest: {
             /**
@@ -14863,17 +14891,17 @@ export interface components {
              */
             format: "omnpkg";
             /**
-             * @description Package format version; S1 writes 1.
-             * @example 1
+             * @description Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
+             * @example 2
              */
             format_version: number;
             /**
-             * @description What the package was made from; S1 writes custom.
-             * @example custom
+             * @description What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
+             * @example agents
              * @enum {string}
              */
-            scope: "workspace" | "system" | "custom";
-            /** @description The elements in the package (S1 exports exactly one agent). */
+            scope: "workspace" | "system" | "custom" | "agents";
+            /** @description The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID). */
             elements: ({
                 /**
                  * @description Element type. Open string: S1 knows "agent"; later Omnipus versions add more types.
@@ -14902,6 +14930,12 @@ export interface components {
                  *     ]
                  */
                 files: string[];
+                /**
+                 * Format: int64
+                 * @description Sum of the sizes of the element's files in bytes (format 2).
+                 * @example 2048
+                 */
+                bytes?: number;
             } & {
                 [key: string]: unknown;
             })[];
@@ -14957,16 +14991,47 @@ export interface components {
                  */
                 kind: string;
             }[];
+            /** @description Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values. */
+            left_out?: {
+                /**
+                 * @description What is left out.
+                 * @example agent_memory
+                 */
+                type: string;
+                /**
+                 * @description Why it is left out.
+                 * @example type_not_exportable
+                 */
+                reason: string;
+                /** @description Plain-English explanation. Never contains a value. */
+                message: string;
+                /** @description Names concerned. Never values. */
+                items?: string[];
+                /** @description The agent the row is about; absent on bundle-wide rows. */
+                source_id?: string;
+            }[];
+            /** @description Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it. */
+            selection?: {
+                /**
+                 * @description The selection scope (agents).
+                 * @example agents
+                 */
+                scope?: string;
+                /** @description The selected agents' source IDs. */
+                agent_ids?: string[];
+            } & {
+                [key: string]: unknown;
+            };
         } & {
             [key: string]: unknown;
         };
         /**
          * PackageExportRequest
-         * @description Request body of POST /api/v1/packages/export. S1 accepts exactly one agent ID; any other count is refused with 400 export_selection_invalid.
+         * @description Request body of POST /api/v1/packages/export. 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused with 400 export_selection_invalid.
          */
         PackageExportRequest: {
             /**
-             * @description IDs of the agents to export (exactly one in S1).
+             * @description IDs of the agents to export (1 to 50, distinct).
              * @example [
              *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
              *     ]
@@ -14975,7 +15040,7 @@ export interface components {
         };
         /**
          * PackageExportPlanRequest
-         * @description Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slice B1). B1 accepts scope "agents" and exactly one agent ID; any other count is refused by the server with 400 export_selection_invalid (not by this schema), so later slices can add several agents and other scopes without breaking this shape.
+         * @description Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2). Scope "agents" with 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused by the server with 400 export_selection_invalid (not by this schema).
          */
         PackageExportPlanRequest: {
             /**
@@ -14985,7 +15050,7 @@ export interface components {
              */
             scope: "agents";
             /**
-             * @description IDs of the agents to review (exactly one in B1).
+             * @description IDs of the agents to review (1 to 50, distinct).
              * @example [
              *       "5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c"
              *     ]
@@ -14994,7 +15059,7 @@ export interface components {
         };
         /**
          * PackageExportPlan
-         * @description The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slice B1. It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
+         * @description The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2 (1 to 50 agents). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
          */
         PackageExportPlan: {
             /**
@@ -15018,7 +15083,7 @@ export interface components {
              * @enum {string}
              */
             scope: "agents";
-            /** @description The reviewed elements (exactly one agent in B1). */
+            /** @description The reviewed elements, one per agent (1 to 50), ordered by name with letter case ignored, then source ID. */
             elements: {
                 /**
                  * @description Element type (agent in B1).
@@ -15058,7 +15123,7 @@ export interface components {
                  */
                 bytes: number;
             }[];
-            /** @description What does not travel, and why, in a fixed order. type and reason are open strings because later slices add values. B1 types: skill, connector, agent_memory, session, work_files, team, agent_setting. B1 reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored. */
+            /** @description What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored. */
             left_out: {
                 /**
                  * @description What is left out.
@@ -15074,8 +15139,10 @@ export interface components {
                 message: string;
                 /** @description Names concerned (skill names, connector IDs, environment variable names). Never values. */
                 items?: string[];
+                /** @description The agent the row is about (its source ID); absent on bundle-wide rows. */
+                source_id?: string;
             }[];
-            /** @description Secrets the importer must enter again (same item shape as the manifest's needs_secrets; names only). */
+            /** @description Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only). */
             needs_secrets: {
                 /**
                  * @description Secret name, for example an environment variable name.
@@ -15101,12 +15168,7 @@ export interface components {
                 message: string;
             }[];
             /**
-             * Format: int64
-             * @description Byte length of the bundle as it would be built at review time.
-             */
-            size_bytes: number;
-            /**
-             * @description The download file name the export will use (same rule as the export's Content-Disposition).
+             * @description The download file name the export will use (same rule as the export's Content-Disposition): for one agent its safe name plus .omnpkg, for several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
              * @example Writer.omnpkg
              */
             file_name: string;
@@ -15128,7 +15190,7 @@ export interface components {
              */
             expires_at: string;
             manifest: components["schemas"]["PackageManifest"];
-            /** @description The elements New mode would add, with their proposed (provisional) names. */
+            /** @description The elements New mode would add (1 to 50 agents, manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle. */
             will_add: {
                 /**
                  * @description Element type (agent in S1).
@@ -15214,7 +15276,7 @@ export interface components {
              * @enum {string}
              */
             mode: "replace" | "merge" | "new";
-            /** @description The elements the import created. */
+            /** @description The elements the import created, one row per added agent in manifest order. */
             created: {
                 /**
                  * @description Element type (agent in S1).
@@ -15264,6 +15326,50 @@ export interface components {
             activation: "active" | "pending";
             /** @description Plain-language guidance when activation is pending. */
             activation_message?: string;
+        };
+        /**
+         * PackageImportRemovedAgent
+         * @description One row of removed_with_work in the 500 details of an undone multi-agent import (epic #1094 slice B2, B2A-18 to B2A-21): an agent the import had already published and the undo removed, with the counts of the work made with it in the meantime that went with it (the agent delete cascade's counters). IDs, names and counts only; never chat content.
+         */
+        PackageImportRemovedAgent: {
+            /** @description The removed agent's ID on this install. */
+            new_id: string;
+            /**
+             * @description The removed agent's name as it was imported.
+             * @example Writer (imported)
+             */
+            name: string;
+            /** @description Chats of the agent that were deleted. */
+            sessions_deleted: number;
+            /** @description Shared chats the agent took part in, kept for the other agents. */
+            sessions_kept_shared: number;
+            /** @description Tasks that were assigned to the agent and are now unassigned. */
+            tasks_unassigned: number;
+            /** @description Workspaces whose team list was updated. */
+            workspaces_updated: number;
+            /** @description Delegation lines to or from the agent that were removed. */
+            delegation_lines_removed: number;
+        };
+        /**
+         * PackageImportUndoneDetails
+         * @description details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+         */
+        PackageImportUndoneDetails: {
+            /** @description The staged upload the import was applied from. */
+            staging_id: string;
+            /** @description The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet. */
+            removed_with_work?: components["schemas"]["PackageImportRemovedAgent"][];
+            /** @description import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record or agent_folder (names, never values). */
+            leftovers?: string[];
+            /**
+             * @description import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, or remove for an agent that was already published.
+             * @example C1
+             */
+            failed_step?: string;
+            /** @description The new ID of the agent the failure is about, when it is about one. */
+            agent_id?: string;
+        } & {
+            [key: string]: unknown;
         };
         /**
          * OnboardingStatusResponse
@@ -16657,17 +16763,17 @@ export interface components {
         };
         /**
          * NotificationKind
-         * @description The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+         * @description The closed catalogue of notification kinds (notifications spec §6, R-EV-1; the 19 Part-1 kinds). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. The former `stop_notice` is removed (D68): its outcomes are a warning chat line in the chat where Stop was pressed (§11.2). `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
          *
          *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
          * @enum {string}
          */
-        NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
+        NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift";
         /**
          * FailureReason
-         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`, and by ProviderRetryFrame.reason.
          *
-         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason and components.schemas.ProviderRetryFrame.reason — keep all copies in sync by hand.
          * @enum {string}
          */
         FailureReason: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
@@ -16757,6 +16863,37 @@ export interface components {
             /** @enum {string} */
             code: "preferences_changed" | "preferences_unreadable";
             current?: components["schemas"]["NotificationPreferences"];
+        };
+        /** @description One browser tab's record of a lost connection to the server, sent after the tab reconnects (notifications spec §14.4, R-LOG-3). The server logs it once per report_id (idempotent within its bounds) and stores nothing else. The body is at most 4 KiB; there is no free-text field, so nothing user-typed reaches the log. */
+        ConnectionOutageReport: {
+            /**
+             * Format: uuid
+             * @description Tab-generated id; a repeated id is accepted and not logged again.
+             */
+            report_id: string;
+            /**
+             * @description offline when the browser reported no network at the first unexpected close, else server_unreachable.
+             * @enum {string}
+             */
+            kind: "offline" | "server_unreachable";
+            /**
+             * Format: date-time
+             * @description The first unexpected close the tab observed.
+             */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+             */
+            last_confirmed_at: string;
+            /**
+             * Format: date-time
+             * @description The next successful authentication; not before started_at.
+             */
+            ended_at: string;
+            reconnect_attempts: number;
+            /** @description True when the page was reloaded during the outage. */
+            page_reloaded: boolean;
         };
         /** @description A Level 1 workspace record. Workspaces are lightweight metadata — no filesystem directories or room topology. task_count is computed at read time and never stored. core_team is a default agent roster, not an access gate. */
         Workspace: {
@@ -20021,6 +20158,33 @@ export interface components {
             agent?: components["schemas"]["AgentAddress"];
         };
         /**
+         * SystemLine
+         * @description A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Trimmed by the Chief Architect landing-2 spec check (2026-12-02): only the fields its landing-2 producers fill (the network/API retry-outcome record line and the Stop outcome line). `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added when a first producer needs them.
+         *
+         *     Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at components.schemas.SystemLine (the generating copy for the Go and WS types) — keep both copies in sync by hand.
+         */
+        SystemLine: {
+            /** @description Stable id of the line. The client de-duplicates the live and history copies of one line by this id. */
+            line_id: string;
+            /**
+             * @description Visual type of the line (notifications spec §7.5, R-SL-3).
+             * @enum {string}
+             */
+            line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+            /** @description Final wording, server-authored and written with the voice skill (notifications spec §7.5, §13.2). The browser never composes it. */
+            text: string;
+            /**
+             * @description The lowest detail level that shows the line (notifications spec §7.5, R-SL-5): record lines are verbose; Debug shows everything Verbose shows.
+             * @enum {string}
+             */
+            min_level: "normal" | "verbose";
+            /**
+             * Format: date-time
+             * @description RFC 3339 time the line was created.
+             */
+            created_at: string;
+        };
+        /**
          * HistoryEntryOrigin
          * @description Local ownership of an entry-derived historical replay frame (chat history paging D2/D4). Required by the producer for every frame derived from a selected persisted entry; optional on general frame schemas because live, unsequenced non-history and session-only rehydration copies can have no persisted source. Not a transport cursor, authorization grant or reversible archive address. No frame ordinals or manifest.
          */
@@ -20487,6 +20651,7 @@ export interface components {
             affected_chat_count?: number;
             /** @description Only for `provider_connections_failing`: the observed causes (D64), ordered by when each provider's incident opened (earliest first, then provider id). At most 10; the rest are counted in `causes_omitted`, never silently truncated. */
             causes?: {
+                /** @description The failing provider's display name, like the entry's top-level provider. */
                 provider: string;
                 reason: components["schemas"]["FailureReason"];
             }[];
@@ -25046,7 +25211,7 @@ export interface operations {
             /** @description The package bytes. */
             200: {
                 headers: {
-                    /** @description attachment; filename="<safe-name>.omnpkg" */
+                    /** @description attachment; filename="<safe-name>.omnpkg" for one agent, filename="omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg" (UTC date) for several. */
                     "Content-Disposition"?: string;
                     [name: string]: unknown;
                 };
@@ -25054,7 +25219,7 @@ export interface operations {
                     "application/octet-stream": string;
                 };
             };
-            /** @description agent_ids does not hold exactly one ID (export_selection_invalid). */
+            /** @description agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -25082,7 +25247,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet). */
+            /** @description An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25133,7 +25298,7 @@ export interface operations {
                     "application/json": components["schemas"]["PackageExportPlan"];
                 };
             };
-            /** @description agent_ids does not hold exactly one ID (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents. */
+            /** @description agent_ids holds no ID, more than 50 IDs or the same ID twice (export_selection_invalid), the body is not valid JSON, has an unknown property, or scope is not agents. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -25170,7 +25335,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable, external_worker_not_supported_yet). */
+            /** @description An agent cannot be exported; the same code the export gives (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25282,7 +25447,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet). */
+            /** @description The package was refused (not_a_package, package_too_new, element_schema_too_new, package_too_large with details.limit window, checksum_mismatch, manifest_mismatch, unsafe_path, unsafe_entry_type, no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit), element_type_not_supported, invalid_element, element_not_creatable, external_worker_not_supported_yet). */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -25432,7 +25597,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The import failed before the commit point and was rolled back (import_rolled_back), or the rollback could not finish (import_rollback_incomplete). */
+            /** @description The import failed before the commit point and was undone (import_rolled_back), or the undo could not finish (import_rollback_incomplete). For both codes details has the shape of PackageImportUndoneDetails (staging_id, removed_with_work, and for an incomplete undo leftovers, failed_step and agent_id). */
             500: {
                 headers: {
                     [name: string]: unknown;
@@ -27659,6 +27824,31 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+        };
+    };
+    reportConnectionOutage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionOutageReport"];
+            };
+        };
+        responses: {
+            /** @description Accepted (also for a repeated report_id). */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["400BadRequest"];
+            401: components["responses"]["401Unauthorized"];
+            429: components["responses"]["429TooManyRequests"];
         };
     };
     getNotificationPreferences: {
@@ -31602,6 +31792,8 @@ export type PackageExportPlan = components["schemas"]["PackageExportPlan"];
 export type PackageImportPreview = components["schemas"]["PackageImportPreview"];
 export type PackageImportApplyRequest = components["schemas"]["PackageImportApplyRequest"];
 export type PackageImportResult = components["schemas"]["PackageImportResult"];
+export type PackageImportRemovedAgent = components["schemas"]["PackageImportRemovedAgent"];
+export type PackageImportUndoneDetails = components["schemas"]["PackageImportUndoneDetails"];
 export type OnboardingStatusResponse = components["schemas"]["OnboardingStatusResponse"];
 export type OperationResult = components["schemas"]["OperationResult"];
 export type ToolApprovalResponse = components["schemas"]["ToolApprovalResponse"];
@@ -31660,6 +31852,7 @@ export type FailureReason = components["schemas"]["FailureReason"];
 export type NotificationPreferences = components["schemas"]["NotificationPreferences"];
 export type NotificationPreferencesUpdate = components["schemas"]["NotificationPreferencesUpdate"];
 export type NotificationPreferencesConflict = components["schemas"]["NotificationPreferencesConflict"];
+export type ConnectionOutageReport = components["schemas"]["ConnectionOutageReport"];
 export type Workspace = components["schemas"]["Workspace"];
 export type WorkspaceMemberConfig = components["schemas"]["WorkspaceMemberConfig"];
 export type WorkspaceMemberHeartbeat = components["schemas"]["WorkspaceMemberHeartbeat"];
