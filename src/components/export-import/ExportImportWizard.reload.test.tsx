@@ -224,8 +224,12 @@ const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
 const LATER_UPLOAD = 'The upload was cancelled. Omnipus will try to remove its temporary files at a later upload.'
 const UNCERTAIN =
   'Omnipus could not confirm what happened to this upload. It may have been imported, for example from another tab. Check the workspace Team before importing again.'
+// #1094 base Part 3 "Outcome unknown" (GB-14) replaces the B1 lost-answer text;
+// these records store no places, so the generic places are named.
 const OUTCOME_UNKNOWN =
-  'The connection dropped before Omnipus answered. The import may have finished: check the workspace Team before importing again.'
+  'The result is not known. Do not import the file again yet. Check Agents, Skills and Workspaces to see whether the items arrived.'
+const OUTCOME_UNKNOWN_PLACES =
+  'The result is not known. Do not import the file again yet. Check the Team of Marketing and Skills to see whether the items arrived.'
 
 // A schema-valid preview body for the upload answer of the fresh-flow rows
 // (validated against the unchanged generated contract, CHECK F02); the expiry
@@ -340,6 +344,19 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       cancelCount: 0,
       assert: async () => {
         expect(await screen.findByText(OUTCOME_UNKNOWN)).toBeInTheDocument()
+      },
+    },
+    {
+      label: 'confirm + apply_sent with stored places (#1094 GB-14): no cancel, the stored places named, Open Team',
+      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+      record: { ...applySentRecord, places: [{ place: 'team', workspace: 'Marketing' }, { place: 'skills' }] },
+      cancel: { cancel: () => noContent() },
+      cancelCount: 0,
+      assert: async () => {
+        expect(await screen.findByText(OUTCOME_UNKNOWN_PLACES)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+        expect(readRecord()?.phase).toBe('apply_sent')
       },
     },
     {
