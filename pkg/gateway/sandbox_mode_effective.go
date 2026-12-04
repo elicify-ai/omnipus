@@ -63,8 +63,22 @@ func (a *restAPI) runningSandboxMode() (string, bool) {
 // values of the two sandbox keys with what a restart would run and what runs
 // now, so a key absent from config.json reports a known running value and a
 // value saved back to it leaves the pending list (FR-038). Every other key is
-// returned unchanged.
+// returned unchanged, except the keys typedEmptyValueReaders lists.
 func (a *restAPI) effectiveRestartGatedValues(key config.ConfigKey, persisted *config.Config, pv, av any) (any, any) {
+	if read, ok := typedEmptyValueReaders[key]; ok {
+		// F55 (Settings #1519): these fields are omitempty, so their empty
+		// value (false, an empty list, an empty text) is missing from the
+		// JSON form and read back as null, which the banner can only show as
+		// "unknown". Each side is read from its typed config instead; a side
+		// whose config is missing keeps its raw value (really unknown).
+		if persisted != nil {
+			pv = read(persisted)
+		}
+		if a.appliedConfig != nil {
+			av = read(a.appliedConfig)
+		}
+		return pv, av
+	}
 	switch key {
 	case config.SandboxModeKey:
 		after, okAfter := a.sandboxModeAfterRestart(persisted)
@@ -81,6 +95,24 @@ func (a *restAPI) effectiveRestartGatedValues(key config.ConfigKey, persisted *c
 		}
 	}
 	return pv, av
+}
+
+// typedEmptyValueReaders reads the restart-gated keys whose config field is
+// omitempty straight from the typed config, so the pending-restart answer
+// carries false, [] or "" instead of null for an empty value (F55). Lists are
+// never nil, so they encode as [] and not null.
+var typedEmptyValueReaders = map[config.ConfigKey]func(*config.Config) any{
+	config.ToolsExecEnableProxy: func(c *config.Config) any { return c.Tools.Exec.EnableProxy },
+	config.SandboxAllowedPaths: func(c *config.Config) any {
+		return append([]string{}, c.Sandbox.AllowedPaths...)
+	},
+	config.GatewayPublicURL:               func(c *config.Config) any { return c.Gateway.PublicURL },
+	config.SecurityPlatformAuthIssuer:     func(c *config.Config) any { return c.Security.PlatformAuth.Issuer },
+	config.SecurityPlatformAuthClientID:   func(c *config.Config) any { return c.Security.PlatformAuth.ClientID },
+	config.SecurityPlatformAuthInstanceID: func(c *config.Config) any { return c.Security.PlatformAuth.InstanceID },
+	config.SecurityPlatformAuthKeys: func(c *config.Config) any {
+		return append([]config.PlatformAuthKey{}, c.Security.PlatformAuth.Keys...)
+	},
 }
 
 // shownSandboxMode is the mode the Settings screen shows as saved. With no
