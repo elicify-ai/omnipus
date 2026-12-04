@@ -138,8 +138,16 @@ function renderEditor(
 // does not say how the row is brought into view, so only the route is pinned.
 function expectOpensSkillsAndTools(link: HTMLElement) {
   const href = link.getAttribute('href') ?? ''
-  expect(href, 'the global-override link opens Skills & Tools (S-127)').toMatch(/^\/skills(\?|#|$)/)
+  // Hash history: a plain `/skills?...` path never navigates (V-2). The link
+  // is `/#/skills?tool=<name>` (spec S-127, the row in view).
+  expect(href, 'the global-override link opens Skills & Tools (S-127)').toMatch(/^\/#\/skills\?tool=[^#\s]+$/)
   expect(href, 'no link points to Settings for tool permissions (FR-049)').not.toMatch(/settings/i)
+}
+
+// Spec line 1029: a locked badge is aria-disabled and stays focusable.
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
 }
 
 // ── US-1 / AC1: each tool appears exactly once — no duplicates ─────────────────
@@ -591,8 +599,8 @@ describe('ToolPolicyEditor — global override locking', () => {
     expect(link).toHaveTextContent(/global:\s*deny/i)
     expectOpensSkillsAndTools(link)
     // allow + ask are locked (less restrictive than deny); deny stays enabled.
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-    expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+    expectLockedFocusable(within(row).getByRole('button', { name: /allow/i }))
+    expectLockedFocusable(within(row).getByRole('button', { name: /ask/i }))
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
 
@@ -611,7 +619,7 @@ describe('ToolPolicyEditor — global override locking', () => {
 
     const row = screen.getByTestId('tool-row-read_file')
     expect(within(row).getByTestId('global-override-read_file')).toHaveTextContent(/global:\s*ask/i)
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    expectLockedFocusable(within(row).getByRole('button', { name: /allow/i }))
     expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
@@ -757,8 +765,8 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     expectOpensSkillsAndTools(lockBadge)
 
     // allow and ask are locked (less restrictive than deny); deny is still clickable
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-    expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+    expectLockedFocusable(within(row).getByRole('button', { name: /allow/i }))
+    expectLockedFocusable(within(row).getByRole('button', { name: /ask/i }))
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
 
@@ -792,7 +800,7 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     expect(lockBadge).toHaveTextContent(/global:\s*ask/i)
 
     // allow is locked (less restrictive than ask); ask and deny are NOT locked
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    expectLockedFocusable(within(row).getByRole('button', { name: /allow/i }))
     expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
@@ -811,8 +819,8 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     // Both MCP tools from 'myserver' should be locked at deny
     for (const toolName of ['mcp_myserver_search', 'mcp_myserver_fetch']) {
       const row = within(serverContainer).getByTestId(`tool-row-${toolName}`)
-      expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-      expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+      expectLockedFocusable(within(row).getByRole('button', { name: /allow/i }))
+      expectLockedFocusable(within(row).getByRole('button', { name: /ask/i }))
       expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
     }
   })
@@ -1111,7 +1119,7 @@ describe('ToolPolicyEditor — execute_plan grant security affordance (ADR-052 F
       />,
     )
     const { row } = await expandExecutePlanRow()
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    expectLockedFocusable(within(row).getByRole('button', { name: /allow/i }))
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 

@@ -83,12 +83,18 @@ function fileRow() {
   return within(screen.getByTestId('tool-row-write_file'))
 }
 
+// Spec line 1029: a locked badge is aria-disabled and stays focusable.
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
 describe('ToolPolicyEditor — global locks (order 22)', () => {
   it('S-19/D1#3: an agent Allow under a global Ask is disabled with the Ask tooltip', async () => {
     mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'ask' } })
     await expandFilesCategory()
     const allow = fileRow().getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    expectLockedFocusable(allow)
     expect(allow).toHaveAccessibleDescription(/the global setting is ask/i)
   })
 
@@ -96,7 +102,7 @@ describe('ToolPolicyEditor — global locks (order 22)', () => {
     mountEditor({ policies: { write_file: 'allow' } }, { policies: { write_file: 'deny' } })
     await expandFilesCategory()
     const allow = fileRow().getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    expectLockedFocusable(allow)
     expect(allow).toHaveAccessibleDescription(/the global setting is deny/i)
   })
 
@@ -110,7 +116,7 @@ describe('ToolPolicyEditor — global locks (order 22)', () => {
     // The no-op is OBSERVED, not inferred: the click fires no change and the
     // stored looser value is kept, never widened silently through the lock.
     expect(onChange).not.toHaveBeenCalled()
-    expect(fileRow().getByRole('button', { name: /^allow$/i })).toBeDisabled()
+    expectLockedFocusable(fileRow().getByRole('button', { name: /^allow$/i }))
   })
 
   it('FR-023: the tooltip names where to change it', async () => {

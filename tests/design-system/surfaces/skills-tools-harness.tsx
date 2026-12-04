@@ -122,12 +122,14 @@ export async function openTab(name: RegExp) {
   await userEvent.setup().click(await screen.findByRole('tab', { name }))
 }
 
-// The disclosure button of a group on the visible tab: it is the button that has
-// aria-expanded and is not a menu trigger (a menu trigger carries aria-haspopup).
+// The disclosure button of a group on the visible tab. Real group headers carry
+// data-group-header (PermissionCatalog). The sidebar show button also exposes
+// aria-expanded and is not a group; scoping to [data-group-header] keeps it
+// out. An empty group header that carries the attribute is still returned.
 export function groupDisclosures(): HTMLElement[] {
   return screen
     .queryAllByRole('button')
-    .filter((button) => button.hasAttribute('aria-expanded') && !button.hasAttribute('aria-haspopup'))
+    .filter((button) => button.hasAttribute('data-group-header') && button.hasAttribute('aria-expanded') && !button.hasAttribute('aria-haspopup'))
 }
 
 // A header draws the group's name and its count as two spans with no space between them

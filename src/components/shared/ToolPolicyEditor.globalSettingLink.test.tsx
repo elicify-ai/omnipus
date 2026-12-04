@@ -72,6 +72,13 @@ async function expandCategories() {
   }
 }
 
+// Spec line 1029: a locked badge is aria-disabled and stays focusable.
+// Native disabled (toBeDisabled) was the pre-fix shape; it is not the pin.
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
 describe('ToolPolicyEditor — S-127 tooltips and the global-setting link (order 62)', () => {
   it('S-127: the bash Allow badge under a global Ask carries the Ask sentence', async () => {
     mountEditor({ policies: { bash: 'allow' } }, { policies: { bash: 'ask' } })
@@ -79,7 +86,7 @@ describe('ToolPolicyEditor — S-127 tooltips and the global-setting link (order
 
     const row = screen.getByTestId('tool-row-bash')
     const allow = within(row).getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    expectLockedFocusable(allow)
     expect(allow).toHaveAccessibleDescription(
       'The global setting is Ask. Set it to Allow on Skills & Tools first.',
     )
@@ -91,7 +98,7 @@ describe('ToolPolicyEditor — S-127 tooltips and the global-setting link (order
 
     const row = screen.getByTestId('tool-row-send_email')
     const allow = within(row).getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    expectLockedFocusable(allow)
     expect(allow).toHaveAccessibleDescription(
       'The global setting is Deny. Change it on Skills & Tools first.',
     )
@@ -103,7 +110,7 @@ describe('ToolPolicyEditor — S-127 tooltips and the global-setting link (order
 
     const row = screen.getByTestId('tool-row-send_email')
     const ask = within(row).getByRole('button', { name: /^ask$/i })
-    expect(ask).toBeDisabled()
+    expectLockedFocusable(ask)
     expect(ask).toHaveAccessibleDescription(
       'The global setting is Deny. Change it on Skills & Tools first.',
     )

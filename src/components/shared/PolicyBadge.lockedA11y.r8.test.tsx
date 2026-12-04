@@ -48,6 +48,34 @@ const tools: RegistryTool[] = [
 
 const ASK_SENTENCE = 'The global setting is Ask. Set it to Allow on Skills & Tools first.'
 
+// An OPEN kit tooltip only. Radix leaves a closing bubble mounted through its
+// exit animation with role="tooltip" and data-state="closed"; that node is
+// not the open reason (spec line 1029, ST-31 line 2641).
+function openReasonTooltips(): HTMLElement[] {
+  return screen.queryAllByRole('tooltip').filter((tip) => {
+    const state = tip.getAttribute('data-state')
+    return state === 'instant-open' || state === 'delayed-open'
+  })
+}
+
+function expectReasonOpen(reason: string, why: string) {
+  const states = screen.queryAllByRole('tooltip').map((tip) => tip.getAttribute('data-state') ?? 'none')
+  const open = openReasonTooltips()
+  expect(open, `${why} — tooltip data-state was [${states.join(', ') || 'none'}]`).toHaveLength(1)
+  expect(within(open[0]).getByText(reason), why).toBeInTheDocument()
+}
+
+// A touch tap with no pointer travel and no focus. userEvent.click hovers
+// first, so it opens the bubble before the click and cannot see the tap defect.
+function touchTap(target: HTMLElement) {
+  target.blur()
+  expect(document.activeElement, 'precondition: the badge is not focused, so the focus-open path stays out').not.toBe(target)
+  fireEvent.pointerDown(target, { pointerType: 'touch' })
+  fireEvent.pointerUp(target, { pointerType: 'touch' })
+  fireEvent.click(target, { pointerType: 'touch' })
+  expect(document.activeElement, 'the tap must not focus the badge — focus would open the tooltip by the other path').not.toBe(target)
+}
+
 async function mountLockedRow() {
   const onChange = vi.fn()
   const { userEvent } = await import('@testing-library/user-event')
@@ -89,20 +117,19 @@ describe('V-4 — a locked badge is aria-disabled, focusable, with a real toolti
     expect(allow.getAttribute('aria-describedby'),
       'line 1029: the tooltip reason is referenced by aria-describedby').toBeTruthy()
     await user.hover(allow)
-    expect(await screen.findByText(ASK_SENTENCE, {}, { timeout: 3000 }),
-      'line 1029: the tooltip reason opens (hover)').toBeInTheDocument()
+    expectReasonOpen(ASK_SENTENCE, 'line 1029: the tooltip reason opens on hover, inside the open tooltip and not the sr-only description')
     await user.unhover(allow)
     allow.focus()
-    expect(await screen.findByText(ASK_SENTENCE, {}, { timeout: 3000 }),
-      'line 1029/ST-31: the tooltip reason opens on keyboard focus').toBeInTheDocument()
+    expectReasonOpen(ASK_SENTENCE, 'line 1029/ST-31: the tooltip reason opens on keyboard focus, inside the open tooltip')
   })
 
-  it('the tooltip opens on tap and a locked click changes nothing', async () => {
-    const { user, allow, onChange } = await mountLockedRow()
+  it('a touch tap with no hover leaves the reason tooltip open, and the locked value does not change', async () => {
+    const { allow, onChange } = await mountLockedRow()
 
-    await user.click(allow)
-    expect(await screen.findByText(ASK_SENTENCE, {}, { timeout: 3000 }),
-      'line 1029/ST-31: the tooltip opens on tap').toBeInTheDocument()
+    touchTap(allow)
+    expectReasonOpen(ASK_SENTENCE, 'line 1029/ST-31: a touch tap on the locked badge leaves the reason tooltip open')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
+    expectReasonOpen(ASK_SENTENCE, 'line 1029/ST-31: the tooltip opened by the tap is still open after the event loop settles')
     expect(onChange).not.toHaveBeenCalled()
     expect(within(screen.getByTestId('tool-row-bash')).getByRole('button', { name: /^allow$/i }))
       .toHaveAttribute('aria-disabled', 'true')
@@ -131,26 +158,13 @@ describe('V-4/ST-31 — a tap on a locked badge LEAVES the reason tooltip open',
     expect(screen.queryByRole('tooltip'),
       'precondition: no tooltip is open before the tap').toBeNull()
 
-    // A bare tap: pointer down, pointer up, click — no pointer travel, no
-    // focus. Spec line 1029: the tooltip reason "opens on hover, keyboard
-    // focus and tap"; ST-31 line 2641: "the tooltip opens on tap and on
-    // focus".
-    fireEvent.pointerDown(trigger)
-    fireEvent.pointerUp(trigger)
-    fireEvent.click(trigger)
+    // Spec line 1029: the tooltip reason "opens on hover, keyboard focus and
+    // tap". ST-31 line 2641: "the tooltip opens on tap and on focus".
+    touchTap(trigger)
 
-    // The tooltip must be OPEN now...
-    expect(screen.queryByRole('tooltip'),
-      'ST-31: tapping the locked badge must leave the reason tooltip open — today the kit TooltipTrigger composes context.onClose into onClick (composeEventHandlers(props.onClick, context.onClose), @radix-ui/react-tooltip 1.2.14), which closes the tooltip in the same event that the badge\'s locked onClick opens it (lane A FE run3 finding, r8c-390-v4-lock-tooltip-tap.png); the one-line fix is event.preventDefault() in the locked click handler').not.toBeNull()
-    expect(within(screen.getByRole('tooltip')).getByText(ASK_SENTENCE),
-      'line 1029/ST-31: the open tooltip shows the reason as real content (role="tooltip"), not a sr-only span').toBeInTheDocument()
-
-    // ...and still open after the event loop settles — the close must not
-    // arrive late either.
+    const why = 'ST-31: a touch tap on the locked badge must leave the reason tooltip open. The kit TooltipTrigger composes context.onClose into onClick (composeEventHandlers(props.onClick, context.onClose), @radix-ui/react-tooltip 1.2.14), and Slot runs the badge handler first, so a locked onClick that only calls setReasonOpen(true) is undone unless it calls event.preventDefault() before the kit handler sees the event (lane A FE run3, r8c-390-v4-lock-tooltip-tap.png). A data-state="closed" bubble left mounted does not count'
+    expectReasonOpen(ASK_SENTENCE, why)
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
-    expect(screen.queryByRole('tooltip'),
-      'ST-31: the tooltip opened on tap is still open after the event loop settles').not.toBeNull()
-    expect(within(screen.getByRole('tooltip')).getByText(ASK_SENTENCE),
-      'ST-31: the reason is still readable after the event loop settles').toBeInTheDocument()
+    expectReasonOpen(ASK_SENTENCE, 'ST-31: the tooltip opened by the tap is still open after the event loop settles')
   })
 })
