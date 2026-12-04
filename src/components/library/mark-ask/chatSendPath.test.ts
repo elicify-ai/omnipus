@@ -26,7 +26,7 @@
 // The store's isStreaming state is reset between the control send and the ask
 // so both take the same ordinary session-carrying branch of sendMessage.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { submitMarkAsk } from './submitMarkAsk'
 import { composeAskMessage } from './composeAskMessage'
 import { sendToChat } from '@/lib/bound-send'
@@ -34,6 +34,7 @@ import { useSessionStore } from '@/store/session'
 import { useChatStore } from '@/store/chat'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useConnectionStore } from '@/store/connection'
+import { queryClient } from '@/lib/queryClient'
 import type { LibraryEntry } from '@/lib/api'
 import type { ClientFrame, MessageFrame } from '@/lib/api/generated/asyncapi-types'
 
@@ -112,6 +113,18 @@ describe('the PM condition — the ask rides the existing chat-send path unchang
     useConnectionStore.setState({ isConnected: true, connection: { send: sendFrameSpy } as never })
     useWorkspacesStore.setState({ activeWorkspaceId: null })
     mockFetchLibraryEntries.mockResolvedValue([makeEntry()]) // unchanged listing
+    // The chat is loaded in the SAME workspace as the file ('ws-1'), so both
+    // the control message and the ask carry metadata.workspace_id 'ws-1'
+    // (whether the client sends the chat's workspace or the file's; #2054
+    // Q3). With both frames on the same workspace the field-set equality
+    // below stays exactly as strict; no key is allow-listed.
+    queryClient.removeQueries({ queryKey: ['session-detail'] })
+    queryClient.setQueryData(['sessions'], [{ id: 'sess-1', agent_id: 'agent-1', title: 'A chat', workspace_id: 'ws-1' }])
+  })
+
+  afterEach(() => {
+    queryClient.removeQueries({ queryKey: ['sessions'] })
+    queryClient.removeQueries({ queryKey: ['session-detail'] })
   })
 
   it('the composed place+content+request text reaches the wire unmodified, with no media field and no extra wire field', async () => {
@@ -142,6 +155,10 @@ describe('the PM condition — the ask rides the existing chat-send path unchang
     expect(sendFrameSpy).toHaveBeenCalledTimes(2)
     const control = sendFrameSpy.mock.calls[0][0] as MessageFrame
     const ask = sendFrameSpy.mock.calls[1][0] as MessageFrame
+
+    // Both frames carry the same workspace (the file's, which is the chat's).
+    expect(control.metadata?.workspace_id, 'instrument: the control frame names the chat workspace').toBe('ws-1')
+    expect(ask.metadata?.workspace_id, 'the ask names the file workspace').toBe('ws-1')
 
     // The ask is an ordinary message frame, pinned to the captured chat.
     expect(ask.type).toBe('message')
