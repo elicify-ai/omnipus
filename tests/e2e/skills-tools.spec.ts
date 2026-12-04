@@ -268,7 +268,7 @@ test('S-62 exact Remove confirmation then Cancel sends no DELETE and preserves n
 test('S-63 local program warning focuses the safe main action and returns to network without spawning', async ({ page, native }) => {
   await openPage(page, native, 'External tools')
   await page.getByRole('button', { name: 'Add service', exact: true }).click()
-  await page.getByRole('radio', { name: 'A local program', exact: true }).click()
+  await page.getByRole('button', { name: 'A local program', exact: true }).click()
   const dialog = page.getByRole('alertdialog')
   await expect(dialog).toContainText('This runs a program on your server')
   const safe = dialog.getByRole('button', { name: 'Use a network address instead', exact: true })
@@ -289,7 +289,8 @@ test('S-63 local program warning focuses the safe main action and returns to net
   })).toEqual(['Use a network address instead'])
   await safe.click()
   await expect(dialog).toBeHidden()
-  await expect(page.getByTestId('mode-network')).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('button', { name: 'A network address', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: 'A local program', exact: true })).toHaveAttribute('aria-pressed', 'false')
   expect(await nativeGet(native, '/api/v1/mcp-servers', wire.McpServer.array())).toEqual([])
 })
 
