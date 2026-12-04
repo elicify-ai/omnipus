@@ -39,6 +39,10 @@ import (
 // source tool whose policy keys should be writable is named
 // mcp_<server>_<tool>, and one that should be subject to the MCP server
 // assignment check implements tools.MCPSource with <server> as its server.
+// A source tool's server id must not be a configured MCP server's name: that
+// server's assignment binding and policy keys would cover the source's tools
+// too, and removing the server removes every *tools.MCPTool registered with
+// its server id, a source's included.
 //
 // A tool whose name is reserved (the system. prefix) or belongs to the
 // builtin catalog is refused, as an MCP tool with that name is, and the
@@ -50,7 +54,8 @@ import (
 //
 // A panic in Start or Tools is recovered and logged. A panic in Start ends the
 // source's goroutine. A panic in Tools skips that refresh and leaves the
-// registries as they were.
+// registries as they were. A tool whose Name panics is logged and left off
+// every agent, and withdrawn if the source had registered it.
 type ToolSource interface {
 	// Name identifies the source in logs.
 	Name() string
@@ -124,6 +129,23 @@ func toolSourceName(s ToolSource) (name string) {
 	return s.Name()
 }
 
+// toolSourceToolName returns the name of the tool at index i of s's list, or
+// "" for a nil tool or a Name that panics, which is logged with the source's
+// name and the index. Each refresh reads each name once.
+func toolSourceToolName(s ToolSource, i int, tool tools.Tool) (name string) {
+	if tool == nil {
+		return ""
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			logger.ErrorCF("agent", "Tool source tool panicked in Name; skipped",
+				map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(r)})
+			name = ""
+		}
+	}()
+	return tool.Name()
+}
+
 // toolSourceTools calls Tools; ok is false when it panicked.
 func toolSourceTools(s ToolSource) (list []tools.Tool, ok bool) {
 	defer func() {
@@ -180,10 +202,14 @@ func (al *AgentLoop) refreshToolSource() {
 	if al.mcp.isClosed() {
 		return
 	}
+	// Each name is read once, with recovery, so a tool whose Name panics is
+	// skipped instead of taking down the refresh or the reload that runs it.
+	names := make([]string, len(list))
 	current := make(map[string]struct{}, len(list))
-	for _, tool := range list {
-		if tool != nil && tool.Name() != "" {
-			current[tool.Name()] = struct{}{}
+	for i, tool := range list {
+		names[i] = toolSourceToolName(s, i, tool)
+		if names[i] != "" {
+			current[names[i]] = struct{}{}
 		}
 	}
 	registry := al.GetRegistry()
@@ -228,11 +254,11 @@ func (al *AgentLoop) refreshToolSource() {
 			reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, mine) })
 		}
 		newOwned := make(map[string]tools.Tool)
-		for _, tool := range list {
-			if tool == nil || tool.Name() == "" {
+		for i, tool := range list {
+			name := names[i]
+			if name == "" {
 				continue
 			}
-			name := tool.Name()
 			if _, no := refused[name]; no {
 				withdraw(reg, owned, name)
 				continue

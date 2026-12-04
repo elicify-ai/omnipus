@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -327,8 +328,8 @@ func TestToolSource_OlderListNeverOverwritesNewer(t *testing.T) {
 }
 
 // Refreshes racing reloads, single-agent rebuilds and Close finish without a
-// deadlock or a data race (run with -race), and a refresh after the reloads
-// leaves the tool on every agent.
+// deadlock, and a refresh after the reloads leaves the tool on every agent.
+// Run it with -race for the race detector to check the locking too.
 func TestToolSource_RefreshRacesReloadRebuildAndClose(t *testing.T) {
 	tool := &toolSourceTestTool{name: "ext_a"}
 	source := newFakeToolSource(tool)
@@ -375,6 +376,61 @@ func TestToolSource_RefreshRacesReloadRebuildAndClose(t *testing.T) {
 		al.Close()
 	}()
 	waitOrFail(t, &wg, "refreshes racing Close")
+}
+
+// panicNameTool is a source tool whose Name panics.
+type panicNameTool struct{ toolSourceTestTool }
+
+func (*panicNameTool) Name() string { panic("source tool: Name") }
+
+// A source tool whose Name panics is skipped: the refresh and a single-agent
+// rebuild complete, and the source's other tools are registered.
+func TestToolSource_ToolWhoseNamePanicsIsSkipped(t *testing.T) {
+	good := &toolSourceTestTool{name: "ext_good"}
+	source := newFakeToolSource(&panicNameTool{}, good)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	require.NotPanics(t, al.refreshToolSource)
+	requireToolSourceTool(t, al, good)
+	require.NotPanics(t, func() {
+		_, err := al.UpsertAgentFast(cloneCfg(t, al.GetConfig()), testDefaultAgentID)
+		require.NoError(t, err)
+	})
+	requireToolSourceTool(t, al, good)
+}
+
+// flakyNameTool's Name panics once panics is set.
+type flakyNameTool struct {
+	toolSourceTestTool
+	panics atomic.Bool
+}
+
+func (f *flakyNameTool) Name() string {
+	if f.panics.Load() {
+		panic("source tool: Name")
+	}
+	return f.toolSourceTestTool.Name()
+}
+
+// A registered tool whose Name starts to panic is withdrawn from every agent
+// on the next refresh, like a tool the source no longer lists.
+func TestToolSource_ToolWhoseNameStartsPanickingIsWithdrawn(t *testing.T) {
+	flaky := &flakyNameTool{toolSourceTestTool: toolSourceTestTool{name: "ext_flaky"}}
+	source := newFakeToolSource(flaky)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	al.refreshToolSource()
+	for id, reg := range toolSourceRegistries(t, al) {
+		got, held := reg.GetIncludingHidden("ext_flaky")
+		require.True(t, held, "agent %s", id)
+		require.Same(t, flaky, got, "agent %s", id)
+	}
+	flaky.panics.Store(true)
+	require.NotPanics(t, al.refreshToolSource)
+	for id, reg := range toolSourceRegistries(t, al) {
+		_, held := reg.GetIncludingHidden("ext_flaky")
+		require.False(t, held, "agent %s still holds a tool whose Name now panics", id)
+	}
 }
 
 // Removing an MCP server removes only that server's tools: a source tool that
