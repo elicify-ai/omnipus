@@ -21,6 +21,30 @@
 //  4. NOT covered here, per the same ruling: an agent setting a task
 //     terminal with NO run in flight — deliberately untested.
 //
+// Second pair — the judge CAS-conflict branch (CA addendum 21:40Z,
+// coordination cfb7775): the run's own final completion write LOSES a race
+// to another writer, completeTaskWithResult reports the status conflict
+// (task_executor_judge.go, the ErrStatusConflict branch), the run delivers
+// upward and closes with the OTHER writer's outcome — and must publish the
+// authoritative written status once, with the run origin; a Stop
+// (CancelReason set) gives none. Placement is deterministic, the repo's own
+// lost-race convention (cf. task_executor_stop_toctou_test.go::
+// simulateConcurrentStop and the T-37 duplicate-suppression row's direct
+// completeTaskWithResult call): the other write lands while the run is held
+// at the worker gate, then the completion write is driven with the run's
+// stale in_progress expectation and loses by construction. Why not inside
+// the running goroutine: the met path re-checks taskVerdictStillApplicable
+// (task_run_loop.go) immediately after the judge turn, so a terminal write
+// placed at the only earlier injectable seam (the judge provider) gets the
+// verdict DROPPED before the CAS — the row could never go green; and the
+// true gate→CAS window (the judge-verdict transcript append, the criteria
+// projection, the goal-record write) runs through concrete *session.
+// UnifiedStore / *task.Store / goal-store types the fixture cannot wrap
+// without production changes, which the test author never makes. Driving
+// the losing write directly pins the CA-named branch and its publication
+// contract; the consumed origin is what keeps the released run from
+// publishing a second notice, and both rows assert that end state.
+//
 // Fixture: the T-37 family's real-executor shape
 // (task_outcome_origin_integration_test.go) — the real launcher wiring, task
 // store, run store, Judge and completion write; the Calendar fire shape
@@ -301,4 +325,110 @@ func TestTaskOutcomeAlreadyTerminal_OtherWriterDoneDuringRun_OneScheduleFinished
 	require.Never(t, func() bool { return len(log.outcomes()) > 1 },
 		2*time.Second, 20*time.Millisecond,
 		"oracle rule 3: no second outcome — nothing else notifies")
+}
+
+// u1lDriveLosingCompletion drives the run's own final completion write with
+// the run's stale in_progress expectation while the disk already holds the
+// other writer's terminal outcome — the CAS conflicts, the write loses, and
+// completeTaskWithResult takes its ErrStatusConflict branch. The nil run
+// mirrors the T-37 duplicate-suppression row's direct call; the origin under
+// which the branch publishes belongs to the genuinely in-flight run (held at
+// the gate), which is what the outcome's target asserts against.
+func u1lDriveLosingCompletion(t *testing.T, al *AgentLoop, tk *task.Task) bool {
+	t.Helper()
+	stored, err := al.taskStore.Get(tk.ID)
+	require.NoError(t, err, "fixture: read the task the other writer ended")
+	require.True(t, task.IsTerminal(stored.Status),
+		"fixture truth: the other writer's terminal status is on disk before the run's completion write")
+	applied := al.taskExecutor.completeTaskWithResult(
+		stored, stored.SessionID, task.StatusInProgress, true, "the losing completion work is verified", nil)
+	require.False(t, applied,
+		"the run's final completion write really lost the race — the status conflict must drop it, never overwrite the other writer's outcome")
+	return applied
+}
+
+// TestTaskOutcomeAlreadyTerminal_JudgeWriteLosesToOneWriter_OneScheduleFailed_U1L02 —
+// CA addendum 21:40Z: the run's final completion write loses to another
+// writer's terminal write (here, the REAL update_task tool writing failed
+// while the Calendar run is in flight). The conflict branch closes the run
+// with the other writer's outcome and must publish exactly ONE
+// schedule_failed — the status actually written, classified by the run's own
+// dispatch origin — carrying the run's target; the origin is consumed, so
+// the released run's own close must not publish a second notice.
+func TestTaskOutcomeAlreadyTerminal_JudgeWriteLosesToOneWriter_OneScheduleFailed_U1L02(t *testing.T) {
+	al, tk, log, release := u1lScheduledRunHeldAtGate(t)
+	runID, origin := u1lWaitScheduledRunInFlight(t, al, tk.ID)
+
+	// The other writer wins the race: the defect's real update_task tool
+	// writes failed while the run is held at its first model call.
+	const rawResult = "update_task writer: failed before the run's completion write"
+	res := tools.NewTaskUpdateTool(al.taskStore).Execute(
+		tools.WithAgentID(context.Background(), tk.AgentID),
+		map[string]any{"task_id": tk.ID, "status": "failed", "result": rawResult},
+	)
+	require.False(t, res.IsError, "fixture: the out-of-band failed write is accepted: %s", res.ForLLM)
+	require.Empty(t, log.snapshot(),
+		"oracle rule 3: the other writer publishes nothing")
+
+	// The run's own final completion write — stale in_progress expectation —
+	// loses to the written terminal status.
+	u1lDriveLosingCompletion(t, al, tk)
+
+	outcomes := u1lWaitOutcome(t, log, 1)
+	require.Len(t, outcomes, 1,
+		"judge-conflict oracle: exactly one outcome for the authoritative written status — 0 outcomes where 1 is expected is the defect")
+	require.Equal(t, generated.NotificationKindScheduleFailed, outcomes[0].Kind,
+		"judge-conflict oracle: the published notice carries the status actually written (failed), classified by the run's own dispatch origin")
+
+	// The run's target.
+	require.Equal(t, tk.ID, outcomes[0].TaskID)
+	require.Equal(t, runID, outcomes[0].RunID, "the target carries the really opened run id")
+	require.Equal(t, tk.Title, outcomes[0].TaskTitle)
+	require.Equal(t, tk.WorkspaceID, outcomes[0].WorkspaceID)
+	require.Equal(t, tk.AgentID, outcomes[0].AgentID)
+	require.Equal(t, origin.sessionID, outcomes[0].SessionID)
+	require.Empty(t, outcomes[0].PlanID, "the task belongs to no plan")
+	require.NotEmpty(t, outcomes[0].Cause, "a failed outcome carries its neutral cause sentence")
+	require.NotEqual(t, rawResult, outcomes[0].Cause, "the cause is never the task's raw result text")
+
+	// The origin is used up: the released run's own close (the
+	// already-terminal branch) must not publish a second notice.
+	close(release)
+	u1lWaitRunClosed(t, al, tk.ID)
+	require.Len(t, log.outcomes(), 1,
+		"judge-conflict oracle: the consumed origin keeps the run's own close silent — the count stays exactly 1 after the run ends")
+	require.Never(t, func() bool { return len(log.outcomes()) > 1 },
+		2*time.Second, 20*time.Millisecond,
+		"judge-conflict oracle: no second outcome from any path")
+}
+
+// TestTaskOutcomeAlreadyTerminal_JudgeWriteLosesToStop_NoOutcome_U1L02 — the
+// Stop half of the same race: the other writer is a person's Stop
+// (CancelReason set) and the run's completion write loses to it. The
+// conflict branch closes with the Stop outcome and publishes nothing — zero
+// events of any kind, including after the released run's own close.
+func TestTaskOutcomeAlreadyTerminal_JudgeWriteLosesToStop_NoOutcome_U1L02(t *testing.T) {
+	al, tk, log, release := u1lScheduledRunHeldAtGate(t)
+	u1lWaitScheduledRunInFlight(t, al, tk.ID)
+
+	u1lWriteStopByPerson(t, al, tk.ID)
+	stored, err := al.taskStore.Get(tk.ID)
+	require.NoError(t, err)
+	require.Equal(t, task.CancelReasonStoppedByUser, stored.CancelReason,
+		"fixture truth: the Stop outcome carries its CancelReason")
+	require.Empty(t, log.snapshot(),
+		"the Stop writer publishes nothing")
+
+	// The run's completion write loses to the Stop — dropped, not applied.
+	u1lDriveLosingCompletion(t, al, tk)
+
+	// Silence through the conflict branch, the released run's own close, and
+	// a settle window.
+	close(release)
+	u1lWaitRunClosed(t, al, tk.ID)
+	require.Never(t, func() bool { return len(log.snapshot()) > 0 },
+		2*time.Second, 20*time.Millisecond,
+		"judge-conflict oracle: a Stop's CancelReason publishes nothing — zero events of any kind")
+	require.Empty(t, log.snapshot(),
+		"judge-conflict oracle: the hook recorded nothing for a race lost to a Stop")
 }
