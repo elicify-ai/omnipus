@@ -780,6 +780,16 @@ func (al *AgentLoop) unregisterServerTools(
 ) {
 	if registry != nil && conn != nil {
 		agentIDs := registry.ListAgentIDs()
+		// Remove only this server's MCP tools: another tool that happens to hold
+		// the same name, such as one from a tool source, stays.
+		isThisServer := func(got tools.Tool) bool {
+			mt, ok := got.(*tools.MCPTool)
+			if !ok {
+				return false
+			}
+			server, _ := mt.MCPSource()
+			return server == serverName
+		}
 		for _, tool := range conn.Tools {
 			name := tools.NewMCPTool(mgr, serverName, tool).Name()
 			for _, agentID := range agentIDs {
@@ -787,7 +797,7 @@ func (al *AgentLoop) unregisterServerTools(
 				if !ok {
 					continue
 				}
-				agent.Tools.Unregister(name)
+				agent.Tools.UnregisterIf(name, isThisServer)
 			}
 		}
 	}

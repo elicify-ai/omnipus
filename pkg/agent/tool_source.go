@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"sync"
 
@@ -28,23 +29,46 @@ import (
 // it cannot compare, or one that something else has since replaced, stays put.
 //
 // Registration grants no access. A source's tools go through the normal tool
-// policy: a name with no policy entry resolves as any uncatalogued tool does,
-// to deny. Under God Mode the global layer allows it, as for any other tool,
-// while per-agent policy and always-ask still apply. A build that registers a
-// source therefore supplies policy entries for its tools. A source
-// tool that should be subject to the MCP server assignment check implements
-// tools.MCPSource.
+// policy: a name with no exact or wildcard policy entry resolves as any
+// uncatalogued tool does, to deny, and a wildcard entry such as mcp_* applies
+// to a source tool named under it as it does to an MCP tool. Under God Mode
+// the global layer allows it, as for any other tool, while per-agent policy
+// and always-ask still apply. A build that registers a source therefore
+// supplies policy entries for its tools. The tool policy write path accepts
+// keys only for catalogued names and for names with the mcp_ prefix, so a
+// source tool whose policy keys should be writable is named
+// mcp_<server>_<tool>, and one that should be subject to the MCP server
+// assignment check implements tools.MCPSource with <server> as its server.
+//
+// A tool whose name is reserved (the system. prefix) or belongs to the
+// builtin catalog is refused, as an MCP tool with that name is, and the
+// refusal is logged once, not on every refresh.
+//
+// After a full reload the source's tools are registered again once the MCP
+// reconcile pass has finished, which can include MCP connect timeouts. Until
+// then the rebuilt registries do not hold them.
+//
+// A panic in Start or Tools is recovered and logged. A panic in Start ends the
+// source's goroutine. A panic in Tools skips that refresh and leaves the
+// registries as they were.
 type ToolSource interface {
 	// Name identifies the source in logs.
 	Name() string
-	// Start is called once, in its own goroutine, when AgentLoop.Run starts.
-	// The source calls refresh whenever its set of tools changes. refresh
-	// waits for any MCP reconcile in progress, which can include network
-	// connects, and calls Tools: never call it while holding a lock that Tools
+	// Start is called once per AgentLoop, in its own goroutine, when that
+	// loop's Run starts; a process with two loops calls it twice. The source
+	// calls refresh whenever its set of tools changes. refresh calls Tools
+	// first, then waits for any MCP reconcile in progress, which can include
+	// network connects: never call refresh while holding a lock that Tools
 	// takes.
 	Start(ctx context.Context, refresh func())
-	// Tools returns the complete current set. It must not block: it is called
-	// with the engine's MCP registration lock held.
+	// Tools returns the complete current set. The engine calls it inside a
+	// serialised refresh but with no other engine lock held, so a Tools that
+	// blocks stalls every later refresh, including the one a reload or a
+	// single-agent rebuild ends with; it never holds up Close or an MCP
+	// reconcile. Tools must never call refresh, or wait on anything that does:
+	// that deadlocks the refresh. A reload or a rebuild calls it whether or not
+	// Start has run, so it must be cheap and safe at any time after
+	// RegisterToolSource.
 	Tools() []tools.Tool
 }
 
@@ -54,7 +78,7 @@ var toolSource ToolSource
 // package before the agent loop starts. A nil source or a second call panics.
 // Nothing happens unless a build calls RegisterToolSource.
 func RegisterToolSource(s ToolSource) {
-	if s == nil {
+	if isNilToolSource(s) {
 		panic("agent: RegisterToolSource called with a nil source")
 	}
 	if toolSource != nil {
@@ -63,25 +87,92 @@ func RegisterToolSource(s ToolSource) {
 	toolSource = s
 }
 
+// isNilToolSource reports whether s is nil, including a typed nil such as a
+// nil pointer of a type that implements ToolSource.
+func isNilToolSource(s ToolSource) bool {
+	if s == nil {
+		return true
+	}
+	v := reflect.ValueOf(s)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.Interface:
+		return v.IsNil()
+	}
+	return false
+}
+
 type toolSourceState struct {
-	once  sync.Once
-	owned map[*tools.ToolRegistry]map[string]tools.Tool // guarded by al.mcp.initMu
+	once sync.Once
+	// refreshMu serialises refreshes, so a list fetched earlier never
+	// overwrites a newer one. It is taken before al.mcp.initMu, and Tools runs
+	// under it but never under al.mcp.initMu.
+	refreshMu sync.Mutex
+	owned     map[*tools.ToolRegistry]map[string]tools.Tool // guarded by al.mcp.initMu
+	// refused holds the listed names that are refused for the name itself
+	// (reserved or a builtin), so each is logged once. Guarded by al.mcp.initMu.
+	refused map[string]struct{}
+}
+
+// toolSourceName returns the source's name for logs; a panic in Name yields
+// a placeholder.
+func toolSourceName(s ToolSource) (name string) {
+	defer func() {
+		if recover() != nil {
+			name = "(name unavailable)"
+		}
+	}()
+	return s.Name()
+}
+
+// toolSourceTools calls Tools; ok is false when it panicked.
+func toolSourceTools(s ToolSource) (list []tools.Tool, ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			logger.ErrorCF("agent", "Tool source panicked in Tools; refresh skipped",
+				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+			list, ok = nil, false
+		}
+	}()
+	return s.Tools(), true
 }
 
 func (al *AgentLoop) startToolSource(ctx context.Context) {
-	if toolSource == nil {
+	s := toolSource
+	if s == nil {
 		return
 	}
 	al.toolSrc.once.Do(func() {
-		logger.InfoCF("agent", "Starting tool source", map[string]any{"name": toolSource.Name()})
-		go toolSource.Start(ctx, al.refreshToolSource)
+		name := toolSourceName(s)
+		logger.InfoCF("agent", "Starting tool source", map[string]any{"name": name})
+		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					logger.ErrorCF("agent", "Tool source panicked in Start; it no longer refreshes",
+						map[string]any{"name": name, "panic": fmt.Sprint(r)})
+				}
+			}()
+			s.Start(ctx, al.refreshToolSource)
+		}()
 	})
 }
 
 // refreshToolSource registers tools supplied from outside the engine and removes
-// tools the source withdrew. Callers MUST NOT hold al.mu or al.mcp.initMu.
+// tools the source withdrew. Callers MUST NOT hold al.mu, al.mcp.initMu or
+// al.toolSrc.refreshMu. Tools is called before the MCP registration lock is
+// taken, so a slow or blocked source never holds up Close or an MCP
+// reconcile.
 func (al *AgentLoop) refreshToolSource() {
-	if toolSource == nil {
+	s := toolSource
+	if s == nil {
+		return
+	}
+	al.toolSrc.refreshMu.Lock()
+	defer al.toolSrc.refreshMu.Unlock()
+	if al.mcp.isClosed() {
+		return
+	}
+	list, ok := toolSourceTools(s)
+	if !ok {
 		return
 	}
 	al.mcp.initMu.Lock()
@@ -89,7 +180,6 @@ func (al *AgentLoop) refreshToolSource() {
 	if al.mcp.isClosed() {
 		return
 	}
-	list := toolSource.Tools()
 	current := make(map[string]struct{}, len(list))
 	for _, tool := range list {
 		if tool != nil && tool.Name() != "" {
@@ -99,6 +189,27 @@ func (al *AgentLoop) refreshToolSource() {
 	registry := al.GetRegistry()
 	if registry == nil {
 		return
+	}
+	_, builtins := al.mcp.centralRegistries()
+	refused := make(map[string]struct{})
+	for name := range al.toolSrc.refused {
+		if _, listed := current[name]; listed {
+			refused[name] = struct{}{}
+		}
+	}
+	// withdraw removes a name this source holds on reg, for a name refused only
+	// now (the builtin catalog was wired after an earlier refresh).
+	withdraw := func(reg *tools.ToolRegistry, owned map[string]tools.Tool, name string) {
+		if mine, ours := owned[name]; ours {
+			reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, mine) })
+		}
+	}
+	refuse := func(name, reason string) {
+		refused[name] = struct{}{}
+		if _, logged := al.toolSrc.refused[name]; !logged {
+			logger.WarnCF("agent", "Tool source tool refused",
+				map[string]any{"name": name, "reason": reason})
+		}
 	}
 	next := make(map[*tools.ToolRegistry]map[string]tools.Tool)
 	for _, id := range registry.ListAgentIDs() {
@@ -122,8 +233,20 @@ func (al *AgentLoop) refreshToolSource() {
 				continue
 			}
 			name := tool.Name()
-			// GetIncludingHidden, as registerServerTools uses: Get would report
-			// a hidden tool whose TTL ran out as absent.
+			if _, no := refused[name]; no {
+				withdraw(reg, owned, name)
+				continue
+			}
+			if builtins != nil {
+				if err := builtins.ValidateMCPName(name); err != nil {
+					withdraw(reg, owned, name)
+					refuse(name, err.Error())
+					continue
+				}
+			}
+			// GetIncludingHidden, as registerServerTools uses. With Get, a
+			// hidden tool whose TTL ran out would look absent, and RegisterMCP
+			// would then refuse the name and log a warning on every refresh.
 			if got, present := reg.GetIncludingHidden(name); present {
 				if mine, ours := owned[name]; ours && sameTool(got, mine) {
 					newOwned[name] = mine
@@ -131,8 +254,13 @@ func (al *AgentLoop) refreshToolSource() {
 				continue
 			}
 			reg.RegisterMCP(tool)
-			if got, present := reg.GetIncludingHidden(name); present && sameTool(got, tool) {
+			got, present := reg.GetIncludingHidden(name)
+			switch {
+			case present && sameTool(got, tool):
 				newOwned[name] = tool
+			case !present:
+				// RegisterMCP refuses an absent name only for the name itself.
+				refuse(name, "reserved tool name")
 			}
 		}
 		next[reg] = newOwned
@@ -141,6 +269,7 @@ func (al *AgentLoop) refreshToolSource() {
 	// registry rebuild. Applying it at once would need a replace-in-place
 	// registry call.
 	al.toolSrc.owned = next
+	al.toolSrc.refused = refused
 }
 
 // sameTool reports whether a and b are the same pointer instance. Any other

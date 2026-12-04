@@ -52,6 +52,12 @@ type fakeToolSource struct {
 	started    chan func()
 	block      <-chan struct{}
 	done       chan struct{}
+	// panicIn names the method that panics: "Start" or "Tools".
+	panicIn string
+	// toolsEntered, when set, receives once each time Tools is entered;
+	// toolsBlock, when set, makes Tools wait until it is closed.
+	toolsEntered chan struct{}
+	toolsBlock   <-chan struct{}
 }
 
 func newFakeToolSource(list ...tools.Tool) *fakeToolSource {
@@ -68,6 +74,9 @@ func (s *fakeToolSource) Name() string {
 func (s *fakeToolSource) Start(_ context.Context, refresh func()) {
 	defer close(s.done)
 	s.started <- refresh
+	if s.panicIn == "Start" {
+		panic("fake source: Start")
+	}
 	if s.block != nil {
 		<-s.block
 	}
@@ -75,9 +84,34 @@ func (s *fakeToolSource) Start(_ context.Context, refresh func()) {
 
 func (s *fakeToolSource) Tools() []tools.Tool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.toolsCalls++
-	return append([]tools.Tool(nil), s.list...)
+	panicNow := s.panicIn == "Tools"
+	list := append([]tools.Tool(nil), s.list...)
+	entered, block := s.toolsEntered, s.toolsBlock
+	s.mu.Unlock()
+	if panicNow {
+		panic("fake source: Tools")
+	}
+	if entered != nil {
+		entered <- struct{}{}
+	}
+	if block != nil {
+		<-block
+	}
+	return list
+}
+
+func (s *fakeToolSource) setPanic(method string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.panicIn = method
+}
+
+// calls returns how often Tools and Name were called.
+func (s *fakeToolSource) calls() (toolsCalls, nameCalls int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.toolsCalls, s.nameCalls
 }
 
 func (s *fakeToolSource) setTools(list ...tools.Tool) {
@@ -140,6 +174,9 @@ func TestRegisterToolSource_PanicsOnNilAndSecondCall(t *testing.T) {
 	require.PanicsWithValue(t, "agent: RegisterToolSource called with a nil source", func() {
 		RegisterToolSource(nil)
 	})
+	require.PanicsWithValue(t, "agent: RegisterToolSource called with a nil source", func() {
+		RegisterToolSource((*fakeToolSource)(nil))
+	}, "a typed nil must be refused at registration, not fail later in Name")
 	require.Nil(t, toolSource)
 	source := newFakeToolSource()
 	RegisterToolSource(source)
@@ -220,8 +257,9 @@ func TestToolSource_RegisteredToolsAppearOnEveryAgent(t *testing.T) {
 		t.Fatal("source did not start")
 	}
 	<-source.done
-	require.Equal(t, 1, source.nameCalls)
-	require.Zero(t, source.toolsCalls, "starting must not fetch tools")
+	toolsCalls, nameCalls := source.calls()
+	require.Equal(t, 1, nameCalls)
+	require.Zero(t, toolsCalls, "starting must not fetch tools")
 	refresh()
 	requireToolSourceTool(t, al, a)
 	requireToolSourceTool(t, al, b)
@@ -274,14 +312,16 @@ func TestToolSource_ToolsSurviveRebuild(t *testing.T) {
 	requireToolSourceTool(t, al, updated)
 	for id, reg := range toolSourceRegistries(t, al) {
 		require.NotSame(t, old[id], reg)
-		require.NotContains(t, al.toolSrc.owned, old[id])
+		_, kept := al.toolSrc.owned[old[id]]
+		require.False(t, kept, "the replaced registry must no longer be tracked")
 	}
 	require.Len(t, al.toolSrc.owned, 2)
 	old = toolSourceRegistries(t, al)
 	instance, err := al.UpsertAgentFast(cloneCfg(t, al.GetConfig()), testDefaultAgentID)
 	require.NoError(t, err)
 	require.NotSame(t, old[testDefaultAgentID], instance.Tools)
-	require.NotContains(t, al.toolSrc.owned, old[testDefaultAgentID])
+	_, kept := al.toolSrc.owned[old[testDefaultAgentID]]
+	require.False(t, kept, "the replaced registry must no longer be tracked")
 	require.Len(t, al.toolSrc.owned, 2)
 	requireToolSourceTool(t, al, updated)
 }
@@ -449,13 +489,15 @@ func TestToolSource_RefreshSkipsMissingRegistryAndClosedLoop(t *testing.T) {
 	al.registry = nil
 	al.mu.Unlock()
 	al.refreshToolSource()
-	require.Equal(t, 1, source.toolsCalls)
+	toolsCalls, _ := source.calls()
+	require.Equal(t, 1, toolsCalls)
 	require.Nil(t, al.toolSrc.owned)
 	al.mu.Lock()
 	al.registry = registry
 	al.mu.Unlock()
 	al.Close()
 	al.refreshToolSource()
-	require.Equal(t, 1, source.toolsCalls, "a closed loop must not query its source")
+	toolsCalls, _ = source.calls()
+	require.Equal(t, 1, toolsCalls, "a closed loop must not query its source")
 	require.Nil(t, al.toolSrc.owned)
 }

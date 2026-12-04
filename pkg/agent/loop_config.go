@@ -224,7 +224,8 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 			map[string]any{"error": err.Error()})
 	}
 	// Reload builds fresh registries, so register the source's tools again.
-	// This does not depend on tools.mcp.enabled or on the MCP pass succeeding.
+	// This does not depend on tools.mcp.enabled or on the MCP pass succeeding,
+	// but it runs only once that pass has finished, connect timeouts included.
 	al.refreshToolSource()
 
 	logger.InfoCF("agent", "Provider and config reloaded successfully",

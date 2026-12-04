@@ -337,7 +337,8 @@ func (r *ToolRegistry) Unregister(name string) {
 // UnregisterIf removes name only when match accepts the tool registered under
 // it. The check and the removal happen under one lock, so a tool that another
 // writer put under the name in the meantime is never removed. It reports
-// whether it removed the tool.
+// whether it removed the tool. match runs with the registry's write lock held,
+// so it must not call this registry and must not block.
 func (r *ToolRegistry) UnregisterIf(name string, match func(Tool) bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
