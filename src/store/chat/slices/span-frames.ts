@@ -44,15 +44,15 @@ const PENDING_SPAN_UPDATE_CAP = 50
 type PendingSpanUpdate = NonNullable<SessionChatState['pendingSpanUpdatesBySpanId']>[string]
 
 /**
- * Merge a subagent_message/subagent_state update into span_id's pending
- * slot (created on first miss) when the span itself can't be found — the
- * frame arrived before its span's own subagent_start. Each field in `patch`
- * is applied independently: `patch` must omit a key entirely rather than
- * set it to `undefined`, or a later-arriving update of the OTHER frame type
- * would clobber an earlier one's field (e.g. a pending statusLine from
- * subagent_message wiped by a subsequent subagent_state's patch that never
- * meant to touch it). Evicts the oldest entry (insertion order) once over
- * PENDING_SPAN_UPDATE_CAP.
+ * Merge a subagent_message/subagent_state/subagent_end (#2094) update into
+ * span_id's pending slot (created on first miss) when the span itself can't
+ * be found — the frame arrived before its span's own subagent_start. Each
+ * field in `patch` is applied independently: `patch` must omit a key
+ * entirely rather than set it to `undefined`, or a later-arriving update of
+ * the OTHER frame type would clobber an earlier one's field (e.g. a pending
+ * statusLine from subagent_message wiped by a subsequent subagent_state's
+ * patch that never meant to touch it). Evicts the oldest entry (insertion
+ * order) once over PENDING_SPAN_UPDATE_CAP.
  */
 function recordPendingSpanUpdate(
   existing: SessionChatState['pendingSpanUpdatesBySpanId'],
@@ -152,6 +152,55 @@ function pendingLifecyclePatch(
   return { lifecycleState: state, lastUpdateAt: createdAt }
 }
 
+/**
+ * Builds the terminal span record an authoritative end (#1266 r23) settles
+ * its running span to — ONE builder for both end paths, the live end
+ * (applySubagentEnd) and the parked end applied by subagent_start (#2094),
+ * so they can never diverge.
+ */
+function terminalSpanFrom(
+  existingSpan: SubagentSpan,
+  end: Pick<SubagentEndFrame, 'status' | 'duration_ms' | 'final_result' | 'reason' | 'agent_id'>,
+): SubagentSpanTerminal {
+  return {
+    spanId: existingSpan.spanId,
+    parentCallId: existingSpan.parentCallId,
+    taskLabel: existingSpan.taskLabel,
+    // Defensive fallback: SubagentEndFrame carries its own optional
+    // agent_id; prefer it if the server ever populates it, else
+    // keep the value already stamped by subagent_start.
+    agentId: end.agent_id ?? existingSpan.agentId,
+    // SubagentEndFrame carries no child_session_id of its own
+    // (only subagent_start does, I-4) — keep whatever
+    // subagent_start already stamped.
+    childSessionId: existingSpan.childSessionId,
+    statusLine: existingSpan.statusLine,
+    ...settledLifecycle(existingSpan, end.status),
+    lastUpdateAt: new Date().toISOString(),
+    status: end.status,
+    durationMs: end.duration_ms ?? 0,
+    finalResult: end.final_result,
+    reason: end.reason,
+  }
+}
+
+/**
+ * Pending-slot patch for an end that beat its span's subagent_start
+ * (#2094): the terminal fields subagent_start settles the span with.
+ * SubagentEndFrame carries no created_at of its own, so this stamps no
+ * lastUpdateAt — the terminal apply stamps the apply time, exactly as the
+ * live end path does.
+ */
+function pendingEndPatch(ef: SubagentEndFrame): PendingSpanUpdate {
+  return {
+    endStatus: ef.status,
+    ...(ef.duration_ms !== undefined ? { endDurationMs: ef.duration_ms } : {}),
+    ...(ef.final_result !== undefined ? { endFinalResult: ef.final_result } : {}),
+    ...(ef.reason !== undefined ? { endReason: ef.reason } : {}),
+    ...(ef.agent_id !== undefined ? { endAgentId: ef.agent_id } : {}),
+  }
+}
+
 function applySubagentStart(b: SessionChatState, frame: SubagentStartFrame): Partial<SessionChatState> {
   const sf = frame as SubagentStartFrame
   // Opus F4 — see bucketHasSpan's own doc comment.
@@ -225,6 +274,22 @@ function applySubagentStart(b: SessionChatState, frame: SubagentStartFrame): Par
     // backward linear scan.
     if (!draft.spanBySpanId) draft.spanBySpanId = {}
     draft.spanBySpanId[sf.span_id] = { messageId: lastMsgId, spanIdx }
+    // #2094: an orphan subagent_end parked here (it arrived before this
+    // start — a live-only attach whose history failed to load, or a replay
+    // gap) applies NOW: the span is created already terminal, with the
+    // end's own status, reason and final result, and the index entry is
+    // released exactly as the live end path releases it (settlement reads
+    // an absent entry as "ended: nothing applies after an end").
+    if (pendingUpdate?.endStatus !== undefined) {
+      lastMsg.spans[spanIdx] = terminalSpanFrom(lastMsg.spans[spanIdx], {
+        status: pendingUpdate.endStatus,
+        duration_ms: pendingUpdate.endDurationMs,
+        final_result: pendingUpdate.endFinalResult,
+        reason: pendingUpdate.endReason,
+        agent_id: pendingUpdate.endAgentId,
+      })
+      delete draft.spanBySpanId[sf.span_id]
+    }
     if (pendingUpdate && draft.pendingSpanUpdatesBySpanId) {
       delete draft.pendingSpanUpdatesBySpanId[sf.span_id]
     }
@@ -234,32 +299,6 @@ function applySubagentStart(b: SessionChatState, frame: SubagentStartFrame): Par
 function applySubagentEnd(b: SessionChatState, frame: SubagentEndFrame, targetSid: string): Partial<SessionChatState> {
   const ef = frame as SubagentEndFrame
   return produce(b, (draft) => {
-    // Builds the terminal span record from whichever running span
-    // (indexed or scanned) matched ef.span_id — shared by both
-    // resolution paths below so they can never diverge.
-    function buildTerminalSpan(existingSpan: SubagentSpan): SubagentSpanTerminal {
-      return {
-        spanId: existingSpan.spanId,
-        parentCallId: existingSpan.parentCallId,
-        taskLabel: existingSpan.taskLabel,
-        // Defensive fallback: SubagentEndFrame carries its own optional
-        // agent_id; prefer it if the server ever populates it, else
-        // keep the value already stamped by subagent_start.
-        agentId: ef.agent_id ?? existingSpan.agentId,
-        // SubagentEndFrame carries no child_session_id of its own
-        // (only subagent_start does, I-4) — keep whatever
-        // subagent_start already stamped.
-        childSessionId: existingSpan.childSessionId,
-        statusLine: existingSpan.statusLine,
-        ...settledLifecycle(existingSpan, ef.status),
-        lastUpdateAt: new Date().toISOString(),
-        status: ef.status,
-        durationMs: ef.duration_ms ?? 0,
-        finalResult: ef.final_result,
-        reason: ef.reason,
-      }
-    }
-
     // O(1) lookup first. Re-verify the indexed span's own id still
     // matches before trusting it — cheap, and guards against any
     // staleness (e.g. an index entry surviving a code path that
@@ -269,7 +308,7 @@ function applySubagentEnd(b: SessionChatState, frame: SubagentEndFrame, targetSi
     const indexedMsg = indexEntry ? draft.messagesById[indexEntry.messageId] : undefined
     const indexedSpan = indexEntry ? indexedMsg?.spans?.[indexEntry.spanIdx] : undefined
     if (indexEntry && indexedMsg?.spans && indexedSpan && indexedSpan.spanId === ef.span_id) {
-      indexedMsg.spans[indexEntry.spanIdx] = buildTerminalSpan(indexedSpan)
+      indexedMsg.spans[indexEntry.spanIdx] = terminalSpanFrom(indexedSpan, ef)
       delete draft.spanBySpanId![ef.span_id]
       return
     }
@@ -286,12 +325,24 @@ function applySubagentEnd(b: SessionChatState, frame: SubagentEndFrame, targetSi
       const spanIdx = msg.spans.findIndex((s) => s.spanId === ef.span_id)
       if (spanIdx === -1) continue
       const existingSpan = msg.spans[spanIdx]
-      msg.spans[spanIdx] = buildTerminalSpan(existingSpan)
+      msg.spans[spanIdx] = terminalSpanFrom(existingSpan, ef)
       if (draft.spanBySpanId) delete draft.spanBySpanId[existingSpan.spanId]
       return
     }
-    console.warn('[chat] subagent_end received for unknown span_id', { spanId: ef.span_id })
-    logDiagnostic('chatSubagentEndUnknownSpanId', { spanId: ef.span_id, sessionId: targetSid })
+    // #2094: no span exists yet anywhere in this session — a genuine
+    // replay-gap ordering (this end arrived before its span's own
+    // subagent_start: a live-only attach whose history failed to load, or
+    // a replay that delivers the end first), not necessarily a real
+    // "unknown" frame. Park the terminal data the SAME bounded way
+    // subagent_message/subagent_state park; subagent_start applies and
+    // clears it.
+    console.warn('[chat] subagent_end received before its span\'s subagent_start — parked as a pending update', { spanId: ef.span_id })
+    logDiagnostic('chatSubagentEndReplayGap', { spanId: ef.span_id, sessionId: targetSid })
+    draft.pendingSpanUpdatesBySpanId = recordPendingSpanUpdate(
+      draft.pendingSpanUpdatesBySpanId,
+      ef.span_id,
+      pendingEndPatch(ef),
+    )
   }) as Partial<SessionChatState>
 }
 
