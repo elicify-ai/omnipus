@@ -62,18 +62,11 @@ function paramBool(params: Record<string, unknown> | undefined, key: string): bo
  * anymore (revised 2026-07-16, user-approved): whether an error/denial
  * forces visibility is now a per-tool-class decision, not a single
  * short-circuit above the switch —
- *   - `ToolSearch` (renamed from `load_tool`, ADR-071 D1): an error still
- *     forces visibility. It has no calling agent's own turn to explain the
- *     failure in, and no other render surface exists for it — so without
- *     this exception the failure would be invisible everywhere except
- *     verbose chat.
- *   - `Skill` (ADR-072 D3): mirrors `ToolSearch` exactly — hidden on success,
- *     forced visible on error. A refused/denied or not-found skill load is a
- *     real, security-relevant outcome the reader needs to see; a successful
- *     load is the silent "check the menu" habit D3 deliberately does not
- *     narrate (see the ADR's D3 §3 and D3.1's audit-vs-render distinction —
- *     the call is still audited and still in the transcript either way, this
- *     is render-only).
+ *   - `ToolSearch` and `Skill`: visible at every detail level, success or
+ *     error (notifications spec §12.2 row L6 at Normal, D75 a: every other
+ *     tool call shows as a compact line, including calls hidden at Normal
+ *     before). The legacy `load_tool` name keeps the older rule below
+ *     (hidden on success, forced visible on error).
  *   - `delegate`: hidden for every action when verbose chat is off. The
  *     event line carries the story (a `status`/`peek`/`inbox` call produces
  *     no line either — that is the event derivation's job). `isError` is
@@ -91,7 +84,7 @@ function paramBool(params: Record<string, unknown> | undefined, key: string): bo
  * @param params The tool call's arguments, if any.
  * @param verboseChatEnabled When true, every tool call renders — this function short-circuits to `true`.
  * @param isError When true, the call's outcome was an error/denial/failure. Only honored by the
- *   `ToolSearch` case (see above) — every other case decides visibility from tool+params alone.
+ *   `load_tool` and `show_to_user` cases (see above) — every other case decides visibility from tool+params alone.
  *   Defaults to `false` so existing call sites that haven't been updated with an outcome signal
  *   keep their current (name/params-only) behavior unchanged.
  */
@@ -110,35 +103,21 @@ export function shouldRenderToolCall(
   switch (tool) {
     // --- Hidden by default: noisy infra with no standalone chat meaning ---
 
-    case 'ToolSearch':
     case 'load_tool':
-      // Every call is infrastructure (loading a tool's full definition into
-      // context) — never a meaningful standalone action to a chat reader.
-      // Exception: an error/failure outcome still forces visibility (see
-      // this function's doc comment) — unlike background-bash below, there
-      // is no calling-agent turn that narrates a ToolSearch failure on its
-      // behalf.
-      // `load_tool` is the pre-ADR-071-D1 name for this same tool — kept
-      // here (mirroring humanizeToolName.ts's EXPLICIT_LABELS entry, FR-015)
-      // solely so a conversation transcript recorded before the rename still
-      // gets the same hide-by-default/error-forces-visible treatment instead
-      // of falling through to `default: return true`.
-      return isError
-
-    case 'Skill':
-      // ADR-072 D3: mirrors ToolSearch exactly. A successful `Skill` call is
-      // the silent "check the menu" habit D3 deliberately does not narrate —
-      // hidden by default. A refused/denied or not-found load is a real,
-      // security-relevant outcome (D3.1: every call is audited regardless of
-      // render visibility) the reader needs to see, so an error/failure
-      // outcome still forces visibility, same as ToolSearch.
+      // `load_tool` is the pre-ADR-071-D1 name of ToolSearch, kept here
+      // (mirroring humanizeToolName.ts's EXPLICIT_LABELS entry, FR-015) for
+      // conversation transcripts recorded before the rename. It keeps the
+      // older rule — hidden on success, an error/failure outcome forces
+      // visibility — and was deliberately not moved with ToolSearch to the
+      // landing-2 L6 rule below (that change was scoped to ToolSearch and
+      // Skill only).
       return isError
 
     case 'show_to_user':
       // chat-links spec FR-018: a successful call's reader-facing surface is
       // the Library opening (or the "Open in Library" notice), not the call
       // chip. A refusal (other workspace, missing file, rate limit, …) has no
-      // other surface, so an error still forces visibility, like ToolSearch.
+      // other surface, so an error still forces visibility, like load_tool.
       return isError
 
     case 'set_goal':
@@ -153,7 +132,7 @@ export function shouldRenderToolCall(
       // reader-facing meaning). This `false` governs only the RAW call
       // chip's own visibility (GenericToolCall/the Fallback, which a
       // registered dedicated tool UI bypasses entirely) — it does not hide
-      // the card itself. No error exception HERE: unlike ToolSearch/Skill,
+      // the card itself. No error exception HERE: unlike load_tool,
       // a failed/rejected `set_goal` submission does not bring the RAW call
       // chip back — but it is not invisible either (ADR-082 D9 review S4):
       // the dedicated UI renders a one-line quiet "Goal registration
@@ -201,6 +180,13 @@ export function shouldRenderToolCall(
     // Named explicitly (rather than left to fall through) so this switch
     // stays a readable, exhaustive table — a future reader can see at a
     // glance these were a deliberate inclusion, not an oversight.
+
+    case 'ToolSearch':
+    case 'Skill':
+      // Notifications spec §12.2 row L6, D75 a: at Normal every other tool
+      // call shows as a compact line — including these two, which were
+      // hidden on success before (a failure was already visible).
+      return true
 
     case 'remember':
     case 'get_usage':
