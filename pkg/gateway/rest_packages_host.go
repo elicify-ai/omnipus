@@ -28,6 +28,9 @@ type packageHost struct {
 	a     *restAPI
 	actor string
 	run   *omnpkg.RunContext
+	// checkpoint persists the import journal with the loop's current items
+	// (S8 W2); set by the apply's loop, nil outside an apply.
+	checkpoint func() error
 }
 
 var _ omnpkg.Host = (*packageHost)(nil)
@@ -90,7 +93,16 @@ func (h *packageHost) Run() *omnpkg.RunContext {
 	return h.run
 }
 
-func (h *packageHost) Checkpoint(it *omnpkg.JournalItem) error { return errPackageNotBuilt }
+// Checkpoint persists the journal with the current state of every item of
+// the run, it included: a kind's Write changes its own item in place, so the
+// journal the loop writes already carries it (S8 W2). Outside an apply it
+// answers not_built.
+func (h *packageHost) Checkpoint(it *omnpkg.JournalItem) error {
+	if h.checkpoint == nil {
+		return errPackageNotBuilt
+	}
+	return h.checkpoint()
+}
 
 // Workspaces returns the workspace services (rest_packages_host_workspace.go).
 func (h *packageHost) Workspaces() omnpkg.WorkspaceAccess {

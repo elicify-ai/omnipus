@@ -165,7 +165,7 @@ func applyEffortRefusal(t *testing.T, rec map[string]any, field, sentence string
 	require.NotContains(t, er.Error, "rolled back")
 	require.Equal(t, agentsBefore, agentEntityNames(t, api.homePath), "no partial agent")
 	require.Equal(t, cfgBefore, configBytes(t, api.homePath), "config.json unchanged")
-	require.Equal(t, auditBefore, len(auditJSONLLines(t, api.homePath)), "a pre-commit apply refusal writes no audit entry")
+	requireOneRefusedApplyAudit(t, api.homePath, auditBefore, omnpkg.CodeElementNotCreatable)
 	state, err := api.packageRegistry().State(prev.StagingId)
 	require.NoError(t, err)
 	require.Equal(t, omnpkg.StagingReady, state, "staging stays ready")
