@@ -371,7 +371,9 @@ function performResendMessage(
     return
   }
 
-  // A Retry asserts what the first send asserted (sendTargetOf's rule).
+  // A Retry asserts what the first send asserted (sendTargetOf's rule), except
+  // for a '__pending' target, which keeps its empty workspace: a Mark & ask
+  // always goes to a saved chat, so it never retries as '__pending'.
   const asserted = targetSid === '__pending' ? undefined : assertedWorkspaceOf(submissionForMessage(messageId))
   const workspaceId = targetSid === '__pending' ? '' : (asserted ?? outboundWorkspaceId(targetSid))
   const payload = buildMessageFrame({
