@@ -34,6 +34,7 @@ import type { PackageCatalog } from '@/lib/api/packages'
 import {
   buildTree,
   canExport,
+  countRows,
   filterTree,
   groupState,
   rowState,
@@ -43,6 +44,7 @@ import {
   toRequest,
   untickGroup,
   untickRow,
+  withMemoryRows,
   type ExportSelection,
   type TreeNode,
 } from '../exportSelection'
@@ -412,5 +414,116 @@ describe('the pick list tree (founder v2.2 feedback, CA ruling 54)', () => {
     const tree = buildTree(CATALOG)
     expect(filterTree(tree, 'zzz')).toEqual([])
     expect(filterTree(tree, '  ')).toEqual(tree)
+  })
+})
+
+// ---- Step 3 additions: memory rows, kind tags and counts (CA ruling 56,
+// BE1's catalog review /workspace/logs/1094/be1/catalog-for-tree.md) ----
+//
+// - The catalog has no memory rows yet (B5 Catalog is none). The page gives
+//   every exportable owner of a kind in options[memory].owner_kinds one
+//   Memory row: ref {type: the kinds[] row with include_option memory, id:
+//   the owner row's ref}.
+// - When the person unticks an owner, an exclusion of that owner's memory is
+//   dropped (the resolver refuses exclude_not_in_selection otherwise).
+// - Rows are labelled by kind where the name alone is unclear (a work-root
+//   knowledge base vs Work files; a skill or MCP server under an agent).
+// - Every group shows "N of M": ticked rows of M exportable rows, each once.
+
+const NO_MEMORY_ROWS: PackageCatalog = {
+  ...CATALOG,
+  items: CATALOG.items.filter((i) => i.owner === undefined || !i.kind.endsWith('memory')),
+}
+
+describe('memory rows the catalog does not list (CA ruling 56, BE1 review)', () => {
+  it('every exportable agent and workspace gets one Memory row: {type: agent_memory, id: <owner ref>}', () => {
+    const cat = withMemoryRows(NO_MEMORY_ROWS)
+    const memory = cat.items.filter((i) => i.kind === 'agent_memory')
+    expect(memory.map((i) => [i.ref, i.id, i.owner, i.name, i.exportable])).toEqual([
+      ['agent_memory:agent:writer', 'agent:writer', 'agent:writer', 'Memory', true],
+      ['agent_memory:agent:helper', 'agent:helper', 'agent:helper', 'Memory', true],
+      ['agent_memory:workspace:ws1', 'workspace:ws1', 'workspace:ws1', 'Memory', true],
+    ])
+  })
+
+  it('a catalog that already lists the owners memory rows is left as it is', () => {
+    expect(withMemoryRows(CATALOG)).toEqual(CATALOG)
+  })
+
+  it('one agents Memory unticked: the request excludes {type: agent_memory, id: agent:<id>}', () => {
+    const cat = withMemoryRows(NO_MEMORY_ROWS)
+    let sel = startSelection(cat, { preselect: 'agent:writer' }).selection
+    sel = tickRow(cat, sel, 'agent:helper')
+    sel = untickRow(cat, sel, 'agent_memory:agent:writer')
+    expect(toRequest(cat, sel)).toEqual({
+      scope: 'pick',
+      agent_ids: ['writer', 'helper'],
+      roots: [],
+      exclude: [{ type: 'agent_memory', id: 'agent:writer' }],
+      types: ['memory'],
+    })
+  })
+
+  it('Pick: unticking the owner drops its memory exclusion (no exclude_not_in_selection)', () => {
+    const cat = withMemoryRows(NO_MEMORY_ROWS)
+    let sel = startSelection(cat, { preselect: 'agent:writer' }).selection
+    sel = tickRow(cat, sel, 'agent:helper')
+    sel = untickRow(cat, sel, 'agent_memory:agent:writer')
+    sel = untickRow(cat, sel, 'agent:writer')
+    expect(toRequest(cat, sel)).toEqual({ scope: 'pick', agent_ids: ['helper'], roots: [], exclude: [], types: ['memory'] })
+    sel = tickRow(cat, sel, 'agent:writer')
+    expect(rowState(cat, sel, 'agent_memory:agent:writer').ticked).toBe(true)
+  })
+
+  it('Everything: unticking the owner drops its memory exclusion', () => {
+    const cat = withMemoryRows(NO_MEMORY_ROWS)
+    let sel = startSelection(cat, { scope: 'everything' }).selection
+    sel = untickRow(cat, sel, 'agent_memory:agent:helper')
+    sel = untickRow(cat, sel, 'agent:helper')
+    expect(toRequest(cat, sel).exclude).toEqual([{ type: 'agent', id: 'helper' }])
+  })
+})
+
+describe('kind tags and group counts (wireframe v2.3 screen 2, BE1 review)', () => {
+  it('under an agent, a skill and an MCP server carry their kind; Memory does not', () => {
+    const writer = buildTree(CATALOG)[0].children[0]
+    expect(writer.children.map((n) => [n.label, n.tag])).toEqual([
+      ['pdf', 'Skill'],
+      ['files', 'MCP server'],
+      ['Memory', undefined],
+    ])
+  })
+
+  it('a workspace part whose name is not its kind carries the kind (work-root knowledge vs Work files)', () => {
+    const cat: PackageCatalog = {
+      ...CATALOG,
+      items: CATALOG.items.map((i) =>
+        i.ref === 'knowledge:workspace:ws1'
+          ? { ...i, name: 'Work folder of Marketing' }
+          : i.ref === 'work_files:workspace:ws1'
+            ? { ...i, name: 'Work files of Marketing' }
+            : i,
+      ),
+    }
+    const parts = buildTree(cat)[0].children.slice(1)
+    expect(parts.map((n) => [n.label, n.tag])).toEqual([
+      ['Shared notes', undefined],
+      ['Work folder of Marketing', 'Knowledge'],
+      ['Work files of Marketing', 'Work files'],
+    ])
+  })
+
+  it('rows in the Skills and MCP servers groups carry no kind tag', () => {
+    const tree = buildTree(CATALOG)
+    expect(tree[2].children.map((n) => n.tag)).toEqual([undefined, undefined])
+  })
+
+  it('counts: ticked of exportable rows, each row once even when it shows twice', () => {
+    const sel = start({ preselect: 'agent:writer' })
+    const tree = buildTree(CATALOG)
+    expect(countRows(CATALOG, sel, tree)).toEqual({ on: 4, of: 11 })
+    expect(countRows(CATALOG, sel, [tree[2]])).toEqual({ on: 1, of: 2 })
+    expect(countRows(CATALOG, sel, [tree[1]])).toEqual({ on: 1, of: 3 })
+    expect(countRows(CATALOG, start(), tree)).toEqual({ on: 0, of: 11 })
   })
 })

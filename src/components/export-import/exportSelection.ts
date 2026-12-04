@@ -47,6 +47,8 @@ export interface TreeNode { // not-wire-format: page state
   label: string
   /** Why the item cannot be exported (catalog reason). */
   reason?: string
+  /** The kind, where the name alone does not say it (a skill under an agent; a work-root knowledge base). */
+  tag?: string
   children: TreeNode[]
 }
 
@@ -328,4 +330,13 @@ export function filterTree(tree: TreeNode[], query: string): TreeNode[] {
       return children.length > 0 ? [{ ...n, children }] : []
     })
   return walk(tree)
+}
+
+// RED stubs (step 3): memory rows and counts.
+export function withMemoryRows(catalog: PackageCatalog): PackageCatalog {
+  return catalog
+}
+
+export function countRows(_catalog: PackageCatalog, _sel: ExportSelection, _nodes: TreeNode[]): { on: number; of: number } {
+  return { on: 0, of: 0 }
 }
