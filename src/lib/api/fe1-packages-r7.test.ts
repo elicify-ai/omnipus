@@ -2,9 +2,11 @@
 //
 // Oracles (final snapshots r-fix5):
 // - base 2.3: replanPackageImport (POST …/preview {mode, decisions} → preview
-//   with plan_digest), applyPackageImport with plan_digest and X-Reauth-Token,
-//   undoPackageImport (POST …/undo, no body, X-Reauth-Token), getPackageImport
+//   with plan_digest), applyPackageImport with plan_digest, undoPackageImport
+//   (POST …/undo, no body), getPackageImport
 //   (GET readback, PackageImportState).
+// - CA ruling 55 (4 Dec, founder v2.2 feedback): no password step on Confirm
+//   or Undo, so the page never sends X-Reauth-Token on apply or undo.
 // - base 2.4 error table, GBR2-09 and Part 3 refusal rows: reauth_required,
 //   plan_digest_required, plan_digest_mismatch, target_ambiguous and
 //   target_not_allowed are refused before any write; target_changed shows the
@@ -154,22 +156,22 @@ describe('replanPackageImport — POST …/preview with mode and decisions (base
   })
 })
 
-describe('applyPackageImport — plan_digest and X-Reauth-Token (D8-4, base S18)', () => {
-  it('sends plan_digest and decisions in the body and the token in X-Reauth-Token', async () => {
+describe('applyPackageImport — plan_digest, no X-Reauth-Token (D8-4, base S18, CA ruling 55)', () => {
+  it('sends plan_digest and decisions in the body and no X-Reauth-Token', async () => {
     mockFetch(() => jsonResponse(200, { mode: 'replace', created: [], warnings: [], needs_secrets: [], activation: 'active' }))
     const body = {
       mode: 'replace' as const,
       plan_digest: DIGEST,
       decisions: [{ ref: 'agent:a-writer', action: 'replace' as const, target_id: 'a-old' }],
     }
-    await applyPackageImport('S1', body, 'tok-1')
+    await applyPackageImport('S1', body)
     const [[url, init]] = calls()
     expect(url.endsWith('/api/v1/packages/import/S1/apply')).toBe(true)
     expect(JSON.parse(String(init?.body))).toEqual(body)
-    expect(header(init, 'X-Reauth-Token')).toBe('tok-1')
+    expect(header(init, 'X-Reauth-Token')).toBeNull()
   })
 
-  it('mode new with no token sends no X-Reauth-Token header', async () => {
+  it('mode new sends no X-Reauth-Token header', async () => {
     mockFetch(() => jsonResponse(200, { mode: 'new', created: [], warnings: [], needs_secrets: [], activation: 'active' }))
     await applyPackageImport('S1', { mode: 'new' })
     expect(header(calls()[0][1], 'X-Reauth-Token')).toBeNull()
@@ -177,7 +179,7 @@ describe('applyPackageImport — plan_digest and X-Reauth-Token (D8-4, base S18)
 
   it('a 403 reauth_required is sent once, never resent, and is a coded refusal', async () => {
     mockFetch(() => jsonResponse(403, { code: 'reauth_required', error: 'password confirmation required' }))
-    const err = await applyPackageImport('S1', { mode: 'replace', plan_digest: DIGEST }, 'expired').catch((e: unknown) => e)
+    const err = await applyPackageImport('S1', { mode: 'replace', plan_digest: DIGEST }).catch((e: unknown) => e)
     expect(calls()).toHaveLength(1)
     expect(isReauthRequired(err)).toBe(true)
     expect(classifyApplyOutcome(err)).toBe('known_refusal')
@@ -185,16 +187,16 @@ describe('applyPackageImport — plan_digest and X-Reauth-Token (D8-4, base S18)
   })
 })
 
-describe('undoPackageImport — POST …/undo, no body, X-Reauth-Token (B8R-22, base 2.3)', () => {
-  it('sends POST with no body and the token, and returns the parsed undo result', async () => {
+describe('undoPackageImport — POST …/undo, no body, no X-Reauth-Token (B8R-22, base 2.3, CA ruling 55)', () => {
+  it('sends POST with no body and no token, and returns the parsed undo result', async () => {
     mockFetch(() => jsonResponse(200, undoResult()))
-    const out = await undoPackageImport('S1', 'tok-2')
+    const out = await undoPackageImport('S1')
     expect(out.kept_items[0]?.reason).toBe('changed_since_import')
     const [[url, init]] = calls()
     expect(url.endsWith('/api/v1/packages/import/S1/undo')).toBe(true)
     expect(init?.method).toBe('POST')
     expect(init?.body ?? null).toBeNull()
-    expect(header(init, 'X-Reauth-Token')).toBe('tok-2')
+    expect(header(init, 'X-Reauth-Token')).toBeNull()
   })
 
   it.each([
@@ -203,13 +205,13 @@ describe('undoPackageImport — POST …/undo, no body, X-Reauth-Token (B8R-22, 
     [jsonResponse(502, { error: 'proxy' })],
   ])('a failed undo is never resent (%#)', async (res) => {
     mockFetch(() => res)
-    await expect(undoPackageImport('S1', 'tok')).rejects.toBeTruthy()
+    await expect(undoPackageImport('S1')).rejects.toBeTruthy()
     expect(calls()).toHaveLength(1)
   })
 
   it('a 200 that is not an undo result rejects', async () => {
     mockFetch(() => jsonResponse(200, { staging_id: 'S1' }))
-    await expect(undoPackageImport('S1', 'tok')).rejects.toBeInstanceOf(ApiSchemaError)
+    await expect(undoPackageImport('S1')).rejects.toBeInstanceOf(ApiSchemaError)
     expect(calls()).toHaveLength(1)
   })
 })

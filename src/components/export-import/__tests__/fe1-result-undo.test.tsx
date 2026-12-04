@@ -1,15 +1,14 @@
 // "Undo this import" wired on the Result (FE1, epic #1094 landing 1, lead task 3).
 //
 // Oracles:
-// - B8R-22: POST /packages/import/{staging_id}/undo with a fresh password
-//   token; a lost undo answer is read back with GET /packages/import/{id},
+// - B8R-22: POST /packages/import/{staging_id}/undo, no password and no
+//   token (CA ruling 55); a lost undo answer is read back with GET /packages/import/{id},
 //   NEVER resent; answers 409 import_in_progress / import_already_undone,
 //   404 import_not_found, 500 import_rollback_incomplete.
 // - B8R-27: the confirmation names the number of items (spec-b8 "Undo button /
 //   confirm"); the outcome is shown and never hidden.
-// - FE2's useImportPassword owns the dialog and the reauth retry; here it is
-//   replaced by a stand-in that confirms at once with token "tok", so these
-//   rows test FE1's wiring only (the ask text, the call, the answers).
+// - Wireframe v2.3 screen 8: one plain confirm, "Undo this import?" with the
+//   item-count sentence and the button "Undo {n} items"; Cancel sends nothing.
 // - Date form "10 Dec 2026" (wireframe v2.1 07, FE2's Earlier imports box).
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
@@ -17,11 +16,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { ApiError } from '@/lib/api-error'
 
-const { mockUndo, mockGet, mockFetchAgent, asks } = vi.hoisted(() => ({
+const { mockUndo, mockGet, mockFetchAgent } = vi.hoisted(() => ({
   mockUndo: vi.fn(),
   mockGet: vi.fn(),
   mockFetchAgent: vi.fn(),
-  asks: [] as Array<string | undefined>,
 }))
 
 vi.mock('@/lib/api/packages', async (importOriginal) => ({
@@ -36,22 +34,6 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   invalidateAfterAgentCreate: vi.fn(),
 }))
 
-vi.mock('../ImportPasswordPrompt', () => ({
-  useImportPassword: <T,>(opts: {
-    apply: (token: string | undefined) => Promise<T>
-    onApplied: (r: T) => void
-    onFailed: (e: unknown) => void
-    ask?: string
-  }) => {
-    asks.push(opts.ask)
-    return {
-      start: () => {
-        void opts.apply('tok').then(opts.onApplied, opts.onFailed)
-      },
-      prompt: null,
-    }
-  },
-}))
 
 import { ImportResultWithUndo, UNDO_READBACK_TEXT } from '../ImportResultUndo'
 import { undoConfirmText, undoUntilText } from '../itemRowsText'
@@ -107,13 +89,18 @@ function renderIt(r: PackageImportResult = result()) {
 
 const undoButton = () => screen.getByRole('button', { name: 'Undo this import' })
 
+// Undo this import, then the one confirm (wireframe v2.3 screen 8; the fixture has 3 items).
+function startUndo() {
+  fireEvent.click(undoButton())
+  fireEvent.click(screen.getByRole('button', { name: 'Undo 3 items' }))
+}
+
 beforeEach(() => {
   mockUndo.mockReset()
   mockGet.mockReset()
   mockFetchAgent.mockReset()
   mockFetchAgent.mockReturnValue(new Promise(() => {}))
   onUndone.mockReset()
-  asks.length = 0
 })
 
 describe('The date line uses the wireframe form', () => {
@@ -123,14 +110,17 @@ describe('The date line uses the wireframe form', () => {
 })
 
 describe('Undo this import from the Result (B8R-22, B8R-27)', () => {
-  it('asks with the item count, sends one undo with the token and shows the outcome', async () => {
+  it('confirms with the item count, sends one undo with no token and shows the outcome', async () => {
     mockUndo.mockResolvedValue(undone())
     renderIt()
-    expect(asks.at(-1)).toBe(undoConfirmText(3))
-    fireEvent.click(undoButton())
+    startUndo()
+    expect(screen.getByRole('alertdialog', { name: 'Undo this import?' })).toBeInTheDocument()
+    expect(screen.getByText(undoConfirmText(3))).toBeInTheDocument()
+    expect(screen.queryByLabelText(/password/i)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo 3 items' }))
     expect(await screen.findByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
     expect(mockUndo).toHaveBeenCalledTimes(1)
-    expect(mockUndo).toHaveBeenCalledWith('S1', 'tok')
+    expect(mockUndo.mock.calls[0]).toEqual(['S1'])
     expect(onUndone).toHaveBeenCalledTimes(1)
     expect(mockGet).not.toHaveBeenCalled()
   })
@@ -142,7 +132,7 @@ describe('Undo this import from the Result (B8R-22, B8R-27)', () => {
   ])('a %i %s refusal shows its text on the Result, nothing is read back or resent', async (status, code, text) => {
     mockUndo.mockRejectedValue(new ApiError(status, 'server text', { code }))
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(text)).toBeInTheDocument()
     expect(mockUndo).toHaveBeenCalledTimes(1)
     expect(mockGet).not.toHaveBeenCalled()
@@ -152,10 +142,21 @@ describe('Undo this import from the Result (B8R-22, B8R-27)', () => {
   it('500 import_rollback_incomplete shows the clean-up text and Undo is no longer offered', async () => {
     mockUndo.mockRejectedValue(new ApiError(500, 'server text', { code: 'import_rollback_incomplete' }))
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(packageErrorText.import_rollback_incomplete)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo this import' })).toBeNull()
     expect(mockGet).not.toHaveBeenCalled()
+  })
+})
+
+describe('Cancel on the confirm sends nothing (wireframe v2.3 screen 8)', () => {
+  it('Cancel closes the confirm; no undo is sent and Undo is still offered', () => {
+    renderIt()
+    fireEvent.click(undoButton())
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(mockUndo).not.toHaveBeenCalled()
+    expect(undoButton()).toBeInTheDocument()
   })
 })
 
@@ -163,7 +164,7 @@ describe('A plain 500 on a person undo (CA ruling 45, 2d876f6)', () => {
   it('a 500 without a code: nothing changed, the not-undone text, Undo still offered, nothing read back', async () => {
     mockUndo.mockRejectedValue(new ApiError(500, 'server text', {}))
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(UNDO_READBACK_TEXT.notUndone)).toBeInTheDocument()
     expect(undoButton()).toBeInTheDocument()
     expect(mockGet).not.toHaveBeenCalled()
@@ -179,7 +180,7 @@ describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () =>
     lost()
     mockGet.mockResolvedValue({ state: 'undone' })
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(UNDO_READBACK_TEXT.undone)).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Import undone' })).toBeInTheDocument()
     expect(mockGet).toHaveBeenCalledWith('S1')
@@ -191,7 +192,7 @@ describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () =>
     lost()
     mockGet.mockResolvedValue({ state: 'committed', undo_until: UNTIL })
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(UNDO_READBACK_TEXT.notUndone)).toBeInTheDocument()
     expect(undoButton()).toBeInTheDocument()
     expect(mockUndo).toHaveBeenCalledTimes(1)
@@ -202,7 +203,7 @@ describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () =>
     lost()
     mockGet.mockResolvedValue({ state: 'expired' })
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(importErrorText.import_not_found)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo this import' })).toBeNull()
   })
@@ -211,7 +212,7 @@ describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () =>
     lost()
     mockGet.mockResolvedValueOnce({ state: 'applying' }).mockResolvedValueOnce({ state: 'undone' })
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(UNDO_READBACK_TEXT.running)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo this import' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: UNDO_READBACK_TEXT.checkAgain }))
@@ -224,7 +225,7 @@ describe('A lost undo answer is read back, never resent (B8R-16, B8R-22)', () =>
     lost()
     mockGet.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce({ state: 'committed', undo_until: UNTIL })
     renderIt()
-    fireEvent.click(undoButton())
+    startUndo()
     expect(await screen.findByText(UNDO_READBACK_TEXT.lost)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Undo this import' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: UNDO_READBACK_TEXT.checkAgain }))

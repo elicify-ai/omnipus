@@ -519,10 +519,10 @@ export async function replanPackageImport(stagingId: string, body: PackageImport
  * "Undo this import" (Q128): no body, a fresh single-use password token.
  * Never resent; a lost answer is read back with getPackageImport.
  */
-export async function undoPackageImport(stagingId: string, reauthToken: string): Promise<PackageImportUndoResult> {
+export async function undoPackageImport(stagingId: string, reauthToken?: string): Promise<PackageImportUndoResult> {
   return request<PackageImportUndoResult>(
     `/packages/import/${encodeURIComponent(stagingId)}/undo`,
-    { method: 'POST', headers: { [REAUTH_HEADER]: reauthToken } },
+    { method: 'POST', headers: { [REAUTH_HEADER]: reauthToken ?? '' } },
     PackageImportUndoResultSchema as ZodType<PackageImportUndoResult>,
     undefined,
     NO_REPLAY,

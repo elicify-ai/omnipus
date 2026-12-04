@@ -41,18 +41,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
   useNavigate: () => navigateSpy,
 }))
 
-vi.mock('../ImportPasswordPrompt', () => ({
-  useImportPassword: <T,>(opts: {
-    apply: (token: string | undefined) => Promise<T>
-    onApplied: (r: T) => void
-    onFailed: (e: unknown) => void
-  }) => ({
-    start: () => {
-      void opts.apply('tok').then(opts.onApplied, opts.onFailed)
-    },
-    prompt: null,
-  }),
-}))
 
 import { APPLY_READBACK_TEXT, ImportApplyReadback } from '../ImportApplyReadback'
 import { ImportConfirmStep } from '../ImportConfirmStep'

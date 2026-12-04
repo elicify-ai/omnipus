@@ -43,18 +43,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
   useNavigate: () => navigateSpy,
 }))
 
-vi.mock('../ImportPasswordPrompt', () => ({
-  useImportPassword: <T,>(opts: {
-    apply: (token: string | undefined) => Promise<T>
-    onApplied: (r: T) => void
-    onFailed: (e: unknown) => void
-  }) => ({
-    start: () => {
-      void opts.apply('tok').then(opts.onApplied, opts.onFailed)
-    },
-    prompt: null,
-  }),
-}))
 
 // The catalogued Select driven through its accessibility contract (the repo's
 // Radix-select test precedent, ImportConfirmStep.test.tsx): options are always
@@ -189,11 +177,11 @@ describe('A row with several matches asks which one to update', () => {
     await waitFor(() => expect(importButton).toBeEnabled())
     fireEvent.click(importButton)
     await waitFor(() => expect(mockApply).toHaveBeenCalledTimes(1))
-    expect(mockApply).toHaveBeenCalledWith(
+    // No password step and no token (CA ruling 55).
+    expect(mockApply.mock.calls[0]).toEqual([
       'S1',
       { mode: 'replace', workspace_id: 'ws-1', plan_digest: 'c'.repeat(64), decisions: [decision] },
-      'tok',
-    )
+    ])
   })
 
   it('Add as new sends the decision {ref, action: add} with no target', async () => {

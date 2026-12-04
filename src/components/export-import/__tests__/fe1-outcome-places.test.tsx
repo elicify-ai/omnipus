@@ -10,8 +10,8 @@
 // - b1-spec "Import · Outcome unknown": Open Team for the chosen workspace and
 //   Start over (kept; the base does not remove it).
 //
-// packages.ts is mocked at its edge (replan and apply); FE2's password hook is
-// a stand-in that confirms at once with token "tok".
+// packages.ts is mocked at its edge (replan and apply). No password step
+// (CA ruling 55): Replace applies at once.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -39,18 +39,6 @@ vi.mock('@tanstack/react-router', async (importOriginal) => ({
   useNavigate: () => navigateSpy,
 }))
 
-vi.mock('../ImportPasswordPrompt', () => ({
-  useImportPassword: <T,>(opts: {
-    apply: (token: string | undefined) => Promise<T>
-    onApplied: (r: T) => void
-    onFailed: (e: unknown) => void
-  }) => ({
-    start: () => {
-      void opts.apply('tok').then(opts.onApplied, opts.onFailed)
-    },
-    prompt: null,
-  }),
-}))
 
 import { ImportConfirmStep } from '../ImportConfirmStep'
 import { IMPORT_RECORD_KEY, readImportRecord, writeImportRecord } from '../importRecord'
