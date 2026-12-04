@@ -47,7 +47,7 @@ curl -sSL https://raw.githubusercontent.com/elicify-ai/omnipus/main/scripts/inst
 curl -sSL https://raw.githubusercontent.com/elicify-ai/omnipus/main/scripts/install.sh | sh -s -- --without-pdf-renderer
 ```
 
-Word, Excel and PowerPoint previews are drawn by the built-in browser and do not need LibreOffice; LibreOffice is used only if a release switches a format back to the older conversion, and in this version none is. Page images of PDF files need the PDF renderer; without it, agents still get the PDF or its text but no page images. Running the installer again follows your latest choice: a component you leave out is removed if an earlier run installed it. On Linux, a LibreOffice you install yourself can be registered only from a folder inside Omnipus's own folder (for the default install folder, `/usr/local/share/omnipus`). Details are in [documents.md](documents.md).
+Word, Excel and PowerPoint files open in the Library in your own browser, and an agent's page images of them are drawn by the built-in browser. Neither needs LibreOffice; LibreOffice is used only if a release switches a format back to the older conversion, and in this version none is. Page images of PDF files need the PDF renderer; without it, agents still get the PDF or its text but no page images. Running the installer again follows your latest choice: a component you leave out is removed if an earlier run installed it. On Linux, a LibreOffice you install yourself can be registered only from a folder inside Omnipus's own folder (for the default install folder, `/usr/local/share/omnipus`). Details are in [documents.md](documents.md).
 
 Docker:
 

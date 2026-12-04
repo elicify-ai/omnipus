@@ -77,7 +77,8 @@ the model catalog:
 | Sees images, but does not read PDFs or the PDF is too large | Images of the requested pages, with a note when the PDF was too large |
 | Reads text only, or the pages could not be made into images | For a PDF, the text of the requested pages; for an Office file, the whole document's text. At most 4 MiB either way, with the reason |
 
-**Word, Excel and PowerPoint files are drawn by the built-in browser.** For a
+**An agent's pictures of Word, Excel and PowerPoint files are drawn by the
+built-in browser.** (In the Library, your own browser draws them.) For a
 `.docx`, `.xlsx` or `.pptx` file, `preview_document` does not convert the file
 with LibreOffice. The built-in browser draws it instead. The built-in browser
 is a Chrome that Omnipus finds the same way as for the agent's browser tools,
@@ -228,7 +229,9 @@ a copy yourself.
 - **PDF files** need nothing extra to reach the model. Page images need the PDF
   renderer component. Without it the agent gets the PDF or its text, and the
   result says `page images unavailable: PDF renderer not installed`.
-- **Office files** are drawn by the built-in browser and need no LibreOffice.
+- **Office files** open in the Library in your own browser, and an agent's
+  page images of them are drawn by the built-in browser. Neither needs
+  LibreOffice.
   LibreOffice 26.8 is used only for a switched-back format. Register
   an installed copy with `omnipus office register <folder>` (on macOS the
   folder is `LibreOffice.app`); `omnipus office unregister` removes it. For a
