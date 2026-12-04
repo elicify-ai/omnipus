@@ -752,7 +752,7 @@ func commitConfigUpdate(path string, change func(m map[string]any) error, opts .
 	res, err := config.UpdateConfigFile(path, change, opts...)
 	if err != nil {
 		if res.Committed {
-			slog.Error("rest: config.json was saved, but an error followed the save",
+			logsafeError("rest: config.json was saved, but an error followed the save",
 				"path", path, "error", err)
 			return res.Bytes, nil
 		}
@@ -1198,7 +1198,7 @@ func (a *restAPI) updateConfig(w http.ResponseWriter, r *http.Request) {
 		if writeProgramsProtected(w, err) {
 			return
 		}
-		slog.Error("rest: save config", "error", err)
+		logsafeError("rest: save config", "error", err)
 		jsonServerFailure(w, http.StatusInternalServerError, "could not save config", err)
 		return
 	}
@@ -1232,7 +1232,7 @@ func (a *restAPI) rotateGatewayToken(w http.ResponseWriter, r *http.Request) {
 		gw["token"] = newToken
 		return nil
 	}); err != nil {
-		slog.Error("rest: save config for token rotation", "error", err)
+		logsafeError("rest: save config for token rotation", "error", err)
 		if writeRequestRefusal(w, err) {
 			return
 		}
