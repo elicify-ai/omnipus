@@ -127,6 +127,13 @@ type HomeGuard struct {
 	// the turn that the acting agent may not read or run this turn (C-25).
 	// Filled only by tools.ResolveTurnFSPolicy.
 	ProjectSkillGates []ProjectSkillGate
+
+	// InstalledSkillGates are the granted installed skill folders the acting
+	// agent may not use this turn (V-6), with the sentence that names the
+	// setting. They widen and narrow nothing: the folders are already outside
+	// SkillFolders; a refusal the predicate made uses the sentence
+	// (InstalledSkillGateFor). Filled only by tools.ResolveTurnFSPolicy.
+	InstalledSkillGates []ProjectSkillGate
 }
 
 // FSPolicy is the effective, fully-resolved filesystem policy for one agent
