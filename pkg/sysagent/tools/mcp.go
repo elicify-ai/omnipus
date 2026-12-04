@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -199,6 +200,13 @@ func (mat *mcpAddToolExecute) validateInput() (*tools.ToolResult, bool) {
 	}
 	if err := validateID(mat.name); err != nil {
 		return tools.ErrorResult(errorJSON("INVALID_INPUT", "invalid server name: "+err.Error(), "")), true
+	}
+	// Same rule as the gateway's validateEntityID, which the MCP server REST
+	// routes (patch, delete, tools) apply to the name: a name with a control
+	// character could be created here but never be managed there.
+	if strings.IndexFunc(mat.name, unicode.IsControl) >= 0 {
+		return tools.ErrorResult(errorJSON("INVALID_INPUT",
+			"invalid server name: it must not contain control characters such as a line break or tab", "")), true
 	}
 	if raw, supplied := mat.args["env_refs"]; supplied {
 		var err error
