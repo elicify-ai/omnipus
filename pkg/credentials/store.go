@@ -63,6 +63,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 	"golang.org/x/crypto/hkdf"
@@ -103,6 +104,11 @@ var ErrStoreLocked = errors.New(
 // A *EntryAuthError unwraps to it, so a caller that only knows this sentinel
 // still classifies every tag failure the way it always did.
 var ErrWrongKey = errors.New("credentials: decryption failed — wrong master key?")
+
+// ErrInvalidName is returned by Set when a credential name is not valid UTF-8.
+// Such a name is refused before anything is written, so the stored file stays
+// unchanged.
+var ErrInvalidName = errors.New("credentials: credential name is not valid UTF-8")
 
 // EntryAuthError reports that one stored entry failed AES-GCM authentication.
 //
@@ -383,6 +389,9 @@ func (s *Store) Set(name, value string) error {
 	defer s.mu.Unlock()
 	if s.key == nil {
 		return ErrStoreLocked
+	}
+	if !utf8.ValidString(name) {
+		return ErrInvalidName
 	}
 
 	return s.transact(func(sf *storeFile) error {
