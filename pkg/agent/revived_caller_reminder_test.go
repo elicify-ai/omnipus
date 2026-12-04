@@ -6,10 +6,10 @@ package agent
 // Accepted answer_request and discard end that debt. The two real nil-hook
 // callers are exercised here; only the model boundary is scripted.
 //
-// CA addenda 2026-12-04 20:10Z / 20:17Z specify Stop for a peer request:
-// zero reminder envelopes while stopped, no revival, still answerable, then
-// real redelivery and one reminder after an unanswered human Resume. The main
-// connector discards only its own redirect instruction, not the peer request.
+// CA addenda 2026-12-04 20:10Z / 20:17Z, clarified by 3c44e75: Stop sends
+// zero reminders and leaves the peer answerable. After Resume, a pre-Stop
+// delivery stays visible in history; an unanswered turn owes one reminder.
+// The connector discards only its own instruction, not the peer request.
 // No reminder-versus-disposition ordering is specified, so none is asserted.
 
 import (
@@ -360,78 +360,77 @@ func (h *l4ReminderFixture) assertFreshRedeliveryAfterResume(t *testing.T) {
 	r1AwaitProvider(t, h.p, 2)
 	require.Len(t, h.p.Requests(), 3, "instrument: the human Resume actually ran")
 
-	// Accept either documented delivery form: direct fresh input, or the real
-	// held wake. Looking across ALL old model history would falsely pass for
-	// the original pre-Stop delivery, so inspect only the latest user input.
-	wake, got := addrDrainInbound(t, h.f.bus)
-	if !got {
-		l4AssertFreshPeerInput(t, h.p, 2, h.requestID)
-		h.finish(t, 2)
-	} else {
-		require.Equal(t, h.sessionID, wake.SessionID)
-		require.Equal(t, h.requestID, wake.TranscriptEntryID, "CA 20:10Z: Resume republishes the held peer request, not the connector instruction")
-		require.Contains(t, wake.Content, h.requestID)
-		require.Contains(t, wake.Content, l4PeerQuestion)
-		require.Equal(t, "1", wake.Metadata[ownerWakeMetadataKey])
-		require.Empty(t, wake.Metadata[requestReminderMetadataKey], "redelivery is not a turn-end reminder")
-		require.False(t, reviveInboundIsHumanTurn(wake))
-		// With no message pump in this fixture, consume the actual publication
-		// through a real worker after the human turn; never synthesize the wake
-		// or fake its delivery mark. This is the documented queued delivery form.
-		h.finish(t, 2)
-		scope, _, routed := h.f.al.resolveSteeringTarget(wake)
-		require.True(t, routed)
-		worker := newSessionWorker(scope, h.f.al, func() {})
-		workerDone := make(chan struct{})
-		t.Cleanup(func() {
-			h.p.openAll()
-			worker.cancel()
-			select {
-			case <-workerDone:
-			case <-time.After(10 * time.Second):
-				t.Error("L4 redelivery worker did not join")
-			}
-		})
-		go func() {
-			defer close(workerDone)
-			worker.processTurn(context.Background(), wake)
-		}()
-		r1AwaitProvider(t, h.p, 3)
-		l4AssertFreshPeerInput(t, h.p, 3, h.requestID)
-		h.p.open(3)
-		select {
-		case <-workerDone:
-		case <-time.After(10 * time.Second):
-			t.Fatal("L4 redelivery worker did not finish")
+	// CA 3c44e75: this request was delivered BEFORE Stop. Its original
+	// conversation entry suffices; no new held-request delivery is required.
+	// Join first, then inspect every post-Resume provider call, not only call 3.
+	h.finish(t, 2)
+	l4AssertFreshPeerInput(t, h.p, 2, h.requestID)
+	var reminders []bus.InboundMessage
+	for {
+		message, got := addrDrainInbound(t, h.f.bus)
+		if !got {
+			break
 		}
-		await1931Requests(t, h.f.al)
+		assert.Equal(t, "1", message.Metadata[requestReminderMetadataKey], "CA 3c44e75: an already-delivered request must not be republished as fresh input")
+		if message.Metadata[requestReminderMetadataKey] == "1" {
+			reminders = append(reminders, message)
+		}
 	}
-	reminders := l4DrainReminders(h.f.bus)
-	t.Logf("Resume trace: caller=%s actual_republished_peer_wake=%v model_calls=%d post_resume_reminders=%d", h.caller, got, len(h.p.Requests()), len(reminders))
-	require.Len(t, reminders, 1, "L4 %s: CA 20:10Z requires exactly one reminder after the resumed peer request ends unanswered", h.caller)
-	l4AssertReminder(t, reminders[0], h.sessionID, h.requestID)
+	t.Logf("Resume trace: caller=%s model_calls=%d post_resume_reminders=%d", h.caller, len(h.p.Requests()), len(reminders))
+	assert.Len(t, reminders, 1, "L4 %s: CA 3c44e75 requires exactly one reminder after the resumed peer request ends unanswered", h.caller)
+	for _, reminder := range reminders {
+		l4AssertReminder(t, reminder, h.sessionID, h.requestID)
+	}
 	capture, err := h.f.al.RequestLedger().Resolve(h.sessionID, addressing.Pair{WorkspaceID: addrWS, AgentID: addrReceiver}, h.requestID)
-	require.NoError(t, err)
-	require.True(t, capture.Delivered, "the fresh model-visible delivery must also be durable")
+	require.NoError(t, err, "CA 3c44e75: the unanswered request remains answerable after Resume")
+	require.Equal(t, h.requestID, capture.RequestID)
+	require.False(t, capture.Discarded, "CA 3c44e75: Stop and Resume must not discard the delivered request")
 	_, open := h.f.al.pendingRequests.Load(h.requestID)
 	require.True(t, open, "the unanswered resumed request is still open")
+
+	// End the resumed turn UNANSWERED before probing the independent accepted
+	// answer path. A known reminder-count RED must not hide this positive check.
+	msg := tools.NewMessageTool()
+	msg.SetReplyRouter(h.f.r)
+	ctx := tools.WithAgentID(tools.WithWorkspaceID(context.Background(), addrWS), addrReceiver)
+	ctx = tools.WithTranscriptSessionID(ctx, h.sessionID)
+	res := tools.NewAnswerRequestTool(msg).Execute(ctx, map[string]any{"request_id": h.requestID, "text": "The resumed L4 budget is forty."})
+	require.False(t, res.IsError, "CA 3c44e75: answer_request must accept the same pre-Stop id after Resume: %s", res.ForLLM)
+	wake, got := addrDrainInbound(t, h.f.bus)
+	require.True(t, got, "the accepted post-Resume answer wakes the real asker")
+	require.Equal(t, h.askerSession, wake.SessionID)
+	require.Contains(t, wake.Content, h.requestID)
+	require.Contains(t, wake.Content, "The resumed L4 budget is forty.")
+	require.Equal(t, "1", wake.Metadata[ownerWakeMetadataKey])
+	require.Empty(t, wake.Metadata[requestReminderMetadataKey], "the post-Resume answer is not a request reminder")
+	_, stillOpen := h.f.al.pendingRequests.Load(h.requestID)
+	require.False(t, stillOpen, "only the accepted post-Resume answer settles the peer request")
+	t.Logf("Resume answer: caller=%s accepted=true asker_woken=true pending=false", h.caller)
 }
 
 func l4AssertFreshPeerInput(t *testing.T, p *r1CompletionProvider, index int, requestID string) {
 	t.Helper()
 	calls := p.Requests()
-	require.Len(t, calls, index+1)
-	messages := calls[index]
-	conversation := requireConversationBeforeVolatileTail(t, messages)
-	require.True(t, messages[len(messages)-1].Volatile, "instrument: exclude only the tagged final clock tail")
-	// FR-007's clock follows the current input. Select only the immediately
-	// preceding conversational message; never search older user history.
-	latestUser := conversation[len(conversation)-1]
-	require.Equal(t, "user", latestUser.Role, "instrument: this post-Resume call ends with its current user input")
-	require.False(t, latestUser.Volatile, "instrument: the selected current input is not a request-only note")
-	t.Logf("Fresh peer input probe: call=%d input_index=%d role=%s volatile=%v content=%q", index+1, len(conversation)-1, latestUser.Role, latestUser.Volatile, latestUser.Content)
-	// Keep these exact value checks nonfatal so this same RED also measures
-	// the post-Resume reminder debt; any missing redelivery still fails it.
-	assert.Contains(t, latestUser.Content, requestID, "L4: CA 20:10Z requires fresh peer redelivery after Resume, not its old history")
-	assert.Contains(t, latestUser.Content, l4PeerQuestion, "the freshly redelivered input must carry the peer request's body")
+	require.Greater(t, len(calls), index, "instrument: at least one post-Resume model call actually ran")
+	// Historical helper name retained. CA 3c44e75 permits the original delivered
+	// request anywhere in EACH post-Resume call's conversation, not its clock.
+	for callIndex := index; callIndex < len(calls); callIndex++ {
+		messages := calls[callIndex]
+		conversation := requireConversationBeforeVolatileTail(t, messages)
+		require.True(t, messages[len(messages)-1].Volatile, "instrument: exclude only the tagged final clock tail")
+		if callIndex == index {
+			latestUser := conversation[len(conversation)-1]
+			require.Equal(t, "user", latestUser.Role, "instrument: the first post-Resume call ends with its human input")
+			require.False(t, latestUser.Volatile, "instrument: the resumed conversation is not a request-only note")
+		}
+		var visible string
+		for _, message := range conversation {
+			if message.Role != "system" && !message.Volatile {
+				visible += message.Content + "\n"
+			}
+		}
+		idVisible := assert.Contains(t, visible, requestID, "CA 3c44e75: the post-Resume conversation must retain the delivered request id")
+		bodyVisible := assert.Contains(t, visible, l4PeerQuestion, "CA 3c44e75: the post-Resume conversation must retain the peer request body")
+		t.Logf("Resume conversation: call=%d id_visible=%v body_visible=%v volatile_tail_excluded=true", callIndex+1, idVisible, bodyVisible)
+	}
 }
