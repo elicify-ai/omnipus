@@ -2950,6 +2950,7 @@ type PackageImportUndoneDetails = {
   staging_id: string;
   removed_with_work?: Array<PackageImportRemovedAgent> | undefined;
   leftovers?: Array<string> | undefined;
+  leftover_count?: number | undefined;
   failed_step?: string | undefined;
   agent_id?: string | undefined;
   removed_items?: Array<PackageItemRow> | undefined;
@@ -2983,6 +2984,8 @@ type PackageImportUndoResult = {
       }>
     | undefined;
   removed_items: Array<PackageItemRow>;
+  leftovers?: Array<string> | undefined;
+  leftover_count?: number | undefined;
   kept_items: Array<{
     ref: string;
     kind: string;
@@ -3001,7 +3004,13 @@ type PackageImportUndoResult = {
   }>;
 };
 type PackageImportState = {
-  state: "staging" | "applying" | "committed" | "undone" | "expired";
+  state:
+    | "staging"
+    | "applying"
+    | "committed"
+    | "undone"
+    | "partly_undone"
+    | "expired";
   result?: PackageImportResult | undefined;
   undo_until?: string | undefined;
 };
@@ -3012,7 +3021,7 @@ type PackageImportSummary = {
   id: string;
   imported_at: string;
   undo_until: string;
-  state: "applying" | "committed" | "undone";
+  state: "applying" | "committed" | "undone" | "partly_undone" | "expired";
   counts: {};
 };
 type OperationResult = {
@@ -6440,7 +6449,13 @@ export const PackageImportSummary: z.ZodType<PackageImportSummary> = z.object({
   id: z.string(),
   imported_at: z.string().datetime({ offset: true }),
   undo_until: z.string().datetime({ offset: true }),
-  state: z.enum(["applying", "committed", "undone"]),
+  state: z.enum([
+    "applying",
+    "committed",
+    "undone",
+    "partly_undone",
+    "expired",
+  ]),
   counts: z.record(z.number().int().gte(0)),
 });
 export const PackageImportList: z.ZodType<PackageImportList> = z.object({
@@ -6484,7 +6499,14 @@ export const PackageImportResult: z.ZodType<PackageImportResult> = z.object({
     .optional(),
 });
 export const PackageImportState: z.ZodType<PackageImportState> = z.object({
-  state: z.enum(["staging", "applying", "committed", "undone", "expired"]),
+  state: z.enum([
+    "staging",
+    "applying",
+    "committed",
+    "undone",
+    "partly_undone",
+    "expired",
+  ]),
   result: PackageImportResult.optional(),
   undo_until: z.string().datetime({ offset: true }).optional(),
 });
@@ -6519,6 +6541,8 @@ export const PackageImportUndoResult: z.ZodType<PackageImportUndoResult> =
       )
       .optional(),
     removed_items: z.array(PackageItemRow),
+    leftovers: z.array(z.string()).max(50).optional(),
+    leftover_count: z.number().int().gte(0).optional(),
     kept_items: z.array(
       z.object({
         ref: z.string(),
@@ -9257,7 +9281,8 @@ export const PackageImportUndoneDetails: z.ZodType<PackageImportUndoneDetails> =
     .object({
       staging_id: z.string(),
       removed_with_work: z.array(PackageImportRemovedAgent).optional(),
-      leftovers: z.array(z.string()).optional(),
+      leftovers: z.array(z.string()).max(50).optional(),
+      leftover_count: z.number().int().gte(0).optional(),
       failed_step: z.string().optional(),
       agent_id: z.string().optional(),
       removed_items: z.array(PackageItemRow).optional(),

@@ -8104,11 +8104,12 @@ func (e PackageImportResultMode) Valid() bool {
 
 // Defines values for PackageImportStateState.
 const (
-	PackageImportStateStateApplying  PackageImportStateState = "applying"
-	PackageImportStateStateCommitted PackageImportStateState = "committed"
-	PackageImportStateStateExpired   PackageImportStateState = "expired"
-	PackageImportStateStateStaging   PackageImportStateState = "staging"
-	PackageImportStateStateUndone    PackageImportStateState = "undone"
+	PackageImportStateStateApplying     PackageImportStateState = "applying"
+	PackageImportStateStateCommitted    PackageImportStateState = "committed"
+	PackageImportStateStateExpired      PackageImportStateState = "expired"
+	PackageImportStateStatePartlyUndone PackageImportStateState = "partly_undone"
+	PackageImportStateStateStaging      PackageImportStateState = "staging"
+	PackageImportStateStateUndone       PackageImportStateState = "undone"
 )
 
 // Valid indicates whether the value is a known member of the PackageImportStateState enum.
@@ -8119,6 +8120,8 @@ func (e PackageImportStateState) Valid() bool {
 	case PackageImportStateStateCommitted:
 		return true
 	case PackageImportStateStateExpired:
+		return true
+	case PackageImportStateStatePartlyUndone:
 		return true
 	case PackageImportStateStateStaging:
 		return true
@@ -8131,9 +8134,11 @@ func (e PackageImportStateState) Valid() bool {
 
 // Defines values for PackageImportSummaryState.
 const (
-	PackageImportSummaryStateApplying  PackageImportSummaryState = "applying"
-	PackageImportSummaryStateCommitted PackageImportSummaryState = "committed"
-	PackageImportSummaryStateUndone    PackageImportSummaryState = "undone"
+	PackageImportSummaryStateApplying     PackageImportSummaryState = "applying"
+	PackageImportSummaryStateCommitted    PackageImportSummaryState = "committed"
+	PackageImportSummaryStateExpired      PackageImportSummaryState = "expired"
+	PackageImportSummaryStatePartlyUndone PackageImportSummaryState = "partly_undone"
+	PackageImportSummaryStateUndone       PackageImportSummaryState = "undone"
 )
 
 // Valid indicates whether the value is a known member of the PackageImportSummaryState enum.
@@ -8142,6 +8147,10 @@ func (e PackageImportSummaryState) Valid() bool {
 	case PackageImportSummaryStateApplying:
 		return true
 	case PackageImportSummaryStateCommitted:
+		return true
+	case PackageImportSummaryStateExpired:
+		return true
+	case PackageImportSummaryStatePartlyUndone:
 		return true
 	case PackageImportSummaryStateUndone:
 		return true
@@ -24236,14 +24245,14 @@ type PackageImportState struct {
 	// Result Response of POST /api/v1/packages/import/{staging_id}/apply (200): the import is committed. activation "active" means the live agent list confirmed the new agent; "pending" means it is stored and complete but the live list has not confirmed it yet (restart the gateway, or wait and check the agent list). A pending activation is never a partial import (FR-036, FR-041).
 	Result *PackageImportResult `json:"result,omitempty"`
 
-	// State staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. expired: committed, but older than the 7 days Undo is offered.
+	// State staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
 	State PackageImportStateState `json:"state"`
 
 	// UndoUntil Until when "Undo this import" is offered (committed imports only).
 	UndoUntil *time.Time `json:"undo_until,omitempty"`
 }
 
-// PackageImportStateState staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. expired: committed, but older than the 7 days Undo is offered.
+// PackageImportStateState staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
 type PackageImportStateState string
 
 // PackageImportSummary One import in GET /api/v1/packages/imports. The full result is read with GET /api/v1/packages/import/{id}; Undo is POST /api/v1/packages/import/{id}/undo.
@@ -24257,14 +24266,14 @@ type PackageImportSummary struct {
 	// ImportedAt When the import was committed.
 	ImportedAt time.Time `json:"imported_at"`
 
-	// State Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+	// State Same meaning as PackageImportState.state, derived the same way by the server. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished. partly_undone (CA ruling 80): "Undo this import" ran but kept at least one item that changed after the import. expired (CA ruling 81): committed, but the current time is at or after undo_until, so Undo is closed (CA ruling 79). The screen shows this state and never decides from its own clock. Undo is offered only while the state is committed.
 	State PackageImportSummaryState `json:"state"`
 
 	// UndoUntil Until when "Undo this import" is offered (7 days after imported_at).
 	UndoUntil time.Time `json:"undo_until"`
 }
 
-// PackageImportSummaryState Same meaning as PackageImportState.state. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished.
+// PackageImportSummaryState Same meaning as PackageImportState.state, derived the same way by the server. applying: an undo of this import is running. committed: done, Undo is offered. undone: "Undo this import" finished. partly_undone (CA ruling 80): "Undo this import" ran but kept at least one item that changed after the import. expired (CA ruling 81): committed, but the current time is at or after undo_until, so Undo is closed (CA ruling 79). The screen shows this state and never decides from its own clock. Undo is offered only while the state is committed.
 type PackageImportSummaryState string
 
 // PackageImportUndoResult Response of POST /api/v1/packages/import/{staging_id}/undo (200), the one "Undo this import" of founder answer Q128 (3 Dec 2026). It undoes the whole import with the same steps as the automatic undo, newest first: every item the import added is removed and every item it replaced or merged into is put back. An item changed after the import is kept and listed in kept_items. There is no per-item undo. Undo is offered for 7 days after the import (founder Q139).
@@ -24289,6 +24298,12 @@ type PackageImportUndoResult struct {
 		// TargetId The item's ID on this install.
 		TargetId *string `json:"target_id,omitempty"`
 	} `json:"kept_items"`
+
+	// LeftoverCount CA ruling 80. The full number of leftovers (leftovers lists at most 50; the screen shows "and N more"). Set whenever leftovers is set.
+	LeftoverCount *int `json:"leftover_count,omitempty"`
+
+	// Leftovers Optional (CA ruling 78). Things the undo kept on purpose, in the same string format as PackageImportUndoneDetails.leftovers: unverified_addition:<ref>/<path> (a file the import may have added whose ownership could not be proven; <path> is relative to the item's folder with "/" separators, never a host path) and unverified_item:<ref> (an item the import may have changed but cannot prove it did). A ref never contains "/", so the entry splits at the first "/" after the code prefix (CA ruling 80). Names, never content. At most 50 entries (CA ruling 80); leftover_count gives the full number.
+	Leftovers *[]string `json:"leftovers,omitempty"`
 
 	// RemovedItems Every item the undo removed or put back, newest first (action removed or restore).
 	RemovedItems []PackageItemRow `json:"removed_items"`
@@ -24315,7 +24330,7 @@ type PackageImportUndoResult struct {
 // PackageImportUndoResultKeptItemsReason Why the item was kept. changed_since_import: changed, or has data created, after the import. changed_during_undo: changed while the undo was running. holds_changed_item: it holds the item named in holds, which changed. final_state_not_recorded: the import's final state was not recorded. removal_interrupted: removal was interrupted, the rest is kept. too_many_parts: too many parts to check (more than 5,000 in the item or 20,000 in the import), so it is kept. no_change_check: this kind of item cannot be checked for changes, so it is kept. unverified_item: the import may have changed it but cannot prove it; it is kept as it is and may now be the imported version.
 type PackageImportUndoResultKeptItemsReason string
 
-// PackageImportUndoneDetails details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+// PackageImportUndoneDetails details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means the undo finished; its leftovers can only name unverified_addition and unverified_item entries, which are kept on purpose (CA ruling 78). import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
 type PackageImportUndoneDetails struct {
 	// AgentId The new ID of the agent the failure is about, when it is about one.
 	AgentId *string `json:"agent_id,omitempty"`
@@ -24329,7 +24344,10 @@ type PackageImportUndoneDetails struct {
 	// FailedStep import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, remove for an agent that was already published, or the kind whose undo failed (skill, connector, memory, workspace, work_files, knowledge, edges, restore; failed_ref names the item).
 	FailedStep *string `json:"failed_step,omitempty"`
 
-	// Leftovers import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref> (a merge addition whose ownership could not be proven; kept), unverified_item:<ref> (an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version) or before_image_missing:<ref> (names, never values).
+	// LeftoverCount CA ruling 80. The full number of leftovers on import_rolled_back and import_rollback_incomplete (leftovers lists at most 50). Set whenever leftovers is set.
+	LeftoverCount *int `json:"leftover_count,omitempty"`
+
+	// Leftovers What could not be removed or was kept on purpose. On import_rollback_incomplete: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref> or before_image_missing:<ref> (names, never values). On import_rolled_back (CA ruling 78): only unverified_addition and unverified_item entries, which never make the undo incomplete. unverified_addition:<ref>/<path>: a file the import may have added whose ownership could not be proven, so it is kept; <path> is relative to the item's folder with "/" separators, never a host path. unverified_item:<ref>: an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version. A ref never contains "/", so an entry splits at the first "/" after the code prefix (CA ruling 80). At most 50 entries (CA ruling 80); leftover_count gives the full number.
 	Leftovers *[]string `json:"leftovers,omitempty"`
 
 	// Reason Why the import was undone (step_failed, changed_since_preview, target_changed).
@@ -34127,6 +34145,14 @@ func (a *PackageImportUndoneDetails) UnmarshalJSON(b []byte) error {
 		delete(object, "failed_step")
 	}
 
+	if raw, found := object["leftover_count"]; found {
+		err = json.Unmarshal(raw, &a.LeftoverCount)
+		if err != nil {
+			return fmt.Errorf("error reading 'leftover_count': %w", err)
+		}
+		delete(object, "leftover_count")
+	}
+
 	if raw, found := object["leftovers"]; found {
 		err = json.Unmarshal(raw, &a.Leftovers)
 		if err != nil {
@@ -34211,6 +34237,13 @@ func (a PackageImportUndoneDetails) MarshalJSON() ([]byte, error) {
 		object["failed_step"], err = json.Marshal(a.FailedStep)
 		if err != nil {
 			return nil, fmt.Errorf("error marshaling 'failed_step': %w", err)
+		}
+	}
+
+	if a.LeftoverCount != nil {
+		object["leftover_count"], err = json.Marshal(a.LeftoverCount)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'leftover_count': %w", err)
 		}
 	}
 

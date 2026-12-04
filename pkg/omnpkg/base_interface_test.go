@@ -561,8 +561,22 @@ func checkGeneratedGo(t *testing.T) {
 	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "removed_items", "failed_ref", "reason",
 		"deferred") // I34, L-R
 	requireMembers(t, "PackageImportState", reflect.TypeOf(gen.PackageImportState{}), "state", "result", "undo_until") // I33 readback
-	for _, st := range []string{"staging", "applying", "committed", "undone", "expired"} {
+	// CA ruling 77 (decisions/2026-12-03-ca-1094-b3-b5-rulings.md, coordination
+	// repo): partly_undone is a readback state.
+	for _, st := range []string{"staging", "applying", "committed", "undone", "partly_undone", "expired"} {
 		require.True(t, gen.PackageImportStateState(st).Valid(), "I33 readback state %s", st)
+	}
+	// CA ruling 78 (same file): the person's Undo answers leftovers, as the
+	// automatic undo's details do.
+	requireMembers(t, "PackageImportUndoResult", undo, "leftovers")
+	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "leftovers")
+	// CA ruling 80 (same file): leftovers capped at 50 with the full number
+	// beside it on both answers; the summary list carries partly_undone, and
+	// CA ruling 81 adds expired, with the same meaning as the readback state.
+	requireMembers(t, "PackageImportUndoResult", undo, "leftover_count")
+	requireMembers(t, "PackageImportUndoneDetails", reflect.TypeOf(gen.PackageImportUndoneDetails{}), "leftover_count")
+	for _, st := range []string{"applying", "committed", "undone", "partly_undone", "expired"} {
+		require.True(t, gen.PackageImportSummaryState(st).Valid(), "rulings 80/81: summary state %s", st)
 	}
 	requireMembers(t, "PackageImportUndoResult.kept_items", member(t, undo, "kept_items"), "holds")
 	// CA ruling 70 (decisions/2026-12-03-ca-1094-b3-b5-rulings.md, coordination
@@ -658,6 +672,35 @@ func checkGeneratedTS(t *testing.T) {
 	// CA ruling 70: the apply result names audit_off among its warning codes,
 	// and the Undo result carries a warnings list.
 	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "warnings")
+	// CA rulings 77 and 78 (same rulings file).
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "leftovers")
+	require.Contains(t, tsBlock(t, src, "PackageImportState"), `"partly_undone"`, "ruling 77: partly_undone in the readback states")
+	require.Contains(t, tsBlock(t, src, "PackageImportUndoneDetails"), "unverified_addition:<ref>/<path>", "ruling 78: leftover names the item and the room path")
+	require.Contains(t, tsBlock(t, src, "PackageImportUndoResult"), "unverified_addition:<ref>/<path>", "ruling 78: same leftover format on the person's Undo")
+	// CA rulings 80 and 81 (same rulings file).
+	requireTSMembers(t, tsBlock(t, src, "PackageImportUndoResult"), "PackageImportUndoResult", "leftover_count")
+	for _, block := range []string{"PackageImportUndoResult", "PackageImportUndoneDetails"} {
+		b := tsBlock(t, src, block)
+		require.Contains(t, b, `A ref never contains "/"`, "ruling 80: %s documents the split at the first /", block)
+		require.Contains(t, b, "leftover_count", "ruling 80: %s has the full number", block)
+	}
+	// The TS types carry no maxItems; the generated Zod schema does.
+	zraw, err := os.ReadFile(filepath.Join(repoRoot(t), "src", "lib", "api", "generated", "schemas.ts"))
+	require.NoError(t, err)
+	zsrc := string(zraw)
+	for _, name := range []string{"PackageImportUndoResult", "PackageImportUndoneDetails"} {
+		head := "export const " + name + ": "
+		i := strings.Index(zsrc, head)
+		require.GreaterOrEqual(t, i, 0, "generated Zod has no schema %s", name)
+		body := zsrc[i+len(head):]
+		if j := strings.Index(body, "export const "); j >= 0 {
+			body = body[:j]
+		}
+		require.Contains(t, body, "leftovers: z.array(z.string()).max(50)", "ruling 80: %s caps leftovers at 50", name)
+	}
+	for _, st := range []string{`"partly_undone"`, `"expired"`} {
+		require.Contains(t, tsBlock(t, src, "PackageImportSummary"), st, "rulings 80/81: summary state %s", st)
+	}
 	require.Contains(t, tsBlock(t, src, "PackageImportResult"), "audit_off", "ruling 70: audit_off in the apply warning codes")
 	// CA ruling 68 point 3 (same rulings file): the screen may leave out one
 	// owned part, so the plan request says so.
