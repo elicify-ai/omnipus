@@ -254,11 +254,20 @@ func workspaceElement(h Host, id string, st workspace.ExportState, p workspace.E
 	if err != nil {
 		return ManifestElement{}, nil, err
 	}
-	files := []BundleFile{workspaceCaptureBytes(h, base+workspaceRecordName, record, 0o644)}
-	if st.Instructions != "" {
-		files = append(files, workspaceCaptureBytes(h, base+workspaceInstrName, []byte(st.Instructions), 0o644))
+	var files []BundleFile
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{{workspaceRecordName, record}, {workspaceInstrName, []byte(st.Instructions)}, {workspaceLinesName, linesJSON}} {
+		if f.name == workspaceInstrName && st.Instructions == "" {
+			continue // D6-3: AGENT.md is absent when the instructions are empty
+		}
+		bf, err := workspaceCaptureBytes(h, base+f.name, f.data, 0o644)
+		if err != nil {
+			return ManifestElement{}, nil, err
+		}
+		files = append(files, bf)
 	}
-	files = append(files, workspaceCaptureBytes(h, base+workspaceLinesName, linesJSON, 0o644))
 
 	el := ManifestElement{
 		Type: ElementTypeWorkspace, Schema: workspaceElementSchema, SourceID: id,
@@ -352,14 +361,14 @@ func (workspaceKind) Check(el ManifestElement, m *Manifest, payload PayloadSourc
 		return invalidElement(el, "field", "description")
 	}
 	bundled := bundledAgents(m)
-	if err := checkBuiltinMembers(el, rec); err != nil {
+	if err = checkBuiltinMembers(el, rec); err != nil {
 		return err
 	}
-	if err := workspace.ValidateMemberConfigs(rec.CoreTeam, rec.MemberConfigs, bundleIsWorker(payload, bundled)); err != nil {
+	if err = workspace.ValidateMemberConfigs(rec.CoreTeam, rec.MemberConfigs, bundleIsWorker(payload, bundled)); err != nil {
 		return invalidElement(el, "member_configs", err.Error())
 	}
 	if _, ok := payload.Size(base + workspaceInstrName); ok {
-		if _, err := readCapped(payload, base+workspaceInstrName, workspaceInstrMaxBytes, false); err != nil {
+		if _, err = readCapped(payload, base+workspaceInstrName, workspaceInstrMaxBytes, false); err != nil {
 			return err
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"context"
 	"io/fs"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -241,7 +242,7 @@ func (workFilesKind) Check(el ManifestElement, m *Manifest, _ PayloadSource) err
 	}
 	prefix := workspacesPrefix + ws + "/work/"
 	for _, f := range el.Files {
-		if !strings.HasPrefix(f, prefix) {
+		if !strings.HasPrefix(f, prefix) || !workCarriable(strings.TrimPrefix(f, prefix)) {
 			return invalidElement(el, "path", f)
 		}
 		if ok, reason := SafePackagePath(f); !ok {
@@ -268,15 +269,60 @@ func checkOwnedPrefix(el ManifestElement, m *Manifest) (string, error) {
 	return "", invalidElement(el, InvalidReasonOwnerPrefix, "owner not in bundle")
 }
 
-// The import side (D6-10 to D6-13) is the next step of the lane.
-func (workFilesKind) Plan(context.Context, Host, []ManifestElement, PayloadSource, bool) (KindPlan, error) {
-	return KindPlan{}, newErr(CodeNotBuilt)
+// Plan plans one phase-10 item per element: it follows its owner workspace
+// (add into a new one, merge into an existing one), never matched alone
+// (B6R table, D6-10).
+func (workFilesKind) Plan(_ context.Context, h Host, els []ManifestElement, _ PayloadSource, _ bool) (KindPlan, error) {
+	var kp KindPlan
+	for _, el := range els {
+		ws, _, _ := splitOwned(el.SourceID)
+		set := workSet{files: elementWorkFiles(el.Files, workspacesPrefix+ws+"/work/", "")}
+		it, row, err := planWorkItem(h, el, set, ItemRow{
+			KindLabel: "work files", Name: el.Name, FileCount: len(set.files),
+			Counts: map[string]int{"files": len(set.files)},
+		})
+		if err != nil {
+			return KindPlan{}, err
+		}
+		kp.Items = append(kp.Items, it)
+		kp.Rows = append(kp.Rows, row)
+	}
+	return kp, nil
 }
-func (workFilesKind) Write(context.Context, Host, *JournalItem, PayloadSource) error {
-	return newErr(CodeNotBuilt)
+
+// elementWorkFiles lists the files of an element under prefix, rel to work/
+// (relBase joined in front), sorted.
+func elementWorkFiles(files []string, prefix, relBase string) []workFile {
+	var out []workFile
+	for _, p := range files {
+		if rest, ok := strings.CutPrefix(p, prefix); ok && rest != "" {
+			out = append(out, workFile{rel: path.Join(relBase, rest), pkg: p})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].rel < out[j].rel })
+	return out
 }
+
+// Write creates the element's files under the target's work/ (D6-10, W5).
+func (workFilesKind) Write(ctx context.Context, h Host, it *JournalItem, payload PayloadSource) error {
+	ws, _, _ := splitOwned(strings.TrimPrefix(it.Ref, ElementTypeWorkFiles+":"))
+	set := workSet{files: workFilesUnder(payload, workspacesPrefix+ws+"/work/", "")}
+	return writeWorkItem(ctx, h, it, set, payload)
+}
+
 func (workFilesKind) Publish(context.Context, Host, *JournalItem) error { return nil }
-func (workFilesKind) Undo(context.Context, Host, JournalItem) error     { return newErr(CodeNotBuilt) }
-func (workFilesKind) Present(context.Context, Host, JournalItem) (bool, error) {
-	return false, newErr(CodeNotBuilt)
+
+// Undo removes only what the item's done receipts name (D6-12, B6R-05).
+func (workFilesKind) Undo(_ context.Context, h Host, it JournalItem) error {
+	return undoWorkItem(h, it)
+}
+
+// Present is the item state after the last done chunk (D6-13).
+func (workFilesKind) Present(_ context.Context, _ Host, it JournalItem) (bool, error) {
+	return presentWorkItem(it), nil
+}
+
+// Changed is the person-undo footprint of the item: its done files (I30).
+func (workFilesKind) Changed(_ context.Context, h Host, it JournalItem) (bool, string, UndoParts, error) {
+	return changedWorkItem(h, it)
 }

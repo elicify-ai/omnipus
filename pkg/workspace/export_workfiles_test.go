@@ -172,6 +172,16 @@ func TestB6ListWorkFiles_SubBehindLinkRefused(t *testing.T) {
 	}
 }
 
+// A sub-folder path whose component is a file is refused, never listed.
+func TestB6ListWorkFiles_SubThatIsAFileRefused(t *testing.T) {
+	home := t.TempDir()
+	b6Write(t, filepath.Join(WorkDir(home, "ws1"), "notes.txt"), "x")
+	tree, err := ListWorkFiles("ws1", "notes.txt", (&b6Reader{home: home}).list)
+	if !errors.Is(err, ErrWorkTreeUnreadable) {
+		t.Fatalf("err = %v, tree = %+v; want ErrWorkTreeUnreadable", err, tree)
+	}
+}
+
 // CA ruling 17:30Z: work/.omnipus is never walked; each runtime folder under
 // .omnipus/env is one runtime entry; a sub-folder walk into it is refused.
 func TestB6ListWorkFiles_RuntimesNotWalked(t *testing.T) {
@@ -185,7 +195,7 @@ func TestB6ListWorkFiles_RuntimesNotWalked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var files []string
+	files := make([]string, 0, len(tree.Files))
 	for _, f := range tree.Files {
 		files = append(files, f.Path)
 	}

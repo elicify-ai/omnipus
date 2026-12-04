@@ -232,6 +232,9 @@ func TestB6CaptureForExport_Refusals(t *testing.T) {
 		if !errors.Is(err, ErrInstructionsUnreadable) {
 			t.Fatalf("err = %v, want ErrInstructionsUnreadable", err)
 		}
+		if !errors.Is(err, errTestLink) {
+			t.Fatalf("err = %v: the reader's own reason (link) is lost; the export refusal classifies by it", err)
+		}
 		if strings.Contains(got.Instructions, "CANARY_VAULT") {
 			t.Fatal("link target content leaked into the capture")
 		}

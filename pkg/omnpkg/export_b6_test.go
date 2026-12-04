@@ -14,7 +14,7 @@ type B6Capture struct {
 	ReadMeta    func(h Host, rel string) ([]byte, error)
 	ListDir     func(h Host, rel string) ([]fs.DirEntry, error)
 	CaptureFile func(h Host, rel, pkgPath string, mode int64) (BundleFile, error)
-	Bytes       func(h Host, pkgPath string, data []byte, mode int64) BundleFile
+	Bytes       func(h Host, pkgPath string, data []byte, mode int64) (BundleFile, error)
 }
 
 // SetB6CaptureForTest installs c for the test and restores the previous

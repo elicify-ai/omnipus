@@ -59,8 +59,8 @@ func b6NoFollow(t *testing.T) omnpkg.B6Capture {
 			}
 			return exampleCapture(pkgPath, raw, mode), nil
 		},
-		Bytes: func(_ omnpkg.Host, pkgPath string, data []byte, mode int64) omnpkg.BundleFile {
-			return exampleCapture(pkgPath, data, mode)
+		Bytes: func(_ omnpkg.Host, pkgPath string, data []byte, mode int64) (omnpkg.BundleFile, error) {
+			return exampleCapture(pkgPath, data, mode), nil
 		},
 	}
 }
@@ -152,7 +152,8 @@ func TestB6WorkspaceCollect_ExcludedMemberAndBuiltin(t *testing.T) {
 	assert.Equal(t, []any{"jim"}, rec["builtin_members"])
 	assert.NotContains(t, rec, "owner")
 	assert.NotContains(t, rec, "id")
-	mc := rec["member_configs"].(map[string]any)
+	mc, ok := rec["member_configs"].(map[string]any)
+	require.True(t, ok)
 	assert.Contains(t, mc, "lead")
 	assert.NotContains(t, mc, "writer", "settings of an excluded member are dropped")
 
@@ -217,7 +218,7 @@ func TestB6WorkspaceDependencies_CustomMembersOnce(t *testing.T) {
 	k, _ := omnpkg.KindOf(omnpkg.ElementTypeWorkspace)
 	deps, err := k.Dependencies(h, []omnpkg.ElementRef{{Type: omnpkg.ElementTypeWorkspace, ID: "ws1"}, {Type: omnpkg.ElementTypeWorkspace, ID: "ws2"}})
 	require.NoError(t, err)
-	var ids []string
+	ids := make([]string, 0, len(deps))
 	for _, d := range deps {
 		assert.Equal(t, omnpkg.ElementTypeAgent, d.Type)
 		ids = append(ids, d.ID)

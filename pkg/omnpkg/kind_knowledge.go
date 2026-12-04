@@ -10,7 +10,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
+	"path"
 	"strconv"
 	"strings"
 
@@ -176,7 +178,11 @@ func (knowledgeKind) Collect(ctx context.Context, h Host, refs []ElementRef) (Ki
 			Type: ElementTypeKnowledge, Schema: 1, SourceID: ref.ID, Name: folder,
 			Ref: ElementTypeKnowledge + ":" + ref.ID, Owner: ElementTypeWorkspace + ":" + ws,
 		}
-		files := []BundleFile{workspaceCaptureBytes(h, workspacesPrefix+ws+"/kb/"+strconv.Itoa(n)+".json", desc, 0o644)}
+		descFile, err := workspaceCaptureBytes(h, workspacesPrefix+ws+"/kb/"+strconv.Itoa(n)+".json", desc, 0o644)
+		if err != nil {
+			return KindCapture{}, err
+		}
+		files := []BundleFile{descFile}
 		notes := 0
 		if !workFilesSelected(h, ws) {
 			sub := folder
@@ -234,7 +240,7 @@ func (knowledgeKind) Check(el ManifestElement, m *Manifest, payload PayloadSourc
 				return invalidElement(el, "path", f)
 			}
 			descPath = f
-		case strings.HasPrefix(f, notesPrefix):
+		case strings.HasPrefix(f, notesPrefix) && workCarriable(strings.TrimPrefix(f, workspacesPrefix+ws+"/work/")):
 		default:
 			return invalidElement(el, "path", f)
 		}
@@ -283,15 +289,114 @@ func validMarkers(markers []string) bool {
 	return true
 }
 
-// The import side (D6-10 to D6-13) is the next step of the lane.
-func (knowledgeKind) Plan(context.Context, Host, []ManifestElement, PayloadSource, bool) (KindPlan, error) {
-	return KindPlan{}, newErr(CodeNotBuilt)
+// kbDirs are the folders a knowledge base item creates: its folder (not for
+// the work-folder root) and each marker folder in it (D6-3, F07).
+func kbDirs(folder string, markers []string) []string {
+	var dirs []string
+	base := ""
+	if folder != knowledgeRootFolder {
+		dirs, base = append(dirs, folder), folder
+	}
+	for _, m := range markers {
+		dirs = append(dirs, path.Join(base, m))
+	}
+	return dirs
 }
-func (knowledgeKind) Write(context.Context, Host, *JournalItem, PayloadSource) error {
-	return newErr(CodeNotBuilt)
+
+// kbNotesPrefix is the bundle prefix of a base's notes and the rel base of
+// those notes under work/.
+func kbNotesPrefix(ws, folder string) (prefix, relBase string) {
+	prefix = workspacesPrefix + ws + "/work/"
+	if folder != knowledgeRootFolder {
+		return prefix + folder + "/", folder
+	}
+	return prefix, ""
 }
+
+// Plan plans one phase-10 item per knowledge base: folder, markers and the
+// notes the element carries; it follows its owner like work_files.
+func (knowledgeKind) Plan(_ context.Context, h Host, els []ManifestElement, payload PayloadSource, _ bool) (KindPlan, error) {
+	var kp KindPlan
+	for _, el := range els {
+		ws, folder, ok := splitOwned(el.SourceID)
+		if !ok {
+			return KindPlan{}, invalidElement(el, InvalidReasonOwnerPrefix, el.SourceID)
+		}
+		desc, err := kbDescriptorOf(payload, ws, folder)
+		if err != nil {
+			return KindPlan{}, err
+		}
+		prefix, relBase := kbNotesPrefix(ws, folder)
+		set := workSet{dirs: kbDirs(folder, desc.Markers), files: elementWorkFiles(el.Files, prefix, relBase)}
+		it, row, err := planWorkItem(h, el, set, ItemRow{
+			KindLabel: "knowledge base", Name: el.Name, FileCount: len(set.files),
+			Counts: map[string]int{"notes": len(set.files)},
+		})
+		if err != nil {
+			return KindPlan{}, err
+		}
+		kp.Items = append(kp.Items, it)
+		kp.Rows = append(kp.Rows, row)
+	}
+	return kp, nil
+}
+
+// kbDescriptorOf finds the kb/<n>.json of base folder in workspace ws.
+func kbDescriptorOf(payload PayloadSource, ws, folder string) (kbDescriptor, error) {
+	prefix := workspacesPrefix + ws + "/kb/"
+	for _, p := range payload.Paths() {
+		rest, ok := strings.CutPrefix(p, prefix)
+		if !ok || strings.Contains(rest, "/") || !strings.HasSuffix(rest, ".json") {
+			continue
+		}
+		raw, err := readCapped(payload, p, workspaceMetaMaxBytes, true)
+		if err != nil {
+			return kbDescriptor{}, err
+		}
+		d, err := decodeKB(raw)
+		if err == nil && d.Folder == folder && validMarkers(d.Markers) {
+			return d, nil
+		}
+	}
+	return kbDescriptor{}, newErr(CodeInvalidElement, "type", ElementTypeKnowledge, "element", ws+"/"+folder, "reason", InvalidReasonMarker)
+}
+
+// Write creates the folder, the markers and, when the element carries them,
+// the notes (D6-10, W5). Which set was planned is told by the item's
+// Fingerprint: the notes travel with the knowledge element only when
+// work_files of the same workspace is not in the bundle (D6-3), and then
+// they are the payload's files under the base's folder.
+func (knowledgeKind) Write(ctx context.Context, h Host, it *JournalItem, payload PayloadSource) error {
+	ws, folder, ok := splitOwned(strings.TrimPrefix(it.Ref, ElementTypeKnowledge+":"))
+	if !ok {
+		return fmt.Errorf("omnpkg: %s: not a knowledge ref", it.Ref)
+	}
+	desc, err := kbDescriptorOf(payload, ws, folder)
+	if err != nil {
+		return err
+	}
+	prefix, relBase := kbNotesPrefix(ws, folder)
+	set := workSet{dirs: kbDirs(folder, desc.Markers), files: workFilesUnder(payload, prefix, relBase)}
+	if set.fingerprint() != it.Fingerprint {
+		set.files = nil // the notes are work_files' (or the payload is not the planned one: refused in writeWorkItem)
+	}
+	return writeWorkItem(ctx, h, it, set, payload)
+}
+
 func (knowledgeKind) Publish(context.Context, Host, *JournalItem) error { return nil }
-func (knowledgeKind) Undo(context.Context, Host, JournalItem) error     { return newErr(CodeNotBuilt) }
-func (knowledgeKind) Present(context.Context, Host, JournalItem) (bool, error) {
-	return false, newErr(CodeNotBuilt)
+
+// Undo removes only what the item's done receipts name; marker folders only
+// when empty (D6-12, B6R table).
+func (knowledgeKind) Undo(_ context.Context, h Host, it JournalItem) error {
+	return undoWorkItem(h, it)
+}
+
+// Present is the item state after the last done chunk (D6-13).
+func (knowledgeKind) Present(_ context.Context, _ Host, it JournalItem) (bool, error) {
+	return presentWorkItem(it), nil
+}
+
+// Changed is the person-undo footprint of the item: its done notes (I30).
+func (knowledgeKind) Changed(_ context.Context, h Host, it JournalItem) (bool, string, UndoParts, error) {
+	return changedWorkItem(h, it)
 }
