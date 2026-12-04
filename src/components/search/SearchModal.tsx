@@ -503,7 +503,7 @@ export function SearchModal() {
             </div>
           )}
           {droppedNotice && (
-            <Callout variant="info" icon={false} data-testid="deleted-chat-queue-notice" className="mx-[var(--space-3)] mb-[var(--space-2)]">
+            <Callout variant="info" icon={false} data-testid="deleted-chat-queue-notice" className="mx-[var(--space-3)] mb-[var(--space-2)] w-auto">
               <CalloutDescription>{droppedNotice}</CalloutDescription>
             </Callout>
           )}
