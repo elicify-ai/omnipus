@@ -100,12 +100,6 @@ beforeAll(async () => {
   LoginScreen = (mod.Route as unknown as { component: React.ComponentType }).component
 })
 
-function fillAndClick(): void {
-  fireEvent.change(screen.getByLabelText(/username/i), { target: { value: 'bob' } })
-  fireEvent.change(document.getElementById('login-password')!, { target: { value: 'pw' } })
-  fireEvent.click(screen.getByRole('button', { name: /sign in/i }))
-}
-
 async function loadAuthStore() {
   const { useAuthStore } = await import('@/store/auth')
   return useAuthStore
