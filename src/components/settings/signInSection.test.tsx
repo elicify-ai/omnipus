@@ -26,10 +26,12 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { act, render, screen, cleanup, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { createRouter, createMemoryHistory, RouterProvider } from '@tanstack/react-router'
+import { createHashHistory, createRouter, RouterProvider } from '@tanstack/react-router'
 import userEvent from '@testing-library/user-event'
+import { ApiError } from '@/lib/api-error'
+import { validateToken } from '@/lib/api'
 import { routeTree } from '@/routeTree.gen'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -156,13 +158,23 @@ function serveList(rows: Row[]) {
   ])
 }
 
+// The app is hash-routed in production (authLogout's redirect is
+// `window.location.hash = '/login'`), so the harness uses the real hash
+// history — the uatU1.navigation pattern — instead of a memory history that
+// would never see the redirect (FR-097/D-17 row 12 drive it).
+const originalLocation = window.location.href
+const histories: ReturnType<typeof createHashHistory>[] = []
+
 async function openSignInSection() {
-  const router = createRouter({
-    routeTree,
-    history: createMemoryHistory({ initialEntries: ['/settings?tab=signin'] }),
-  })
+  window.history.replaceState({}, '', '/#/settings?tab=signin')
+  const history = createHashHistory()
+  histories.push(history)
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  })
+  const router = createRouter({ routeTree, history })
+  await act(async () => {
+    await router.load()
   })
   render(
     <QueryClientProvider client={client}>
@@ -187,7 +199,26 @@ async function expectRows(rows: Row[]) {
   }
 }
 
+// The End flow is two steps by design (spec "UI Screens and States" S2,
+// FR-074): pressing "End Safari on iPadOS" opens the ConfirmDialog ("End
+// this browser's sign-in?"), and CONFIRMING — the "End sign-in" button —
+// is the moment the request fires ("the person confirms <action>", D-17's
+// Given/When). Same shape for the bulk action: the list button reads
+// "Sign out other browsers…", the confirm button "Sign out other browsers".
+async function confirmEndSafari() {
+  await userEvent.click(await screen.findByRole('button', { name: 'End Safari on iPadOS' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+}
+
+async function confirmSignOutOthers() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign out other browsers…' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign out other browsers' }))
+}
+
 beforeEach(() => {
+  // Row 12 points the shared module mock's validateToken at a 401; every
+  // other row (and the route guard) must see the default valid answer again.
+  vi.mocked(validateToken).mockImplementation(async () => ({}))
   window.localStorage.setItem('omnipus_auth_username', 'signin-section-tester')
   // The double-submit CSRF cookie (plain HTTP name) for the real wrapper.
   document.cookie = 'csrf=section-test-csrf; path=/'
@@ -215,6 +246,8 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals()
   cleanup()
+  histories.splice(0).forEach((h) => h.destroy())
+  window.history.replaceState({}, '', originalLocation)
 })
 
 describe('Sign-in section — the list', () => {
@@ -259,7 +292,7 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     ])
     await openSignInSection()
     await expectRows(rows)
-    await userEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    await confirmEndSafari()
     expect(
       await screen.findByText('Safari on iPadOS is signed out.', {}, { timeout: 5000 }),
       'D-17 row 1: the exact live-region text',
@@ -271,16 +304,17 @@ describe('Sign-in section — outcome notices (D-17)', () => {
   })
 
   it('D-17 row 2: a 404 End announces the already-signed-out text', async () => {
-    serveList([chromeRow(), safariRow()])
-    // Re-script: the End answers 404 browser_session_not_found; the reload
-    // drops Safari.
+    // The End answers 404 browser_session_not_found; the reload drops Safari.
+    let listReads = 0
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
         return jsonResponse({ error: 'browser session not found', code: 'browser_session_not_found' }, 404)
       }
       if (url.includes('/api/v1/auth/browser-sessions')) {
-        return listAnswer([chromeRow()])
+        listReads++
+        // First read lists both; the reload (after the 404) drops Safari.
+        return listAnswer(listReads === 1 ? [chromeRow(), safariRow()] : [chromeRow()])
       }
       // Anything unexpected falls through here. The shell's known side queries
       // are mocked schema-valid at the @/lib/api boundary above; this fallback
@@ -290,7 +324,8 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
-    await userEvent.click(await screen.findByRole('button', { name: 'End Safari on iPadOS' }))
+    await expectRows([chromeRow(), safariRow()])
+    await confirmEndSafari()
     expect(
       await screen.findByText('That browser was already signed out.', {}, { timeout: 5000 }),
       'D-17 row 2: the exact live-region text',
@@ -298,13 +333,18 @@ describe('Sign-in section — outcome notices (D-17)', () => {
   })
 
   it('D-17 row 3: the uncoded failed-save 500 announces the error-answer text and reloads', async () => {
+    let listReads = 0
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
         return jsonResponse({ error: 'Signed out, but the change could not be saved' }, 500)
       }
       if (url.includes('/api/v1/auth/browser-sessions')) {
-        return listAnswer([chromeRow()])
+        listReads++
+        // First read lists both; the reload shows the current state (Safari
+        // gone — the spec's "refused in memory" is the server's answer next
+        // time).
+        return listAnswer(listReads === 1 ? [chromeRow(), safariRow()] : [chromeRow()])
       }
       // Anything unexpected falls through here. The shell's known side queries
       // are mocked schema-valid at the @/lib/api boundary above; this fallback
@@ -314,7 +354,8 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
-    await userEvent.click(await screen.findByRole('button', { name: 'End Safari on iPadOS' }))
+    await expectRows([chromeRow(), safariRow()])
+    await confirmEndSafari()
     expect(
       await screen.findByText(
         'Ending Safari on iPadOS answered with an error. The list below shows the current state.',
@@ -328,7 +369,6 @@ describe('Sign-in section — outcome notices (D-17)', () => {
   })
 
   it('D-17 row 5: a network failure announces the no-answer text and refreshes the list', async () => {
-    let first = true
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
@@ -337,7 +377,6 @@ describe('Sign-in section — outcome notices (D-17)', () => {
       if (url.includes('/api/v1/auth/browser-sessions')) {
         // The first read lists both; the refresh still lists both (the
         // server refused nothing — the End never arrived).
-        void first
         return listAnswer([chromeRow(), safariRow()])
       }
       // Anything unexpected falls through here. The shell's known side queries
@@ -348,7 +387,8 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
-    await userEvent.click(await screen.findByRole('button', { name: 'End Safari on iPadOS' }))
+    await expectRows([chromeRow(), safariRow()])
+    await confirmEndSafari()
     expect(
       await screen.findByText(
         'No answer was received for ending Safari on iPadOS. The list below has been refreshed.',
@@ -361,44 +401,17 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     expect(screen.getByText('Safari on iPadOS')).toBeInTheDocument()
   })
 
-  it('D-17 rows 6 and 8: Sign out other browsers announces the exact counted and zero texts', async () => {
-    for (const { ended, text } of [
-      { ended: 2, text: '2 other browsers are signed out.' },
-      { ended: 0, text: 'No other browsers were signed in.' },
-    ]) {
-      cleanup()
-      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-        if (url.includes('/api/v1/auth/browser-sessions/sign-out-others')) {
-          return jsonResponse({ ended }, 200)
-        }
-        if (url.includes('/api/v1/auth/browser-sessions')) {
-          return listAnswer([chromeRow(), safariRow()])
-        }
-        // Anything unexpected falls through here. The shell's known side queries
-      // are mocked schema-valid at the @/lib/api boundary above; this fallback
-      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
-      // a transport failure (status 0 flips the gateway-offline state).
-      return jsonResponse({}, 200)
-      })
-      vi.stubGlobal('fetch', fetchMock)
-      await openSignInSection()
-      await userEvent.click(screen.getByRole('button', { name: /sign out other browsers/i }))
-      expect(
-        await screen.findByText(text, {}, { timeout: 5000 }),
-        `D-17 rows 6/8: ended=${ended} announces the exact text`,
-      ).toBeInTheDocument()
-    }
-  })
-
-  it('D-17 row 9: a failed-save 500 on sign-out-others announces its exact text', async () => {
+  it('D-17 row 6: Sign out other browsers announces the exact counted text and keeps only Chrome', async () => {
+    let listReads = 0
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/api/v1/auth/browser-sessions/sign-out-others')) {
-        return jsonResponse({ error: 'Signed out, but the change could not be saved' }, 500)
+        return jsonResponse({ ended: 2 }, 200)
       }
       if (url.includes('/api/v1/auth/browser-sessions')) {
-        return listAnswer([chromeRow()])
+        listReads++
+        // First read lists both; the reload after the bulk end keeps only Chrome.
+        return listAnswer(listReads === 1 ? [chromeRow(), safariRow()] : [chromeRow()])
       }
       // Anything unexpected falls through here. The shell's known side queries
       // are mocked schema-valid at the @/lib/api boundary above; this fallback
@@ -408,7 +421,66 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
-    await userEvent.click(await screen.findByRole('button', { name: /sign out other browsers/i }))
+    await expectRows([chromeRow(), safariRow()])
+    await confirmSignOutOthers()
+    expect(
+      await screen.findByText('2 other browsers are signed out.', {}, { timeout: 5000 }),
+      'D-17 row 6: the exact live-region text',
+    ).toBeInTheDocument()
+    // List after: only Chrome.
+    await waitFor(() => expect(screen.queryByText('Safari on iPadOS')).not.toBeInTheDocument())
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes('sign-out-others'))).toHaveLength(1)
+  })
+
+  it('D-17 row 8: the zero-ended bulk answer announces the exact zero text', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('/api/v1/auth/browser-sessions/sign-out-others')) {
+        return jsonResponse({ ended: 0 }, 200)
+      }
+      if (url.includes('/api/v1/auth/browser-sessions')) {
+        return listAnswer([chromeRow(), safariRow()])
+      }
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await openSignInSection()
+    await expectRows([chromeRow(), safariRow()])
+    await confirmSignOutOthers()
+    expect(
+      await screen.findByText('No other browsers were signed in.', {}, { timeout: 5000 }),
+      'D-17 row 8: the exact live-region text',
+    ).toBeInTheDocument()
+  })
+
+  it('D-17 row 9: a failed-save 500 on sign-out-others announces its exact text', async () => {
+    let listReads = 0
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('/api/v1/auth/browser-sessions/sign-out-others')) {
+        return jsonResponse({ error: 'Signed out, but the change could not be saved' }, 500)
+      }
+      if (url.includes('/api/v1/auth/browser-sessions')) {
+        listReads++
+        // First read lists both (Safari must be there for the bulk button and
+        // the "others" to exist); the reload after the refused bulk keeps only
+        // Chrome (D-17 row 9 list-after).
+        return listAnswer(listReads === 1 ? [chromeRow(), safariRow()] : [chromeRow()])
+      }
+      // Anything unexpected falls through here. The shell's known side queries
+      // are mocked schema-valid at the @/lib/api boundary above; this fallback
+      // answers 200 {} so a surprise URL reads as a schema mismatch, never as
+      // a transport failure (status 0 flips the gateway-offline state).
+      return jsonResponse({}, 200)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await openSignInSection()
+    await expectRows([chromeRow()])
+    await confirmSignOutOthers()
     expect(
       await screen.findByText(
         'Signing out other browsers answered with an error. The list below shows the current state.',
@@ -417,9 +489,24 @@ describe('Sign-in section — outcome notices (D-17)', () => {
       ),
       'D-17 row 9: the exact live-region text',
     ).toBeInTheDocument()
+    // List after: reloaded, only Chrome.
+    await waitFor(() => expect(screen.queryByText('Safari on iPadOS')).not.toBeInTheDocument())
   })
 
-  it('D-17 row 12: a 401 sends the app to the sign-in screen, announcing nothing here', async () => {
+  it('D-17 row 12: a 401 on the action sends the app to the sign-in screen, announcing nothing here', async () => {
+    // FR-097: the refused request's handleAuthError rechecks validity; only an
+    // unauthorized verdict signs out. The module-level validateToken mock
+    // answers success elsewhere, so THIS row points it at a 401 — the recheck
+    // then resolves unauthorized and forceLogout takes the app to sign-in.
+    const api = await import('@/lib/api')
+    ;(api.validateToken as unknown as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      throw await ApiError.fromResponse(
+        new Response(JSON.stringify({ error: 'authentication required' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+    })
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
@@ -436,7 +523,8 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
-    await userEvent.click(await screen.findByRole('button', { name: 'End Safari on iPadOS' }))
+    await expectRows([chromeRow(), safariRow()])
+    await confirmEndSafari()
     // Nothing is announced here; the app goes to the sign-in screen.
     expect(screen.queryByText(/Safari on iPadOS is signed out/)).not.toBeInTheDocument()
     await waitFor(
@@ -448,12 +536,15 @@ describe('Sign-in section — outcome notices (D-17)', () => {
       },
       { timeout: 5000 },
     )
+    // FR-097: no error page in between — the exact strings it forbids.
+    expect(screen.queryByText('Something went wrong loading this page')).not.toBeInTheDocument()
+    expect(screen.queryByText('Failed to load workspace')).not.toBeInTheDocument()
   })
 })
 
 describe('Sign-in section — pending rules', () => {
-  it('a pending action cannot be sent twice', async () => {
-    // The End call never answers: the button stays pending.
+  it('a pending action cannot be sent twice (S4: the request targets Safari, the dialog stays open)', async () => {
+    // The End call never answers: the confirm button stays pending.
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
@@ -470,45 +561,88 @@ describe('Sign-in section — pending rules', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     await openSignInSection()
-    const button = await screen.findByRole('button', { name: 'End Safari on iPadOS' })
-    await userEvent.click(button)
-    await waitFor(() => expect(button).toBeDisabled(), { timeout: 5000 })
-    const callsAfterFirst = fetchMock.mock.calls.length
-    await userEvent.click(button)
-    expect(fetchMock.mock.calls.length).toBe(callsAfterFirst),
-      'a pending action cannot be sent twice: no second End call'
+    await expectRows([chromeRow(), safariRow()])
+    const listButton = await screen.findByRole('button', { name: 'End Safari on iPadOS' })
+    await userEvent.click(listButton)
+    const confirm = await screen.findByRole('button', { name: 'End sign-in' })
+    await userEvent.click(confirm)
+    // Pending: the confirm button shows its pending state (S4 "Ending…").
+    await waitFor(
+      () => expect(screen.getByRole('button', { name: 'Ending…' })).toBeInTheDocument(),
+      { timeout: 5000 },
+    )
+    const endCalls = () =>
+      fetchMock.mock.calls.filter(([u]) =>
+        String(u).includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB'),
+      )
+    expect(endCalls()).toHaveLength(1)
+    // Pressing the confirm button again sends no second request; the dialog
+    // stays open (spec "A pending action cannot be sent twice").
+    await userEvent.click(screen.getByRole('button', { name: 'Ending…' }))
+    expect(endCalls(), 'no second End while pending').toHaveLength(1)
+    expect(
+      screen.getByRole('button', { name: 'Ending…' }),
+      'the dialog stays open while pending',
+    ).toBeInTheDocument()
   })
 
-  it('the 15-second limit: an action with no answer stops waiting, reloads once, and never retries', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true })
-    try {
-      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-        if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
-          return new Promise<Response>(() => {}) // never answers
-        }
-        if (url.includes('/api/v1/auth/browser-sessions')) {
-          return listAnswer([chromeRow(), safariRow()])
-        }
-        // Anything unexpected falls through here. The shell's known side queries
+  it('the 15-second limit: the request is abandoned, the dialog closes, "Checking the list…" shows, one reload, no retry', async () => {
+    // Rendering and the initial load run on real timers; fake timers start
+    // only around the pending action, so the 15-second limit is a controlled
+    // clock (spec "A pending action cannot be sent twice": "When 15 seconds
+    // pass with no answer (controlled clock)"). The reconciliation reload is
+    // HELD by the script until the row has asserted the transient
+    // "Checking the list…" state, then released to show the refreshed list.
+    let listReads = 0
+    let releaseReload: (() => void) | null = null
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url.includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB')) {
+        return new Promise<Response>(() => {}) // never answers
+      }
+      if (url.includes('/api/v1/auth/browser-sessions')) {
+        listReads++
+        if (listReads === 1) return listAnswer([chromeRow(), safariRow()])
+        // The reload after the abandoned action: held while pending.
+        return new Promise<Response>((resolve) => {
+          releaseReload = () => resolve(listAnswer([chromeRow(), safariRow()]))
+        })
+      }
+      // Anything unexpected falls through here. The shell's known side queries
       // are mocked schema-valid at the @/lib/api boundary above; this fallback
       // answers 200 {} so a surprise URL reads as a schema mismatch, never as
       // a transport failure (status 0 flips the gateway-offline state).
       return jsonResponse({}, 200)
-      })
-      vi.stubGlobal('fetch', fetchMock)
-      await openSignInSection()
-      const button = await screen.findByRole('button', { name: 'End Safari on iPadOS' })
-      await userEvent.click(button)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    await openSignInSection()
+    await expectRows([chromeRow(), safariRow()])
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await confirmEndSafari()
       // Advance past the 15-second limit.
       await vi.advanceTimersByTimeAsync(15_500)
+      // The dialog closed; the reload announces itself while held.
+      await waitFor(
+        () =>
+          expect(
+            screen.queryByRole('button', { name: 'End sign-in' }),
+            'the dialog closes at the limit',
+          ).not.toBeInTheDocument(),
+        { timeout: 5000 },
+      )
+      expect(
+        await screen.findByText('Checking the list…', {}, { timeout: 5000 }),
+        'the reconciliation reload announces itself',
+      ).toBeInTheDocument()
+      releaseReload?.()
       expect(
         await screen.findByText(
           'No answer was received for ending Safari on iPadOS. The list below has been refreshed.',
           {},
           { timeout: 5000 },
         ),
-        'the 15-second limit announces the no-answer text',
+        'the 15-second limit announces the no-answer text (D-17 row 5a text)',
       ).toBeInTheDocument()
       // No retry: the End was called exactly once.
       const endCalls = fetchMock.mock.calls.filter(([u]) =>
@@ -516,6 +650,7 @@ describe('Sign-in section — pending rules', () => {
       )
       expect(endCalls).toHaveLength(1, 'no retry after the 15-second limit')
     } finally {
+      releaseReload?.()
       vi.useRealTimers()
     }
   })
@@ -549,7 +684,8 @@ describe('Sign-in section — live region', () => {
       },
     ])
     await openSignInSection()
-    await userEvent.click(await screen.findByRole('button', { name: 'End Safari on iPadOS' }))
+    await expectRows([chromeRow(), safariRow()])
+    await confirmEndSafari()
     await screen.findByText('Safari on iPadOS is signed out.', {}, { timeout: 5000 })
     const carriers = screen
       .getAllByRole('status')
