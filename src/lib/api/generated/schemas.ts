@@ -14376,7 +14376,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/export",
     alias: "exportPackage",
-    description: `Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over 64 MiB is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review&#x27;s plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
+    description: `Packs 1 to 500 user-created agents (each its cleaned record, SOUL.md and, when present, AGENT.md) into one format 2 zstd-compressed tar whose first entry is manifest.json; agents are ordered by name with letter case ignored, then source ID. Built-in agents are refused. Stored credentials, keys, tokens and config.json are never read; SOUL.md and AGENT.md are copied as they are. The bundle is built in full before any byte is sent; a bundle over the bundle size limit (details.limit_bytes) is refused (export_too_large) before the audit entry. A refusal about one agent names it in details.agent_id. Local mode only; refused while developer bypass mode is on. One audit entry per export; if it cannot be written the export is refused and no bytes are sent. Landing 1 (epic #1094): scope agents, pick, workspace or everything; roots and exclude name items of any exportable kind (PackageElementRef), types turns on owned parts (memory, knowledge, files), and exclude always wins over an item pulled in as a dependency. The page sends the review&#x27;s plan_id; when the selection no longer resolves to the reviewed shape the export is refused with 409 plan_stale. The page downloads through GET /packages/export/plan/{plan_id}/file; this operation stays for the command line.
 `,
     requestFormat: "json",
     parameters: [
@@ -14410,7 +14410,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 422,
-        description: `An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over 64 MiB (export_too_large).`,
+        description: `An agent cannot be exported (core_agent_not_exportable, agent_prompt_missing, element_not_creatable, agent_file_unreadable; details.agent_id names it), or the bundle would be over the bundle size limit (export_too_large, details.limit_bytes).`,
         schema: ErrorResponse,
       },
       {
@@ -14588,7 +14588,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
     method: "post",
     path: "/packages/import",
     alias: "uploadPackage",
-    description: `Copies the whole body (at most 64 MiB) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
+    description: `Copies the whole body (at most the upload limit) into a staging folder, then runs every format check (bounded zstd decoding, manifest, checksums, entry paths and types, agent layout) and a dry run of the create rules. Nothing outside the staging folder, staging maintenance and the audit log is changed. The preview is provisional; the staging expires 30 minutes after it became ready. At most 5 stagings are kept at once. Readers accept formats 1, 2 and 3. An element of a kind this install does not import is skipped (skipped_elements, reason type_not_supported) unless it is owned by another element, which refuses the upload (element_type_not_supported); an MCP server list over the limit is refused (too_many_connectors), more elements of one kind than it allows are refused (too_many_elements), and a staged file that no longer matches its manifest size or checksum is refused (payload_changed).
 `,
     requestFormat: "binary",
     parameters: [
@@ -14612,7 +14612,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 413,
-        description: `Body over 64 MiB, or a decoded size limit was passed (package_too_large, details.limit).`,
+        description: `Body over the upload limit, or a decoded size limit was passed (package_too_large, details.limit).`,
         schema: ErrorResponse,
       },
       {
@@ -14907,7 +14907,7 @@ Unlike the message HTML-preview mint, this mint NEVER dials IMAP — the request
       },
       {
         status: 500,
-        description: `The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start.`,
+        description: `The undo could not finish (import_rollback_incomplete; details has the shape of PackageImportUndoneDetails, with leftovers and failed_ref, and deferred true when no undo step could start). It is finished at the next gateway start. A 500 without import_rollback_incomplete means nothing was changed; Undo can be pressed again.`,
         schema: ErrorResponse,
       },
       {

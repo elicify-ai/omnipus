@@ -130,6 +130,19 @@ describe('toItemMessages — warnings to messages (GB-12)', () => {
   it('undefined gives []', () => {
     expect(toItemMessages(undefined)).toEqual([])
   })
+  it('a warning with its own items names every one of them in its one line (lead, 3 Dec)', () => {
+    expect(
+      toItemMessages([
+        { code: 'skill_dropped', ref: 'agent:w', message: 'Some skills are left out.', items: ['pdf', 'web-search'] },
+        { code: 'field_not_carried', message: 'These settings do not travel', items: ['model'] },
+        { code: 'z', message: 'No items here.', items: [] },
+      ]),
+    ).toEqual([
+      { ref: 'agent:w', text: 'Some skills are left out: pdf, web-search.' },
+      { text: 'These settings do not travel: model.' },
+      { text: 'No items here.' },
+    ])
+  })
 })
 
 describe('toSkippedData — skipped_elements to Skipped rows', () => {

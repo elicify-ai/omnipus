@@ -185,6 +185,34 @@ export function outcomeUnknownText(places: OutcomePlace[] | undefined): string {
   return `${OUTCOME_UNKNOWN_LEAD} Check ${joinPlaces(named.map(placeLabel))} to see whether the items arrived.`
 }
 
+function itemsWere(n: number): string {
+  return n === 1 ? '1 item was' : `${n} items were`
+}
+
+/** spec-b8 "Undo window", in the wireframe date form ("10 Dec 2026"; never the wire string). */
+export function undoUntilText(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return `You can undo this import until ${iso}.`
+  const day = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return `You can undo this import until ${day}.`
+}
+
+/** spec-b8 "Undo button / confirm", naming the number of items (B8R-27). */
+export function undoConfirmText(count: number): string {
+  return `This takes back the ${items(count)} this import added or changed. Items you changed since are kept.`
+}
+
+/** spec-b8 "Undo, partly"; with nothing kept only the first sentence. */
+export function undoOutcomeText(putBack: number, kept: string[]): string {
+  const lead = `${itemsWere(putBack)} put back.`
+  if (kept.length === 0) return lead
+  const why =
+    kept.length === 1
+      ? 'it changed after the import or holds something that did'
+      : 'they changed after the import or hold something that did'
+  return `${lead} ${itemsWere(kept.length)} kept because ${why}: ${kept.join(', ')}.`
+}
+
 /** Fixed group headings and state texts. */
 export const ITEM_ROWS_TEXT = {
   leftOut: 'Left out',

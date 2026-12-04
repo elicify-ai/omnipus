@@ -32,19 +32,22 @@ func TestManifest_VersionRules(t *testing.T) {
 		require.NoError(t, err, "the current format_version is accepted (FR-004)")
 	})
 
-	// SC-003: format_version 2 is refused by inspect, verify and upload.
+	// SC-003: the first version above the newest readable one is refused by
+	// inspect, verify and upload. Re-pointed at BE2's format-3 switch
+	// (spec-base I20, BASE-01): the newest readable version is
+	// FormatVersionItems (3), so the refused one is 4.
 	t.Run("format_version 2 refused by inspect", func(t *testing.T) {
-		pkg := manifestWithVersion(t, omnpkg.FormatVersion+1, true)
+		pkg := manifestWithVersion(t, omnpkg.FormatVersionItems+1, true)
 		_, err := omnpkg.Inspect(bytes.NewReader(pkg))
 		wantCode(t, err, omnpkg.CodePackageTooNew)
 	})
 	t.Run("format_version 2 refused by verify", func(t *testing.T) {
-		pkg := manifestWithVersion(t, omnpkg.FormatVersion+1, true)
+		pkg := manifestWithVersion(t, omnpkg.FormatVersionItems+1, true)
 		_, err := omnpkg.Verify(bytes.NewReader(pkg))
 		wantCode(t, err, omnpkg.CodePackageTooNew)
 	})
 	t.Run("format_version 2 refused by upload reader", func(t *testing.T) {
-		pkg := manifestWithVersion(t, omnpkg.FormatVersion+1, true)
+		pkg := manifestWithVersion(t, omnpkg.FormatVersionItems+1, true)
 		_, _, err := omnpkg.ReadPackage(bytes.NewReader(pkg))
 		wantCode(t, err, omnpkg.CodePackageTooNew)
 	})

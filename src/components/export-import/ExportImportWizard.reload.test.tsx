@@ -128,6 +128,9 @@ interface Row {
   // row never configures them, so its contract stays "must never be sent".
   upload?: () => Response | Promise<Response>
   apply?: () => Response | Promise<Response>
+  // #1094 B8R-16: the GET /packages/import/S read-back of a lost Import answer.
+  // Unset, it answers 404 staging_not_found (nothing definite to show).
+  readback?: () => Response | Promise<Response>
 }
 
 // LIVE counters (CHECK F01): the fetch double mutates this object; assertions
@@ -138,10 +141,11 @@ interface Counters {
   apply: number
   other: number
   upload: number
+  readback: number
 }
 
 function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<void> } {
-  const counts: Counters = { cancel: 0, apply: 0, other: 0, upload: 0 }
+  const counts: Counters = { cancel: 0, apply: 0, other: 0, upload: 0, readback: 0 }
   let resolveApplyDispatch: () => void = () => {}
   const applyDispatched = new Promise<void>((resolve) => {
     resolveApplyDispatch = resolve
@@ -162,6 +166,10 @@ function installFetch(row: Row): { counts: Counters; applyDispatched: Promise<vo
         counts.cancel += 1
         if (row.cancelThrows) row.cancelThrows()
         return row.cancel ? row.cancel() : noContent()
+      }
+      if (u.endsWith('/api/v1/packages/import/S') && method === 'GET') {
+        counts.readback += 1
+        return row.readback ? row.readback() : jsonResponse(404, { code: 'staging_not_found' })
       }
       if (u.includes('/apply')) {
         counts.apply += 1
@@ -217,6 +225,7 @@ interface ReloadRow {
   record: Record<string, unknown> | null
   cancel: Row
   cancelCount: number // the EXACT expected count: 0 or 1 (CHECK F01)
+  readbackCount?: number // #1094 B8R-16: the EXACT GET read-backs (default 0)
   assert: () => Promise<void> | void
 }
 
@@ -224,8 +233,12 @@ const RELOAD_NOTICE = 'The page was reloaded. Choose the file again.'
 const LATER_UPLOAD = 'The upload was cancelled. Omnipus will try to remove its temporary files at a later upload.'
 const UNCERTAIN =
   'Omnipus could not confirm what happened to this upload. It may have been imported, for example from another tab. Check the workspace Team before importing again.'
+// #1094 base Part 3 "Outcome unknown" (GB-14) replaces the B1 lost-answer text;
+// these records store no places, so the generic places are named.
 const OUTCOME_UNKNOWN =
-  'The connection dropped before Omnipus answered. The import may have finished: check the workspace Team before importing again.'
+  'The result is not known. Do not import the file again yet. Check Agents, Skills and Workspaces to see whether the items arrived.'
+const OUTCOME_UNKNOWN_PLACES =
+  'The result is not known. Do not import the file again yet. Check the Team of Marketing and Skills to see whether the items arrived.'
 
 // A schema-valid preview body for the upload answer of the fresh-flow rows
 // (validated against the unchanged generated contract, CHECK F02); the expiry
@@ -324,10 +337,12 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       label: 'confirm + apply_sent + S applying: no cancel, Outcome-unknown with Open Team',
       search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
       record: applySentRecord,
-      cancel: { cancel: () => noContent() },
+      cancel: { cancel: () => noContent(), readback: () => jsonResponse(200, { state: 'applying' }) },
       cancelCount: 0,
+      readbackCount: 1,
       assert: async () => {
         expect(await screen.findByText(OUTCOME_UNKNOWN)).toBeInTheDocument()
+        expect(await screen.findByText('The import is still running. Check again in a moment.')).toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
         expect(readRecord()?.phase).toBe('apply_sent')
       },
@@ -338,8 +353,43 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       record: applySentRecord,
       cancel: { cancel: () => jsonResponse(404, { code: 'staging_not_found' }) },
       cancelCount: 0,
+      readbackCount: 1,
       assert: async () => {
         expect(await screen.findByText(OUTCOME_UNKNOWN)).toBeInTheDocument()
+        expect(await screen.findByRole('button', { name: 'Check again' })).toBeInTheDocument()
+      },
+    },
+    {
+      label: 'confirm + apply_sent, GET says committed with its result (#1094 B8R-16): the Result, never resent',
+      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+      record: applySentRecord,
+      cancel: {
+        readback: () =>
+          jsonResponse(200, {
+            state: 'committed',
+            result: { mode: 'new', created: [], warnings: [], needs_secrets: [], activation: 'active' },
+          }),
+      },
+      cancelCount: 0,
+      readbackCount: 1,
+      assert: async () => {
+        expect(await screen.findByRole('heading', { name: 'Result' })).toBeInTheDocument()
+        expect(screen.queryByText(OUTCOME_UNKNOWN)).toBeNull()
+        expect(readRecord()?.phase).toBe('done')
+      },
+    },
+    {
+      label: 'confirm + apply_sent with stored places (#1094 GB-14): no cancel, the stored places named, Open Team',
+      search: { wizard: 'import', step: 'confirm', staging_id: 'S' },
+      record: { ...applySentRecord, places: [{ place: 'team', workspace: 'Marketing' }, { place: 'skills' }] },
+      cancel: { cancel: () => noContent() },
+      cancelCount: 0,
+      readbackCount: 1,
+      assert: async () => {
+        expect(await screen.findByText(OUTCOME_UNKNOWN_PLACES)).toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Open Team' })).toBeInTheDocument()
+        expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+        expect(readRecord()?.phase).toBe('apply_sent')
       },
     },
     {
@@ -476,6 +526,7 @@ describe('Reload mid-import (US-5, D3 rows 9–10c)', () => {
       expect(counts.apply, 'never an apply request').toBe(0)
       expect(counts.upload, 'a reload never uploads').toBe(0)
       expect(counts.other, 'no other package request').toBe(0)
+      expect(counts.readback, `exactly ${row.readbackCount ?? 0} read-back(s) for this reload row`).toBe(row.readbackCount ?? 0)
       if (row.search.step === 'result') {
         expect(counts.cancel + counts.apply + counts.other, 'a result reload sends no package request').toBe(0)
       }

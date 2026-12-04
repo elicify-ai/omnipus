@@ -26,9 +26,10 @@ import {
   PackageImportUndoResult as PackageImportUndoResultSchema,
   PackageImportState as PackageImportStateSchema,
   PackageImportList as PackageImportListSchema,
+  PackageCatalog as PackageCatalogSchema,
 } from './generated/schemas'
 import type { ZodType } from 'zod'
-import { request, requestResponse, type RequestOptions } from './http'
+import { BASE_URL, request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
 import { REAUTH_HEADER } from './auth'
 import { importErrorText } from '@/components/export-import/importErrors'
@@ -117,8 +118,6 @@ export const PACKAGE_TEXT = {
     'Omnipus could not confirm what happened to this upload. It may have been imported, for example from another tab. Check the workspace Team before importing again.',
   unknownUpload:
     'Omnipus did not confirm the upload. Choose the file again. If the upload did arrive, it can no longer be used after 30 minutes, and Omnipus will try to remove its temporary files at a later upload.',
-  unknownApply:
-    'The connection dropped before Omnipus answered. The import may have finished: check the workspace Team before importing again.',
   applyTooLarge: 'Omnipus refused the request as too large. Nothing was imported. Select Import again.',
   sessionApply: 'Your session needed refreshing. Nothing was imported. Select Import again.',
   sessionExport: 'Your session needed refreshing. Nothing was downloaded. Select Download again.',
@@ -431,10 +430,25 @@ export function fileNameFromDisposition(header: string | null): string {
 // ---------------------------------------------------------------------------
 
 export type PackageImportPlanRequest = components['schemas']['PackageImportPlanRequest']
+export type PackageImportDecision = components['schemas']['PackageImportDecision']
 export type PackageImportState = components['schemas']['PackageImportState']
 export type PackageImportUndoResult = components['schemas']['PackageImportUndoResult']
 export type PackageImportList = components['schemas']['PackageImportList']
 export type PackageImportSummary = components['schemas']['PackageImportSummary']
+export type PackageCatalog = components['schemas']['PackageCatalog']
+
+/** GET /packages/catalog (base 2.1, I32): what can be exported here, by kind, with the Include options. */
+export async function getPackageCatalog(): Promise<PackageCatalog> {
+  return request<PackageCatalog>('/packages/catalog', undefined, PackageCatalogSchema as ZodType<PackageCatalog>)
+}
+
+/**
+ * The plain download link of a reviewed plan, GET /packages/export/plan/{plan_id}/file
+ * (BASE-24, K27, B7U-09): the page opens it as a link and never fetches the file itself.
+ */
+export function exportPlanFileUrl(planId: string): string {
+  return `${BASE_URL}/api/v1/packages/export/plan/${encodeURIComponent(planId)}/file`
+}
 
 /**
  * Where the page goes after a failed apply (base Part 3 rows, GBR2-09):
