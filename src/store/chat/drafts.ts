@@ -125,6 +125,12 @@ function withCountingAsks(draft: Draft): Draft {
   for (const ask of all) {
     if ([...kept].some((have) => have.text === ask.text && have.workspaceId !== ask.workspaceId)) kept.add(ask)
   }
+  // A File line held only by an edited ask (no longer whole) could be the
+  // edited copy of any ask from another workspace with the same File line:
+  // all of them count, so Send refuses instead of guessing (cr R5-A).
+  for (const ask of all) {
+    if ([...kept].some((have) => !whole(have) && have.fileLine === ask.fileLine && have.workspaceId !== ask.workspaceId)) kept.add(ask)
+  }
   const asks = all.filter((ask) => kept.has(ask))
   const next: Draft = { ...draft }
   delete next.recoveredAsks
