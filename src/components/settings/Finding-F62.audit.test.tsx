@@ -4,44 +4,29 @@
  *
  * Oracle sources (never the implementation):
  *   - audit2.txt F62 (Verified): at 1280 the Memory model list opens upward
- *     over "Primary model", the card heading and part of the subtitle.
+ *     over "Primary model", the card heading and part of the subtitle. At 768
+ *     and 375 the checker could not open it (click timed out; cause unknown).
  *   - Observable outcome under test: the Memory model list never opens over
- *     its own labels — the picker opens downward (side=bottom), so the
- *     popover cannot cover the "Primary model" label and the card heading
- *     above it.
- *   - plan.md lane B: the fix lives in MemorySection using the picker's
- *     existing side/placement contract — never a local re-implementation.
- *
- * jsdom has no layout, so the trigger-near-the-viewport-bottom geometry that
- * makes the popover flip upward is simulated at the layout boundary
- * (getBoundingClientRect / window.innerHeight stubs — the process edge), and
- * the assertion is the placement Radix actually computes from that geometry
- * (data-side). The audit's own visual fact stays a browser check.
+ *     its own labels.
+ *   - Main decision 2026-12-04 (3), option (b): the shared
+ *     ui/model-selector.tsx stays unchanged (a kit component other teams
+ *     use); the fix is the scroll-plus-spacer contract in MemorySection — the
+ *     section makes room below while a list is open, so the list opens
+ *     downward in a real browser instead of flipping over its own labels.
+ *     Pinned here: the jsdom-expressible half — while a recap list is open
+ *     the section renders extra list room below (aria-hidden spacer), and it
+ *     goes away when the list closes. Paired browser check (needs a real
+ *     browser; jsdom has no layout): at 1280, 768 and 375 the open list's top
+ *     stays below the trigger's bottom — it never covers the "Primary model"
+ *     label or the card heading.
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, screen, waitFor } from '@testing-library/react'
+import { cleanup, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
-
-/** The recap picker trigger sits low in the viewport and the open list is
- *  tall — the geometry the audit measured at 1280. */
-function stubLowTriggerLayout() {
-  vi.spyOn(window, 'innerHeight', 'get').mockReturnValue(768)
-  const original = HTMLElement.prototype.getBoundingClientRect
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-    const rect = original.call(this)
-    if (this.getAttribute('data-testid') === 'recap-model-trigger') {
-      return { ...rect, top: 600, bottom: 636, height: 36, width: 200, left: 10, right: 210, x: 10, y: 600, toJSON: () => ({}) } as DOMRect
-    }
-    if (this.getAttribute('role') === 'dialog') {
-      return { ...rect, top: 0, bottom: 400, height: 400, width: 288, left: 10, right: 298, x: 10, y: 0, toJSON: () => ({}) } as DOMRect
-    }
-    return rect
-  })
-}
 
 async function openRecapPicker() {
   transportG1()
@@ -52,17 +37,26 @@ async function openRecapPicker() {
 }
 
 describe('F62 — the Memory model list never opens over its own labels', () => {
-  it('with the trigger near the viewport bottom, the open list stays anchored below (side=bottom)', async () => {
-    stubLowTriggerLayout()
-    await openRecapPicker()
-    const popover = await screen.findByRole('dialog', {}, { timeout: 10_000 })
-    // Radix sets data-side only after the popper's first position pass (a
-    // rAF in jsdom); wait for the attribute so the oracle below can never
-    // fail on a not-yet-positioned popover.
-    await waitFor(() => expect(popover).toHaveAttribute('data-side'), { timeout: 10_000 })
+  it('while a recap list is open the section renders list room below it, and the room goes away when the list closes', async () => {
+    const trigger = await openRecapPicker()
+    await screen.findByRole('dialog', {}, { timeout: 10_000 })
+    // Main decision 3 (b): the section makes room below the open list — the
+    // spacer is the jsdom-visible half of the scroll-plus-spacer outcome
+    // that keeps the list below its labels in a real browser.
+    const room = document.querySelector('[data-testid="recap-model-list-room"]')
     expect(
-      popover.getAttribute('data-side'),
-      'F62: audit — the model list opened upward over the "Primary model" label, the card heading and the subtitle; with the trigger near the viewport bottom the list must still open downward (side=bottom), never flip over its own labels',
-    ).toBe('bottom')
+      room,
+      'F62: audit — the model list opened upward over the "Primary model" label, the card heading and the subtitle; while the list is open the Memory section must make room below it so the list opens downward, never over its own labels',
+    ).not.toBeNull()
+    expect(
+      room!.getAttribute('aria-hidden'),
+      'F62: the list room is empty spacer — it must be hidden from assistive tech',
+    ).toBe('true')
+
+    await userEvent.click(trigger) // close the list
+    expect(
+      document.querySelector('[data-testid="recap-model-list-room"]'),
+      'F62: the list room exists only while a list is open — it must not linger after the list closes',
+    ).toBeNull()
   })
 })

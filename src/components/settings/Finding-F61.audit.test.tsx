@@ -70,7 +70,13 @@ import { ProvidersSection } from './ProvidersSection'
 import { AgentProfile } from '@/components/agents/AgentProfile'
 import { useUiStore } from '@/store/ui'
 import { PROVIDERS_CATALOG } from '@/test/fixtures/providersCatalog'
-import { BRAND_DISCLAIMER_TEXT } from '@/components/ui/brand-disclaimer'
+
+// The trademark note the audit names ("The 'Logos are trademarks' note…").
+// Byte-identical shipped text (src/components/ui/brand-disclaimer.tsx, the
+// constant all surfaces mount); kept local so the test imports nothing from
+// the ui kit (design-system lock: tests do not take kit imports as new debt).
+const BRAND_DISCLAIMER_TEXT =
+  'Logos are trademarks of their respective owners, used for identification only — no affiliation or endorsement implied.'
 
 // Platform mode pins useStepUp() to 'confirm' — no password dialog needed to
 // open and read the sheet (same mode ProvidersSection save suites use).
@@ -160,21 +166,25 @@ describe('F61 — the edit-provider sheet spans the phone', () => {
   })
 })
 
-describe('F61 — the trademark note and its divider are padded', () => {
-  it('the disclaimer block carries horizontal padding, so note and divider do not touch the panel edge', async () => {
+describe('F61 — the trademark note and its divider keep the same inset from both panel edges', () => {
+  it('the disclaimer block is inset by one symmetric margin, so note and divider stop short of both panel edges', async () => {
+    // Oracle: audit2.txt F61 (audit line 65) — "The 'Logos are trademarks'
+    // note and its divider touch the left edge of the panel." Main decision
+    // 2026-12-04 (2): the fix is an inset divider — the block keeps the SAME
+    // inset from both edges, so the divider line cannot run edge to edge. A
+    // symmetric horizontal margin (mx-…) is that contract: one value pulls
+    // the note and its top divider in from the left and the right alike.
     await openConfigSheet()
     // The roster behind the sheet carries its own disclaimer — scope to the panel.
     const sheet = screen.getByTestId('provider-config-sheet')
     const note = within(sheet).getByText(BRAND_DISCLAIMER_TEXT)
     const block = note.closest('div')
     expect(block, 'the disclaimer sits in a block with its divider').not.toBeNull()
-    const padded = [note, block!].some((el) =>
-      Array.from(el.classList).some((c) => /^p-(?![trblxy])|^px-/.test(c.split(':').pop() ?? '')),
-    )
+    const mxToken = Array.from(block!.classList).find((c) => c.split(':').pop()!.startsWith('mx-'))
     expect(
-      padded,
-      'F61: the audit measured the note and its divider touching the left edge of the panel; the disclaimer block must carry horizontal padding from the spacing scale',
-    ).toBe(true)
+      mxToken,
+      'F61 (audit line 65): the note and its divider touched the left edge of the panel; the block must keep the same inset from both panel edges (a symmetric horizontal margin), so the divider stops short of the edge too',
+    ).toBeDefined()
   })
 })
 

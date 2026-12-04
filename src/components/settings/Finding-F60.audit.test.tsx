@@ -87,18 +87,88 @@ describe('F60 — radios are the kit RadioGroup everywhere', () => {
   })
 })
 
-describe('F60 — selects are the kit picker everywhere', () => {
-  it('Gateway renders no native <select>; its settings pickers are kit comboboxes', async () => {
+describe('F60 — selects are one shared control with the catalogued look (main decision: selects A, SettingsSelect)', () => {
+  // SettingsSelect is the shared settings drop-down: a native <select> wearing
+  // the catalogued Select field-trigger look (same border, fill, padding,
+  // height and caret), fixed by the component — it takes no className, so no
+  // caller can restyle it. The trigger-look tokens below are that contract.
+  const TRIGGER_LOOK = [
+    'appearance-none',
+    'h-9',
+    'border-[var(--color-border)]',
+    'bg-[var(--color-surface-1)]',
+    'pl-[var(--space-2-5)]',
+    'pr-[var(--space-6)]',
+    'pointer-coarse:min-h-[var(--target-touch-minimum)]',
+  ] as const
+
+  function assertSettingsSelectLook(select: Element, where: string) {
+    const classes = Array.from(select.classList)
+    for (const token of TRIGGER_LOOK) {
+      expect(
+        classes,
+        `F60 (selects A): the ${where} drop-down must wear the catalogued SettingsSelect trigger look — missing ${token}`,
+      ).toContain(token)
+    }
+    return classes.sort()
+  }
+
+  it('the Gateway bind address and the Active transcriber drop-downs share the same SettingsSelect look', async () => {
+    const signatures: string[][] = []
     await mountSection('gateway')
-    await screen.findByRole('spinbutton', { name: 'Port' })
-    expect(
-      document.querySelector('select'),
-      'F60: audit — Gateway uses native browser selects while other sections use the custom picker; every select must be the catalogued kit Select',
-    ).toBeNull()
-    expect(
-      screen.getAllByRole('combobox').length,
-      'F60: the bind-address and log-level pickers must render as the kit Select (combobox pattern)',
-    ).toBeGreaterThanOrEqual(1)
+    const bindAddress = await screen.findByRole('combobox', { name: 'Bind address' })
+    signatures.push(assertSettingsSelectLook(bindAddress, 'Gateway bind address'))
+    cleanup()
+
+    await mountSection('providers')
+    const transcriber = await screen.findByTestId('active-transcriber')
+    signatures.push(assertSettingsSelectLook(transcriber, 'Active transcriber'))
+    cleanup()
+
+    const [first, ...rest] = signatures
+    for (const other of rest) {
+      expect(
+        other,
+        'F60 (selects A): audit — "Selects: native browser selects in Gateway" looked different from the pickers elsewhere; every settings drop-down is the shared SettingsSelect with one catalogued look',
+      ).toEqual(first)
+    }
+  })
+})
+
+describe('F60 — SettingRow puts its switch at the right edge of the row (steer-3 PM decision)', () => {
+  it('the Preview server and Keep forever rows show the label left and the switch on the right edge', async () => {
+    // Oracle: audit2.txt F60 — "Switch position … under the label on the left
+    // in Gateway and Data"; SettingRow (SaveBar) is fixed in one place, and
+    // the same SettingRow backs Gateway's Preview server and Data & retention's
+    // Keep forever rows. Security Auto-approve is a hand-built Card that
+    // already sits right — not part of this test.
+    for (const [section, label] of [
+      ['gateway', 'Preview server'],
+      ['data', 'Keep forever'],
+    ] as const) {
+      await mountSection(section)
+      const labelEl = await screen.findByText(label)
+      // The SettingField row: one flex justify-between line whose first child
+      // is the label block and whose last child is the control slot — the
+      // switch sits on the row's right edge. A stacked (under-the-label)
+      // layout has no such row at all.
+      const rowDiv = labelEl.closest('div.flex.items-start.justify-between') as Element | null
+      expect(
+        rowDiv,
+        `F60: audit — the ${label} switch hung under its label on the left; SettingRow must show the label left and the switch on the right edge of one row`,
+      ).not.toBeNull()
+      const switchEl = rowDiv!.querySelector('[role="switch"]')
+      expect(switchEl, `instrument: the ${section} ${label} row must render a kit Switch`).not.toBeNull()
+      expect(
+        rowDiv!.firstElementChild!.textContent ?? '',
+        `F60: the ${label} row must lead with its label`,
+      ).toContain(label)
+      expect(
+        rowDiv!.lastElementChild!.contains(switchEl!),
+        `F60: the ${label} switch must sit in the row's right slot`,
+      ).toBe(true)
+      cleanup()
+    }
   })
 })
 
