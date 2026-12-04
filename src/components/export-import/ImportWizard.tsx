@@ -36,9 +36,9 @@ import {
   type ImportRecordResult,
 } from './importRecord'
 import { ExportImportLanding } from './landing'
+import { ItemsOutcomeUnknown } from './ItemRows'
 import {
   BusyNotice,
-  ImportOutcomeUnknown,
   ImportUncertain,
   IMPORT_STEPS,
   setLandingNotice,
@@ -384,7 +384,11 @@ export function ImportWizard({ search }: { search: ExportImportSearch }) {
       {view.kind === 'unknown' && (
         <section className="flex flex-col gap-[var(--space-3)]">
           <StepHeading>Import not confirmed</StepHeading>
-          <ImportOutcomeUnknown workspaceId={view.workspaceId} onStartOver={startOver} />
+          <ItemsOutcomeUnknown
+            places={readImportRecord()?.places}
+            onOpenTeam={view.workspaceId ? () => openTeam(view.workspaceId as string) : undefined}
+            onStartOver={startOver}
+          />
         </section>
       )}
     </>

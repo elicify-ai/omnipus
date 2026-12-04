@@ -117,8 +117,6 @@ export const PACKAGE_TEXT = {
     'Omnipus could not confirm what happened to this upload. It may have been imported, for example from another tab. Check the workspace Team before importing again.',
   unknownUpload:
     'Omnipus did not confirm the upload. Choose the file again. If the upload did arrive, it can no longer be used after 30 minutes, and Omnipus will try to remove its temporary files at a later upload.',
-  unknownApply:
-    'The connection dropped before Omnipus answered. The import may have finished: check the workspace Team before importing again.',
   applyTooLarge: 'Omnipus refused the request as too large. Nothing was imported. Select Import again.',
   sessionApply: 'Your session needed refreshing. Nothing was imported. Select Import again.',
   sessionExport: 'Your session needed refreshing. Nothing was downloaded. Select Download again.',

@@ -305,6 +305,8 @@ export function ItemRows({
 export interface ItemsOutcomeUnknownProps {
   /** The places stored when Import was pressed; absent after a reload that lost them. */
   places: OutcomePlace[] | undefined
+  /** Opens the chosen workspace's Team; offered only when the record names one (B1). */
+  onOpenTeam?: () => void
   onStartOver: () => void
 }
 
@@ -312,13 +314,18 @@ export interface ItemsOutcomeUnknownProps {
  * The lost-answer screen (GB-14): names the stored places (or the generic
  * ones), never offers Import again and never cancels; stores nothing.
  */
-export function ItemsOutcomeUnknown({ places, onStartOver }: ItemsOutcomeUnknownProps) {
+export function ItemsOutcomeUnknown({ places, onOpenTeam, onStartOver }: ItemsOutcomeUnknownProps) {
   return (
     <div className="flex flex-col gap-[var(--space-3)]">
       <Callout variant="warning">
         <CalloutDescription>{outcomeUnknownText(places)}</CalloutDescription>
       </Callout>
       <div className="flex flex-wrap gap-[var(--space-2)]">
+        {onOpenTeam && (
+          <Button variant="outline" onClick={onOpenTeam}>
+            Open Team
+          </Button>
+        )}
         <Button onClick={onStartOver}>{ITEM_ROWS_TEXT.startOver}</Button>
       </div>
     </div>

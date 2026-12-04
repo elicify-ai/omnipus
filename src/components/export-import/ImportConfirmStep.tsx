@@ -49,10 +49,11 @@ import { QueryErrorState } from '@/components/ui/query-error-state'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Spinner } from '@/components/ui/spinner'
 import { clearImportRecord, readImportRecord, updateImportRecord, writeImportRecord } from './importRecord'
-import { BusyNotice, InlineError, EXPORT_IMPORT_PATH, ImportOutcomeUnknown, StepHeading } from './shared'
+import { BusyNotice, InlineError, EXPORT_IMPORT_PATH, StepHeading, useOpenTeam } from './shared'
 import { SeveralAgentsNotice } from './ImportPreviewStep'
-import { ItemRows } from './ItemRows'
-import { toItemMessages, toItemRows, toSkippedData } from './itemRowsAdapter'
+import { ItemRows, ItemsOutcomeUnknown } from './ItemRows'
+import { toItemMessages, toItemRows, toPlaceRows, toSkippedData } from './itemRowsAdapter'
+import { outcomeUnknownPlaces } from './itemRowsText'
 import { ModeChoice, overwriteWarningText, type ImportMode } from './ModeChoice'
 import { useImportPassword } from './ImportPasswordPrompt'
 
@@ -77,6 +78,28 @@ interface ImportConfirmStepProps {
   cancelling?: boolean
   /** The mode chosen when the step opens (Restore: replace, Q126 B). */
   initialMode?: 'replace'
+}
+
+/** The lost-answer screen with the stored places; Open Team when a workspace is named. */
+function UnknownOutcome({
+  record,
+  workspaceId,
+  openTeam,
+  onStartOver,
+}: {
+  record: ReturnType<typeof readImportRecord>
+  workspaceId: string
+  openTeam: (workspaceId: string) => void
+  onStartOver: () => void
+}) {
+  const teamId = record?.workspace_id ?? (workspaceId || undefined)
+  return (
+    <ItemsOutcomeUnknown
+      places={record?.places}
+      onOpenTeam={teamId ? () => openTeam(teamId) : undefined}
+      onStartOver={onStartOver}
+    />
+  )
 }
 
 /** Refused before any write because the plan changed or must be made again (GBR2-09). */
@@ -106,6 +129,7 @@ export function ImportConfirmStep({
   initialMode,
 }: ImportConfirmStepProps) {
   const navigate = useNavigate()
+  const openTeam = useOpenTeam()
   const [mode, setMode] = useState<ImportMode>(initialMode ?? 'new')
   // The plan for the chosen mode: the upload's own preview for Add as new,
   // a re-plan for Replace and Merge; refetched after a changed-plan refusal.
@@ -149,8 +173,16 @@ export function ImportConfirmStep({
     retry: false,
     onMutate: ({ wsId, wsName }) => {
       setOutcome(null)
-      // Written before the request leaves (spec "Per-tab import record").
-      writeImportRecord({ staging_id: stagingId, phase: 'apply_sent', workspace_id: wsId, workspace_name: wsName })
+      // Written before the request leaves (spec "Per-tab import record"), with
+      // the places to check if the answer is lost (base Part 3, GB-14).
+      const places = outcomeUnknownPlaces(toPlaceRows(plan?.items), wsName)
+      writeImportRecord({
+        staging_id: stagingId,
+        phase: 'apply_sent',
+        workspace_id: wsId,
+        workspace_name: wsName,
+        ...(places.length > 0 ? { places } : {}),
+      })
     },
     onSuccess: (result, { wsName }) => onApplied(result, wsName),
     onError: (err) => {
@@ -240,8 +272,10 @@ export function ImportConfirmStep({
     return (
       <section className="flex flex-col gap-[var(--space-3)]">
         <StepHeading>Confirm</StepHeading>
-        <ImportOutcomeUnknown
-          workspaceId={readImportRecord()?.workspace_id ?? (workspaceId || undefined)}
+        <UnknownOutcome
+          record={readImportRecord()}
+          workspaceId={workspaceId}
+          openTeam={openTeam}
           onStartOver={() => {
             clearImportRecord()
             goToFile()
