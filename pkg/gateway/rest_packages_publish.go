@@ -104,6 +104,7 @@ func (p *packageApplyRun) afterCommit(w http.ResponseWriter) {
 			Message: "The import is complete, but the audit log could not be written.",
 		})
 	}
+	p.recordUndoBaseline() // U2g for the agents: after the main chats, before the answer
 	if err := p.journal(omnpkg.JournalDone); err != nil {
 		slog.Warn("packages: write done journal", "staging_id", p.stagingID, "error", err)
 	}
