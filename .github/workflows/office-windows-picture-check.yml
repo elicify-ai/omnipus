@@ -1,0 +1,162 @@
+name: Office Windows picture check
+
+# Manual only. The Windows picture check of #2054 stage 2 (checks W1 to W8 of
+# the Windows picture-check checklist): on a hosted Windows runner, the real
+# OfficeRenderer starts a real Chrome, the Office render host page draws a short
+# synthetic deck, a Word file and an Excel file, and the pictures are taken. It
+# also runs the Windows-only preview tests (renderer sandbox). It never skips:
+# a missing browser or SPA build is red, like any test.
+#
+# Not covered here (a person on Windows with the Office app does these):
+# W9 (look next to real PowerPoint, Excel and Word), W10 (the old registration
+# text), W11 (installer or desktop app), and Edge for W7. A hosted runner has
+# fewer fonts than a desktop: W4 proves the fallback works, not how it looks on
+# a person's machine.
+#
+# No secrets. The page pictures and logs go up as an artifact for 7 days.
+#
+# While this file lives only on scratch/2054-windows-check, a push to that
+# branch also starts it (a manual-start file runs only once it is on the default
+# branch). The push trigger is removed before the file goes onto the landing
+# branch; there it is manual-start only.
+on:
+  push:
+    branches: [scratch/2054-windows-check]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character SHA of the candidate commit (empty = the pushed commit)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows-picture-check:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CANDIDATE_SHA: ${{ inputs.sha || github.sha }}
+      CGO_ENABLED: "0"
+      OUT_DIR: ${{ github.workspace }}/windows-picture-check-out
+    steps:
+      - name: Require a full commit SHA
+        run: |
+          if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::sha must be the full 40-character commit SHA"
+            exit 1
+          fi
+
+      - name: Checkout the candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Fail unless HEAD is the candidate
+        run: |
+          actual="$(git rev-parse HEAD)"
+          if [ "$actual" != "$CANDIDATE_SHA" ]; then
+            echo "::error::HEAD is $actual, not the input SHA $CANDIDATE_SHA"
+            exit 1
+          fi
+          mkdir -p "$OUT_DIR"
+          echo "HEAD $actual" | tee "$OUT_DIR/head.txt"
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Build the SPA (holds the Office render host page)
+        run: |
+          npm ci
+          npx vite build
+          test -f dist/spa/office-render.html
+          mkdir -p pkg/gateway/spa/assets
+          echo '<!doctype html>' > pkg/gateway/spa/index.html
+          touch pkg/gateway/spa/assets/.keep
+
+      - name: Install Chrome (declared dependency)
+        id: chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+
+      - name: W1 to W6 with the built-in Chrome (the renderer's own resolver)
+        continue-on-error: true
+        env:
+          OMNIPUS_WINCHECK_SPA_DIR: ${{ github.workspace }}/dist/spa
+          OMNIPUS_WINCHECK_OUT: ${{ github.workspace }}/windows-picture-check-out/builtin-chrome
+        run: |
+          set +e
+          go test -tags goolm,stdjson,realchrome -count=1 -p 1 -v -timeout 30m -run '^TestWinCheck_' ./pkg/gateway/ > "$OUT_DIR/builtin.log" 2>&1
+          code=$?
+          echo "$code" > "$OUT_DIR/builtin.exit"
+          tail -40 "$OUT_DIR/builtin.log"
+          exit $code
+
+      - name: W1 to W7 with the declared Chrome (setup-chrome)
+        continue-on-error: true
+        env:
+          OMNIPUS_WINCHECK_SPA_DIR: ${{ github.workspace }}/dist/spa
+          OMNIPUS_WINCHECK_CHROME: ${{ steps.chrome.outputs.chrome-path }}
+          OMNIPUS_WINCHECK_OUT: ${{ github.workspace }}/windows-picture-check-out/declared-chrome
+        run: |
+          set +e
+          go test -tags goolm,stdjson,realchrome -count=1 -p 1 -v -timeout 30m -run '^TestWinCheck_' ./pkg/gateway/ > "$OUT_DIR/declared.log" 2>&1
+          code=$?
+          echo "$code" > "$OUT_DIR/declared.exit"
+          tail -40 "$OUT_DIR/declared.log"
+          exit $code
+
+      - name: W8 Windows-only preview tests (renderer sandbox and recovery)
+        continue-on-error: true
+        run: |
+          set +e
+          go test -tags goolm,stdjson -count=1 -p 1 -v -timeout 20m -run '^(TestPreviewQ62_WindowsFinalSystemRootSemantics|TestWindowsExtractTextAndAllocationBombInside512MiBJob|TestPreviewRecoveryWindows_StopsVerifiedLauncherJobAndReaps)$' ./pkg/preview/ > "$OUT_DIR/w8.log" 2>&1
+          code=$?
+          echo "$code" > "$OUT_DIR/w8.exit"
+          tail -40 "$OUT_DIR/w8.log"
+          exit $code
+
+      - name: Upload pictures and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-picture-check
+          path: windows-picture-check-out/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Verdict
+        if: always()
+        run: |
+          red=()
+          for run in builtin declared w8; do
+            code="$(cat "$OUT_DIR/$run.exit" 2>/dev/null || true)"
+            log="$OUT_DIR/$run.log"
+            if [ "$code" != "0" ]; then red+=("$run exit code is '$code'"); fi
+            if [ ! -s "$log" ]; then
+              red+=("$run log is missing or empty")
+            elif grep -Eq -- '--- (FAIL|SKIP)|no tests to run' "$log"; then
+              red+=("$run log has a FAIL, SKIP or 'no tests to run' line")
+            elif ! grep -q -- '--- PASS' "$log"; then
+              red+=("$run log has no PASS line")
+            fi
+          done
+          if [ "${#red[@]}" -gt 0 ]; then
+            printf '::error::%s\n' "${red[@]}"
+            exit 1
+          fi
+          echo "PASS: W1 to W6 (built-in Chrome), W1 to W7 (declared Chrome), W8 ran green on $CANDIDATE_SHA"
