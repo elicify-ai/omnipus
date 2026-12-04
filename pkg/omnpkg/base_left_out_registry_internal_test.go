@@ -47,7 +47,7 @@ func TestBaseLeftOutFromRegistry(t *testing.T) {
 		require.Equal(t, []leftOutRow{
 			{"agent_memory", LeftOutReasonTypeNotExport, "Not included in this export: Memory."},
 			session,
-			{"work_files", LeftOutReasonTypeNotExport, "Not included in this export: Workspace files."},
+			{"work_files", LeftOutReasonTypeNotExport, "Not included in this export: Work files."},
 			{"knowledge", LeftOutReasonTypeNotExport, "Not included in this export: Knowledge."},
 			team,
 		}, plan(t, one))
@@ -82,7 +82,7 @@ func TestBaseLeftOutFromRegistry(t *testing.T) {
 		rows := plan(t, sel, memKind)
 		require.Equal(t, []leftOutRow{
 			session,
-			{"work_files", LeftOutReasonTypeNotExport, "Not included in this export: Workspace files."},
+			{"work_files", LeftOutReasonTypeNotExport, "Not included in this export: Work files."},
 			{"knowledge", LeftOutReasonTypeNotExport, "Not included in this export: Knowledge."},
 			team,
 		}, rows)

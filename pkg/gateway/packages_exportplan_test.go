@@ -204,7 +204,7 @@ func b1WantFixedLeftOut(t *testing.T, rows []any) {
 	wantPlanLeftOutRow(t, rows, 1, "session", "type_not_exportable",
 		"This agent's chats are not included.", nil)
 	wantPlanLeftOutRow(t, rows, 2, "work_files", "type_not_exportable",
-		"Not included in this export: Workspace files.", nil)
+		"Not included in this export: Work files.", nil)
 	wantPlanLeftOutRow(t, rows, 3, "knowledge", "type_not_exportable",
 		"Not included in this export: Knowledge.", nil)
 	wantPlanLeftOutRow(t, rows, 4, "team", "not_carried",

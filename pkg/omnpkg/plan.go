@@ -198,7 +198,7 @@ func BuildExportPlan(src ExportSource, sel Selection, now time.Time) (*ExportPla
 // a registered kind's own type and label replace these.
 var includeOptionRows = []struct{ option, rowType, label string }{
 	{IncludeMemory, "agent_memory", "Memory"},
-	{IncludeFiles, "work_files", "Workspace files"},
+	{IncludeFiles, "work_files", "Work files"},
 	{IncludeKnowledge, "knowledge", "Knowledge"},
 }
 
