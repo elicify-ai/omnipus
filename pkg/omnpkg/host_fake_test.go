@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -109,16 +110,18 @@ func (f *fakeWorkspaces) WorkspaceCreated(_ context.Context, id string) error {
 type fakeHost struct {
 	mu sync.Mutex
 
-	HomeDir      string
-	ActorName    string
-	Config       *config.Config
-	Credentials  []string
-	Records      map[string][]byte // agent id → record JSON
-	HomeDirs     map[string]string // agent id → home folder
-	BuiltinSkill map[string]bool
-	CoreAgents   map[string]bool
-	RunCtx       *omnpkg.RunContext
-	WS           *fakeWorkspaces
+	HomeDir     string
+	ActorName   string
+	Config      *config.Config
+	Credentials []string
+	// CredentialsInUse are the names CredentialInUse reports as referenced.
+	CredentialsInUse []string
+	Records          map[string][]byte // agent id → record JSON
+	HomeDirs         map[string]string // agent id → home folder
+	BuiltinSkill     map[string]bool
+	CoreAgents       map[string]bool
+	RunCtx           *omnpkg.RunContext
+	WS               *fakeWorkspaces
 
 	// ConfigPersistence is what UpdateConfig reports after fn succeeded
 	// (default done); ConfigRevision the revision it returns.
@@ -189,6 +192,12 @@ func (h *fakeHost) DeleteCredentials(names []string) (omnpkg.WriteResult, error)
 	defer h.mu.Unlock()
 	h.DeletedCredentials = append(h.DeletedCredentials, names...)
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
+}
+
+func (h *fakeHost) CredentialInUse(name string) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Contains(h.CredentialsInUse, name), nil
 }
 
 func (h *fakeHost) AgentRecord(id string) ([]byte, error) {
