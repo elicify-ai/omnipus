@@ -247,7 +247,7 @@ describe('tick events, Everything (B7U-11 table)', () => {
   })
 
   it('an owned row unticked is excluded, with the owned parts given explicitly', () => {
-    let sel = untickRow(CATALOG, start({ scope: 'everything' }), 'agent_memory:agent:writer')
+    const sel = untickRow(CATALOG, start({ scope: 'everything' }), 'agent_memory:agent:writer')
     expect(ticked(sel, 'agent_memory:agent:writer')).toBe(false)
     expect(toRequest(CATALOG, sel)).toEqual({
       scope: 'everything',
