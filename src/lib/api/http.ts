@@ -189,20 +189,32 @@ function isCsrfFailureBody(body: string | undefined): boolean {
  * sites (uploadFiles, transcribeAudio) so the recovery logic isn't
  * duplicated three times.
  */
-export async function withCsrfRetry<T>(attempt: () => Promise<T>): Promise<T> {
+export async function withCsrfRetry<T>(attempt: () => Promise<T>, signal?: AbortSignal | null): Promise<T> {
   try {
     return await attempt()
   } catch (err) {
     if (isApiErrorFn(err) && err.status === 403 && isCsrfFailureBody(err.body)) {
+      // FR-106 (#1096): the caller's operation limit covers the recovery
+      // fetch and the retry too; once it has fired nothing is retried.
+      throwIfAborted(signal)
       try {
-        await performRequest('/state', undefined, undefined)
+        await performRequest('/state', signal ? { signal } : undefined, undefined)
       } catch {
         // Best-effort re-mint trigger — proceed to retry regardless of
         // whether the GET itself succeeded.
       }
+      throwIfAborted(signal)
       return await attempt()
     }
     throw err
+  }
+}
+
+// An aborted operation surfaces as a transport failure (status 0), the same
+// error fetch itself raises for an abort.
+function throwIfAborted(signal?: AbortSignal | null): void {
+  if (signal?.aborted) {
+    throw new ApiError(0, 'Network unavailable. Check your connection.', { cause: signal.reason })
   }
 }
 
@@ -416,7 +428,7 @@ function gateAndDispatch<T>(
       ),
     )
   }
-  return stateChanging && options?.csrfRetry !== false ? withCsrfRetry(attempt) : attempt()
+  return stateChanging && options?.csrfRetry !== false ? withCsrfRetry(attempt, init?.signal) : attempt()
 }
 
 async function requestOnce<T>(

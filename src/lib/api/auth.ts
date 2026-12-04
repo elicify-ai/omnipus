@@ -142,18 +142,18 @@ export async function claimPlatformAuth(state: string): Promise<AuthSessionRespo
 }
 
 /**
- * logout revokes the current session server-side (FR-020): clears
- * token_hash/session_token_hash in config.json and expires both the
- * omnipus-session and __Host-csrf cookies via Set-Cookie. Returns 204 (no
- * body) on success. Callers (Sidebar "Sign out") MUST call this BEFORE
+ * logout ends this browser's sign-in server-side (FR-020; #1096 Q2 A: only
+ * this browser, with its preview links) and expires both the omnipus-session
+ * and __Host-csrf cookies via Set-Cookie. Returns 204 (no body) on success.
+ * `signal` carries the caller's 15-second limit (#1096 FR-106). Callers (Sidebar "Sign out") MUST call this BEFORE
  * clearing local UI state and navigating to /login — client-side clearing
  * alone is not a complete logout (a replayed cookie would still authenticate).
  * Contrast with forceLogout() (src/lib/authLogout.ts), which is the
  * server-already-rejected path (401/WS 1008) and has no cookie left worth
  * revoking.
  */
-export async function logout(): Promise<void> {
-  return request<void>('/auth/logout', { method: 'POST' })
+export async function logout(signal?: AbortSignal): Promise<void> {
+  return request<void>('/auth/logout', { method: 'POST', signal })
 }
 
 // completeOnboardingTransaction finalises first-run setup. WP5 (ADR-0010)
