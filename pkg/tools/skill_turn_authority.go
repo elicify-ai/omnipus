@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/entity"
+	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -30,6 +31,9 @@ import (
 type turnSkillAuthority struct {
 	folders []string
 	readAll bool
+	// gates are the granted installed skill folders refused this turn, with
+	// the sentence naming the setting (V-6); they decide no access.
+	gates []fspolicy.ProjectSkillGate
 }
 
 // resolveTurnSkillAuthority computes the authority for agentID under home.
@@ -80,7 +84,7 @@ func resolveTurnSkillAuthority(home, agentID string) turnSkillAuthority {
 	if rec.Tools != nil {
 		agentSkills = rec.Tools.Skills
 	}
-	usable := filterLoadableByOutcome(home, agentID, settings, agentSkills, rec.Skills)
+	usable, refused := filterLoadableByOutcome(home, agentID, settings, agentSkills, rec.Skills)
 	folders, err := skills.LoadableFolders(filepath.Join(home, "skills"), usable, rec.SkillGrants)
 	if err != nil {
 		logger.WarnCF("tools", "skills authority: granted skill folders unreadable; no skill folder is readable this turn",
@@ -90,6 +94,7 @@ func resolveTurnSkillAuthority(home, agentID string) turnSkillAuthority {
 	return turnSkillAuthority{
 		folders: folders,
 		readAll: ResolveEffectivePolicy(pol, "edit_skill") != string(config.ToolPolicyDeny),
+		gates:   installedSkillGates(filepath.Join(home, "skills"), refused),
 	}
 }
 

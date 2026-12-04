@@ -429,10 +429,19 @@ var frontmatterName = regexp.MustCompile(`(?m)^name:[ \t]*[^\r\n]*`)
 // Agent Skills `metadata.display_name` the loader prefers for the label.
 var frontmatterDisplayName = regexp.MustCompile(`(?m)^([ \t]+)display_name:[ \t]*[^\r\n]*`)
 
+// frontmatterMetadata matches the top-level `metadata:` line and captures
+// what follows the colon on that line.
+var frontmatterMetadata = regexp.MustCompile(`(?m)^metadata:([^\r\n]*)`)
+
+// flowDisplayName matches a display_name entry inside a one-line metadata map.
+var flowDisplayName = regexp.MustCompile(`display_name:[ \t]*[^,}]*`)
+
 // renameInstruction applies the copy's declared transform: the instruction
-// file's frontmatter `name` is rewritten to the destination slug, and so is
-// its label (`metadata.display_name`), so a copy shows its own name, never
-// the source's (FR-064, #1576); every other byte is unchanged.
+// file's frontmatter `name` is rewritten to the destination slug, and its
+// label `metadata.display_name` is set to the slug too, added when the source
+// has none, so a copy shows its own name, never the source's title (FR-064,
+// #1576; CA V-7 A). The instructions text, the H1 included, and every other
+// byte are unchanged.
 func renameInstruction(entries []treeEntry, to string) ([]treeEntry, error) {
 	m := entryMapOf(entries)
 	ref := resolveInstructionInEntries(m)
@@ -444,7 +453,10 @@ func renameInstruction(entries []treeEntry, to string) ([]treeEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	rewritten := rewriteFrontmatterDisplayName(rewriteFrontmatterName(raw, to), to)
+	rewritten, err := rewriteFrontmatterDisplayName(rewriteFrontmatterName(raw, to), to)
+	if err != nil {
+		return nil, err
+	}
 	e.content, e.blob = rewritten, ""
 	e.SHA256, e.Size = sha256Hex(rewritten), int64(len(rewritten))
 	m[ref.rel] = e
@@ -468,27 +480,87 @@ func rewriteFrontmatterName(raw []byte, to string) []byte {
 	return []byte(s[:loc[0]] + "name: " + to + s[loc[1]:])
 }
 
-// rewriteFrontmatterDisplayName sets an existing metadata.display_name to
-// the copy's slug. The loader labels a skill by display_name, else by its
-// frontmatter name, which the copy already rewrites; so only a source that
-// carries a display_name needs this, and a source without one is copied
-// unchanged here.
-func rewriteFrontmatterDisplayName(raw []byte, to string) []byte {
+// rewriteFrontmatterDisplayName sets the copy's metadata.display_name to
+// its slug (CA V-7 A). The loader labels a skill by display_name, else by the
+// Markdown H1 title, else by its name, so without a display_name a copy would
+// keep showing the source's H1. An existing display_name line is rewritten;
+// otherwise the entry is added to the existing metadata map, or a new
+// metadata map is added as the last frontmatter entry. Only the frontmatter
+// changes. A metadata value that is not a map is refused with its reason.
+func rewriteFrontmatterDisplayName(raw []byte, to string) ([]byte, error) {
 	s := string(raw)
 	if !strings.HasPrefix(s, "---") {
-		return raw
+		return raw, nil
 	}
 	end := strings.Index(s[3:], "\n---")
 	if end < 0 {
-		return raw
+		return raw, nil
 	}
-	front := s[:3+end]
-	loc := frontmatterDisplayName.FindStringSubmatchIndex(front)
+	front, rest := s[:3+end], s[3+end:]
+	nl := "\n"
+	if strings.Contains(front, "\r\n") {
+		nl = "\r\n"
+	}
+	if loc := frontmatterDisplayName.FindStringSubmatchIndex(front); loc != nil {
+		indent := front[loc[2]:loc[3]]
+		return []byte(front[:loc[0]] + indent + "display_name: " + to + s[loc[1]:]), nil
+	}
+	loc := frontmatterMetadata.FindStringSubmatchIndex(front)
 	if loc == nil {
-		return raw
+		// rest starts at the "\n" of the closing "---" line; a CRLF file keeps
+		// its "\r" before it.
+		cr := strings.TrimSuffix(nl, "\n")
+		return []byte(strings.TrimSuffix(front, cr) + nl + "metadata:" + nl + "  display_name: " + to + cr + rest), nil
 	}
-	indent := front[loc[2]:loc[3]]
-	return []byte(front[:loc[0]] + indent + "display_name: " + to + s[loc[1]:])
+	value := metadataLineValue(front[loc[2]:loc[3]])
+	switch {
+	case value == "":
+		// A block map: the entry goes first, at the indent of its entries.
+		lineEnd := loc[1]
+		return []byte(front[:lineEnd] + nl + blockEntryIndent(front[lineEnd:]) + "display_name: " + to + s[lineEnd:]), nil
+	case value == "null" || value == "~":
+		return []byte(front[:loc[0]] + "metadata:" + nl + "  display_name: " + to + s[loc[1]:]), nil
+	case strings.HasPrefix(value, "{") && strings.HasSuffix(value, "}"):
+		inner := strings.TrimSpace(value[1 : len(value)-1])
+		switch {
+		case flowDisplayName.MatchString(inner):
+			inner = flowDisplayName.ReplaceAllLiteralString(inner, "display_name: "+to)
+		case inner == "":
+			inner = "display_name: " + to
+		default:
+			inner = "display_name: " + to + ", " + inner
+		}
+		return []byte(front[:loc[0]] + "metadata: {" + inner + "}" + s[loc[1]:]), nil
+	}
+	return nil, errors.New("its metadata is not a list of named entries, so the copy cannot be given its own name; fix the metadata line of the skill file and copy it again")
+}
+
+// metadataLineValue is what follows `metadata:` on its own line, without a
+// trailing comment or line ending.
+func metadataLineValue(after string) string {
+	v := strings.TrimRight(after, "\r")
+	if strings.HasPrefix(strings.TrimSpace(v), "#") {
+		return ""
+	}
+	if i := strings.Index(v, " #"); i >= 0 {
+		v = v[:i]
+	}
+	return strings.TrimSpace(v)
+}
+
+// blockEntryIndent is the indent of the first entry of a block map that
+// starts on the line after next, or two spaces when none can be seen.
+func blockEntryIndent(next string) string {
+	next = strings.TrimPrefix(next, "\r")
+	if !strings.HasPrefix(next, "\n") {
+		return "  "
+	}
+	child := next[1:]
+	trimmed := strings.TrimLeft(child, " \t")
+	if len(trimmed) == len(child) {
+		return "  "
+	}
+	return child[:len(child)-len(trimmed)]
 }
 
 var shippedRevisions sync.Map
