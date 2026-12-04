@@ -121,12 +121,12 @@ const safariRow = (over: Partial<Row> = {}): Row => ({
 
 // fetchScript drives the real http.ts wrapper: each entry answers the next
 // matching request.
-function mockFetch(script: Array<(url: string, init: RequestInit | undefined) => Response | never>) {
+function mockFetch(script: Array<(url: string, init: RequestInit | undefined) => Response | undefined>) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     for (const step of script) {
       let out: Response | undefined
-      const step1 = step as (u: string, i: RequestInit | undefined) => Response | never
+      const step1 = step as (u: string, i: RequestInit | undefined) => Response | undefined
       try {
         out = step1(url, init)
       } catch {
@@ -218,7 +218,8 @@ async function confirmSignOutOthers() {
 beforeEach(() => {
   // Row 12 points the shared module mock's validateToken at a 401; every
   // other row (and the route guard) must see the default valid answer again.
-  vi.mocked(validateToken).mockImplementation(async () => ({}))
+  // Status-only fake: checkTokenValidity awaits success but never reads this payload.
+  vi.mocked(validateToken).mockImplementation(async () => ({} as Awaited<ReturnType<typeof validateToken>>))
   window.localStorage.setItem('omnipus_auth_username', 'signin-section-tester')
   // The double-submit CSRF cookie (plain HTTP name) for the real wrapper.
   document.cookie = 'csrf=section-test-csrf; path=/'
@@ -299,7 +300,7 @@ describe('Sign-in section — outcome notices (D-17)', () => {
     ).toBeInTheDocument()
     // The list reloaded once and Safari is gone.
     await waitFor(() => expect(screen.queryByText('Safari on iPadOS')).not.toBeInTheDocument())
-    expect(listReads).toBe(2, 'exactly one reconciliation reload after the action')
+    expect(listReads, 'exactly one reconciliation reload after the action').toBe(2)
     expect(fetchMock).toHaveBeenCalledTimes(2 + 1) // initial list + reload + the End call
   })
 
@@ -635,7 +636,7 @@ describe('Sign-in section — pending rules', () => {
         await screen.findByText('Checking the list…', {}, { timeout: 5000 }),
         'the reconciliation reload announces itself',
       ).toBeInTheDocument()
-      releaseReload?.()
+      ;(releaseReload as (() => void) | null)?.()
       expect(
         await screen.findByText(
           'No answer was received for ending Safari on iPadOS. The list below has been refreshed.',
@@ -648,9 +649,9 @@ describe('Sign-in section — pending rules', () => {
       const endCalls = fetchMock.mock.calls.filter(([u]) =>
         String(u).includes('/api/v1/auth/browser-sessions/BBBBBBBBBBBBBBBB'),
       )
-      expect(endCalls).toHaveLength(1, 'no retry after the 15-second limit')
+      expect(endCalls, 'no retry after the 15-second limit').toHaveLength(1)
     } finally {
-      releaseReload?.()
+      ;(releaseReload as (() => void) | null)?.()
       vi.useRealTimers()
     }
   })

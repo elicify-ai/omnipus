@@ -173,7 +173,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   })
 
   it("valid (ok): nobody signs out and the query's own error shows", async () => {
-    const auth = await authReady()
+    await authReady()
     const d = deferred()
     const pending = handleAuthError(await plain401())
     d.resolve('ok')
@@ -184,7 +184,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   })
 
   it('transient: nobody signs out and the error shows', async () => {
-    const auth = await authReady()
+    await authReady()
     const d = deferred()
     const pending = handleAuthError(await plain401())
     d.resolve('transient')
@@ -209,7 +209,7 @@ describe('A 401 under recheck paints no error before sign-in (FR-097 window b)',
   })
 
   it('a second 401 during the recheck coalesces into the one recheck and one verdict', async () => {
-    const auth = await authReady()
+    await authReady()
     const d = deferred()
     const first = handleAuthError(await plain401())
     const second = handleAuthError(await plain401())

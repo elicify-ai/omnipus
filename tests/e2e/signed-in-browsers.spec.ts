@@ -233,7 +233,7 @@ test.describe('G-22 notice core — ended browser lands on sign-in with the coun
 
       // Signing in again returns B to chat X (FR-104 consumeLoginReturn).
       await loginAs(b, 'admin', 'admin123')
-      await expect(b).toHaveURL(new RegExp(wsId), { timeout: 20_000 })
+      await expect(b).toHaveURL(new RegExp(wsId!), { timeout: 20_000 })
     } finally {
       await context.close()
     }

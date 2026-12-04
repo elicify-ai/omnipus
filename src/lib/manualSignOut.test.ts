@@ -224,7 +224,7 @@ describe('Manual Sign out outcomes (FR-105) — through the real http.ts wrapper
       await vi.advanceTimersByTimeAsync(15_000)
       const auth = await done
       expect(auth.consumeLoginNotice()).toBe(NO_ANSWER_NOTICE)
-      release?.()
+      ;(release as (() => void) | null)?.()
       await vi.advanceTimersByTimeAsync(0)
       expect(postCount(calls)).toBe(1)
       expect(
