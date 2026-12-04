@@ -69,11 +69,11 @@ It also does not carry the bundled Chrome-for-Testing payload that the `.tar.gz`
 
 ### Document previews in the published image
 
-The published image carries both document-preview components, packaged and ready, so agents can show page images of Word, Excel, PowerPoint and PDF files without any setup:
+The published image carries LibreOffice 26.8 and the PDF renderer, packaged and ready. PDF page images need the PDF renderer. Word, Excel and PowerPoint page images are drawn by a Chrome, not by LibreOffice, and this image has no Chrome (see "The published image and browser tools" above). Without a browser those Office previews give the agent the document's text only, and the chat shows "Page previews unavailable — no browser is available to draw the pages". LibreOffice is used only for a format a release switches back to the older PDF conversion; in this version none is.
 
 | Component | Where it is in the image |
 |---|---|
-| LibreOffice 26.8 (Office files to PDF) | `/usr/local/share/omnipus/office` |
+| LibreOffice 26.8 (Office files to PDF, only for a format switched back to that conversion) | `/usr/local/share/omnipus/office` |
 | PDF renderer (pages to images) | `/usr/local/share/omnipus/pdfium` |
 
 They sit next to the binary in the place Omnipus looks for packaged components, so you do not run `omnipus office register` or `omnipus pdf-renderer register` in the container. A LibreOffice mounted into the container anywhere other than inside `/usr/local/share/omnipus` cannot be registered. The image also ships `fontconfig` and the Liberation fonts, so documents that use common fonts render with metric-compatible ones. The LibreOffice files make the image considerably larger than the old Alpine one.

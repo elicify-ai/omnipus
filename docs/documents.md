@@ -95,7 +95,15 @@ the result adds one line per sheet:
 `sheet <n> (<sheet name>): first <rows> rows and <columns> columns shown; read_file has all cells`
 (or `top-left area shown` when the counts are not known). The
 ` (<sheet name>)` part is left out when the sheet has no name, and a long name
-is cut at 80 characters.
+is cut at 80 characters. Hidden sheets are not pictured and not counted. When
+formula calculation stops early (see
+[Excel workbooks](library.md#excel-workbooks)), the picture of the sheet where
+it stopped also says: "Calculation stopped early at row N to keep the preview
+quick. Formulas from there on, including those on any later sheets, show their
+formula text; Excel shows their results." The picture of every later sheet
+says: "Calculation stopped early at row N of “Sheet” to keep the preview
+quick, so formulas on this sheet that the file saved no result for show their
+formula text too; Excel shows their results."
 For a Word file without stored page breaks the pages are cut at page
 proportions, and the result says the page breaks are approximate.
 
@@ -128,7 +136,8 @@ The model gets this content for the current turn only. In later turns the
 conversation keeps the tool's result text, which says to call
 `preview_document` again. The result text names the file and the first 12
 characters of its fingerprint (so an edited file shows a new value), says
-"pages a–b of N", names the next batch when there are more pages, and reports
+"pages a–b of N" ("slides a–b of N" for PowerPoint, "sheets a–b of N" for
+Excel), names the next batch when there are more, and reports
 whether the page images for you were stored.
 
 Refusals, each starting with `preview_document:`:
