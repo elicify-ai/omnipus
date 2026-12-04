@@ -100,7 +100,8 @@ func (l *ImportLoop) TakeBaseline(ctx context.Context) []error {
 // stores, it sets every undoable item to undo (Approved = the parts its
 // kind's ChangeChecker saw) or kept (State kept, KeptReason). The items of
 // one chain (one ref in several phases) are decided once, on the last item.
-// A change, no ChangeChecker, a missing baseline of an owner, a check error
+// A change, no ChangeChecker, a missing baseline of an owner or of the
+// owner (an item of this loop) of an owned item, a check error
 // or a part list over L-V means kept. Containment then keeps every owner
 // that holds a kept item (U2c). The caller persists Items() with
 // rolling_back (W7) before the act pass. The returned errors are the check
@@ -142,6 +143,11 @@ func (l *ImportLoop) decideItem(ctx context.Context, it JournalItem) (string, Un
 	if l.ownerKind(it.Kind) && it.Baseline == nil {
 		return UndoKeptFinalStateMissing, nil, nil
 	}
+	if it.Owner != "" && it.Owner != it.Ref && l.hasItems(it.Owner) && !l.hasBaseline(it.Owner) {
+		// An owned item is compared with its owner's Baseline (I30, U2g);
+		// without one it is kept like its owner, never checked (B5-28).
+		return UndoKeptFinalStateMissing, nil, nil
+	}
 	changed, _, parts, err := cc.Changed(ctx, l.h, it)
 	switch {
 	case err != nil:
@@ -179,6 +185,17 @@ func (l *ImportLoop) contain() {
 			}
 		}
 	}
+}
+
+// hasBaseline reports that an item of ref carries the owner's Baseline
+// (TakeBaseline puts it on the owner's last item).
+func (l *ImportLoop) hasBaseline(ref string) bool {
+	for _, it := range l.items {
+		if it.Ref == ref && it.Baseline != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *ImportLoop) hasItems(ref string) bool {
