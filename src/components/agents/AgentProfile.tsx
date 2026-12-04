@@ -16,6 +16,7 @@ import { AutoSaveIndicator } from '@/components/ui/AutoSaveIndicator'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
+import { Callout, CalloutDescription, CalloutTitle } from '@/components/ui/callout'
 import { Checkbox } from '@/components/ui/checkbox'
 import { IconButton } from '@/components/ui/icon-button'
 import { AdvancedDisclosure } from '@/components/shared/AdvancedDisclosure'
@@ -2345,41 +2346,26 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
 
       {/* Wave 5 / spec §6 BDD #13 + §6.4: locked-banner for built-in core
           agents. Pinned at the top of the body, above the tab bar, so the
-          operator sees it before any field interactions. Uses the same
-          amber/warning visual language as the executor-external-cli
-          callout (sibling concept — "this agent is special, read the
-          caveat before editing"). Hidden for non-locked agents.
+          operator sees it before any field interactions. An informational
+          note, not an alarm: the catalogued Callout info variant, which is
+          polite (role="status"). Hidden for non-locked agents.
           ADR-090: ordinary built-ins protect identity and base instructions;
           system agents protect capabilities and allow instruction edits. */}
       {agent.type === 'core' && agent.locked && (
-        <div
-          role="alert"
-          data-testid="locked-banner"
-          className="mx-[var(--space-5)] mt-[var(--space-3)] rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-[var(--space-3)] py-[var(--space-2-5)] flex items-start gap-[var(--space-2-5)]"
-        >
-          <WarningCircle className="h-5 w-5 text-[var(--color-error)] shrink-0 mt-[var(--space-0-5)]" weight="fill" aria-hidden="true" />
-          <div className="text-[length:var(--type-body-compact-size)]">
-            <div className="font-semibold text-[var(--color-error)]">This is a built-in core agent</div>
-            <div className="text-[var(--color-muted)] mt-[var(--space-1)]">
-              Identity and base instructions are protected. You can change the model, tool permissions, connectors and assigned skills.
-            </div>
-          </div>
-        </div>
+        <Callout variant="info" data-testid="locked-banner" className="mx-[var(--space-5)] mt-[var(--space-3)]">
+          <CalloutTitle>This is a built-in core agent</CalloutTitle>
+          <CalloutDescription>
+            Identity and base instructions are protected. You can change the model, tool permissions, connectors and assigned skills.
+          </CalloutDescription>
+        </Callout>
       )}
       {isSystemAgent && agent.locked && (
-        <div
-          role="alert"
-          data-testid="locked-banner"
-          className="mx-[var(--space-5)] mt-[var(--space-3)] rounded-md border border-[var(--color-error)]/30 bg-[var(--color-error)]/10 px-[var(--space-3)] py-[var(--space-2-5)] flex items-start gap-[var(--space-2-5)]"
-        >
-          <WarningCircle className="h-5 w-5 text-[var(--color-error)] shrink-0 mt-[var(--space-0-5)]" weight="fill" aria-hidden="true" />
-          <div className="text-[length:var(--type-body-compact-size)]">
-            <div className="font-semibold text-[var(--color-error)]">System agent</div>
-            <div className="text-[var(--color-muted)] mt-[var(--space-1)]">
-              Identity and capabilities are fixed. Edit the instructions in Personality to change how this agent plans or reviews work.
-            </div>
-          </div>
-        </div>
+        <Callout variant="info" data-testid="locked-banner" className="mx-[var(--space-5)] mt-[var(--space-3)]">
+          <CalloutTitle>System agent</CalloutTitle>
+          <CalloutDescription>
+            Identity and capabilities are fixed. Edit the instructions in Personality to change how this agent plans or reviews work.
+          </CalloutDescription>
+        </Callout>
       )}
 
       {/* Scrollable body. */}
