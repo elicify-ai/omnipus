@@ -10,7 +10,9 @@ package omnpkg
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -121,6 +123,41 @@ type RunContext struct {
 	// nil under UndoAutomatic and outside undo. Undo keeps its signature and
 	// reads it here.
 	Guard *UndoGuard
+	// unverified is the loop's collector for the item being undone (CA
+	// ruling 78); nil outside an undo call.
+	unverified func(path string) error
+}
+
+// KeepUnverified lists path (relative to the item's folder, "/"
+// separators, no "..") as a file this undo may have created but cannot
+// prove it did (B5-RM-03, L-W, CA ruling 78). The file is kept, never
+// removed, and the undo is not incomplete because of it. The loop saves the
+// listing in the journal before it answers, so it survives every restart;
+// a listing that cannot be saved is returned as an error. Outside an undo
+// call it returns ErrNoUndoCollector.
+func (r *RunContext) KeepUnverified(path string) error {
+	if r == nil || r.unverified == nil {
+		return ErrNoUndoCollector
+	}
+	if !safeUnverifiedPath(path) {
+		return fmt.Errorf("%w: %q", ErrUnsafeUnverifiedPath, path)
+	}
+	return r.unverified(path)
+}
+
+// maxUnverifiedPath is the longest path KeepUnverified accepts.
+const maxUnverifiedPath = 512
+
+func safeUnverifiedPath(p string) bool {
+	if p == "" || len(p) > maxUnverifiedPath || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // Receipts is the ReceiptLog of it, named by it.Receipts in r.Private (I29).
@@ -181,6 +218,14 @@ var (
 	// ErrNeedsRunningGateway: the step needs services that run only after
 	// the gateway started (boot recovery's first pass).
 	ErrNeedsRunningGateway = errors.New("omnpkg: needs running gateway")
+	// ErrNoUndoCollector: KeepUnverified was called outside an undo call.
+	ErrNoUndoCollector = errors.New("omnpkg: no undo running to list an unverified addition")
+	// ErrUnsafeUnverifiedPath: KeepUnverified got an empty, absolute,
+	// backslash or dot-segment path.
+	ErrUnsafeUnverifiedPath = errors.New("omnpkg: unsafe unverified addition path")
+	// ErrUnverifiedRefHasSlash: the item ref contains "/", so its
+	// unverified_addition:<ref>/<path> entry would be ambiguous (CA ruling 80).
+	ErrUnverifiedRefHasSlash = errors.New("omnpkg: unverified addition ref contains a slash")
 )
 
 // WorkspaceDeleteOutcome is what WorkspaceAccess.DeleteWorkspace removed

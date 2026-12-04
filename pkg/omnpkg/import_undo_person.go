@@ -406,7 +406,7 @@ func (l *ImportLoop) undoGuarded(ctx context.Context, i int, errs *[]error) erro
 	prev := run.Guard
 	run.Guard = l.Guard(it.Approved)
 	l.callMarks = 0
-	err := k.Undo(ctx, l.h, it)
+	err := l.undoCollecting(ctx, k, i)
 	run.Guard = prev
 	if l.settleUndo(i, err, true, errs) {
 		return errStopUndo
