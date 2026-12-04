@@ -84,7 +84,13 @@ import { useUiStore } from '@/store/ui'
 const NO_PROMPT_TEXT = 'This agent has no prompt, so it cannot be exported.'
 
 // The r7 texts B2 changes or adds on this step (quoted, lines 1033-1037).
-const CAP_NOTE = 'A bundle can hold up to 50 agents.'
+// Founder Q125 (3 Dec, base r7 I28): the agent cap is 500, not r7's 50.
+const CAP = 500
+// The cap row renders CAP + 2 boxes and reads every box's state and name; at
+// 500 that exceeds the default 30 s test timeout in jsdom (measured: timed out
+// at 30 s on runner-b). Only this row gets the longer limit; no assertion changes.
+const CAP_TEST_TIMEOUT_MS = 180_000
+const CAP_NOTE = 'A bundle can hold up to 500 agents.'
 const NONE_HINT = 'Choose at least one agent to continue.'
 
 interface RosterAgent {
@@ -106,14 +112,14 @@ const roster: RosterAgent[] = [
   { id: 'a-writer', name: 'Writer', type: 'Main', locked: false, description: 'writes things' },
 ]
 
-// r7 scenario B2-S-002's roster size: more than 50 own agents, so the cap can
+// r7 scenario B2-S-002's roster size: more than CAP own agents, so the cap can
 // be reached with boxes left over to check the disabling against.
 function capRoster(): RosterAgent[] {
   const out: RosterAgent[] = []
-  for (let i = 0; i < 52; i++) {
+  for (let i = 0; i < CAP + 2; i++) {
     out.push({
-      id: `a-cap-${String(i).padStart(2, '0')}`,
-      name: `Cap agent ${String(i).padStart(2, '0')}`,
+      id: `a-cap-${String(i).padStart(3, '0')}`,
+      name: `Cap agent ${String(i).padStart(3, '0')}`,
       type: 'Subagent',
       locked: false,
       description: `cap roster ${i}`,
@@ -232,15 +238,15 @@ describe('B2A-01: the Choose step is a checkbox list of the own agents, 1 to 50'
     expect(screen.queryByText('Choose an agent to continue.'), 'the B1 singular hint is gone').toBeNull()
   })
 
-  it('[RED] at 50 ticked agents every unticked checkbox is unavailable (B2-S-002)', async () => {
+  it('[RED] at CAP ticked agents every unticked checkbox is unavailable (B2-S-002)', async () => {
     const boxes = await openList(capRoster())
-    expect(boxes).toHaveLength(52)
-    // Tick the first 50 (roster and DOM order agree: cap-00 … cap-49).
+    expect(boxes).toHaveLength(CAP + 2)
+    // Tick the first CAP (roster and DOM order agree: cap-000 … cap-499).
     await act(async () => {
-      for (const box of boxes.slice(0, 50)) fireEvent.click(box)
+      for (const box of boxes.slice(0, CAP)) fireEvent.click(box)
     })
     const state = boxes.map((b) => ({ checked: (b as HTMLInputElement).checked, disabled: (b as HTMLInputElement).disabled }))
-    expect(state.filter((s) => s.checked), 'exactly 50 are ticked').toHaveLength(50)
+    expect(state.filter((s) => s.checked), `exactly ${CAP} are ticked`).toHaveLength(CAP)
     for (const [i, s] of state.entries()) {
       if (!s.checked) {
         expect(s.disabled, `the unticked box ${accessibleName(boxes[i])} is unavailable at the cap`).toBe(true)
@@ -248,10 +254,10 @@ describe('B2A-01: the Choose step is a checkbox list of the own agents, 1 to 50'
         expect(s.disabled, `the ticked box ${accessibleName(boxes[i])} stays available`).toBe(false)
       }
     }
-    expect(screen.getByText('50 chosen')).toBeInTheDocument()
+    expect(screen.getByText(`${CAP} chosen`)).toBeInTheDocument()
     expect(screen.getByText(CAP_NOTE), 'the cap note is on screen at the cap').toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Review' })).toBeEnabled()
-  })
+  }, CAP_TEST_TIMEOUT_MS)
 
   it('[RED] Review asks the plan for every ticked agent (scope agents, both ids)', async () => {
     await openList()

@@ -499,8 +499,10 @@ describe('Record after a known refusal (US-5, D4-5…11c)', () => {
 })
 
 describe('Unknown apply outcome, never resent (US-5, D4-12…15)', () => {
+  // #1094 base Part 3 "Outcome unknown" (GB-14) replaces the B1 text; this
+  // preview has no rows, so no places are stored and the generic ones are named.
   const UNKNOWN_TEXT =
-    'The connection dropped before Omnipus answered. The import may have finished: check the workspace Team before importing again.'
+    'The result is not known. Do not import the file again yet. Check Agents, Skills and Workspaces to see whether the items arrived.'
 
   const rows: Array<{ label: string; answer: () => Response }> = [
     { label: 'a network error', answer: () => { throw new TypeError('network down') } },
