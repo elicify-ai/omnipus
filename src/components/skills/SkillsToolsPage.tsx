@@ -274,6 +274,7 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
             noun="tools"
             testIdPrefix="tool"
             focusKey={focusTool}
+            onShowSkillsTab={() => setTab('skills')}
             loading={toolsQuery.isPending}
             disabled={disabled}
             announce={setAnnouncement}

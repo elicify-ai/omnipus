@@ -21,6 +21,7 @@ import {
   LOCKED_LEVEL_SENTENCE,
   POLICIES,
   POLICY_WORDS,
+  SKILL_TOOL_SENTENCE,
   fullTokensText,
   levelOf,
   policyOf,
@@ -113,9 +114,45 @@ interface PermissionRowProps {
   onRowFocus: (key: string, choice: string | null) => void
   /** The row's own menu (More actions on a skill row). */
   actions?: ReactNode
+  /** S-15: selects the Skills tab; the `Skill` row's sentence links to it. */
+  onShowSkillsTab?: () => void
 }
 
-export function PermissionRow({ item, queue, disabled, testIdPrefix, onPolicy, onLevel, onRowFocus, actions }: PermissionRowProps) {
+const SKILLS_TAB_WORDS = 'Skills tab'
+
+/**
+ * A fixed row's sentence. The `Skill` row's sentence names the Skills tab as
+ * a link that selects that tab (spec S-15, T-Q2 A); the words stay the same.
+ */
+function FixedSentence({ sentence, onShowSkillsTab }: { sentence: string; onShowSkillsTab?: () => void }) {
+  const at = sentence === SKILL_TOOL_SENTENCE && onShowSkillsTab ? sentence.indexOf(SKILLS_TAB_WORDS) : -1
+  return (
+    <p className="max-w-[28rem] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+      {at < 0 ? sentence : (
+        <>
+          {sentence.slice(0, at)}
+          <Button asChild variant="link" size="sm" className="h-auto p-0 align-baseline text-[length:var(--type-caption-size)]">
+            {/* A real link (the Skills tab of this page, hash route); a click
+                selects the tab in place instead of reloading the route. */}
+            <a
+              tabIndex={0}
+              href="/#/skills"
+              onClick={(event) => {
+                event.preventDefault()
+                onShowSkillsTab?.()
+              }}
+            >
+              {SKILLS_TAB_WORDS}
+            </a>
+          </Button>
+          {sentence.slice(at + SKILLS_TAB_WORDS.length)}
+        </>
+      )}
+    </p>
+  )
+}
+
+export function PermissionRow({ item, queue, disabled, testIdPrefix, onPolicy, onLevel, onRowFocus, actions, onShowSkillsTab }: PermissionRowProps) {
   const policy = policyOf(queue, item)
   const level = levelOf(queue, item)
   const statusSection = queue.statusOf(item.levelSection, item.key) && !queue.statusOf(item.policySection, item.key)
@@ -145,7 +182,7 @@ export function PermissionRow({ item, queue, disabled, testIdPrefix, onPolicy, o
           )}
         </div>
         {item.fixedSentence ? (
-          <p className="max-w-[28rem] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{item.fixedSentence}</p>
+          <FixedSentence sentence={item.fixedSentence} onShowSkillsTab={onShowSkillsTab} />
         ) : (
           <div className="flex shrink-0 flex-wrap items-center gap-[var(--space-1)] max-sm:w-full">
             <PhoneLabel>Permission</PhoneLabel>

@@ -72,6 +72,8 @@ interface PermissionCatalogProps {
    * be used. A key with no row here changes nothing.
    */
   focusKey?: string
+  /** S-15: selects the Skills tab, for the `Skill` row's link (Omnipus tools tab). */
+  onShowSkillsTab?: () => void
 }
 
 function emptyFilters(): CatalogFilters {
@@ -80,7 +82,7 @@ function emptyFilters(): CatalogFilters {
 
 export function PermissionCatalog({
   items, queue, noun, testIdPrefix, loading, disabled, announce, groupActions, groupControls, groupNotice,
-  extraGroups, rowActions, toolbarAction, children, loadingText, empty, focusKey,
+  extraGroups, rowActions, toolbarAction, children, loadingText, empty, focusKey, onShowSkillsTab,
 }: PermissionCatalogProps) {
   const [filters, setFilters] = useState<CatalogFilters>(emptyFilters)
   /** The note a Set all leaves on its group: what it skipped and why (C-20). */
@@ -267,6 +269,7 @@ export function PermissionCatalog({
                       onLevel={changeLevel}
                       onRowFocus={(key, choice) => { focusRef.lastFocus.current = { key, choice } }}
                       actions={rowActions?.(item)}
+                      onShowSkillsTab={onShowSkillsTab}
                     />
                   ))}
                 </div>
