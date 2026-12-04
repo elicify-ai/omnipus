@@ -381,27 +381,24 @@ func (memoryKind) Plan(_ context.Context, h Host, els []ManifestElement, payload
 		if el.Type != ElementTypeAgentMemory {
 			continue
 		}
-		it, row, warn, err := planMemoryElement(h, el, payload, preview)
+		it, row, err := planMemoryElement(h, el, payload, preview)
 		if err != nil {
 			return KindPlan{}, err
 		}
 		kp.Items = append(kp.Items, it)
 		kp.Rows = append(kp.Rows, row)
-		if warn != nil {
-			kp.Warnings = append(kp.Warnings, *warn)
-		}
 	}
 	return kp, nil
 }
 
-func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, preview bool) (JournalItem, ItemRow, *Warning, error) {
+func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, preview bool) (JournalItem, ItemRow, error) {
 	ownerText := el.Owner
 	if ownerText == "" {
 		ownerText = el.SourceID
 	}
 	owner, ok := splitOwnerRef(ownerText)
 	if !ok {
-		return JournalItem{}, ItemRow{}, nil, newErr(CodeManifestMismatch, "reason", "owner_mismatch", "element", el.Ref)
+		return JournalItem{}, ItemRow{}, newErr(CodeManifestMismatch, "reason", "owner_mismatch", "element", el.Ref)
 	}
 	ownerRef := refText(owner)
 	ref := el.Ref
@@ -414,7 +411,7 @@ func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, previe
 		target, ok = run.Targets.TargetOf(ownerRef)
 	}
 	if !ok || target == "" {
-		return JournalItem{}, ItemRow{}, nil, fmt.Errorf("omnpkg: %s: owner %s is not planned", ref, ownerRef)
+		return JournalItem{}, ItemRow{}, fmt.Errorf("omnpkg: %s: owner %s is not planned", ref, ownerRef)
 	}
 	action := ItemActionAdd
 	if d, has := run.Decisions[ownerRef]; has && (d.Action == ItemActionReplace || d.Action == ItemActionMerge) {
@@ -422,16 +419,16 @@ func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, previe
 	}
 	identity, err := newWorkIdentity()
 	if err != nil {
-		return JournalItem{}, ItemRow{}, nil, err
+		return JournalItem{}, ItemRow{}, err
 	}
 	files, err := memoryPlanFiles(el, owner, ref, identity, payload, run.Targets)
 	if err != nil {
-		return JournalItem{}, ItemRow{}, nil, err
+		return JournalItem{}, ItemRow{}, err
 	}
 	var kept []string
 	if action == ItemActionMerge {
 		if kept, err = memoryKeptNow(h, owner.Type, target, files); err != nil {
-			return JournalItem{}, ItemRow{}, nil, err
+			return JournalItem{}, ItemRow{}, err
 		}
 	}
 	lines := map[string]string{}
@@ -449,11 +446,10 @@ func planMemoryElement(h Host, el ManifestElement, payload PayloadSource, previe
 			entries = append(entries, f.entry())
 		}
 		if err := run.Receipts(&it).Plan(entries); err != nil {
-			return JournalItem{}, ItemRow{}, nil, err
+			return JournalItem{}, ItemRow{}, err
 		}
 	}
-	row, warn := memoryPlanRow(el, ref, ownerRef, target, action, files, kept)
-	return it, row, warn, nil
+	return it, memoryPlanRow(el, ref, ownerRef, target, action, files, kept), nil
 }
 
 // memoryPlanFiles reads and classifies every file of el (D5-1 layout, B5-11
@@ -550,9 +546,10 @@ func memoryKeptNow(h Host, ownerType, target string, files []memoryFile) ([]stri
 	return kept, nil
 }
 
-// memoryPlanRow is the preview row (B5-13) and, for a merge with present
-// files, the memory_kept_yours warning (B5-RM-02, paths only, at most 50).
-func memoryPlanRow(el ManifestElement, ref, ownerRef, target, action string, files []memoryFile, kept []string) (ItemRow, *Warning) {
+// memoryPlanRow is the preview row (B5-13); on a merge its details count the
+// files present here. The memory_kept_yours list is a result warning only
+// (B5-RM-02, ruling 67), never a preview warning.
+func memoryPlanRow(el ManifestElement, ref, ownerRef, target, action string, files []memoryFile, kept []string) ItemRow {
 	keptSet := map[string]bool{}
 	for _, k := range kept {
 		keptSet[k] = true
@@ -575,7 +572,7 @@ func memoryPlanRow(el ManifestElement, ref, ownerRef, target, action string, fil
 	} else {
 		row.Details = []string{"Will be added: " + added + "."}
 	}
-	return row, memoryKeptWarning(ref, kept, false)
+	return row
 }
 
 // memoryCountsText is the {counts} of the preview and result rows (Screen
@@ -604,17 +601,14 @@ func memoryCountsText(c map[string]int) string {
 	return strings.Join(out, ", ")
 }
 
-// memoryKeptWarning is the memory_kept_yours warning: paths only, at most 50
-// (rulings 66 and 67), with "and N more" for the rest.
-func memoryKeptWarning(ref string, kept []string, past bool) *Warning {
+// memoryKeptWarning is the memory_kept_yours result warning: paths only, at
+// most 50 (rulings 66 and 67), with "and N more" for the rest.
+func memoryKeptWarning(ref string, kept []string) *Warning {
 	if len(kept) == 0 {
 		return nil
 	}
 	shown := kept
-	msg := strconv.Itoa(len(kept)) + " memory files are already here, so they will be kept as they are."
-	if past {
-		msg = strconv.Itoa(len(kept)) + " memory files were already here, so they were kept as they are."
-	}
+	msg := strconv.Itoa(len(kept)) + " memory files were already here, so they were kept as they are."
 	if len(shown) > memoryKeptShown {
 		shown = shown[:memoryKeptShown]
 		msg += " … and " + strconv.Itoa(len(kept)-memoryKeptShown) + " more."
@@ -672,7 +666,7 @@ func (memoryKind) Result(_ context.Context, h Host, it JournalItem) (ItemRow, []
 	}
 	row.Details = []string{added}
 	var warns []Warning
-	if w := memoryKeptWarning(it.Ref, kept, true); w != nil {
+	if w := memoryKeptWarning(it.Ref, kept); w != nil {
 		warns = append(warns, *w)
 	}
 	return row, warns, nil
