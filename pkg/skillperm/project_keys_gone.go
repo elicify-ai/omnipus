@@ -168,7 +168,8 @@ func removeGoneProjectKeysFromConfig(home string, rawPolicies, rawVisibility map
 // removeGoneProjectKeysFromAgents removes, record by record, the project keys
 // whose workspace or folder is gone from each agent's skills.policies. Each
 // record is read and checked inside its own lock; with an incomplete answer
-// nothing is removed from it. A record that cannot be read is left as it is.
+// nothing is removed from it. A record that cannot be read is left as it is
+// and its error is returned with the others.
 func removeGoneProjectKeysFromAgents(home string) error {
 	ids, err := agentRecordIDs(home)
 	if err != nil {
@@ -179,10 +180,10 @@ func removeGoneProjectKeysFromAgents(home string) error {
 	for _, id := range ids {
 		_, uerr := store.UpdateRaw(id, func(converted []byte) ([]byte, error) {
 			var rec map[string]any
-			if json.Unmarshal(converted, &rec) != nil {
-				// A record that cannot be read is left as it is (doc above):
-				// a nil result writes nothing.
-				return nil, nil //nolint:nilerr // deliberate: an unreadable record is not this pass's to change
+			if decodeErr := json.Unmarshal(converted, &rec); decodeErr != nil {
+				// The record is left as it is (an error writes nothing) and
+				// the error is reported with the others below.
+				return nil, fmt.Errorf("read record: %w", decodeErr)
 			}
 			policies := childMap(childMap(childMap(rec, "tools"), "skills"), "policies")
 			keys := make([]string, 0, len(policies))

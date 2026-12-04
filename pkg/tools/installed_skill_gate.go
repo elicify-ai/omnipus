@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // errInstalledSkillGated is the class of an installed-skill refusal.
@@ -69,6 +70,10 @@ func installedSkillGates(skillsDir string, refused []refusedSkill) []fspolicy.Pr
 	for _, r := range refused {
 		folder, err := installedSkillFolderRealpath(skillsDir, r.slug)
 		if err != nil {
+			// No gate: the folder keeps the generic refusal, which still
+			// refuses it. Only the sentence naming the setting is lost.
+			logger.WarnCF("tools", "skills authority: refused installed skill folder unreadable; it keeps the generic refusal",
+				map[string]any{"skill": r.slug, "error": err.Error()})
 			continue
 		}
 		if g, ok := installedSkillGate(folder, r.slug, r.decision); ok {
