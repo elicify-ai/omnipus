@@ -77,7 +77,11 @@ func TestR3T6_StopWhileTheTurnRunsWithdrawsBeforeTheWaitingMessage(t *testing.T)
 	inst, ok := f.al.GetRegistry().GetAgent(addrReceiver)
 	require.True(t, ok)
 	inst.Provider = p
-	f.al.GetConfig().Sandbox.ToolPolicies[gate.Name()] = "allow"
+	cfg := f.al.GetConfig()
+	if cfg.Sandbox.ToolPolicies == nil {
+		cfg.Sandbox.ToolPolicies = make(map[string]string)
+	}
+	cfg.Sandbox.ToolPolicies[gate.Name()] = "allow"
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{gate.Name(): config.ToolPolicyAllow}})
 	f.al.RegisterTool(gate)
 	t.Cleanup(gate.letGo)
