@@ -53,8 +53,42 @@ var preservedThinkingModels = []string{
 // preservedThinkingModel reports whether model is one of
 // preservedThinkingModels, or a dated or suffixed id of one.
 func preservedThinkingModel(model string) bool {
+	return modelMatches(model, preservedThinkingModels)
+}
+
+// samplingRejectedModels reject temperature, top_p and top_k. This is not the
+// preserved-thinking set: the Thinking docs also name Fable 5, Mythos 5,
+// Mythos Preview, Opus 5, Opus 4.8, Opus 4.7 and Sonnet 5.
+//
+// https://platform.claude.com/docs/en/build-with-claude/thinking (fetched
+// 2026-12-04), "Sampling parameters": "On Claude Fable 5.2, Claude Mythos 5.2,
+// Claude Fable 5.1, Claude Mythos 5.1, Claude Fable 5, Claude Mythos 5, Claude
+// Mythos Preview, Claude Opus 5.5, Claude Opus 5, Claude Opus 4.8, Claude Opus
+// 4.7, Claude Sonnet 5.5, Claude Sonnet 5, and Claude Haiku 5.5, non-default
+// temperature, top_p, or top_k values return a 400 error on every request".
+// The Haiku 5.5 migration guide says to omit the fields:
+// https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide
+var samplingRejectedModels = []string{
+	"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+	"claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2",
+	"claude-mythos-preview",
+	"claude-opus-5", "claude-opus-5-5",
+	"claude-opus-4-8", "claude-opus-4-7",
+	"claude-sonnet-5", "claude-sonnet-5-5",
+	"claude-haiku-5-5",
+}
+
+// samplingRejectedModel reports whether model is one of samplingRejectedModels,
+// or a dated or suffixed id of one (same match as preservedThinkingModel).
+func samplingRejectedModel(model string) bool {
+	return modelMatches(model, samplingRejectedModels)
+}
+
+// modelMatches reports whether model equals an id, or is a dated ("-") or
+// suffixed ("@") form of one.
+func modelMatches(model string, ids []string) bool {
 	model = strings.ToLower(strings.TrimSpace(model))
-	for _, id := range preservedThinkingModels {
+	for _, id := range ids {
 		if model == id || strings.HasPrefix(model, id+"-") || strings.HasPrefix(model, id+"@") {
 			return true
 		}
