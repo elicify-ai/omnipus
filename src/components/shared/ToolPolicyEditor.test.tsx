@@ -142,6 +142,33 @@ function expectOpensSkillsAndTools(link: HTMLElement) {
   expect(href, 'no link points to Settings for tool permissions (FR-049)').not.toMatch(/settings/i)
 }
 
+// CA V-4 (decisions/2026-12-04-ca-2051-v4-locked-badge.md) on spec line 1031
+// (cited as 1029 in the R8 list — same sentence): a locked badge is
+// `aria-disabled`, stays focusable, and activation (click, Enter, Space)
+// changes nothing. At unit scope the observable of "no policy change, no
+// request" is `onChange` never being called; requests do not exist in the
+// editor's unit harness (fetch is mocked at the network edge). Clicking the
+// badge opens its reason tooltip — that is not a policy change and is judged
+// separately by the tooltip assertions.
+async function expectLockedFocusable(
+  user: ReturnType<typeof userEvent.setup>,
+  control: HTMLElement,
+  onChange: ReturnType<typeof vi.fn>,
+  when: string,
+) {
+  expect(control, `${when}: the locked control carries aria-disabled="true" (spec line 1031, CA V-4)`)
+    .toHaveAttribute('aria-disabled', 'true')
+  control.focus()
+  expect(document.activeElement, `${when}: the locked control can take focus (spec line 1031, CA V-4)`)
+    .toBe(control)
+  await user.click(control)
+  expect(onChange, `${when}: a click on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  await user.keyboard('{Enter}')
+  expect(onChange, `${when}: Enter on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  await user.keyboard(' ')
+  expect(onChange, `${when}: Space on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+}
+
 // ── US-1 / AC1: each tool appears exactly once — no duplicates ─────────────────
 
 describe('ToolPolicyEditor — no duplicate tool ids (US-1 / AC1)', () => {
@@ -574,11 +601,12 @@ describe('ToolPolicyEditor — global override locking', () => {
     // tool, so this test exercises the glob mechanism on a namespace where
     // it actually applies.
     const user = userEvent.setup()
+    const onChange = vi.fn()
     render(
       <ToolPolicyEditor
         tools={SYSTEM_TOOLS}
         value={SAFE_VALUE}
-        onChange={vi.fn()}
+        onChange={onChange}
         globalPolicies={{ policies: { 'system.*': 'deny' } }}
       />,
     )
@@ -591,18 +619,19 @@ describe('ToolPolicyEditor — global override locking', () => {
     expect(link).toHaveTextContent(/global:\s*deny/i)
     expectOpensSkillsAndTools(link)
     // allow + ask are locked (less restrictive than deny); deny stays enabled.
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-    expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'global glob deny: the allow control is locked')
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /ask/i }), onChange, 'global glob deny: the ask control is locked')
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
 
   it('a global "ask" floor locks only the allow control (ask/deny stay settable)', async () => {
     const user = userEvent.setup()
+    const onChange = vi.fn()
     render(
       <ToolPolicyEditor
         tools={FILE_TOOLS}
         value={SAFE_VALUE}
-        onChange={vi.fn()}
+        onChange={onChange}
         globalPolicies={{ policies: { read_file: 'ask' } }}
       />,
     )
@@ -611,7 +640,7 @@ describe('ToolPolicyEditor — global override locking', () => {
 
     const row = screen.getByTestId('tool-row-read_file')
     expect(within(row).getByTestId('global-override-read_file')).toHaveTextContent(/global:\s*ask/i)
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'global ask floor: the allow control is locked')
     expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
@@ -747,7 +776,9 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     const globalPolicies: ToolPolicyValue = {
       policies: { mcp_myserver_search: 'deny' },
     }
-    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, vi.fn(), globalPolicies)
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
 
     const row = within(serverContainer).getByTestId('tool-row-mcp_myserver_search')
 
@@ -757,8 +788,8 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     expectOpensSkillsAndTools(lockBadge)
 
     // allow and ask are locked (less restrictive than deny); deny is still clickable
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-    expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'MCP exact-key deny: the allow control is locked')
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /ask/i }), onChange, 'MCP exact-key deny: the ask control is locked')
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
 
@@ -784,7 +815,9 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     const globalPolicies: ToolPolicyValue = {
       policies: { mcp_myserver_search: 'ask' },
     }
-    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, vi.fn(), globalPolicies)
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
 
     const row = within(serverContainer).getByTestId('tool-row-mcp_myserver_search')
 
@@ -792,7 +825,7 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     expect(lockBadge).toHaveTextContent(/global:\s*ask/i)
 
     // allow is locked (less restrictive than ask); ask and deny are NOT locked
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'MCP exact-key ask: the allow control is locked')
     expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
   })
@@ -806,13 +839,15 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     const globalPolicies: ToolPolicyValue = {
       policies: { mcp_myserver_search: 'deny', mcp_myserver_fetch: 'deny' },
     }
-    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, vi.fn(), globalPolicies)
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
 
     // Both MCP tools from 'myserver' should be locked at deny
     for (const toolName of ['mcp_myserver_search', 'mcp_myserver_fetch']) {
       const row = within(serverContainer).getByTestId(`tool-row-${toolName}`)
-      expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-      expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+      await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, `explicit global deny per MCP tool: ${toolName} allow is locked`)
+      await expectLockedFocusable(user, within(row).getByRole('button', { name: /ask/i }), onChange, `explicit global deny per MCP tool: ${toolName} ask is locked`)
       expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
     }
   })
@@ -1102,16 +1137,17 @@ describe('ToolPolicyEditor — execute_plan grant security affordance (ADR-052 F
   })
 
   it('per-agent editor: execute_plan Allow is disabled (locked) under a stricter global "ask" ceiling — no modal reachable', async () => {
+    const onChange = vi.fn()
     render(
       <ToolPolicyEditor
         tools={PLAN_TOOLS}
         value={PLAN_TOOLS_ASK_VALUE}
-        onChange={vi.fn()}
+        onChange={onChange}
         globalPolicies={{ policies: { execute_plan: 'ask' } }}
       />,
     )
-    const { row } = await expandExecutePlanRow()
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    const { user, row } = await expandExecutePlanRow()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'execute_plan under the ask ceiling: the allow control is locked')
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
