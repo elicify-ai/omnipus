@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // ---------------------------------------------------------------------------
@@ -236,8 +237,7 @@ func b5CaptureBytes(t *testing.T, el BundleElement) string {
 // B5-01 Owned
 
 // B5-01: with memory in types, an agent or workspace owner gets the owned ref
-// agent_memory:<owner ref>; without memory, nothing; a non-owner type is an
-// error.
+// agent_memory:<owner ref>; without memory, nothing; a non-owner gets no ref.
 func TestB5OwnedAddsMemoryRefForAgentAndWorkspace(t *testing.T) {
 	k := memoryKind{}
 	h := newB5Host(t)
@@ -340,6 +340,12 @@ func TestB5CollectNotesThenRetrospectivesInOrder(t *testing.T) {
 	require.Equal(t, wantFiles, el.Files, "B5-07: notes by name, then retrospectives by path (D5-1 layout)")
 	require.Equal(t, wantTotal, el.Bytes, "B5-07: bytes is the sum of the files")
 
+	capturedPaths := make([]string, 0, len(kc.Elements[0].Files))
+	for _, f := range kc.Elements[0].Files {
+		capturedPaths = append(capturedPaths, f.Path)
+	}
+	require.Len(t, kc.Elements[0].Files, len(wantFiles), "B5-07: no absent or duplicate capture may bypass the byte checks")
+	require.ElementsMatch(t, wantFiles, capturedPaths, "B5-07: captured paths equal manifest paths exactly")
 	for _, f := range kc.Elements[0].Files {
 		rel := strings.TrimPrefix(f.Path, prefix)
 		src, err := os.ReadFile(filepath.Join(room, filepath.FromSlash(rel)))
@@ -351,10 +357,8 @@ func TestB5CollectNotesThenRetrospectivesInOrder(t *testing.T) {
 		require.NoError(t, r.Close())
 		require.Equal(t, string(src), string(raw), "B5-S-03: %s copied byte for byte", f.Path)
 		require.Equal(t, int64(len(src)), f.Size, "BundleFile.Size matches the captured bytes")
-		require.Len(t, f.SHA256, 64, "BundleFile carries the lowercase hex SHA-256")
-		// No assertion on BundleFile.Mode: B5-07 pins the bundle bytes
-		// ("copied byte for byte") and no spec line names a bundle file mode,
-		// so any mode literal here would track the fixture, not the spec.
+		require.Equal(t, b5SHA(string(raw)), f.SHA256, "BASE-07: SHA-256 independently hashes captured bytes, not a 64-character placeholder")
+		require.Contains(t, []int64{0o644, 0o755}, f.Mode, "BASE-07: bundle modes are restricted to 0644/0755")
 	}
 
 	row := kc.Rows[0]
@@ -393,6 +397,8 @@ func TestB5CollectPartialRoomStillDiscloses(t *testing.T) {
 	require.Equal(t, map[string]int{"notes": 0, "retrospectives": 1, "summaries": 0}, kc.Rows[0].Counts)
 
 	h2 := newB5Host(t)
+	h2.b5Agent(t, "w1", "Writer")
+	h2.run.Selection = b5Selection("w1") // B5-26: a summary travels only with its agent.
 	wsRoom := b5WorkspaceRoom(t, h2.home, "studio")
 	b5WriteFile(t, wsRoom, "carry-forward/w1.md", "End-of-chat summary of Writer.\n")
 	kc2, err := k.Collect(context.Background(), h2, []ElementRef{memoryRef(ElementRef{Type: ElementTypeWorkspace, ID: "studio"})})
@@ -889,8 +895,19 @@ func TestB5CheckRules(t *testing.T) {
 
 	t.Run("summary for an agent not in the bundle", func(t *testing.T) {
 		p := b5Payload{}
-		el := b5MemoryElement(p, owner, map[string]string{"carry-forward/z.md": "Summary of Z.\n"})
-		require.Equal(t, CodeInvalidElement, CodeOf(k.Check(el, m, p)), "B5-S-11: carry-forward/Z.md without agent Z")
+		ws := ElementRef{Type: ElementTypeWorkspace, ID: "studio"}
+		wm := &Manifest{Elements: []ManifestElement{
+			{Type: ElementTypeWorkspace, Ref: "workspace:studio", SourceID: "studio", Schema: 1},
+			{Type: ElementTypeAgent, Ref: "agent:a", SourceID: "a", Schema: 1},
+			{Type: ElementTypeAgent, Ref: "agent:b", SourceID: "b", Schema: 1},
+		}}
+		el := b5MemoryElement(p, ws, map[string]string{"carry-forward/z.md": "Summary of Z.\n"})
+		err := k.Check(el, wm, p)
+		require.Equal(t, CodeInvalidElement, CodeOf(err), "B5-S-11: valid workspace layout; only agent z is missing")
+		var pe *PackageError
+		require.ErrorAs(t, err, &pe)
+		require.Equal(t, "agent_memory:workspace:studio", pe.Detail["element"])
+		require.Equal(t, memoryOwnerDir(ws)+"carry-forward/z.md", pe.Detail["file"])
 	})
 
 	t.Run("file over the memory cap", func(t *testing.T) {
@@ -902,9 +919,42 @@ func TestB5CheckRules(t *testing.T) {
 	})
 
 	t.Run("malformed confidence still parses", func(t *testing.T) {
+		logPath := b5LogCapture(t)
 		p := b5Payload{}
 		odd := strings.Replace(good, "confidence: 0.900000", "confidence: CANARY_CONF", 1)
 		el := b5MemoryElement(p, owner, map[string]string{"memories/n1.md": odd})
 		require.NoError(t, k.Check(el, m, p), "edge case: malformed confidence travels; the live parser accepts it")
+		raw, err := os.ReadFile(logPath)
+		require.NoError(t, err)
+		require.NotContains(t, string(raw), "CANARY_CONF", "B5-19: Check never logs malformed values or scanner errors")
 	})
+}
+
+// b5LogCapture tests its instrument before trusting an empty log. File logging
+// is process-wide; no B5 test is parallel. The two paths prevent the deliberate
+// control canary from contaminating the behavior-under-test capture.
+func b5LogCapture(t *testing.T) string {
+	t.Helper()
+	control := filepath.Join(t.TempDir(), "control.log")
+	capture := filepath.Join(t.TempDir(), "behavior.log")
+	oldLevel := logger.GetLevel()
+	logger.SetLevel(logger.DEBUG)
+	// Close the sink before TempDir cleanup, including on Windows.
+	t.Cleanup(func() { logger.DisableFileLogging(); logger.SetLevel(oldLevel) })
+	require.NoError(t, logger.EnableFileLogging(control))
+	logger.WarnCF("b5-positive-control", "test instrument", map[string]any{"value": "CANARY_CONF"})
+	raw, err := os.ReadFile(control)
+	require.NoError(t, err)
+	require.Contains(t, string(raw), "CANARY_CONF", "DB5-3 row 7: same log capture can detect a value leak")
+	logger.DisableFileLogging()
+	require.NoError(t, logger.EnableFileLogging(capture))
+	return capture
+}
+
+func TestB5QuietParserContract_BLOCKED(t *testing.T) {
+	t.Fatal("BLOCKED: memrooms.ParseMemoryFileQuiet(raw []byte) (MemoryFile, []ParseIssue, error) and ParseIssue{Key, Reason} are absent — required by B5-11/B5-19; add parser tests for malformed confidence and scanner errors with positive-control log capture, never values/error text")
+}
+
+func TestB5CompleteSideChannelAndOpenWatcher_BLOCKED(t *testing.T) {
+	t.Fatal("BLOCKED: complete capture/apply/rollback side-channel and no-open test seam is unavailable in this three-file internal-package scope — required by B5-19/DB5-3: ljOpenWatch is Linux-only in external package omnpkg_test; no portable internal watcher or item-aware audit/rollback harness. Partial Check log capture is tested separately; payload absence alone is not a no-open proof")
 }
