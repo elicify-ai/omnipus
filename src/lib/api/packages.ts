@@ -26,9 +26,10 @@ import {
   PackageImportUndoResult as PackageImportUndoResultSchema,
   PackageImportState as PackageImportStateSchema,
   PackageImportList as PackageImportListSchema,
+  PackageCatalog as PackageCatalogSchema,
 } from './generated/schemas'
 import type { ZodType } from 'zod'
-import { request, requestResponse, type RequestOptions } from './http'
+import { BASE_URL, request, requestResponse, type RequestOptions } from './http'
 import { ApiError, isApiError, PLANTED_COOKIE_CLEARED_CODE } from '../api-error'
 import { REAUTH_HEADER } from './auth'
 import { importErrorText } from '@/components/export-import/importErrors'
@@ -436,14 +437,17 @@ export type PackageImportList = components['schemas']['PackageImportList']
 export type PackageImportSummary = components['schemas']['PackageImportSummary']
 export type PackageCatalog = components['schemas']['PackageCatalog']
 
-/** RED stub (FE1 one-screen export step 1): GET /packages/catalog, not built yet. */
+/** GET /packages/catalog (base 2.1, I32): what can be exported here, by kind, with the Include options. */
 export async function getPackageCatalog(): Promise<PackageCatalog> {
-  throw new Error('getPackageCatalog: not built yet')
+  return request<PackageCatalog>('/packages/catalog', undefined, PackageCatalogSchema as ZodType<PackageCatalog>)
 }
 
-/** RED stub (FE1 one-screen export step 1): the plain plan file link, not built yet. */
-export function exportPlanFileUrl(_planId: string): string {
-  return ''
+/**
+ * The plain download link of a reviewed plan, GET /packages/export/plan/{plan_id}/file
+ * (BASE-24, K27, B7U-09): the page opens it as a link and never fetches the file itself.
+ */
+export function exportPlanFileUrl(planId: string): string {
+  return `${BASE_URL}/api/v1/packages/export/plan/${encodeURIComponent(planId)}/file`
 }
 
 /**
