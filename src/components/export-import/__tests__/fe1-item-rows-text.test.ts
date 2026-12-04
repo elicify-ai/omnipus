@@ -249,6 +249,8 @@ describe('fixed texts (Part 3 message placement, B1 groups, spec-b7 catalog stat
       loadFailed: 'Your items could not be loaded.',
       nothingToExport: 'Nothing to export yet.',
       startOver: 'Start over',
+      // Wireframe v2.3 screen 8 and CA ruling 55: the one Undo confirm (added with ea3d66597).
+      undoConfirmTitle: 'Undo this import?',
     })
   })
 })
