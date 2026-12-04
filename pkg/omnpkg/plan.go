@@ -126,6 +126,80 @@ type ExportPlan struct {
 	NeedsSecrets []NeedsSecret       `json:"needs_secrets"`
 	Disclosures  []PlanDisclosure    `json:"disclosures"`
 	FileName     string              `json:"file_name"`
+	// Items is every reviewed item of every kind (action export), in the
+	// contract's row form (PackageExportPlan.items). Interface commit: not
+	// built yet, so nil (left out of the answer).
+	Items PlanItems `json:"items,omitempty"`
+}
+
+// SizeEstimateBytes is the review's size_estimate_bytes (CA ruling A, 4 Dec):
+// the sum of Bytes over Items only; left-out and excluded items are not in
+// Items, and no archive or manifest overhead is added.
+//
+// NOT BUILT (interface commit): returns 0 until the review items are built.
+func (p *ExportPlan) SizeEstimateBytes() int64 {
+	return 0
+}
+
+// PlanItems is the review's items: engine rows written to JSON with the
+// contract's PackageItemRow field names, so the strict mapping onto the
+// generated wire type keeps working.
+type PlanItems []ItemRow
+
+// planItemJSON is one PackageItemRow as JSON (optional fields omitted when
+// empty, as the gateway's own row mapping does).
+type planItemJSON struct {
+	Ref           string           `json:"ref"`
+	Kind          string           `json:"kind"`
+	KindLabel     string           `json:"kind_label"`
+	SourceID      string           `json:"source_id"`
+	Name          string           `json:"name"`
+	Action        string           `json:"action"`
+	AgentKind     string           `json:"agent_kind,omitempty"`
+	Owner         string           `json:"owner,omitempty"`
+	ProposedName  string           `json:"proposed_name,omitempty"`
+	FinalName     string           `json:"final_name,omitempty"`
+	Renamed       bool             `json:"renamed,omitempty"`
+	NewID         string           `json:"new_id,omitempty"`
+	WorkspaceID   string           `json:"workspace_id,omitempty"`
+	TargetID      string           `json:"target_id,omitempty"`
+	TargetName    string           `json:"target_name,omitempty"`
+	TargetChoices []planChoiceJSON `json:"target_choices,omitempty"`
+	Bytes         int64            `json:"bytes,omitempty"`
+	Files         []PlanFileEntry  `json:"files,omitempty"`
+	FileCount     int              `json:"file_count,omitempty"`
+	Counts        map[string]int   `json:"counts,omitempty"`
+	Details       []string         `json:"details,omitempty"`
+	RequiredBy    []string         `json:"required_by,omitempty"`
+	Requires      []string         `json:"requires,omitempty"`
+	SecretNames   []string         `json:"secret_names,omitempty"`
+	AddressCheck  bool             `json:"address_check,omitempty"`
+	OpenTarget    string           `json:"open_target,omitempty"`
+	ExcludeEffect string           `json:"exclude_effect,omitempty"`
+}
+
+type planChoiceJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// MarshalJSON writes the rows in the contract's row form.
+func (items PlanItems) MarshalJSON() ([]byte, error) {
+	out := make([]planItemJSON, 0, len(items))
+	for _, r := range items {
+		row := planItemJSON{Ref: r.Ref, Kind: r.Kind, KindLabel: r.KindLabel, SourceID: r.SourceID, Name: r.Name,
+			Action: r.Action, AgentKind: r.AgentKind, Owner: r.Owner, ProposedName: r.ProposedName,
+			FinalName: r.FinalName, Renamed: r.Renamed, NewID: r.NewID, WorkspaceID: r.WorkspaceID,
+			TargetID: r.TargetID, TargetName: r.TargetName, Bytes: r.Bytes, Files: r.Files, FileCount: r.FileCount,
+			Counts: r.Counts, Details: r.Details, RequiredBy: r.RequiredBy, Requires: r.Requires,
+			SecretNames: r.SecretNames, AddressCheck: r.AddressCheck, OpenTarget: r.OpenTarget,
+			ExcludeEffect: r.ExcludeEffect}
+		for _, c := range r.TargetChoices {
+			row.TargetChoices = append(row.TargetChoices, planChoiceJSON(c))
+		}
+		out = append(out, row)
+	}
+	return json.Marshal(out)
 }
 
 // PlanCanarySeam is nil in production. A test sets it to plant a value into a
@@ -139,8 +213,13 @@ var PlanCanarySeam func(plan *ExportPlan)
 // agent in bundle order, the bundle-wide then per-agent left_out rows, every
 // agent's needs_secrets and one disclosure. Nothing is built or written. now
 // fixes created_at and the several-agents file name's date (the gateway passes
-// its package clock; tests pass a fake one).
-func BuildExportPlan(src ExportSource, sel Selection, now time.Time) (*ExportPlan, error) {
+// its package clock; tests pass a fake one). h is the request's Host, as for
+// ExportToFile.
+//
+// Interface commit: the signature of the review on ResolveSelection for every
+// scope; NOT BUILT yet, so h is unused and the review is still the agents'.
+func BuildExportPlan(h Host, src ExportSource, sel Selection, now time.Time) (*ExportPlan, error) {
+	_ = h // NOT BUILT: the review on ResolveSelection reads it
 	agents, err := collectBundle(context.Background(), src, sel)
 	if err != nil {
 		return nil, err

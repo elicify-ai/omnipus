@@ -129,7 +129,7 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 		packageT5.PlanOpenSecretFile()
 	}
 	src := &packageExportSource{a: a}
-	plan, err := omnpkg.BuildExportPlan(src, omnpkg.Selection{AgentIDs: req.AgentIds}, packageNow())
+	plan, err := omnpkg.BuildExportPlan(&packageHost{a: a}, src, omnpkg.Selection{AgentIDs: req.AgentIds}, packageNow())
 	if err != nil {
 		writePackageErr(w, "export plan", err)
 		return
