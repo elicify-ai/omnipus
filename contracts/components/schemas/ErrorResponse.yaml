@@ -39,7 +39,7 @@ properties:
       agent_file_unreadable (details.file, details.check one of link,
       not_regular, unreadable, too_large); a refusal about one agent of the
       selection names it in details.agent_id; export_too_large (the bundle
-      would be over 64 MiB), audit_failed, not_a_package,
+      would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package,
       package_too_new, element_schema_too_new, package_too_large
       (details.limit one of window, decoded, entries, manifest, agent_file,
       body), checksum_mismatch (details.file), manifest_mismatch

@@ -81,6 +81,13 @@ type JournalFile struct {
 	// (UndoEndAbsent for a removal). The marks are the undo's intent; there
 	// is no undoing item state.
 	UndoMarks UndoMarks `json:"undo_marks,omitempty"`
+
+	// CommittedAt is when the import was committed (UTC): the apply sets it
+	// with the committed write and every later journal write keeps it. Undo
+	// is offered until CommittedAt plus UndoWindow (PackageImportResult and
+	// PackageImportSummary undo_until; GET /packages/imports). A journal
+	// without it (written before landing 1) is not listed there.
+	CommittedAt *time.Time `json:"committed_at,omitempty"`
 }
 
 // JournalVersionItems is the journal version that carries items (S8).
@@ -126,6 +133,9 @@ type JournalItem struct {
 	// OwnerTarget is the owner's planned Target (its new ID here), filled by
 	// the loop before Write (B6 R4).
 	OwnerTarget string `json:"owner_target,omitempty"`
+	// Executable is the item's paths, relative to its target folder, written
+	// as executable files (CA rulings 51 G2 and 52).
+	Executable []string `json:"executable,omitempty"`
 }
 
 // Journal item actions and states (S8).

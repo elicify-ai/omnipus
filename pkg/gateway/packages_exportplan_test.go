@@ -194,17 +194,20 @@ func wantPlanLeftOutRow(t *testing.T, rows []any, idx int, typ, reason, message 
 	}
 }
 
-// b1WantFixedLeftOut asserts the four rows every agent's review carries, in
-// the spec's order (left_out rules table, "always" rows).
+// b1WantFixedLeftOut asserts the five rows every agent's review carries, in
+// the spec's order (left_out rules table, "always" rows; CA rulings 43 (c),
+// 44: owned-type rows from the kind registry, generic text, knowledge row).
 func b1WantFixedLeftOut(t *testing.T, rows []any) {
 	t.Helper()
 	wantPlanLeftOutRow(t, rows, 0, "agent_memory", "type_not_exportable",
-		"This agent's memory is not included in this version.", nil)
+		"Not included in this export: Memory.", nil)
 	wantPlanLeftOutRow(t, rows, 1, "session", "type_not_exportable",
 		"This agent's chats are not included.", nil)
 	wantPlanLeftOutRow(t, rows, 2, "work_files", "type_not_exportable",
-		"Workspace files are not included.", nil)
-	wantPlanLeftOutRow(t, rows, 3, "team", "not_carried",
+		"Not included in this export: Workspace files.", nil)
+	wantPlanLeftOutRow(t, rows, 3, "knowledge", "type_not_exportable",
+		"Not included in this export: Knowledge.", nil)
+	wantPlanLeftOutRow(t, rows, 4, "team", "not_carried",
 		"Team membership and delegation lines are not included. On import the agent joins the workspace you choose, with no delegation lines.", nil)
 }
 
@@ -475,7 +478,7 @@ func TestExportPlanHandler_CreateAndRead(t *testing.T) {
 
 	rows, ok := m["left_out"].([]any)
 	require.True(t, ok, "left_out is a list")
-	require.Len(t, rows, 4, "D1-1 has no skills or connectors: only the four fixed rows")
+	require.Len(t, rows, 5, "D1-1 has no skills or connectors: only the five fixed rows")
 	b1WantFixedLeftOut(t, rows)
 
 	secrets, ok := m["needs_secrets"].([]any)

@@ -47,7 +47,7 @@ var (
 	_ func(omnpkg.Host, omnpkg.ExportSource, omnpkg.Selection) (*omnpkg.ResolvedSelection, error) = omnpkg.ResolveSelection
 	_ func([]byte, string, omnpkg.ImportTarget, omnpkg.ImportRenames) (*omnpkg.AgentPlan, error)  = omnpkg.MapAgentForImport
 	_ func(omnpkg.Host, string, string, int64) (omnpkg.BundleFile, error)                         = omnpkg.CaptureFile
-	_ func(omnpkg.Host, string, []byte, int64) omnpkg.BundleFile                                  = omnpkg.CaptureBytes
+	_ func(omnpkg.Host, string, []byte, int64) (omnpkg.BundleFile, error)                         = omnpkg.CaptureBytes
 	_ func(string, string) string                                                                 = omnpkg.OwnedSourceID
 	// r7 I38 and the target_name rule:
 	_ func(omnpkg.UndoParts, omnpkg.UndoMarks, omnpkg.UndoParts, []string) error = omnpkg.CheckUndoParts
@@ -262,6 +262,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Approved omnpkg.UndoParts json:approved,omitempty", // I37
 			"Baseline omnpkg.UndoParts json:baseline,omitempty", // I40
 			"KeptReason string json:kept_reason,omitempty",      // U2e reason of a kept item
+			"Executable []string json:executable,omitempty",     // CA rulings 51 G2 and 52
 		), fieldSet(t, reflect.TypeOf(omnpkg.JournalItem{})))
 		jf := fieldSet(t, reflect.TypeOf(omnpkg.JournalFile{}))
 		for _, want := range []string{
