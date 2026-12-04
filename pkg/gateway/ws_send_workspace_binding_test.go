@@ -61,10 +61,14 @@ func wsBindSendFrame(t *testing.T, h *WSHandler, sessionID string, metadata map[
 	wc := makeTestConn()
 	agentID := "mia"
 	clientID := "mark-ask-client-message"
+	var sessionPtr *string // nil = a new chat with no session yet
+	if sessionID != "" {
+		sessionPtr = &sessionID
+	}
 	frame := generated.MessageFrame{
 		Type:            string(generated.WsFrameTypeMessage),
 		Content:         "File: report.docx\nPlace: paragraph 3\nMarked content: ...\nRequest: explain this",
-		SessionId:       &sessionID,
+		SessionId:       sessionPtr,
 		AgentId:         &agentID,
 		ClientMessageId: &clientID,
 		Metadata:        metadata,
@@ -125,4 +129,49 @@ func TestSend_OmittedWorkspaceRunsInSessionWorkspace(t *testing.T) {
 	meta, err := h.agentLoop.ResolveSessionStore(sessionID).GetMeta(sessionID)
 	require.NoError(t, err)
 	assert.Equal(t, wsBindWorkspaceB, meta.WorkspaceID)
+}
+
+const wsBindUnknownWorkspace = "01JXSENDWORKSPACEZZZZZZZZZ9"
+
+// RED today (desired behaviour): a send on an EXISTING chat bound to workspace
+// B that names a workspace which does not exist on the server must be refused
+// with the "cannot change workspace" error and must not be admitted. Today the
+// M4 drop in validateFrameIDs clears the unknown id to "" before
+// session.ValidateWorkspaceReuse runs, so the send is silently accepted and
+// runs in B.
+func TestSend_UnknownWorkspaceIDOnExistingSessionIsRefused(t *testing.T) {
+	h, msgBus, sessionID := wsBindSessionInB(t)
+
+	refusals := wsBindSendFrame(t, h, sessionID, map[string]any{"workspace_id": wsBindUnknownWorkspace})
+
+	select {
+	case msg := <-msgBus.InboundChan():
+		t.Fatalf("a send naming an unknown workspace on an existing chat was admitted (runs in the chat's own workspace): %+v", msg)
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.Len(t, refusals, 1, "exactly one visible refusal")
+	assert.Equal(t, session.ErrWorkspaceImmutable.Error(), refusals[0])
+}
+
+// GREEN guard (M4 stays): the same send on a NEW chat (no session yet) drops
+// the unknown id (cleared to "", default resolved later) and is admitted.
+func TestSend_UnknownWorkspaceIDOnNewChatFallsBackToDefault(t *testing.T) {
+	h, msgBus, _ := wsBindSessionInB(t)
+
+	refusals := wsBindSendFrame(t, h, "", map[string]any{"workspace_id": wsBindUnknownWorkspace})
+
+	var sid string
+	select {
+	case msg := <-msgBus.InboundChan():
+		sid = msg.SessionID
+	case <-time.After(2 * time.Second):
+		t.Fatal("a new chat naming an unknown workspace was not admitted")
+	}
+	assert.Empty(t, refusals)
+	require.NotEmpty(t, sid)
+	meta, err := h.agentLoop.ResolveSessionStore(sid).GetMeta(sid)
+	require.NoError(t, err)
+	// M4 clears the id to "" (the default is resolved later, not stamped on
+	// the meta); what must never happen is stamping the bogus id.
+	assert.Empty(t, meta.WorkspaceID, "unknown id dropped, never stamped on the new chat")
 }
