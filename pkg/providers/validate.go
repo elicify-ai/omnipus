@@ -1044,6 +1044,55 @@ func probeAnthropicMessages(ctx context.Context, baseURL, apiKey, model string, 
 	}, payload, checker)
 }
 
+// validateProbeURL bounds a probe address before anything is built or sent
+// from it: the address is assembled from an operator-supplied base URL, so
+// it may only be http or https, must name a host, must not carry userinfo,
+// and must not contain control characters (a newline in the address would
+// otherwise ride the request line, and non-http schemes were never
+// dispatchable anyway). A refusal is a request-construction failure, not a
+// transport answer.
+func validateProbeURL(rawURL string) error {
+	if strings.IndexFunc(rawURL, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return errors.New("probe url contains control characters")
+	}
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("probe url does not parse: %w", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return fmt.Errorf("probe url scheme %q is not http or https", parsed.Scheme)
+	}
+	if parsed.Host == "" {
+		return errors.New("probe url has no host")
+	}
+	if parsed.User != nil {
+		return errors.New("probe url must not carry userinfo")
+	}
+	return nil
+}
+
+// cleanProbeURLForLog reduces a probe address to its parsed host — the one
+// part that says where the check went without echoing the raw
+// operator-supplied string (path, userinfo, control characters) into the log.
+// Unparseable or hostless addresses log as "(unparsed)".
+func cleanProbeURLForLog(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil || parsed.Host == "" {
+		return "(unparsed)"
+	}
+	return parsed.Host
+}
+
+// probeConstructionFailed is the one answer both a refused probe address and
+// a request-construction error return: unreachable, with the detail for
+// server debug only (SEC-16), and a warning whose address field carries the
+// CLEANED host — never the raw operator-supplied value.
+func probeConstructionFailed(rawURL string, err error) probeAnswer {
+	slog.Warn("providers: probe request construction failed",
+		"probe_url", cleanProbeURLForLog(rawURL), "error", err)
+	return probeAnswer{outcome: OutcomeUnreachable, raw: fmt.Sprintf("request construction: %v", err)}
+}
+
 // postProbe sends one bounded JSON POST and classifies the answer via the R-A
 // algorithm. rawDetail is for server debug logging only (SEC-16).
 func postProbe(
@@ -1056,12 +1105,12 @@ func postProbe(
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 
+	if err := validateProbeURL(url); err != nil {
+		return probeConstructionFailed(url, err)
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(payload))
 	if err != nil {
-		// URL construction failure — treat as unreachable.
-		slog.Warn("providers: probe request construction failed",
-			"probe_url", url, "error", err)
-		return probeAnswer{outcome: OutcomeUnreachable, raw: fmt.Sprintf("request construction: %v", err)}
+		return probeConstructionFailed(url, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range headers {
