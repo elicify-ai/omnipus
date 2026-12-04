@@ -15,7 +15,7 @@
  * message's own span (`parentCallId`).
  */
 import type { DelegationEvent, DelegationEventKind } from './delegationEvents.types'
-import { parseLeadingJson } from './delegationEvents'
+import { parseLeadingJson, savedResultText } from './delegationEvents'
 
 function byTime(a: DelegationEvent, b: DelegationEvent): number {
   // `at` is anchor-message time plus sequence, not wall-clock event time — order only, never render it.
@@ -72,7 +72,8 @@ function eventToken(event: DelegationEvent): string | undefined {
 }
 
 function bashSessionId(result: unknown): string | undefined {
-  const json = parseLeadingJson(result)
+  // A reloaded result is the saved { text } envelope; live it is the bare text.
+  const json = parseLeadingJson(savedResultText(result))
   if (!json) return undefined
   if (typeof json.sessionId === 'string' && json.sessionId.trim() !== '') return json.sessionId
   const sentinel = json._truncated === true || json._truncated_client === true || json._ref === true || json._history_preview === true

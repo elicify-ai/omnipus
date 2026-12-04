@@ -263,7 +263,7 @@ function callError(call: ToolCall): string | undefined {
  * lines and a queued run read as delegated, because the envelope, not its
  * text, was parsed). Anything else passes through unchanged.
  */
-function savedResultText(result: unknown): unknown {
+export function savedResultText(result: unknown): unknown {
   if (!result || typeof result !== 'object' || Array.isArray(result)) return result
   const record = result as Record<string, unknown>
   const envelope = typeof record.text === 'string' && Object.keys(record).every((key) => key === 'text' || key === 'error')
