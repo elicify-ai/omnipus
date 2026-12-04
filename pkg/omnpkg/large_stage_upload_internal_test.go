@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -297,4 +298,44 @@ func (c *cancelAfterReader) Read(p []byte) (int, error) {
 	}
 	p[0] = 'x'
 	return 1, nil
+}
+
+// TestLJStageUploadNeverWritesUnregisteredKinds: CA ruling 49 (DLJ-6,
+// DLJ-18). A bundle with an element of a kind this install does not import
+// stages; that element's file is hashed and counted but never written, and
+// the apply start check (DiskPayloadSource.VerifyAll over the same
+// path-to-element map) covers exactly the files the upload wrote and passes.
+func TestLJStageUploadNeverWritesUnregisteredKinds(t *testing.T) {
+	ctx := context.Background()
+	h, src := efWorld(t, 10)
+	sel := Selection{AgentIDs: []string{"a"}, Types: []string{IncludeMemory}, TypesGiven: true}
+	got, err := ExportToFile(ctx, h, src, sel, t.TempDir(), ExportOptions{})
+	require.NoError(t, err)
+	raw, err := os.ReadFile(got.Path)
+	require.NoError(t, err)
+	memFile := "omnipus/test/" + ElementTypeAgentMemory + "/a/data.txt"
+
+	withOnlyKinds(t) // the importing install has no memory kind
+	suFree(t, 1<<40)
+	up, err := StageUpload(ctx, bytes.NewReader(raw), t.TempDir(), StageOptions{ContentLength: int64(len(raw)), Ledger: NewDiskLedger(t.TempDir())})
+	require.NoError(t, err)
+	require.Contains(t, up.Manifest.Files, memFile, "the bundle lists the memory file")
+	require.NotContains(t, up.Written, memFile)
+	_, err = os.Lstat(filepath.Join(up.PayloadDir, filepath.FromSlash(memFile)))
+	require.ErrorIs(t, err, os.ErrNotExist, "an unregistered kind's entry never appears on disk")
+	require.Contains(t, up.Written, agentSoulPath("a"), "the agent's files are written")
+
+	ps, err := OpenDiskPayload(up.PayloadDir, up.Manifest)
+	require.NoError(t, err)
+	defer ps.Close()
+	require.NoError(t, ps.VerifyAll(ctx), "the apply start check passes")
+	require.NotContains(t, ps.Paths(), memFile)
+	require.Contains(t, ps.Paths(), agentSoulPath("a"))
+	_, err = ps.Open(memFile)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	require.Len(t, ps.Paths(), len(up.Written), "VerifyAll checks exactly the files the upload wrote")
+
+	// Verify, the same checker, writes nothing of that kind either and passes.
+	_, err = VerifyFile(ctx, got.Path, t.TempDir())
+	require.NoError(t, err)
 }
