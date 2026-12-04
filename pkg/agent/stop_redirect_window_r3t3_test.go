@@ -23,7 +23,6 @@ package agent
 // arrival: L-6 sent, the instruction never runs — and the failing Stop even
 // reported success) and PASSES at 9fc9e8118.
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,8 +30,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
 func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
@@ -40,15 +37,11 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
 	require.NoError(t, err)
 	p := newR3StopAwareProvider(t, f.al)
+	zero := time.Now()
 
-	msg1, err := f.al.ordinaryRedirectMessage(m.ID, r3t1FirstInstruction, "telegram:42", connInst, chat1931)
-	require.NoError(t, err)
-	go f.al.continueOrdinaryAfterStop(context.Background(), msg1, 10*time.Second)
-	require.Eventually(t, func() bool { return p.count() > 0 },
-		10*time.Second, 20*time.Millisecond,
-		"R3-T3 arrange: turn 1 is inside the model call")
+	r3StartFirstRedirect(t, f, p, m.ID, r3t1FirstInstruction)
 
-	r3RegisteredSecondRedirect(t, f, m.ID, p, 1)
+	errCh := r3StartSecondRedirect(t, f, m.ID, r3t1SecondInstruction)
 
 	// Fault the session's lifecycle record so the Stop's durable fence
 	// cannot be written: the acceptance fails. Applied only AFTER the wait is
@@ -66,10 +59,11 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	}
 	t.Cleanup(restoreRecord)
 
-	_, stopErr := f.al.StopSession(context.Background(), StopRequest{
-		SessionID: m.ID,
-		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person-r3t3"},
-	})
+	// The person's Stop lands in the same registered window as T1's (turn 1
+	// still holds; the second redirect's own Stop is blocked inside it) — and
+	// fails: its acceptance cannot write the durable fence on the faulted
+	// record.
+	stopErr := r3StopWithLingeringTurn(t, f, p, m, "person-r3t3", zero)
 	require.Error(t, stopErr, "R3-T3 fixture: the Stop's acceptance must fail on the faulted record")
 
 	// Undo the fault before the wait resumes: ordinaryTurnStopped reads the
@@ -79,9 +73,13 @@ func TestR3T3_AcceptanceFailingStopKeepsTheWaitingRedirect(t *testing.T) {
 	// mark on acceptance), which is what this test pins.
 	restoreRecord()
 
+	// The second redirect's own Stop resolves once turn 1 ended; its wait
+	// then sees an unsettled (not stopped) redirect and admits the turn.
+	r3AwaitRedirectOutcome(t, errCh)
+
 	// Per the row: the redirect is NOT dropped — the wait survives the failed
 	// acceptance, the window closes, and the instruction runs.
-	p.open() // the handed-over turn may answer
+	p.open() // the handed-over turn answers
 	require.Eventually(t, func() bool { return p.count() > 1 },
 		15*time.Second, 20*time.Millisecond,
 		"R3-T3: the acceptance-failing Stop must not drop the waiting instruction — it runs")

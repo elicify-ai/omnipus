@@ -11,11 +11,12 @@ package agent
 //
 // Oracle: the be-report R3-T5 row + spec 00a3b7086 table L, never this code.
 //
-// Arrange: the R3-T1 shape (r3StopAwareProvider so the second redirect's own
-// Stop completes and the wait really opens; the registration confirmed before
-// the presses). Proof shape: GUARD leg — the drop-on-repeat works before AND
-// after 477f0d47a (the pre-fix code marked on arrival), so this passes at
-// 477f0d47a^ and at 9fc9e8118.
+// Arrange: the R3-T1 shape through the production redirect entry (redirect
+// OrdinarySession registers the second redirect's wait; its own Stop is
+// blocked inside turn 1's model call when the presses land). Proof shape:
+// GUARD leg — the drop-on-repeat works before AND after 477f0d47a (the
+// pre-fix code marked on arrival), so this passes at 477f0d47a^ and at
+// 9fc9e8118.
 import (
 	"context"
 	"strings"
@@ -32,23 +33,19 @@ func TestR3T5_RepeatStopWhileARedirectWaitsIsAcceptedAndDropsOnce(t *testing.T) 
 	m, err := f.al.GetSessionStore().GetOrCreateMainSession(addrWS, addrReceiver)
 	require.NoError(t, err)
 	p := newR3StopAwareProvider(t, f.al)
+	zero := time.Now()
 
-	msg1, err := f.al.ordinaryRedirectMessage(m.ID, r3t1FirstInstruction, "telegram:42", connInst, chat1931)
-	require.NoError(t, err)
-	go f.al.continueOrdinaryAfterStop(context.Background(), msg1, 10*time.Second)
-	require.Eventually(t, func() bool { return p.count() > 0 },
-		10*time.Second, 20*time.Millisecond,
-		"R3-T5 arrange: turn 1 is inside the model call")
+	r3StartFirstRedirect(t, f, p, m.ID, r3t1FirstInstruction)
 
-	r3RegisteredSecondRedirect(t, f, m.ID, p, 1)
+	errCh := r3StartSecondRedirect(t, f, m.ID, r3t1SecondInstruction)
 
-	// The person presses Stop twice inside the open window. Press 1 runs
-	// against the still-running turn (r3StopWithLingeringTurn ends the call
-	// so RequestCancel can return); press 2 is the repeat on an
-	// already-stopped session — turn 1 is dead by then, so it returns
-	// directly.
-	require.NoError(t, r3StopWithLingeringTurn(f, p, m, "person-r3t5"),
+	// Press 1 runs against the still-running turn (r3StopWithLingeringTurn
+	// ends the call so every blocked cancel can return); press 2 is the
+	// repeat on an already-stopped session — turn 1 is dead by then, so it
+	// returns directly.
+	require.NoError(t, r3StopWithLingeringTurn(t, f, p, m, "person-r3t5", zero),
 		"R3-T5: the first Stop press is accepted")
+	r3AwaitRedirectOutcome(t, errCh)
 	_, stopErr := f.al.StopSession(context.Background(), StopRequest{
 		SessionID: m.ID,
 		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person-r3t5"},
