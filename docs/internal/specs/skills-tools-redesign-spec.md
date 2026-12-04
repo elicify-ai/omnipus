@@ -1,4 +1,6 @@
-Status: **Frozen for build** (founder Q38 A rules; Chief Architect check of 549327a69 with its five answers written in, `omnipus-coordination/decisions/2026-11-30-ca-1963-spec-amendment-check.md`, 2026-11-30)
+Status: Approved
+
+Frozen for build (founder Q38 A rules; Chief Architect check of 549327a69 with its five answers written in, `omnipus-coordination/decisions/2026-11-30-ca-1963-spec-amendment-check.md`, 2026-11-30)
 
 ADR: none — no open design decision was routed to an ADR. The founder settled the design in the wireframe answers (T-Q1 to T-Q7, T-Q4b). The contract shapes below are architect decisions recorded in "Contract Changes". Two existing ADRs need a dated correction because of founder answers: [ADR-072 — Skill activation and loading: an on-demand `Skill` tool, the per-agent grant as the real gate, and a project's own skills and instructions](../architecture/ADR-072-skill-activation-and-loading.md) (OQ3 "no always-on skill" is reversed by the T-Q4b "Full" level, confirmed by ST-Q1 A) and [ADR-071 — Tool manifest tier redesign](../architecture/ADR-071-tool-manifest-tier-redesign.md) (the fixed tier lists become stored, editable levels). Both corrections are ADR-TODO rows in "User-facing documentation".
 
