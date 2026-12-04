@@ -39,10 +39,12 @@ export interface Draft { // not-wire-format: client-side draft
   assertedWorkspaceId?: string
 }
 
-/** One recovered Mark & ask: its file's workspace and its `File: <path>` line. */
+/** One recovered Mark & ask: its file's workspace, its `File: <path>` line
+ *  and its recovered text (which ask a shared File line belongs to). */
 export interface RecoveredAsk { // not-wire-format: client-side recovered ask
   workspaceId: string
   fileLine: string
+  text: string
 }
 
 /**

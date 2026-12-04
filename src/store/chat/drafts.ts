@@ -94,16 +94,32 @@ function askFileLine(text: string): string {
 
 /** The draft's recovered asks plus one for `text`, when it asserts a workspace. */
 export function withRecoveredAsk(draft: Draft, text: string, workspaceId: string | undefined): { recoveredAsks?: RecoveredAsk[] } {
-  if (!workspaceId) return draft.recoveredAsks ? { recoveredAsks: draft.recoveredAsks } : {}
-  return { recoveredAsks: [...(draft.recoveredAsks ?? []), { workspaceId, fileLine: askFileLine(text) }] }
+  const asks = draft.recoveredAsks ?? []
+  // The same ask recovered again is one ask, not two.
+  if (!workspaceId || asks.some((ask) => ask.workspaceId === workspaceId && ask.text === text)) {
+    return draft.recoveredAsks ? { recoveredAsks: draft.recoveredAsks } : {}
+  }
+  return { recoveredAsks: [...asks, { workspaceId, fileLine: askFileLine(text), text }] }
 }
 
 /** Keeps the recovered asks whose File line is still a line of the text, and
- *  the one workspace they assert (none when they name two or more). */
+ *  the one workspace they assert (none when they name two or more). A File
+ *  line that is in the box N times keeps at most N asks, first those whose
+ *  recovered text is still whole in the box. */
 function withCountingAsks(draft: Draft): Draft {
   if (!draft.recoveredAsks && draft.assertedWorkspaceId === undefined) return draft
-  const lines = new Set(draft.text.split('\n'))
-  const asks = (draft.recoveredAsks ?? []).filter((ask) => ask.fileLine !== '' && lines.has(ask.fileLine))
+  const left = new Map<string, number>()
+  for (const line of draft.text.split('\n')) left.set(line, (left.get(line) ?? 0) + 1)
+  const all = draft.recoveredAsks ?? []
+  const kept = new Set<RecoveredAsk>()
+  const whole = (ask: RecoveredAsk) => draft.text.includes(ask.text)
+  for (const ask of [...all.filter(whole), ...all.filter((ask) => !whole(ask))]) {
+    const n = left.get(ask.fileLine) ?? 0
+    if (ask.fileLine === '' || n === 0) continue
+    left.set(ask.fileLine, n - 1)
+    kept.add(ask)
+  }
+  const asks = all.filter((ask) => kept.has(ask))
   const next: Draft = { ...draft }
   delete next.recoveredAsks
   delete next.assertedWorkspaceId
