@@ -258,6 +258,12 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 	if err := chromedp.Run(tab,
 		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: "*", RequestStage: fetch.RequestStageRequest}}),
 		chromedp.EmulateViewport(officeRenderViewportW, officeRenderViewportH),
+		// A tab opened in headless Chrome is hidden (visibilityState "hidden"), so
+		// requestAnimationFrame never fires and the viewers never finish drawing.
+		// Activate it so the page runs as a shown page.
+		chromedp.ActionFunc(func(c context.Context) error {
+			return page.BringToFront().Do(c)
+		}),
 		chromedp.ActionFunc(func(c context.Context) error {
 			_, err := page.AddScriptToEvaluateOnNewDocument(officeRenderRecorder).Do(c)
 			return err
