@@ -201,7 +201,7 @@ func (a *restAPI) mcpServerWireEntry(name string, srv config.MCPServerConfig) ge
 	// srv.Env alone (BUG 2) made such a server appear to have NO environment
 	// configuration at all. A key present in both is reported once.
 	if len(srv.Env) > 0 || len(srv.EnvRefs) > 0 {
-		keySet := make(map[string]struct{}, len(srv.Env)+len(srv.EnvRefs))
+		keySet := make(map[string]struct{})
 		for k := range srv.Env {
 			keySet[k] = struct{}{}
 		}
