@@ -133,14 +133,15 @@ func (e *FailoverError) IsRetriable() bool {
 	if e.Reason == FailoverContextOverflow {
 		return false
 	}
-	return !isContentPolicyRefusal(e.Wrapped)
+	return !IsContentPolicyRefusal(e.Wrapped)
 }
 
-// isContentPolicyRefusal reports whether a rejection is a content-policy
+// IsContentPolicyRefusal reports whether a rejection is a content-policy
 // refusal: a stream error of that kind, or an HTTP error whose structured
 // code/type or message names it (common.IsContentPolicyRejection — the
-// vocabulary the user's message shares).
-func isContentPolicyRefusal(err error) bool {
+// rule the user's message shares). The agent asks it too, so no recovery
+// path (the image-rejection guidance) turns a refusal into another outcome.
+func IsContentPolicyRefusal(err error) bool {
 	if err == nil {
 		return false
 	}

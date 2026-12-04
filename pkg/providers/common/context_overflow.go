@@ -14,7 +14,10 @@ var contextOverflowCodes = map[string]bool{
 	"context_window_exceeded": true,
 }
 
-// contextOverflowSubstrings match a context-overflow message.
+// contextOverflowSubstrings match a context-overflow message as whole words
+// (containsPhrase), so an identifier that contains one
+// (lookup_context_length_exceeded, a function name) is never an overflow —
+// the same identifier rule as the content-policy vocabulary.
 var contextOverflowSubstrings = []string{
 	"context length exceeded",
 	"context window exceeded",
@@ -35,7 +38,7 @@ func IsContextOverflowCode(code string) bool {
 func IsContextOverflowMessage(text string) bool {
 	lower := strings.ToLower(text)
 	for _, s := range contextOverflowSubstrings {
-		if strings.Contains(lower, s) {
+		if containsPhrase(lower, s) {
 			return true
 		}
 	}

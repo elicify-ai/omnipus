@@ -151,7 +151,7 @@ A provider can also report an error after it has already started streaming a rep
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |
 | The request itself was rejected (400, 422) | The provider-rejected message, when no Fallback model could answer instead | No — the next Fallback model is tried instead |
 | The conversation is too long for the model (`context_length_exceeded`, "maximum context length") | The context-window notice below, while Omnipus shortens the conversation | No — the conversation is shortened instead of asking another model |
-| Moderation or content policy, by its own code or wording, whatever the status (including a 403 guardrail block) | The content-policy message | No |
+| Moderation or content policy: a documented refusal code or type, or a message stating that the request was blocked, flagged or refused under a policy — on any code except 402, 429 and server errors, which keep the rows above (a 403 guardrail block is a refusal) | The content-policy message | No |
 | A code Omnipus does not recognise | The generic unknown-failure message | No |
 
 A billing or key error is never retried, because every attempt would be billed and fail the same way. The provider's own error text appears only with **Verbose chat** on.

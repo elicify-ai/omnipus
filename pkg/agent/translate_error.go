@@ -619,6 +619,21 @@ func isContentPolicyMessage(body string) bool {
 	return common.IsContentPolicyRefusal(body)
 }
 
+// isContentPolicyRefusalError reports whether err is a recognised
+// content-policy refusal: as the router sees it
+// (providers.IsContentPolicyRefusal) or as the user's message reads it (the
+// most recent attempt's HTTP rejection classified CodeContentPolicy).
+func isContentPolicyRefusalError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if providers.IsContentPolicyRefusal(err) {
+		return true
+	}
+	pe := errorToProviderError(err)
+	return pe != nil && pe.Status > 0 && classifyByHTTPStatus(pe) == CodeContentPolicy
+}
+
 // isContextOverflowMessage reports whether body names a "the conversation is
 // too long for the model" rejection, in the vocabulary the stream kind table
 // shares (pkg/providers/common/context_overflow.go). NOT HTTP 413 (413 is

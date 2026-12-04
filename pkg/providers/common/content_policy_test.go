@@ -44,7 +44,9 @@ func TestContentPolicyRefusal_IdentifiersAreNotEvidence(t *testing.T) {
 	}{
 		{`{"error":{"code":403,"message":"Request blocked by content filter: [PII]"}}`, true},
 		{`{"error":{"code":"content_policy_violation","message":"Request rejected: unauthorized content."}}`, true},
-		{`{"error":{"code":"moderation","message":"flagged"}}`, true},
+		// Review round 4: the structured list is the documented codes only;
+		// OpenAI's moderation_blocked replaces the undocumented "moderation".
+		{`{"error":{"code":"moderation_blocked","message":"flagged"}}`, true},
 		{`{"error":{"type":"invalid_request_error","message":"Invalid schema for function 'mcp_review_refusal': additionalProperties must be false."}}`, false},
 		{`{"error":{"type":"invalid_request_error","message":"Invalid schema for function 'harmful_content_scan': additionalProperties must be false."}}`, false},
 		{`{"error":{"message":"Invalid schema for function content_policy_check"}}`, false},
@@ -62,7 +64,8 @@ func TestContentPolicyRefusal_IdentifiersAreNotEvidence(t *testing.T) {
 	}{
 		{"content_policy_violation", true},
 		{"content_filter", true},
-		{"moderation", true},
+		{"moderation_blocked", true},
+		{"moderation", false}, // review round 4: undocumented, so not evidence
 		{"invalid_safety_identifier", false},
 		{"unsafe_refusal_handler_name", false},
 	} {

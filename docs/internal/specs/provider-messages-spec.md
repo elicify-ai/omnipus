@@ -189,6 +189,46 @@ amendment.
   resend selection and translation (shared vocabulary
   `pkg/providers/common/context_overflow.go`).
 
+*Amendment 2026-12-04, review round 4 — one explicit refusal rule*
+(`pkg/providers/common/content_policy.go`):
+
+1. **Structured evidence is authoritative.** A documented policy code or type,
+   compared exactly, read from every documented field: `error.code`,
+   `error.type`, `error.error_type` (OpenRouter, Anthropic Messages),
+   `error.metadata.error_type` (OpenRouter, Chat Completions — also kept by
+   the Chat Completions stream parser as `StreamProviderError.ErrorType`) and
+   the top-level `error_type` (OpenRouter, Responses). The list, each entry
+   with its documentation link in the code: `content_policy_violation`,
+   `refusal` (OpenRouter), `image_content_policy_violation`,
+   `misalignment_policy_violation`, `bio_policy`, `moderation_blocked`
+   (OpenAI Responses), `content_filter` (Azure OpenAI; the Responses
+   normaliser's incomplete reason). Undocumented codes (`moderation`,
+   `safety`, `prohibited_content`, ...) are no longer evidence. Other
+   metadata (OpenRouter's `flagged_input`, the user's own text) is never read.
+2. **Prose counts only when it states a refusal decision** tied to a policy
+   subject: a decision word (blocked, flagged, refused, rejected, filtered,
+   declined, stopped) with "by/for/under/due to/as a result of/as/:" and a
+   policy subject (content policy/filter/filtering, usage policy, safety
+   system/filter/policy/reasons, moderation, guardrail, prompt injection,
+   harmful content); "violates/violating ... policy"; "content/usage/safety
+   policy violation"; "prompt/request/input ... was flagged"; "refused to
+   answer/comply/assist/help/generate". A phrase that only names a subsystem
+   ("the content filtering service") is not a decision.
+3. **Status exceptions.** HTTP 402, 429 and 5xx are never refusals
+   (`IsContentPolicyRejection`). A stream error applies the same exceptions
+   to its numeric code and to the codes that name them (`insufficient_quota`
+   and other billing codes, `rate_limit_exceeded`/`rate_limit_error`, named
+   server codes such as `server_error`, `api_error`, `overloaded_error`)
+   before any policy evidence (`StreamProviderError.Kind`). This replaces the
+   round-3 stream behaviour, where a numeric 402/429 with policy wording was
+   a refusal.
+
+Consumers: a recognised refusal is never turned into the image-rejection
+guidance (`loop_run_turn.go::synthesizeImageRejection` asks
+`translate_error.go::isContentPolicyRefusalError`), as it already never
+spends PDF recovery. Context-overflow phrases match as whole words, so an
+identifier (`lookup_context_length_exceeded`) is an ordinary rejection.
+
 **D13 — Turn off the Anthropic SDK's own internal 429 retries (resolves FQ-103; was
 MAJ-110).** So the visible countdown (D3's 3 attempts) is the only retry a user's turn
 makes — no hidden SDK-level retries multiplying the real call count. Audit every other

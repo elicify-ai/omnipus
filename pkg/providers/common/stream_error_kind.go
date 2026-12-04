@@ -33,9 +33,16 @@ const (
 	StreamErrorContextOverflow
 )
 
-// Kind classifies the error by the provider's own code first, its message
-// second. An empty or generic code ("", "error", "incomplete_stream") is
-// transient: nothing says otherwise.
+// Kind classifies the error by the content-policy rule (content_policy.go)
+// first, then by the provider's own code, then by its message. An empty or
+// generic code ("", "error", "incomplete_stream") is transient: nothing says
+// otherwise.
+//
+// Order (review round 4): the status exceptions — a numeric 402, 429 or 5xx,
+// and the named codes that mean the same (a billing quota code, a rate-limit
+// code, a named server code) — keep their meaning before any policy
+// evidence, as an HTTP 402/429/5xx does; then a documented policy code or
+// type; then a refusal decision in the message; then everything else.
 func (e *StreamProviderError) Kind() StreamErrorKind {
 	code := strings.ToLower(strings.TrimSpace(e.Code))
 	if code == "null" || code == "0" {
@@ -44,25 +51,21 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 	msg := strings.ToLower(e.Message)
 	n, numErr := strconv.Atoi(code)
 	numeric := numErr == nil
-	// Recognised policy evidence wins over the status and over an incidental
-	// auth or billing word (content_policy.go): OpenRouter sends its guardrail
-	// block as a numeric 403. A server error is never a refusal.
-	if (!numeric || n < 500) && (IsContentPolicyCode(code) || IsContentPolicyMessage(e.Message)) {
+	if k, ok := statusExceptionKind(code, n, numeric); ok {
+		return k
+	}
+	if IsContentPolicyCode(code) || IsContentPolicyCode(e.ErrorType) || IsContentPolicyMessage(e.Message) {
 		return StreamErrorContentPolicy
 	}
 	if numeric {
 		switch {
-		case n == 402:
-			return StreamErrorBilling
 		case n == 401 || n == 403:
 			return StreamErrorAuth
-		case n == 429:
-			return StreamErrorRateLimit
 		case (n == 400 || n == 413 || n == 422) && IsContextOverflowMessage(e.Message):
 			return StreamErrorContextOverflow
 		case n == 400 || n == 404 || n == 413 || n == 422:
 			return StreamErrorInvalidRequest
-		case n == 408 || n == 409 || n >= 500:
+		case n == 408 || n == 409:
 			return StreamErrorTransient
 		}
 	}
@@ -87,12 +90,39 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 		return StreamErrorInvalidRequest
 	}
 	switch code {
-	case "", "error", "incomplete_stream", "server_error", "internal_error", "api_error", "overloaded", "overloaded_error",
-		"timeout", "upstream_error", "service_unavailable", "unavailable", "bad_gateway", "gateway_timeout", "provider_error":
+	case "", "error", "incomplete_stream":
 		return StreamErrorTransient
 	}
 	if has("disconnected", "overloaded", "unavailable", "timed out", "timeout", "upstream", "internal server error", "temporarily") {
 		return StreamErrorTransient
 	}
 	return StreamErrorOther
+}
+
+// namedServerCodes, namedBillingCodes and namedRateLimitCodes are the stream
+// codes that name a status exception (5xx, 402, 429).
+var (
+	namedServerCodes = map[string]bool{
+		"server_error": true, "internal_error": true, "api_error": true, "overloaded": true, "overloaded_error": true,
+		"timeout": true, "upstream_error": true, "service_unavailable": true, "unavailable": true, "bad_gateway": true,
+		"gateway_timeout": true, "provider_error": true,
+	}
+	namedBillingCodes   = map[string]bool{"insufficient_quota": true, "insufficient_credit": true, "insufficient_credits": true, "billing_error": true, "payment_required": true}
+	namedRateLimitCodes = map[string]bool{"rate_limit_exceeded": true, "rate_limit_error": true, "rate_limited": true}
+)
+
+// statusExceptionKind reports the kind of a stream error whose code is a
+// status exception: a numeric 402, 429 or 5xx, or a code that names one.
+// These keep their meaning whatever the message says (content_policy.go,
+// rule 3).
+func statusExceptionKind(code string, n int, numeric bool) (StreamErrorKind, bool) {
+	switch {
+	case numeric && n == 402, namedBillingCodes[code]:
+		return StreamErrorBilling, true
+	case numeric && n == 429, namedRateLimitCodes[code]:
+		return StreamErrorRateLimit, true
+	case numeric && n >= 500, namedServerCodes[code]:
+		return StreamErrorTransient, true
+	}
+	return 0, false
 }

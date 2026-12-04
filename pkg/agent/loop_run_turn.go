@@ -1518,6 +1518,12 @@ func (rf *agentLoopRunTurnFallbacks) synthesizeImageRejection(pe *ProviderError,
 	if !isImageRejectionMessage(rejectionText) || isPDFRejectionMessage(rejectionText) {
 		return false
 	}
+	// Review round 4 (cr R4-1): a recognised content-policy refusal that
+	// also names an image is a refusal, never the "I can't view images"
+	// guidance — the refusal decides the turn, as it decided the routing.
+	if isContentPolicyRefusalError(rejectionErr) {
+		return false
+	}
 
 	// No media is allowed here for compatibility with capability errors
 	// returned after compaction. When media is present, every block must be

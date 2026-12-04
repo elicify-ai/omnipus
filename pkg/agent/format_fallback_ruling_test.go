@@ -181,6 +181,11 @@ const (
 	guardrailBlock403 = `{"error":{"code":403,"message":"Request blocked by content filter: [PII]"}}`
 	// streamedOverflow is a context overflow reported as a stream error event.
 	streamedOverflow = `{"error":{"code":400,"message":"maximum context length exceeded"}}`
+	// typedRefusal403 and typedRefusalStream carry OpenRouter's documented
+	// typed refusal (error.metadata.error_type) with wording no phrase list
+	// knows (https://openrouter.ai/docs/api-reference/errors).
+	typedRefusal403    = `{"error":{"code":403,"message":"The request was declined.","metadata":{"error_type":"refusal"}}}`
+	typedRefusalStream = `{"error":{"code":403,"message":"The request was declined.","metadata":{"error_type":"content_policy_violation"}}}`
 )
 
 // streamFormatRulingTurn gives the turn a streamer, so every attempt runs
@@ -224,6 +229,13 @@ func TestFormatRuling_EffortResendErrorRouting(t *testing.T) {
 			[]string{"original_status=400", "original_reason=format", "resend_status=403", "resend_reason=format"}},
 		{"streamed context overflow on the resend enters context recovery", effortFieldRejected, scriptedReply{sse: true, body: streamedOverflow}, false, providers.FailoverContextOverflow, CodeContextTooLong,
 			[]string{"original_status=400", "original_reason=format", "resend_reason=context_overflow"}},
+		// Review round 4 (pta R4-1): a refusal carried only in OpenRouter's
+		// typed field (metadata.error_type), with neutral wording, on the
+		// resend — over HTTP and inside a 200 stream.
+		{"typed refusal on the resend stops", genericRejection, scriptedReply{status: http.StatusForbidden, body: typedRefusal403}, false, providers.FailoverFormat, CodeContentPolicy,
+			[]string{"original_status=400", "original_reason=format", "resend_status=403", "resend_reason=format"}},
+		{"streamed typed refusal on the resend stops", genericRejection, scriptedReply{sse: true, body: typedRefusalStream}, false, providers.FailoverFormat, CodeContentPolicy,
+			[]string{"original_status=400", "original_reason=format", "resend_reason=format"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			primary, primaryURL := newScriptedEndpoint(t,
