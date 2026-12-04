@@ -24,6 +24,7 @@ package agent
 // once accepted), which carries the parent red.
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -32,28 +33,27 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
-// r3StopAwareProvider holds each call on its gate, but ENDS the call when the
-// context is cancelled — the polite-stop behaviour a real provider has and
-// r1CompletionProvider deliberately lacks. The cancelled call LINGERS for
-// stopAwareGrace first: the wait's poller loops while the session's current
-// turn is still running, so a person's Stop must be able to land and mark the
-// entry while turn 1 is visibly still dying — an instantly-returning call
-// hands the window to the hand-off before the Stop can mark anything (the
-// second head run proved that race).
+// r3StopAwareProvider holds each call on its gate. The test ends the call
+// explicitly by closing die — what the head runs taught: a plain Stop's
+// polite cancel never reaches the provider call (RequestCancel blocks until
+// the turn actually ends, and with an uncancellable call the Stop hangs and
+// never settles the redirect entry), so the test fires the Stop, lets it
+// hold the redirect entry, then ends the call, and RequestCancel returns and
+// settle(true) marks the entry while the wait is still polling.
 type r3StopAwareProvider struct {
 	mu       sync.Mutex
 	requests int
 	gate     chan struct{}
+	die      chan struct{}
 }
-
-const stopAwareGrace = 1200 * time.Millisecond
 
 func newR3StopAwareProvider(t *testing.T, al *AgentLoop) *r3StopAwareProvider {
 	t.Helper()
-	p := &r3StopAwareProvider{gate: make(chan struct{})}
+	p := &r3StopAwareProvider{gate: make(chan struct{}), die: make(chan struct{})}
 	inst, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
 	require.True(t, ok)
 	inst.Provider = p
@@ -66,22 +66,34 @@ func (p *r3StopAwareProvider) Chat(ctx context.Context, _ []providers.Message, _
 	p.mu.Unlock()
 	select {
 	case <-ctx.Done():
-		// Linger before honouring the cancel, so the wait's poller sees the
-		// turn as still running while the test's Stop lands.
-		select {
-		case <-time.After(stopAwareGrace):
-		case <-p.gate:
-			return &providers.LLMResponse{Content: r3t1FirstAnswer}, nil
-		}
 		return nil, ctx.Err()
 	case <-p.gate:
 		return &providers.LLMResponse{Content: r3t1FirstAnswer}, nil
+	case <-p.die:
+		return nil, errors.New("the test ended the call so the Stop's cancel can return")
 	}
 }
 
 func (p *r3StopAwareProvider) GetDefaultModel() string { return "stopaware-1931" }
 
 func (p *r3StopAwareProvider) open() { close(p.gate) }
+
+// r3StopWithLingeringTurn fires the person's Stop while turn 1 still runs,
+// gives it time to hold the redirect entry, then ends the provider call so
+// RequestCancel can return (settle follows). Returns the Stop's error.
+func r3StopWithLingeringTurn(f *addrFixture, p *r3StopAwareProvider, m *session.UnifiedMeta, personID string) error {
+	resCh := make(chan error, 1)
+	go func() {
+		_, stopErr := f.al.StopSession(context.Background(), StopRequest{
+			SessionID: m.ID,
+			By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: personID},
+		})
+		resCh <- stopErr
+	}()
+	time.Sleep(150 * time.Millisecond) // the Stop has held the redirect entry
+	close(p.die)
+	return <-resCh
+}
 
 func (p *r3StopAwareProvider) count() int {
 	p.mu.Lock()
@@ -134,11 +146,8 @@ func TestR3T1_StopDuringTheRedirectWaitDropsTheInstructionWithL6(t *testing.T) {
 
 	r3RegisteredSecondRedirect(t, f, m.ID, p, 1)
 
-	_, stopErr := f.al.StopSession(context.Background(), StopRequest{
-		SessionID: m.ID,
-		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person-r3t1"},
-	})
-	require.NoError(t, stopErr, "R3-T1: the person's Stop is accepted")
+	require.NoError(t, r3StopWithLingeringTurn(f, p, m, "person-r3t1"),
+		"R3-T1: the person's Stop is accepted")
 
 	// Exactly table-L's L-6 line reaches the chat, byte-exact.
 	require.Eventually(t, func() bool {

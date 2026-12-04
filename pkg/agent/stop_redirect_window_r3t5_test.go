@@ -42,16 +42,18 @@ func TestR3T5_RepeatStopWhileARedirectWaitsIsAcceptedAndDropsOnce(t *testing.T) 
 
 	r3RegisteredSecondRedirect(t, f, m.ID, p, 1)
 
-	// The person presses Stop twice inside the open window: the second press
-	// is the repeat on an already-(being-)stopped session.
-	person := steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person-r3t5"}
-	for i := 0; i < 2; i++ {
-		_, stopErr := f.al.StopSession(context.Background(), StopRequest{
-			SessionID: m.ID,
-			By:        person,
-		})
-		require.NoError(t, stopErr, "R3-T5: every Stop press is accepted (press %d)", i+1)
-	}
+	// The person presses Stop twice inside the open window. Press 1 runs
+	// against the still-running turn (r3StopWithLingeringTurn ends the call
+	// so RequestCancel can return); press 2 is the repeat on an
+	// already-stopped session — turn 1 is dead by then, so it returns
+	// directly.
+	require.NoError(t, r3StopWithLingeringTurn(f, p, m, "person-r3t5"),
+		"R3-T5: the first Stop press is accepted")
+	_, stopErr := f.al.StopSession(context.Background(), StopRequest{
+		SessionID: m.ID,
+		By:        steer.Principal{Kind: steer.PrincipalKindHuman, ID: "person-r3t5"},
+	})
+	require.NoError(t, stopErr, "R3-T5: the repeat Stop press is accepted")
 
 	// Exactly ONE L-6 line reaches the chat, byte-exact.
 	l6Count := 0
