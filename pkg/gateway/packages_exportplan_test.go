@@ -546,8 +546,8 @@ func TestExportPlanHandler_RequestValidation(t *testing.T) {
 	t.Run("unknown scope, unknown property and non-JSON are 400", func(t *testing.T) {
 		api := packageAPI(t)
 		for _, body := range []string{
-			`{"scope":"everything","agent_ids":["` + specSourceID + `"]}`,
-			`{"scope":"agents","agent_ids":["` + specSourceID + `"],"roots":[]}`,
+			`{"scope":"nope","agent_ids":["` + specSourceID + `"]}`,
+			`{"scope":"agents","agent_ids":["` + specSourceID + `"],"not_a_property_x":[]}`,
 			`not json at all`,
 		} {
 			got := callPackagePlanCreate(t, api, body)
