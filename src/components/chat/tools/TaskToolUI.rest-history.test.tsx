@@ -63,6 +63,15 @@ afterEach(() => {
 type SavedTc = Parameters<typeof renderHistoricalToolCall>[0]['tc']
 
 const TASK_ARGS = { task_id: 'task_99', title: 'Weekly report', workspace_id: 'ws_1' }
+
+// Round-3 re-aim (CA 3ff564f): the calendar-link control needs a card that
+// SHOWS a schedule, so the control call's parameters carry this trigger. The
+// repo's zone-sensitive fixture instant (Mon 2026-11-09 09:00 Europe/Berlin;
+// TZ is pinned UTC by vite.config.ts).
+const CONTROL_TRIGGER = {
+  type: 'recurring',
+  config: { rrule: 'FREQ=WEEKLY;BYDAY=MO', dtstart_ms: Date.UTC(2026, 10, 9, 8, 0, 0), tz: 'Europe/Berlin' },
+}
 // RE-AIMED (CA ruling 2026-12-04, finding.md Rulings): the links follow ONLY
 // the workspace the RESULT carries — no /tasks fallback, no args fallback.
 // Every failure in this file carries its reason in a workspace-LESS result
@@ -379,11 +388,19 @@ describe('RE-AIMED — a saved failed call whose result carries no workspace off
     expectFailureOffersNoActions()
   })
 
-  it('control: the SAME create call, once it succeeded with a result that names a workspace, does offer "Open calendar" — the rows above can see the link', async () => {
-    // RE-AIMED: the workspace comes from the RESULT fixture (ws_9), not the parameters.
+  it('control: the SAME create call, scheduled, once it succeeded with a result that names a workspace, does offer "Open calendar" — the rows above can see the link', async () => {
+    // RE-AIMED twice, and re-aimed ONLY because CA 3ff564f (finding.md
+    // Rulings) contradicts the old control: with no schedule on the card
+    // there must be NO "Open calendar", so a control whose TASK_ARGS carry no
+    // trigger would demand a link the rule forbids. (1) the workspace comes
+    // from the RESULT fixture (ws_9), not the parameters; (2) the call now
+    // carries a schedule (CONTROL_TRIGGER). The assertions are unchanged and
+    // exactly as strict: the exact calendar href of the result's workspace,
+    // plus the label.
     const tc = await loadThroughRest(
       wireCall('create_task', {
         status: 'success',
+        parameters: { ...TASK_ARGS, trigger: CONTROL_TRIGGER },
         result: { text: JSON.stringify({ task_id: 'task_99', status: 'inbox', workspace_id: RESULT_WORKSPACE_ID }) },
       }),
     )

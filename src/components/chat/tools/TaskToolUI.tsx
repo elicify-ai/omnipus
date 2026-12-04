@@ -115,6 +115,19 @@ function unwrapPayload(result: unknown): Record<string, unknown> | undefined {
   return value
 }
 
+/**
+ * The workspace the server says the task is in (#2084, Chief Architect ruling
+ * 2026-12-04): the result's `workspace_id`, in any of the three result shapes.
+ * A missing, non-string or blank value is null, which means the card draws no
+ * link. It is never guessed from the call's arguments or the chat's workspace.
+ */
+function resultWorkspaceId(result: unknown): string | null {
+  const raw = unwrapPayload(result)?.workspace_id
+  if (typeof raw !== 'string') return null
+  const id = raw.trim()
+  return id === '' ? null : id
+}
+
 function readString(args: unknown, key: string): string {
   if (!isRecord(args)) return ''
   const value = args[key]
@@ -359,19 +372,8 @@ function TaskToolFallback(props: TaskToolCardBlockProps & { status: PartStatus }
 const LINK_CLASS =
   'inline-flex items-center gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[color:var(--color-accent)] hover:underline'
 
-/**
- * "Open tasks" (team-lead decision Q2 C, 2026-11-09): the workspace's tasks
- * panel when the call names `workspace_id`, else the top-level /tasks route —
- * never the route's current workspace.
- */
+/** "Open tasks": the tasks panel of the workspace the result names (#2084). */
 function OpenTasksLink({ workspaceId }: { workspaceId: string }) {
-  if (workspaceId === '') {
-    return (
-      <Link to="/tasks" data-testid="task-tool-link-open" className={LINK_CLASS} tabIndex={0}>
-        Open tasks
-      </Link>
-    )
-  }
   return (
     <Link
       to="/workspaces/$workspaceId/chat"
@@ -387,18 +389,21 @@ function OpenTasksLink({ workspaceId }: { workspaceId: string }) {
 }
 
 /**
- * "Open calendar" exists only for a call that names its workspace (Q2 C).
+ * The card's links go to the workspace the result names, and only there
+ * (#2084): with no workspace in the result there are no links at all.
+ * "Open calendar" shows only when `calendar` is set, which the success card
+ * does for a card that shows a schedule (Chief Architect ruling 3ff564f).
  * The links need the app router; a mount with no router (a component render
  * outside the app shell) shows the card or the alert without them, the same
  * router-optional pattern as ToolApprovalModal and AgentProfile.
  */
-function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string; calendar: boolean }) {
+function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string | null; calendar: boolean }) {
   const router = useRouter({ warn: false })
-  if (!router) return null
+  if (!router || workspaceId === null) return null
   return (
     <div className="flex flex-wrap gap-[var(--space-3)]">
       <OpenTasksLink workspaceId={workspaceId} />
-      {calendar && workspaceId !== '' && (
+      {calendar && (
         <Link
           to="/workspaces/$workspaceId/calendar"
           params={{ workspaceId }}
@@ -418,10 +423,11 @@ function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string; calenda
  * The catalogued error presentation (role="alert", forced-colours text), with
  * the same inline layout the saved-history outcome lines use
  * (historyEntryOutcome.tsx): left-aligned, tight vertical padding. The
- * "Open tasks" link sits beside the alert as the way forward, with or without
- * a reason (decisions D8 and Q1 A); the alert's text is the sentence alone.
+ * "Open tasks" link sits beside the alert only when the failure result names
+ * the task's workspace (#2084); a failure that names none has no task to open.
+ * The alert's text is the sentence alone.
  */
-function TaskToolFailure({ message, workspaceId }: { message: string; workspaceId: string }) {
+function TaskToolFailure({ message, workspaceId }: { message: string; workspaceId: string | null }) {
   return (
     <div className="mt-[var(--space-2)] flex flex-col items-start gap-[var(--space-1)]">
       <ErrorState message={message} className="items-start py-[var(--space-1)]" />
@@ -452,7 +458,7 @@ export function TaskToolCardBlock({
       error={error}
     />
   )
-  const workspaceId = readString(args, 'workspace_id')
+  const workspaceId = resultWorkspaceId(result)
   if (callFailed(part, isError)) {
     return <TaskToolFailure message={failureMessage(toolName, result, error)} workspaceId={workspaceId} />
   }
@@ -490,7 +496,7 @@ export function TaskToolCardBlock({
           <span>{SCHEDULE_NOT_ACTIVE}</span>
         </p>
       )}
-      <TaskToolLinks workspaceId={workspaceId} calendar />
+      <TaskToolLinks workspaceId={workspaceId} calendar={schedule !== null} />
     </Card>
   )
 }
