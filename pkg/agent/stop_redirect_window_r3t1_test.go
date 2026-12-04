@@ -102,7 +102,11 @@ func r3RegisteredSecondRedirect(t *testing.T, f *addrFixture, sessionID string, 
 	t.Helper()
 	msg2, err := f.al.ordinaryRedirectMessage(sessionID, r3t1SecondInstruction, "telegram:42", connInst, chat1931)
 	require.NoError(t, err)
-	f.al.continueOrdinaryAfterStop(context.Background(), msg2, 3*time.Second)
+	// The wait window must outlast the person's Stop below: a plain Stop's
+	// polite cancel does not end the current turn (the provider never sees
+	// the cancellation), so the loop keeps polling until the person's Stop
+	// lands and settles the entry.
+	f.al.continueOrdinaryAfterStop(context.Background(), msg2, 10*time.Second)
 	require.Eventually(t, func() bool {
 		return pendingR2RegistryCount(f.al) > 0 && p.count() == firstRequests
 	}, 5*time.Second, 10*time.Millisecond,
