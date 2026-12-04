@@ -6,7 +6,7 @@ package gateway
 import (
 	"context"
 
-	"github.com/dimadanilov/omnipus/pkg/preview"
+	"github.com/elicify-ai/omnipus/pkg/preview"
 )
 
 // RED STUB (#2054 Windows C). Deliberately wrong so the new tests fail on
