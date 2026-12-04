@@ -18,6 +18,7 @@ const SECTIONS: { section: SettingsSectionId; path: string }[] = [
   { section: 'limits', path: '/settings/context' }, { section: 'protection', path: '/security/sandbox-config' },
   { section: 'sandbox', path: '/security/sandbox-config' }, { section: 'keys', path: '/credentials' },
   { section: 'programs', path: '/programs' },
+  { section: 'signin', path: '/auth/browser-sessions' },
   { section: 'gateway', path: '/config' }, { section: 'data', path: '/settings/retention' }, { section: 'about', path: '/about' },
 ]
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -37,6 +38,16 @@ async function assertSweep(state: string, nonempty = true) {
 it.each(SECTIONS)('T4-5 — every visible control in loaded $section (including expanded groups)', async ({ section, path }) => {
   const t = transportG1()
   t.defaults['/programs'] = programsR63
+  if (section === 'signin') {
+    // Signed-in browsers (lane C #1096): one current session and one other,
+    // so the sweep reaches the section's real controls (End, sign out others).
+    t.defaults['/auth/browser-sessions'] = {
+      sessions: [
+        { id: 'g1browsersession01', label: 'Chrome on macOS', device_kind: 'desktop', signed_in_at: '2026-12-04T01:00:00Z', expires_at: '2026-12-04T13:00:00Z', current: true },
+        { id: 'g1browsersession02', label: 'Safari on iOS', device_kind: 'phone', signed_in_at: '2026-12-03T20:00:00Z', last_used_at: '2026-12-04T00:30:00Z', expires_at: '2026-12-04T08:00:00Z', current: false },
+      ],
+    }
+  }
   if (section === 'sandbox') {
     t.on('GET', '/security/sandbox-config', () => jsonG1({
       ...t.defaults['/security/sandbox-config'] as object, workspace_path_guard: true,

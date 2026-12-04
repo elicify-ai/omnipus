@@ -53,8 +53,15 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 	}()
 
 	for {
-		// #823: a pending 4008 close (the connection fell too far behind)
-		// goes out before anything else still in the send window.
+		// #1096 FR-084: an ended browser sign-in's close request goes
+		// out before anything else; #823: so does a pending 4008 close (the
+		// connection fell too far behind).
+		select {
+		case <-wc.signInEnded:
+			wc.writeSignInEndedClose()
+			return
+		default:
+		}
 		select {
 		case <-wc.closeReq:
 			wc.writeCatchUpClose()
@@ -62,6 +69,9 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 		default:
 		}
 		select {
+		case <-wc.signInEnded:
+			wc.writeSignInEndedClose()
+			return
 		case <-wc.closeReq:
 			wc.writeCatchUpClose()
 			return

@@ -115,10 +115,10 @@ func (a *restAPI) patchPermissionSettings(w http.ResponseWriter, r *http.Request
 	}
 	changes := permissionChanges(stored, req)
 	if len(changes) > 0 {
-		err = a.updateConfigJSONLocked(func(m map[string]any) error {
+		err = a.updateConfigJSONLocked(removingRetiredToolLoadingKeys(func(m map[string]any) error {
 			applyPermissionChanges(m, changes)
 			return nil
-		})
+		}))
 	}
 	a.configMu.Unlock()
 	if err != nil {

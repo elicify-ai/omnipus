@@ -320,6 +320,17 @@ function Abi4Banner({
 
 // ── Main component ────────────────────────────────────────────────────────────
 
+// F60: the Sandbox radios look like the Protection defense-level radios
+// (PromptGuardSection.tsx): an outlined circle that fills with the accent
+// colour when chosen, on the same option card. They stay native inputs inside
+// their labels so the coarse-pointer tap area ([data-radio-target]) and the
+// keyboard behaviour of a native radio group are unchanged. In forced-colors
+// mode the system draws its own radio.
+const SANDBOX_RADIO_GLYPH =
+  'h-3.5 w-3.5 shrink-0 cursor-pointer appearance-none rounded-full border-2 border-[var(--color-border)] bg-transparent transition-colors motion-reduce:transition-none checked:border-[var(--color-accent)] checked:bg-[var(--color-accent)] forced-colors:appearance-auto'
+const SANDBOX_RADIO_CARD_ON = 'border-[var(--color-accent)]/60 bg-[var(--color-accent)]/8'
+const SANDBOX_RADIO_CARD_OFF = 'border-[var(--color-border)] bg-[var(--color-surface-2)]'
+
 export function SandboxSection(): React.ReactElement {
   const queryClient = useQueryClient()
 
@@ -424,11 +435,6 @@ export function SandboxSection(): React.ReactElement {
   const [ssrfAddError, setSsrfAddError] = useState<string | null>(null)
   // A refusal of the whole write that names no single row.
   const [saveError, setSaveError] = useState<string | null>(null)
-  // U10-F6: true once the person cleared the add box or removed an entry
-  // after a refused Save; the Save's refusal line then no longer applies.
-  const [refusalCorrected, setRefusalCorrected] = useState(false)
-  const lastSaveRefusedRef = useRef(false)
-  const markRefusalCorrected = () => { if (lastSaveRefusedRef.current) setRefusalCorrected(true) }
 
   // ── Modal state ───────────────────────────────────────────────────────────
   // Both confirms run when the value is picked (wireframe: "asks you to
@@ -647,9 +653,6 @@ export function SandboxSection(): React.ReactElement {
       return result
     },
     onOutcome: (outcome) => {
-      // Every Save outcome is current until the person corrects a refusal (U10-F6).
-      setRefusalCorrected(false)
-      lastSaveRefusedRef.current = outcome.kind === 'not-saved'
       if (outcome.kind === 'saved' || outcome.kind === 'saved-not-in-use') {
         const body = outcome.body as SandboxConfigResponse | undefined
         if (body && typeof body === 'object' && 'mode' in body) queryClient.setQueryData(['sandbox-config'], body)
@@ -761,7 +764,6 @@ export function SandboxSection(): React.ReactElement {
     setPathRowErrors({})
     // U10-F6: the person removed the entry; its refusal no longer applies.
     setSaveError(null)
-    markRefusalCorrected()
   }
 
   function handleAddPath() {
@@ -799,7 +801,6 @@ export function SandboxSection(): React.ReactElement {
   function handleDeleteSsrfEntry(idx: number) {
     applySsrf(ssrfList.filter((_, i) => i !== idx))
     setSaveError(null)
-    markRefusalCorrected()
   }
 
   function handleAddSsrfEntry() {
@@ -1176,8 +1177,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   key={m.value}
                   className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
                     effectiveMode === m.value
-                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                      ? SANDBOX_RADIO_CARD_ON
+                      : SANDBOX_RADIO_CARD_OFF
                   }`}
                 >
                   {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
@@ -1188,7 +1189,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       value={m.value}
                       checked={effectiveMode === m.value}
                       onChange={() => handleModeChange(m.value)}
-                      className="accent-[var(--color-accent)]"
+                      className={SANDBOX_RADIO_GLYPH}
                       aria-label={`Sandbox mode: ${m.label}`}
                     />
                   </span>
@@ -1224,8 +1225,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   key={m.value}
                   className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
                     currentFsModel === m.value
-                      ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                      : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                      ? SANDBOX_RADIO_CARD_ON
+                      : SANDBOX_RADIO_CARD_OFF
                   }`}
                 >
                   {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
@@ -1237,7 +1238,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       value={m.value}
                       checked={currentFsModel === m.value}
                       onChange={() => handleFilesystemModelChange(m.value)}
-                      className="accent-[var(--color-accent)]"
+                      className={SANDBOX_RADIO_GLYPH}
                       aria-label={`Filesystem model: ${m.label}`}
                       data-testid={`sandbox-fs-model-${m.value}`}
                     />
@@ -1317,8 +1318,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       key={o.value}
                       className={`flex pointer-coarse:min-h-[var(--target-touch-minimum)] items-start gap-[var(--space-2)] p-[var(--space-2)] rounded-md border cursor-pointer transition-colors ${
                         selected
-                          ? 'border-[var(--color-accent)]/50 bg-[var(--color-accent)]/5'
-                          : 'border-[var(--color-border)] hover:bg-[var(--color-surface-2)]'
+                          ? SANDBOX_RADIO_CARD_ON
+                          : SANDBOX_RADIO_CARD_OFF
                       }`}
                     >
                       {/* U8-A / FR-070: coarse-pointer tap area around the glyph (globals.css [data-radio-target]). */}
@@ -1330,7 +1331,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                           value={o.value}
                           checked={selected}
                           onChange={() => handleWorkspaceLimitChange(o.value === 'on')}
-                          className="accent-[var(--color-accent)]"
+                          className={SANDBOX_RADIO_GLYPH}
                           aria-label={`Shell workspace limit: ${o.label}`}
                           data-testid={`sandbox-workspace-limit-${o.value}`}
                         />
@@ -1357,7 +1358,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 restartedRows={pathRestartedRows}
                 onDelete={handleDeletePath}
                 newPath={newPath}
-                onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onNewPathChange={(v) => { setNewPath(v); setPathAddError(null); setSaveError(null) }}
                 onAdd={handleAddPath}
                 addError={pathAddError}
                 badges={
@@ -1377,7 +1378,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 advancedErrors={ssrfAdvancedErrors}
                 onDeleteAdvanced={handleDeleteSsrfEntry}
                 newSsrfEntry={newSsrfEntry}
-                onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null); if (v === '') markRefusalCorrected() }}
+                onNewSsrfEntryChange={(v) => { setNewSsrfEntry(v); setSsrfAddError(null); setSaveError(null) }}
                 onAddSsrfEntry={handleAddSsrfEntry}
                 ssrfAddError={ssrfAddError}
                 badges={<PasswordBadge />}
@@ -1388,7 +1389,7 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                   {saveError}
                 </p>
               )}
-              {!refusalCorrected && sandboxOutcome}
+              {sandboxOutcome}
             </>
           </div>
         </Card>

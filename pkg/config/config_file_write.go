@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
@@ -97,14 +96,13 @@ type updateResult struct {
 	written bool
 	// missing is true when config.json did not exist.
 	missing bool
-	// retiredRemoved lists the retired tool-loading keys this write took
-	// out of config.json (C-19 conversion).
-	retiredRemoved []string
 }
 
 // UpdateConfigFile is the one entry every config.json writer goes through.
-// Inside both locks it reads the stored bytes, removes the retired
-// tool-loading keys (C-19), runs change on that document, runs the self-heal
+// Inside both locks it reads the stored bytes, runs change on that document
+// (it never removes a key the change does not name: the tool-loading keys
+// Skills & Tools replaced leave config.json only through a person's save,
+// founder Q39 A and the Chief Architect ruling of 2026-12-03), runs the self-heal
 // (C-2), runs the BeforeRename steps, and writes with
 // fileutil.WriteFileAtomic only when the document differs from the stored
 // one. A missing config.json is treated as an empty document and written
@@ -171,10 +169,6 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 			return nil, err
 		}
 		doc = cloneJSONMap(stored)
-		// C-19 conversion, tool-loading part: the retired keys leave the
-		// document before the change, so they are gone from config.json in
-		// the same write (spec lines 206 and 209, D7 row 17, line 471).
-		res.retiredRemoved = stripRetiredToolLoadingKeys(doc)
 	}
 
 	if change != nil {
@@ -225,10 +219,6 @@ func updateConfigLocked(path string, change func(m map[string]any) error, o *upd
 		return nil, err
 	}
 	res.Committed, res.written, res.Bytes = true, true, out
-	if len(res.retiredRemoved) > 0 {
-		logger.InfoCF("config", "retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools",
-			map[string]any{"path": path, "keys": strings.Join(res.retiredRemoved, ", ")})
-	}
 	return effects, nil
 }
 
@@ -265,17 +255,17 @@ func loadConfigBytes(path string, onSelfHeal SelfHealWriteHook) ([]byte, error) 
 	return healInMemory(path, raw), nil
 }
 
-// healInMemory runs the retired tool-loading key removal and the self-heal
-// on the stored bytes without writing anything, and without the heal's work
-// outside config.json (it never runs after a failed write), so the load
-// goes on with the converted view (C-19). A heal that fails is logged at
-// Error and the stored bytes are used with only the key removal applied.
+// healInMemory runs the self-heal on the stored bytes without writing
+// anything, and without the heal's work outside config.json (it never runs
+// after a failed write), so the load goes on with the healed view (C-19). A
+// heal that fails is logged at Error and the stored bytes are used as they
+// are.
 func healInMemory(path string, raw []byte) []byte {
 	doc, err := decodeConfigObject(raw)
 	if err != nil {
 		return raw
 	}
-	changed := len(stripRetiredToolLoadingKeys(doc)) > 0
+	changed := false
 	if skillMapHeal != nil {
 		before := cloneJSONMap(doc)
 		healed, _, healErr := skillMapHeal(filepath.Dir(path), doc)

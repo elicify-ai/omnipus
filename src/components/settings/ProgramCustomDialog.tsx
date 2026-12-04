@@ -131,53 +131,59 @@ export function ProgramCustomDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!busy) onOpenChange(next) }}>
-      <DialogContent data-testid="program-custom-dialog" aria-busy={busy || undefined}>
+      {/* F63: the dialog is a column: the title stays on top, the fields
+          scroll on their own and Cancel and Save stay in view at the bottom,
+          whatever the window height. */}
+      <DialogContent data-testid="program-custom-dialog" aria-busy={busy || undefined} className="flex flex-col overflow-hidden">
         <DialogHeader>
           <DialogTitle>{entry ? `Edit ${entry.display_name}` : 'Add a custom program'}</DialogTitle>
           <DialogDescription>
             Agents switched on for this program get its token in the variables you name, and its commands may reach its network sites.
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={submit} className="space-y-[var(--space-3)]" noValidate>
-          <Field label="Display name" required>
-            <Input value={form.displayName} disabled={busy} maxLength={64} onChange={set('displayName')} data-testid="program-display-name" />
-          </Field>
-          <Field label="Program words" description="The names the program is run by, separated by commas — for example: acme" required>
-            <Input value={form.words} disabled={busy} onChange={set('words')} data-testid="program-words" />
-          </Field>
-          <Field label="Token variables" description="The environment variables the token is put in, separated by commas — for example: ACME_TOKEN" required>
-            <Input value={form.variables} disabled={busy} onChange={set('variables')} data-testid="program-variables" />
-          </Field>
-          <Field label="Network sites" description="Host names the program reaches, separated by commas. *.example.com covers its subdomains." optionalLabel="(optional)">
-            <Input value={form.sites} disabled={busy} onChange={set('sites')} data-testid="program-sites" />
-          </Field>
-          <Field label="Git site" description="A host name such as gitlab.com. git then uses this token for that site." optionalLabel="(optional)">
-            <Input value={form.gitHost} disabled={busy} onChange={set('gitHost')} data-testid="program-git-host" />
-          </Field>
-          {form.gitHost.trim() !== '' && (
-            <Field label="Git user name" description="Leave empty for x-access-token." optionalLabel="(optional)">
-              <Input value={form.gitUsername} disabled={busy} onChange={set('gitUsername')} data-testid="program-git-username" />
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col gap-[var(--space-3)]" noValidate>
+          {/* The padding keeps each field's focus ring inside the scroll area. */}
+          <div className="-mx-[var(--space-1)] min-h-0 flex-1 space-y-[var(--space-3)] overflow-y-auto overscroll-contain px-[var(--space-1)] py-[var(--space-1)]">
+            <Field label="Display name" required>
+              <Input value={form.displayName} disabled={busy} maxLength={64} onChange={set('displayName')} placeholder="e.g. Acme CLI" data-testid="program-display-name" />
             </Field>
-          )}
-          <Field label="Account check program" description="One of the program words. Without it, a saved token is shown as saved, not checked." optionalLabel="(optional)">
-            <Input value={form.checkWord} disabled={busy} onChange={set('checkWord')} data-testid="program-check-word" />
-          </Field>
-          {form.checkWord.trim() !== '' && (
-            <>
-              <Field label="Account check arguments" description="One argument per line, used exactly as written. The first line it prints is the account name." optionalLabel="(optional)">
-                <Textarea value={form.checkArgs} disabled={busy} rows={3} onChange={set('checkArgs')} data-testid="program-check-args" />
+            <Field label="Program words" description="The names the program is run by, separated by commas — for example: acme" required>
+              <Input value={form.words} disabled={busy} onChange={set('words')} placeholder="e.g. acme" data-testid="program-words" />
+            </Field>
+            <Field label="Token variables" description="The environment variables the token is put in, separated by commas — for example: ACME_TOKEN" required>
+              <Input value={form.variables} disabled={busy} onChange={set('variables')} placeholder="e.g. ACME_TOKEN" data-testid="program-variables" />
+            </Field>
+            <Field label="Network sites" description="Host names the program reaches, separated by commas. *.example.com covers its subdomains." optionalLabel="(optional)">
+              <Input value={form.sites} disabled={busy} onChange={set('sites')} placeholder="e.g. api.acme.com, *.acme.com" data-testid="program-sites" />
+            </Field>
+            <Field label="Git site" description="A host name such as gitlab.com. git then uses this token for that site." optionalLabel="(optional)">
+              <Input value={form.gitHost} disabled={busy} onChange={set('gitHost')} placeholder="e.g. gitlab.com" data-testid="program-git-host" />
+            </Field>
+            {form.gitHost.trim() !== '' && (
+              <Field label="Git user name" description="Leave empty for x-access-token." optionalLabel="(optional)">
+                <Input value={form.gitUsername} disabled={busy} onChange={set('gitUsername')} placeholder="x-access-token" data-testid="program-git-username" />
               </Field>
-              <Field label="Account check time limit in seconds" description="From 1 to 30. Leave empty for 20." optionalLabel="(optional)">
-                <Input value={form.checkTimeout} disabled={busy} inputMode="numeric" onChange={set('checkTimeout')} data-testid="program-check-timeout" />
-              </Field>
-            </>
-          )}
+            )}
+            <Field label="Account check program" description="One of the program words. Without it, a saved token is shown as saved, not checked." optionalLabel="(optional)">
+              <Input value={form.checkWord} disabled={busy} onChange={set('checkWord')} placeholder="e.g. acme" data-testid="program-check-word" />
+            </Field>
+            {form.checkWord.trim() !== '' && (
+              <>
+                <Field label="Account check arguments" description="One argument per line, used exactly as written. The first line it prints is the account name." optionalLabel="(optional)">
+                  <Textarea value={form.checkArgs} disabled={busy} rows={3} onChange={set('checkArgs')} placeholder="e.g. whoami" data-testid="program-check-args" />
+                </Field>
+                <Field label="Account check time limit in seconds" description="From 1 to 30. Leave empty for 20." optionalLabel="(optional)">
+                  <Input value={form.checkTimeout} disabled={busy} inputMode="numeric" onChange={set('checkTimeout')} placeholder="20" data-testid="program-check-timeout" />
+                </Field>
+              </>
+            )}
+          </div>
           {error && (
-          <Callout variant="error" data-testid="program-dialog-error">
-            <CalloutDescription>{error}</CalloutDescription>
-          </Callout>
-        )}
-          <DialogFooter>
+            <Callout variant="error" className="shrink-0" data-testid="program-dialog-error">
+              <CalloutDescription>{error}</CalloutDescription>
+            </Callout>
+          )}
+          <DialogFooter className="shrink-0">
             <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>

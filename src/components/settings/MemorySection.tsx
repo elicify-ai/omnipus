@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Brain, ArrowUp, ArrowDown, X, Warning } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
@@ -60,6 +60,29 @@ function ToggleRow({ id, label, description, checked, onChange }: ToggleRowProps
       />
     </div>
   )
+}
+
+// ── Model list room (F62) ─────────────────────────────────────────────────
+
+/** Height the model list needs below its trigger: search field plus a 300 px list. */
+const MODEL_LIST_ROOM_PX = 400
+
+/**
+ * F62: the model list opens below its trigger only when the window has room
+ * there; otherwise it flips up and covers the "Primary model" label, the card
+ * heading and part of the subtitle. When a list opens and the room below is
+ * short, this scrolls its slot (label and trigger) to the top of the
+ * Settings column, so the list opens downward. Near the end of the page the
+ * column cannot scroll that far, so while a list is open the section also
+ * renders an empty spacer below its content (MemorySection, "list room").
+ * The shared ModelSelector is not changed: it offers no side or align prop,
+ * and other screens own it.
+ */
+function makeRoomBelow(slot: HTMLElement | null) {
+  if (!slot) return
+  const room = window.innerHeight - slot.getBoundingClientRect().bottom
+  if (room >= MODEL_LIST_ROOM_PX) return
+  slot.scrollIntoView?.({ block: 'start' })
 }
 
 // ── Number field row ──────────────────────────────────────────────────────────
@@ -271,6 +294,10 @@ export function MemorySection(): React.ReactElement {
   const [primaryNote, setPrimaryNote] = useState<string | null>(null)
   const [fallbackNotes, setFallbackNotes] = useState<Record<string, string>>({})
   const primaryChipRef = useRef<HTMLButtonElement | null>(null)
+  // F62: the two recap model lists open under their own labels.
+  const primarySlotRef = useRef<HTMLDivElement | null>(null)
+  const [primaryListOpen, setPrimaryListOpen] = useState(false)
+  const [addListOpen, setAddListOpen] = useState(false)
   const fallbackChipRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map())
 
   useEffect(() => {
@@ -466,6 +493,14 @@ export function MemorySection(): React.ReactElement {
   type FallbackControlType = 'up' | 'down' | 'remove'
   const fallbackControlRefs = useRef<Map<string, Partial<Record<FallbackControlType, HTMLButtonElement | null>>>>(new Map())
   const fallbackAddContainerRef = useRef<HTMLDivElement | null>(null)
+  // F62: scroll after the open state (and the spacer below) has rendered and
+  // before the list measures where it fits.
+  useLayoutEffect(() => {
+    if (primaryListOpen) makeRoomBelow(primarySlotRef.current)
+  }, [primaryListOpen])
+  useLayoutEffect(() => {
+    if (addListOpen) makeRoomBelow(fallbackAddContainerRef.current)
+  }, [addListOpen])
   const pendingFallbackFocusRef = useRef<{ type: FallbackControlType; index: number; direction?: -1 | 1 } | null>(null)
 
   function setFallbackControlRef(model: string, type: FallbackControlType, el: HTMLButtonElement | null) {
@@ -629,7 +664,7 @@ export function MemorySection(): React.ReactElement {
           )}
 
           {/* Primary model and its effort chip */}
-          <div className="space-y-[var(--space-1)]">
+          <div ref={primarySlotRef} className="scroll-mt-[var(--space-3)] space-y-[var(--space-1)]">
             <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">Primary model</p>
             <RecapModelSlot
               scope="recap-model"
@@ -655,6 +690,10 @@ export function MemorySection(): React.ReactElement {
                     onPairChange={handlers.onPairChange}
                     placeholder="Default model"
                     providerGroups={providerGroups}
+                    open={primaryListOpen}
+                    onOpenChange={(next) => {
+                      setPrimaryListOpen(next)
+                    }}
                     triggerTestId="recap-model-trigger"
                           allowFreeTextWhenEmpty={!!providersError}
                     emptyCatalogHint="Connect a provider in Settings to pick a model"
@@ -791,7 +830,7 @@ export function MemorySection(): React.ReactElement {
               </div>
             )}
 
-            <div data-testid="recap-fallback-add" ref={fallbackAddContainerRef}>
+            <div data-testid="recap-fallback-add" ref={fallbackAddContainerRef} className="scroll-mt-[var(--space-3)]">
               <ModelSelector
                 models={availableModels}
                 value=""
@@ -801,6 +840,10 @@ export function MemorySection(): React.ReactElement {
                 onPairChange={({ model: m, provider: p }) => addFallbackFromSelector(m, p)}
                 placeholder="Add fallback model…"
                 providerGroups={providerGroups}
+                open={addListOpen}
+                onOpenChange={(next) => {
+                  setAddListOpen(next)
+                }}
                 triggerTestId="recap-fallback-add-trigger"
                   constrainToCatalog
                 allowFreeTextWhenEmpty={!!providersError}
@@ -839,6 +882,9 @@ export function MemorySection(): React.ReactElement {
         <SaveOutcomeLine message={message('memory')} />
       </Card>
       <SaveBarPanel {...bar} />
+      {/* F62 list room: lets the column scroll a model picker near the end of
+          the page to the top, so its list opens below the trigger. */}
+      {(primaryListOpen || addListOpen) && <div aria-hidden="true" data-testid="recap-model-list-room" className="h-[60vh]" />}
     </section>
   )
 }
