@@ -3117,7 +3117,7 @@ Fixed token estimator in the Go test; every expected number is literal, never co
 
 ### Agent Tools tab (US-3)
 - **FR-022**: No agent's Tools tab and no other screen MUST show Cautious / Balanced / Full access; the presets module MUST be removed.
-- **FR-023**: In an agent's Tools tab, badges looser than the global value MUST be disabled, with the tooltip "The global setting is Ask. Set it to Allow on Skills & Tools first." (or "The global setting is Deny. Change it on Skills & Tools first.") and a "Change the global setting" link that opens that row on Skills & Tools (R2-Q1 point 4).
+- **FR-023**: In an agent's Tools tab, badges looser than the global value MUST be disabled, with the tooltip "The global setting is Ask. Set it to Allow on Skills & Tools first." (or "The global setting is Deny. Change it on Skills & Tools first.") and a "Change the global setting" link that opens that row on Skills & Tools (R2-Q1 point 4). **Address (2026-12-04, decision file addendum 19:44Z, `decisions/2026-12-04-ca-2051-s03-s68-readings.md`, "Hash-route deep link"; #2051):** the link opens `/#/skills?tool=<name>`; a skill row opens `/#/skills?skill=<key>`.
 - **FR-024**: An agent's Tools tab MUST show a Skills group of its granted skills with Allow / Ask / Deny and Inherit, or "No skills granted. Grant skills on this agent's Skills tab."
 - **FR-025**: A per-agent Ask on a skill for Omnipus MUST be refused with the existing Omnipus text and code (422).
 - **FR-026**: Judge and Plan Supervisor MUST stay read-only and external workers MUST keep their notice, for skills as for tools.
