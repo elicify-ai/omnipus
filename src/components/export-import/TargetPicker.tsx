@@ -19,7 +19,7 @@ export const TARGET_PICKER_TEXT = {
     `${n} items are called ${name}. Choose which one to update, or add this one as new.`,
   addAsNew: 'Add as new',
   placeholder: 'Choose an item',
-  reset: (name: string) => `The item you chose for ${name} is no longer here. Choose again.`,
+  reset: (name: string) => `The item you chose for ${name} no longer matches. Choose again.`,
   groupLabel: (name: string) => `Which ${name} to update`,
 } as const
 
