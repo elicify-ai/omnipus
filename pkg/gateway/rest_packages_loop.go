@@ -285,6 +285,12 @@ func packageItemRowWire(r omnpkg.ItemRow) gen.PackageItemRow {
 	out.NewId, out.WorkspaceId, out.TargetId, out.TargetName = str(r.NewID), str(r.WorkspaceID), str(r.TargetID), str(r.TargetName)
 	out.ExcludeEffect = str(r.ExcludeEffect)
 	out.Details, out.RequiredBy, out.Requires, out.SecretNames = strs(r.Details), strs(r.RequiredBy), strs(r.Requires), strs(r.SecretNames)
+	// CA rulings 66 and 107: both copied exactly (the producer caps the
+	// list at 50); no list means no disclosure, so both are omitted.
+	if out.Overwrites = strs(r.Overwrites); out.Overwrites != nil {
+		n := r.OverwriteCount
+		out.OverwriteCount = &n
+	}
 	if r.Renamed {
 		v := true
 		out.Renamed = &v

@@ -290,6 +290,11 @@ type ItemRow struct {
 	AddressCheck  bool
 	OpenTarget    string // agent, workspace, skills, mcp_servers
 	ExcludeEffect string // r3 I12
+	// Overwrites lists the files this step writes over (CA rulings 66, 107):
+	// at most 50, sorted, relative to the item's folder; the producer caps
+	// it. OverwriteCount is the full number, set whenever Overwrites is.
+	Overwrites     []string
+	OverwriteCount int
 }
 
 // ItemTargetChoice is one existing item a Replace or Merge row can act on.
