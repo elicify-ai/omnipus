@@ -278,7 +278,7 @@ func (u *packageUndoRun) close() {
 func (u *packageUndoRun) decide() error {
 	plan := &omnpkg.ImportPlan{}
 	run := &omnpkg.RunContext{Op: omnpkg.RunOpUndo, Mode: u.j.Mode, Targets: plan, UndoPolicy: omnpkg.UndoPerson}
-	u.host = &packageHost{a: u.a, actor: u.actor, run: run}
+	u.host = u.a.newPackageHost(u.actor, run)
 	if len(u.j.Items) > 0 {
 		priv, err := omnpkg.OpenDirStore(filepath.Join(u.dir, omnpkg.StagingPrivateDir))
 		if err != nil {

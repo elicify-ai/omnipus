@@ -35,15 +35,10 @@ import (
 // errPackageNotBuilt is the answer of a Host method that is not built yet.
 var errPackageNotBuilt = &omnpkg.PackageError{Code: omnpkg.CodeNotBuilt}
 
-// packageHost is omnpkg.Host over the running gateway, or at boot over the
-// boot deps (newBootPackageHost). actor is the audit actor of the request
-// ("" at boot).
-//
-// Transition: a request Host still carries a and derives its deps from it
-// (deps); d is set by newBootPackageHost. a goes when the test fixtures that
-// build packageHost{a: ...} move to the constructors.
+// packageHost is omnpkg.Host over named deps: the running gateway's
+// (newPackageHost, runtimeDeps) or the boot deps (newBootPackageHost). actor
+// is the audit actor of the request ("" at boot).
 type packageHost struct {
-	a     *restAPI
 	d     packageHostDeps
 	actor string
 	run   *omnpkg.RunContext
@@ -62,15 +57,12 @@ var _ omnpkg.Host = (*packageHost)(nil)
 // gateway: actor is the audit actor ("" when none), run the facts of the
 // request (nil when the caller has none).
 func (a *restAPI) newPackageHost(actor string, run *omnpkg.RunContext) *packageHost {
-	return &packageHost{a: a, actor: actor, run: run}
+	return &packageHost{d: runtimeDeps(a), actor: actor, run: run}
 }
 
-// deps is d when set (boot), else the runtime deps of a.
+// deps is the Host's named deps (runtime or boot).
 func (h *packageHost) deps() packageHostDeps {
-	if h.d.config != nil {
-		return h.d
-	}
-	return runtimeDeps(h.a)
+	return h.d
 }
 
 // Home is the gateway's data directory ($OMNIPUS_HOME).
@@ -416,5 +408,5 @@ func (h *packageHost) Checkpoint(it *omnpkg.JournalItem) error {
 
 // Workspaces returns the workspace services (rest_packages_host_workspace.go).
 func (h *packageHost) Workspaces() omnpkg.WorkspaceAccess {
-	return &packageWorkspaceAccess{a: h.a, d: h.d, actor: h.actor}
+	return &packageWorkspaceAccess{d: h.d, actor: h.actor}
 }

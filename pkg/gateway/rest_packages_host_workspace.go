@@ -31,11 +31,8 @@ import (
 // (Host.Actor()); "" at boot. A step that needs the running gateway answers
 // omnpkg.ErrNeedsRunningGateway at boot before anything else (CA ruling
 // 110); start-up recovery runs it again once the services run.
-//
-// Transition: a is kept while test fixtures build packageWorkspaceAccess{a:
-// ...}; the deps are d when set, else derived from a.
+// packageHost.Workspaces builds it from the Host's deps.
 type packageWorkspaceAccess struct {
-	a     *restAPI
 	d     packageHostDeps
 	actor string
 }
@@ -50,10 +47,7 @@ func (w *packageWorkspaceAccess) deps() packageHostDeps {
 	if w == nil {
 		return packageHostDeps{}
 	}
-	if w.d.config != nil {
-		return w.d
-	}
-	return runtimeDeps(w.a)
+	return w.d
 }
 
 // config is the running config (at boot the boot config object, CA ruling
