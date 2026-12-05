@@ -16,9 +16,11 @@ package common
 //     error decides, whatever the message says.
 //  2. Prose counts only when it states a refusal decision tied to a policy
 //     ("blocked by the content filter", "flagged as violating our usage
-//     policy", "refused to answer"). A phrase that only names a policy
-//     subsystem ("the content filtering service") is not a decision, and an
-//     identifier (mcp_review_refusal) is never prose.
+//     policy", "refused to answer"), stated positively: a decision word that
+//     is itself negated ("the request was not blocked by our policy") is a
+//     mention, not a decision (negatedDirectly). A phrase that only names a
+//     policy subsystem ("the content filtering service") is not a decision,
+//     and an identifier (mcp_review_refusal) is never prose.
 //  3. The status exceptions: an HTTP 402, 429 or 5xx is never a refusal
 //     (IsContentPolicyRejection); a stream error applies the same exceptions
 //     to its numeric code and to the codes that name them
@@ -95,11 +97,35 @@ func IsContentPolicyCode(code string) bool {
 	return contentPolicyCodes[strings.ToLower(strings.TrimSpace(code))]
 }
 
+// negatedDirectly matches the text immediately before a refusalDecision
+// match when the decision is negated right there: a negator word, then
+// nothing but auxiliary verbs, then the decision. The negation must sit on
+// the decision itself — "not blocked by our policy", "has not been flagged",
+// "no content policy violation" — while a negator earlier in the sentence
+// never counts: "No response: blocked by …" and "Not a valid key, and the
+// request was blocked …" keep their meaning (review round 7 removed the
+// two-word negation window that hid them; this is the narrow form that does
+// not). Matched on lower-cased text ending at the decision's first word.
+var negatedDirectly = regexp.MustCompile(
+	`(?:\b(?:not|never|no|without|cannot)\b|[a-z]+n't)\s*(?:(?:been|being|be|is|was|were|are|am|has|have|had|to|in)\s+)*$`)
+
 // IsContentPolicyMessage reports whether a provider's message (the message
 // text only, not a whole response body) states a content-policy refusal
-// decision.
+// decision — stated positively: a directly negated decision word ("was not
+// blocked by our policy") is a mention, not a decision, so the message walks
+// the fallback chain unless another, positive decision appears in it.
 func IsContentPolicyMessage(message string) bool {
-	return refusalDecision.MatchString(strings.ToLower(message))
+	lower := strings.ToLower(message)
+	for from := 0; ; {
+		loc := refusalDecision.FindStringIndex(lower[from:])
+		if loc == nil {
+			return false
+		}
+		if !negatedDirectly.MatchString(lower[:from+loc[0]]) {
+			return true
+		}
+		from += loc[1] // the match is non-empty, so this always advances
+	}
 }
 
 // IsContentPolicyRefusal reports whether an error body is a content-policy

@@ -84,6 +84,11 @@ func TestRefusalRule_HTTP(t *testing.T) {
 		// Review round 6 (cr FINAL-1, pta N1, sfh FINAL-2): a "No" in an
 		// earlier clause does not veto the decision.
 		{"decision after a No", 400, `{"error":{"type":"invalid_request_error","message":"No response: blocked by the content filter"}}`, true, FailoverFormat},
+		// P7 follow-up (the round-7 tracked item): a negated mention does not
+		// state a refusal — an ordinary rejection that falls back.
+		{"negated mention is not a refusal", 400, `{"error":{"type":"invalid_request_error","message":"The request was not blocked by our content filter."}}`, false, FailoverFormat},
+		// Its opposite: a decision stated after a negated clause still stops.
+		{"decision after a negated clause", 400, `{"error":{"type":"invalid_request_error","message":"Not a valid key, and the request was blocked by the content filter."}}`, true, FailoverFormat},
 		// Status exceptions: policy-looking 402, 429, 5xx keep their routing.
 		{"policy-looking 402", 402, `{"error":{"code":"content_policy_violation","message":"Request blocked by content filter."}}`, false, FailoverBilling},
 		{"policy-looking 429", 429, `{"error":{"code":"content_policy_violation","message":"Request blocked by content filter."}}`, false, FailoverRateLimit},
