@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/pathsafe"
 )
@@ -41,12 +42,15 @@ func TestLoad_CorruptFileSelfHeals(t *testing.T) {
 	}
 	foundQuarantine := false
 	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "alice.json.corrupt-") {
+		// §15.2: entries live in u_<sha256(username)>.json, so the quarantine
+		// twin of alice's file is u_<hash>.json.corrupt-<nano> — the base
+		// name of her file plus the .corrupt- suffix, never "alice.json".
+		if strings.HasPrefix(e.Name(), filepath.Base(path)+".corrupt-") {
 			foundQuarantine = true
 		}
 	}
 	if !foundQuarantine {
-		t.Fatal("expected a quarantine file alice.json.corrupt-<nano>")
+		t.Fatalf("expected a quarantine file %s.corrupt-<nano>", filepath.Base(path))
 	}
 
 	// The original corrupt file must no longer block: the next Create succeeds
@@ -66,15 +70,15 @@ func TestLoad_CorruptFileSelfHeals(t *testing.T) {
 		t.Fatalf("expected the fresh notification after self-heal, got %+v", got)
 	}
 
-	// The rewritten file must parse as a clean JSON array.
+	// The rewritten file must parse as a clean recipientDoc object
+	// (§8.4.1: username, revision, items).
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(strings.TrimSpace(string(data)), "[") {
-		t.Fatalf("rewritten store should be a JSON array, got %q", string(data))
+	if !strings.HasPrefix(strings.TrimSpace(string(data)), "{") {
+		t.Fatalf("rewritten store should be a JSON object, got %q", string(data))
 	}
-	_ = filepath.Base(path)
 }
 
 // TestCreate_GatesInvalidSeverity asserts an unknown severity is coerced to the
@@ -169,8 +173,12 @@ func TestCreate_NoCoalesceWhenRead(t *testing.T) {
 func TestListForUser_NewestFirst(t *testing.T) {
 	s := newTestStore(t)
 	// Distinct schedule ids so they are not coalesced; explicit created_at.
-	_, _ = s.Create(Notification{Recipient: "c", ScheduleID: "a", Title: "old", CreatedAtMs: 100})
-	_, _ = s.Create(Notification{Recipient: "c", ScheduleID: "b", Title: "new", CreatedAtMs: 200})
+	// Both timestamps stay inside the §8.5 30-day retention window — the
+	// on-write sweep deletes anything older, so 1970-epoch fixtures would
+	// not survive their own Create.
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	_, _ = s.Create(Notification{Recipient: "c", ScheduleID: "a", Title: "old", CreatedAtMs: base})
+	_, _ = s.Create(Notification{Recipient: "c", ScheduleID: "b", Title: "new", CreatedAtMs: base + 1000})
 	list, _ := s.ListForUser("c")
 	if len(list) != 2 {
 		t.Fatalf("want 2, got %d", len(list))
@@ -235,13 +243,17 @@ func TestMarkAllRead(t *testing.T) {
 func TestRetentionCap(t *testing.T) {
 	s := newTestStore(t)
 	total := notificationCap + 20
+	// Ascending created_at inside the §8.5 30-day window — the age rule, not
+	// the cap, is what removes entries older than 30 days, and 1970-epoch
+	// fixtures never reach the cap at all.
+	base := time.Now().Add(-time.Hour).UnixMilli()
 	for i := 0; i < total; i++ {
 		// distinct schedule ids so none coalesce, ascending created_at.
 		_, err := s.Create(Notification{
 			Recipient:   "g",
 			ScheduleID:  string(rune('A'+i%26)) + itoa(i),
 			Title:       "n",
-			CreatedAtMs: int64(i + 1),
+			CreatedAtMs: base + int64(i),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -252,8 +264,8 @@ func TestRetentionCap(t *testing.T) {
 		t.Fatalf("retention: want %d, got %d", notificationCap, len(list))
 	}
 	// The newest (highest created_at) must survive.
-	if list[0].CreatedAtMs != int64(total) {
-		t.Fatalf("newest not retained: got created_at %d, want %d", list[0].CreatedAtMs, total)
+	if list[0].CreatedAtMs != base+int64(total-1) {
+		t.Fatalf("newest not retained: got created_at %d, want %d", list[0].CreatedAtMs, base+int64(total-1))
 	}
 }
 

@@ -20,6 +20,7 @@ import React from 'react'
 // tests below are written directly against the implemented behavior.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act } from 'react'
 
 // (The old cross-workspace-banner oracle was retired with the banner —
 // founder ruling 2026-10-18, bundle B3.)
@@ -100,6 +101,10 @@ import { AppShell } from './AppShell'
 import { useConnectionStore } from '@/store/connection'
 import { useUiStore } from '@/store/ui'
 import { useSidebarStore } from '@/store/sidebar'
+import { useAuthStore } from '@/store/auth'
+import { useNotificationsStore } from '@/store/notifications'
+import { queryClient } from '@/lib/queryClient'
+import { makeCreatedFrame, makeNotification } from '@/test/notifications-harness'
 
 // ADR-0010 / login-and-onboarding-spec.md §2.2 — `identity` is a required
 // field on AppState. This fixture describes an unauthenticated core build;
@@ -117,7 +122,7 @@ const APP_STATE_OK: AppState = {
   dev_mode_bypass: false,
   identity: DEFAULT_IDENTITY,
 }
-const NOTIFICATIONS_EMPTY: NotificationList = { notifications: [], unread_count: 0 }
+const NOTIFICATIONS_EMPTY: NotificationList = { items: [], unread_count: 0, revision: 0 }
 
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -964,5 +969,203 @@ describe('AppShell — God Mode corner dot navigation (2026-09-25)', () => {
     // focus, asserted in GodModeControl.test.tsx); URLSearchParams keeps
     // insertion order, hence tab before focus.
     expect(dot).toHaveAttribute('href', '/settings?tab=gateway&focus=god-mode')
+  })
+})
+
+// ── gate1 U8 (silent-failure F3; pairs with the backend B3 fix) ─────────────
+//
+// §8.4.3 rule 3 / CA floor B: "A tab ignores a list whose revision is lower
+// than the newest revision it has already applied." When the shell's list
+// fetch answers such a refused list (the B3 shape: a corrupt-file quarantine
+// restarted the server counter below the tab's floor), the query must not
+// report a successful load — 'ready' claims the rendered list reflects this
+// fetch, which rule 3 refused, and the centre would sit silently stale with
+// no way to recover. The store's load state has exactly three values
+// (src/store/notifications.ts): 'loading' is §8.6's "first fetch in flight,
+// nothing cached"; 'ready' claims success; 'failed' is the only state left
+// for "cached items + this fetch delivered nothing applicable", and its
+// §8.6 cached-items row is exactly "cached list stays; 'Could not refresh —
+// showing the last loaded list.' with Retry".
+describe('AppShell — a refused (older) notification list is not a successful load (gate1 U8)', () => {
+  function resetListState() {
+    useNotificationsStore.setState({
+      byId: {},
+      wire: {},
+      order: [],
+      unreadCount: 0,
+      floorRevision: 0,
+      floorList: null,
+      listLoad: 'ready',
+      retryList: null,
+    })
+  }
+
+  beforeEach(resetListState)
+  afterEach(resetListState)
+
+  it('does not mark the load ready when hydrate refused the list as older', async () => {
+    // The tab already applied revision 42 — its floor (one number per tab).
+    useNotificationsStore
+      .getState()
+      .apply(makeCreatedFrame(makeNotification({ id: 'held-1', revision: 42, title: 'Held entry' })))
+    // The refetch answers the quarantine-restarted list (B3: revision back at 3).
+    vi.mocked(api.fetchAppState).mockResolvedValue(APP_STATE_OK)
+    vi.mocked(api.fetchNotifications).mockResolvedValue({ items: [], unread_count: 0, revision: 3 })
+
+    renderShell()
+
+    await waitFor(() => expect(api.fetchNotifications).toHaveBeenCalled())
+    await waitFor(() => {
+      expect(
+        useNotificationsStore.getState().listLoad,
+        'BLOCKED: gate1 U8 not implemented — the shell marked a hydrate-refused list as ready, so the centre sits silently stale (§8.4.3 rule 3 / CA floor B)',
+      ).toBe('failed')
+    })
+    expect(
+      useNotificationsStore.getState().retryList,
+      '§8.6 cached-items failure row: Retry repeats the same call',
+    ).not.toBeNull()
+    expect(
+      useNotificationsStore.getState().byId['held-1'],
+      '§8.4.3 rule 3: the refused list changed nothing — the held entry survives',
+    ).toBeDefined()
+  })
+
+  it('CONTROL: an applicable list still marks the load ready', async () => {
+    vi.mocked(api.fetchAppState).mockResolvedValue(APP_STATE_OK)
+    vi.mocked(api.fetchNotifications).mockResolvedValue({ items: [], unread_count: 0, revision: 3 })
+
+    renderShell()
+
+    await waitFor(() => expect(api.fetchNotifications).toHaveBeenCalled())
+    await waitFor(() => {
+      expect(
+        useNotificationsStore.getState().listLoad,
+        '§8.4.3 rule 3: a list at or above the floor applies, and the load is ready',
+      ).toBe('ready')
+    })
+  })
+})
+
+// #1604 S1 (CA fit, founder Q88 A; coordination decision 2026-11-30
+// "01:45Z 3 Dec" ruling + team-lead addendum): a GET /notifications started
+// before the sign-out and answering after the next user signed in does not
+// touch their store (b), and the tab then loads FRESH for the new user
+// (case 10) — the sign-out drops the cached answer. These render with the
+// SINGLETON queryClient: the drop listener (AppShell module scope) owns that
+// client, so only this render makes the drop observable (the reconcile
+// row-6 precedent in notifications.reconcile.test.tsx).
+describe('#1604 S1: a list fetched for the previous user never fills the next user’s tab', () => {
+  function resetS1() {
+    useNotificationsStore.setState({
+      byId: {},
+      wire: {},
+      order: [],
+      unreadCount: 0,
+      floorRevision: 0,
+      floorList: null,
+      pendingRemovals: {},
+      accepting: true,
+      listLoad: 'ready',
+      retryList: null,
+    })
+  }
+
+  beforeEach(() => {
+    resetS1()
+    queryClient.removeQueries({ queryKey: ['notifications'] })
+    queryClient.removeQueries({ queryKey: ['app-state'] })
+    localStorage.clear()
+  })
+  afterEach(() => {
+    resetS1()
+    queryClient.removeQueries({ queryKey: ['notifications'] })
+    queryClient.removeQueries({ queryKey: ['app-state'] })
+    localStorage.clear()
+    useAuthStore.setState({ username: null })
+  })
+
+  it('Alice’s GET answers after Bob signed in — the store stays empty; Bob’s shell loads fresh', async () => {
+    vi.mocked(api.fetchAppState).mockResolvedValue(APP_STATE_OK)
+    const aliceAnswer: NotificationList = {
+      items: [makeNotification({ id: 'a-1', type: 'task_failed', title: 'Alice entry', revision: 52 })],
+      unread_count: 1,
+      revision: 52,
+    }
+    const bobAnswer: NotificationList = {
+      items: [makeNotification({ id: 'b-1', type: 'task_failed', title: 'Bob entry', revision: 3 })],
+      unread_count: 1,
+      revision: 3,
+    }
+    const pending: Array<(v: NotificationList) => void> = []
+    let calls = 0
+    vi.mocked(api.fetchNotifications).mockImplementation(
+      () =>
+        new Promise<NotificationList>((resolve) => {
+          calls += 1
+          pending.push(resolve)
+        }),
+    )
+
+    // Alice is signed in; her shell's list GET is deferred.
+    useAuthStore.setState({ username: 'alice' })
+    const aliceShell = render(
+      <QueryClientProvider client={queryClient}>
+        <AppShell />
+      </QueryClientProvider>,
+    )
+    await waitFor(() => expect(calls).toBe(1))
+
+    // Sign-out, then Bob signs in: the epoch moves, the cache entry drops.
+    act(() => {
+      useAuthStore.getState().clearAuth()
+      useAuthStore.getState().setUsername('bob')
+    })
+
+    // Her answer arrives while the shell is still mounted (the unmount path
+    // below sets its own load state — the shell's "nothing loads the list"
+    // cleanup — so the late-answer claim is observed first).
+    await act(async () => {
+      pending[0]?.(aliceAnswer)
+      await Promise.resolve()
+    })
+
+    const store = useNotificationsStore.getState()
+    expect(
+      store.byId['a-1'],
+      'BLOCKED: S1 not implemented — Alice’s late list filled the store after the user changed',
+    ).toBeUndefined()
+    expect(Object.keys(store.byId), 'the store holds no entry of the previous user').toEqual([])
+    expect(store.unreadCount, 'and the badge counts nothing of Alice’s').toBe(0)
+    expect(
+      store.listLoad,
+      'the late answer marked no load ready — the load state belongs to no user now',
+    ).not.toBe('ready')
+
+    // The tab leaves Alice's shell (production: the sign-out screen).
+    aliceShell.unmount()
+
+    // Bob's shell mounts into the DROPPED cache: a fresh GET fires ("then
+    // loaded fresh"), and its answer fills the store with Bob's list.
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AppShell />
+      </QueryClientProvider>,
+    )
+    await waitFor(() =>
+      expect(
+        calls,
+        'BLOCKED: the fresh-load drop not implemented — Bob’s shell rode a cached answer instead of fetching his own list',
+      ).toBe(2),
+    )
+    await act(async () => {
+      pending[1]?.(bobAnswer)
+      await Promise.resolve()
+    })
+    const after = useNotificationsStore.getState()
+    expect(after.byId['b-1'], 'Bob’s own list applied').toBeDefined()
+    expect(after.byId['a-1'], 'and nothing of Alice is in it').toBeUndefined()
+    expect(after.unreadCount, 'the badge counts only Bob’s entry').toBe(1)
+    expect(after.listLoad, 'Bob’s load is ready').toBe('ready')
   })
 })

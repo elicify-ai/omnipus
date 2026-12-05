@@ -97,7 +97,7 @@ test('a refused provider save paints its toast above the open Sheet and preserve
           case '/api/v1/sessions': body = { sessions: [] }; break
           case '/api/v1/activity': body = { events: [] }; break
           case '/api/v1/performance': body = {}; break
-          case '/api/v1/notifications': body = { notifications: [], unread_count: 0 } satisfies NotificationList; break
+          case '/api/v1/notifications': body = { items: [], unread_count: 0, revision: 0 } satisfies NotificationList; break
           case '/api/v1/version': body = { version: '0.1.1', build_sha: 'dev' } satisfies VersionResponse; break
           case '/api/v1/about':
             body = {

@@ -2924,11 +2924,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List the authenticated user's notifications */
+        /**
+         * List the authenticated user's notifications
+         * @description A snapshot of the caller's notification centre: each id once, plus the store revision at read time (notifications spec §7.1, §8.4).
+         */
         get: operations["listNotifications"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Clear all of the user's notifications
+         * @description Removes every entry of the caller, waiting Needs-you entries included (D80) — clearing never approves, denies or cancels a request. One store change, pushed as one `notification_cleared` frame with all its ids (notifications spec §7.2, §7.3). 500 with code `notification_store_unwritable` when the file could not be written: nothing is removed and nothing is pushed.
+         */
+        delete: operations["clearNotifications"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2943,9 +2950,34 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark all of the user's notifications read */
+        /**
+         * Mark all of the user's notifications read
+         * @description Each change is pushed to every connection of the caller (FR-007). 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
+         */
         post: operations["markAllNotificationsRead"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/notifications/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete one notification
+         * @description Removes one entry. A waiting Needs-you entry may be deleted (D80) — there is no 409, and deleting never approves, denies or cancels the request. The removal is pushed as `notification_deleted` (notifications spec §7.2, §7.3).
+         */
+        delete: operations["deleteNotification"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2962,12 +2994,39 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Mark one notification read */
+        /**
+         * Mark one notification read
+         * @description The change is pushed to every connection of the caller (FR-007). 404 when the caller has no entry with this id. 500 with code `notification_store_unwritable` when the file could not be written: nothing is marked read and nothing is pushed.
+         */
         post: operations["markNotificationRead"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/notification-preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the user's notification preferences
+         * @description The catalogue (read-only, every kind this server produces), the global switches and the per-workspace overrides (notifications spec §7.3, §9.1).
+         */
+        get: operations["getNotificationPreferences"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update the user's notification preferences
+         * @description Field-level partial update guarded by `base_revision` (notifications spec §9.2). Any 400 rejects the whole update.
+         */
+        patch: operations["updateNotificationPreferences"];
         trace?: never;
     };
     "/workspaces": {
@@ -16660,49 +16719,122 @@ export interface components {
             error?: string;
         };
         /**
-         * Notification
-         * @description A user-facing notification (#264) surfaced in the header notification center. Raised on scheduled-run failures, knowledge-base drift repair (ADR-067 FR-038a), and operational Stop outcomes; the type is open for future sources. Coalesced per source where noted (e.g. one item per schedule, updated).
-         */
-        Notification: {
-            id: string;
-            /**
-             * @description The event class. Extensible; consumers must tolerate unknown values.
-             *
-             *     "knowledge_drift" (ADR-067 FR-038a) means the automatic drift check found that a knowledge base's search index no longer matched the folder on disk, and the index is being rebuilt from that folder. It is raised ONLY when something was actually wrong — a healthy check produces no notification — and it never reports a change to the operator's own files.
-             *     "stop_notice" reports an operational Stop outcome: a selected request was already approved, cleanup was partial, or Stop did not complete. It is a non-terminal header notification and must not be sent as a chat ErrorFrame.
-             * @enum {string}
-             */
-            type: "schedule_failed" | "knowledge_drift" | "goal_paused" | "stop_notice";
-            title: string;
-            /** @description Optional detail (e.g. the failure reason). */
-            body?: string;
-            /** @enum {string} */
-            severity: "info" | "warning" | "error";
-            /** @description Per-user read state. */
-            read: boolean;
-            /** Format: int64 */
-            created_at_ms: number;
-            /**
-             * Format: int64
-             * @description Set when a coalesced notification is updated (e.g. repeated schedule failure).
-             */
-            updated_at_ms?: number;
-            /** @description Click-through target when the notification concerns a schedule. */
-            schedule_id?: string;
-            /** @description Click-through target when the notification concerns a run's session. */
-            session_id?: string;
-            /** @description The agent the notification concerns. */
-            agent_id?: string;
-        };
-        /**
          * NotificationList
-         * @description The authenticated user's notifications plus the unread count (#264).
+         * @description A snapshot of the authenticated user's notification centre (notifications spec §7.1, §8.4). Each id appears once. `revision` is the store revision at the moment the snapshot was read; a refetch replaces the browser's list (§8.4.3).
          */
         NotificationList: {
             /** @description Newest first. */
-            notifications: components["schemas"]["Notification"][];
-            /** @description Number of unread notifications for the badge. */
+            items: components["schemas"]["Notification"][];
+            /** @description Number of items with `read` false (a resolved item is read). */
             unread_count: number;
+            /**
+             * Format: int64
+             * @description The store revision when the snapshot was read.
+             */
+            revision: number;
+        };
+        /**
+         * NotificationKind
+         * @description The closed catalogue of notification kinds (notifications spec §6, R-EV-1; 19 Part-1 kinds, plus `stop_notice` until landing 2). The one vocabulary for the notification centre, the per-kind preferences and, later, external delivery and a mobile client. A producer call with a kind not in this list fails without storing or pushing. `stop_notice` is the existing Stop outcome notice: it keeps working as today until landing 2 removes it together with its §11.2 chat line (D68, spec §1.6 Out); it has no preference switch and cannot be named in a preferences update. `notification_delivery_failed` is reserved for Part 2 and is deliberately NOT a member.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.type — keep both copies in sync by hand.
+         * @enum {string}
+         */
+        NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
+        /**
+         * FailureReason
+         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+         * @enum {string}
+         */
+        FailureReason: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
+        /**
+         * NotificationPreferences
+         * @description The authenticated user's per-kind notification switches (notifications spec §7.3, §9). Resolution per event and per field: the workspace override for the event's workspace (Needs-you and Tasks & plans kinds only) → `global` → the catalogue default. `load_state: defaults` means no preferences file exists yet (fresh install); `unreadable` means a file exists but could not be read, and the defaults are in effect until the user confirms a save with `replace_unreadable: true` (§9.1).
+         */
+        NotificationPreferences: {
+            /**
+             * Format: int64
+             * @description +1 per accepted update; the `base_revision` the next update must send.
+             */
+            revision: number;
+            /** @enum {string} */
+            load_state: "ok" | "defaults" | "unreadable";
+            /** @description Read-only. One entry for every kind this server produces — a subset of NotificationKind while a landing ships only some kinds. */
+            catalogue: {
+                kind: components["schemas"]["NotificationKind"];
+                /** @enum {string} */
+                category: "needs_you" | "tasks_plans" | "system_wide";
+                /** @description False for System-wide kinds (global only, R-PREF-2). */
+                workspace_overridable: boolean;
+                default_notify: boolean;
+                default_popup: boolean;
+                /** @description True for the three Needs-you kinds (D69, D67). */
+                notify_locked: boolean;
+                /** @description True for the three Needs-you kinds (D69, D67). */
+                popup_locked: boolean;
+            }[];
+            /** @description Map of NotificationKind → its two switches. Every catalogue kind is present. "Also pop up" is effective only when "Notify me" is on. */
+            global: {
+                [key: string]: {
+                    notify: boolean;
+                    popup: boolean;
+                };
+            };
+            /** @description Map of workspace id → map of NotificationKind → field overrides. Only workspace-overridable kinds appear, and only workspaces with at least one field that is not `inherit`. */
+            workspaces: {
+                [key: string]: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        notify: "inherit" | "on" | "off";
+                        /** @enum {string} */
+                        popup: "inherit" | "on" | "off";
+                    };
+                };
+            };
+        };
+        /**
+         * NotificationPreferencesUpdate
+         * @description Field-level partial update of the notification preferences (notifications spec §7.3, §9.2). `base_revision` must equal the stored revision, or the update is refused with 409 `preferences_changed`. A field set to `inherit` removes that one field's override; a workspace whose fields are all `inherit` is dropped. Any 400 rejects the whole update. Kind keys are NotificationKind ids; a kind absent from this server's catalogue (even one the enum lists) is answered with 400 `unknown_notification_kind`, a System-wide kind under a workspace with 400 `system_wide_kind_global_only`, an unknown workspace with 400 `unknown_workspace` and a locked switch set off with 400 `notification_switch_locked`. The Part-2 `external` switch is reserved by name and is not part of this shape (§29).
+         */
+        NotificationPreferencesUpdate: {
+            /** Format: int64 */
+            base_revision: number;
+            /**
+             * @description Must be true to save over a preferences file that could not be read (`load_state: unreadable`); otherwise 409 `preferences_unreadable`.
+             * @default false
+             */
+            replace_unreadable: boolean;
+            /** @description Map of NotificationKind → the switches to change. */
+            global?: {
+                [key: string]: {
+                    notify?: boolean;
+                    popup?: boolean;
+                };
+            };
+            /** @description Map of workspace id → map of NotificationKind → the field overrides to change. */
+            workspaces?: {
+                [key: string]: {
+                    [key: string]: {
+                        /** @enum {string} */
+                        notify?: "inherit" | "on" | "off";
+                        /** @enum {string} */
+                        popup?: "inherit" | "on" | "off";
+                    };
+                };
+            };
+        };
+        /**
+         * NotificationPreferencesConflict
+         * @description Typed 409 body for a refused notification-preferences update (notifications spec §7.3, §9.2). `preferences_changed`: the request's `base_revision` is not the stored revision (another tab saved first); `current` carries the current preferences and nothing was written. `preferences_unreadable`: the stored file could not be read and the request did not set `replace_unreadable: true`; nothing was written. Shares the `error` and `code` fields of the standard ErrorResponse envelope, so a generic error handler still works on it unchanged.
+         */
+        NotificationPreferencesConflict: {
+            /** @description Human-readable message, safe to display. */
+            error: string;
+            /** @enum {string} */
+            code: "preferences_changed" | "preferences_unreadable";
+            current?: components["schemas"]["NotificationPreferences"];
         };
         /** @description A Level 1 workspace record. Workspaces are lightweight metadata — no filesystem directories or room topology. task_count is computed at read time and never stored. core_team is a default agent roster, not an access gate. */
         Workspace: {
@@ -20358,6 +20490,89 @@ export interface components {
          * @enum {string}
          */
         ExternalCli: "claude-code" | "codex" | "opencode";
+        /**
+         * NotificationTarget
+         * @description Where a notification leads when opened (notifications spec §7.6, R-NC-6). Every entry has a usable screen; there is no `none`. Each screen names the ids it needs: `chat` needs `session_id`; `task` needs `workspace_id` and `task_id` (plus `run_id` and `session_id` when a run exists); `plan` needs `workspace_id` and `plan_id`; `agent` needs `agent_id`; `providers_settings` takes an optional `provider_id`; `performance_settings` needs nothing; `knowledge_base` needs `workspace_id`, `root_path` and `collection_id`. That per-screen rule is encoded as an `anyOf` in the AsyncAPI copy only: the OpenAPI 3.0 type generators mis-type `properties` beside `anyOf`, and every runtime validator of this shape (the frames, and the REST list through the shared Notification validator) reads the AsyncAPI copy. Navigation never trusts a carried id: the destination loads its object through the normal authenticated REST call and shows the "no longer exists" text on 404.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at components.schemas.NotificationTarget (the generators read that copy) — keep both copies in sync by hand (the copies differ only by that anyOf).
+         */
+        NotificationTarget: {
+            /** @enum {string} */
+            screen: "chat" | "task" | "plan" | "agent" | "providers_settings" | "performance_settings" | "knowledge_base";
+            workspace_id?: string;
+            session_id?: string;
+            task_id?: string;
+            run_id?: string;
+            plan_id?: string;
+            agent_id?: string;
+            /** @description Workspace-relative knowledge-base root, the same form as KnowledgeBaseInfo.root_path. */
+            root_path?: string;
+            /** @description Opaque collection id, as KnowledgeBaseInfo.collection_id. */
+            collection_id?: string;
+            provider_id?: string;
+        };
+        /**
+         * Notification
+         * @description One entry in the user's notification centre (notifications spec §7.1). Strict: unknown fields are rejected. Greenfield — `schedule_id` and `session_id` moved into `target` and are not top-level fields any more.
+         *
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries a copy at components.schemas.Notification (the notification frames and the generators read that copy) — keep both copies in sync by hand.
+         */
+        Notification: {
+            /** @description Minted by the router before any branch (FR-005). */
+            id: string;
+            type: components["schemas"]["NotificationKind"];
+            /**
+             * @description The centre filter group (R-NC-2).
+             * @enum {string}
+             */
+            category: "needs_you" | "tasks_plans" | "system_wide";
+            /**
+             * @description Drives the pop-up behaviour (R-PU-1); needs_you is sticky.
+             * @enum {string}
+             */
+            severity: "info" | "success" | "warning" | "error" | "needs_you";
+            /** @description Neutral, voice-ruled title (§13.6). */
+            title: string;
+            /** @description Optional neutral detail, masked (§15.1). */
+            body?: string;
+            /** @description Per-user read state. A resolved item is read. */
+            read: boolean;
+            /**
+             * Format: int64
+             * @description Set when the item was handled anywhere or its condition cleared (R-NC-3).
+             */
+            resolved_at_ms?: number;
+            /** Format: int64 */
+            created_at_ms: number;
+            /**
+             * Format: int64
+             * @description Set when a coalesced notification is updated.
+             */
+            updated_at_ms?: number;
+            /**
+             * Format: int64
+             * @description The recipient store's revision at this item's last change — the one ordering counter (§8.4; founder N2 = A dropped the volatile mode). A tab applies an upsert only when this is newer than what it holds.
+             */
+            revision: number;
+            /** @description The workspace the event belongs to (per-workspace preferences and navigation). */
+            workspace_id?: string;
+            target: components["schemas"]["NotificationTarget"];
+            /** @description Provider id, for System-wide provider kinds. */
+            provider_id?: string;
+            /** @description Provider display name, for System-wide provider kinds. */
+            provider?: string;
+            /** @description Number of affected chats, updated on coalesce for provider incidents. */
+            affected_chat_count?: number;
+            /** @description Only for `provider_connections_failing`: the observed causes (D64), ordered by when each provider's incident opened (earliest first, then provider id). At most 10; the rest are counted in `causes_omitted`, never silently truncated. */
+            causes?: {
+                provider: string;
+                reason: components["schemas"]["FailureReason"];
+            }[];
+            /** @description Only for `provider_connections_failing`: how many further failing providers are not listed in `causes` (R2-MAJ-004). */
+            causes_omitted?: number;
+            /** @description The agent the notification concerns (display only). */
+            agent_id?: string;
+        };
         /** @description A named write-grant on a real local folder (FR-5, ADR-063 D4). Materialised as a symlink work/<name> -> host_path; enforced by realpath resolution at both the app layer (FSPolicy.AllowedRoots) and, where a kernel sandbox backend is active, the kernel layer. Reads are already open (FR-2.2) — a mount exists to grant WRITE, nothing else. */
         WorkspaceMount: {
             /**
@@ -27393,7 +27608,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Notifications + unread count. */
+            /** @description Notifications, unread count and the snapshot revision. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -27404,6 +27619,34 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             500: components["responses"]["500InternalServerError"];
+        };
+    };
+    clearNotifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description `notification_store_unwritable` — the notification file could not be written; nothing was removed or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     markAllNotificationsRead: {
@@ -27423,6 +27666,46 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["401Unauthorized"];
+            /** @description `notification_store_unwritable` — the notification file could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    deleteNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            404: components["responses"]["404NotFound"];
+            /** @description `notification_store_unwritable` — the removal could not be written; nothing was removed or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     markNotificationRead: {
@@ -27445,6 +27728,81 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            /** @description `notification_store_unwritable` — the read state could not be written; nothing was marked read or pushed. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    getNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current preferences. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    updateNotificationPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationPreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description The preferences after the update. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferences"];
+                };
+            };
+            /** @description The update was rejected and nothing was written. `code` is one of `unknown_notification_kind`, `notification_switch_locked`, `system_wide_kind_global_only` or `unknown_workspace`. `unknown_notification_kind` also answers a kind that is absent from this server's catalogue (the one GET returns), even when the NotificationKind enum lists it. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            /** @description `preferences_changed` (stale `base_revision`; `current` carries the current preferences) or `preferences_unreadable` (the stored file could not be read and `replace_unreadable` was not true). Nothing was written. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationPreferencesConflict"];
+                };
+            };
+            500: components["responses"]["500InternalServerError"];
         };
     };
     listWorkspaces: {
@@ -31376,8 +31734,12 @@ export type ScheduleCreate = components["schemas"]["ScheduleCreate"];
 export type ScheduleUpdate = components["schemas"]["ScheduleUpdate"];
 export type ScheduleList = components["schemas"]["ScheduleList"];
 export type ScheduleRunResult = components["schemas"]["ScheduleRunResult"];
-export type Notification = components["schemas"]["Notification"];
 export type NotificationList = components["schemas"]["NotificationList"];
+export type NotificationKind = components["schemas"]["NotificationKind"];
+export type FailureReason = components["schemas"]["FailureReason"];
+export type NotificationPreferences = components["schemas"]["NotificationPreferences"];
+export type NotificationPreferencesUpdate = components["schemas"]["NotificationPreferencesUpdate"];
+export type NotificationPreferencesConflict = components["schemas"]["NotificationPreferencesConflict"];
 export type Workspace = components["schemas"]["Workspace"];
 export type WorkspaceMemberConfig = components["schemas"]["WorkspaceMemberConfig"];
 export type WorkspaceMemberHeartbeat = components["schemas"]["WorkspaceMemberHeartbeat"];
