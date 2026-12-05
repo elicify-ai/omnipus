@@ -20785,7 +20785,7 @@ export const MediaPreview = z
     first_page: z.number().int().min(1),
     last_page: z.number().int().min(1),
     outcome: z.enum(["complete", "partial", "unavailable"]),
-    unavailable_reason: z.enum(["renderer_missing", "renderer_damaged", "renderer_failed", "storage_failed"]).optional(),
+    unavailable_reason: z.enum(["renderer_missing", "renderer_damaged", "renderer_failed", "storage_failed", "browser_missing"]).optional(),
   })
   .strict();
 

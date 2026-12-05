@@ -10,7 +10,6 @@ import {
   useThreadViewportStore,
 } from '@assistant-ui/react'
 import {
-  ArrowCounterClockwise,
   User,
   Copy,
   Check,
@@ -660,41 +659,6 @@ function FallbackToolUI(props: {
       durationMs={liveCall?.duration_ms}
       sessionId={activeSessionId ?? ''}
     />
-  )
-}
-
-function AssistantMessageRetryButton() {
-  const message = useMessage()
-  const sendMessage = useChatStore((s) => s.sendMessage)
-  const messages = useChatStore((s) => s.messages)
-  const isStreaming = useChatStore((s) => s.isStreaming)
-
-  const status = message.status?.type
-  // AssistantUI maps our store's 'error' and 'interrupted' statuses both to
-  // { type: 'incomplete' } via buildMessageStatus in omnipus-runtime.ts.
-  const isErrorOrIncomplete = status === 'incomplete'
-  const hasUserMessage = messages.some((m) => m.role === 'user')
-
-  if (!isErrorOrIncomplete || isStreaming || !hasUserMessage) return null
-
-  function handleRetry() {
-    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')
-    if (lastUserMsg) {
-      sendMessage(lastUserMsg.content)
-    }
-  }
-
-  return (
-    <Button
-      variant="ghost"
-      onClick={handleRetry}
-      aria-label="Retry — resend the last user message"
-      className="h-auto gap-[var(--space-1)] px-[var(--space-2)] py-[var(--space-1)] rounded font-[var(--font-weight-regular)] text-[length:var(--type-caption-size)] text-[var(--color-error)] hover:text-[var(--color-secondary)] hover:bg-[var(--color-surface-2)]"
-      title="Retry — resend the last user message"
-    >
-      <ArrowCounterClockwise size={11} />
-      <span>Retry</span>
-    </Button>
   )
 }
 
@@ -1603,7 +1567,6 @@ export function AssistantMessage() {
                 </AuiIf>
               </Button>
             </ActionBarPrimitive.Copy>
-            <AssistantMessageRetryButton />
           </ActionBarPrimitive.Root>
         )}
         {/* FR-21 / ADR-087 D1: status suffix — shown when the turn was

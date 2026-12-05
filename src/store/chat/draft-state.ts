@@ -31,6 +31,20 @@ export interface Draft { // not-wire-format: client-side draft
   updatedAt: number
   workspaceId: string | null
   recovery?: DraftRecovery
+  /** Recovered Mark & ask messages in this draft (founder Q3 A, CA ruling a):
+   *  each counts while its File line is still a line of the text. */
+  recoveredAsks?: RecoveredAsk[]
+  /** The one workspace the counting asks assert, kept by updateDraft from
+   *  recoveredAsks; absent when none count or when they name two or more. */
+  assertedWorkspaceId?: string
+}
+
+/** One recovered Mark & ask: its file's workspace, its `File: <path>` line
+ *  and its recovered text (which ask a shared File line belongs to). */
+export interface RecoveredAsk { // not-wire-format: client-side recovered ask
+  workspaceId: string
+  fileLine: string
+  text: string
 }
 
 /**

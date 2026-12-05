@@ -393,9 +393,10 @@ STUB
 #   §10 target folders, relative to OMNIPUS_INSTALL_DIR:
 #     linux  →  ../share/omnipus/office   and   ../share/omnipus/pdfium
 #     darwin →  ../office                 and   ../pdfium
-#   Flags --without-office / --without-pdf-renderer skip that component; a
-#     re-run with a flag REMOVES a previously installed component folder so a
-#     re-run matches the choice (packaging-sizing P4).
+#   Flag --without-pdf-renderer skips the PDF renderer; a re-run with the
+#     flag REMOVES a previously installed pdfium folder so a re-run matches
+#     the choice (packaging-sizing P4). There is no --without-office (founder,
+#     5 Dec 2026, Q3): it is refused as an unknown option, nothing installed.
 #   A checksums.txt hash mismatch for a component FAILS CLOSED: nonzero exit,
 #     that component folder never created (same refuse-to-install posture as
 #     the bundled chrome above — a substituted component is exactly what
@@ -548,17 +549,18 @@ bad_checksum_for() {
   [ -f "$SANDBOX/bin/../share/omnipus/pdfium/omnipus-pdfium" ]
 }
 
-@test "install.sh: --without-office installs only the pdf renderer (P4)" {
+@test "install.sh: --without-office is refused as an unknown option and installs nothing (Q3)" {
   stub_uname Linux x86_64
   stub_download_tools_offline
   build_fake_release "$SANDBOX/release" linux amd64
   export OMNIPUS_INSTALL_BASE_URL="file://$SANDBOX/release"
   run "$INSTALL_SH" --without-office
   echo "status=$status output=$output"
-  [ "$status" -eq 0 ]
-  [ -x "$TEST_INSTALL_DIR/omnipus" ]
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unknown option '--without-office' (supported: --without-pdf-renderer)"* ]]
+  [ ! -e "$TEST_INSTALL_DIR/omnipus" ]
   [ ! -e "$SANDBOX/bin/../share/omnipus/office" ]
-  [ -f "$SANDBOX/bin/../share/omnipus/pdfium/manifest.json" ]
+  [ ! -e "$SANDBOX/bin/../share/omnipus/pdfium" ]
 }
 
 @test "install.sh: --without-pdf-renderer installs only office (P4)" {
@@ -588,7 +590,7 @@ bad_checksum_for() {
   [ ! -e "$SANDBOX/bin/../share/omnipus/office" ]
 }
 
-@test "install.sh: re-run with --without-office removes a previously installed office folder (P4)" {
+@test "install.sh: re-run with --without-pdf-renderer removes a previously installed pdfium folder (P4)" {
   stub_uname Linux x86_64
   stub_download_tools_offline
   build_fake_release "$SANDBOX/release" linux amd64
@@ -597,13 +599,13 @@ bad_checksum_for() {
   run "$INSTALL_SH"
   echo "first run: status=$status"
   [ "$status" -eq 0 ]
-  [ -f "$SANDBOX/bin/../share/omnipus/office/manifest.json" ]
+  [ -f "$SANDBOX/bin/../share/omnipus/pdfium/manifest.json" ]
 
-  run "$INSTALL_SH" --without-office
+  run "$INSTALL_SH" --without-pdf-renderer
   echo "second run: status=$status output=$output"
   [ "$status" -eq 0 ]
-  [ ! -e "$SANDBOX/bin/../share/omnipus/office" ]
-  [ -f "$SANDBOX/bin/../share/omnipus/pdfium/manifest.json" ]
+  [ ! -e "$SANDBOX/bin/../share/omnipus/pdfium" ]
+  [ -f "$SANDBOX/bin/../share/omnipus/office/manifest.json" ]
   [ -x "$TEST_INSTALL_DIR/omnipus" ]
 }
 
