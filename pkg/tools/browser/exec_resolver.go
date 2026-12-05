@@ -398,6 +398,9 @@ type pipeLaunchResult struct {
 	browser *chromedp.Browser
 }
 
+// chromeStartObserver is test-only (nil in production): called with "probe" or "launch" just before each Chrome start.
+var chromeStartObserver func(kind string)
+
 // launchManagedPipe is the real managed-Chrome launcher: it starts Chrome
 // under --remote-debugging-pipe via cdppipe (NO TCP port; EC-3/CRIT-001) and
 // returns a chromedp root context ready for child contexts, the teardown
@@ -418,9 +421,14 @@ func launchManagedPipe(ctx context.Context, execPath string, cfg pipeLaunchConfi
 		// allocator (chromedp.Browser.Process() is nil here). cdppipe wires
 		// the fd 3/4 ExtraFiles AFTER this hook, so it is safe to only read
 		// cmd here.
-		ModifyCmd: func(cmd *exec.Cmd) { captured = cmd },
-		Logf:      func(f string, a ...any) { logger.DebugCF("browser", fmt.Sprintf(f, a...), nil) },
-		Errf:      func(f string, a ...any) { logger.WarnCF("browser", fmt.Sprintf(f, a...), nil) },
+		ModifyCmd: func(cmd *exec.Cmd) {
+			if chromeStartObserver != nil {
+				chromeStartObserver("launch")
+			}
+			captured = cmd
+		},
+		Logf: func(f string, a ...any) { logger.DebugCF("browser", fmt.Sprintf(f, a...), nil) },
+		Errf: func(f string, a ...any) { logger.WarnCF("browser", fmt.Sprintf(f, a...), nil) },
 	})
 	if err != nil {
 		return nil, err
