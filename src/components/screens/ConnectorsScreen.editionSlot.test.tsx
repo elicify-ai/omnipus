@@ -6,15 +6,24 @@ import type { Mailbox } from '@/lib/api/generated/openapi-types'
 
 // slot.mode picks what the Connectors screen slot is in each test: "real" is
 // this repository's slot (no edition modules), "none" mounts nothing in its
-// place (the screen as it was before the slot), and "marker" mounts a
-// stand-in so its position can be checked.
-const slot = vi.hoisted(() => ({ mode: 'real' as 'real' | 'none' | 'marker' }))
+// place (the screen as it was before the slot), "marker" mounts a stand-in so
+// its position can be checked, and "throwing" is the real slot with one edition
+// component that throws.
+const slot = vi.hoisted(() => ({ mode: 'real' as 'real' | 'none' | 'marker' | 'throwing' }))
 
 vi.mock('@/lib/editionSlots', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/editionSlots')>()
+  const throwing = real.createEditionSlots({
+    '/src/editions/throws/slots.tsx': {
+      connectorsScreen: () => {
+        throw new Error('edition component failed')
+      },
+    },
+  })
   const ConnectorsScreenSlot: ComponentType = () => {
     if (slot.mode === 'none') return null
     if (slot.mode === 'marker') return <p data-testid="edition-slot-marker">slot</p>
+    if (slot.mode === 'throwing') return createElement(throwing.ConnectorsScreenSlot)
     return createElement(real.ConnectorsScreenSlot)
   }
   return { ...real, ConnectorsScreenSlot }
@@ -66,6 +75,7 @@ beforeEach(() => {
 
 afterEach(() => {
   client?.clear()
+  vi.restoreAllMocks()
 })
 
 describe('ConnectorsScreen — edition mount slot', () => {
@@ -104,5 +114,13 @@ describe('ConnectorsScreen — edition mount slot', () => {
     expect(await screen.findByText('Could not load channels.')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Email' })).toBeNull()
     expect(screen.getByTestId('edition-slot-marker')).toBeInTheDocument()
+  })
+
+  it('keeps the screen rendered when an edition component throws', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    slot.mode = 'throwing'
+    renderScreen()
+    expect(await screen.findByRole('heading', { name: 'Email' })).toBeInTheDocument()
+    expect(screen.getByTestId('mailbox-row-mail-agent-mail-workspace')).toBeInTheDocument()
   })
 })

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { render } from '@testing-library/react'
 import {
   ConnectorsScreenSlot,
@@ -13,6 +13,19 @@ const toolsProps: ToolsAndPermissionsSlotProps = {
   onMcpChange: () => {},
   disabled: false,
 }
+
+function throwingComponent(): never {
+  throw new Error('edition component failed')
+}
+
+// The error boundary logs each caught error with this first argument.
+function boundaryLogs(spy: { mock: { calls: unknown[][] } }): number {
+  return spy.mock.calls.filter((call) => call[0] === '[ErrorBoundary] Caught error:').length
+}
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('edition slots', () => {
   it('render nothing in this repository, which has no edition modules', () => {
@@ -49,5 +62,31 @@ describe('edition slots', () => {
     expect(container.textContent).toBe('mounted')
     expect(received).toEqual(toolsProps)
     expect(received?.onMcpChange).toBe(toolsProps.onMcpChange)
+  })
+
+  it('render nothing for a Connectors screen component that throws, log it once, and keep the others', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const slots = createEditionSlots({
+      '/src/editions/a/slots.tsx': { connectorsScreen: throwingComponent },
+      '/src/editions/b/slots.tsx': { connectorsScreen: () => <p>kept</p> },
+    })
+    const { container, rerender } = render(<slots.ConnectorsScreenSlot />)
+    expect(container.innerHTML).toBe('<p>kept</p>')
+    rerender(<slots.ConnectorsScreenSlot />)
+    expect(container.innerHTML).toBe('<p>kept</p>')
+    expect(boundaryLogs(errors)).toBe(1)
+  })
+
+  it('render nothing for a Tools & Permissions component that throws, log it once, and keep the others', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const slots = createEditionSlots({
+      '/src/editions/a/slots.tsx': { toolsAndPermissions: throwingComponent },
+      '/src/editions/b/slots.tsx': { toolsAndPermissions: () => <p>kept</p> },
+    })
+    const { container, rerender } = render(<slots.ToolsAndPermissionsSlot {...toolsProps} />)
+    expect(container.innerHTML).toBe('<p>kept</p>')
+    rerender(<slots.ToolsAndPermissionsSlot {...toolsProps} disabled />)
+    expect(container.innerHTML).toBe('<p>kept</p>')
+    expect(boundaryLogs(errors)).toBe(1)
   })
 })

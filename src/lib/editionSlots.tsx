@@ -7,6 +7,7 @@
 // directory, so both slots render nothing and the screens are exactly as
 // they are without them.
 import type { ComponentType } from 'react'
+import { ErrorBoundary } from '@/components/shared/ErrorBoundary'
 import type { AgentToolsCfg } from '@/lib/api'
 
 /**
@@ -32,10 +33,17 @@ export interface EditionSlots {
   ToolsAndPermissionsSlot: ComponentType<ToolsAndPermissionsSlotProps>
 }
 
+// Each mounted component gets its own error boundary: one that throws renders
+// nothing in its place and is logged once, and the host screen and the slot's
+// other components stay mounted. The fallback is an empty fragment, not null,
+// because ErrorBoundary shows its own error panel when the fallback is null.
+const renderNothing = <></>
+
 /**
  * Builds the two slots from a map of edition modules, mounting their
  * components in path order. With no module, or none exporting a slot's
- * component, that slot renders nothing.
+ * component, that slot renders nothing. A component that throws renders
+ * nothing.
  */
 export function createEditionSlots(modules: Record<string, EditionSlotModule>): EditionSlots {
   const ordered = Object.keys(modules).sort().map((path) => modules[path])
@@ -47,7 +55,9 @@ export function createEditionSlots(modules: Record<string, EditionSlotModule>): 
     return (
       <>
         {connectorsScreen.map((Mounted, i) => (
-          <Mounted key={i} />
+          <ErrorBoundary key={i} fallback={renderNothing}>
+            <Mounted />
+          </ErrorBoundary>
         ))}
       </>
     )
@@ -58,7 +68,9 @@ export function createEditionSlots(modules: Record<string, EditionSlotModule>): 
     return (
       <>
         {toolsAndPermissions.map((Mounted, i) => (
-          <Mounted key={i} {...props} />
+          <ErrorBoundary key={i} fallback={renderNothing}>
+            <Mounted {...props} />
+          </ErrorBoundary>
         ))}
       </>
     )

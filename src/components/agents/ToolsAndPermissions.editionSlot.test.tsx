@@ -8,21 +8,30 @@ const mockRunGated = vi.fn(async (fn: (token: string) => unknown) => fn(''))
 
 // slot.mode picks what the Tools & Permissions slot is in each test:
 // "real" is this repository's slot (no edition modules), "none" mounts
-// nothing in its place (the screen as it was before the slot), and "marker"
-// mounts a stand-in that records the props it receives.
+// nothing in its place (the screen as it was before the slot), "marker"
+// mounts a stand-in that records the props it receives, and "throwing" is
+// the real slot with one edition component that throws.
 const slot = vi.hoisted(() => ({
-  mode: 'real' as 'real' | 'none' | 'marker',
+  mode: 'real' as 'real' | 'none' | 'marker' | 'throwing',
   received: undefined as ToolsAndPermissionsSlotProps | undefined,
 }))
 
 vi.mock('@/lib/editionSlots', async (importOriginal) => {
   const real = await importOriginal<typeof import('@/lib/editionSlots')>()
+  const throwing = real.createEditionSlots({
+    '/src/editions/throws/slots.tsx': {
+      toolsAndPermissions: () => {
+        throw new Error('edition component failed')
+      },
+    },
+  })
   const ToolsAndPermissionsSlot: ComponentType<ToolsAndPermissionsSlotProps> = (props) => {
     if (slot.mode === 'none') return null
     if (slot.mode === 'marker') {
       slot.received = props
       return <p data-testid="edition-slot-marker">slot</p>
     }
+    if (slot.mode === 'throwing') return createElement(throwing.ToolsAndPermissionsSlot, props)
     return createElement(real.ToolsAndPermissionsSlot, props)
   }
   return { ...real, ToolsAndPermissionsSlot }
@@ -159,6 +168,15 @@ describe('ToolsAndPermissions — edition mount slot', () => {
         '',
       )
     })
+  })
+
+  it('keeps the connectors section rendered when an edition component throws', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    slot.mode = 'throwing'
+    renderTools()
+    const section = await hydratedSection()
+    expect(within(section).getByLabelText('Assign Docs')).toBeInTheDocument()
+    errors.mockRestore()
   })
 
   it('is not mounted when the agent has no connectors section', async () => {
