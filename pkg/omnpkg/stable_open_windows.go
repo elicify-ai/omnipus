@@ -205,7 +205,7 @@ func (s noFollowSource) list(parts []string) ([]RootedEntry, error) {
 			}
 			return nil, err
 		}
-		out = append(out, RootedEntry{Name: e.Name(), Mode: info.Mode().Type(), Size: info.Size()})
+		out = append(out, RootedEntry{Name: e.Name(), Mode: info.Mode(), Size: info.Size()})
 	}
 	return out, nil
 }

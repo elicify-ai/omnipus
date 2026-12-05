@@ -270,7 +270,10 @@ func (c *countingReader) Read(p []byte) (int, error) {
 // entry's own type, never its target's: fs.ModeSymlink for a link (also a
 // Windows junction or other reparse point), fs.ModeDir for a folder, no
 // type bit for a regular file, fs.ModeNamedPipe, fs.ModeSocket,
-// fs.ModeDevice or fs.ModeIrregular for the rest.
+// fs.ModeDevice or fs.ModeIrregular for the rest. Mode also carries the
+// entry's own permission bits (Mode.Perm(), e.g. a script's executable
+// bit), so a caller that means the type compares Mode.Type() or uses
+// IsDir/IsRegular, never Mode itself.
 type RootedEntry struct {
 	Name string
 	Mode fs.FileMode

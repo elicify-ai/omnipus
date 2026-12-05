@@ -325,7 +325,7 @@ func (workFilesKind) Publish(context.Context, Host, *JournalItem) error { return
 
 // Undo removes only what the item's done receipts name (D6-12, B6R-05).
 func (workFilesKind) Undo(_ context.Context, h Host, it JournalItem) error {
-	return undoWorkItem(h, it)
+	return undoFileItem(h, it)
 }
 
 // Present is the item state after the last done chunk (D6-13).

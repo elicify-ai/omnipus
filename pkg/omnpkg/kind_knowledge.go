@@ -342,7 +342,7 @@ func (knowledgeKind) Plan(_ context.Context, h Host, els []ManifestElement, payl
 			return KindPlan{}, err
 		}
 		prefix, relBase := kbNotesPrefix(ws, folder)
-		set := workSet{dirs: kbDirs(folder, desc.Markers), files: elementWorkFiles(el.Files, prefix, relBase)}
+		set := workSet{dirs: kbDirs(folder, desc.Markers), files: elementWorkFiles(el.Files, prefix, relBase), base: relBase}
 		it, row, err := planWorkItem(h, el, set, ItemRow{
 			KindLabel: "knowledge base", Name: el.Name, FileCount: len(set.files),
 			Counts: map[string]int{"notes": len(set.files)},
@@ -391,8 +391,8 @@ func (knowledgeKind) Write(ctx context.Context, h Host, it *JournalItem, payload
 		return err
 	}
 	prefix, relBase := kbNotesPrefix(ws, folder)
-	set := workSet{dirs: kbDirs(folder, desc.Markers), files: workFilesUnder(payload, prefix, relBase)}.withExecutableRels(it.Executable)
-	if set.fingerprint() != it.Fingerprint {
+	set := workSet{dirs: kbDirs(folder, desc.Markers), files: workFilesUnder(payload, prefix, relBase), base: relBase}.withExecutableRels(it.Executable)
+	if !workSetMatches(set, it) {
 		set.files = nil // the notes are work_files' (or the payload is not the planned one: refused in writeWorkItem)
 	}
 	return writeWorkItem(ctx, h, it, set, payload)
@@ -400,10 +400,12 @@ func (knowledgeKind) Write(ctx context.Context, h Host, it *JournalItem, payload
 
 func (knowledgeKind) Publish(context.Context, Host, *JournalItem) error { return nil }
 
-// Undo removes only what the item's done receipts name; marker folders only
-// when empty (D6-12, B6R table).
+// Undo puts back the saved old bytes of the notes a Replace wrote over (Q3
+// B, kind_work_overwrite.go), then removes only what the item's done
+// receipts name; marker folders only when empty (D6-12, B6R table). The
+// descriptor kb/<n>.json is never a target file (CA ruling 118).
 func (knowledgeKind) Undo(_ context.Context, h Host, it JournalItem) error {
-	return undoWorkItem(h, it)
+	return undoFileItem(h, it)
 }
 
 // Present is the item state after the last done chunk (D6-13).
