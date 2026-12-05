@@ -1616,9 +1616,8 @@ func (tc *taskCreateToolExecute) persistAndRespond() *ToolResult {
 	// guidance — no run_id/session_id/started claim, because a foreign
 	// delivery starts nothing (FR-048). The own-workspace path keeps its
 	// task_id/status envelope plus the task's workspace_id (#2084). Both add
-	// the card fields workspace_name and next_occurrence_ms when known
-	// (taskCreateResultCardFields).
-	cardFields := taskCreateResultCardFields(tc.t.home, tc.entity, time.Now())
+	// next_run_at_ms when the task has a schedule (taskResultNextRunField).
+	cardFields := taskResultNextRunField(tc.entity.Trigger, time.Now())
 	if tc.foreign {
 		return NewToolResult(fmt.Sprintf(
 			`{"task_id":%q,"status":%q,"workspace_id":%q%s,"agent_id":%q,`+
@@ -2498,6 +2497,10 @@ func (tu *taskUpdateToolExecute) respond() *ToolResult {
 	if tu.updated.WorkspaceID != "" {
 		resultPayload["workspace_id"] = tu.updated.WorkspaceID // #2084: the task's own workspace
 	}
+	// #2084 TL-05: the task's next scheduled run, for the card's calendar link.
+	if next, ok := task.TriggerNextOccurrence(tu.updated.Trigger, time.Now().UnixMilli()); ok {
+		resultPayload["next_run_at_ms"] = next
+	}
 	if advanceWarning != "" {
 		resultPayload["advance_warning"] = advanceWarning
 	}
@@ -2522,8 +2525,9 @@ func (tu *taskUpdateToolExecute) respond() *ToolResult {
 		// Every field above is a concrete string/slice — Marshal cannot
 		// fail on this shape in practice; fall back to the minimal payload
 		// rather than dropping a successful update's response entirely.
-		return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s}`,
-			tu.updated.ID, tu.updated.Status, taskResultWorkspaceField(tu.updated.WorkspaceID)))
+		return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s%s}`,
+			tu.updated.ID, tu.updated.Status, taskResultWorkspaceField(tu.updated.WorkspaceID),
+			taskResultNextRunField(tu.updated.Trigger, time.Now())))
 	}
 	return NewToolResult(string(encoded))
 }
