@@ -287,8 +287,9 @@ describe('F2 — one editor session: a skill override saved for agent A never re
     await screen.findByText("No skills granted. Grant skills on this agent's Skills tab.")
     // The editor's categories start collapsed (CategorySection opens on its
     // trigger); expand Platform, where get_usage lives, then make Jim's own
-    // change: get_usage Deny → Ask.
-    fireEvent.click(screen.getByTestId('category-pill-platform').closest('button')!)
+    // change: get_usage Deny → Ask. findBy: the panel content hydrates after
+    // the tabpanel itself appears.
+    fireEvent.click((await screen.findByTestId('category-pill-platform')).closest('button')!)
     const jimRow = await screen.findByTestId('tool-row-get_usage')
     const ask = within(jimRow).getByRole('button', { name: 'Ask' })
     await waitFor(() => expect(ask).toBeEnabled())
@@ -334,7 +335,7 @@ describe('F2 — one editor session: a skill override saved for agent A never re
       </QueryClientProvider>,
     )
     await openToolsTab('Jim')
-    fireEvent.click(screen.getByTestId('category-pill-platform').closest('button')!)
+    fireEvent.click((await screen.findByTestId('category-pill-platform')).closest('button')!)
     const jimRowAlone = await screen.findByTestId('tool-row-get_usage')
     const askAlone = within(jimRowAlone).getByRole('button', { name: 'Ask' })
     await waitFor(() => expect(askAlone).toBeEnabled())

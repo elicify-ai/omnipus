@@ -117,10 +117,12 @@ describe('F1 UI — a refused answer never silently removes the card (spec 1012:
     })
     await waitFor(() => {
       expect(
-        screen.queryByRole('dialog'),
-        'spec 1012: a refused answer is shown on the card, and the card stays answerable — it must not vanish silently (tester F1)',
+        screen.getByTestId('tool-approval-panel'),
+        'spec 1012: a refused answer is shown on the card, and the card stays answerable — it must not vanish silently (tester F1). Locator: the pending card is the inline tool-approval-panel section (the pre-fix build rendered it as a dialog; the element is the same card).',
       ).toBeInTheDocument()
     }, { timeout: 4000 })
+    // Still answerable: the other offered actions stay clickable.
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled()
     expect(cardText()).toContain(NOT_OFFERED.toLowerCase())
     expect(cardText()).toContain(NAME.toLowerCase())
   })
