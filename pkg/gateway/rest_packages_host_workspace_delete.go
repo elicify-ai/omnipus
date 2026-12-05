@@ -178,10 +178,26 @@ func (rd *restAPIHandleWorkspaceDelete) checkBeforeRemoval(guard *omnpkg.UndoGua
 
 // checkUndoGuard compares the whole delete footprint with what the person
 // approved and marks every part before the first destructive step (U2a,
-// U2h). The footprint reader follows with WorkspaceFootprint (CA ruling
-// 111); until then a guarded delete refuses, removing nothing.
+// U2f, U2h; CA ruling 111). It runs inside removeRecord's LockID hold, so
+// it reads with workspaceFootprintLocked, the function behind
+// WorkspaceFootprint and so behind the workspace kind's Changed. A changed
+// part is a *omnpkg.PartChangedError and nothing is removed; a failed Mark
+// also removes nothing.
 func (rd *restAPIHandleWorkspaceDelete) checkUndoGuard(guard *omnpkg.UndoGuard) error {
-	return fmt.Errorf("workspace import: undo guard for %s: %w", rd.id, errPackageNotBuilt)
+	live, err := workspaceFootprintLocked(rd.a, rd.id, nil)
+	if err != nil {
+		return fmt.Errorf("workspace import: undo guard for %s: %w", rd.id, err)
+	}
+	if err := omnpkg.CheckUndoParts(guard.Approved, guard.Marks, live, nil); err != nil {
+		return err
+	}
+	if guard.Mark == nil {
+		return fmt.Errorf("workspace import: undo guard for %s: no mark function", rd.id)
+	}
+	if err := guard.Mark(footprintAllAbsent(guard.Approved, live)); err != nil {
+		return fmt.Errorf("workspace import: undo guard for %s: mark: %w", rd.id, err)
+	}
+	return nil
 }
 
 // readDeleteTargets reads the by-ID addresses and counts before any stage.

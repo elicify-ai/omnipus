@@ -131,16 +131,6 @@ func (w *packageWorkspaceAccess) DeleteWorkspace(ctx context.Context, id, expect
 	return w.deleteWorkspace(ctx, d.api, id, expectedRevision, manifest, guard)
 }
 
-// WorkspaceFootprint: the person-undo footprint from the delete stages'
-// matchers (B6W-19, CA ruling 111) follows with the undo commit; until then
-// not_built.
-func (w *packageWorkspaceAccess) WorkspaceFootprint(ctx context.Context, id string, manifest []string) (omnpkg.UndoParts, error) {
-	if err := w.deps().needsRunning(); err != nil {
-		return nil, err
-	}
-	return nil, errPackageNotBuilt
-}
-
 // JoinWorkspaceTeam: the chain-aware join (B6 D6-11, RB-4) follows with the
 // import phases; until then not_built.
 func (w *packageWorkspaceAccess) JoinWorkspaceTeam(ctx context.Context, workspaceID, agentID, prevRevision string) (omnpkg.WriteResult, error) {
