@@ -1,118 +1,117 @@
 {
- "_converted": "2026-12-02 red5: flat `notification` frames -> notification_created (\u00a77.2); stop_notice restored in landing 1 per D68 (CA 12:05Z/12:35Z): category system_wide, chat target via target.session_id, popup false, no coalesce key. latch_no_session REMOVED: it fed the dropped no-session path \u2014 CA 14:20Z rules a web Stop always carries a session and an empty session id stores nothing (producer-side), so the browser can never receive such a frame. approved_zero and no_recipient stay as captured truth (empty: the producer publishes nothing for them; the rule is server-side and has no browser-side assertion).",
- "owner_session_id": "stop-notice-owner",
- "cases": {
-  "approved": [
-   {
-    "type": "notification_created",
-    "popup": false,
-    "notification": {
-     "id": "approved-a",
-     "type": "stop_notice",
-     "category": "system_wide",
-     "severity": "warning",
-     "title": "Some requests were already approved",
-     "body": "Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run.",
-     "read": false,
-     "created_at_ms": 1792645200000,
-     "revision": 1,
-     "target": {
-      "screen": "chat",
-      "session_id": "stop-notice-owner"
-     }
-    }
-   }
-  ],
-  "latch_expired": [
-   {
-    "type": "notification_created",
-    "popup": false,
-    "notification": {
-     "id": "latch_expired-a",
-     "type": "stop_notice",
-     "category": "system_wide",
-     "severity": "warning",
-     "title": "Stop did not take effect",
-     "body": "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
-     "read": false,
-     "created_at_ms": 1792645200000,
-     "revision": 2,
-     "target": {
-      "screen": "chat",
-      "session_id": "stop-notice-owner"
-     }
-    }
-   }
-  ],
-  "partial_and_failure": [
-   {
-    "type": "notification_created",
-    "popup": false,
-    "notification": {
-     "id": "partial_and_failure-a",
-     "type": "stop_notice",
-     "category": "system_wide",
-     "severity": "warning",
-     "title": "Stop was incomplete",
-     "body": "stopped 1 of 2; 1 unreachable",
-     "read": false,
-     "created_at_ms": 1792645200000,
-     "revision": 3,
-     "target": {
-      "screen": "chat",
-      "session_id": "stop-notice-owner"
-     }
-    }
-   },
-   {
-    "type": "notification_created",
-    "popup": false,
-    "notification": {
-     "id": "partial_and_failure-b",
-     "type": "stop_notice",
-     "category": "system_wide",
-     "severity": "error",
-     "title": "Stop could not be completed",
-     "body": "cancel failed: the Stop request could not be completed. Details are in the server log.",
-     "read": false,
-     "created_at_ms": 1792645200000,
-     "revision": 4,
-     "target": {
-      "screen": "chat",
-      "session_id": "stop-notice-owner"
-     }
-    }
-   }
-  ],
-  "settlement_failure": [
-   {
-    "type": "notification_created",
-    "popup": false,
-    "notification": {
-     "id": "settlement_failure-a",
-     "type": "stop_notice",
-     "category": "system_wide",
-     "severity": "error",
-     "title": "Stop could not finish",
-     "body": "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.",
-     "read": false,
-     "created_at_ms": 1792645200000,
-     "revision": 5,
-     "target": {
-      "screen": "chat",
-      "session_id": "stop-notice-owner"
-     }
-    }
-   }
-  ],
-  "approved_zero": [],
-  "no_recipient": [],
-  "real_turn_error_control": [
-   {
-    "message": "A real turn failed.",
-    "session_id": "stop-notice-owner",
-    "type": "error"
-   }
-  ]
- }
+  "owner_session_id": "stop-notice-owner",
+  "cases": {
+    "approved": [
+      {
+        "notification": {
+          "body": "Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run.",
+          "category": "system_wide",
+          "created_at_ms": 1792645200000,
+          "id": "approved-a",
+          "read": false,
+          "revision": 1,
+          "severity": "warning",
+          "target": {
+            "screen": "chat",
+            "session_id": "stop-notice-owner"
+          },
+          "title": "Some requests were already approved",
+          "type": "stop_notice"
+        },
+        "popup": false,
+        "type": "notification_created"
+      }
+    ],
+    "approved_zero": [],
+    "latch_expired": [
+      {
+        "notification": {
+          "body": "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
+          "category": "system_wide",
+          "created_at_ms": 1792645200000,
+          "id": "latch_expired-a",
+          "read": false,
+          "revision": 1,
+          "severity": "warning",
+          "target": {
+            "screen": "chat",
+            "session_id": "stop-notice-owner"
+          },
+          "title": "Stop did not take effect",
+          "type": "stop_notice"
+        },
+        "popup": false,
+        "type": "notification_created"
+      }
+    ],
+    "no_recipient": [],
+    "partial_and_failure": [
+      {
+        "notification": {
+          "body": "stopped 1 of 2; 1 unreachable",
+          "category": "system_wide",
+          "created_at_ms": 1792645200000,
+          "id": "partial_and_failure-a",
+          "read": false,
+          "revision": 1,
+          "severity": "warning",
+          "target": {
+            "screen": "chat",
+            "session_id": "stop-notice-owner"
+          },
+          "title": "Stop was incomplete",
+          "type": "stop_notice"
+        },
+        "popup": false,
+        "type": "notification_created"
+      },
+      {
+        "notification": {
+          "body": "cancel failed: the Stop request could not be completed. Details are in the server log.",
+          "category": "system_wide",
+          "created_at_ms": 1792645200000,
+          "id": "partial_and_failure-b",
+          "read": false,
+          "revision": 1,
+          "severity": "error",
+          "target": {
+            "screen": "chat",
+            "session_id": "stop-notice-owner"
+          },
+          "title": "Stop could not be completed",
+          "type": "stop_notice"
+        },
+        "popup": false,
+        "type": "notification_created"
+      }
+    ],
+    "real_turn_error_control": [
+      {
+        "message": "A real turn failed.",
+        "session_id": "stop-notice-owner",
+        "type": "error"
+      }
+    ],
+    "settlement_failure": [
+      {
+        "notification": {
+          "body": "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.",
+          "category": "system_wide",
+          "created_at_ms": 1792645200000,
+          "id": "settlement_failure-a",
+          "read": false,
+          "revision": 1,
+          "severity": "error",
+          "target": {
+            "screen": "chat",
+            "session_id": "stop-notice-owner"
+          },
+          "title": "Stop could not finish",
+          "type": "stop_notice"
+        },
+        "popup": false,
+        "type": "notification_created"
+      }
+    ]
+  }
 }

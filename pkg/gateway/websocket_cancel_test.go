@@ -395,6 +395,14 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	require.NotNil(t, honest.Notification.Body)
 	assert.Contains(t, *honest.Notification.Body, cancelLatchExpiredMessageSubstring,
 		"the notice says the cancel did not take effect, got %q", *honest.Notification.Body)
+	// CA ruling 2026-12-02 12:05Z (decisions/2026-11-30-ca-1604-brief-spec-check.md:59):
+	// "severity/text/coalesce key as today" — the latch-expired notice body stays the
+	// exact base sentence (base pkg/gateway/websocket_cancel_test.go:368 at release
+	// 53824dc2; the same sentence is the SPA fixture's latch_expired body), never a
+	// paraphrase.
+	assert.Equal(t, "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
+		*honest.Notification.Body,
+		"the notice text is today's exact sentence, not a paraphrase")
 	assert.False(t, honest.Popup, "the Stop notice has no pop-up")
 	assert.Contains(t, latchExpiryLog.String(), "an armed cancel latch expired",
 		"instrument check: the OnLatchExpired path must have run for this window")

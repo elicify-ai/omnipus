@@ -4,11 +4,12 @@
 // line).
 //
 // The previous version of this file pinned the D68 removal. The pairing with
-// tests/e2e/fixtures/stop-notice-frames.json is still NOT re-established
-// here: that fixture holds the retired flat `notification` frame shape and is
-// Team B's SPA input — it must be regenerated against the
-// notification_created carrier by Team B, not re-paired by this file
-// (reported to team-lead).
+// tests/e2e/fixtures/stop-notice-frames.json is re-established here (L5, commissioned
+// by team-lead 2026-12-05 after the landing-1 test-integrity audit): this test is the
+// fixture's one generator — every scenario's SPA input is what the real producer just
+// produced (volatile ids/timestamps/revisions canonicalized), written under
+// UPDATE_STOP_NOTICE_INPUTS=1 and asserted with JSONEq on every run, so the vitest
+// fixture cannot drift from Go output.
 //
 // What is pinned now, all through the real producers and the real router:
 // every stop outcome that today produces a notice — an approved outcome, the
@@ -52,6 +53,18 @@ import (
 // reaches its person as a stop_notice centre entry, non-terminal, without a
 // pop-up.
 func TestStopOutcomes_ReachTheirPersonThroughTheCentre(t *testing.T) {
+	// L5: the SPA fixture is assembled from exactly these producer runs, in
+	// this scenario set. latch_no_session is excluded: it stores and pushes
+	// nothing (CA 14:20Z), and the fixture intentionally carries no such key.
+	fixtureScenarios := map[string]bool{
+		"approved": true, "partial_and_failure": true, "settlement_failure": true,
+		"latch_expired": true, "approved_zero": true, "no_recipient": true,
+		"real_turn_error_control": true,
+	}
+	inputs := stopNoticeConsumerInputs{
+		OwnerSessionID: "stop-notice-owner",
+		Cases:          make(map[string]json.RawMessage),
+	}
 	cases := []struct {
 		name     string
 		want     int  // notification_created frames and stored entries
@@ -138,6 +151,14 @@ func TestStopOutcomes_ReachTheirPersonThroughTheCentre(t *testing.T) {
 					"stop outcome %q frame %d: every stop notice rides the notification_created carrier", tc.name, i)
 				assert.Equal(t, "notification_created", notice.Type,
 					"§7.2: the carrier is notification_created, never a terminal chat error")
+				// §7.2 (spec line 605): the frame types are "none
+				// session-sequenced" — a centre notice rides the person's own
+				// connection without acquiring a session-hub sequence.
+				var wireFrame map[string]any
+				require.NoError(t, json.Unmarshal(noticeRaw, &wireFrame),
+					"stop outcome %q frame %d: the carrier decodes for the wire check", tc.name, i)
+				assert.Nil(t, wireFrame["seq"],
+					"§7.2 line 605: a global notification must not acquire a session-hub sequence")
 				require.NotNil(t, notice.Notification, "the frame carries the entry")
 				assert.Equal(t, "stop_notice", notice.Notification.Type,
 					"§1.6 Out: the Stop outcome is a stop_notice entry until landing 2")
@@ -165,8 +186,43 @@ func TestStopOutcomes_ReachTheirPersonThroughTheCentre(t *testing.T) {
 				assert.Contains(t, response.Body.String(), `"items"`,
 					"the list projects the WP-0 NotificationList shape")
 			}
+
+			// L5 pairing: record exactly what the real producer produced for
+			// this scenario, canonicalized the way the fixture canonicalizes
+			// volatile values, so the vitest suite consumes producer truth,
+			// never a hand-maintained copy.
+			if fixtureScenarios[tc.name] {
+				paired := make([]any, 0, len(frames))
+				ids := make(map[string]string)
+				for _, raw := range frames {
+					noticeRaw, ok := raw.([]byte)
+					require.True(t, ok, "fixture scenario %q: frames drain as raw JSON bytes", tc.name)
+					var frame map[string]any
+					require.NoError(t, json.Unmarshal(noticeRaw, &frame),
+						"fixture scenario %q: frame decodes", tc.name)
+					canonicalizeStopNoticeInput(frame, owner, tc.name, ids)
+					paired = append(paired, frame)
+				}
+				var err error
+				inputs.Cases[tc.name], err = json.Marshal(paired)
+				require.NoError(t, err)
+			}
 		})
 	}
+	// L5: the vitest fixture must equal this producer output (volatile values
+	// canonicalized). UPDATE_STOP_NOTICE_INPUTS=1 regenerates it after an
+	// intentional producer-shape change; every plain run asserts the pairing
+	// so the SPA input cannot drift from Go output. This is input pairing,
+	// not the behavioral oracle.
+	encoded, err := json.MarshalIndent(inputs, "", "  ")
+	require.NoError(t, err)
+	fixturePath := filepath.Join("..", "..", "tests", "e2e", "fixtures", "stop-notice-frames.json")
+	if os.Getenv("UPDATE_STOP_NOTICE_INPUTS") == "1" {
+		require.NoError(t, os.WriteFile(fixturePath, append(encoded, '\n'), 0o600))
+	}
+	fixture, err := os.ReadFile(fixturePath)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(encoded), string(fixture), "SPA test INPUTS must stay paired with actual producers; this is not the behavioral oracle")
 }
 
 // TestStopNotice_ReadThenSecondStopMakesNewUnreadEntry pins CA ruling
@@ -250,6 +306,55 @@ func drainStopNoticeInputs(t *testing.T, f *stopHelperApprovalFixture) []any {
 			frames = append(frames, raw)
 		default:
 			return frames
+		}
+	}
+}
+
+// not-wire-format: test-input container only; each frame comes from the
+// actual gateway producer. These are INPUTS to the SPA store tests, not
+// expected UI-state values copied from implementation.
+type stopNoticeConsumerInputs struct {
+	OwnerSessionID string                     `json:"owner_session_id"`
+	Cases          map[string]json.RawMessage `json:"cases"`
+}
+
+// canonicalizeStopNoticeInput normalizes only the volatile identity, time and
+// store-revision values of a captured frame so the pairing compares the
+// producer's classification, severity, body, target and carrier shape.
+// Notification ids map to the fixture's per-scenario letter suffixes, the
+// recipient's random session id maps to the fixture's fixed owner id, and
+// created_at_ms pins to the fixture stamp. Store revisions are volatile
+// plumbing (§8.4.1) whose value depends on the generating store's history, so
+// they pin to 1; the SPA tests never assert them.
+func canonicalizeStopNoticeInput(value any, owner, name string, ids map[string]string) {
+	switch item := value.(type) {
+	case []any:
+		for _, child := range item {
+			canonicalizeStopNoticeInput(child, owner, name, ids)
+		}
+	case map[string]any:
+		for key, child := range item {
+			switch key {
+			case "session_id":
+				if child == owner {
+					item[key] = "stop-notice-owner"
+				}
+			case "id":
+				if id, ok := child.(string); ok {
+					if _, exists := ids[id]; !exists {
+						ids[id] = name + "-" + string(rune('a'+len(ids)))
+					}
+					item[key] = ids[id]
+				}
+			case "created_at_ms", "updated_at_ms":
+				item[key] = float64(1792645200000)
+			case "revision":
+				if _, ok := child.(float64); ok {
+					item[key] = float64(1)
+				}
+			default:
+				canonicalizeStopNoticeInput(child, owner, name, ids)
+			}
 		}
 	}
 }
