@@ -1003,10 +1003,13 @@ function ownerAgentOf(msgs: ChatMessage[], m: ChatMessage): string | undefined {
  * its agent id (`session_refusal.go::AppendSessionRefusal`) while the live
  * frame carries none, so an UNKNOWN live owner — a fresh chat with no earlier
  * agent-bearing row for `ownerAgentOf` to read — still adopts; a KNOWN live
- * owner must equal the replay's agent. A coded entry keeps the strict rule it
- * always had: same `errorCode`, and when the frame names an agent the live
- * card's owner must equal it (an unknown owner never matched and still does
- * not).
+ * owner must equal the replay's agent. R4-1 (fix round 5): the candidate must
+ * also be LIVE — an uncoded row loaded from saved history (REST page or
+ * snapshot replay) carries a `historyPosition` and is the record's own
+ * persisted copy, never a live twin to adopt. A coded entry keeps the strict
+ * rule it always had: same `errorCode`, and when the frame names an agent the
+ * live card's owner must equal it (an unknown owner never matched and still
+ * does not).
  */
 function findLiveCopyOfSavedError(
   msgs: ChatMessage[], display: string, code: string | undefined,
@@ -1017,7 +1020,7 @@ function findLiveCopyOfSavedError(
   return msgs.slice(lastUser + 1).find((m) => {
     if (m.status !== 'error' || m.errorEntryId || m.content !== display) return false
     if (code) return m.errorCode === code && (!agentId || ownerAgentOf(msgs, m) === agentId) && isSameMoment(m.timestamp, timestamp)
-    return !m.errorCode && m.role === 'system' && (() => {
+    return !m.errorCode && m.role === 'system' && !m.historyPosition && (() => {
       const owner = ownerAgentOf(msgs, m)
       return !agentId || !owner || owner === agentId
     })() && isSameMoment(m.timestamp, timestamp)
@@ -1058,10 +1061,14 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
             // Dedup: if a bubble carrying this entry_id is already in the
             // bucket (live path stamped it on the same error, or a
             // reconnect re-replayed the same window), no-op. This is the
-            // symmetric half of the live `case 'error'` dedup.
+            // symmetric half of the live `case 'error'` dedup. R4-1 (fix
+            // round 5): a row whose own id IS the entry id — a REST-loaded
+            // persisted copy of that exact record — is already shown too;
+            // adopting any other row for it would let two rows claim one
+            // record.
             if (replayEntryId) {
               const alreadyRendered = getMessages(b).some(
-                (m) => m.errorEntryId === replayEntryId,
+                (m) => m.errorEntryId === replayEntryId || m.id === replayEntryId,
               )
               if (alreadyRendered) return {}
               const live = findLiveCopyOfSavedError(getMessages(b), replayDisplay, replayLlmError?.code, frame.agent_id, frame.timestamp)
