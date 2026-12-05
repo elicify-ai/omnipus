@@ -67,7 +67,7 @@ for (const surface of ['panel', 'modal'] as const) {
         const message = toasts()[0].message
         expect(message).not.toContain('The time limit was not saved')
         expect(message).toMatch(/(?:time|timed) choice accepted/i)
-        expect(message).toMatch(/allowance (?:is |will be )?recorded when (?:the|this) command runs/i)
+        expect(message).toBe('Time choice accepted for Mia. The shell records the allowance after approval.')
         expect(message).not.toMatch(/\buntil\b|\b\d{1,2}:\d{2}\b|already (?:saved|recorded)/i)
       })
     }
