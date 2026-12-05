@@ -73,6 +73,19 @@ jobs:
           sudo apt-get install -y libx11-6 libxext6 libxinerama1 libcairo2 libcups2t64 libdbus-1-3 \
             libfontconfig1 libfreetype6 libglib2.0-0t64 libnss3 libnspr4
 
+      - name: Make sure zstd is available (document runtime licences)
+        # build-components.sh unpacks python/licenses from the pinned
+        # python-build-standalone "full" archive, a zstd tarball.
+        if: matrix.platform != 'windows-amd64'
+        run: |
+          if ! command -v zstd >/dev/null 2>&1; then
+            case "${{ matrix.platform }}" in
+              linux-*) sudo apt-get update && sudo apt-get install -y zstd ;;
+              darwin-*) brew install zstd ;;
+            esac
+          fi
+          zstd --version
+
       - name: Set up the MSVC compiler
         if: matrix.platform == 'windows-amd64'
         shell: pwsh

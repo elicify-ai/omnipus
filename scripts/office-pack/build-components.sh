@@ -36,7 +36,9 @@
 # The document runtime is a pinned relocatable CPython (pins.env, SHA-256
 # checked) with the libraries from documents-requirements.lock installed into
 # its own site-packages (pip --require-hashes --only-binary=:all:), DejaVu
-# Sans (pins.env, SHA-256 checked) and the licences, fingerprinted by
+# Sans (pins.env, SHA-256 checked) and the licences (including those of the
+# libraries compiled into CPython, copied from the pinned "full" archive's
+# python/licenses/ and nothing else from it), fingerprinted by
 # documents-manifest.py. Before packing, tests/p8/test_native_packaging.py
 # runs against the folder made read-only: exact versions import, one .docx,
 # .xlsx, .pptx and .pdf are written, the manifest covers every file. Its
@@ -237,14 +239,39 @@ print(f"office-pack: lock pins equal ProvisionFirstParty: {sorted(want.items())}
 PY
 }
 
+# copy_bundled_licenses <full archive> <dest>: unpack ONLY python/licenses/
+# from a python-build-standalone "full" archive (zstd tar) and copy its
+# files to <dest>. Refuses an empty folder and anything but regular files.
+copy_bundled_licenses() {
+  local archive="$1" dest="$2" src="$work/full-licenses"
+  command -v zstd >/dev/null 2>&1 || die "zstd is needed to unpack $(basename "$archive")"
+  rm -rf "$src"
+  mkdir -p "$src" "$dest"
+  zstd -dc "$archive" | tar -xf - -C "$src" python/licenses \
+    || die "cannot unpack python/licenses from $(basename "$archive")"
+  [ -d "$src/python/licenses" ] || die "$(basename "$archive") has no python/licenses folder"
+  local odd
+  odd="$(find "$src/python/licenses" -mindepth 1 ! -type f)" || die "cannot list the bundled licences"
+  [ -z "$odd" ] || die "python/licenses holds something other than files: $odd"
+  local n
+  n="$(find "$src/python/licenses" -type f | wc -l | tr -d ' ')"
+  [ "$n" -gt 0 ] || die "$(basename "$archive") has an empty python/licenses folder"
+  cp -R "$src/python/licenses/." "$dest/" || die "cannot copy the bundled licences"
+  echo "office-pack: $n licence file(s) of the libraries compiled into CPython"
+}
+
 build_documents() {
   local py_name_var="DOCUMENTS_PYTHON_ARCHIVE_$key" py_sha_var="DOCUMENTS_PYTHON_SHA256_$key"
   local py_name="${!py_name_var:-}" py_sha="${!py_sha_var:-}"
   [ -n "$py_name" ] && [ -n "$py_sha" ] || die "pins.env has no document Python for $key"
+  local full_name_var="DOCUMENTS_PYTHON_FULL_ARCHIVE_$key" full_sha_var="DOCUMENTS_PYTHON_FULL_SHA256_$key"
+  local full_name="${!full_name_var:-}" full_sha="${!full_sha_var:-}"
+  [ -n "$full_name" ] && [ -n "$full_sha" ] || die "pins.env has no full Python archive (licences) for $key"
   check_documents_lock
 
-  local py_archive font_archive
+  local py_archive full_archive font_archive
   py_archive="$(fetch_pinned "$DOCUMENTS_PYTHON_BASE_URL/${py_name//+/%2B}" "$py_name" "$py_sha")"
+  full_archive="$(fetch_pinned "$DOCUMENTS_PYTHON_BASE_URL/${full_name//+/%2B}" "$full_name" "$full_sha")"
   font_archive="$(fetch_pinned "$DOCUMENTS_FONT_URL" "$(basename "$DOCUMENTS_FONT_URL")" "$DOCUMENTS_FONT_SHA256")"
 
   local docs="$stage/documents" unpack="$work/documents-unpack"
@@ -319,6 +346,7 @@ build_documents() {
   # own licence files (pip and its vendored packages included). A
   # distribution without one stops the build.
   cp "$docs/lib/$versioned/LICENSE.txt" "$docs/licenses/python-$DOCUMENTS_PYTHON_VERSION-LICENSE.txt"
+  copy_bundled_licenses "$full_archive" "$docs/licenses/python-bundled"
   "$py" -I - "$docs/licenses" <<'PY' || die "licence collection failed"
 import importlib.metadata as md, pathlib, re, shutil, sys
 out = pathlib.Path(sys.argv[1])

@@ -502,7 +502,8 @@ The document runtime is a separate download in each release,
 `documents_<os>_<arch>.tar.gz` for Linux and macOS on x86-64 and ARM64,
 listed in the release's `checksums.txt`; the installer refuses the whole
 install when its checksum does not match. Inside, `licenses/` holds the
-licence of the Python, of every library and of the font. On Linux the
+licence of the Python, of the libraries compiled into it (such as OpenSSL
+and SQLite), of every Python library and of the font. On Linux the
 libraries need glibc 2.28 or newer (Debian 10, Ubuntu 20.04, RHEL 8 and
 later).
 
