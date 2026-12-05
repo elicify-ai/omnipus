@@ -41,14 +41,14 @@ func requireAgentNotFound(t *testing.T, err error, id string) {
 func TestPackageHostReadSide(t *testing.T) {
 	t.Run("home_is_the_data_directory", func(t *testing.T) {
 		api := packageAPI(t)
-		h := &packageHost{a: api}
+		h := api.newPackageHost("", nil)
 		require.NotEmpty(t, api.homePath, "fixture")
 		require.Equal(t, api.homePath, h.Home())
 	})
 
 	t.Run("running_config_is_the_live_config", func(t *testing.T) {
 		api := packageAPI(t)
-		h := &packageHost{a: api}
+		h := api.newPackageHost("", nil)
 		got := h.RunningConfig()
 		require.NotNil(t, got)
 		require.Same(t, api.agentLoop.GetConfig(), got, "the running config object, not a reload of config.json")
@@ -58,7 +58,7 @@ func TestPackageHostReadSide(t *testing.T) {
 		api := packageAPI(t)
 		agent := config.AgentConfig{ID: "host-read-writer", Name: "Writer", Type: "custom"}
 		seedListedAgent(t, api, agent)
-		h := &packageHost{a: api}
+		h := api.newPackageHost("", nil)
 		raw, err := h.AgentRecord(agent.ID)
 		require.NoError(t, err)
 		want, err := (&packageExportSource{a: api}).AgentRecord(agent.ID)
@@ -72,7 +72,7 @@ func TestPackageHostReadSide(t *testing.T) {
 
 	t.Run("agent_record_unknown_or_bad_id_is_agent_not_found", func(t *testing.T) {
 		api := packageAPI(t)
-		h := &packageHost{a: api}
+		h := api.newPackageHost("", nil)
 		for _, id := range []string{"no-such-agent", "../escape", ""} {
 			raw, err := h.AgentRecord(id)
 			require.Nil(t, raw)
@@ -82,7 +82,7 @@ func TestPackageHostReadSide(t *testing.T) {
 
 	t.Run("agent_home_dir_is_under_agents", func(t *testing.T) {
 		api := packageAPI(t)
-		h := &packageHost{a: api}
+		h := api.newPackageHost("", nil)
 		dir, err := h.AgentHomeDir("host-read-writer")
 		require.NoError(t, err)
 		require.Equal(t, filepath.Join(api.homePath, "agents", "host-read-writer"), dir)
