@@ -23,7 +23,7 @@ func TestB6DeleteWorkspaceGuardOrder(t *testing.T) {
 		t.Fatal("BLOCKED: removeRecord has no optional *omnpkg.UndoGuard argument; cannot observe guard -> tasks -> unbind -> record inside its LockID hold — required by spec-base.md:486 and spec-b6-workspace.md:534")
 	}
 	// B6T-12, spec-b6-workspace.md line 534: assert lock AND call order, not scheduling delay or source-token order.
-	t.Fatal("BLOCKED: no deterministic observation seam for removeRecord's real LockID hold/revision/guard/task/unbind/record calls; signature alone proves no lock order — required by spec-b6-workspace.md:534; BE4 testability contract needed")
+	b6ObserveWorkspaceGuardOrder(t)
 }
 
 // b6ApprovedWorkspaceParts uses the production kind's existing public interface;
