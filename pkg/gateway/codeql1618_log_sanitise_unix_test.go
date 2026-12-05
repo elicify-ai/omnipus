@@ -2,6 +2,9 @@
 
 package gateway
 
+// Re-aim authority: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1519-r8-v1-v7.md,
+// "06:35Z #2051 CodeQL clean-up: validateEntityID refuses control characters".
+
 import (
 	"encoding/json"
 	"errors"
@@ -33,8 +36,10 @@ func TestCodeQL1618_ToolResultReadFailureLogHasSafeIdentifiers(t *testing.T) {
 func codeQL1618ToolResultFailureCases(t *testing.T, overCap bool) {
 	t.Helper()
 	for _, field := range []string{"session_id", "ref"} {
-		for _, sample := range codeQL1618ControlCases(false) {
-			t.Run(field+"/"+sample.name, func(t *testing.T) {
+		// CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051): the route-driven loop keeps exactly the cases that
+		// still pass validation; the refused controls follow below.
+		for _, sample := range codeQL2051RouteAdmittedCases() {
+			t.Run("route/"+field+"/"+sample.name, func(t *testing.T) {
 				logs := captureRedactionSlog(t)
 				api := &restAPI{homePath: t.TempDir()}
 				sessionID, ref := "session-1618", "result-1618"
@@ -74,8 +79,42 @@ func codeQL1618ToolResultFailureCases(t *testing.T, overCap bool) {
 				require.JSONEq(t, `{"error":"could not read tool result"}`, response.Body.String())
 				record := codeQL1618SingleRecord(t, logs, message)
 				codeQL1618AssertSafeRecord(t, record, "session_id", "ref")
+				codeQL1666AssertRecordSafe(t, record, "session_id", "ref")
+				codeQL1666AssertCaptureControlFree(t, logs)
 			})
 		}
+	}
+	// The route validates both ids, so a control-bearing id now stops at the
+	// existing 400 before the store. U+2028, U+2029 and invalid UTF-8 still
+	// reach each real log site above, with both the original #1618 assertions
+	// and the stronger raw-record #1666 assertions.
+	for _, field := range []string{"session_id", "ref"} {
+		t.Run("route_refuses_control_character_"+field, func(t *testing.T) {
+			logs := captureRedactionSlog(t)
+			api := &restAPI{homePath: t.TempDir()}
+			sessionID, ref := "session-1618", "result-1618"
+			guarded := ref
+			if field == "session_id" {
+				sessionID += "\n-item"
+				guarded = sessionID
+			} else {
+				ref += "\n-item"
+				guarded = ref
+			}
+			require.Error(t, validateEntityID(guarded),
+				"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+			recorder := httptest.NewRecorder()
+			api.HandleToolResults(recorder, codeQL1618ToolResultRequest(t, sessionID, ref))
+			require.Equal(t, http.StatusBadRequest, recorder.Code,
+				"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+			if field == "session_id" {
+				require.JSONEq(t, `{"error":"invalid session_id"}`, recorder.Body.String())
+			} else {
+				require.JSONEq(t, `{"error":"invalid ref"}`, recorder.Body.String())
+			}
+			codeQL2051RequireNoSiteRecord(t, logs, "rest: tool-results: read failed")
+			codeQL2051RequireNoSiteRecord(t, logs, "rest: tool-results: stored result exceeds the retrieval cap")
+		})
 	}
 }
 
