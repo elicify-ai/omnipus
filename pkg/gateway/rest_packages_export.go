@@ -52,7 +52,28 @@ func (a *restAPI) handlePackageExport(w http.ResponseWriter, r *http.Request) {
 		jsonErrField(w, http.StatusBadRequest, packagePlanFieldMsg[field], field)
 		return
 	}
-	a.writeSelectionExport(w, r, sel)
+	var bind packageExportBinding
+	if req.PlanId != nil {
+		held, ok := a.loadPackagePlan(req.PlanId.String())
+		if !ok {
+			writePackageError(w, packageErr(omnpkg.CodePlanStale), nil)
+			return
+		}
+		bind = packageExportBinding{planID: req.PlanId.String(), digest: held.digest,
+			estimate: packageSizeEstimate(held.wire), fileName: held.wire.FileName}
+	}
+	a.writeSelectionExport(w, r, sel, bind)
+}
+
+// packageExportBinding is the review an export follows (plan_id; BASE-24):
+// the request's selection is resolved again and its capture digest must be
+// the review's, else 409 plan_stale before any byte or audit entry. The zero
+// value is an export without plan_id (the CLI), resolved at export time.
+type packageExportBinding struct {
+	planID   string
+	digest   string
+	estimate int64
+	fileName string // the review's file_name
 }
 
 // packageExportSelection maps the export request onto the engine's selection
@@ -95,7 +116,7 @@ func packageExportSelection(req gen.PackageExportRequest) (sel omnpkg.Selection,
 // audit_failed with no bytes, FR-016), then send the bundle. The run folder
 // is removed when the response ends, on success and on every refusal
 // (FR-017).
-func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, sel omnpkg.Selection) {
+func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, sel omnpkg.Selection, bind packageExportBinding) {
 	release, err := omnpkg.AcquirePackageOp(r.Context())
 	if err != nil {
 		writePackageErr(w, "export", err)
@@ -112,7 +133,8 @@ func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, s
 	src := &packageExportSource{a: a}
 	now := packageNow()
 	ef, err := omnpkg.ExportToFile(r.Context(), a.newPackageHost(actor, &omnpkg.RunContext{Op: omnpkg.RunOpExport}),
-		src, sel, dir, omnpkg.ExportOptions{Now: now, Ledger: a.packageLedger()})
+		src, sel, dir, omnpkg.ExportOptions{PlanDigest: bind.digest, Now: now, Ledger: a.packageLedger(),
+			SizeEstimate: bind.estimate})
 	if err != nil {
 		writePackageErr(w, "export", err)
 		return
@@ -131,13 +153,20 @@ func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, s
 			slog.Warn("packages: close the finished bundle failed", "error", cerr)
 		}
 	}()
-	if err := a.packageAudit("export", actor, strings.Join(ef.AgentIDs, ","),
-		map[string]string{"package_sha256": ef.SHA256}); err != nil {
+	details := map[string]string{"package_sha256": ef.SHA256}
+	if bind.planID != "" {
+		details["plan_id"] = bind.planID
+	}
+	if err := a.packageAudit("export", actor, strings.Join(ef.AgentIDs, ","), details); err != nil {
 		slog.Error("packages: export refused because the audit write failed", "agent_ids", ef.AgentIDs, "error", err)
 		writePackageError(w, packageErr(packageCodeAuditFailed), nil)
 		return
 	}
-	applyPackageDownloadHeaders(w, omnpkg.BundleFileName(src.agentNames(ef.AgentIDs), now))
+	name := bind.fileName
+	if name == "" {
+		name = omnpkg.BundleFileName(src.agentNames(ef.AgentIDs), now)
+	}
+	applyPackageDownloadHeaders(w, name)
 	w.Header().Set("Content-Length", strconv.FormatInt(ef.Size, 10))
 	w.WriteHeader(http.StatusOK)
 	if _, err := io.Copy(w, f); err != nil {
