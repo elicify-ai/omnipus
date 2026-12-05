@@ -120,28 +120,31 @@ func memoryRoomPath(pkgPath string) (owner ElementRef, rel string, ok bool) {
 
 // memoryPartOf classifies a room-relative path of an owner of ownerType by
 // the D5-1 layout and the B5-04 patterns: notes for both owners,
-// retrospectives for agents, summaries for workspaces. ok is false for
-// anything else (B5-10: outside the memory layout; B5-04: wrong_format).
+// retrospectives for agents, summaries for workspaces. part is 0 for a path
+// outside that layout (B5-10: the folder shape or the owner type is wrong);
+// ok is false for a path in the layout whose names fail B5-04 (a file or
+// date folder name that is not safe, not of its pattern or not a calendar
+// date: B5-11 invalid_element, B5-04 wrong_format).
 func memoryPartOf(ownerType, rel string) (part memoryPart, ok bool) {
 	segs := strings.Split(rel, "/")
-	for _, s := range segs {
-		if good, _ := SafeFileName(s); !good {
-			return 0, false
-		}
-	}
 	switch {
 	case len(segs) == 2 && segs[0] == memoryNotesDir:
-		return memoryPartNote, memoryNoteName.MatchString(segs[1])
+		part, ok = memoryPartNote, memoryNoteName.MatchString(segs[1])
 	case len(segs) == 3 && segs[0] == memoryRetrosDir && ownerType == ElementTypeAgent:
-		if _, err := time.Parse(memoryRetroDate, segs[1]); err != nil {
-			return 0, false
-		}
-		return memoryPartRetro, memoryRetroName.MatchString(segs[2])
+		_, err := time.Parse(memoryRetroDate, segs[1])
+		part, ok = memoryPartRetro, err == nil && memoryRetroName.MatchString(segs[2])
 	case len(segs) == 2 && segs[0] == memoryCarryDir && ownerType == ElementTypeWorkspace:
 		id, found := strings.CutSuffix(segs[1], memoryNoteSuffix)
-		return memoryPartSummary, found && id != ""
+		part, ok = memoryPartSummary, found && id != ""
+	default:
+		return 0, false
 	}
-	return 0, false
+	for _, s := range segs[1:] {
+		if good, _ := SafeFileName(s); !good {
+			return part, false
+		}
+	}
+	return part, ok
 }
 
 // memoryNoteID is the id a note's front matter must carry: its file name
@@ -238,25 +241,34 @@ func (memoryKind) Check(el ManifestElement, m *Manifest, payload PayloadSource) 
 	return nil
 }
 
+// memoryOutsideLayout is details.reason of the unsafe_path refusal of a
+// memory file outside its owner's D5-1 layout (B5-10).
+const memoryOutsideLayout = "outside the memory layout"
+
 // checkMemoryFile checks one file p of the memory element el of owner: a
-// path outside the D5-1 layout of the owner type is unsafe_path (B5-10); a
-// name, size, note or summary that fails B5-11 is invalid_element.
+// path outside the D5-1 layout of the owner type is unsafe_path with reason
+// "outside the memory layout" (B5-10); a path in the layout whose names,
+// size, note or summary fail B5-11 is invalid_element (a reserved or unsafe
+// file name such as CON.md included: B5-11, B5-S-11).
 func checkMemoryFile(el ManifestElement, owner ElementRef, m *Manifest, payload PayloadSource, p string) error {
-	if safe, _ := SafePackagePath(p); !safe {
-		return newErr(CodeUnsafePath, "element", el.SourceID, "file", p)
+	outside := func() error {
+		return newErr(CodeUnsafePath, "element", el.SourceID, "file", p, "reason", memoryOutsideLayout)
 	}
 	fileOwner, rel, ok := memoryRoomPath(p)
 	if !ok || fileOwner != owner {
-		return newErr(CodeUnsafePath, "element", el.SourceID, "file", p)
+		return outside()
 	}
 	part, ok := memoryPartOf(owner.Type, rel)
 	if part == 0 {
-		return newErr(CodeUnsafePath, "element", el.SourceID, "file", p)
+		return outside()
 	}
 	invalid := func() error {
 		return newErr(CodeInvalidElement, "element_type", ElementTypeAgentMemory, "element", refText(memoryRef(owner)), "file", p)
 	}
-	if !ok {
+	// The owner folder and the part folder are fixed and safe here (the
+	// owner ID passed SafeFileName in memoryOwnerRef), so a path that is
+	// still unsafe has an unsafe date folder or file name.
+	if safe, _ := SafePackagePath(p); !ok || !safe {
 		return invalid()
 	}
 	if size, found := payload.Size(p); !found || size > CapMemoryFileBytes {
