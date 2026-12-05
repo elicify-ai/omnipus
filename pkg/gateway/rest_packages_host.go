@@ -14,6 +14,13 @@ package gateway
 // until the base logic commit.
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"reflect"
+
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/skills"
@@ -43,8 +50,109 @@ func (h *packageHost) Actor() string { return h.actor }
 // config.json (ADR D-E4 layer 1).
 func (h *packageHost) RunningConfig() *config.Config { return h.a.agentLoop.GetConfig() }
 
+// UpdateConfig changes the config through the gateway's one config writer
+// (safeUpdateConfigJSON under configMu). fn changes a typed copy decoded
+// from config.json; only the keys fn changed are written back into the raw
+// file, so every other key (stored secrets included) stays byte for byte
+// as it was. Persistence (I29, B4 R8): done when saved, even when the
+// in-memory refresh after the save failed (that error is returned too);
+// none when fn or any step before the write failed; unknown when the write
+// itself failed and config.json no longer has its old bytes.
 func (h *packageHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
-	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNotBuilt
+	var before []byte
+	beforeWrite := false
+	err := h.a.safeUpdateConfigJSON(func(raw map[string]any) error {
+		b, rerr := os.ReadFile(h.a.configPath())
+		if rerr != nil {
+			beforeWrite = true
+			return fmt.Errorf("read config: %w", rerr)
+		}
+		before = b
+		if perr := patchConfigTyped(raw, fn); perr != nil {
+			beforeWrite = true
+			return perr
+		}
+		return nil
+	})
+	var refresh *configRefreshError
+	switch {
+	case err == nil:
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, nil
+	case errors.As(err, &refresh):
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceDone}, err
+	case beforeWrite || before == nil:
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, err
+	}
+	// The refusal checks or the atomic write failed: compare the file.
+	if now, rerr := os.ReadFile(h.a.configPath()); rerr == nil && bytes.Equal(now, before) {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, err
+	}
+	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceUnknown}, err
+}
+
+// patchConfigTyped runs fn on a typed copy of the raw config.json map and
+// writes back into raw only the keys whose JSON value fn changed (nested
+// objects key by key; any other value whole; a key fn removed is
+// deleted). Secret fields marshal as a placeholder on both sides, so fn
+// cannot write one through this path, and an unchanged one is never
+// touched.
+func patchConfigTyped(raw map[string]any, fn func(*config.Config) error) error {
+	src, err := json.Marshal(raw)
+	if err != nil {
+		return fmt.Errorf("encode config: %w", err)
+	}
+	var cfg config.Config
+	if err = json.Unmarshal(src, &cfg); err != nil {
+		return fmt.Errorf("decode config: %w", err)
+	}
+	before, err := packageConfigMap(&cfg)
+	if err != nil {
+		return err
+	}
+	if err = fn(&cfg); err != nil {
+		return err
+	}
+	after, err := packageConfigMap(&cfg)
+	if err != nil {
+		return err
+	}
+	patchConfigMap(raw, before, after)
+	return nil
+}
+
+func packageConfigMap(cfg *config.Config) (map[string]any, error) {
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("encode typed config: %w", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("decode typed config: %w", err)
+	}
+	return m, nil
+}
+
+// patchConfigMap applies the difference between before and after to raw.
+func patchConfigMap(raw, before, after map[string]any) {
+	for k, av := range after {
+		bv, had := before[k]
+		if had && reflect.DeepEqual(av, bv) {
+			continue
+		}
+		am, aok := av.(map[string]any)
+		bm, bok := bv.(map[string]any)
+		rm, rok := raw[k].(map[string]any)
+		if had && aok && bok && rok {
+			patchConfigMap(rm, bm, am)
+			continue
+		}
+		raw[k] = av
+	}
+	for k := range before {
+		if _, kept := after[k]; !kept {
+			delete(raw, k)
+		}
+	}
 }
 
 func (h *packageHost) ReconcileMCP() error { return errPackageNotBuilt }
