@@ -1615,15 +1615,18 @@ func (tc *taskCreateToolExecute) persistAndRespond() *ToolResult {
 	// pair (task_id, status=inbox, resolved workspace_id/agent_id) plus
 	// guidance — no run_id/session_id/started claim, because a foreign
 	// delivery starts nothing (FR-048). The own-workspace path keeps its
-	// task_id/status envelope plus the task's workspace_id (#2084).
+	// task_id/status envelope plus the task's workspace_id (#2084). Both add
+	// the card fields workspace_name and next_occurrence_ms when known
+	// (taskCreateResultCardFields).
+	cardFields := taskCreateResultCardFields(tc.t.home, tc.entity, time.Now())
 	if tc.foreign {
 		return NewToolResult(fmt.Sprintf(
-			`{"task_id":%q,"status":%q,"workspace_id":%q,"agent_id":%q,`+
+			`{"task_id":%q,"status":%q,"workspace_id":%q%s,"agent_id":%q,`+
 				`"note":"delivered as not-started work on the target workspace board; its team picks it up locally"}`,
-			tc.entity.ID, tc.entity.Status, tc.entity.WorkspaceID, tc.entity.AgentID))
+			tc.entity.ID, tc.entity.Status, tc.entity.WorkspaceID, cardFields, tc.entity.AgentID))
 	}
-	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s}`,
-		tc.entity.ID, tc.entity.Status, taskResultWorkspaceField(tc.entity.WorkspaceID)))
+	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s%s}`,
+		tc.entity.ID, tc.entity.Status, taskResultWorkspaceField(tc.entity.WorkspaceID), cardFields))
 }
 
 // TaskUpdateTool allows an agent to update status of its own task.
