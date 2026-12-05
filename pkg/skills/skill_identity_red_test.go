@@ -248,9 +248,11 @@ func TestCreate_ValidSlugBoundaries(t *testing.T) {
 			// (a refusal here would be a slug-rule regression).
 			require.NoError(t, err, "valid copy target %q must not be refused", tc.to)
 			assert.Equal(t, PersistenceComplete, out.PersistenceStatus)
-			assert.Equal(t, strings.Replace(source, "name: plan", "name: "+tc.to, 1),
+			assert.Equal(t,
+				strings.Replace(strings.Replace(source, "name: plan", "name: "+tc.to, 1),
+					"display_name: Plan", "display_name: "+tc.to, 1),
 				readFile(t, filepath.Join(root, tc.to, "SKILL.md")),
-				"the real copy contains the shipped source with only the declared name transform")
+				"the real copy contains the shipped source with the declared name and display_name transforms (FR-064, V-7 A)")
 		})
 	}
 	_ = time.Now // keep time import stable for date-stamped fixtures in this file's siblings
