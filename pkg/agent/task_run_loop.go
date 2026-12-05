@@ -160,6 +160,13 @@ func (te *TaskExecutor) executeTaskRun(
 	prompt := firstPrompt
 	externalCLI := te.dispatchesExternalCLI(t.AgentID)
 	state.externalCLI = externalCLI
+	// #2043 HO-3: a run revived with a person's instruction (/stop-redirect
+	// or a resume with a message) sends that instruction as the first turn's
+	// message; the task text is already in the turn history. An external CLI
+	// keeps the task text: each of its invocations must carry the whole task.
+	if instruction := revivedTaskInstructionFrom(ctx); instruction != "" && !externalCLI {
+		prompt = instruction
+	}
 	for {
 		state.turns++
 		resp, err := turn(prompt)

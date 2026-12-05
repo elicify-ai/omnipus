@@ -223,21 +223,26 @@ func (al *AgentLoop) holdPendingRedirects(sessionID string) *pendingRedirectStop
 }
 
 // settle reports the Stop's outcome: an accepted Stop drops every redirect it
-// held; a Stop that was not accepted leaves them waiting. Safe on nil.
-func (h *pendingRedirectStops) settle(accepted bool) {
+// held; a Stop that was not accepted leaves them waiting. It returns how many
+// waiting instructions this Stop dropped (one already dropped by an earlier
+// Stop is not counted again). Safe on nil, and a second call drops nothing.
+func (h *pendingRedirectStops) settle(accepted bool) int {
 	if h == nil {
-		return
+		return 0
 	}
+	dropped := 0
 	for _, p := range h.held {
 		p.mu.Lock()
 		p.inFlight--
-		if accepted && !p.done {
+		if accepted && !p.done && !p.stopped {
 			p.stopped = true
+			dropped++
 		}
 		p.cond.Broadcast()
 		p.mu.Unlock()
 	}
 	h.held = nil
+	return dropped
 }
 
 // pendingRedirectContextKey carries a redirect's hand-over into its new turn,

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -232,14 +234,47 @@ func (al *AgentLoop) endMainRedirect(msg bus.InboundMessage, mainID, requestID, 
 }
 
 // tellRedirectChat sends one fixed line to the chat that typed the redirect.
-// A failed send is logged at error level: the line is best effort (shutdown).
+// In a web chat the line is first saved in the chat's transcript as a system
+// entry and then shown live as that entry (#2043 HO-14): a plain reply there
+// is shown only as tokens of a turn, which the web app drops after a Stop and
+// which nothing saves. A connector chat gets the line as a plain message.
+// A failed save or send is logged at error level: the line is best effort
+// (shutdown); a line that could not be saved is still sent live.
 func (al *AgentLoop) tellRedirectChat(msg bus.InboundMessage, line string) {
+	out := bus.OutboundMessage{
+		Channel: msg.Channel, ChatID: msg.ChatID, SessionID: msg.SessionID, Content: line,
+	}
+	if msg.Channel == "webchat" {
+		out.SystemEntry = al.saveRedirectChatLine(msg, line)
+	}
 	replyCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := al.bus.PublishOutbound(replyCtx, bus.OutboundMessage{
-		Channel: msg.Channel, ChatID: msg.ChatID, SessionID: msg.SessionID, Content: line,
-	}); err != nil {
+	if err := al.bus.PublishOutbound(replyCtx, out); err != nil {
 		logger.ErrorCF("agent", "redirect: the line to the chat could not be sent",
 			map[string]any{"session_id": msg.SessionID, "line": line, "error": fmt.Sprint(err)})
 	}
+}
+
+// saveRedirectChatLine saves line in the web chat's transcript as a chat
+// system entry and returns its reference for the live frame. The reference is
+// returned also when the save failed (logged at error level), so the line is
+// still shown live as a system entry; it is then missing after a reload.
+func (al *AgentLoop) saveRedirectChatLine(msg bus.InboundMessage, line string) *bus.SystemEntryRef {
+	entry := session.TranscriptEntry{
+		ID: uuid.NewString(), Type: session.EntryTypeSystem, Role: "system",
+		Content: line, AgentID: msg.Metadata["agent_id"], Timestamp: time.Now().UTC(),
+		ViewMembership: session.ViewMembershipChat,
+	}
+	ref := &bus.SystemEntryRef{ID: entry.ID, Timestamp: entry.Timestamp}
+	store := al.ResolveSessionStore(msg.SessionID)
+	if store == nil {
+		logger.ErrorCF("agent", "redirect: the line to the chat could not be saved: no session store owns this chat",
+			map[string]any{"session_id": msg.SessionID, "line": line})
+		return ref
+	}
+	if err := store.AppendTranscriptStrict(msg.SessionID, entry); err != nil {
+		logger.ErrorCF("agent", "redirect: the line to the chat could not be saved",
+			map[string]any{"session_id": msg.SessionID, "line": line, "error": err.Error()})
+	}
+	return ref
 }

@@ -830,6 +830,19 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	// so the hold can name the execution it was dispatched as.
 	runID, bootSeq := freshRunID(), al.bootEpochFor()
 	externalHold.bind(newGeneration, runID)
+	// #2043 HO-3: a task-origin session is dispatched into its task run, not
+	// rebuilt from its newest transcript entry; hand the run the instruction
+	// so its first turn sends it as the person's latest message
+	// (task_revived_instruction.go). Forgotten again if the dispatch fails.
+	if instr := strings.TrimSpace(instruction); instr != "" && rec.Origin != nil &&
+		rec.Origin.Kind == session.OriginKindTask && al.taskExecutor != nil {
+		al.taskExecutor.holdRevivedInstruction(sessionID, newGeneration, instr)
+		defer func() {
+			if !dispatched {
+				al.taskExecutor.dropRevivedInstruction(sessionID, newGeneration)
+			}
+		}()
+	}
 	// al.dispatchSteeredSession IS steer.SessionLauncher.Dispatch's own body
 	// (SteerLauncher.Dispatch, steer_launcher.go: "a thin delegate onto
 	// AgentLoop.dispatchSteeredSession") — called directly here, exactly as

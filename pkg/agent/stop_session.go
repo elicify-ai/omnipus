@@ -102,6 +102,10 @@ type StopResult struct {
 	// of them. A discarded message is never consumed either way.
 	Discarded  []DiscardedInput
 	DiscardErr error
+	// RedirectsDropped counts the redirected instructions this Stop dropped
+	// while they waited for the old turn to end (#2043 FR-036): the Stop
+	// touched them even when no turn was running, so it is not idle.
+	RedirectsDropped int
 }
 
 // StopSession runs the one Stop. Callers authenticate By before calling (the
@@ -127,6 +131,8 @@ func (al *AgentLoop) StopSession(ctx context.Context, req StopRequest) (StopResu
 	defer func() { held.settle(accepted) }()
 	res, err := al.stopSessionAccepted(ctx, req)
 	accepted = err == nil && res.rootStopAccepted(req.SessionID)
+	// The deferred settle above is then a no-op; it stays for a panic.
+	res.RedirectsDropped = held.settle(accepted)
 	return res, err
 }
 
