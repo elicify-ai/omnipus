@@ -123,6 +123,9 @@ export const PACKAGE_TEXT = {
   sessionUpload: 'Your session needed refreshing. Choose the file again.',
   sessionCancel: 'Your session needed refreshing. Select Cancel again.',
   readFailed: 'Omnipus could not be reached. Check the connection and try again.',
+  // CA ruling 128: the Outcome-unknown text after an Import answer with an
+  // unknown code; it follows the first sentence (packageServerErrorText).
+  importMayHaveFinished: 'The import may have finished: check the workspace Team before importing again.',
   // B2 (several agents per bundle): shown only when more than one agent is imported.
   addedOneAfterAnother:
     'Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically.',
@@ -228,17 +231,45 @@ export function packageErrorMessage(err: unknown, side: 'import' | 'export'): st
 }
 
 /**
- * The text for an answer the server actually sent with an `error` body, by the
- * client map (FR-029: a code in the UI text table gets its text, an unknown
- * code gets the server's `error` text). Undefined when the answer carried no
- * `error` text (network failure, abort, unreadable or empty body), so a
- * screen never shows a guessed reason.
+ * The first sentence for an answer with an unknown code and no text of its own
+ * (CA ruling 128): the status number is always shown, never an empty message.
+ * The one place this wording lives; the voice check changes it here.
+ */
+export function unexplainedAnswerText(status: number): string {
+  return `Omnipus answered with an error it did not explain (status ${status}).`
+}
+
+// Codes packageErrorTextFor answers with its own text (the table plus the
+// three codes whose text it builds).
+const BUILT_TEXT_CODES: readonly string[] = ['element_not_creatable', 'agent_file_unreadable', 'export_too_large']
+
+/**
+ * True when the answer's body carried a code this client does not know
+ * (CA rulings 128 and 132): the code, not the status, decides. An answer with
+ * no code (a proxy 502/503/504, the uncoded 503) is false and stays in the
+ * Unknown class.
+ */
+export function hasUnknownPackageCode(err: unknown): boolean {
+  if (!isApiError(err) || err.status === 0 || !err.code) return false
+  if (BUILT_TEXT_CODES.includes(err.code)) return false
+  return !Object.prototype.hasOwnProperty.call(packageErrorText, err.code)
+}
+
+/**
+ * The text for an error answer the server actually sent, by the client map
+ * (FR-029: a code in the UI text table gets its text, an unknown code gets the
+ * server's `error` text). An answer with an unknown code and no `error` text
+ * gets unexplainedAnswerText (CA ruling 128): it proves nothing, so the
+ * sentence claims no outcome. Undefined when the answer carried no `error`
+ * text and no unknown code (network failure, abort, an uncoded or unreadable
+ * body; CA ruling 132), so a screen never shows a guessed reason.
  */
 export function packageServerErrorText(err: unknown, side: 'import' | 'export'): string | undefined {
   if (!isApiError(err) || err.status === 0) return undefined
   const serverText = errorBodyParts(err).error
-  if (!serverText) return undefined
-  return packageErrorMessage(err, side)
+  if (serverText) return packageErrorMessage(err, side)
+  if (!hasUnknownPackageCode(err)) return undefined
+  return unexplainedAnswerText(err.status)
 }
 
 /**
