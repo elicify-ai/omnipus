@@ -107,7 +107,10 @@
   font-weight: var(--font-weight-semibold);
   text-transform: uppercase;
   letter-spacing: var(--font-letter-spacing-calendar-label);
-  padding: var(--space-2) var(--space-1);
+  /* No side padding: the label is centred in its column, so side padding only
+   * widens the min-content box. In the docked panel at a 768px window a day
+   * column is about 35px, and "11/30" plus 4px a side ran past the cell. */
+  padding: var(--space-2) var(--space-0);
   text-decoration: none;
   /* Narrow columns: min-content breaks at every space, so EVERY label stacks
    * the same way ("MON" over "11/30"), not only the longest one. */
