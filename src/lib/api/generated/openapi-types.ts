@@ -15241,7 +15241,7 @@ export interface components {
                 refs?: string[];
             }[];
             /**
-             * @description The download file name the export will use (same rule as the export's Content-Disposition): for one agent its safe name plus .omnpkg, for several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
+             * @description The download file name the export will use (same rule as the export's Content-Disposition): for exactly one top-level item of any kind its safe name plus .omnpkg; for several agents and nothing else omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg; for any other selection of several omnipus-<N>-items-<YYYY-MM-DD>.omnpkg (N = top-level items), with the review's UTC date.
              * @example Writer.omnpkg
              */
             file_name: string;
@@ -15864,7 +15864,7 @@ export interface components {
          */
         PackageImportState: {
             /**
-             * @description staging: uploaded, not applied. applying: an apply or undo is running. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
+             * @description staging: uploaded, not applied. applying: an apply or undo is running, or was interrupted and finishes when Omnipus next starts. committed: the import is done. undone: "Undo this import" finished. partly_undone: "Undo this import" ran but kept at least one item that changed after the import (stored as rolled back by the person's undo with kept items; CA ruling 77); the Undo answer lists the kept items. expired: committed, but older than the 7 days Undo is offered. Undo is offered only while the state is committed, so neither undone nor partly_undone offers it again.
              * @enum {string}
              */
             state: "staging" | "applying" | "committed" | "undone" | "partly_undone" | "expired";

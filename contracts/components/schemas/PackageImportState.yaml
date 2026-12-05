@@ -19,8 +19,8 @@ properties:
       - partly_undone
       - expired
     description: >
-      staging: uploaded, not applied. applying: an apply or undo is running.
-      committed: the import is done. undone: "Undo this import" finished.
+      staging: uploaded, not applied. applying: an apply or undo is running,
+      or was interrupted and finishes when Omnipus next starts. committed: the import is done. undone: "Undo this import" finished.
       partly_undone: "Undo this import" ran but kept at least one item that
       changed after the import (stored as rolled back by the person's undo
       with kept items; CA ruling 77); the Undo answer lists the kept items.

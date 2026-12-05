@@ -31,13 +31,22 @@ type Host interface { //nolint:interfacebloat // one registration contract for e
 	// writer (safeUpdateConfigJSON under configMu). The result says whether
 	// the save happened (I29, B4 R8): done when saved even if the in-memory
 	// refresh failed, none when the file was left as it was, else unknown.
+	// fn runs exactly once per call that reaches the write and is never
+	// retried; it runs zero times when config.json cannot be read or parsed,
+	// and the answer is then none with the error (CA ruling 113).
 	UpdateConfig(fn func(*config.Config) error) (WriteResult, error)
 	// ReconcileMCP applies the MCP server config to the running servers.
 	ReconcileMCP() error
-	// CredentialNames lists the stored credential names (never values).
+	// CredentialNames lists the stored credential names (never values). The
+	// result is a set: its order is not promised (CA ruling 113).
 	CredentialNames() ([]string, error)
 	// DeleteCredentials removes the named credentials (I29: Persistence of
-	// the credential store write).
+	// the credential store write). It makes the names absent and is
+	// idempotent (CA ruling 113): a missing name counts as removed without an
+	// error, a repeated name is handled once, an empty list writes nothing
+	// and answers none with no error, and otherwise the answer is done when
+	// every named credential is absent afterwards, even if this call removed
+	// none; a program-owned name keeps its ProgramOwnedError.
 	DeleteCredentials(names []string) (WriteResult, error)
 	// CredentialInUse reports whether anything in the config references the
 	// credential name (B4 request R4, B4C-29; Chief Architect ruling 51 G1),
