@@ -24,7 +24,7 @@
 // went out; otherwise the reload that ends every attempt replaces this
 // module.
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type KeyboardEvent } from 'react'
 import { login, logout, validateToken } from '@/lib/api'
 import { isApiError, isPlantedCookieClearedError } from '@/lib/api-error'
 import type { QueryClient } from '@tanstack/react-query'
@@ -191,4 +191,36 @@ export function useSignedInCheck(): { check: SignedInCheck; retry: () => void } 
   }, [])
   useEffect(run, [run])
   return { check, retry: run }
+}
+
+/**
+ * Enter pressed before the startup check answered (#1604 L1, Mac hands-on
+ * 2026-12-05): Sign in stays disabled until the check is 'done', and a
+ * browser sends no submit for Enter while a form's submit button is
+ * disabled, so that Enter was lost. The login form passes this hook's
+ * onKeyDown: Enter in a field while the check runs, with both fields
+ * filled, is kept, and the sign-in starts as soon as the check is 'done'.
+ * If the check fails instead, the kept Enter is dropped and the screen's
+ * check error (with Retry) is what the person sees. `waiting` is true while
+ * an Enter is kept, so the screen can show that the sign-in is on its way.
+ * A second Enter while one is kept changes nothing (one sign-in only).
+ */
+export function useSubmitAfterCheck(
+  check: SignedInCheck,
+  canSubmit: boolean,
+  submit: () => void,
+): { waiting: boolean; onKeyDown: (e: KeyboardEvent<HTMLFormElement>) => void } {
+  const [waiting, setWaiting] = useState(false)
+  useEffect(() => {
+    if (!waiting || check === 'checking') return
+    setWaiting(false)
+    if (check === 'done') submit()
+  }, [waiting, check, submit])
+  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key !== 'Enter' || e.nativeEvent.isComposing || check !== 'checking') return
+    if (!(e.target instanceof HTMLInputElement)) return
+    e.preventDefault()
+    if (canSubmit) setWaiting(true)
+  }
+  return { waiting, onKeyDown }
 }

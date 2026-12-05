@@ -7,7 +7,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Wordmark } from '@/components/shared/Wordmark'
-import { signIn, SignInBusyError, SignOutFailedError, consumeSignInOutcome, useSignedInCheck } from '@/lib/signIn'
+import { signIn, SignInBusyError, SignOutFailedError, consumeSignInOutcome, useSignedInCheck, useSubmitAfterCheck } from '@/lib/signIn'
 import { consumeLogoutReason, LOGOUT_REASON_MESSAGE } from '@/lib/authLogout'
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 import { consumeLoginReturn } from './-loginReturn'
@@ -72,6 +72,14 @@ function LoginScreen() {
     void submit()
   }
 
+  // Enter pressed while the check above still runs is kept and sent once
+  // it is done (Mac hands-on 2026-12-05: it was lost before).
+  const { waiting, onKeyDown } = useSubmitAfterCheck(
+    check,
+    Boolean(username.trim()) && Boolean(password) && status !== 'loading',
+    () => void submit(),
+  )
+
   return (
     <div
       className="min-h-screen flex flex-col items-center justify-center p-[var(--space-4)] relative overflow-hidden"
@@ -135,7 +143,7 @@ function LoginScreen() {
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-[var(--space-3)]">
+        <form onSubmit={handleSubmit} onKeyDown={onKeyDown} className="space-y-[var(--space-3)]">
           <div>
             <Label htmlFor="login-username" className="mb-[var(--space-2)] block">
               Username
@@ -219,7 +227,7 @@ function LoginScreen() {
             className="w-full h-11 gap-[var(--space-2)] font-headline font-bold"
             disabled={!username.trim() || !password || status === 'loading' || check !== 'done'}
           >
-            {status === 'loading' ? (
+            {status === 'loading' || waiting ? (
               <>
                 <SpinnerGap size={16} className="animate-spin" />
                 Signing in...
