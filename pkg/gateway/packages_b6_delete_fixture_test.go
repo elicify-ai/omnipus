@@ -117,8 +117,11 @@ func newB6DeleteFixture(t *testing.T, count int) *b6DeleteFixture {
 			writeTaskFile(t, env.home, fmt.Sprintf("%s-task-%d", ws, i), ws, "inbox")
 		}
 		cfg.Channels["telegram."+ws] = config.ChannelInstanceConfig{
-			Type: "telegram", WorkspaceID: ws, Identity: &config.ChannelIdentity{Kind: "agent", ID: "mia"},
+			Type: "telegram", Enabled: true, WorkspaceID: ws, Identity: &config.ChannelIdentity{Kind: "agent", ID: "mia"},
 		}
+		// /workspace/logs/1094/spec-base.md line 486; /workspace/logs/1094/spec-b6-workspace.md line 235;
+		// CHECK F3: exercise ordinary unbind with a truly enabled channel, not false -> false.
+		require.True(t, cfg.Channels["telegram."+ws].Enabled, "fixture channel must start enabled")
 		cfg.Mailboxes["mia"][ws] = config.MailboxConfig{WorkspaceID: ws, PasswordRef: cred}
 		// B6W-19, spec-b6-workspace.md line 235: mailbox credentials must really exist before delete.
 		require.NoError(t, f.api.credStore.Set(cred, "password-for-"+ws))

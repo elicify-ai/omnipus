@@ -83,7 +83,9 @@ func b6AssertDeletedByID(t *testing.T, f *b6DeleteFixture) {
 	ch := cfg.Channels["telegram."+f.id]
 	// B6W-19, spec-b6-workspace.md line 235: unbind clears the channel's identity as well as its workspace.
 	assert.Nil(t, ch.Identity)
-	// B6W-19, spec-b6-workspace.md line 235: unbind disables the channel.
+	// /workspace/logs/1094/spec-base.md line 486 preserves ordinary deletion;
+	// /workspace/logs/1094/spec-b6-workspace.md line 235 reuses that cascade.
+	// Characterization/inferred flag detail: require true -> false, not the fixture's old false -> false.
 	assert.False(t, ch.Enabled)
 	for agentID, boxes := range cfg.Mailboxes {
 		// B6W-19, spec-b6-workspace.md line 235: verify every agent's mailbox entry by target ID.
@@ -138,7 +140,10 @@ func TestB6DeleteWorkspace(t *testing.T) {
 			assert.False(t, out.NotFound)
 			// B6W-19, spec-b6-workspace.md line 235: different real task inputs require different counts (not hardcoded).
 			assert.Equal(t, count, out.TasksRemoved)
-			// B6W-19, spec-b6-workspace.md line 235: different real main-session inputs require different counts.
+			// [INFERRED] /workspace/logs/1094/spec-b6-workspace.md line 234 requires tasks/chats removed counts;
+			// line 235 requires removed counts and removal of matching main sessions.
+			// Interpret ChatsRemoved as one per deleted standing main session (not per transcript entry).
+			// The field-to-unit mapping is not explicitly defined; also flagged in the test plan.
 			assert.Equal(t, count, out.ChatsRemoved)
 			b6AssertDeletedByID(t, f)
 			b6AssertControl(t, f, before)

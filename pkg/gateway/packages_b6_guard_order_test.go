@@ -74,17 +74,21 @@ func TestB6DeleteWorkspaceChangedSinceApproval(t *testing.T) {
 		marks++
 		return nil
 	}}
+	// CA ruling 108 Q1, /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md line 405:
+	// keep the BEFORE-edit combined revision with the person guard; never refresh it to bypass the ruling.
 	_, err = (&packageWorkspaceAccess{a: f.api, actor: "alice"}).DeleteWorkspace(context.Background(), f.id, f.combinedRev, f.manifest, guard)
-	// I38, spec-base.md line 63; B6-S-17b, spec-b6-workspace.md line 481: exact late-change result, not a generic conflict/stub.
+	// R108 Q1 line 405; /workspace/logs/1094/spec-b6-workspace.md lines 481, 534:
+	// an instructions-only late edit is specifically ErrChangedSinceApproval, not a generic revision mismatch.
 	assert.ErrorIs(t, err, omnpkg.ErrChangedSinceApproval)
 	var changed *omnpkg.PartChangedError
-	// I38, spec-base.md line 63: the typed refusal names the changed footprint part.
+	// /workspace/logs/1094/spec-base.md line 63: typed refusal names the changed part.
 	if assert.ErrorAs(t, err, &changed) {
-		// D6-12, spec-b6-workspace.md line 191: the instructions-only edit is the named changed part.
+		// /workspace/logs/1094/spec-base.md line 481 names ws:instructions;
+		// /workspace/logs/1094/spec-b6-workspace.md line 534 explicitly includes the instructions-only edit.
 		assert.Equal(t, "ws:instructions", changed.Part)
 	}
-	// U2a, spec-base.md line 475: comparison fails before any intent marks or destructive calls.
+	// /workspace/logs/1094/spec-base.md line 475: refusal is before marks or destructive calls.
 	assert.Zero(t, marks)
-	// U2c, spec-base.md line 477; B6-S-17b, spec-b6-workspace.md line 481: task, binding, record and all downstream bytes survive.
+	// R108 Q1 line 405; /workspace/logs/1094/spec-b6-workspace.md line 481: nothing removed.
 	assert.Equal(t, before, b6TargetSnapshot(t, f))
 }

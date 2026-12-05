@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/cron"
@@ -15,34 +16,97 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// b6CleanupStagesNamed recognizes complete stage identities throughout the message, retaining duplicates.
+// Traces to: /workspace/logs/1094/spec-b6-workspace.md lines 166, 235; independent CHECK F2.
+// [INFERRED] Fixed human-name correspondence approved in worker22-r108-old-new.md, not a production wire vocabulary.
+// Longer phrases precede single-token names; no generic session, chat, mailbox, mail or directory alias is accepted.
+func b6CleanupStagesNamed(message string) []string {
+	tokens := strings.FieldsFunc(strings.ToLower(message), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
+	})
+	plurals := map[string]string{
+		"records": "record", "tasks": "task", "bindings": "binding", "sessions": "session",
+		"transcripts": "transcript", "statistics": "statistic", "uploads": "upload", "jobs": "job",
+		"configurations": "configuration", "credentials": "credential", "profiles": "profile",
+		"stores": "store", "folders": "folder", "directories": "directory",
+	}
+	for i, token := range tokens {
+		if singular, ok := plurals[token]; ok {
+			tokens[i] = singular
+		}
+	}
+	vocabulary := []struct {
+		stage   string
+		phrases []string
+	}{
+		{"private_mail_state", []string{"private mail state", "private mail cache"}},
+		{"mail_watcher_state", []string{"mail watcher state"}},
+		{"channel_bindings", []string{"channel binding"}},
+		{"main_session_0", []string{"main session"}},
+		{"session_transcript", []string{"session transcript"}},
+		{"session_statistics", []string{"session statistic"}},
+		{"uploads_0", []string{"session upload"}},
+		{"heartbeat_jobs", []string{"heartbeat job", "cron job"}},
+		{"mailbox_config", []string{"mailbox configuration"}},
+		{"manifest_credential", []string{"manifest credential", "mailbox credential"}},
+		{"browser_profile", []string{"browser profile"}},
+		{"mount_store", []string{"mount store"}},
+		{"delegation_store", []string{"delegation store"}},
+		{"folder", []string{"workspace folder", "workspace directory"}},
+		{"record", []string{"record"}},
+		{"tasks", []string{"task"}},
+		{"media", []string{"media"}},
+	}
+	var named []string
+	for i := 0; i < len(tokens); {
+		matched := false
+		for _, name := range vocabulary {
+			for _, phrase := range name.phrases {
+				width := len(strings.Fields(phrase))
+				if i+width > len(tokens) || strings.Join(tokens[i:i+width], " ") != phrase {
+					continue
+				}
+				named = append(named, name.stage)
+				i += width
+				matched = true
+				break
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			i++
+		}
+	}
+	return named
+}
+
 // Traces to: /workspace/logs/1094/spec-b6-workspace.md lines 166 (RQ2), 235 (B6W-19), 534 (B6T-12).
 // Given one artifact survives the cascade, returning success without read-back verification is forbidden.
 // The existing final-directory seam recreates one exact-ID leftover AFTER stages run,
 // before DeleteWorkspace must verify them. It does not implement any cleanup for production.
-// CLARIFY: B6W-19 specifies human stage names, not an error-detail vocabulary;
-// singular semantic roots below accept normal pluralization, not unrelated generic errors.
+// The PM-approved R108 OLD/NEW proposal uses distinct stage identities, not generic session/mail words.
+// [INFERRED] Human-name correspondence is fixed in b6CleanupStagesNamed; RQ2/B6W-19 do not define literal spellings.
 func TestB6DeleteWorkspaceLeftovers(t *testing.T) {
-	tests := []struct {
-		stage string
-		words []string
-	}{
-		{"record", []string{"record"}},
-		{"tasks", []string{"task"}},
-		{"channel_bindings", []string{"binding", "channel"}},
-		{"main_session_0", []string{"session", "chat", "main"}},
-		{"session_transcript", []string{"transcript", "session", "chat"}},
-		{"session_statistics", []string{"statistic", "stats", "session", "chat"}},
-		{"uploads_0", []string{"upload", "session", "chat"}},
-		{"heartbeat_jobs", []string{"heartbeat", "cron"}},
-		{"mailbox_config", []string{"mailbox"}},
-		{"manifest_credential", []string{"credential"}},
-		{"private_mail_state", []string{"mail", "cache"}},
-		{"mail_watcher_state", []string{"mail", "watch"}},
-		{"browser_profile", []string{"browser", "profile"}},
-		{"mount_store", []string{"mount"}},
-		{"delegation_store", []string{"delegation"}},
-		{"media", []string{"media"}},
-		{"folder", []string{"folder", "directory"}},
+	tests := []struct{ stage string }{
+		{"record"},
+		{"tasks"},
+		{"channel_bindings"},
+		{"main_session_0"},
+		{"session_transcript"},
+		{"session_statistics"},
+		{"uploads_0"},
+		{"heartbeat_jobs"},
+		{"mailbox_config"},
+		{"manifest_credential"},
+		{"private_mail_state"},
+		{"mail_watcher_state"},
+		{"browser_profile"},
+		{"mount_store"},
+		{"delegation_store"},
+		{"media"},
+		{"folder"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.stage, func(t *testing.T) {
@@ -124,12 +188,21 @@ func TestB6DeleteWorkspaceLeftovers(t *testing.T) {
 			// B6W-19, spec-b6-workspace.md line 235: the test must reach the real cascade, not accept a generic stub error.
 			assert.True(t, injected, "real final stage never ran")
 			if err != nil {
-				nameFound := false
-				for _, word := range tc.words {
-					nameFound = nameFound || strings.Contains(strings.ToLower(err.Error()), word)
+				named := b6CleanupStagesNamed(err.Error())
+				// /workspace/logs/1094/spec-b6-workspace.md lines 166, 235; CHECK F2:
+				// name the injected leftover, not a generic word shared by several stages.
+				assert.Contains(t, named, tc.stage, "error %q must name stage %s", err, tc.stage)
+				for _, other := range tests {
+					if other.stage == tc.stage {
+						continue
+					}
+					// /workspace/logs/1094/spec-b6-workspace.md lines 166, 235; approved R108 proposal:
+					// only this fault was injected; do not falsely name any other stage as incomplete.
+					assert.NotContains(t, named, other.stage, "error %q falsely names stage %s", err, other.stage)
 				}
-				// B6W-19, spec-b6-workspace.md line 235: incomplete cleanup names the surviving stage, not just 'failed'.
-				assert.True(t, nameFound, "error %q must name stage %s", err, tc.stage)
+				// /workspace/logs/1094/spec-b6-workspace.md lines 166, 235; CHECK F2:
+				// reject an always-list-every-stage answer and duplicate or extra recognized stage names.
+				assert.ElementsMatch(t, []string{tc.stage}, named)
 			}
 			if injected {
 				switch tc.stage {
