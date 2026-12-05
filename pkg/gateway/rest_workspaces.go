@@ -552,7 +552,7 @@ func workspaceToWireFrom(
 func deleteTasksForWorkspace(home, workspaceID string) error {
 	tasksDir := filepath.Join(home, "tasks")
 	if err := scanTasks(home, func(id string, t task.Task) {
-		if t.WorkspaceID == workspaceID {
+		if taskInWorkspace(t, workspaceID) {
 			taskPath := filepath.Join(tasksDir, id+".json")
 			// RemoveLocked takes the task file's sidecar lock (the lock every
 			// task writer takes) and removes the sidecar with the task.
@@ -2011,8 +2011,7 @@ func releaseMainSessionsForWorkspace(al mainSessionAccessor, ws storedWorkspace)
 		if m == nil {
 			continue
 		}
-		wsID, _, isMain := session.SplitMainSessionID(m.ID)
-		if !isMain || wsID != ws.ID {
+		if !mainSessionOfWorkspace(m.ID, ws.ID) {
 			continue
 		}
 		if err := store.DeleteSession(m.ID); err != nil {
@@ -2052,7 +2051,7 @@ func unbindChannelInstancesForWorkspace(a *restAPI, workspaceID string) ([]strin
 	// Identify bound instances.
 	var boundKeys []string
 	for key, inst := range cfg.Channels {
-		if inst.WorkspaceID == workspaceID {
+		if channelBoundToWorkspace(inst, workspaceID) {
 			boundKeys = append(boundKeys, key)
 		}
 	}
@@ -2114,7 +2113,7 @@ func removeMailboxesForWorkspace(a *restAPI, workspaceID string) {
 	// Identify bound (agent, workspace) pairs from the live config.
 	var boundAgentIDs []string
 	for agentID, byWorkspace := range cfg.Mailboxes {
-		if _, ok := byWorkspace[workspaceID]; ok {
+		if mailboxBoundToWorkspace(byWorkspace, workspaceID) {
 			boundAgentIDs = append(boundAgentIDs, agentID)
 		}
 	}
