@@ -61,7 +61,7 @@ import * as React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useMessagePartText } from '@assistant-ui/react'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
-import type { ChatMessage, PositionedToolCall } from '@/store/chat'
+import type { ChatMessage } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
@@ -527,12 +527,24 @@ describe('F1-04 — a person\'s Deny on delete_task shows the same denial alert 
       act(() => {
         useToolApprovalStore.getState().enqueue(DENY_APPROVAL)
       })
-      // The person presses Deny; the resolution is confirmed. The gateway
-      // then drops the tool-exec-skipped event, so NO tool_call_result frame
-      // arrives — the thread never hears the call was refused.
+      // The person presses Deny; the resolution is confirmed. CA ruling
+      // (deny-live option A, 2026-12-05): the gateway then forwards the
+      // denial as an ordinary tool_call_result frame — status "error", the
+      // saved reason as the result text, the same frame the replay sends.
+      // The fixture feeds that frame; the gateway half of this row is RED in
+      // pkg/gateway/websocket_forward_deny_live_red_test.go until the
+      // forwarder ships it.
       act(() => {
         useToolApprovalStore.getState().markResolved('ap_f103_deny')
       })
+      sendFrames([resultFrame('delete_task', DENIED_TEXT, 'error')])
+      // The running badge painted on the start frame; the live part settles
+      // to the denial alert one async tick later (evidence in
+      // REAIM-D-live.md). findByRole waits for the settled DOM itself —
+      // a fixed sleep would guess a duration and go flaky on a slow
+      // machine, and on a real defect it fails with the same clear
+      // "unable to find role=alert" the pre-settle read produced.
+      await screen.findByRole('alert')
     })
     expectDeniedDeleteAlert()
   })
