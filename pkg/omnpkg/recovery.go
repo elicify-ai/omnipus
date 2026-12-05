@@ -112,7 +112,7 @@ func RecoverImports(ctx context.Context, stagingBase string, ops RecoveryOps) Re
 		if j.State.Terminal() {
 			continue
 		}
-		recoverOne(dir, de.Name(), j, ops, &rep, keep)
+		recoverOne(ctx, dir, de.Name(), j, ops, &rep, keep)
 	}
 	removeOrphanPending(ops, keep, &rep)
 	return rep
@@ -121,7 +121,7 @@ func RecoverImports(ctx context.Context, stagingBase string, ops RecoveryOps) Re
 // recoverOne applies the start-up recovery table to one unfinished journal: a
 // pre-B2 journal as S1a does (recoverLegacy), a B2 journal by its list
 // (recoverList, B2A-16).
-func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, keep map[string]bool) {
+func recoverOne(ctx context.Context, dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, keep map[string]bool) {
 	fail := func(err error) {
 		rep.Failed = append(rep.Failed, stagingID)
 		rep.Errors = append(rep.Errors, fmt.Errorf("omnpkg: recovery of staging %s: %w", stagingID, err))
@@ -139,7 +139,8 @@ func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Reco
 		// spec-base "item-only journals are valid": a version-2 journal of
 		// other kinds names no agent. A journal with neither is corrupt.
 		if j.Version >= 2 && len(j.Items) > 0 {
-			recoverItems(dir, stagingID, j, ops, rep, fail)
+			// &j: fail writes rollback_incomplete with the items' progress.
+			recoverItems(ctx, dir, stagingID, &j, ops, rep, fail)
 			return
 		}
 		fail(errors.New("journal names no agent"))
@@ -226,13 +227,14 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 // committing or committed, and only when every item is present (W8, GBR2-03);
 // such an import is closed as done. Every other journal is undone: an item
 // that never had an effect (planned, refused, unchanged) or is already settled
-// backwards (undone, kept) needs no step, so the import is rolled back. An
-// item of a kind this build does not register, or one whose effect started
-// (applying, written, published), fails the recovery: the journal becomes
-// rollback_incomplete and is kept for the next start (J3), because the
-// start-up recovery operations carry no kind inverse yet. Nothing is reported
-// as rolled back while an item may still be live.
-func recoverItems(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+// backwards (undone, kept) needs no step; an item whose effect started
+// (applying, written, published) is undone through its kind's Undo on the
+// Host the recovery operations carry (undoItems, CA ruling 93). An item of a
+// kind this build does not register, operations that carry no Host while an
+// item may be live, or a failed undo fail the recovery: the journal becomes
+// rollback_incomplete with the progress so far and is kept for the next start
+// (J3). Nothing is reported as rolled back while an item may still be live.
+func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
 	var errs []error
 	for _, it := range j.Items {
 		if _, ok := KindOf(it.Kind); !ok {
@@ -254,22 +256,88 @@ func recoverItems(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Re
 			fail(fmt.Errorf("journal is %s but items are not complete: %s", j.State, strings.Join(missing, ", ")))
 			return
 		}
-		finishJournal(dir, stagingID, j, JournalDone, RecoveryClosedMessage, ops, rep)
+		finishJournal(dir, stagingID, *j, JournalDone, RecoveryClosedMessage, ops, rep)
 		rep.Finished = append(rep.Finished, stagingID)
 		return
 	}
 	for i := len(j.Items) - 1; i >= 0; i-- {
 		it := j.Items[i]
 		if !itemWithoutLiveEffect(it.State) {
-			errs = append(errs, fmt.Errorf("item %s is %s: start-up undo of an item of kind %s is not built", it.Ref, it.State, it.Kind))
+			errs = append(errs, fmt.Errorf("item %s is %s and these recovery operations carry no Host for the undo of kind %s", it.Ref, it.State, it.Kind))
 		}
 	}
 	if len(errs) > 0 {
-		fail(errors.Join(errs...))
-		return
+		h, ok := ops.(Host)
+		if !ok {
+			fail(errors.Join(errs...))
+			return
+		}
+		if err := undoItems(ctx, dir, j, h); err != nil {
+			fail(err)
+			return
+		}
 	}
-	finishJournal(dir, stagingID, j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
+	finishJournal(dir, stagingID, *j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
 	rep.RolledBack = append(rep.RolledBack, stagingID)
+}
+
+// undoItems undoes the items of j that may still be live through their
+// kinds' Undo on h, on the same ImportLoop path as the live failure rollback
+// and the person undo (CA rulings 93, 96): reverse order, the cleaners of
+// every created owner, and the journal's persisted undo policy, person
+// decisions (Approved, kept) and UndoMarks; nothing is decided again. The
+// run is RunOpRecover with the staging folder's private store. The journal is
+// rolling_back before the first inverse (W7) and every step is checkpointed
+// in it (W6), so a later start repeats no finished step. j holds the
+// progress when it returns.
+func undoItems(ctx context.Context, dir string, j *JournalFile, h Host) (err error) {
+	policy := j.UndoPolicy
+	switch policy {
+	case "", UndoAutomatic:
+		policy = UndoAutomatic
+	case UndoPerson:
+	default:
+		return fmt.Errorf("journal undo policy %q is not known", j.UndoPolicy)
+	}
+	private, err := OpenDirStore(filepath.Join(dir, "private"))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := private.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("omnpkg: close private folder: %w", cerr))
+		}
+	}()
+	run := h.Run()
+	saved := *run
+	run.Op, run.UndoPolicy, run.Private, run.Guard = RunOpRecover, policy, private, nil
+	defer func() { *run = saved }()
+	if j.State != JournalRollingBack {
+		j.State = JournalRollingBack
+		if werr := WriteJournal(dir, *j); werr != nil {
+			return werr
+		}
+	}
+	loop := NewImportLoop(h, nil, nil, j.Items, func(items []JournalItem) error {
+		j.Items = items
+		return WriteJournal(dir, *j)
+	})
+	var errs []error
+	if policy == UndoPerson {
+		loop.SetUndoMarks(j.UndoMarks, func(marks UndoMarks) error {
+			next := *j
+			next.UndoMarks = marks
+			if werr := WriteJournal(dir, next); werr != nil {
+				return werr
+			}
+			j.UndoMarks = marks
+			return nil
+		})
+		errs = loop.UndoPerson(ctx)
+	} else {
+		errs = loop.Undo(ctx, func(int) bool { return true })
+	}
+	return errors.Join(errs...)
 }
 
 // itemPresent reports an item state that counts as complete for forward

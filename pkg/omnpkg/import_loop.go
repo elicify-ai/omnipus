@@ -356,36 +356,15 @@ func (e *ItemUndoError) Unwrap() error { return e.Err }
 
 // Undo undoes, newest first, every item whose phase is selected and whose
 // state shows a side effect may have happened (applying, written,
-// published), continuing past failures (J2, UndoAutomatic). An undone item
-// is checkpointed undone; a failed one keeps its state and is reported as
-// an *ItemUndoError (a failed checkpoint after an undo is a plain error).
+// published), continuing past failures (J2, UndoAutomatic, no guard). An
+// owner is undone after the items it owns and after its OwnedCleaners, which
+// also run for an owner the import created with no owned item (CA ruling
+// 96). An undone item is checkpointed undone; a failed one keeps its state
+// and is reported as an *ItemUndoError (a failed checkpoint after an undo is
+// a plain error). It is the path UndoPerson and start-up recovery share
+// (undoAll).
 func (l *ImportLoop) Undo(ctx context.Context, selected func(phase int) bool) []error {
-	var errs []error
-	for _, i := range l.newestFirst() {
-		it := l.items[i]
-		switch it.State {
-		case ItemStateApplying, ItemStateWritten, ItemStatePublished:
-		default:
-			continue
-		}
-		if !selected(it.Phase) {
-			continue
-		}
-		k, ok := l.kinds[it.Kind]
-		if !ok {
-			errs = append(errs, &ItemUndoError{Item: it, Err: fmt.Errorf("kind %q is not registered", it.Kind)})
-			continue
-		}
-		if err := l.undoCollecting(ctx, k, i); err != nil {
-			errs = append(errs, &ItemUndoError{Item: l.items[i], Err: err})
-			continue
-		}
-		l.items[i].State = ItemStateUndone
-		if err := l.save(); err != nil {
-			errs = append(errs, fmt.Errorf("omnpkg: checkpoint after undo of %s: %w", it.Ref, err))
-		}
-	}
-	return errs
+	return l.undoAll(ctx, selected, false)
 }
 
 // undoCollecting calls k.Undo for item i with h.Run().KeepUnverified wired

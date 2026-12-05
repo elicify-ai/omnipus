@@ -311,20 +311,34 @@ var errStopUndo = errors.New("omnpkg: person undo stopped")
 // caller records rollback_incomplete); any other failure is an
 // *ItemUndoError and the item keeps its state.
 func (l *ImportLoop) UndoPerson(ctx context.Context) []error {
+	return l.undoAll(ctx, func(int) bool { return true }, true)
+}
+
+// undoAll is the one undo path of the live failure rollback (Undo), "Undo
+// this import" (UndoPerson) and start-up recovery (RecoverImports), CA
+// rulings 93 and 96. Newest first, every undoable item of a selected phase
+// is undone; an owner is undone after the items it owns and after its
+// OwnedCleaners (J2), which run for every owner the import created even
+// when none of its owned items travelled (I7, spec-base line 32). person
+// sets each call's guard from the item's Approved parts and ends the pass on
+// a failed mark or checkpoint write; otherwise no guard is set and the pass
+// continues past every failure.
+func (l *ImportLoop) undoAll(ctx context.Context, selected func(phase int) bool, person bool) []error {
 	order := l.newestFirst()
 	done := map[int]bool{}
 	var errs []error
+	pick := func(i int) bool { return undoable(l.items[i].State) && selected(l.items[i].Phase) }
 	var walk func(i int) error
 	walk = func(i int) error {
 		if done[i] {
 			return nil
 		}
 		done[i] = true
-		if !undoable(l.items[i].State) {
+		if !pick(i) {
 			return nil
 		}
 		ref := l.items[i].Ref
-		if l.ownsItems(ref) {
+		if l.ownsItems(ref) || l.createdOwner(l.items[i]) {
 			for _, j := range order {
 				if l.items[j].Owner == ref && l.items[j].Ref != ref {
 					if err := walk(j); err != nil {
@@ -332,7 +346,7 @@ func (l *ImportLoop) UndoPerson(ctx context.Context) []error {
 					}
 				}
 			}
-			proceed, err := l.cleanForUndo(ctx, i, &errs)
+			proceed, err := l.cleanForUndo(ctx, i, person, &errs)
 			if err != nil {
 				return err
 			}
@@ -350,7 +364,10 @@ func (l *ImportLoop) UndoPerson(ctx context.Context) []error {
 				continue
 			}
 			done[j] = true
-			if err := l.undoGuarded(ctx, j, &errs); err != nil {
+			if !pick(j) {
+				continue
+			}
+			if err := l.undoOne(ctx, j, person, &errs); err != nil {
 				return err
 			}
 		}
@@ -373,30 +390,44 @@ func (l *ImportLoop) ownsItems(ref string) bool {
 	return false
 }
 
+// createdOwner reports an item the import created (add) whose type owns
+// another registered kind's items: its cleaners run before it is undone,
+// even when none of its owned items travelled (CA ruling 96, I7).
+func (l *ImportLoop) createdOwner(it JournalItem) bool {
+	typ, _, _ := strings.Cut(it.Ref, ":")
+	return it.Action == ItemActionAdd && l.ownerKind(typ)
+}
+
 // cleanForUndo runs the owner's cleaners once, before the owner's own items,
-// when the owner is still decided undo.
+// when the owner is still to be undone; under person undo with the owner's
+// guard, otherwise with none (CA ruling 96: one call path).
 // proceed is false when a cleaner failed with an error other than a late
 // change (the owner then keeps its state and is reported).
-func (l *ImportLoop) cleanForUndo(ctx context.Context, i int, errs *[]error) (proceed bool, stop error) {
+func (l *ImportLoop) cleanForUndo(ctx context.Context, i int, person bool, errs *[]error) (proceed bool, stop error) {
 	it := l.items[i]
 	if l.cleaned[it.Ref] || !undoable(it.State) {
 		return true, nil
 	}
 	l.cleaned[it.Ref] = true
 	typ, id, _ := strings.Cut(it.Ref, ":")
+	var guard *UndoGuard
+	if person {
+		guard = l.Guard(it.Approved)
+	}
 	l.callMarks = 0
-	err := l.CleanOwner(ctx, ElementRef{Type: typ, ID: id}, it.Target, l.Guard(it.Approved))
-	if l.settleUndo(i, err, false, errs) {
+	err := l.CleanOwner(ctx, ElementRef{Type: typ, ID: id}, it.Target, guard)
+	if l.settleUndo(i, err, false, errs) && person {
 		return false, errStopUndo
 	}
 	return err == nil || errors.Is(err, ErrChangedSinceApproval), nil
 }
 
-func (l *ImportLoop) undoGuarded(ctx context.Context, i int, errs *[]error) error {
+// undoOne calls item i's kind Undo: under person undo with h.Run().Guard
+// set to the item's guard, otherwise with no guard. Only person undo ends
+// the pass on a failed mark or checkpoint write (errStopUndo); the automatic
+// undo reports it and continues (J2).
+func (l *ImportLoop) undoOne(ctx context.Context, i int, person bool, errs *[]error) error {
 	it := l.items[i]
-	if !undoable(it.State) {
-		return nil
-	}
 	k, ok := l.kinds[it.Kind]
 	if !ok {
 		*errs = append(*errs, &ItemUndoError{Item: it, Err: fmt.Errorf("kind %q is not registered", it.Kind)})
@@ -404,11 +435,14 @@ func (l *ImportLoop) undoGuarded(ctx context.Context, i int, errs *[]error) erro
 	}
 	run := l.h.Run()
 	prev := run.Guard
-	run.Guard = l.Guard(it.Approved)
+	run.Guard = nil
+	if person {
+		run.Guard = l.Guard(it.Approved)
+	}
 	l.callMarks = 0
 	err := l.undoCollecting(ctx, k, i)
 	run.Guard = prev
-	if l.settleUndo(i, err, true, errs) {
+	if l.settleUndo(i, err, true, errs) && person {
 		return errStopUndo
 	}
 	return nil
