@@ -8,36 +8,29 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// Traces to: /workspace/logs/1094/spec-b6-workspace.md lines 166 (RQ2), 235 (B6W-19).
-// CA rulings 103 and 108 Q2, /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md lines 375, 406:
-// DeleteWorkspace itself refuses on the Host built through production boot dependencies, before any stage.
+// CA: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md.
+// S6: /workspace/logs/1094/spec-b6-workspace.md.
+// CA 110 lines 413–418: api nil alone is the boot refusal; not nil loop/cron under a non-nil api.
 func TestB6DeleteWorkspaceNeedsRunningGateway(t *testing.T) {
-	for _, name := range []string{"agent_loop_not_set", "cron_service_not_set", "both_not_set"} {
-		t.Run(name, func(t *testing.T) {
-			f := newB6DeleteFixture(t, 1)
-			bootHost := b6DeleteWorkspaceBootHost(t, f, name)
-			// Snapshot after boot setup, immediately before the deletion boundary.
-			before := b6TargetSnapshot(t, f)
-			out, err := bootHost.Workspaces().DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
-			// R108 Q2, /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md line 406;
-			// /workspace/logs/1094/spec-b6-workspace.md lines 166, 235: DeleteWorkspace itself refuses before its first stage.
-			assert.ErrorIs(t, err, omnpkg.ErrNeedsRunningGateway)
-			// R108 Q2 line 406: no stage runs; do not report any removals.
-			assert.Equal(t, omnpkg.WorkspaceDeleteOutcome{}, out)
-			// R108 Q2 line 406: preserve the entire persisted target/config/credential/cron before-image.
-			assert.Equal(t, before, b6TargetSnapshot(t, f))
-		})
-	}
+	t.Run("api_nil_boot_deps", func(t *testing.T) {
+		f := newB6DeleteFixture(t, 1)
+		bootHost := b6DeleteWorkspaceBootHost(t, f)
+		before := b6TargetSnapshot(t, f) // After real boot setup; before DeleteWorkspace.
+		out, err := bootHost.Workspaces().DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
+		// CA 108 line 406, CA 110 lines 413–414/418; S6 lines 166/235: api-nil boot refusal.
+		assert.ErrorIs(t, err, omnpkg.ErrNeedsRunningGateway)
+		// CA 108 line 406 and CA 110 lines 413/418: before any stage, no reported removal.
+		assert.Equal(t, omnpkg.WorkspaceDeleteOutcome{}, out)
+		// CA 108 line 406 and CA 110 lines 413/418: all persisted target/config/credential/cron bytes unchanged.
+		assert.Equal(t, before, b6TargetSnapshot(t, f))
+	})
 }
 
-// Traces to: CA 103 line 375 and CA 108 Q2 line 406,
-// /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md.
-// This helper must obtain the production boot-deps Host, never manufacture a second Host or strip request services.
-// Preserve all three named cases; unsupported boot permutations stay individually BLOCKED, never duplicates or skips.
-func b6DeleteWorkspaceBootHost(t *testing.T, f *b6DeleteFixture, bootCase string) omnpkg.Host {
+// CA 103 line 375, amended by CA 110 lines 413–415/418: reuse the real boot assembly, api nil.
+// No second Host, request Host with services stripped, or test-authored deletion/sentinel implementation.
+func b6DeleteWorkspaceBootHost(t *testing.T, f *b6DeleteFixture) omnpkg.Host {
 	t.Helper()
-	// CA 103 line 375 and CA 108 Q2 line 406, /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md:
-	// the required packageHostDeps/newPackageHost boot assembly is absent at this HEAD; BE1 supplies the real path.
-	t.Fatalf("BLOCKED: real boot-deps Host assembly is unavailable for %s; required by CA 103 and CA 108 Q2", bootCase)
-	return nil // Unreachable after Fatalf; never a successful nil Host or a fake implementation.
+	// CA 103 line 375 / CA 110 lines 413–418: BE1's production deps/constructor are absent at this source.
+	t.Fatal("BLOCKED: real packageHostDeps/newPackageHost boot assembly with api nil is unavailable; required by CA 103 and CA 110")
+	return nil // Unreachable; never a successful nil Host, skip, or fake implementation.
 }
