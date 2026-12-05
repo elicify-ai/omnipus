@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -579,15 +580,15 @@ func applyCap(doc *recipientDoc) removal {
 		}
 	}
 	handled := func(n Notification) bool { return n.Read || n.ResolvedAtMs != 0 }
+	// order holds file positions ascending, i.e. write order (upsert only
+	// appends; sweep, cap and delete keep the relative order), so the stable
+	// sort leaves entries of the same millisecond earliest-written first.
 	sort.SliceStable(order, func(a, b int) bool {
 		x, y := doc.Items[order[a]], doc.Items[order[b]]
 		if handled(x) != handled(y) {
 			return handled(x)
 		}
-		if x.CreatedAtMs != y.CreatedAtMs {
-			return x.CreatedAtMs < y.CreatedAtMs
-		}
-		return x.ID < y.ID
+		return x.CreatedAtMs < y.CreatedAtMs
 	})
 	if over > len(order) {
 		over = len(order)
@@ -900,14 +901,17 @@ func (s *Store) removeOldQuarantines(now time.Time) {
 	}
 }
 
-// sortNewestFirst sorts in place by CreatedAtMs descending, breaking ties by
-// ID so the order is deterministic.
+// sortNewestFirst sorts in place by CreatedAtMs descending. list must be in
+// file order, which is write order: upsert only appends, and sweep, cap and
+// delete keep the relative order of what stays. Entries of the same
+// millisecond therefore come back later-written first: the list is reversed,
+// then stably sorted. File order is what is saved, so the order is the same
+// after a restart reloads the file, and older files need no extra field.
+// Never break ties by ID: ids are random.
 func sortNewestFirst(list []Notification) {
+	slices.Reverse(list)
 	sort.SliceStable(list, func(i, j int) bool {
-		if list[i].CreatedAtMs != list[j].CreatedAtMs {
-			return list[i].CreatedAtMs > list[j].CreatedAtMs
-		}
-		return list[i].ID > list[j].ID
+		return list[i].CreatedAtMs > list[j].CreatedAtMs
 	})
 }
 
