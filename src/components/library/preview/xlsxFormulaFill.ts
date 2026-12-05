@@ -35,6 +35,8 @@
 //     answer would be a plausible but wrong date (1,462 days off).
 //   - Volatile functions (NOW, TODAY, RAND, RANDBETWEEN) are calculated at
 //     preview time; their values are never stored (nothing is ever stored).
+//     The result says when one was calculated (volatileCalculated), so a
+//     picture of it is never kept for a later preview (#2054 AD-9).
 
 import { FormulaParser } from './fastFormulaParser'
 import type { CellPosition, ParserRef, ParserValue, RangePosition } from './fastFormulaParser'
@@ -71,6 +73,11 @@ export const DATE_SYSTEM_FUNCTIONS: readonly string[] = [
  *  only WEBSERVICE; the rest are listed so a later parser version cannot
  *  start running them unnoticed. */
 export const EXCLUDED_FUNCTIONS: readonly string[] = ['WEBSERVICE', 'RTD', 'CALL', 'REGISTER.ID', 'IMAGE', 'STOCKHISTORY', 'DDE']
+
+/** Functions whose answer changes from one calculation to the next (the
+ *  time or a random number). A preview that calculated one of them shows a
+ *  value of that moment, so its picture must not be reused (#2054 AD-9). */
+export const VOLATILE_FUNCTIONS: readonly string[] = ['NOW', 'TODAY', 'RAND', 'RANDBETWEEN']
 
 export type XlsxScalar = number | string | boolean
 
@@ -149,6 +156,9 @@ export interface FormulaFillResult {
   /** Function names the parser does not implement, as found so far in this
    *  calculation (gate list, X-18). */
   unsupportedFunctions: string[]
+  /** True once this calculation (any sheet, so far) has calculated a formula
+   *  that uses a volatile function (VOLATILE_FUNCTIONS). */
+  volatileCalculated: boolean
 }
 
 /** One workbook's calculation: shared results, one budget for all sheets. */
@@ -367,6 +377,7 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
   const state = new Map<string, CellState>()
   const stateKey = (sheet: SheetIndex, row: number, col: number) => `${sheet.name}\u0000${keyOf(row, col)}`
   const unsupported = new Set<string>()
+  let volatileCalculated = false
   let loggedFailures = 0
 
   // The budget starts with the first sheet's calculation; once it has run
@@ -489,6 +500,7 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
     }
     checkBudget()
 
+    if (used.some((fn) => VOLATILE_FUNCTIONS.includes(fn))) volatileCalculated = true
     state.set(k, { kind: 'computing' })
     let result: unknown
     depth++
@@ -624,7 +636,7 @@ export function createWorkbookCalculation(input: XlsxWorkbookInput, options: For
       reasons[cell.ref] = st?.kind === 'failed' ? st.reason : 'budget'
     }
 
-    return { values, formulaTextRefs, reasons, stoppedAtRow, unsupportedFunctions: [...unsupported].sort() }
+    return { values, formulaTextRefs, reasons, stoppedAtRow, unsupportedFunctions: [...unsupported].sort(), volatileCalculated }
   }
 
   return { fillSheet, outOfTime: budgetSpent }
