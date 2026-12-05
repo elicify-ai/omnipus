@@ -100,7 +100,7 @@ func checkSelection(sel Selection) error {
 	case n == 0:
 		return newErr(CodeExportSelectionInvalid, "reason", "select at least one agent")
 	case n > MaxBundleAgents:
-		return newErr(CodeExportSelectionInvalid, "reason", "select at most 50 agents", "count", strconv.Itoa(n))
+		return newErr(CodeExportSelectionInvalid, "reason", "select at most "+strconv.Itoa(MaxBundleAgents)+" agents", "count", strconv.Itoa(n))
 	}
 	seen := make(map[string]bool, len(sel.AgentIDs))
 	for _, id := range sel.AgentIDs {
