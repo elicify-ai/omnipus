@@ -8,11 +8,7 @@ package omnpkg
 // written by BE5 only.
 //
 // Export half: the type, Info, the D5-1 path builders, the name patterns,
-// Catalog, Owned and Collect are built; Check answers not_built until it is
-// built.
-// The kind is registered (init) together with Collect, because a registered
-// kind answering not_built would refuse every review and export that ticks
-// Memory.
+// Catalog, Owned, Collect and Check. The kind is registered (init).
 
 import (
 	"bytes"
@@ -217,8 +213,91 @@ func (memoryKind) Owned(_ Host, owner ElementRef, types []string) ([]ElementRef,
 	return []ElementRef{memoryRef(owner)}, nil
 }
 
-func (memoryKind) Check(ManifestElement, *Manifest, PayloadSource) error {
-	return newErr(CodeNotBuilt)
+// Check is the reader rule of one memory element (B5-10, B5-11), on top of
+// the base's ref and owner rules: schema, owner binding (source_id is the
+// owner ref, the owner an agent or workspace element of the bundle), one
+// element per owner, every file in the D5-1 layout of its owner type, every
+// name per the B5-04 patterns, every note parsed by the quiet parser with
+// its id equal to its file name, every summary about an agent of the bundle.
+func (memoryKind) Check(el ManifestElement, m *Manifest, payload PayloadSource) error {
+	if el.Schema > memorySchema {
+		return newErr(CodeElementSchemaTooNew, "element", el.SourceID)
+	}
+	owner, ok := memoryOwnerRef(el.SourceID)
+	if !ok || el.Owner != el.SourceID || (m != nil && !manifestHasElement(m, owner.Type, owner.ID)) {
+		return newErr(CodeManifestMismatch, "reason", ManifestReasonOwnerMismatch, "element", el.SourceID)
+	}
+	if m != nil && memoryElementCount(m, el.SourceID) > 1 {
+		return newErr(CodeManifestMismatch, "reason", ManifestReasonDuplicateRef, "element", el.SourceID)
+	}
+	for _, p := range el.Files {
+		if err := checkMemoryFile(el, owner, m, payload, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkMemoryFile checks one file p of the memory element el of owner: a
+// path outside the D5-1 layout of the owner type is unsafe_path (B5-10); a
+// name, size, note or summary that fails B5-11 is invalid_element.
+func checkMemoryFile(el ManifestElement, owner ElementRef, m *Manifest, payload PayloadSource, p string) error {
+	if safe, _ := SafePackagePath(p); !safe {
+		return newErr(CodeUnsafePath, "element", el.SourceID, "file", p)
+	}
+	fileOwner, rel, ok := memoryRoomPath(p)
+	if !ok || fileOwner != owner {
+		return newErr(CodeUnsafePath, "element", el.SourceID, "file", p)
+	}
+	part, ok := memoryPartOf(owner.Type, rel)
+	if part == 0 {
+		return newErr(CodeUnsafePath, "element", el.SourceID, "file", p)
+	}
+	invalid := func() error {
+		return newErr(CodeInvalidElement, "element_type", ElementTypeAgentMemory, "element", refText(memoryRef(owner)), "file", p)
+	}
+	if !ok {
+		return invalid()
+	}
+	if size, found := payload.Size(p); !found || size > CapMemoryFileBytes {
+		return invalid()
+	}
+	switch part {
+	case memoryPartNote:
+		raw, err := readPayloadFile(payload, p, CapMemoryFileBytes)
+		if err != nil {
+			return err
+		}
+		if !memoryNoteValid(rel, raw) {
+			return invalid()
+		}
+	case memoryPartSummary:
+		if m != nil && !manifestHasElement(m, ElementTypeAgent, memorySummaryAgent(rel)) {
+			return invalid()
+		}
+	}
+	return nil
+}
+
+// manifestHasElement reports an element of type t with source id id in m.
+func manifestHasElement(m *Manifest, t, id string) bool {
+	for _, e := range m.Elements {
+		if e.Type == t && e.SourceID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// memoryElementCount counts the memory elements of m with source id ownerRef.
+func memoryElementCount(m *Manifest, ownerRef string) int {
+	n := 0
+	for _, e := range m.Elements {
+		if e.Type == ElementTypeAgentMemory && e.SourceID == ownerRef {
+			n++
+		}
+	}
+	return n
 }
 
 // Review row and left-out wording of the memory kind (spec-b5-memory.md
