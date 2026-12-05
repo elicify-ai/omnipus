@@ -48,6 +48,7 @@ import type { ChannelEntry, ChannelCreateResponse, Mailbox } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { ChannelConfigPanel } from '@/components/skills/ChannelConfigPanel'
 import { EmailMailboxPanel } from '@/components/connectors/EmailMailboxPanel'
+import { ConnectorsScreenSlot } from '@/lib/editionSlots'
 import { SkeletonList, ErrorState } from '@/components/shared/ListStates'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
 import { logError } from '@/lib/telemetry'
@@ -1277,6 +1278,8 @@ export function ConnectorsScreen() {
             </Button>
           )}
         </div>
+
+        <ConnectorsScreenSlot />
 
         {/* A2 — a channels-list fetch failure must not silently degrade the
             Email/Web Chat sections (both read from the same `allChannels`
