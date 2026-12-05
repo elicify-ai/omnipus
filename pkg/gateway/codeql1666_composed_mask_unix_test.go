@@ -164,13 +164,60 @@ func codeQL1666AssertComposedCredentialMasked(t *testing.T, logPath, shape, cred
 // decodable copy of the credential and must hold the mask token. The
 // backslash shape is skipped because validateEntityID rejects a workspace id
 // that holds one; the guard test below covers that shape.
+//
+// CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)
+// Source: /workspace/omnipus-coordination/decisions/2026-12-03-ca-1519-r8-v1-v7.md,
+// "06:35Z #2051 CodeQL clean-up". The "control" shape holds a tab, so the route now returns
+// 400 before the log site. The same shape still reaches "rest: media:
+// resolve failed" through serveMedia, which does not call validateEntityID,
+// and the masking assertion stays on that seam.
 func TestCodeQL1666_ComposedErrorQuotedCredentialNeverReachesFileSink(t *testing.T) {
 	for _, shape := range codeQL1666CredentialShapes() {
 		if shape.name == "backslash" {
 			continue
 		}
-		t.Run(shape.name, func(t *testing.T) {
-			workspaceID := "ws-1666" + shape.value + "-ws"
+		workspaceID := "ws-1666" + shape.value + "-ws"
+		if shape.name == "control" {
+			t.Run("route_refuses_control/"+shape.name, func(t *testing.T) {
+				require.Error(t, validateEntityID(workspaceID),
+					"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+				logPath := codeQL1666WithMaskedFileSink(t, shape.value)
+				store := media.NewFileMediaStore()
+				api := &restAPI{homePath: t.TempDir(), mediaStore: store}
+				response := httptest.NewRecorder()
+				api.HandleMediaByRef(response, codeQL1666MediaByRefRequest(t, workspaceID, "media-1666-id"))
+				require.Equal(t, http.StatusBadRequest, response.Code,
+					"CA 2026-12-04 06:31Z, validateEntityID refuses control characters (#2051)")
+				require.JSONEq(t, `{"error":"invalid media ref"}`, response.Body.String())
+				require.NotContains(t, response.Body.String(), shape.value,
+					"fixture: the client body must stay free of the credential")
+				raw, err := os.ReadFile(logPath)
+				require.NoError(t, err, "fixture: read the real file sink even when the route emits no record")
+				require.NotContains(t, string(raw), "rest: media: resolve failed",
+					"a refused workspace id must stop before the resolve-failed log site")
+				require.NotContains(t, string(raw), shape.value,
+					"a refused workspace id must not write the credential into the file sink")
+			})
+			t.Run("seam/"+shape.name, func(t *testing.T) {
+				logPath := codeQL1666WithMaskedFileSink(t, shape.value)
+				store := media.NewFileMediaStore()
+				store.SetWorkspaceLibraryProvider(func(id string) (media.WorkspaceLibraryResolver, error) {
+					return nil, fmt.Errorf("workspace library unavailable for %q", id)
+				})
+				api := &restAPI{homePath: t.TempDir(), mediaStore: store}
+				ref := media.WorkspaceRefPrefix + workspaceID + "/" + "media-1666-id"
+				response := httptest.NewRecorder()
+				api.serveMedia(response, httptest.NewRequest(http.MethodGet, "/api/v1/media/workspace/", nil),
+					ref, media.WithCallerWorkspace(workspaceID), ref)
+				require.Equal(t, http.StatusInternalServerError, response.Code)
+				require.JSONEq(t, `{"error":"internal server error"}`, response.Body.String())
+				require.NotContains(t, response.Body.String(), shape.value,
+					"fixture: the client body must stay free of the credential")
+				codeQL1666AssertComposedCredentialMasked(t, logPath, shape.name, shape.value, "rest: media: resolve failed")
+			})
+			continue
+		}
+		t.Run("route/"+shape.name, func(t *testing.T) {
 			require.NoError(t, validateEntityID(workspaceID),
 				"fixture: validation must let the credential-bearing workspace id reach the log site")
 			logPath := codeQL1666WithMaskedFileSink(t, shape.value)
@@ -192,6 +239,7 @@ func TestCodeQL1666_ComposedErrorQuotedCredentialNeverReachesFileSink(t *testing
 			codeQL1666AssertComposedCredentialMasked(t, logPath, shape.name, shape.value, "rest: media: resolve failed")
 		})
 	}
+	codeQL2051CredentialCarrierCases(t, true)
 }
 
 // TestCodeQL1666_GuardComposedQuotedCredentialNeverReachesFileSink covers

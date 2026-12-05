@@ -34,10 +34,13 @@ func submittedBuiltinToolPolicyNames[V ~string](submitted map[string]V) map[stri
 // inheritance of the global policy (channels-spec-r8 FR-037, T-10 rows 8-9).
 // That inheritance can only resolve to ask or deny for such a tool (FR-036),
 // so the omission never loosens the agent below what it stored.
+//
+// Skill may be left out too (Skills & Tools C-21 row): it has no per-agent
+// value, so a map without it is complete.
 func validateSubmittedBuiltinToolPolicyMap[V ~string](submitted map[string]V) config.SubmittedToolPolicyDefects {
 	universe := submittedBuiltinToolPolicyNames(submitted)
 	for name := range universe {
-		if _, supplied := submitted[name]; !supplied && tools.IsAlwaysAsk(name) {
+		if _, supplied := submitted[name]; !supplied && (tools.IsAlwaysAsk(name) || name == config.SkillToolName) {
 			delete(universe, name)
 		}
 	}

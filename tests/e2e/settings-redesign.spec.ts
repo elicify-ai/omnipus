@@ -64,7 +64,11 @@ const SETTINGS = '/#/settings'
 
 async function openSettings(page: Page, search = '') {
   await page.goto(`${SETTINGS}${search}`)
-  await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible()
+  // 30s: a full settings load renders past 15s on a loaded pod (measured
+  // locally: the screen was complete in the failure snapshot while the 15s
+  // window had already closed). Same convention as the config header comment
+  // — bumped visible timeouts for load-sensitive assertions.
+  await expect(page.getByRole('heading', { name: 'Settings', level: 2 })).toBeVisible({ timeout: 30_000 })
 }
 
 test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
@@ -127,26 +131,42 @@ test.describe('G-02 — old links land in the right place (US-1 AS3–AS7)', () 
 })
 
 test.describe('G-03 — search (US-1 AS8–AS10)', () => {
-  test('Q1 A: "web search" opens Providers, unavailable permissions lead nowhere, and "zzqx" keeps the empty state', async ({ page }) => {
-    // Starting in Gateway makes an ignored result click fail the destination check.
-    await openSettings(page, '?tab=gateway')
-    await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible()
-    const box = page.getByRole('searchbox', { name: /search/i })
-    await box.fill('web search')
-    const results = page.getByTestId('settings-search-results')
-    await expect(results.getByText('Providers', { exact: true })).toBeVisible()
-    await expect(results.getByText(/moved|Skills & Tools/i)).toHaveCount(0)
-    await results.getByRole('link', { name: /Web search/i }).click()
-    await expect(page).toHaveURL(/[?#&]tab=providers(?:&|$)/)
-    await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).toBeVisible()
-    for (const setting of ['Tool permissions', 'Skill trust']) {
-      await box.fill(setting)
-      await expect(results.getByText(setting, { exact: true })).toBeVisible()
-      await expect(results.getByText('Temporarily unavailable until the Skills & Tools update lands.', { exact: true })).toBeVisible()
-      await expect(results.getByRole('link')).toHaveCount(0)
+  // One fresh full load per query. The loop this replaces navigated back to
+  // /#/settings with a same-document hash goto per iteration; on this pod the
+  // round-trip kept the mounted screen's state (the box read "Tool permisSkill
+  // trustsions"), lost single fill() events mid-swap, and rendered the next
+  // screen past the assertion window. Full loads are what CI runs elsewhere.
+  // Labels are the exact index rows (settingsSections.ts, FR-007 block).
+  for (const { query, label } of [
+    { query: 'web search', label: 'Web search' },
+    { query: 'tool permissions', label: 'Tool permissions' },
+    { query: 'skill trust', label: 'Skill trust' },
+  ]) {
+    test(`Skills & Tools C-22 row 5 (spec line 538): "${query}" answers "Moved to Skills & Tools." with a working /skills link`, async ({ page }) => {
+      // Re-aimed from the Q1 A interim answers (which pinned "still belongs to
+      // Providers" and "temporarily unavailable"): the Skills & Tools landing
+      // ends that interim state and C-22 row 5 pins the new search answers.
+      await openSettings(page, '?tab=gateway')
+      await expect(page.getByRole('heading', { name: 'Gateway', level: 2 })).toBeVisible({ timeout: 30_000 })
+      const box = page.getByRole('searchbox', { name: /search/i })
+      const results = page.getByTestId('settings-search-results')
+      await box.fill(query)
+      await expect(results.getByText(label, { exact: true })).toBeVisible()
+      await expect(results.getByText('Moved to Skills & Tools.', { exact: true }), 'C-22 row 5: the answer names the move').toBeVisible()
+      await expect(results.getByRole('link')).toHaveCount(1)
+      await expect(results.getByRole('link')).toHaveAttribute('href', /\/skills/)
       await expect(results.getByRole('button')).toHaveCount(0)
-      await expect(results.getByText(/moved to/i)).toHaveCount(0)
-    }
+      if (query === 'web search') {
+        // The link works: it really lands on Skills & Tools.
+        await results.getByRole('link', { name: /Web search/i }).click()
+        await expect(page).toHaveURL(/\/skills/)
+        await expect(page.getByRole('heading', { name: 'Skills & Tools' })).toBeVisible()
+      }
+    })
+  }
+  test('Skills & Tools C-22 row 5 (spec line 538): "zzqx" keeps the empty state', async ({ page }) => {
+    await openSettings(page, '?tab=gateway')
+    const box = page.getByRole('searchbox', { name: /search/i })
     await box.fill('zzqx')
     await expect(page.getByText('No settings match')).toBeVisible()
     await expect(page.getByText(/zzqx/)).toBeVisible()

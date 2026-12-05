@@ -793,6 +793,7 @@ func (a *restAPI) listAgents(w http.ResponseWriter) {
 		// ADR-066 D2/D9: the persisted rung-1 override plus the three derived
 		// read-only window fields the Advanced panel renders.
 		applyAgentContextWindow(&ag, cfg, &ac)
+		a.applyAgentFullSkillsTokens(&ag, ac.ID)
 		ag.Model = &model
 		setAgentModelProvider(&ag, ac.Model)
 		ag.Status = gen.AgentStatus(computeAgentStatus(ac.ID, activeIDs, soul, ac.Locked))
@@ -860,6 +861,7 @@ func (a *restAPI) getAgent(w http.ResponseWriter, id string) {
 			applyAgentOverrides(&ag, &cfg.Agents.Defaults, &ac)
 			// ADR-066 D2/D9 — see listAgents.
 			applyAgentContextWindow(&ag, cfg, &ac)
+			a.applyAgentFullSkillsTokens(&ag, ac.ID)
 			ag.Model = &model
 			setAgentModelProvider(&ag, ac.Model)
 			ag.Status = gen.AgentStatus(computeAgentStatus(ac.ID, activeIDs, soul, ac.Locked))
@@ -1386,6 +1388,9 @@ func (a *restAPI) deleteAgent(w http.ResponseWriter, r *http.Request, id string)
 		writeConfigurationMutationFailure(w, deletion)
 		return
 	}
+	// C-26: a deleted agent's timed allowances end with it, and its live
+	// egress tokens are revoked.
+	a.agentLoop.EndAgentAllowances(id)
 	// Tell the roster regression guard this shrink was INTENTIONAL before the
 	// reload below re-reads the store. Deleting the last agent legitimately
 	// empties the roster, which is otherwise indistinguishable from the store

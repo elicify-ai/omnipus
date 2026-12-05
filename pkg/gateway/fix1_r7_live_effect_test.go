@@ -13,17 +13,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/channels"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 func fix1PairingToolDeps(f *pairingRESTFixture) *systools.Deps {
 	return &systools.Deps{
 		Home: f.f1277.home, ConfigPath: f.f1277.configPath, GetCfg: f.al.GetConfig, MutateConfig: f.al.MutateConfig,
-		SaveConfigLocked: func(c *config.Config) error { return config.SaveConfig(f.f1277.configPath, c) },
-		LockConfigWrites: func() func() { return lockConfigWrites(f.svc) },
-		PairingAttempts:  f.svc.ChannelManager.PairingAttempts, CredStore: f.svc.credStore,
+		UpdateConfigLocked: cfgfile.UpdateLocked(f.f1277.configPath, f.al.GetConfig),
+		LockConfigWrites:   func() func() { return lockConfigWrites(f.svc) },
+		PairingAttempts:    f.svc.ChannelManager.PairingAttempts, CredStore: f.svc.credStore,
 		PublishPairingProgress: f.al.PublishPairingProgress,
 	}
 }

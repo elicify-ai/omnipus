@@ -41,6 +41,10 @@ type AgentInstance struct {
 	Name      string
 	Model     string
 	Fallbacks []string
+	// fullSkillTokens is the Full skills charge of the agent's latest turn
+	// (Skills & Tools C-14), part of the pinned overhead every budget site
+	// subtracts (agentContextBudget).
+	fullSkillTokens atomic.Int64
 	// FallbackModels is the provider-aware fallback chain (FR-005 / FR-007).
 	// Each entry carries its own Provider so a fallback can route through a
 	// different provider than the primary — when set, Fallbacks (the legacy
@@ -406,15 +410,15 @@ func (nai *newAgentInstance) prepareIdentity() {
 	}
 	nai.sessions = sharedStore
 
-	// WithToolDiscovery gates the "Tool Discovery" prompt section on the
-	// 3-tier tool-manifest system (cfg.Tools.Manifest.Compressed, default ON)
-	// — NOT on the unrelated MCP-discovery config (cfg.Tools.MCP.Discovery.*,
-	// default OFF), which this used to (wrongly) gate on, per finding 1 / GH
-	// #657: a default install has the manifest system active but MCP
-	// discovery off, so the old gate rendered no discovery guidance at all.
+	// WithToolDiscovery turns on the "Tool Discovery" prompt section: the
+	// stored levels always send only part of the catalog (Skills & Tools
+	// C-6), so ToolSearch guidance always applies — NOT gated on the
+	// unrelated MCP-discovery config (cfg.Tools.MCP.Discovery.*), per
+	// finding 1 / GH #657.
 	nai.contextBuilder = NewContextBuilder(nai.workspace).
-		WithToolDiscovery(nai.cfg.Tools.Manifest.Compressed).
-		WithSplitOnMarker(nai.cfg.Agents.Defaults.SplitOnMarker)
+		WithToolDiscovery(true).
+		WithSplitOnMarker(nai.cfg.Agents.Defaults.SplitOnMarker).
+		WithLoadedSandbox(&nai.cfg.Sandbox)
 
 	if nai.agentCfg != nil {
 		nai.contextBuilder.WithAgentInfo(nai.agentID, nai.agentName)

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/skills"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -25,6 +26,10 @@ func TestInstallSkill_RequestExpectationAndLocalConfirmation(t *testing.T) {
 			mgr := skills.NewRegistryManager()
 			mgr.AddRegistry(fakeSkillRegistry{})
 			tool := NewInstallSkillTool(mgr, root)
+			// Part T: the trust source production wires (pkg/agent/loop_wire.go); Allow,
+			// because this test is about the request expectation and local changes, not
+			// about trust. No assertion changed.
+			tool.SetSkillTrust(func() config.SkillTrustLevel { return config.SkillTrustAllow })
 			rev := ""
 			if state != "absent" {
 				stage := t.TempDir()

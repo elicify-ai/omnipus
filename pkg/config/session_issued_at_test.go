@@ -42,7 +42,7 @@ func TestUserConfig_SessionIssuedAt_RoundTrip(t *testing.T) {
 	require.Equal(t, issued, cfg.Gateway.Users[0].SessionIssuedAt, "load reads session_issued_at")
 	require.Empty(t, cfg.Gateway.Users[1].SessionIssuedAt, "a record without the key loads as empty")
 
-	require.NoError(t, SaveConfig(configPath, cfg))
+	require.NoError(t, saveConfigForTest(configPath, cfg))
 
 	data, err := os.ReadFile(configPath)
 	require.NoError(t, err)

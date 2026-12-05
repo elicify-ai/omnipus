@@ -21,7 +21,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"strings"
 
@@ -178,7 +177,7 @@ func (a *restAPI) putMemorySettings(w http.ResponseWriter, r *http.Request) {
 
 		return nil
 	}); err != nil {
-		slog.Error("rest: PUT /settings/memory: failed", "error", err)
+		logsafeError("rest: PUT /settings/memory: failed", "error", err)
 		if writeRequestRefusal(w, err) {
 			return
 		}

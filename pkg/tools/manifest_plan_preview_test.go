@@ -8,7 +8,7 @@
 // These tests pin the two properties that decision depends on:
 //
 //  1. A preview line is not a policy bypass. The agent loop hands
-//     BuildCompressedManifest the output of FilterToolsByPolicy
+//     ToolSurface.BuildManifest the output of FilterToolsByPolicy
 //     (pkg/agent/loop.go -> buildToolManifestNote), so an agent denied a plan
 //     tool must never see its line — at either policy layer.
 //  2. The line the model sees says WHEN to reach for the tool, in full, rather
@@ -130,8 +130,8 @@ func TestManifest_PlanToolUpfrontDescriptionsSayWhenToUse(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := ToolManifestTier(tc.name); got != ManifestFull {
-				t.Fatalf("ToolManifestTier(%q) = %v, want ManifestFull", tc.name, got)
+			if got := (ToolSurface{}).TierOf(tc.name); got != ManifestFull {
+				t.Fatalf("TierOf(%q) on a fresh-install surface = %v, want ManifestFull (Dataset D7 row 18)", tc.name, got)
 			}
 			description := tc.tool.Description()
 			for _, phrase := range tc.mustSay {

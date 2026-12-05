@@ -33,6 +33,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // newPublishWarningDeps builds Deps rooted at a real temp Home (so entity
@@ -49,8 +50,8 @@ func newPublishWarningDeps(t *testing.T, reloadFunc func() error, upsertFastFunc
 	deps := &systools.Deps{
 		Home:                home,
 		GetCfg:              getCfg,
-		MutateConfig:        testMutateConfig(&mu, getCfg),
-		SaveConfigLocked:    func(*config.Config) error { return nil },
+		MutateConfig:        testMutateConfigInPlace(&mu, getCfg),
+		UpdateConfigLocked:  cfgfile.RefuseWrite("create_agent writes entity files, never config.json"),
 		ReloadFunc:          reloadFunc,
 		UpsertAgentFastFunc: upsertFastFunc,
 	}

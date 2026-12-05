@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -33,7 +34,7 @@ func t15Bound(t *testing.T, f *wu6Fixture) {
 		inst.WorkspaceID = "ws-t15"
 		inst.Identity = &config.ChannelIdentity{Kind: "agent", ID: "mia"}
 		cfg.Channels["discord"] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	f.svc.ChannelManager.SetPolicySource(f.al.GetConfig)
 }

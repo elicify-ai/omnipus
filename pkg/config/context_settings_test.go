@@ -64,7 +64,7 @@ func TestConfig_NoContextWindowDefaultKey(t *testing.T) {
 	t.Run("saved config never re-emits the key", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.json")
-		if err := SaveConfig(path, DefaultConfig()); err != nil {
+		if err := saveConfigForTest(path, DefaultConfig()); err != nil {
 			t.Fatal(err)
 		}
 		out, err := os.ReadFile(path)
@@ -134,7 +134,7 @@ func TestConfig_NoContextWindowDefaultKey(t *testing.T) {
 	t.Run("saved config never re-emits agents.defaults.context_window", func(t *testing.T) {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "config.json")
-		if err := SaveConfig(path, DefaultConfig()); err != nil {
+		if err := saveConfigForTest(path, DefaultConfig()); err != nil {
 			t.Fatal(err)
 		}
 		out, err := os.ReadFile(path)

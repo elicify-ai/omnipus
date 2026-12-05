@@ -46,8 +46,12 @@ const SETTINGS = {
   max_parallel_agents: 4,
   effective_max_parallel_agents: 4,
   max_parallel_agents_configured: true,
-  tools_on_demand: true,
-}
+  // tools_on_demand left the contract with C-22 row 2 (spec line 508: the
+  // member and the Limits switch are removed); the retained Limits fields
+  // the drafts below use stay.
+  max_tool_iterations: 200,
+  max_tool_iterations_saved_state: 'ok',
+} as const
 
 // Platform mode (identity.mode: 'platform') — the shell prompt is the
 // confirm variant (FR-032); the password-mode (local edition) counterpart
@@ -277,7 +281,6 @@ describe('PerformanceSection — the one save rule (FR-010)', () => {
     vi.mocked(api.fetchPerformanceSettings).mockResolvedValue({
       max_parallel_agents: 4,
       effective_max_parallel_agents: 4,
-      tools_on_demand: true,
     } as never)
 
     renderSection()
@@ -301,7 +304,6 @@ describe('PerformanceSection — the one save rule (FR-010)', () => {
     vi.mocked(api.fetchPerformanceSettings).mockResolvedValue({
       max_parallel_agents: 8,
       effective_max_parallel_agents: 8,
-      tools_on_demand: true,
     } as never)
 
     renderSection()
@@ -319,7 +321,6 @@ describe('PerformanceSection — the one save rule (FR-010)', () => {
     vi.mocked(api.fetchPerformanceSettings).mockResolvedValue({
       max_parallel_agents: 4,
       effective_max_parallel_agents: 4,
-      tools_on_demand: true,
     } as never)
 
     renderSection()
@@ -335,7 +336,6 @@ describe('PerformanceSection — the one save rule (FR-010)', () => {
       max_parallel_agents: 4,
       effective_max_parallel_agents: 882,
       max_parallel_agents_configured: true,
-      tools_on_demand: true,
     } as never)
 
     renderSection()
@@ -367,82 +367,30 @@ describe('PerformanceSection — the one save rule (FR-010)', () => {
   })
 })
 
-describe('Tool loading (drafts under FR-010)', () => {
-  it('renders the Tool loading switch in the ON state by default, with the wireframe\'s row description', async () => {
-    renderSection()
-    await waitFor(() => screen.getByLabelText(/tool loading/i))
-    const toggle = screen.getByLabelText(/tool loading/i)
-    expect(toggle).toBeChecked()
-    // The wireframe (the wording authority) replaces the old per-state copy
-    // ("Load tools on demand" / "Smaller messages, lower token use") with one
-    // row description.
-    expect(screen.getByText(/Load tools only when an agent needs them/)).toBeInTheDocument()
-  })
-
-  it('renders tools_on_demand=false from the API as the switch OFF state', async () => {
-    vi.mocked(api.fetchPerformanceSettings).mockResolvedValue({
-      ...SETTINGS,
-      tools_on_demand: false,
-    } as never)
-    renderSection()
-    await waitFor(() => screen.getByLabelText(/tool loading/i))
-    const toggle = screen.getByLabelText(/tool loading/i)
-    expect(toggle).not.toBeChecked()
-    expect(screen.getByText(/Load tools only when an agent needs them/)).toBeInTheDocument()
-  })
-
-  it('toggling drafts the change and stores nothing (FR-010)', async () => {
-    renderSection()
-    await waitFor(() => screen.getByLabelText(/tool loading/i))
-
-    fireEvent.click(screen.getByLabelText(/tool loading/i))
-
-    // The toggle becomes a draft on the bar; no confirm dialog opens and
-    // nothing is sent (FR-010/FR-011).
-    expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-    expect(api.updatePerformanceSettings).not.toHaveBeenCalled()
-  })
-
-  it('Save changes sends the drafted toggle once, with the consent token (FR-010, FR-015, FR-026, FR-027)', async () => {
-    vi.mocked(api.updatePerformanceSettings).mockResolvedValue({ ...SETTINGS, tools_on_demand: false } as never)
-    const { prompts, requestPassword } = promptRecorder()
-    await renderSectionWithShell(requestPassword)
-    await waitFor(() => screen.getByLabelText(/tool loading/i))
-
-    // Toggle OFF (from default ON).
-    fireEvent.click(screen.getByLabelText(/tool loading/i))
-    expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
-    await waitFor(() => expect(prompts.length).toBe(1))
-    expect(prompts[0]).toEqual(['Tool loading'])
-    // Only the changed field is sent (FR-015) — the old paired
-    // max_parallel_agents echo is replaced by the partial-update rule.
-    await waitFor(() => {
-      expect(vi.mocked(api.updatePerformanceSettings).mock.calls[0]).toEqual([
-        { tools_on_demand: false },
-        'reauth-tok',
-      ])
-    })
-  })
-
-  it('the row copy explains what the switch changes (the wireframe description replaces the old next-message helper text)', async () => {
-    renderSection()
-    await waitFor(() => screen.getByLabelText(/tool loading/i))
-    expect(screen.getByText(/Load tools only when an agent needs them/)).toBeInTheDocument()
-    expect(screen.getByText(/each message stays small/)).toBeInTheDocument()
-  })
-
-  it('an invalid cap and a drafted toggle sit as drafts; the bar blocks Save and nothing is sent (FR-013)', async () => {
+/**
+ * The "Tool loading" switch is retired: C-22 row 2 (spec line 508) removes
+ * the tools_on_demand member from PerformanceSettings and the Limits switch,
+ * and FR-039 (spec line 3134) requires the switch to be gone. The tests
+ * whose whole subject was that switch (its default state, its OFF render,
+ * its draft, its save payload, its row copy, and the OFF-to-ON variant of
+ * the blocked-draft state) are deleted with it — no coverage of a retired
+ * control remains. The spec properties those deletions could have orphaned
+ * (FR-010 draft-then-Save, FR-012 Discard, FR-013 mixed drafts beside an
+ * invalid field) stay covered here on the retained Limits fields:
+ * max_parallel_agents ("Max parallel agents") and max_tool_iterations
+ * ("Max tool calls per turn", spec C-7 kept Limits rows).
+ */
+describe('PerformanceSection — drafts, blocking and discard on the retained Limits fields (FR-010, FR-012, FR-013)', () => {
+  it('an invalid cap and a second drafted value sit as drafts; the bar blocks Save and nothing is sent (FR-013)', async () => {
     renderSection()
     await waitFor(() => screen.getByLabelText(/max parallel agents/i))
 
-    // An out-of-range cap (-1) and a drafted toggle: both are drafts, the
-    // invalid one blocks the bar (FR-013) — no dialog, no PUT, no autosave
-    // "Saving..." state (the old stuck-spinner regression stays covered).
+    // An out-of-range cap (-1) and a drafted tool-call limit: both are
+    // drafts, the invalid one blocks the bar (FR-013) — no dialog, no PUT,
+    // no autosave "Saving..." state (the old stuck-spinner regression stays
+    // covered).
     fireEvent.change(screen.getByLabelText(/max parallel agents/i), { target: { value: '-1' } })
-    fireEvent.click(screen.getByLabelText(/tool loading/i))
+    fireEvent.change(screen.getByLabelText(/max tool calls per turn/i), { target: { value: '250' } })
 
     expect(await screen.findByText(/Fix 1 value before saving/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /save changes/i })).toHaveAttribute('aria-disabled', 'true')
@@ -452,41 +400,20 @@ describe('Tool loading (drafts under FR-010)', () => {
     expect(screen.queryByText('Saving...')).not.toBeInTheDocument()
   })
 
-  it('a drafted toggle next to an invalid cap stays drafted (no revert, no toast) until the bar unblocks (FR-013)', async () => {
+  it('a drafted value next to an invalid cap stays drafted (no revert, no toast) until the bar unblocks (FR-013)', async () => {
     renderSection()
     await waitFor(() => screen.getByLabelText(/max parallel agents/i))
 
     fireEvent.change(screen.getByLabelText(/max parallel agents/i), { target: { value: '-1' } })
-    const toggle = screen.getByLabelText(/tool loading/i)
-    expect(toggle).toBeChecked() // starts ON (default from SETTINGS)
+    const toolInput = () => screen.getByLabelText(/max tool calls per turn/i) as HTMLInputElement
+    expect(toolInput().value).toBe('200') // starts at the saved value from SETTINGS
 
-    fireEvent.click(toggle)
+    fireEvent.change(toolInput(), { target: { value: '250' } })
 
-    // The drafted OFF state is kept (FR-013 keeps drafts; the old oracle —
-    // an error toast plus reverting the switch — is replaced). Nothing is
-    // sent while the bar is blocked.
-    await waitFor(() => expect(toggle).not.toBeChecked())
-    expect(await screen.findByText(/Fix 1 value before saving/)).toBeInTheDocument()
-    expect(api.updatePerformanceSettings).not.toHaveBeenCalled()
-    expect(addToast).not.toHaveBeenCalled()
-    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
-  })
-
-  it('the same blocked state holds drafting OFF-to-ON beside an invalid cap (FR-013)', async () => {
-    vi.mocked(api.fetchPerformanceSettings).mockResolvedValue({
-      ...SETTINGS,
-      tools_on_demand: false,
-    } as never)
-    renderSection()
-    await waitFor(() => screen.getByLabelText(/max parallel agents/i))
-
-    fireEvent.change(screen.getByLabelText(/max parallel agents/i), { target: { value: '-1' } })
-    const toggle = screen.getByLabelText(/tool loading/i)
-    expect(toggle).not.toBeChecked() // starts OFF
-
-    fireEvent.click(toggle)
-
-    await waitFor(() => expect(toggle).toBeChecked())
+    // The drafted value is kept (FR-013 keeps drafts; the old oracle — an
+    // error toast plus reverting the value — is replaced). Nothing is sent
+    // while the bar is blocked.
+    await waitFor(() => expect(toolInput().value).toBe('250'))
     expect(await screen.findByText(/Fix 1 value before saving/)).toBeInTheDocument()
     expect(api.updatePerformanceSettings).not.toHaveBeenCalled()
     expect(addToast).not.toHaveBeenCalled()
@@ -536,30 +463,28 @@ describe('Tool loading (drafts under FR-010)', () => {
     expect((screen.getByLabelText(/max parallel agents/i) as HTMLInputElement).value).toBe('8')
   })
 
-  it('Discard returns the drafted toggle to the saved value, and the change can be re-attempted (FR-012; the old cancel-revert property)', async () => {
+  it('Discard returns the drafted value to the saved value, and the change can be re-attempted (FR-012; the old cancel-revert property)', async () => {
     renderSection()
-    await waitFor(() => screen.getByLabelText(/tool loading/i))
+    await waitFor(() => screen.getByLabelText(/max tool calls per turn/i))
 
-    const toggle = screen.getByLabelText(/tool loading/i)
-    expect(toggle).toBeChecked() // starts ON (default from SETTINGS)
+    const toolInput = () => screen.getByLabelText(/max tool calls per turn/i) as HTMLInputElement
+    expect(toolInput().value).toBe('200') // starts at the saved value from SETTINGS
 
-    // Toggle OFF — a draft, not an optimistic write (FR-010).
-    fireEvent.click(toggle)
-    await waitFor(() => expect(toggle).not.toBeChecked())
+    // Draft 250 — a draft, not an optimistic write (FR-010).
+    fireEvent.change(toolInput(), { target: { value: '250' } })
+    await waitFor(() => expect(toolInput().value).toBe('250'))
     expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
 
-    // Discard returns the draft to the saved value (FR-012) — the switch
-    // must not keep showing the unsaved OFF state.
+    // Discard returns the draft to the saved value (FR-012) — the input
+    // must not keep showing the unsaved 250.
     fireEvent.click(screen.getByRole('button', { name: /discard/i }))
-    await waitFor(() => {
-      expect(screen.getByLabelText(/tool loading/i)).toBeChecked()
-    })
+    await waitFor(() => expect(toolInput().value).toBe('200'))
     expect(screen.queryByText(/unsaved change/)).not.toBeInTheDocument()
     expect(api.updatePerformanceSettings).not.toHaveBeenCalled()
 
     // Recovery: the same change is attemptable again.
-    fireEvent.click(screen.getByLabelText(/tool loading/i))
-    await waitFor(() => expect(screen.getByLabelText(/tool loading/i)).not.toBeChecked())
+    fireEvent.change(toolInput(), { target: { value: '250' } })
+    await waitFor(() => expect(toolInput().value).toBe('250'))
     expect(await screen.findByText(/1 unsaved change/)).toBeInTheDocument()
     expect(api.updatePerformanceSettings).not.toHaveBeenCalled()
   })

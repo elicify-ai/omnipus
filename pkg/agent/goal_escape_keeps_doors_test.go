@@ -34,7 +34,7 @@ func TestBuildCompressedToolDefs_GoalEscapeKeepsFirstMoveDoorsCallable(t *testin
 	// the escape-door machinery below would again be the only thing standing
 	// between the model and a recordless loop.
 	for _, name := range []string{tools.SetGoalToolName, tools.AskUserQuestionToolName} {
-		if tier := tools.ToolManifestTier(name); tier != tools.ManifestFull {
+		if tier := freshSurface.TierOf(name); tier != tools.ManifestFull {
 			t.Fatalf("precondition: %s must be ManifestFull (ADR-090 §5.4 global upfront set) for this test to mean anything, got %v", name, tier)
 		}
 	}

@@ -171,6 +171,10 @@ func TestSaturatedDenial_PositiveLowerBound_RetrySucceedsAfterQueueDrains(t *tes
 
 	stub := &fetchRetryStub{}
 	al.RegisterTool(stub)
+	// Skills & Tools C-6, D7 row 9: the stub rides the static catalog name
+	// web_fetch, which starts Hidden on a fresh install, while this row's
+	// subject is the saturated denial queue, not discovery.
+	offerToolLevels(al.GetConfig(), toolName)
 	for _, id := range al.GetRegistry().ListAgentIDs() {
 		if inst, ok := al.GetRegistry().GetAgent(id); ok {
 			inst.StoreToolPolicy(&tools.ToolPolicyCfg{

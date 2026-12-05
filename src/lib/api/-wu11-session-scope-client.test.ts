@@ -81,12 +81,20 @@ describe('WU-11 RED — the session-scope SPA client is removed (FR-148, K22)', 
         if (!/\.(ts|tsx)$/.test(entry) || /\.(test|spec)\.(ts|tsx)$/.test(entry)) continue
         const relPath = full.slice(ROOT.length + 1)
         const src = readFileSync(full, 'utf8')
-        if (/SessionScope|security\/session-scope|\bdm_scope\b|\bdmScope\b|\bDMScope\b/.test(src)) {
+        // The walk guards the CLIENT surface FR-148/K22 name: route
+        // references (security/session-scope) and the wire-type names
+        // (SessionScope*, hand-written DMScope). It does NOT flag the bare
+        // config-key string `session.dm_scope`: the setting stays live until
+        // landing 2 removes it, so RestartBanner's pending-restart display
+        // label ('session.dm_scope': 'Direct message scope', added with the
+        // settings redesign) is neither a route call nor a wire type — and
+        // the label entry goes with the setting when FR-148 lands.
+        if (/SessionScope|security\/session-scope|\bDMScope\b/.test(src)) {
           violations.push(relPath)
         }
       }
     }
     walk(join(ROOT, 'src'))
-    expect(violations, 'FR-148: the SPA no longer touches /api/v1/security/session-scope or dm_scope anywhere').toEqual([])
+    expect(violations, 'FR-148/K22: the SPA no longer references the session-scope route or its wire types').toEqual([])
   })
 })

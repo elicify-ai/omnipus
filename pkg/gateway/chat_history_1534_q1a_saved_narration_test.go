@@ -52,7 +52,7 @@ var _ providers.StreamingProvider = (*stop1534SavedNarrationProvider)(nil)
 // original unsaved-body trimming and later-message exclusion tests are intact.
 func Test1534Shown_Q1A_AlreadySavedToolNarrationStaysWhole(t *testing.T) {
 	home, cfg := historyD16Config(t)
-	cfg.Tools.Manifest.Compressed = false
+	everyToolFull(cfg, "stop1534_saved_narration")
 	tool := newStopWholeTurnGateTool("stop1534_saved_narration")
 	provider := &stop1534SavedNarrationProvider{tail: make(chan struct{})}
 	provider.steps = []stopWholeTurnStep{{toolCalls: []providers.ToolCall{stopWholeTurnToolCall("saved-narration-call", tool.Name())}}}

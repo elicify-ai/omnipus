@@ -14,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -65,14 +66,14 @@ func q7Fixture(t *testing.T, id, platform, boundAgent string) *wu6Fixture {
 	require.NoError(t, f.al.MutateConfig(func(cfg *config.Config) error {
 		cfg.Gateway.DevModeBypass = false
 		cfg.Sandbox.AutoApprove = false
-		cfg.Tools.Manifest.Compressed = false
+		everyToolFull(cfg)
 		cfg.Sandbox.ToolPolicies["set_channel_outbound"] = "ask" // T-10 stage-1 input; shipped default is checked separately.
 		cfg.Channels[id] = config.ChannelInstanceConfig{
 			Type: platform, Enabled: false, WorkspaceID: "q7-workspace",
 			Identity: &config.ChannelIdentity{Kind: "agent", ID: boundAgent},
 			Outbound: &config.ChannelOutboundConfig{Policy: "reply_only", Targets: []string{}},
 		}
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 	q7WireRealTools(t, f)
 	control := t14Request(t, f, http.MethodGet, "/api/v1/channels", "", true)

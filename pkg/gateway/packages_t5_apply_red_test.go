@@ -27,6 +27,7 @@ import (
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
@@ -1049,13 +1050,11 @@ func recordModel(t *testing.T, rec map[string]any) (string, string) {
 func createParityAgentByTool(t *testing.T, api *restAPI, soul, desc string) string {
 	t.Helper()
 	deps := &systools.Deps{
-		Home:         api.homePath,
-		ConfigPath:   filepath.Join(api.homePath, "config.json"),
-		GetCfg:       api.agentLoop.GetConfig,
-		MutateConfig: api.agentLoop.MutateConfig,
-		SaveConfigLocked: func(cfg *config.Config) error {
-			return config.SaveConfig(filepath.Join(api.homePath, "config.json"), cfg)
-		},
+		Home:               api.homePath,
+		ConfigPath:         filepath.Join(api.homePath, "config.json"),
+		GetCfg:             api.agentLoop.GetConfig,
+		MutateConfig:       api.agentLoop.MutateConfig,
+		UpdateConfigLocked: cfgfile.UpdateLocked(filepath.Join(api.homePath, "config.json"), api.agentLoop.GetConfig),
 	}
 	reg := tools.NewToolRegistry()
 	reg.Register(systools.NewAgentCreateTool(deps))

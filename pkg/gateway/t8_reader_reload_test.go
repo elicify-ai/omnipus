@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,7 +38,7 @@ func TestT8Readers_ProductionRegistryStillReadsTaskAfterGatewayReload(t *testing
 	seed.Agents.List = []config.AgentConfig{{ID: "mia", Name: "Mia", Type: config.AgentTypeCustom, Tools: &config.AgentToolsCfg{Builtin: config.AgentBuiltinToolsCfg{Policies: map[string]config.ToolPolicy{"get_task": "allow"}}}}}
 	// agents.list is not serialized; boot and reload read the protected store.
 	seedAgentEntities(t, home, seed.Agents.List)
-	require.NoError(t, config.SaveConfig(path, seed))
+	require.NoError(t, cfgfile.Save(path, seed))
 	creds := newUnlockedStore(t, home)
 	cfg, err := config.LoadConfigWithStore(path, creds)
 	require.NoError(t, err)

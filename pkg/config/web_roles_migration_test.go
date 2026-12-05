@@ -197,6 +197,11 @@ func TestWebSearchRolesMigration_DefersWhenEnabledKeyedProviderKeyDoesNotResolve
 		"tavily": { "enabled": true, "api_key_ref": "TAVILYCHAINTEST" }
 	}`)
 
+	// Settle the C-2 self-heal first (spec line 154: the heal runs inside
+	// every UpdateConfigFile call, recomputed at every load), then snapshot:
+	// the deferred migration's "writes NOTHING" assertion must measure the
+	// migration call, not the load's own heal write on an unhealed seed.
+	settleSelfHeal(t, path)
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read before: %v", err)

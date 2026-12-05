@@ -407,7 +407,7 @@ func TestBootConfigRoundTrip_NewFields(t *testing.T) {
 		{ID: "agent-1", Name: "My Agent"},
 	}
 
-	if err := SaveConfig(cfgPath, cfg); err != nil {
+	if err := saveConfigForTest(cfgPath, cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 

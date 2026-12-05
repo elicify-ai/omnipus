@@ -189,9 +189,9 @@ type publishApprover struct {
 	calls int
 }
 
-func (a *publishApprover) RequestShellApproval(_ context.Context, _, _, _, _, _ string, _ map[string]any) (bool, string, bool) {
+func (a *publishApprover) RequestShellApproval(_ context.Context, _, _, _, _, _ string, _ map[string]any) (bool, string, time.Duration) {
 	a.calls++
-	return true, "", true // scripted "Allow"
+	return true, "", 0 // scripted "Allow"; zero duration = approve once (loop_policy requestApprovalFor)
 }
 
 func waitForPublishFile(t *testing.T, path string) {

@@ -42,8 +42,15 @@ func (a *restAPI) HandleSkills(w http.ResponseWriter, r *http.Request) {
 		a.skillMarketplaceStatus(w)
 	case r.Method == http.MethodGet && sub == "search":
 		a.searchSkills(w, r)
-	case r.Method == http.MethodPost && sub == "install":
+	case r.Method == http.MethodPost && (sub == "install" || sub == "install/review"):
 		a.installSkill(w, r)
+	case (r.Method == http.MethodGet || r.Method == http.MethodDelete) && strings.HasPrefix(sub, "install/review/") &&
+		strings.Count(sub, "/") == 2:
+		a.handleInstallReview(w, r, strings.TrimPrefix(sub, "install/review/"))
+	case r.Method == http.MethodPost && strings.HasSuffix(sub, "/trust-approval") && strings.Count(sub, "/") == 1:
+		a.approveSkillVersion(w, r, strings.TrimSuffix(sub, "/trust-approval"))
+	case r.Method == http.MethodPut && strings.HasSuffix(sub, "/category") && strings.Count(sub, "/") == 1:
+		a.setSkillCategory(w, r, strings.TrimSuffix(sub, "/category"))
 	case r.Method == http.MethodPost && strings.HasSuffix(sub, "/copy") && strings.Count(sub, "/") == 1:
 		a.HandleSkillCopy(w, r)
 	case r.Method == http.MethodDelete && sub != "":
@@ -54,14 +61,20 @@ func (a *restAPI) HandleSkills(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *restAPI) listSkills(w http.ResponseWriter) {
+	if err := a.reconcileSkillKeys(); err != nil {
+		jsonServerFailure(w, http.StatusInternalServerError, "could not update the skill permissions", err)
+		return
+	}
+	jsonOK(w, a.skillInventory())
+}
+
+// skillInventory is the GET /skills listing: every installed skill with its
+// wire fields.
+func (a *restAPI) skillInventory() []gen.Skill {
 	// Per-skill metadata (name, source, description, author, version) sourced from
 	// the default agent's skills loader — the single source of truth for installed
 	// skills (same loader that feeds GetStartupInfo's aggregate summary).
 	detailed := a.agentLoop.ListSkillsDetailed()
-	if len(detailed) == 0 {
-		jsonOK(w, []gen.Skill{})
-		return
-	}
 	result := make([]gen.Skill, 0, len(detailed))
 	for _, s := range detailed {
 		// The skill's stable identifier is its slug (ID = directory name). The
@@ -89,21 +102,38 @@ func (a *restAPI) listSkills(w http.ResponseWriter) {
 			Status:   gen.SkillStatusActive,
 			Verified: isBuiltin, // built-in skills are Omnipus-team-verified.
 		}
+		// FR-063 (#1570): one unreadable skill is listed as "Cannot load"
+		// with its reason; it never fails the whole list.
 		revision, revisionErr := readListedSkillRevision(filepath.Dir(filepath.Dir(s.Path)), id)
 		if revisionErr != nil {
 			logsafeWarn("rest: compute skill revision", "skill", id, "error", revisionErr)
-			jsonErr(w, http.StatusInternalServerError, "could not read installed skill state")
-			return
+			markSkillUnloadable(&skill, revisionErr)
+		} else {
+			skill.Revision = revision
 		}
-		skill.Revision = revision
-		if !isBuiltin {
+		if !isBuiltin && revisionErr == nil {
 			local, localErr := readListedSkillLocalChanges(filepath.Dir(filepath.Dir(s.Path)), id)
 			if localErr != nil {
 				logsafeWarn("rest: compute skill local changes", "skill", id, "error", localErr)
-				jsonErr(w, http.StatusInternalServerError, "could not read installed skill state")
-				return
+				markSkillUnloadable(&skill, localErr)
+			} else {
+				skill.HasLocalChanges = local
 			}
-			skill.HasLocalChanges = local
+		}
+
+		if revisionErr == nil {
+			a.fillSkillRecords(&skill, filepath.Dir(filepath.Dir(s.Path)), isBuiltin)
+		} else {
+			skill.Category = gen.SkillCategory(skills.CategoryUncategorised)
+		}
+		// C-14 "Page warning" (ruling spec-gaps-1): the size of the skill's
+		// Full block, with the turn's estimator, whatever its level. Absent
+		// when the skill cannot be read.
+		if skill.LoadError == nil {
+			if body, ok := skills.LoadSkillFile(s.Path); ok {
+				tokens := agent.FullSkillBlockTokens(s.ID, body)
+				skill.FullTokens = &tokens
+			}
 		}
 
 		// Version: SKILL.md frontmatter when present, else a neutral default.
@@ -165,7 +195,7 @@ func (a *restAPI) listSkills(w http.ResponseWriter) {
 
 		result = append(result, skill)
 	}
-	jsonOK(w, result)
+	return result
 }
 
 // skillSourceToWire maps a skills-loader source string onto the generated
@@ -413,6 +443,15 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 	if !decodeAndValidate(w, r, "SkillInstallRequest", &req, validateEnabled) {
 		return
 	}
+	review := strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/install/review")
+	if req.Category != nil && !skills.IsSkillCategory(string(*req.Category)) {
+		jsonErr(w, http.StatusBadRequest, skills.UnknownCategoryError(string(*req.Category)).Error())
+		return
+	}
+	if !review && req.ReviewId != nil && strings.TrimSpace(*req.ReviewId) != "" {
+		a.submitReviewedInstall(w, r, req)
+		return
+	}
 	slug := ""
 	if req.Slug != nil {
 		slug = strings.TrimSpace(*req.Slug)
@@ -434,6 +473,9 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 	}
 	if uploadID != "" && req.Version != nil {
 		jsonErr(w, http.StatusBadRequest, "version applies only to slug installs")
+		return
+	}
+	if slug != "" && refuseBuiltinInstall(w, slug) {
 		return
 	}
 
@@ -493,10 +535,10 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 			slug, stageDir, err = skills.StageUploadedSkill(uploadPath, stagingRoot)
 		}
 	}
-	if stageDir != "" {
-		defer os.RemoveAll(stageDir)
-	}
 	if err != nil {
+		if stageDir != "" {
+			_ = os.RemoveAll(stageDir)
+		}
 		logsafeWarn("rest: skill install failed", "slug", slug, "version", version, "error", err)
 		if errors.Is(err, skills.ErrUploadRefused) {
 			// The uploaded file itself is at fault (UAT run 2 R2-2/R2-3):
@@ -507,18 +549,73 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 		jsonServerFailure(w, http.StatusBadGateway, "could not stage skill", err)
 		return
 	}
-
+	// An uploaded skill's name is known only once it is staged.
+	if uploadID != "" && refuseBuiltinInstall(w, slug) {
+		_ = os.RemoveAll(stageDir)
+		return
+	}
+	if refusal := a.stagedInstallRefusal(result, slug, review); refusal != nil {
+		_ = os.RemoveAll(stageDir)
+		jsonErr(w, refusal.status, refusal.text)
+		return
+	}
+	if review {
+		// The staged copy now belongs to the review (C-13).
+		a.stageInstallReview(w, slug, skillsRoot, stageDir, result)
+		return
+	}
+	defer os.RemoveAll(stageDir)
 	a.publishSkillInstall(w, req, slug, skillsRoot, stageDir, result)
 }
 
-// publishSkillInstall retains the moderation check, publication and response
-// after the staging cleanup has been deferred by installSkill.
+// refuseBuiltinInstall answers BUILTIN_NAME_RESERVED (409, §5.6) for an
+// install onto a built-in name and reports whether it did. It runs before the
+// download and before any trust decision (the pipeline's step 0, §7.1): a
+// reserved name never installs, so no review or trust answer applies to it.
+func refuseBuiltinInstall(w http.ResponseWriter, slug string) bool {
+	err := skills.RefuseBuiltinTarget(skills.ChangeRequest{
+		Kind: skills.KindInstall, Slug: slug, Actor: personActor("rest-install"),
+	})
+	if err == nil {
+		return false
+	}
+	writeSkillChangeFailure(w, slug, skills.PublishOutcome{
+		PersistenceStatus: skills.PersistenceNone, ActivationStatus: skills.ActivationNotAttempted,
+	}, err)
+	return true
+}
+
+// publishSkillInstall publishes a staged skill for a direct install and
+// answers the installed skill.
 func (a *restAPI) publishSkillInstall(w http.ResponseWriter, req gen.SkillInstallRequest, slug, skillsRoot, stageDir string, result *skills.InstallResult) {
-	// Surface a moderation block as a hard failure: do not leave a malware-flagged
-	// skill installed.
-	if result != nil && result.IsMalwareBlocked {
-		jsonErr(w, http.StatusForbidden, fmt.Sprintf("skill %q is blocked by registry moderation", slug))
+	skill, publish, err := a.publishStagedSkill(req, slug, skillsRoot, stageDir, result)
+	if err != nil {
+		writeSkillChangeFailure(w, slug, publish, err)
 		return
+	}
+	jsonOK(w, skill)
+}
+
+// installedSkillVersion is the version label of an install result.
+func installedSkillVersion(result *skills.InstallResult) string {
+	if result != nil && result.Version != "" && result.Version != "latest" {
+		return result.Version
+	}
+	return "0.0.0"
+}
+
+// publishStagedSkill publishes a staged skill and stores its category and
+// install-time verification in Omnipus data (C-5). A failed record write
+// is reported on the skill, not hidden: it is installed but listed as
+// uncategorised and unverified.
+func (a *restAPI) publishStagedSkill(req gen.SkillInstallRequest, slug, skillsRoot, stageDir string, result *skills.InstallResult) (gen.Skill, skills.PublishOutcome, error) {
+	requested := ""
+	if req.Category != nil {
+		requested = string(*req.Category)
+	}
+	category, err := skills.InstallCategory(requested, stageDir)
+	if err != nil {
+		return gen.Skill{}, skills.PublishOutcome{Message: err.Error()}, err
 	}
 	expected := ""
 	if req.Revision != nil {
@@ -526,29 +623,33 @@ func (a *restAPI) publishSkillInstall(w http.ResponseWriter, req gen.SkillInstal
 	}
 	replaceLocal := req.ReplaceLocalChanges != nil && *req.ReplaceLocalChanges
 	var publish skills.PublishOutcome
-	var err error
 	if publishRESTSkill != nil {
 		publish, err = publishRESTSkill(skillsRoot, slug, stageDir, expected)
 	} else {
 		slug, publish, err = publishInstall(skillsRoot, slug, stageDir, expected, replaceLocal)
 	}
 	if err != nil {
-		writeSkillChangeFailure(w, slug, publish, err)
-		return
+		return gen.Skill{}, publish, err
 	}
-
-	installedVersion := "0.0.0"
-	if result != nil && result.Version != "" && result.Version != "latest" {
-		installedVersion = result.Version
+	verified := result != nil && result.Verified
+	rec := skills.InstallRecord{Category: category}
+	if verified {
+		rec.VerifiedRevision = publish.Revision
+	}
+	if recErr := skills.WriteInstallRecord(skillsRoot, slug, rec); recErr != nil {
+		logsafeWarn("rest: skill installed but its category and verification were not saved", "slug", slug, "error", recErr)
+		publish.Warning = strings.TrimSpace(publish.Warning + " The category and verification were not saved: " + recErr.Error())
+		category, verified = skills.CategoryUncategorised, false
 	}
 
 	skill := gen.Skill{
 		Id:       slug,
 		Name:     slug,
-		Version:  installedVersion,
+		Version:  installedSkillVersion(result),
 		Status:   gen.SkillStatusActive,
-		Verified: result != nil && result.Verified,
+		Verified: verified,
 		Revision: publish.Revision,
+		Category: gen.SkillCategory(category),
 	}
 	persistence := gen.SkillPersistenceStatus(publish.PersistenceStatus)
 	activation := gen.SkillActivationStatus(publish.ActivationStatus)
@@ -566,5 +667,5 @@ func (a *restAPI) publishSkillInstall(w http.ResponseWriter, req gen.SkillInstal
 	if src, ok := skillSourceToWire("global"); ok {
 		skill.Source = &src
 	}
-	jsonOK(w, skill)
+	return skill, publish, nil
 }

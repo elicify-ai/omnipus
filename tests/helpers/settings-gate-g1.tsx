@@ -75,6 +75,10 @@ export function transportG1() {
     '/security/prompt-guard': { level: 'medium', requires_restart: false },
     '/gateway/god-mode': { enabled: false, persisted: false, available: true, supported: true },
     '/security/exec-proxy-status': { enabled: false, running: false },
+    // Retired with Q-B (CA ruling 2026-11-30): GET /security/skill-trust and
+    // GET /security/tool-policies are removed with the upgrade path (Q39 A);
+    // no G1-gate screen fetches them, so no mock answers them — an unexpected
+    // call now falls through to the helper's 404 "Unexpected G1 transport".
     '/credentials': [], '/storage/stats': { workspace_size_bytes: 10, session_count: 3, memory_entry_count: 5, warnings: [] },
     '/status': { daily_cost: 0, uptime_seconds: 3600 }, '/doctor': null, '/tools': [],
     '/audit-log': { entries: [], chain_status: 'unknown' },

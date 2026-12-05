@@ -78,11 +78,12 @@ func TestWU3ConfigureProviderUnreadableSavedKeyIsReported(t *testing.T) {
 	t.Setenv(ref, "wu3-env-only")
 	// The store loses the selected entry at config publication (a concurrent
 	// removal); the check must say so instead of using the env value.
-	d.SaveConfigLocked = func(c *config.Config) error {
-		if err := d.CredStore.Delete(c.Providers[0].APIKeyRef); err != nil {
-			return err
-		}
-		return config.SaveConfig(d.ConfigPath, c)
+	save := d.UpdateConfigLocked
+	d.UpdateConfigLocked = func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {
+		// A step after the tool's own reference check (its BeforeRename step) and
+		// before the rename: the selected entry is gone when the file is published.
+		lose := config.BeforeRename(func(map[string]any) error { return d.CredStore.Delete(ref) })
+		return save(change, append(append([]config.UpdateOption(nil), opts...), lose)...)
 	}
 	result := systools.NewProviderConfigureTool(d).Execute(context.Background(), map[string]any{
 		"name": "openai", "api_key_ref": ref,

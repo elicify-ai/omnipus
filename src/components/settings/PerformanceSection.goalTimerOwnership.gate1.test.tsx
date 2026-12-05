@@ -70,7 +70,7 @@ const savedFields = {
   max_parallel_agents: 4,
   effective_max_parallel_agents: 4,
   max_parallel_agents_configured: true,
-  tools_on_demand: true,
+  // tools_on_demand left PerformanceSettings with C-22 row 2 (spec line 508).
   goal_max_rounds: 20,
   max_tool_iterations: 1000,
 }
@@ -180,12 +180,14 @@ async function mount() {
 function timerControls() {
   const quiet = screen.getByRole('spinbutton', { name: 'Idle reminder quiet window' }) as HTMLInputElement
   const minutes = screen.getByRole('spinbutton', { name: 'Check-in interval' }) as HTMLInputElement
+  // The Tool loading switch is retired (C-22 row 2, spec line 508; FR-039
+  // line 3134). The group's one remaining switch is the check-in switch —
+  // and there is still NO quiet-off switch.
   const all = screen.getAllByRole('switch')
-  const toolLoading = screen.getByRole('switch', { name: 'Tool loading' })
-  const stalled = all.filter((control) => control !== toolLoading)
-  expect(stalled, 'the check-in switch beside Tool loading (the group holds no other switch)').toHaveLength(1)
-  expect(all).toHaveLength(2) // Tool loading + stalled check-ins; NO quiet-off switch.
-  return { quiet, minutes, stalled: stalled[0] }
+  expect(all, 'after the C-22 row 2 removal the group holds exactly one switch').toHaveLength(1)
+  const stalled = screen.getByRole('switch', { name: 'Stalled-work check-ins' })
+  expect(stalled).toBe(all[0])
+  return { quiet, minutes, stalled }
 }
 
 /** A typed change is a draft on the bar: counted, password-marked, never sent (FR-010, FR-011). */

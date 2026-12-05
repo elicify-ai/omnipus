@@ -207,7 +207,10 @@ func TestWU4B_MCPConfigFailureAfterCardSubmitRetainsValuesWithoutSelection(t *te
 	args["env_refs"] = map[string]any{"TOKEN": ref}
 	before := f.snapshot(t)
 	attempts := 0
-	f.d.SaveConfigLocked = func(*config.Config) error { attempts++; return errors.New("injected config save failure") }
+	f.d.UpdateConfigLocked = func(func(map[string]any) error, ...config.UpdateOption) (config.ConfigWrite, error) {
+		attempts++
+		return config.ConfigWrite{}, errors.New("injected config save failure")
+	}
 	res := tool.Execute(context.Background(), args)
 	assert.Equal(t, 1, attempts, "instrument: valid selection reached the injected config-save failure")
 	f.unchanged(t, before)

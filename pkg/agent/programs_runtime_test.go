@@ -58,6 +58,17 @@ func newProgramsTurnFixtureOwned(t *testing.T, token string, configure func(*con
 		List:     []config.AgentConfig{{ID: "dev", Name: "Dev", Type: config.AgentTypeCustom, Programs: []string{"github"}}, {ID: "mia", Name: "Mia", Type: config.AgentTypeCustom}},
 	}}
 	cfg.Sandbox.ToolPolicies = map[string]string{"bash": "allow", "environment_setup": "allow"}
+	// Skills & Tools C-6, D7 row 18: environment_setup, update_plan and
+	// request_secret start Hidden on a fresh install, and this fixture's
+	// subject is program/plan/s1 provenance, not tool discovery. The fixture
+	// stores the fresh-install levels with those three raised to Full (bash
+	// keeps its Full start), so the offer gate lets the tools under test
+	// through.
+	cfg.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{
+		"environment_setup": config.VisibilityFull,
+		"update_plan":       config.VisibilityFull,
+		"request_secret":    config.VisibilityFull,
+	})
 	// Explicitly allow this fixture's web origin. Default-value behavior is a
 	// different row; neither a withheld origin nor an approval may explain RED.
 	cfg.Programs.WebChatAllowed = true

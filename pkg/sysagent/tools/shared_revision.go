@@ -177,10 +177,6 @@ func mcpServerRevision(cfg *config.Config, name string) string {
 	for _, k := range sortedStringKeys(srv.EnvRefs) {
 		refs = append(refs, k+"="+srv.EnvRefs[k])
 	}
-	var deferred string
-	if srv.Deferred != nil {
-		deferred = fmt.Sprint(*srv.Deferred)
-	}
 	return revisionHash(struct {
 		Name       string   `json:"name"`
 		Transport  string   `json:"transport"`
@@ -192,11 +188,10 @@ func mcpServerRevision(cfg *config.Config, name string) string {
 		EnvNames   []string `json:"env_names,omitempty"`
 		Headers    []string `json:"header_names,omitempty"`
 		EnvFile    string   `json:"env_file,omitempty"`
-		Deferred   string   `json:"deferred,omitempty"`
 	}{
 		Name: name, Transport: mcpEffectiveTransport(srv), Command: srv.Command, Args: srv.Args,
 		URL: srv.URL, Enabled: srv.Enabled, References: refs, EnvNames: sortedStringKeys(srv.Env),
-		Headers: sortedStringKeys(srv.Headers), EnvFile: srv.EnvFile, Deferred: deferred,
+		Headers: sortedStringKeys(srv.Headers), EnvFile: srv.EnvFile,
 	})
 }
 
@@ -238,25 +233,36 @@ func (e *revisionConflictError) Error() string {
 }
 
 // withSharedResourceWrite runs write while holding the gateway config write
-// lock, after checking that the live token of (kind, id) equals expected. The
-// config lock is taken BEFORE write enters the agent-loop lock through
-// WithConfig (FR-085 lock order). A token mismatch returns
-// *revisionConflictError and write never runs. Credential writes that belong
-// to the change must happen inside write, so a refused write stores nothing.
+// lock, taken BEFORE write enters the agent-loop lock through
+// WithConfigOperation (FR-085 lock order). It is split (Skills & Tools C-19,
+// revision 9): only the revision comparison, checkRevision, runs inside the
+// operation's change, on the view decoded from the document read inside the
+// config.json lock, so the token is compared with the version that is
+// written. A token mismatch returns *revisionConflictError and nothing is
+// written. Credential work that belongs to the change goes in a
+// config.BeforeRename step, so a refused write stores nothing.
 //
 // Deps.LockConfigWrites is wired by the gateway to restAPI.configMu; a nil
 // field (unit tests building Deps by hand) adds no outer lock.
-func (d *Deps) withSharedResourceWrite(kind sharedResourceKind, id, expected string, write func() error) error {
+func (d *Deps) withSharedResourceWrite(kind sharedResourceKind, id, expected string, write func(checkRevision func(view *config.Config) error) error) error {
 	unlock := func() {}
 	if d.LockConfigWrites != nil {
 		unlock = d.LockConfigWrites()
 	}
 	defer unlock()
-	current := sharedRevision(d.GetCfg(), kind, id)
-	if current != expected {
-		return &revisionConflictError{Kind: kind, ID: id, Expected: expected, Current: current}
+	check := func(view *config.Config) error {
+		current := sharedRevision(view, kind, id)
+		if current != expected {
+			return &revisionConflictError{Kind: kind, ID: id, Expected: expected, Current: current}
+		}
+		return nil
 	}
-	return write()
+	// The wrapper's early comparison on the live config refuses a stale
+	// plan before any work; the authoritative one runs inside the change.
+	if err := check(d.GetCfg()); err != nil {
+		return err
+	}
+	return write(check)
 }
 
 // expectedRevisionArg reads the required expected_revision argument. A missing

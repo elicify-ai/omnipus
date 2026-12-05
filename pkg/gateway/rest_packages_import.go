@@ -401,6 +401,25 @@ func packageCreateInput(rec *config.AgentConfig, name, soul string) agentCreateI
 		}
 		in.ToolsCfg = &agentCreateToolsCfgInput{BuiltinPolicies: policies}
 	}
+	// Per-skill values of the skills the import keeps (Skills & Tools C-21
+	// row: a package Skill ask or deny arrives here translated by the
+	// mapping); a value for a skill not kept has no skill to apply to.
+	if !rec.IsExternalCLIWorker() && rec.Tools != nil && rec.Tools.Skills != nil && len(rec.Skills) > 0 {
+		kept := make(map[string]struct{}, len(rec.Skills))
+		for _, slug := range rec.Skills {
+			kept[config.NormalizeSkillKey(slug)] = struct{}{}
+		}
+		for k, v := range rec.Tools.Skills.Policies {
+			key := config.NormalizeSkillKey(k)
+			if _, ok := kept[key]; !ok {
+				continue
+			}
+			if in.SkillPolicies == nil {
+				in.SkillPolicies = map[string]config.ToolPolicy{}
+			}
+			in.SkillPolicies[key] = v
+		}
+	}
 	if rec.MaxToolIterations > 0 {
 		n := rec.MaxToolIterations
 		in.MaxToolIterations = &n

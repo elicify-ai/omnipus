@@ -1,4 +1,4 @@
-// Omnipus — manifest classification + builder tests
+// Omnipus — tool surface classification + manifest builder tests
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
@@ -9,90 +9,59 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/elicify-ai/omnipus/pkg/config"
 )
 
-// --- ToolManifestTier classification ---
+// Skills & Tools C-15 deleted the fixed tier lists (fullManifestToolNames,
+// previewedLazyToolNames, ToolManifestTier, ToolManifestVisibility,
+// BuildCompressedManifest, SetPreviewAllLazy): one authority, ToolSurface,
+// answers from the stored levels. A surface with no stored levels answers with
+// the fresh-install starting levels of Dataset D7 row 18, which equal what the
+// old fixed lists said. The tests below keep every rule the spec still states
+// and ask it of ToolSurface; tests of the deleted functions themselves
+// (their sorted/independent-copy contract, their cardinality arithmetic on
+// their own literals) are retired with them.
 
-func TestToolManifestTier_FullSet(t *testing.T) {
-	fullNames := FullManifestToolNames()
-	if len(fullNames) == 0 {
-		t.Fatal("FullManifestToolNames returned empty slice")
-	}
-	for _, n := range fullNames {
-		got := ToolManifestTier(n)
-		if got != ManifestFull {
-			t.Errorf("ToolManifestTier(%q) = %v, want ManifestFull", n, got)
-		}
-	}
-}
+// specLineCap is C-1's cap on the description part of a listed line
+// ("name and the first line of its description (at most 140 characters)").
+const specLineCap = 140
 
-// TestToolManifestTier_FullSetExact pins ADR-090 §5.4's 36 ordinary full
-// definitions. ToolSearch is the 37th upfront name, classified as infra.
-func TestToolManifestTier_FullSetExact(t *testing.T) {
-	specFull := []string{
-		"AskUserQuestion", "Skill", "answer_request", "append_file", "bash", "create_plan",
-		"create_task", "delegate", "edit_file", "execute_plan", "fetch_url",
-		"get_workspace", "goal_claim", "grep", "inspect_session", "library_list",
-		"library_read", "list_agents", "list_directory", "list_jobs", "list_mounts",
-		"list_tasks", "message_parent", "plan_correct", "read_file", "recall_conversation",
-		"recall_memory", "remember", "search_web", "send_file", "send_message",
-		"set_goal", "set_todos", "stop_plan", "update_task", "write_file",
-	}
-	for _, n := range specFull {
-		if ToolManifestTier(n) != ManifestFull {
-			t.Errorf("ToolManifestTier(%q) should be ManifestFull per ADR-071 D3 §4.1", n)
+// --- Fresh-install classification (Dataset D7 row 18) ---
+
+// TestToolSurface_FreshInstall_FullSetExact pins ADR-090 §5.4's 36 ordinary
+// full definitions on a surface with no stored levels. ToolSearch is the 37th
+// upfront name, classified as infra.
+func TestToolSurface_FreshInstall_FullSetExact(t *testing.T) {
+	var fresh ToolSurface
+	for _, n := range adr090FullTools {
+		if got := fresh.TierOf(n); got != ManifestFull {
+			t.Errorf("TierOf(%q) = %v, want ManifestFull per ADR-071 D3 §4.1 / Dataset D7 row 18", n, got)
 		}
-	}
-	// FullManifestToolNames must contain EXACTLY the ADR set — both directions.
-	got := FullManifestToolNames()
-	if len(got) != len(specFull) {
-		t.Fatalf("FullManifestToolNames() len = %d, want %d (got %v)", len(got), len(specFull), got)
-	}
-	wantSet := make(map[string]bool, len(specFull))
-	for _, n := range specFull {
-		wantSet[n] = true
-	}
-	for _, n := range got {
-		if !wantSet[n] {
-			t.Errorf("FullManifestToolNames() contains unexpected name %q not in ADR-090 §5.4", n)
+		if got := fresh.LevelOf(n); got != config.VisibilityFull {
+			t.Errorf("LevelOf(%q) = %q, want %q (Dataset D7 row 18)", n, got, config.VisibilityFull)
 		}
 	}
 	// Retired names must not resolve to anything meaningful — they no longer exist.
 	for _, n := range []string{"hand_off", "return_to_default", "navigate"} {
-		if ToolManifestTier(n) == ManifestFull {
-			t.Errorf("ToolManifestTier(%q) = ManifestFull, but this tool was retired", n)
+		if fresh.TierOf(n) == ManifestFull {
+			t.Errorf("TierOf(%q) = ManifestFull, but this tool was retired", n)
 		}
 	}
 }
 
-func TestIsFullManifestTool(t *testing.T) {
-	for _, n := range FullManifestToolNames() {
-		if !IsFullManifestTool(n) {
-			t.Errorf("IsFullManifestTool(%q) = false, want true", n)
-		}
-	}
-	if IsFullManifestTool("create_agent") {
-		t.Error("IsFullManifestTool(create_agent) = true, want false")
-	}
-	if IsFullManifestTool("ToolSearch") {
-		t.Error("IsFullManifestTool(ToolSearch) = true, want false (it is Infra)")
-	}
-}
-
-func TestToolManifestTier_InfraSet(t *testing.T) {
+func TestToolSurface_FreshInstall_InfraSet(t *testing.T) {
+	var fresh ToolSurface
 	// The unified `ToolSearch` tool is the sole infra tool.
-	infraNames := []string{"ToolSearch"}
-	for _, n := range infraNames {
-		got := ToolManifestTier(n)
-		if got != ManifestInfra {
-			t.Errorf("ToolManifestTier(%q) = %v, want ManifestInfra", n, got)
+	for _, n := range []string{"ToolSearch"} {
+		if got := fresh.TierOf(n); got != ManifestInfra {
+			t.Errorf("TierOf(%q) = %v, want ManifestInfra", n, got)
 		}
 	}
 	// Old standalone names must be ManifestLazy (no longer infra).
 	for _, n := range []string{"search_tools_bm25", "search_tools_regex"} {
-		got := ToolManifestTier(n)
-		if got != ManifestLazy {
-			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy (no longer infra)", n, got)
+		if got := fresh.TierOf(n); got != ManifestLazy {
+			t.Errorf("TierOf(%q) = %v, want ManifestLazy (no longer infra)", n, got)
 		}
 	}
 }
@@ -119,8 +88,11 @@ func TestInfraManifestToolNames_ContainsRenamedTool(t *testing.T) {
 	}
 }
 
-func TestToolManifestTier_LazySet(t *testing.T) {
-	// ADR-090 leaves specialist and administrative operations deferred.
+// TestToolSurface_FreshInstall_LazySet: specialist and administrative
+// operations start Hidden (ADR-090 leaves them deferred; Dataset D7 row 18):
+// lazy, not listed in the "More tools" block, findable through ToolSearch.
+func TestToolSurface_FreshInstall_LazySet(t *testing.T) {
+	var fresh ToolSurface
 	lazySample := []string{
 		"create_agent",
 		"browser_navigate",
@@ -131,35 +103,23 @@ func TestToolManifestTier_LazySet(t *testing.T) {
 		"configure_provider",
 	}
 	for _, n := range lazySample {
-		got := ToolManifestTier(n)
-		if got != ManifestLazy {
-			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy", n, got)
+		if got := fresh.TierOf(n); got != ManifestLazy {
+			t.Errorf("TierOf(%q) = %v, want ManifestLazy", n, got)
+		}
+		if got := fresh.LevelOf(n); got != config.VisibilityHidden {
+			t.Errorf("LevelOf(%q) = %q, want %q (Dataset D7 row 18)", n, got, config.VisibilityHidden)
+		}
+		plan := fresh.Plan(n, "A description.", false)
+		if plan.InRequest || plan.ManifestLine != "" || !plan.Searchable {
+			t.Errorf("Plan(%q) = %+v, want no definition, no manifest line, findable through ToolSearch", n, plan)
+		}
+		if !fresh.Searchable(n) {
+			t.Errorf("Searchable(%q) = false, want true (every tool below full is findable, C-15)", n)
 		}
 	}
 }
 
-func TestFullManifestToolNames_Sorted(t *testing.T) {
-	names := FullManifestToolNames()
-	for i := 1; i < len(names); i++ {
-		if names[i] < names[i-1] {
-			t.Errorf("FullManifestToolNames not sorted at index %d: %q > %q", i, names[i-1], names[i])
-		}
-	}
-}
-
-func TestFullManifestToolNames_IndependentCopy(t *testing.T) {
-	a := FullManifestToolNames()
-	b := FullManifestToolNames()
-	// Mutating the first result must not affect the second.
-	if len(a) > 0 {
-		a[0] = "__mutated__"
-	}
-	if len(b) > 0 && b[0] == "__mutated__" {
-		t.Error("FullManifestToolNames returned the same slice twice (not independent copy)")
-	}
-}
-
-// --- BuildCompressedManifest ---
+// --- ToolSurface.BuildManifest ---
 
 // fakeManifestTool is a minimal Tool implementation for manifest builder tests.
 type fakeManifestTool struct {
@@ -181,55 +141,59 @@ func (f *fakeManifestTool) Execute(_ context.Context, _ map[string]any) *ToolRes
 	return NewToolResult("ok")
 }
 
-// withPreviewAllLazy sets the ADR-071 §4.3.1(b) revert flag for the duration
-// of a test and restores it afterward. Several pre-existing tests here use
-// synthetic tool names (e.g. "z_agents_tool", "long_tool") to exercise
-// BuildCompressedManifest's generic rendering mechanics — grouping, sorting,
-// truncation — independent of which ADR-071 D3 tier a real tool name belongs
-// to. Since those synthetic names default to ManifestSearchOnly (invisible)
-// under the three-tier split, this restores the pre-D3 "every lazy tool is
-// previewed" behavior so the mechanics under test are exercised exactly as
-// they were before D3, without hardcoding a real Tier 2 name that could
-// itself drift.
-func withPreviewAllLazy(t *testing.T) {
-	t.Helper()
-	SetPreviewAllLazy(true)
-	t.Cleanup(func() { SetPreviewAllLazy(false) })
+// listedSurface returns a surface whose stored levels list every named tool at
+// name_and_description. The tests below exercise the manifest block's
+// mechanics (grouping, sorting, cutting) with synthetic tool names; on a
+// surface that holds levels, a name with no stored level resolves Hidden (an
+// unlisted tool), so each name the block must show is given its level here.
+func listedSurface(names ...string) ToolSurface {
+	levels := make(map[string]string, len(names))
+	for _, n := range names {
+		levels[n] = config.VisibilityNameAndDescription
+	}
+	return ToolSurface{Levels: levels}
 }
 
-func TestBuildCompressedManifest_Basic(t *testing.T) {
-	withPreviewAllLazy(t)
+func TestBuildManifest_Basic(t *testing.T) {
+	surface := listedSurface("create_agent", "update_agent", "browser_navigate")
+	surface.Levels["read_file"] = config.VisibilityFull
 	toolList := []Tool{
-		// lazy tools in two categories
+		// listed tools in two categories
 		&fakeManifestTool{name: "create_agent", desc: "Create a new agent.", cat: CategoryAgents},
 		&fakeManifestTool{name: "update_agent", desc: "Update an agent.", cat: CategoryAgents},
 		&fakeManifestTool{name: "browser_navigate", desc: "Navigate to a URL.", cat: CategoryBrowser},
 		// full tool — must be excluded
 		&fakeManifestTool{name: "read_file", desc: "Read a file.", cat: CategoryFilesystem},
+		// hidden tool — must be excluded
+		&fakeManifestTool{name: "send_email", desc: "Send an email.", cat: CategoryAgents},
 		// infra tool — must be excluded
 		&fakeManifestTool{name: "ToolSearch", desc: "Discover and load tools.", cat: CategoryToolDiscovery},
 	}
 
-	got := BuildCompressedManifest(toolList, nil)
+	got := surface.BuildManifest(toolList, nil)
 
 	if got == "" {
-		t.Fatal("BuildCompressedManifest returned empty string, expected manifest content")
+		t.Fatal("BuildManifest returned empty string, expected manifest content")
 	}
 	if !strings.Contains(got, "# More tools") {
 		t.Error("manifest missing '# More tools' header")
 	}
-	if !strings.Contains(got, "create_agent") {
-		t.Error("manifest missing create_agent")
+	// S-38: a tool at name_and_description is listed as "<name> — <first line of its description>".
+	for _, want := range []string{
+		"create_agent — Create a new agent.",
+		"update_agent — Update an agent.",
+		"browser_navigate — Navigate to a URL.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("manifest missing line %q; got:\n%s", want, got)
+		}
 	}
-	if !strings.Contains(got, "update_agent") {
-		t.Error("manifest missing update_agent")
-	}
-	if !strings.Contains(got, "browser_navigate") {
-		t.Error("manifest missing browser_navigate")
-	}
-	// Full and infra tools must not appear as manifest ENTRIES (indented bullet lines).
+	// Full, hidden and infra tools must not appear as manifest ENTRIES (indented bullet lines).
 	if strings.Contains(got, "  - read_file") {
-		t.Error("manifest must NOT contain full-tier tool read_file as an entry")
+		t.Error("manifest must NOT contain full-level tool read_file as an entry")
+	}
+	if strings.Contains(got, "  - send_email") {
+		t.Error("manifest must NOT contain hidden tool send_email as an entry")
 	}
 	if strings.Contains(got, "  - ToolSearch") {
 		t.Error("manifest must NOT contain infra tool 'ToolSearch' as an entry")
@@ -246,14 +210,29 @@ func TestBuildCompressedManifest_Basic(t *testing.T) {
 	}
 }
 
-func TestBuildCompressedManifest_ExcludesLoaded(t *testing.T) {
-	withPreviewAllLazy(t)
+// TestBuildManifest_NameOnlyListsTheNameAlone is Dataset D2 row 4 at the
+// builder: a tool at name_only is listed by name, with no description.
+func TestBuildManifest_NameOnlyListsTheNameAlone(t *testing.T) {
+	surface := ToolSurface{Levels: map[string]string{"create_agent": config.VisibilityNameOnly}}
+	got := surface.BuildManifest([]Tool{
+		&fakeManifestTool{name: "create_agent", desc: "Create a new agent.", cat: CategoryAgents},
+	}, nil)
+	if !strings.Contains(got, "  - create_agent\n") {
+		t.Errorf("a name_only tool must be listed by its name alone; got:\n%s", got)
+	}
+	if strings.Contains(got, "Create a new agent.") {
+		t.Errorf("a name_only tool must carry no description; got:\n%s", got)
+	}
+}
+
+func TestBuildManifest_ExcludesLoaded(t *testing.T) {
+	surface := listedSurface("create_agent", "update_agent")
 	toolList := []Tool{
 		&fakeManifestTool{name: "create_agent", desc: "Create a new agent.", cat: CategoryAgents},
 		&fakeManifestTool{name: "update_agent", desc: "Update agent.", cat: CategoryAgents},
 	}
 	loaded := map[string]bool{"create_agent": true}
-	got := BuildCompressedManifest(toolList, loaded)
+	got := surface.BuildManifest(toolList, loaded)
 
 	if strings.Contains(got, "create_agent") {
 		t.Error("manifest must not include already-loaded tool create_agent")
@@ -263,36 +242,39 @@ func TestBuildCompressedManifest_ExcludesLoaded(t *testing.T) {
 	}
 }
 
-func TestBuildCompressedManifest_EmptyWhenAllExcluded(t *testing.T) {
-	// Only full and infra tools — manifest must be empty.
+func TestBuildManifest_EmptyWhenAllExcluded(t *testing.T) {
+	// Only full, hidden and infra tools — the manifest must be empty. On a
+	// fresh-install surface read_file starts Full and create_agent starts
+	// Hidden (Dataset D7 row 18).
 	toolList := []Tool{
 		&fakeManifestTool{name: "read_file", desc: "Read.", cat: CategoryFilesystem},
+		&fakeManifestTool{name: "create_agent", desc: "Create.", cat: CategoryAgents},
 		&fakeManifestTool{name: "ToolSearch", desc: "Discover and load tools.", cat: CategoryToolDiscovery},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := (ToolSurface{}).BuildManifest(toolList, nil)
 	if got != "" {
-		t.Errorf("BuildCompressedManifest should return empty string when no lazy tools remain, got: %q", got)
+		t.Errorf("BuildManifest should return empty string when no listed tools remain, got: %q", got)
 	}
 }
 
-func TestBuildCompressedManifest_EmptyInput(t *testing.T) {
-	got := BuildCompressedManifest(nil, nil)
+func TestBuildManifest_EmptyInput(t *testing.T) {
+	got := (ToolSurface{}).BuildManifest(nil, nil)
 	if got != "" {
-		t.Errorf("BuildCompressedManifest(nil, nil) should return \"\", got %q", got)
+		t.Errorf("BuildManifest(nil, nil) should return \"\", got %q", got)
 	}
-	got = BuildCompressedManifest([]Tool{}, map[string]bool{})
+	got = (ToolSurface{}).BuildManifest([]Tool{}, map[string]bool{})
 	if got != "" {
-		t.Errorf("BuildCompressedManifest([], {}) should return \"\", got %q", got)
+		t.Errorf("BuildManifest([], {}) should return \"\", got %q", got)
 	}
 }
 
-func TestBuildCompressedManifest_GroupsByCategory(t *testing.T) {
-	withPreviewAllLazy(t)
+func TestBuildManifest_GroupsByCategory(t *testing.T) {
+	surface := listedSurface("z_agents_tool", "a_browser_tool")
 	toolList := []Tool{
 		&fakeManifestTool{name: "z_agents_tool", desc: "Agents desc.", cat: CategoryAgents},
 		&fakeManifestTool{name: "a_browser_tool", desc: "Browser desc.", cat: CategoryBrowser},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := surface.BuildManifest(toolList, nil)
 
 	agentsIdx := strings.Index(got, "## agents")
 	browserIdx := strings.Index(got, "## browser")
@@ -308,14 +290,14 @@ func TestBuildCompressedManifest_GroupsByCategory(t *testing.T) {
 	}
 }
 
-func TestBuildCompressedManifest_SortedNamesWithinCategory(t *testing.T) {
-	withPreviewAllLazy(t)
+func TestBuildManifest_SortedNamesWithinCategory(t *testing.T) {
+	surface := listedSurface("z_tool", "a_tool", "m_tool")
 	toolList := []Tool{
 		&fakeManifestTool{name: "z_tool", desc: "Z tool.", cat: CategoryAgents},
 		&fakeManifestTool{name: "a_tool", desc: "A tool.", cat: CategoryAgents},
 		&fakeManifestTool{name: "m_tool", desc: "M tool.", cat: CategoryAgents},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := surface.BuildManifest(toolList, nil)
 
 	aIdx := strings.Index(got, "a_tool")
 	mIdx := strings.Index(got, "m_tool")
@@ -328,8 +310,8 @@ func TestBuildCompressedManifest_SortedNamesWithinCategory(t *testing.T) {
 	}
 }
 
-func TestBuildCompressedManifest_TruncatesMultiLineDescription(t *testing.T) {
-	withPreviewAllLazy(t)
+func TestBuildManifest_TruncatesMultiLineDescription(t *testing.T) {
+	surface := listedSurface("multi_line_tool")
 	toolList := []Tool{
 		&fakeManifestTool{
 			name: "multi_line_tool",
@@ -337,7 +319,7 @@ func TestBuildCompressedManifest_TruncatesMultiLineDescription(t *testing.T) {
 			cat:  CategoryAgents,
 		},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := surface.BuildManifest(toolList, nil)
 
 	if strings.Contains(got, "second line must NOT appear") {
 		t.Error("manifest must truncate multi-line description to first line only")
@@ -347,33 +329,38 @@ func TestBuildCompressedManifest_TruncatesMultiLineDescription(t *testing.T) {
 	}
 }
 
-func TestBuildCompressedManifest_TruncatesLongDescription(t *testing.T) {
-	withPreviewAllLazy(t)
+// TestBuildManifest_TruncatesLongDescription is Dataset D2 row 2 at the
+// builder: a 200-character description is cut at the 140-character cap (C-1).
+// The spec does not say whether a truncation marker counts inside the 140
+// (open question Q-CUT in the Part U report), so the test accepts a cut at 140
+// characters or at 137 plus a 3-character marker, with or without the marker,
+// and rejects anything else: no cut at all, a cut far too early, or a cut far
+// too late.
+func TestBuildManifest_TruncatesLongDescription(t *testing.T) {
 	long := strings.Repeat("x", 200)
+	surface := listedSurface("long_tool")
 	toolList := []Tool{
 		&fakeManifestTool{name: "long_tool", desc: long, cat: CategoryAgents},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := surface.BuildManifest(toolList, nil)
 
 	// Find the entry line.
 	for _, line := range strings.Split(got, "\n") {
 		if strings.Contains(line, "long_tool") {
-			// The description portion (after " — ") should be at most
-			// maxManifestLineLen RUNES (not bytes — the truncation marker is a
-			// multi-byte "…", so a byte-length check would spuriously fail).
 			parts := strings.SplitN(line, " — ", 2)
 			if len(parts) != 2 {
 				t.Fatalf("could not split entry line on \" — \": %q", line)
 			}
-			if runeLen := utf8.RuneCountInString(parts[1]); runeLen > maxManifestLineLen {
-				t.Errorf("description not truncated: rune len=%d > maxManifestLineLen=%d", runeLen, maxManifestLineLen)
+			desc := parts[1]
+			if !strings.HasPrefix(desc, strings.Repeat("x", specLineCap-3)) {
+				t.Errorf("description cut too early: want at least %d leading characters, got %q", specLineCap-3, desc)
 			}
-			if !strings.HasSuffix(parts[1], "...") {
-				t.Errorf("truncated description missing truncation marker \"...\": %q", parts[1])
+			if strings.Contains(desc, strings.Repeat("x", specLineCap+1)) {
+				t.Errorf("description not cut at the %d-character cap: %q", specLineCap, desc)
 			}
 			// The original 200 'x' characters must not appear unbroken — proves
-			// the text was actually cut, not just marker-appended.
-			if strings.Contains(parts[1], long) {
+			// the text was actually cut.
+			if strings.Contains(desc, long) {
 				t.Error("description was not truncated at all (full 200-char string present)")
 			}
 			return
@@ -382,14 +369,13 @@ func TestBuildCompressedManifest_TruncatesLongDescription(t *testing.T) {
 	t.Error("long_tool not found in manifest")
 }
 
-// TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune proves the
-// UTF-8 safety half of the manifest-preview truncation fix: a description
-// whose maxManifestLineLen-th rune boundary falls inside a multi-byte
-// character (an em-dash, common in this codebase's descriptions) must not be
-// cut mid-codepoint. A raw byte slice (the pre-fix behavior) would produce
-// invalid UTF-8 here.
-func TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune(t *testing.T) {
-	withPreviewAllLazy(t)
+// TestBuildManifest_TruncationDoesNotSplitMultiByteRune proves the UTF-8
+// safety half of the listed-line cut: a description whose 140th character
+// boundary falls inside a multi-byte character (an em-dash, common in this
+// codebase's descriptions) must not be cut mid-codepoint. A raw byte slice
+// would produce invalid UTF-8 here.
+func TestBuildManifest_TruncationDoesNotSplitMultiByteRune(t *testing.T) {
+	surface := listedSurface("utf8_tool")
 	// 139 ASCII runes + an em-dash at rune index 139 (0-based), then more
 	// ASCII text — the em-dash straddles byte offset 139 (a 3-byte UTF-8
 	// sequence), which is exactly where a byte-slice[:140] would cut it.
@@ -397,10 +383,10 @@ func TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune(t *testing.
 	toolList := []Tool{
 		&fakeManifestTool{name: "utf8_tool", desc: desc, cat: CategoryAgents},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := surface.BuildManifest(toolList, nil)
 
 	if !utf8.ValidString(got) {
-		t.Fatal("BuildCompressedManifest produced invalid UTF-8")
+		t.Fatal("BuildManifest produced invalid UTF-8")
 	}
 	for _, line := range strings.Split(got, "\n") {
 		if strings.Contains(line, "utf8_tool") {
@@ -417,88 +403,98 @@ func TestBuildCompressedManifest_TruncationDoesNotSplitMultiByteRune(t *testing.
 	t.Error("utf8_tool not found in manifest")
 }
 
-// TestVisibility_PreviewedDescriptionsFitWithoutTruncation is the contract
-// this fix places on description authors (per the manifest-preview
-// truncation fix): every Tier-2 (previewed) tool's Description() first line
-// (the text up to the first '\n', or the whole string if there is none) must
-// fit within maxManifestLineLen runes WITHOUT truncation. A tool that fails
-// this must be given a short, self-contained opening line (with the fuller
-// detail moved after a '\n') rather than relying on the manifest builder to
-// silently cut it.
-func TestVisibility_PreviewedDescriptionsFitWithoutTruncation(t *testing.T) {
-	byName := make(map[string]Tool, len(GeneralBuiltinMetadata()))
+// TestVisibility_StartingListedDescriptionsFitWithoutTruncation is the
+// contract the cut places on description authors: every tool that STARTS at
+// name_and_description on a fresh install (Dataset D7 row 2: serve_web) has a
+// Description() first line (the text up to the first '\n', or the whole
+// string if there is none) that fits within the 140-character cap WITHOUT
+// being cut. A tool that fails this must be given a short, self-contained
+// opening line (with the fuller detail moved after a '\n') rather than relying
+// on the builder to cut it.
+func TestVisibility_StartingListedDescriptionsFitWithoutTruncation(t *testing.T) {
+	var fresh ToolSurface
+	checked := 0
 	for _, tool := range GeneralBuiltinMetadata() {
-		byName[tool.Name()] = tool
-	}
-	for _, name := range PreviewedLazyToolNames() {
-		tool, ok := byName[name]
-		if !ok {
-			// ScopeCore tools (e.g. get_workspace) aren't in the general
-			// builtin catalog — covered separately by
-			// TestManifestNamesResolveInCatalog's scopeCoreFullTierTools
-			// exemption. Skip here; nothing to check without an instance.
+		name := tool.Name()
+		if fresh.LevelOf(name) != config.VisibilityNameAndDescription {
 			continue
 		}
+		checked++
 		raw := tool.Description()
 		line := raw
 		if idx := strings.IndexByte(raw, '\n'); idx >= 0 {
 			line = raw[:idx]
 		}
 		line = strings.TrimSpace(line)
-		if n := utf8.RuneCountInString(line); n > maxManifestLineLen {
+		if n := utf8.RuneCountInString(line); n > specLineCap {
 			t.Errorf(
-				"previewed tool %q Description() first line is %d runes (> %d) and will be silently truncated in the manifest preview; give it a short, self-contained opening line: %q",
-				name, n, maxManifestLineLen, line,
+				"tool %q starts at name_and_description and its Description() first line is %d runes (> %d), so it is cut in the manifest; give it a short, self-contained opening line: %q",
+				name, n, specLineCap, line,
 			)
 		}
 	}
+	// The instrument must be able to see something: D7 row 2 says serve_web
+	// starts at name_and_description and the general catalog carries it.
+	if checked == 0 {
+		t.Fatal("no catalog tool starts at name_and_description, so this check inspected nothing (Dataset D7 row 2 names serve_web)")
+	}
 }
 
-func TestBuildCompressedManifest_Deterministic(t *testing.T) {
-	// Same input produces the same output on repeated calls.
+func TestBuildManifest_Deterministic(t *testing.T) {
+	// Same input produces the same output on repeated calls. The surface lists
+	// all three names, so the output is not the empty string both times.
+	surface := listedSurface("b_tool", "a_tool", "c_tool")
 	toolList := []Tool{
 		&fakeManifestTool{name: "b_tool", desc: "B.", cat: CategoryBrowser},
 		&fakeManifestTool{name: "a_tool", desc: "A.", cat: CategoryAgents},
 		&fakeManifestTool{name: "c_tool", desc: "C.", cat: CategoryAgents},
 	}
-	first := BuildCompressedManifest(toolList, nil)
-	second := BuildCompressedManifest(toolList, nil)
+	first := surface.BuildManifest(toolList, nil)
+	second := surface.BuildManifest(toolList, nil)
+	if first == "" {
+		t.Fatal("control: the manifest of three listed tools must not be empty")
+	}
 	if first != second {
-		t.Errorf("BuildCompressedManifest is not deterministic:\nfirst:  %q\nsecond: %q", first, second)
+		t.Errorf("BuildManifest is not deterministic:\nfirst:  %q\nsecond: %q", first, second)
 	}
 }
 
-func TestBuildCompressedManifest_AllLoadedReturnsEmpty(t *testing.T) {
+func TestBuildManifest_AllLoadedReturnsEmpty(t *testing.T) {
+	surface := listedSurface("create_agent", "list_agents")
 	toolList := []Tool{
 		&fakeManifestTool{name: "create_agent", desc: "Create.", cat: CategoryAgents},
 		&fakeManifestTool{name: "list_agents", desc: "List.", cat: CategoryAgents},
 	}
+	// Control: with nothing loaded both tools are listed, so the empty result
+	// below is caused by the loaded set and nothing else.
+	if surface.BuildManifest(toolList, nil) == "" {
+		t.Fatal("control: both tools are listed when nothing is loaded")
+	}
 	loaded := map[string]bool{"create_agent": true, "list_agents": true}
-	got := BuildCompressedManifest(toolList, loaded)
+	got := surface.BuildManifest(toolList, loaded)
 	if got != "" {
 		t.Errorf("all tools loaded: expected empty manifest, got %q", got)
 	}
 }
 
-// scopeCoreFullTierTools is the set of tools (originally all Full-tier, hence
-// the name predating ADR-071 D3 — now also covering ScopeCore Tier 2 names)
-// that are ScopeCore sysagent tools registered per-agent via the sysagent
-// layer (pkg/sysagent/tools/), NOT via GeneralBuiltinMetadata(). They are
-// absent from the general builtin catalog by design — the catalog is a
-// general-purpose capability reference; ScopeCore tools are wired into the
-// agent loop via registerCoreAgentSysTools and related helpers. Listing them
-// here keeps TestManifestNamesResolveInCatalog honest about the distinction
-// without requiring a circular import from pkg/tools → pkg/sysagent.
+// scopeCoreFullTierTools is the set of tools that are ScopeCore sysagent tools
+// registered per-agent via the sysagent layer (pkg/sysagent/tools/), NOT via
+// GeneralBuiltinMetadata(). They are absent from the general builtin catalog
+// by design — the catalog is a general-purpose capability reference; ScopeCore
+// tools are wired into the agent loop via registerCoreAgentSysTools and
+// related helpers. Listing them here keeps TestManifestNamesResolveInCatalog
+// honest about the distinction without requiring a circular import from
+// pkg/tools → pkg/sysagent.
 var scopeCoreFullTierTools = map[string]bool{
 	"get_workspace": true,
 	"grep":          true,
 }
 
 // TestManifestNamesResolveInCatalog guards against the silent-rename class of
-// regression (the §7 tool-rename bug): if a full- or infra-tier tool is renamed
-// without updating the manifest name maps, ToolManifestTier silently demotes it
-// to lazy (full tools) or breaks force-include (infra tools). This test fails
-// loudly when a manifest name no longer corresponds to a registered builtin.
+// regression (the §7 tool-rename bug): if a tool of the 36-tool oracle, or the
+// infra tool, is renamed in the catalog without updating the starting levels,
+// the renamed tool silently starts Hidden. This test fails loudly when an
+// oracle name no longer corresponds to a registered builtin.
 //
 // ScopeCore tools (e.g. get_workspace) are exempt from the GeneralBuiltinMetadata
 // check because they are registered via the sysagent layer, not the general
@@ -508,15 +504,14 @@ func TestManifestNamesResolveInCatalog(t *testing.T) {
 	for _, tool := range GeneralBuiltinMetadata() {
 		present[tool.Name()] = true
 	}
-	for _, name := range FullManifestToolNames() {
+	for _, name := range adr090FullTools {
 		if scopeCoreFullTierTools[name] {
 			// ScopeCore tool registered via sysagent layer, not GeneralBuiltinMetadata.
-			// Verify it is listed in scopeCoreFullTierTools to keep the exemption explicit.
 			continue
 		}
 		if !present[name] {
 			t.Errorf(
-				"full-tier manifest tool %q is not a registered builtin (renamed or removed?) — update fullManifestToolNames or add to scopeCoreFullTierTools if it is a ScopeCore sysagent tool",
+				"full-level starting tool %q is not a registered builtin (renamed or removed?) — update the starting levels in pkg/config/tool_visibility.go or add to scopeCoreFullTierTools if it is a ScopeCore sysagent tool",
 				name,
 			)
 		}
@@ -524,50 +519,39 @@ func TestManifestNamesResolveInCatalog(t *testing.T) {
 	for _, name := range InfraManifestToolNames() {
 		if !present[name] {
 			t.Errorf(
-				"infra-tier manifest tool %q is not a registered builtin (renamed or removed?) — update infraManifestToolNames",
+				"infra-tier tool %q is not a registered builtin (renamed or removed?) — update infraManifestToolNames",
 				name,
 			)
 		}
 	}
-	// ADR-071 D3: the same silent-rename hazard applies to the previewed
-	// (Tier 2) set — get_workspace is exempt for the same ScopeCore reason as above.
-	for _, name := range PreviewedLazyToolNames() {
-		if scopeCoreFullTierTools[name] {
-			continue
-		}
-		if !present[name] {
-			t.Errorf(
-				"previewed-tier manifest tool %q is not a registered builtin (renamed or removed?) — update previewedLazyToolNames or add to scopeCoreFullTierTools if it is a ScopeCore sysagent tool",
-				name,
-			)
-		}
+	// ADR-071 D3: the same silent-rename hazard applies to the one tool that
+	// starts listed (Dataset D7 row 2: serve_web).
+	if !present["serve_web"] {
+		t.Error("serve_web (the one tool that starts at name_and_description) is not a registered builtin (renamed or removed?) — update nameAndDescriptionStartingTools in pkg/config/tool_visibility.go")
 	}
 }
 
-// TestManifestTier_PromotedTools_C2 preserves the former everyday-tool
-// regression coverage under ADR-090: all surviving members are now upfront.
-func TestManifestTier_PromotedTools_C2(t *testing.T) {
+// TestToolSurface_PromotedTools_C2 preserves the former everyday-tool
+// regression coverage under ADR-090: all surviving members start Full.
+func TestToolSurface_PromotedTools_C2(t *testing.T) {
+	var fresh ToolSurface
 	for _, name := range []string{"bash", "create_task", "update_task", "list_tasks"} {
-		if got := ToolManifestTier(name); got != ManifestFull {
-			t.Errorf("ADR-090: ToolManifestTier(%q) = %v, want ManifestFull", name, got)
+		if got := fresh.TierOf(name); got != ManifestFull {
+			t.Errorf("ADR-090: TierOf(%q) = %v, want ManifestFull", name, got)
 		}
-		if !IsFullManifestTool(name) {
-			t.Errorf("ADR-090: IsFullManifestTool(%q) = false, want true", name)
+		if got := fresh.LevelOf(name); got != config.VisibilityFull {
+			t.Errorf("ADR-090: LevelOf(%q) = %q, want %q", name, got, config.VisibilityFull)
 		}
 	}
 
 	// The infra loader must be ManifestInfra (not Full, not Lazy).
-	got := ToolManifestTier("ToolSearch")
-	if got != ManifestInfra {
-		t.Errorf("C2: ToolManifestTier(\"ToolSearch\") = %v, want ManifestInfra", got)
-	}
-	if IsFullManifestTool("ToolSearch") {
-		t.Error("C2: IsFullManifestTool(\"ToolSearch\") = true, want false (it is ManifestInfra, not Full)")
+	if got := fresh.TierOf("ToolSearch"); got != ManifestInfra {
+		t.Errorf("C2: TierOf(\"ToolSearch\") = %v, want ManifestInfra", got)
 	}
 
 	for _, name := range []string{"bash", "create_task", "update_task", "list_tasks"} {
-		if ToolManifestTier(name) == ManifestInfra {
-			t.Errorf("C2: ToolManifestTier(%q) = ManifestInfra, want otherwise", name)
+		if fresh.TierOf(name) == ManifestInfra {
+			t.Errorf("C2: TierOf(%q) = ManifestInfra, want otherwise", name)
 		}
 	}
 }
@@ -585,126 +569,55 @@ func TestInfraManifestToolNames_Set(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("InfraManifestToolNames()[%d] = %q, want %q", i, got[i], want[i])
 		}
-		if ToolManifestTier(got[i]) != ManifestInfra {
-			t.Errorf("ToolManifestTier(%q) != ManifestInfra", got[i])
+		if (ToolSurface{}).TierOf(got[i]) != ManifestInfra {
+			t.Errorf("TierOf(%q) != ManifestInfra", got[i])
 		}
 	}
 }
 
-// ── ADR-071 D3 drift tests ──────────────────────────────────────────────────
+// ── Starting-level drift tests ──────────────────────────────────────────────
 //
-// These four tests pin the exact Tier 1/2/3 membership so any future silent
-// change — a tool added without a recorded exposure level, a name moved
-// between tiers without a deliberate decision — is caught at build time
-// (FR-034). Per the spec's "Tier membership: one source of truth" rule, the
-// literal name lists below are transcribed from ADR-071 §4.1, never
-// re-derived from a count.
+// These tests pin the exact starting levels so any future silent change — a
+// tool added without a recorded level, a name moved between levels without a
+// deliberate decision — is caught at build time (FR-034). The literal name
+// lists are transcribed from ADR-071 §4.1 and Dataset D7, never re-derived
+// from a count.
 
-// tier3SearchOnlyToolNames was ADR-071 §4.1’s literal Tier 3 list, transcribed
-// verbatim; removed as unused — no live reference remains (search-only tools
-// resolve to ManifestSearchOnly by DEFAULT per ADR-071 §4.4, everything lazy
-// that isn’t in previewedLazyToolNames, not by membership in an explicit set).
-
-// TestVisibility_TierArithmetic pins ADR-090's 36 full + 1 preview + 1 infra
-// cardinalities and their disjointness (answer_request joined the full set: an
-// agent told to answer a request with it must be able to call it without a
-// ToolSearch round trip). Deferred tools remain lazy/search-only.
-// (U8 / DEL-07 / DEL-21 deleted switch_agent, dropping the full set from 36 to
-// 35 and the union from 38 to 37.)
-// navigate's retirement dropped the previewed set from 8 to 7, and
-// write_agent_metadata's retirement dropped the search-only set from 63 to
-// 62, and ADR-075 D2 raised it from 62 to 68 (five interaction/snapshot
-// verbs plus browser_handle_dialog), and the ADR-071 amendment of 2026-09-14
-// moved create_plan and execute_plan from search-only to previewed (7 -> 9,
-// 68 -> 66, total unchanged) — "The
-// always-listed set MUST contain exactly 17 names, the previewed set exactly
-// 9, the search-only set exactly 66, and the infrastructure set exactly 1"). Counts
-// alone are NOT verification (two different 6-out/5-in vs 3-out/2-in diffs
-// both land on 17) — this test additionally proves the four sets are
-// pairwise disjoint and that every Tier 3 name resolves to ManifestLazy +
-// ManifestSearchOnly (never ManifestPreviewed, never present in
-// fullManifestToolNames).
-func TestVisibility_TierArithmetic(t *testing.T) {
-	full := FullManifestToolNames()
-	previewed := PreviewedLazyToolNames()
-	infra := InfraManifestToolNames()
-
-	if len(full) != 36 {
-		t.Errorf("len(FullManifestToolNames()) = %d, want 36; got %v", len(full), full)
-	}
-	if len(previewed) != 1 {
-		t.Errorf("len(PreviewedLazyToolNames()) = %d, want 1; got %v", len(previewed), previewed)
-	}
-	if len(infra) != 1 {
-		t.Errorf("len(InfraManifestToolNames()) = %d, want 1; got %v", len(infra), infra)
-	}
-	seen := make(map[string]string, 38)
-	record := func(setName string, names []string) {
-		for _, n := range names {
-			if prior, ok := seen[n]; ok {
-				t.Errorf("name %q appears in both %q and %q — the four sets must be pairwise disjoint", n, prior, setName)
-				continue
-			}
-			seen[n] = setName
+// TestToolSurface_FreshInstall_ListedSetIsServeWebOnly: of every tool in the
+// catalog, exactly serve_web starts listed (Dataset D7 row 2). Originally 8
+// previewed names; navigate was retired outright, the ADR-071 amendment of
+// 2026-09-14 moved create_plan and execute_plan in, and ADR-090 then moved the
+// plan tools to the full set, leaving serve_web alone.
+func TestToolSurface_FreshInstall_ListedSetIsServeWebOnly(t *testing.T) {
+	var fresh ToolSurface
+	var got []string
+	for _, tool := range GeneralBuiltinMetadata() {
+		if fresh.LevelOf(tool.Name()) == config.VisibilityNameAndDescription {
+			got = append(got, tool.Name())
 		}
 	}
-	record("full", full)
-	record("previewed", previewed)
-	record("infra", infra)
-	if len(seen) != 38 {
-		t.Errorf("union of upfront and preview sets has %d unique names, want 38", len(seen))
+	if len(got) != 1 || got[0] != "serve_web" {
+		t.Fatalf("catalog tools starting at name_and_description = %v, want [serve_web]", got)
 	}
-
-	for _, n := range []string{"create_agent", "browser_navigate", "send_email", "delete_workspace"} {
-		if got := ToolManifestTier(n); got != ManifestLazy {
-			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy (Tier 3 search-only)", n, got)
-		}
-		if got := ToolManifestVisibility(n); got != ManifestSearchOnly {
-			t.Errorf("ToolManifestVisibility(%q) = %v, want ManifestSearchOnly", n, got)
-		}
-		if IsFullManifestTool(n) {
-			t.Errorf("IsFullManifestTool(%q) = true, want false (Tier 3 name must never be Full)", n)
-		}
+	if tier := fresh.TierOf("serve_web"); tier != ManifestLazy {
+		t.Errorf("listed name serve_web must be ManifestLazy (loaded on demand), got %v", tier)
 	}
-}
-
-// TestVisibility_PreviewedSetIsExactlyNine pins ADR-071 §4.1's literal Tier 2
-// list — the 9 names that still render a preview line, transcribed verbatim,
-// not re-derived from a count (FR-034, matching "Tier membership: one source
-// of truth"). Originally 8; navigate was retired outright (total no-op, its
-// callback was nil in every production path, so nothing anywhere could ever
-// receive a navigation event), dropping the set to 7; the ADR-071 amendment
-// of 2026-09-14 (founder decision) then moved create_plan and execute_plan in
-// from search-only, raising it to 9.
-func TestVisibility_PreviewedSetIsServeWebOnly(t *testing.T) {
-	want := []string{"serve_web"}
-	got := PreviewedLazyToolNames()
-	if len(got) != len(want) {
-		t.Fatalf("PreviewedLazyToolNames() = %v (len %d), want %v (len %d)", got, len(got), want, len(want))
+	// S-38: the listed line reads "serve_web — <first line of its description>".
+	plan := fresh.Plan("serve_web", "Serve a web app.\nSecond line.", false)
+	if want := "serve_web — Serve a web app."; plan.ManifestLine != want {
+		t.Errorf("Plan(serve_web).ManifestLine = %q, want %q", plan.ManifestLine, want)
 	}
-	wantSet := make(map[string]bool, len(want))
-	for _, n := range want {
-		wantSet[n] = true
-	}
-	for _, n := range got {
-		if !wantSet[n] {
-			t.Errorf("PreviewedLazyToolNames() contains unexpected name %q", n)
-		}
-		if ToolManifestTier(n) != ManifestLazy {
-			t.Errorf("previewed name %q must be ManifestLazy, got %v", n, ToolManifestTier(n))
-		}
-		if ToolManifestVisibility(n) != ManifestPreviewed {
-			t.Errorf("previewed name %q must resolve to ManifestPreviewed", n)
-		}
+	if plan.InRequest {
+		t.Error("a listed tool has no definition in the request until a ToolSearch load")
 	}
 }
 
 // TestVisibility_SearchOnlyToolsRemainInSearchIndex proves the load-bearing
-// property §4.4 exists to protect: a search-only (Tier 3) tool remains a
-// member of the BM25 search corpus SnapshotSearchableTools builds, because
-// that corpus admits on ToolManifestTier(name)==ManifestLazy alone — the
-// second axis (ManifestVisibility) must never leak into that decision, or
-// every Tier 3 tool silently vanishes from the only channel by which it is
+// property of the lazy tiers: a tool below the full level (hidden or listed)
+// remains a member of the BM25 search corpus SnapshotSearchableTools builds,
+// because that corpus admits every tool whose level is not full and that is
+// not ToolSearch (C-15) — a listed line must never decide search membership,
+// or every hidden tool silently vanishes from the only channel by which it is
 // reachable. This is a STATIC membership property (FR-031): what the index
 // contains, asserted without running a search.
 func TestVisibility_SearchOnlyToolsRemainInSearchIndex(t *testing.T) {
@@ -713,11 +626,10 @@ func TestVisibility_SearchOnlyToolsRemainInSearchIndex(t *testing.T) {
 	for _, n := range deferred {
 		reg.Register(&fakeManifestTool{name: n, desc: "search-only tool " + n, cat: CategorySystem})
 	}
-	// A previewed tool too, as a control — it must ALSO be in the index
-	// (Tier 2 is still ManifestLazy, still searchable; only its manifest-block
-	// PREVIEW LINE differs from Tier 3).
+	// A listed tool too, as a control — it must ALSO be in the index (it is
+	// lazy and findable; only its manifest-block line differs from a hidden one).
 	reg.Register(&fakeManifestTool{name: "serve_web", desc: "serve web", cat: CategoryWeb})
-	// A full-tier tool, as a negative control — must NOT be in the index.
+	// A full-level tool, as a negative control — must NOT be in the index.
 	reg.Register(&fakeManifestTool{name: "delegate", desc: "delegate", cat: CategoryDelegation})
 
 	snap := reg.SnapshotSearchableTools()
@@ -728,205 +640,148 @@ func TestVisibility_SearchOnlyToolsRemainInSearchIndex(t *testing.T) {
 
 	for _, n := range deferred {
 		if !indexed[n] {
-			t.Errorf("search-only tool %q is missing from SnapshotSearchableTools' corpus — "+
-				"it is now unreachable by ANY channel (not previewed, not searchable)", n)
+			t.Errorf("hidden tool %q is missing from SnapshotSearchableTools' corpus — "+
+				"it is now unreachable by ANY channel (not listed, not searchable)", n)
 		}
 	}
 	if !indexed["serve_web"] {
-		t.Error("control: previewed tool serve_web must also be in the search corpus")
+		t.Error("control: listed tool serve_web must also be in the search corpus")
 	}
 	if indexed["delegate"] {
-		t.Error("control: full-tier tool \"delegate\" must NOT be in the search corpus")
+		t.Error("control: full-level tool \"delegate\" must NOT be in the search corpus")
 	}
 }
 
-// knowledgeManifestToolNames is ADR-068 D15.3's six-tool vault-records
-// family (knowledge_describe, knowledge_find, knowledge_read, knowledge_edit,
+// knowledgeManifestToolNames is ADR-068 D15.3's vault-records family
+// (knowledge_describe, knowledge_find, knowledge_read, knowledge_edit,
 // knowledge_restructure, knowledge_configure — see
 // pkg/agent/knowledge_tools.go's registerKnowledgeTools and
-// pkg/coreagent/catalog_count_test.go's currentKnowledgeToolNames). Declared here
-// (deliberately absent from ADR-071 §4.1's Tier 3 transcription, formerly the
-// tier3SearchOnlyToolNames list) because that list is
-// documented as "ADR-071 §4.1's literal Tier 3 list, transcribed verbatim" —
-// a closed historical snapshot of an ADR that predates ADR-068 and never
-// mentions these names; folding them in would misrepresent the transcription
-// as covering an ADR it does not.
+// pkg/coreagent/catalog_count_test.go's currentKnowledgeToolNames, widened by
+// knowledge_list and knowledge_base_create). It is a closed list transcribed
+// from those ADRs and tests, kept apart from ADR-071 §4.1's transcription
+// because that list predates ADR-068 and never mentions these names.
 var knowledgeManifestToolNames = []string{
 	"knowledge_describe", "knowledge_find", "knowledge_read", "knowledge_list",
 	"knowledge_edit", "knowledge_restructure", "knowledge_configure", "knowledge_base_create",
 }
 
 // TestVisibility_KnowledgeToolsAreSearchOnly pins the ADR-068 knowledge
-// family's manifest exposure (widened by KB-1/KB-2's knowledge_list and
-// knowledge_base_create, defect-list-knowledge-base-ux-2026-09-08.md,
-// founder-ratified 2026-09-08): all eight resolve to ManifestLazy +
-// ManifestSearchOnly, deliberately (per ADR-071 §4.4's default — "search-only
-// by default... itself deliberate, not a silent fallthrough"), never
-// ManifestFull and never previewed.
+// family's starting level: all eight start Hidden (Dataset D7 row 18: every
+// static tool outside the 36 and serve_web), deliberately — lazy, unlisted,
+// findable through ToolSearch, never full and never listed.
 //
 // Registration is unconditional for every agent (instance.go's
-// registerKnowledgeTools), so the every-turn token cost of these six names
-// is governed entirely by this tier assignment: ManifestFull/ManifestInfra
-// tools are charged a full JSON schema on every turn regardless of whether
-// they were used (sentToolSurfaceTokens, loop.go); ManifestLazy tools are
-// charged nothing until loaded, and — being search-only rather than
-// previewed — cost zero manifest-block text either (BuildCompressedManifest
-// skips any name whose ToolManifestVisibility is not ManifestPreviewed). A
-// tool moved from this set into fullManifestToolNames or
-// previewedLazyToolNames would silently reintroduce a fixed per-turn cost
-// across every agent; this test exists so that move can only ever be
-// deliberate.
-//
-// All EIGHT resolve the same way, not just the four read tools: retrieval
-// (describe/find/read/list) and write (edit/restructure/configure/
-// base_create) are equally niche — meaningful only in a workspace with a
-// knowledge base mounted or one about to be created — and none of the eight
-// has the "no natural discovery moment" property that justifies a Tier 2
-// preview line (contrast bash, list_mounts, recall_conversation in
-// fullManifestToolNames's own doc comment). Maximal payload cut for the
-// whole family, consistent with ADR-071 D3's design intent for a niche,
-// workspace-gated tool surface.
+// registerKnowledgeTools), so the every-turn token cost of these names is
+// governed entirely by this starting level: full tools are charged a full JSON
+// schema on every turn regardless of whether they were used; hidden tools are
+// charged nothing until loaded and cost zero manifest-block text either. A
+// tool moved from this set into the 36 or into the listed set would silently
+// reintroduce a fixed per-turn cost across every agent; this test exists so
+// that move can only ever be deliberate.
 func TestVisibility_KnowledgeToolsAreSearchOnly(t *testing.T) {
-	previewed := make(map[string]bool)
-	for _, n := range PreviewedLazyToolNames() {
-		previewed[n] = true
-	}
+	var fresh ToolSurface
 	for _, name := range knowledgeManifestToolNames {
-		if got := ToolManifestTier(name); got != ManifestLazy {
-			t.Errorf("ToolManifestTier(%q) = %v, want ManifestLazy", name, got)
+		if got := fresh.TierOf(name); got != ManifestLazy {
+			t.Errorf("TierOf(%q) = %v, want ManifestLazy", name, got)
 		}
-		if IsFullManifestTool(name) {
-			t.Errorf("IsFullManifestTool(%q) = true, want false — knowledge tools must never be Full-tier", name)
+		if got := fresh.LevelOf(name); got != config.VisibilityHidden {
+			t.Errorf("LevelOf(%q) = %q, want %q — knowledge tools must never start Full or listed", name, got, config.VisibilityHidden)
 		}
-		if got := ToolManifestVisibility(name); got != ManifestSearchOnly {
-			t.Errorf("ToolManifestVisibility(%q) = %v, want ManifestSearchOnly", name, got)
-		}
-		if previewed[name] {
-			t.Errorf("%q must not be in previewedLazyToolNames (knowledge tools stay fully search-only)", name)
+		if plan := fresh.Plan(name, "A knowledge tool.", false); plan.ManifestLine != "" || plan.InRequest || !plan.Searchable {
+			t.Errorf("Plan(%q) = %+v, want no definition, no manifest line, findable through ToolSearch", name, plan)
 		}
 	}
 }
 
-// TestVisibility_GrepIsSearchOnly pins the ADR-081 D11 tier ruling for the
-// new "grep" agent tool (unified-search-and-grep-spec.md MV-7): search-only
-// by default, like the knowledge family — ADR-071 §4.4's default applies
-// ("search-only by default... itself deliberate, not a silent fallthrough"),
-// never ManifestFull and never previewed.
-//
-// This is its OWN sibling test rather than an extension of
-// TestVisibility_KnowledgeToolsAreSearchOnly / knowledgeManifestToolNames:
-// grep is not part of ADR-068's vault-records family, and folding it into
-// that list would misrepresent the family it documents. "grep" is asserted
-// with no entry in fullManifestToolNames, infraManifestToolNames or
-// previewedLazyToolNames anywhere in this package — it reaches
-// ManifestLazy + ManifestSearchOnly purely by ABSENCE from those three maps
-// (ToolManifestTier's default branch), which is exactly why this pin exists:
-// nothing else in this package would fail if a future edit accidentally
-// added "grep" to one of them, so this test is the only thing that would
-// catch that regression.
+// TestVisibility_GrepIsUpfront pins the ADR-081 D11 / ADR-090 ruling for the
+// "grep" agent tool (unified-search-and-grep-spec.md MV-7): grep is one of the
+// 36 tools that start Full (Dataset D7 row 18) and is never listed as a lazy
+// line.
 func TestVisibility_GrepIsUpfront(t *testing.T) {
 	const name = "grep"
+	var fresh ToolSurface
 
-	previewed := make(map[string]bool)
-	for _, n := range PreviewedLazyToolNames() {
-		previewed[n] = true
+	if got := fresh.TierOf(name); got != ManifestFull {
+		t.Errorf("TierOf(%q) = %v, want ManifestFull", name, got)
 	}
-
-	if got := ToolManifestTier(name); got != ManifestFull {
-		t.Errorf("ToolManifestTier(%q) = %v, want ManifestFull", name, got)
+	if got := fresh.LevelOf(name); got != config.VisibilityFull {
+		t.Errorf("LevelOf(%q) = %q, want %q", name, got, config.VisibilityFull)
 	}
-	if !IsFullManifestTool(name) {
-		t.Errorf("IsFullManifestTool(%q) = false, want true", name)
-	}
-	if previewed[name] {
-		t.Errorf("%q must not be duplicated in previewedLazyToolNames", name)
+	if plan := fresh.Plan(name, "Search file contents.", false); !plan.InRequest || plan.ManifestLine != "" {
+		t.Errorf("Plan(%q) = %+v, want a definition in the request and no manifest line", name, plan)
 	}
 }
 
-// TestVisibility_EveryCatalogNameHasRecordedLevel mirrors the existing
-// TestManifestNamesResolveInCatalog / TestCatalog_MatchesGlobalCeilingEntryForEntry
-// drift-test pattern: every name GeneralBuiltinMetadata() returns must resolve
-// to a DELIBERATELY recorded exposure level (Full, Previewed, or
-// SearchOnly-by-omission-from-previewed — which is itself the deliberate
-// default per ADR-071 §4.4), never silently fall through. Concretely: this
-// test asserts no builtin name is BOTH in fullManifestToolNames AND in
-// previewedLazyToolNames (which would be a contradictory double-classification
-// undetectable by either drift test alone), and that every Full-tier name in
-// the live catalog is a real registered builtin (already covered by
-// TestManifestNamesResolveInCatalog, re-asserted here from the opposite
-// direction: catalog -> classification, not classification -> catalog).
+// TestVisibility_EveryCatalogNameHasRecordedLevel: every name
+// GeneralBuiltinMetadata() returns must start at one of the four valid levels
+// and its tier must follow from that level, never silently fall through.
+// Concretely: a full level is ManifestFull, every other level is ManifestLazy,
+// and no catalog tool other than ToolSearch resolves ManifestInfra.
 func TestVisibility_EveryCatalogNameHasRecordedLevel(t *testing.T) {
-	fullSet := make(map[string]bool)
-	for _, n := range FullManifestToolNames() {
-		fullSet[n] = true
+	validLevels := map[string]bool{
+		config.VisibilityHidden:             true,
+		config.VisibilityNameOnly:           true,
+		config.VisibilityNameAndDescription: true,
+		config.VisibilityFull:               true,
 	}
-	previewedSet := make(map[string]bool)
-	for _, n := range PreviewedLazyToolNames() {
-		if fullSet[n] {
-			t.Errorf("%q is in BOTH fullManifestToolNames and previewedLazyToolNames — "+
-				"contradictory double-classification", n)
-		}
-		previewedSet[n] = true
-	}
-
+	var fresh ToolSurface
+	seen := 0
 	for _, tool := range GeneralBuiltinMetadata() {
 		name := tool.Name()
 		if name == "ToolSearch" {
-			continue // infra, not subject to tier/visibility classification
+			continue // infra, not subject to level classification
 		}
-		tier := ToolManifestTier(name)
-		switch tier {
+		seen++
+		lvl := fresh.LevelOf(name)
+		if !validLevels[lvl] {
+			t.Errorf("catalog tool %q starts at invalid level %q", name, lvl)
+		}
+		switch tier := fresh.TierOf(name); tier {
 		case ManifestFull:
-			if !fullSet[name] {
-				t.Errorf("catalog tool %q resolves ManifestFull but is not in FullManifestToolNames()", name)
+			if lvl != config.VisibilityFull {
+				t.Errorf("catalog tool %q resolves ManifestFull but its level is %q", name, lvl)
 			}
 		case ManifestLazy:
-			// Deliberate per ADR-071 §4.4: previewed if explicitly listed,
-			// search-only by default otherwise. Both are "recorded" —
-			// search-only's recording IS the absence from previewedLazyToolNames,
-			// which is itself deliberate (not a silent fallthrough) because
-			// FR-034 requires a build failure only for names missing from the
-			// STATIC CATALOG entirely, not for lazy names defaulting to
-			// search-only. Assert the visibility resolves to one of the two
-			// valid values (never garbage) as the only thing left to check here.
-			vis := ToolManifestVisibility(name)
-			if vis != ManifestPreviewed && vis != ManifestSearchOnly {
-				t.Errorf("catalog tool %q (ManifestLazy) resolves to invalid ManifestVisibility %v", name, vis)
+			if lvl == config.VisibilityFull {
+				t.Errorf("catalog tool %q resolves ManifestLazy but its level is full", name)
 			}
 		case ManifestInfra:
 			// Should not happen for a non-ToolSearch name; flag it if it does.
 			t.Errorf("catalog tool %q unexpectedly resolves ManifestInfra", name)
 		}
 	}
+	if seen == 0 {
+		t.Fatal("the general builtin catalog is empty, so this check inspected nothing")
+	}
 }
 
-// TestManifest_RenderedBlockIsTwentyOneLines proves FR-033's exact rendered
-// line count for the real 9-tool, 5-category Tier 2 set: `2 + 2C + N` with
-// C=5 categories and N=9 tools = 21 lines. Uses the REAL categories each of
-// the 9 previewed tools resolves to in production (verified against source:
-// list_agents→agents, list_jobs→tasks, serve_web→web, get_workspace→workspaces,
-// bash→shell, create_task/update_task→tasks, create_plan/execute_plan→tasks —
-// 5 distinct categories). Originally 8 tools / 6 categories / 22 lines;
-// navigate (→platform) was the dropped tool and platform the dropped category,
-// retired outright (19 lines). The ADR-071 amendment of 2026-09-14 added
-// create_plan and execute_plan, both in the already-present tasks category,
-// so it adds two tool lines and no heading.
+// TestManifest_RenderedBlockContainsOnlyServeWebPreview proves FR-033's
+// rendered line count for the one listed tool a fresh install has: serve_web
+// in the web category, a 2-line header, one blank line, one category line and
+// one tool line (5 lines). The tool list also carries three hidden tools, so
+// the absence of their lines is not vacuous.
 func TestManifest_RenderedBlockContainsOnlyServeWebPreview(t *testing.T) {
 	toolList := []Tool{
 		&fakeManifestTool{name: "serve_web", desc: "Serve web.", cat: CategoryWeb},
+		&fakeManifestTool{name: "create_agent", desc: "Create an agent.", cat: CategoryAgents},
+		&fakeManifestTool{name: "browser_navigate", desc: "Navigate.", cat: CategoryBrowser},
+		&fakeManifestTool{name: "send_email", desc: "Send an email.", cat: CategoryAgents},
 	}
-	got := BuildCompressedManifest(toolList, nil)
+	got := (ToolSurface{}).BuildManifest(toolList, nil)
 	if got == "" {
-		t.Fatal("BuildCompressedManifest returned empty string for serve_web preview")
+		t.Fatal("BuildManifest returned empty string for the serve_web line")
 	}
 	lines := strings.Split(strings.TrimRight(got, "\n"), "\n")
 	if len(lines) != 5 {
-		t.Errorf("rendered manifest block has %d lines, want 5 (header, help, category, tool, spacer):\n%s", len(lines), got)
+		t.Errorf("rendered manifest block has %d lines, want 5 (header, help, spacer, category, tool):\n%s", len(lines), got)
 	}
-	// Non-vacuous: no search-only tool must sneak into this rendering.
+	if !strings.Contains(got, "  - serve_web — Serve web.") {
+		t.Errorf("the block must list serve_web as \"name — description\"; got:\n%s", got)
+	}
+	// Non-vacuous: the hidden tools were in the list and must not be listed.
 	for _, n := range []string{"create_agent", "browser_navigate", "send_email"} {
 		if strings.Contains(got, "  - "+n) {
-			t.Errorf("21-line block must not contain search-only tool %q", n)
+			t.Errorf("a fresh-install block must not contain hidden tool %q", n)
 		}
 	}
 }

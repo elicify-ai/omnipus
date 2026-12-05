@@ -43,7 +43,7 @@ func TestSaveConfig_NeverPersistsAgentsList(t *testing.T) {
 		{ID: "widget-bot", Name: "Widget Bot", Home: "~/.omnipus/workspace/widget-bot"},
 	}
 
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig failed: %v", err)
 	}
 
@@ -428,6 +428,12 @@ func TestLoadConfigWithStoreAndSelfHealHook_AgentsListStrip_InvokesHook(t *testi
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatalf("write fixture: %v", err)
 	}
+	// Settle the C-2 self-heal first: on an unhealed seed the load's writer
+	// pass legitimately writes the healed document and fires the hook for it
+	// (spec line 154), so without settling the hook would fire for the heal
+	// write AND the strip write. Settled, the agents.list strip is the only
+	// write this load performs — the mechanism under test.
+	settleSelfHeal(t, path)
 
 	var hookBytes []byte
 	hookCalls := 0

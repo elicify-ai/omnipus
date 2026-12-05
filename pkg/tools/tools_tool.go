@@ -66,6 +66,12 @@ type ToolsTool struct {
 	// (e.g. "denied by policy", "unknown tool (did you mean 'X'?)").
 	canLoad    func(ctx context.Context, name string) (ok bool, reason string)
 	markLoaded func(ctx context.Context, names []string) (loaded map[string]any, rejected []string)
+	// skillHome is the Omnipus home whose installed skills a query also
+	// searches (C-17), decided from skillInputs; "" or nil searches none.
+	skillHome   string
+	skillInputs SkillSearchInputs
+	// levels reads the stored tool levels the turn uses (C-15).
+	levels func() ToolSurface
 
 	// BM25 engine cache (version-keyed, atomic-pointer + mutex for rebuild).
 	cacheMu sync.Mutex
@@ -89,6 +95,15 @@ func (t *ToolsTool) SetResolver(
 ) {
 	t.canLoad = canLoad
 	t.markLoaded = markLoaded
+}
+
+// SetSkillSearch sets the Omnipus home whose installed skills a query also
+// searches for the calling agent, and the live settings it decides from
+// (C-17, C-11). The loop that registers ToolSearch sets both, so the search
+// does not depend on a kernel sandbox being in force and decides from the
+// same values as a Skill load.
+func (t *ToolsTool) SetSkillSearch(home string, inputs SkillSearchInputs) {
+	t.skillHome, t.skillInputs = home, inputs
 }
 
 func (t *ToolsTool) Name() string           { return "ToolSearch" }
@@ -139,7 +154,8 @@ func (t *ToolsTool) Execute(ctx context.Context, args map[string]any) *ToolResul
 	// Next: query present and non-empty → search+auto-load path.
 	query, _ := args["query"].(string)
 	if strings.TrimSpace(query) != "" {
-		return t.execSearchAndLoad(ctx, query)
+		// C-17: the granted, not-denied skills of the agent are found too.
+		return withSkillHits(t.execSearchAndLoad(ctx, query), searchAgentSkills(ctx, t.skillHome, t.skillInputs, query, t.maxSearchResults))
 	}
 
 	// Neither provided.
@@ -335,6 +351,7 @@ func (t *ToolsTool) execLoad(ctx context.Context, names []string) *ToolResult {
 	// and (false, "denied…") for policy-denied ones. We interpret the reason to
 	// distinguish the two cases. (canLoad always returns false for full-tier since
 	// these tools are never truly "loaded" — they are always present.)
+	surface := t.searchSurface()
 	var fullTierHints []string
 	var fullTierRejections []string
 	var lazyNames []string
@@ -344,7 +361,7 @@ func (t *ToolsTool) execLoad(ctx context.Context, names []string) *ToolResult {
 			lazyNames = append(lazyNames, n) // will be rejected below as empty
 			continue
 		}
-		tier := ToolManifestTier(n)
+		tier := surface.TierOf(n)
 		if tier == ManifestFull || tier == ManifestInfra {
 			ok, reason := t.canLoad(ctx, n)
 			// The real agent-loop canLoad returns (false, CanLoadAlreadyAvailablePrefix+"…")
@@ -469,7 +486,9 @@ func (t *ToolsTool) execLoad(ctx context.Context, names []string) *ToolResult {
 // built-in tools (Register + ManifestLazy tier) so that a BM25 query can find
 // any tool the model needs to load — not just hidden/MCP tools.
 func (t *ToolsTool) getOrBuildEngine() *bm25CachedEngine {
-	if c := t.cached.Load(); c != nil && c.version == t.registry.Version() {
+	surface := t.searchSurface()
+	stamp := surface.Stamp()
+	if c := t.cached.Load(); c != nil && c.version == t.registry.Version() && c.levels == stamp {
 		return cachedEngineOrNil(c)
 	}
 
@@ -478,19 +497,19 @@ func (t *ToolsTool) getOrBuildEngine() *bm25CachedEngine {
 
 	// Snapshot + version under a single registry RLock (no TOCTOU).
 	// SnapshotSearchableTools includes hidden tools AND visible lazy-tier tools.
-	snap := t.registry.SnapshotSearchableTools()
+	snap := t.registry.SnapshotSearchableToolsOn(surface)
 
 	// Re-check after acquiring cacheMu (another goroutine may have rebuilt).
-	if c := t.cached.Load(); c != nil && c.version == snap.Version {
+	if c := t.cached.Load(); c != nil && c.version == snap.Version && c.levels == stamp {
 		return cachedEngineOrNil(c)
 	}
 
 	docs := snapshotToSearchDocs(snap)
 	var cached *bm25CachedEngine
 	if len(docs) == 0 {
-		cached = &bm25CachedEngine{engine: nil, version: snap.Version, docCount: 0}
+		cached = &bm25CachedEngine{engine: nil, version: snap.Version, docCount: 0, levels: stamp}
 	} else {
-		cached = &bm25CachedEngine{engine: buildBM25Engine(docs), version: snap.Version, docCount: len(docs)}
+		cached = &bm25CachedEngine{engine: buildBM25Engine(docs), version: snap.Version, docCount: len(docs), levels: stamp}
 		logger.DebugCF("discovery", "ToolSearch BM25 engine rebuilt",
 			map[string]any{"docs": len(docs), "version": snap.Version})
 	}
@@ -522,4 +541,21 @@ func parseNamesArg(args map[string]any) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("expected array of strings, got %T", raw)
 	}
+}
+
+// SetLevelSource sets where ToolSearch reads the stored tool levels: the
+// loop that registers it hands in the reader its turns use, so ToolSearch's
+// load and search answers follow the same levels as the turn's request and
+// More tools block (C-15), with or without a kernel sandbox in force.
+func (t *ToolsTool) SetLevelSource(levels func() ToolSurface) {
+	t.levels = levels
+}
+
+// searchSurface is the stored tool levels ToolSearch reads (C-15). With no
+// level source (the catalog-shape stub) the pre-conversion tiers apply.
+func (t *ToolsTool) searchSurface() ToolSurface {
+	if t.levels == nil {
+		return ToolSurface{}
+	}
+	return t.levels()
 }

@@ -29,7 +29,6 @@ import userEvent from '@testing-library/user-event'
 import type { RegistryTool } from '@/lib/api'
 import type { ToolPolicy } from '@/components/shared/PolicyBadge'
 import { ToolPolicyEditor, type ToolPolicyValue } from './ToolPolicyEditor'
-import { POLICY_PRESETS, type RolePreset } from '@/lib/toolPolicyPresets'
 
 // ── Fixture helpers ────────────────────────────────────────────────────────────
 
@@ -40,6 +39,9 @@ function makeTool(overrides: Partial<RegistryTool> & { name: string }): Registry
     category: 'file',
     source: 'builtin',
     ...overrides,
+    visibility: 'full',
+    visibility_locked: false,
+    permission_fixed: false,
   }
 }
 
@@ -73,12 +75,11 @@ const FILE_TOOLS: RegistryTool[] = [
   makeTool({ name: 'list_dir', category: 'file', scope: 'core' }),
 ]
 
-// Real registry names are underscored (confirmed live via GET /api/v1/tools —
-// see toolPolicyPresets.ts's Balanced preset comment on the 2026-07-11 fix).
+// Real registry names are underscored (confirmed live via GET /api/v1/tools).
 // Dotted forms like `browser.navigate` are LEGACY aliases kept only for
 // humanizing old session transcripts (humanizeToolName.ts) — they were never
-// the real registry naming, and using them here previously masked the
-// Balanced-preset override-key mismatch bug (the fixture and the preset
+// the real registry naming, and using them here previously masked a key
+// mismatch in the since-retired role-preset table (the fixture and that
 // table used the same wrong convention, so the tests passed for the wrong
 // reason). Do not revert to dotted names.
 const BROWSER_TOOLS: RegistryTool[] = [
@@ -120,18 +121,58 @@ const SAFE_VALUE: ToolPolicyValue = {
   policies: Object.fromEntries(ALL_TOOLS.map((t) => [t.name, 'allow' as ToolPolicy])),
 }
 
-/** Expand a preset over a tool list the same way applyRolePreset/ToolPolicyEditor do. */
-function expectedPresetMap(role: RolePreset, tools: RegistryTool[]): Record<string, ToolPolicy> {
-  const preset = POLICY_PRESETS[role]
-  return Object.fromEntries(tools.map((t) => [t.name, preset.overrides[t.name] ?? preset.defaultPolicy])) as Record<string, ToolPolicy>
-}
-
 function renderEditor(
   tools: RegistryTool[] = ALL_TOOLS,
   value: ToolPolicyValue = SAFE_VALUE,
   onChange = vi.fn(),
 ) {
   return render(<ToolPolicyEditor tools={tools} value={value} onChange={onChange} />)
+}
+
+// The "Global: <value>" indicator on a locked row is a link to where that
+// global value is changed. It used to point at Settings → Security (`/#/settings`);
+// the global tool grid moved to Skills & Tools (`/skills`), so the link opens that
+// page: skills-tools-redesign-spec.md S-127 ("each row's … link opens Skills &
+// Tools with that row in view and focused"), C-22 (Skills & Tools is `/skills`)
+// and FR-049 ("no link MUST point to Settings for tool permissions"). The spec
+// does not say how the row is brought into view, so only the route is pinned.
+function expectOpensSkillsAndTools(link: HTMLElement) {
+  const href = link.getAttribute('href') ?? ''
+  expect(href, 'the global-override link opens Skills & Tools at its real address (S-127; FR-023 addendum 2026-12-04, CA "Hash-route deep link")').toMatch(/^\/#\/skills\?tool=[^#\s]+$/)
+  expect(href, 'no link points to Settings for tool permissions (FR-049)').not.toMatch(/settings/i)
+}
+
+// CA V-4 (decisions/2026-12-04-ca-2051-v4-locked-badge.md) on spec line 1031
+// (cited as 1029 in the R8 list — same sentence): a locked badge is
+// `aria-disabled`, stays focusable, and activation (click, Enter, Space)
+// changes nothing. At unit scope the observable of "no policy change, no
+// request" is `onChange` never being called; requests do not exist in the
+// editor's unit harness (fetch is mocked at the network edge). Clicking the
+// badge opens its reason tooltip — that is not a policy change and is judged
+// separately by the tooltip assertions.
+async function expectLockedFocusable(
+  user: ReturnType<typeof userEvent.setup>,
+  control: HTMLElement,
+  onChange: ReturnType<typeof vi.fn>,
+  when: string,
+) {
+  expect(control, `${when}: the locked control carries aria-disabled="true" (spec line 1031, CA V-4)`)
+    .toHaveAttribute('aria-disabled', 'true')
+  expect(control).not.toBeDisabled()
+  control.focus()
+  expect(document.activeElement, `${when}: the locked control can take focus (spec line 1031, CA V-4)`)
+    .toBe(control)
+  expect(control).toHaveAttribute('aria-pressed', 'false')
+  await user.click(control)
+  expect(onChange, `${when}: a click on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control, 'a locked permission still receives real focus').toHaveFocus()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, `${when}: Enter on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, `${when}: Space on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  expect(control).toHaveAttribute('aria-pressed', 'false')
 }
 
 // ── US-1 / AC1: each tool appears exactly once — no duplicates ─────────────────
@@ -282,50 +323,17 @@ describe('ToolPolicyEditor — allow/ask/deny controls present (AC5)', () => {
   })
 })
 
-// ── Preset application ─────────────────────────────────────────────────────────
-
-describe('ToolPolicyEditor — preset application', () => {
-  it('renders all three preset buttons', () => {
-    renderEditor()
-    expect(screen.getByTestId('preset-cautious')).toBeInTheDocument()
-    expect(screen.getByTestId('preset-balanced')).toBeInTheDocument()
-    expect(screen.getByTestId('preset-full_access')).toBeInTheDocument()
-  })
-
-  it('clicking Cautious calls onChange with a complete map — every known tool explicitly "ask"', async () => {
-    const user = userEvent.setup()
-    const onChange = vi.fn()
-    renderEditor(ALL_TOOLS, SAFE_VALUE, onChange)
-    await user.click(screen.getByTestId('preset-cautious'))
-    expect(onChange).toHaveBeenCalledWith({ policies: expectedPresetMap('cautious', ALL_TOOLS) })
-  })
-
-  it('clicking Balanced calls onChange with a complete map applying the §2.1 overrides', async () => {
-    const user = userEvent.setup()
-    const onChange = vi.fn()
-    renderEditor(ALL_TOOLS, SAFE_VALUE, onChange)
-    await user.click(screen.getByTestId('preset-balanced'))
-    const expected = expectedPresetMap('balanced', ALL_TOOLS)
-    expect(onChange).toHaveBeenCalledWith({ policies: expected })
-    // Sanity-check the §2.1 overrides landed (ADR-036: `bash` isn't in ALL_TOOLS,
-    // but the browser_* tools and write_file are).
-    expect(expected['browser_navigate']).toBe('ask')
-    expect(expected['browser_click']).toBe('ask')
-    expect(expected['browser_type']).toBe('ask')
-    expect(expected['browser_evaluate']).toBe('deny')
-    expect(expected['write_file']).toBe('ask')
-    // Tools with no override fall back to the preset's default ('allow').
-    expect(expected['read_file']).toBe('allow')
-  })
-
-  it('clicking Full access calls onChange with a complete map — every known tool explicitly "allow"', async () => {
-    const user = userEvent.setup()
-    const onChange = vi.fn()
-    renderEditor(ALL_TOOLS, SAFE_VALUE, onChange)
-    await user.click(screen.getByTestId('preset-full_access'))
-    expect(onChange).toHaveBeenCalledWith({ policies: expectedPresetMap('full_access', ALL_TOOLS) })
-  })
-})
+// ── Role presets: retired ──────────────────────────────────────────────────────
+//
+// The four "preset application" cases that stood here (three preset buttons;
+// Cautious, Balanced and Full access each writing a complete map) are deleted
+// with the feature, not weakened: skills-tools-redesign-spec.md, "Regression
+// Test Requirements", row "Presets" — "Deleted with the feature (T-Q6 A)",
+// "the deletion is the expected change, not a weakened test". US-3 AS1 and
+// FR-022 order the same: no screen shows Cautious / Balanced / Full access and
+// the presets module is removed. Their absence is guarded by
+// ToolPolicyEditor.noPresets.test.tsx (S-18, FR-022); the bulk-write
+// replacement is the Set all control (SkillsToolsPage.setAll.test.tsx, S-02).
 
 // ── Category rollup pills ──────────────────────────────────────────────────────
 
@@ -595,16 +603,16 @@ describe('ToolPolicyEditor — global override locking', () => {
     // literal dot-namespace prefix, and only system.* tools genuinely use
     // dot namespacing in the real registry — browser tool names are flat
     // underscored (browser_navigate etc., confirmed live via GET
-    // /api/v1/tools; see toolPolicyPresets.ts's Balanced preset comment on
-    // the 2026-07-11 fix). A 'browser.*' glob cannot match any real browser
-    // tool post-fix, so this test now exercises the glob mechanism on a
-    // namespace where it actually applies.
+    // /api/v1/tools). A 'browser.*' glob cannot match any real browser
+    // tool, so this test exercises the glob mechanism on a namespace where
+    // it actually applies.
     const user = userEvent.setup()
+    const onChange = vi.fn()
     render(
       <ToolPolicyEditor
         tools={SYSTEM_TOOLS}
         value={SAFE_VALUE}
-        onChange={vi.fn()}
+        onChange={onChange}
         globalPolicies={{ policies: { 'system.*': 'deny' } }}
       />,
     )
@@ -612,23 +620,80 @@ describe('ToolPolicyEditor — global override locking', () => {
     await user.click(within(categoryGrid).getByRole('button', { name: /system/i }))
 
     const row = screen.getByTestId('tool-row-system.config_read')
-    // A "Global: Deny" indicator links to Settings → Security.
+    // A "Global: Deny" indicator links to the page where the global value is set.
     const link = within(row).getByTestId('global-override-system.config_read')
     expect(link).toHaveTextContent(/global:\s*deny/i)
-    expect(link).toHaveAttribute('href', '/#/settings')
+    expectOpensSkillsAndTools(link)
     // allow + ask are locked (less restrictive than deny); deny stays enabled.
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-    expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'global glob deny: the allow control is locked')
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /ask/i }), onChange, 'global glob deny: the ask control is locked')
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
+
+  describe('e5 pointer-first case 1', () => {
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+  it('locks less-restrictive per-agent controls when a global glob denies the tool', async () => {
+    const onChange = vi.fn()
+    // Uses SYSTEM_TOOLS / 'system.*' rather than BROWSER_TOOLS / 'browser.*':
+    // the glob mechanism (resolvePolicy in toolCategories.ts) matches on a
+    // literal dot-namespace prefix, and only system.* tools genuinely use
+    // dot namespacing in the real registry — browser tool names are flat
+    // underscored (browser_navigate etc., confirmed live via GET
+    // /api/v1/tools). A 'browser.*' glob cannot match any real browser
+    // tool, so this test exercises the glob mechanism on a namespace where
+    // it actually applies.
+    const user = userEvent.setup()
+    render(
+      <ToolPolicyEditor
+        tools={SYSTEM_TOOLS}
+        value={SAFE_VALUE}
+        onChange={onChange}
+        globalPolicies={{ policies: { 'system.*': 'deny' } }}
+      />,
+    )
+    const categoryGrid = screen.getByTestId('category-grid')
+    await user.click(within(categoryGrid).getByRole('button', { name: /system/i }))
+
+    const row = screen.getByTestId('tool-row-system.config_read')
+    // A "Global: Deny" indicator links to the page where the global value is set.
+    const link = within(row).getByTestId('global-override-system.config_read')
+    expect(link).toHaveTextContent(/global:\s*deny/i)
+    expectOpensSkillsAndTools(link)
+    // allow + ask are locked (less restrictive than deny); deny stays enabled.
+    await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /allow/i }), onChange)
+    await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /ask/i }), onChange)
+    expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
   })
 
   it('a global "ask" floor locks only the allow control (ask/deny stay settable)', async () => {
     const user = userEvent.setup()
+    const onChange = vi.fn()
     render(
       <ToolPolicyEditor
         tools={FILE_TOOLS}
         value={SAFE_VALUE}
-        onChange={vi.fn()}
+        onChange={onChange}
         globalPolicies={{ policies: { read_file: 'ask' } }}
       />,
     )
@@ -637,9 +702,53 @@ describe('ToolPolicyEditor — global override locking', () => {
 
     const row = screen.getByTestId('tool-row-read_file')
     expect(within(row).getByTestId('global-override-read_file')).toHaveTextContent(/global:\s*ask/i)
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'global ask floor: the allow control is locked')
     expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
+
+  describe('e5 pointer-first case 2', () => {
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+  it('a global "ask" floor locks only the allow control (ask/deny stay settable)', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <ToolPolicyEditor
+        tools={FILE_TOOLS}
+        value={SAFE_VALUE}
+        onChange={onChange}
+        globalPolicies={{ policies: { read_file: 'ask' } }}
+      />,
+    )
+    const categoryGrid = screen.getByTestId('category-grid')
+    await user.click(within(categoryGrid).getByRole('button', { name: /file/i }))
+
+    const row = screen.getByTestId('tool-row-read_file')
+    expect(within(row).getByTestId('global-override-read_file')).toHaveTextContent(/global:\s*ask/i)
+    await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /allow/i }), onChange)
+    expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
+    expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
   })
 
   it('an explicit global allow for every tool leaves every control enabled and shows no lock', async () => {
@@ -773,19 +882,69 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     const globalPolicies: ToolPolicyValue = {
       policies: { mcp_myserver_search: 'deny' },
     }
-    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, vi.fn(), globalPolicies)
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
 
     const row = within(serverContainer).getByTestId('tool-row-mcp_myserver_search')
 
     // Global lock indicator must be present
     const lockBadge = within(row).getByTestId('global-override-mcp_myserver_search')
     expect(lockBadge).toHaveTextContent(/global:\s*deny/i)
-    expect(lockBadge).toHaveAttribute('href', '/#/settings')
+    expectOpensSkillsAndTools(lockBadge)
 
     // allow and ask are locked (less restrictive than deny); deny is still clickable
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-    expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'MCP exact-key deny: the allow control is locked')
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /ask/i }), onChange, 'MCP exact-key deny: the ask control is locked')
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
+
+  describe('e5 pointer-first case 3', () => {
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+  it('a global exact-key deny locks allow+ask and keeps deny enabled on the MCP row', async () => {
+    const onChange = vi.fn()
+    // globalPolicies uses an exact key matching the MCP tool name. resolvePolicy
+    // also resolves '_*' wildcards now (e.g. mcp_myserver_*), so a bulk-deny key
+    // would work too — the exact key is used here as a deliberate, more targeted
+    // test of the exact-match path specifically, not because the wildcard form
+    // is unsupported.
+    const globalPolicies: ToolPolicyValue = {
+      policies: { mcp_myserver_search: 'deny' },
+    }
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
+
+    const row = within(serverContainer).getByTestId('tool-row-mcp_myserver_search')
+
+    // Global lock indicator must be present
+    const lockBadge = within(row).getByTestId('global-override-mcp_myserver_search')
+    expect(lockBadge).toHaveTextContent(/global:\s*deny/i)
+    expectOpensSkillsAndTools(lockBadge)
+
+    // allow and ask are locked (less restrictive than deny); deny is still clickable
+    await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /allow/i }), onChange)
+    await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /ask/i }), onChange)
+    expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
   })
 
   it('a global deny lock does not bleed into a sibling MCP tool from the same server', async () => {
@@ -810,7 +969,9 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     const globalPolicies: ToolPolicyValue = {
       policies: { mcp_myserver_search: 'ask' },
     }
-    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, vi.fn(), globalPolicies)
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
 
     const row = within(serverContainer).getByTestId('tool-row-mcp_myserver_search')
 
@@ -818,9 +979,50 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     expect(lockBadge).toHaveTextContent(/global:\s*ask/i)
 
     // allow is locked (less restrictive than ask); ask and deny are NOT locked
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'MCP exact-key ask: the allow control is locked')
     expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
     expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
+
+  describe('e5 pointer-first case 4', () => {
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+  it('a global exact-key ask locks only allow (ask + deny remain enabled)', async () => {
+    const onChange = vi.fn()
+    const globalPolicies: ToolPolicyValue = {
+      policies: { mcp_myserver_search: 'ask' },
+    }
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
+
+    const row = within(serverContainer).getByTestId('tool-row-mcp_myserver_search')
+
+    const lockBadge = within(row).getByTestId('global-override-mcp_myserver_search')
+    expect(lockBadge).toHaveTextContent(/global:\s*ask/i)
+
+    // allow is locked (less restrictive than ask); ask and deny are NOT locked
+    await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /allow/i }), onChange)
+    expect(within(row).getByRole('button', { name: /ask/i })).not.toBeDisabled()
+    expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+  })
   })
 
   // ── 4. An explicit deny per MCP tool (no reliance on any default) locks both rows ──
@@ -832,15 +1034,59 @@ describe('ToolPolicyEditor — MCP tool policy controls', () => {
     const globalPolicies: ToolPolicyValue = {
       policies: { mcp_myserver_search: 'deny', mcp_myserver_fetch: 'deny' },
     }
-    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, vi.fn(), globalPolicies)
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
 
     // Both MCP tools from 'myserver' should be locked at deny
     for (const toolName of ['mcp_myserver_search', 'mcp_myserver_fetch']) {
       const row = within(serverContainer).getByTestId(`tool-row-${toolName}`)
-      expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
-      expect(within(row).getByRole('button', { name: /ask/i })).toBeDisabled()
+      await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, `explicit global deny per MCP tool: ${toolName} allow is locked`)
+      await expectLockedFocusable(user, within(row).getByRole('button', { name: /ask/i }), onChange, `explicit global deny per MCP tool: ${toolName} ask is locked`)
       expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
     }
+  })
+
+  describe('e5 pointer-first case 5', () => {
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+  it('an explicit global deny entry per MCP tool locks allow+ask on both rows', async () => {
+    const onChange = vi.fn()
+    // There is no more "global default deny locks everything with no override"
+    // shortcut — the floor now comes exclusively from an explicit entry (exact
+    // or glob) per tool.
+    const globalPolicies: ToolPolicyValue = {
+      policies: { mcp_myserver_search: 'deny', mcp_myserver_fetch: 'deny' },
+    }
+    const { serverContainer } = await renderAndExpandMcpServer(SAFE_VALUE, onChange, globalPolicies)
+
+    // Both MCP tools from 'myserver' should be locked at deny
+    for (const toolName of ['mcp_myserver_search', 'mcp_myserver_fetch']) {
+      const row = within(serverContainer).getByTestId(`tool-row-${toolName}`)
+      await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /allow/i }), onChange)
+      await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /ask/i }), onChange)
+      expect(within(row).getByRole('button', { name: /deny/i })).not.toBeDisabled()
+    }
+  })
   })
 
   // ── 5. No global policies prop → no locks on MCP rows ──────────────────────
@@ -1128,17 +1374,56 @@ describe('ToolPolicyEditor — execute_plan grant security affordance (ADR-052 F
   })
 
   it('per-agent editor: execute_plan Allow is disabled (locked) under a stricter global "ask" ceiling — no modal reachable', async () => {
+    const onChange = vi.fn()
     render(
       <ToolPolicyEditor
         tools={PLAN_TOOLS}
         value={PLAN_TOOLS_ASK_VALUE}
-        onChange={vi.fn()}
+        onChange={onChange}
+        globalPolicies={{ policies: { execute_plan: 'ask' } }}
+      />,
+    )
+    const { user, row } = await expandExecutePlanRow()
+    await expectLockedFocusable(user, within(row).getByRole('button', { name: /allow/i }), onChange, 'execute_plan under the ask ceiling: the allow control is locked')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
+
+  describe('e5 pointer-first case 6', () => {
+function expectLockedFocusable(badge: HTMLElement) {
+  expect(badge).toHaveAttribute('aria-disabled', 'true')
+  expect(badge).not.toBeDisabled()
+}
+
+async function expectLockedFocusableAndInert(badge: HTMLElement, onChange: ReturnType<typeof vi.fn>) {
+  expectLockedFocusable(badge)
+  const user = userEvent.setup()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.click(badge)
+  expect(onChange, 'a pointer click on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge, 'a locked permission still receives real focus').toHaveFocus()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard('{Enter}')
+  expect(onChange, 'Enter on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+  await user.keyboard(' ')
+  expect(onChange, 'Space on a locked permission must not write a value').not.toHaveBeenCalled()
+  expect(badge).toHaveAttribute('aria-pressed', 'false')
+}
+
+  it('per-agent editor: execute_plan Allow is disabled (locked) under a stricter global "ask" ceiling — no modal reachable', async () => {
+    const onChange = vi.fn()
+    render(
+      <ToolPolicyEditor
+        tools={PLAN_TOOLS}
+        value={PLAN_TOOLS_ASK_VALUE}
+        onChange={onChange}
         globalPolicies={{ policies: { execute_plan: 'ask' } }}
       />,
     )
     const { row } = await expandExecutePlanRow()
-    expect(within(row).getByRole('button', { name: /allow/i })).toBeDisabled()
+    await expectLockedFocusableAndInert(within(row).getByRole('button', { name: /allow/i }), onChange)
     expect(screen.queryByRole('alertdialog')).toBeNull()
+  })
   })
 
   it('per-agent editor: execute_plan Allow still requires confirmation when the global ceiling already resolves allow (not locked)', async () => {
@@ -1165,43 +1450,18 @@ describe('ToolPolicyEditor — execute_plan grant security affordance (ADR-052 F
     })
   })
 
-  it('a role-preset click that would set execute_plan to Allow (Full access) opens the modal naming the preset', async () => {
-    const onChange = vi.fn()
-    const user = userEvent.setup()
-    render(<ToolPolicyEditor tools={PLAN_TOOLS} value={PLAN_TOOLS_ASK_VALUE} onChange={onChange} />)
-
-    await user.click(screen.getByTestId('preset-full_access'))
-
-    const dialog = await screen.findByRole('alertdialog')
-    expect(dialog).toHaveTextContent(/full access/i)
-    expect(dialog).toHaveTextContent(/autonomous multi-task execution without an approval prompt/i)
-    expect(onChange).not.toHaveBeenCalled()
-
-    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Allow autonomous execution' }))
-    expect(onChange).toHaveBeenCalledWith({ policies: expectedPresetMap('full_access', PLAN_TOOLS) })
-  })
-
-  it('a role-preset click that leaves execute_plan at Ask (Cautious) never opens the modal', async () => {
-    const onChange = vi.fn()
-    const user = userEvent.setup()
-    render(<ToolPolicyEditor tools={PLAN_TOOLS} value={PLAN_TOOLS_ASK_VALUE} onChange={onChange} />)
-
-    await user.click(screen.getByTestId('preset-cautious'))
-
-    expect(onChange).toHaveBeenCalledWith({ policies: expectedPresetMap('cautious', PLAN_TOOLS) })
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-  })
-
-  it('a role-preset click is applied immediately (no modal) when execute_plan is not in the tool registry', async () => {
-    const onChange = vi.fn()
-    const user = userEvent.setup()
-    render(<ToolPolicyEditor tools={FILE_TOOLS} value={SAFE_VALUE} onChange={onChange} />)
-
-    await user.click(screen.getByTestId('preset-full_access'))
-
-    expect(onChange).toHaveBeenCalledWith({ policies: expectedPresetMap('full_access', FILE_TOOLS) })
-    expect(screen.queryByRole('alertdialog')).toBeNull()
-  })
+  // The three role-preset cases that stood here — "a role-preset click that
+  // would set execute_plan to Allow (Full access) opens the modal naming the
+  // preset", "… that leaves execute_plan at Ask (Cautious) never opens the
+  // modal" and "… is applied immediately (no modal) when execute_plan is not
+  // in the tool registry" — are deleted with the presets (spec "Regression
+  // Test Requirements": row "Presets" — "Deleted with the feature (T-Q6 A)" —
+  // and row "execute_plan confirm in the editor" — "Yes — through Set all
+  // (S-05)"). Their bulk-path safety invariants (a bulk Allow that would make
+  // execute_plan Allow asks first and Cancel changes nothing; Confirm applies
+  // it; a bulk change that cannot make it Allow never asks) now live with the
+  // Set all control in SkillsToolsPage.setAll.test.tsx (S-05 and its
+  // companions). The single-click cases above are unchanged.
 })
 
 // ── ADR-092 J14 — per-tool "Under Auto" marker ──────────────────────────────

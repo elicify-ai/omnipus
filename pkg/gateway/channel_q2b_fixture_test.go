@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -153,7 +154,7 @@ func cq2Stored(t *testing.T, f *wu6Fixture, id, policy string, targets []string)
 		inst := cfg.Channels[id]
 		inst.Outbound = &config.ChannelOutboundConfig{Policy: policy, Targets: append([]string{}, targets...)}
 		cfg.Channels[id] = inst
-		return config.SaveConfig(f.f1277.configPath, cfg)
+		return cfgfile.Save(f.f1277.configPath, cfg)
 	}))
 }
 

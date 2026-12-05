@@ -98,7 +98,7 @@ func TestHandlePromptGuard_HotReload(t *testing.T) {
 // end-to-end: the response reflects the requested change (not a hardcoded
 // value) and the change is durably persisted (not a no-op). This endpoint's
 // sibling files (rest_rate_limits_test.go, rest_retention_test.go,
-// rest_skill_trust_test.go) each carried an equivalent "authenticated caller
+// rest_permissions_skill_trust_test.go) each carried an equivalent "authenticated caller
 // succeeds" proof after their RBAC-era *_NonAdmin403 tests were reconciled
 // for the single-user model; this file's counterpart was dropped outright
 // with no replacement. This test closes that gap: two different levels are

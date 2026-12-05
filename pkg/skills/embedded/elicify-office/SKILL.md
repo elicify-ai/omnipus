@@ -1,6 +1,7 @@
 ---
 name: elicify-office
 metadata:
+  category: content_media
   display_name: Office documents
 description: Create, edit, read and check Word (.docx), Excel (.xlsx), PowerPoint (.pptx) and PDF files. Use for reports, proposals, letters, minutes, workbooks and formulas, decks, templates, PDF forms, merging, splitting or rotating PDFs, tracked-change or template preservation, and checking how a finished document looks. Python libraries create and edit, preview_document shows the result, bundled inspectors check package structure. Not for plain chat summaries or OCR, secure redaction and signature validation, which are not provided.
 ---

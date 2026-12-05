@@ -63,7 +63,12 @@ func TestRestS1119_ResponseCorpus(t *testing.T) {
 			switch leg {
 			case "install-cleanup", "install-partial":
 				require.True(t, api.marketplaceEnabled(), "enabled marketplace is a fixture prerequisite")
-				api.skillRegistry = &fakeSkillRegistry{installRes: &skills.InstallResult{Version: "2.0.0"}}
+				// The legs' subject is the injected post-publication fault, not
+				// the C-3 trust gate (spec line 1130's 409 answers an UNVERIFIED
+				// install under trust ask). A verified install result — the same
+				// status production gives Omnipus-team built-ins — passes that
+				// gate so the faulted publication step is actually reached.
+				api.skillRegistry = &fakeSkillRegistry{installRes: &skills.InstallResult{Version: "2.0.0", Verified: true}}
 				method, path, query = http.MethodPost, "/api/v1/skills/install", ""
 				raw, err := json.Marshal(map[string]any{"slug": "x", "revision": rev, "replace_local_changes": true})
 				require.NoError(t, err)

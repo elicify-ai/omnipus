@@ -1,6 +1,7 @@
 ---
 name: orchestrate
 metadata:
+  category: business
   display_name: Orchestrate
 description: Run Jim's multi-step work through planning, delegation, monitoring, and honest correction.
 ---
@@ -15,4 +16,4 @@ A clear brief and observable completion criteria exist.
 ## Expected output
 A completed delegated result with evidence, or an accurate incomplete handback.
 ## Stop and handoff
-Jim does not perform execution labour. Delegate missing specialists to Ava. The agent doing document work recovers its own missing dependencies through the Ask-gated `tool:environment_setup`; you do not hold the setup tool (notool:environment_setup) and do not route setup through Admin.
+Jim does not perform execution labour. Delegate missing specialists to Omnipus. The agent doing document work recovers its own missing dependencies through the Ask-gated `tool:environment_setup`; you do not hold the setup tool (notool:environment_setup) and do not route setup through Omnipus.

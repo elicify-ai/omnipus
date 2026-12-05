@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -78,7 +79,7 @@ func TestSkillsNoKernel_ActualChildWriteThenLoadDetection(t *testing.T) {
 	require.Equal(t, generation, updated.SkillGrants["foo"], "real grant persistence binds the observed folder")
 	cfg.Agents.List[0] = *updated
 	cfg.Sandbox.Mode = config.SandboxMode(mode)
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	rc, inst, _ := crashBoot(t, home)
 	require.Equal(t, string(config.ToolPolicyAllow), rc.agentLoop.ResolveApprovalToolPolicy(inst.ID, "bash"),
 		"the real booted shell policy must authorize this child independently of kernel mode")

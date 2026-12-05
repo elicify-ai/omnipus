@@ -237,6 +237,9 @@ func (a *restAPI) putContextSettings(w http.ResponseWriter, r *http.Request) {
 	// survive in either order (same field: the later write wins; a list is
 	// one field).
 	written := contextUpdateKeys(&req, clearsDefaultWindow)
+	// Skills & Tools C-19 lock order: the live config is read before the
+	// config.json writer lock; the change calls no agent-loop accessor.
+	liveCfg := a.agentLoop.GetConfig()
 	ticket, err := a.safeUpdateConfigJSONRecorded(applyFailedSourceRegistryRebuild, func(m map[string]any) error {
 		ctxSection := ensureMap(m, "context")
 		next, decodeErr := storedContextSettings(ctxSection)
@@ -247,7 +250,7 @@ func (a *restAPI) putContextSettings(w http.ResponseWriter, r *http.Request) {
 		// Prune on every write, incoming list or not (contract: "overrides
 		// whose provider no longer exists are pruned on write").
 		before := len(next.ModelOverrides)
-		next.ModelOverrides = pruneDeadOverrides(a.agentLoop.GetConfig(), next.ModelOverrides)
+		next.ModelOverrides = pruneDeadOverrides(liveCfg, next.ModelOverrides)
 		if len(next.ModelOverrides) != before && req.ModelOverrides == nil {
 			written = append(written, "context.model_overrides")
 		}

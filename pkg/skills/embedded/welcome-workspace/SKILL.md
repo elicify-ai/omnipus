@@ -2,6 +2,7 @@
 name: welcome-workspace
 description: Use when a workspace was just created or its Team tab is empty and the user has not yet said what they want — greet and offer W18 or W1 (W8).
 metadata:
+  category: tools
   display_name: Welcome a Workspace (W8)
 ---
 # Welcome a new workspace (W8)

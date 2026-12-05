@@ -51,9 +51,14 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchPromptGuardLevel: vi.fn(async () => ({ level: 'medium' as const, requires_restart: false })),
     updatePromptGuardLevel: vi.fn(async () => ({ requires_restart: false })),
     fetchCredentials: vi.fn(async () => []),
-    fetchSkillTrust: vi.fn(async () => ({ level: 'warn_unverified' as const })),
+    // fetchSkillTrust mock removed with Q-B (CA ruling 2026-11-30): this file
+    // mounts SecuritySection view="protection" only (legacy=false), so
+    // SkillTrustSection never mounts and the API is never called.
     fetchDoctorResults: vi.fn(async () => null),
-    fetchGlobalToolPolicies: vi.fn(async () => ({ policies: {} })),
+    // fetchGlobalToolPolicies mock removed with C-22 row 6 (spec line 512:
+    // GET/PUT /security/tool-policies and their client functions are
+    // deleted); this file mounts SecuritySection view="protection" only, so
+    // the legacy API was never called.
   }
 })
 

@@ -89,7 +89,6 @@ import type {
   SessionStats,
   Attachment,
   ToolRegistryEntry,
-  GlobalToolPolicies,
   ToolPolicy,
   ChannelEntry,
   RetentionSettings,
@@ -102,7 +101,6 @@ import type {
   AuditLogToggle,
   RateLimitConfig,
   ExecProxyStatus,
-  SkillTrustResponse,
   PromptGuardResponse,
   PendingRestartEntry,
   AboutResponse,
@@ -149,8 +147,6 @@ import type {
   DevicesResponse,
   StorageStats,
   // Newly promoted from inline openapi.yaml schemas:
-  SkillTrustUpdateRequest,
-  SkillTrustUpdateResponse,
   PromptGuardUpdateRequest,
   PromptGuardUpdateResponse,
   ChannelEnabledResponse,
@@ -282,7 +278,6 @@ export type {
   SessionStats,
   Attachment,
   ToolRegistryEntry,
-  GlobalToolPolicies,
   ToolPolicy,
   ChannelEntry,
   RetentionSettings,
@@ -295,7 +290,6 @@ export type {
   AuditLogToggle,
   RateLimitConfig,
   ExecProxyStatus,
-  SkillTrustResponse,
   PromptGuardResponse,
   PendingRestartEntry,
   AboutResponse,
@@ -341,8 +335,6 @@ export type {
   DevicesResponse,
   StorageStats,
   // Promoted from inline openapi.yaml schemas:
-  SkillTrustUpdateRequest,
-  SkillTrustUpdateResponse,
   PromptGuardUpdateRequest,
   PromptGuardUpdateResponse,
   ChannelEnabledResponse,
@@ -480,6 +472,7 @@ export * from './api/channels'
 export * from './api/config'
 export { ApiSchemaError, CSRF_HEADER_NAME, getApiSchemaErrorCount, getCsrfCookie, resetApiSchemaErrorCount } from './api/http'
 export * from './api/library'
+export * from './api/permissions'
 export * from './api/plans'
 export * from './api/programs'
 export * from './api/providers'

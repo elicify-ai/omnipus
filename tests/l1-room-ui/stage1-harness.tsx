@@ -7,7 +7,7 @@ import { vi } from 'vitest'
 import userEvent from '@testing-library/user-event'
 import type {
   AboutResponse, ActivityEventsResponse, AgentToolsResponse, AppState,
-  GlobalToolPolicies, NotificationList, PerformanceSettings, ProgramList, Session,
+  NotificationList, PerformanceSettings, PermissionSettings, ProgramList, Session,
   SessionDetail, SessionPage, Task, ToolRegistryEntry, VersionResponse,
 } from '@/lib/api/generated/openapi-types'
 import type { ClientFrame, ServerFrame, ToolApprovalRequiredFrame } from '@/lib/api/generated/asyncapi-types'
@@ -111,15 +111,25 @@ export class Stage1Network extends Network {
     }
     const tools: ToolRegistryEntry[] = [{
       name: 'write_file', description: 'Write a file', scope: 'general', category: 'filesystem', source: 'builtin',
+      visibility: 'full',
+      visibility_locked: false,
+      permission_fixed: false,
     }]
     const agentTools: AgentToolsResponse = {
       revision: '0'.repeat(64), override_names: [], config: { builtin: { policies: {} } },
       tools: [], agent_type: 'core',
+      skill_entries: [],
     }
-    const globalPolicies: GlobalToolPolicies = { policies: { write_file: 'ask' } }
+    // C-22: the agent's Tools tab reads the one canonical read model, the same
+    // `write_file: ask` ceiling this fixture served through the retired global
+    // policies read, with every other map present and empty.
+    const permissions: PermissionSettings = {
+      policies: { write_file: 'ask' }, skill_policies: {}, visibility: { write_file: 'full' },
+      skill_visibility: {}, skill_trust: 'ask',
+    }
     this.respond('GET', '/api/v1/tools', () => json(tools))
     this.respond('GET', '/api/v1/agents/mia/tools', () => json(agentTools))
-    this.respond('GET', '/api/v1/security/tool-policies', () => json(globalPolicies))
+    this.respond('GET', '/api/v1/security/permissions', () => json(permissions))
     this.respond('GET', '/api/v1/mcp-servers', () => json([]))
     // The shell's agent profile shows the Programs section (cli-credentials S1,
     // UI row "Agent profile -> Programs"), which reads GET /programs.
@@ -248,6 +258,8 @@ export function approval(overrides: Partial<ToolApprovalRequiredFrame> = {}): To
     agent_id: 'mia', session_id: MAIN_ID, turn_id: 'stage1-turn',
     // Fixture: five-minute live request, safely away from expiry; no timing oracle.
     expires_in_ms: 300_000, workspace_id: WS, ...overrides,
+  offered_actions: ['allow_once', 'allow_for', 'deny'],
+  allow_durations: ['1h', '3h', '1d'],
   }
 }
 

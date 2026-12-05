@@ -12,10 +12,16 @@ test.beforeEach(async ({ page }) => {
 test('(a) Browse Skills modal opens', async ({ page }) => {
   await expect(page).toHaveURL(/skills/, { timeout: 10_000 });
 
-  // Button text is "Browse Skills" (skills.tsx:143)
-  const browseBtn = page.getByRole('button', { name: /Browse Skills/i });
-  await expect(browseBtn).toBeVisible({ timeout: 10_000 });
-  await browseBtn.click();
+  // Skills & Tools #1963 re-aim: the header button "Browse Skills" is gone.
+  // The catalog now opens from the "New skill" menu → "Browse the catalog"
+  // (NewSkillMenu.tsx); the dialog itself keeps its "Browse Skills" title
+  // (SkillBrowser.tsx DialogTitle).
+  const newSkillBtn = page.getByRole('button', { name: /New skill/i });
+  await expect(newSkillBtn).toBeVisible({ timeout: 10_000 });
+  await newSkillBtn.click();
+  const browseItem = page.getByRole('menuitem', { name: 'Browse the catalog' });
+  await expect(browseItem).toBeVisible({ timeout: 10_000 });
+  await browseItem.click();
 
   // SkillBrowser renders inside a Radix Dialog ([role="dialog"])
   const modal = page.locator('[role="dialog"]').first();
@@ -39,10 +45,14 @@ test('(b) skill install from file: review dialog opens, and a rejected install i
     });
   });
 
-  // Open the Browse Skills modal
-  const browseBtn = page.getByRole('button', { name: /Browse Skills/i });
-  await expect(browseBtn).toBeVisible({ timeout: 10_000 });
-  await browseBtn.click();
+  // Open the Browse Skills modal — "New skill" menu → "Browse the catalog"
+  // (Skills & Tools #1963 re-aim; the dialog keeps the "Browse Skills" title).
+  const newSkillBtn = page.getByRole('button', { name: /New skill/i });
+  await expect(newSkillBtn).toBeVisible({ timeout: 10_000 });
+  await newSkillBtn.click();
+  const browseItem = page.getByRole('menuitem', { name: 'Browse the catalog' });
+  await expect(browseItem).toBeVisible({ timeout: 10_000 });
+  await browseItem.click();
 
   // SkillBrowser dialog opens and renders a DialogTitle "Browse Skills".
   const modal = page.locator('[role="dialog"]').filter({ hasText: /Browse Skills/i }).first();
@@ -102,13 +112,15 @@ test('(c) MCP server add with duplicate name returns 409 and inline error', asyn
     }
   });
 
-  // Navigate to the MCP Servers tab (skills.tsx tab structure)
-  const mcpTab = page.locator('button[role="tab"]', { hasText: /MCP Servers|Servers/i });
+  // Navigate to the External tools (MCP) tab (Skills & Tools #1963 re-aim:
+  // the tab was "MCP Servers"; the surface, its "Add MCP Server" modal and
+  // its "Add server" submit are unchanged).
+  const mcpTab = page.locator('button[role="tab"]', { hasText: /External tools \(MCP\)/i });
   await expect(mcpTab).toBeVisible({ timeout: 8_000 });
   await mcpTab.click();
 
-  // "Add Server" button
-  const addServerBtn = page.getByRole('button', { name: /Add Server/i });
+  // "Add service" toolbar button (was "Add Server")
+  const addServerBtn = page.getByRole('button', { name: /Add service/i });
   await expect(addServerBtn).toBeVisible({ timeout: 8_000 });
   await addServerBtn.click();
 

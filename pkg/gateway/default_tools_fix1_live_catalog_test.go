@@ -1,3 +1,5 @@
+//go:build goolm && stdjson
+
 package gateway
 
 import (
@@ -70,12 +72,10 @@ func TestDefaultToolsProductionInventoryTracksLiveCatalogAndAssignments(t *testi
 	assert.NotContains(t, third, private.Name())
 }
 
-// T1/T2 inspect producer membership and policies. The description shape is
-// independently enforced by defaultToolsParseInventory and its cases.
-func fix1InventoryPolicyRows(t *testing.T, raw string, identity map[string]any, expected []tools.Tool) map[string]string {
-	t.Helper()
-	return defaultToolsParseInventory(t, raw, identity, expected)
-}
+// fix1InventoryPolicyRows moved to the untagged
+// skills_tools_shared_helpers_test.go so both build modes compile (the
+// description shape is independently enforced by defaultToolsParseInventory
+// and its cases).
 
 func fix1Entries(t *testing.T, raw string) []defaultToolsEntry {
 	t.Helper()

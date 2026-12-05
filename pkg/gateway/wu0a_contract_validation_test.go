@@ -263,7 +263,26 @@ type wu0aWSShape struct {
 	schema  string
 	control string
 	bad     []wu0aRESTCase
+
+	// serverRefused are frames the schema accepts and the server refuses, each
+	// with the one sentence the server answers (Part T, ruling C option (a)).
+	serverRefused []wu0aServerRefusal
 }
+
+// wu0aServerRefusal is one frame the inbound schema accepts and the server
+// refuses with refusal, as the only error frame it sends for that frame.
+type wu0aServerRefusal struct {
+	name    string
+	body    string
+	refusal string
+}
+
+// wu0aMissingTargetRefusal is what the server answers a W1 or W18 workflow start
+// that names no target workspace. The spec gives no sentence for this refusal
+// (C-8 only says which workflows need the field): the text is the one the
+// team-lead ruling on C (option (a), 2026-11-28) and the backend's round 19
+// handoff (C) name, not one read off a run of the code.
+const wu0aMissingTargetRefusal = "This workflow needs a target workspace."
 
 func wu0aWSShapes() []wu0aWSShape {
 	return []wu0aWSShape{
@@ -282,9 +301,20 @@ func wu0aWSShapes() []wu0aWSShape {
 			control: `{"type":"message","content":"set up a team","agent_id":"mia","workflow_start":{"workflow":"W18","target_workspace_id":"ws-sales"}}`,
 			bad: []wu0aRESTCase{
 				{"unknown workflow", `{"type":"message","content":"x","agent_id":"mia","workflow_start":{"workflow":"W9","target_workspace_id":"ws"}}`},
-				{"missing target", `{"type":"message","content":"x","agent_id":"mia","workflow_start":{"workflow":"W1"}}`},
 				{"extra field", `{"type":"message","content":"x","agent_id":"mia","workflow_start":{"workflow":"W1","target_workspace_id":"ws","go":true}}`},
 				{"null workflow_start", `{"type":"message","content":"x","agent_id":"mia","workflow_start":null}`},
+			},
+			// Spec C-8 (the WorkflowStart row of the data model, line 219 of the spec
+			// copy): target_workspace_id "becomes required for W1 and W18 only; for W5
+			// it is optional". Ruling C (option (a), 2026-11-28) reads that as: the
+			// schema leaves the field optional (at round 19 WorkflowStart.yaml lists
+			// only "workflow" as required) and the server enforces the per-workflow
+			// rule, so a W1 start with no target is valid for the schema and refused by
+			// the server. This row used to expect a schema error naming MessageFrame
+			// (green on release d9cfddc19, red since 0932fa6bb, per the order of
+			// 2026-11-28); the schema-error expectation stays on the three rows above.
+			serverRefused: []wu0aServerRefusal{
+				{"missing target", `{"type":"message","content":"x","agent_id":"mia","workflow_start":{"workflow":"W1"}}`, wu0aMissingTargetRefusal},
 			},
 		},
 		{
@@ -322,6 +352,16 @@ func TestWU0aContracts_WSInbound_ValidationOn(t *testing.T) {
 				errs := wu0aSendAndCollect(t, conn, bc.body)
 				assert.Len(t, wu0aSchemaErrors(errs, shape.schema), 1,
 					"%s must be refused with exactly one schema error naming %s; got %v", bc.name, shape.schema, errs)
+			})
+		}
+		for _, sr := range shape.serverRefused {
+			t.Run(shape.schema+"/"+sr.name, func(t *testing.T) {
+				conn := wu0aWSConn(t, srv)
+				errs := wu0aSendAndCollect(t, conn, sr.body)
+				assert.Empty(t, wu0aSchemaErrors(errs, shape.schema),
+					"%s is not a schema fault (ruling C: the schema leaves the field optional and the server enforces the rule), so %s validation must not refuse it; got %v", sr.name, shape.schema, errs)
+				assert.Equal(t, []string{sr.refusal}, errs,
+					"%s must be refused by the server with exactly one error frame carrying %q", sr.name, sr.refusal)
 			})
 		}
 	}

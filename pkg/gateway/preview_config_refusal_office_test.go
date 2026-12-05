@@ -9,6 +9,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/elicify-ai/omnipus/tests/officepreview"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -170,15 +171,22 @@ func TestOfficePreviewConfigWritersRefuseProgramFolderAccess(t *testing.T) {
 	})
 
 	t.Run("pairing_candidate_builder_refuses", func(t *testing.T) {
+		// C-19 retired the preview-only candidate builder (nothing runs mutate
+		// as a preview). The pairing write's refusal now runs INSIDE the one
+		// config.UpdateConfigFile change of the pairing-ordered writer, so the
+		// property is asserted there: the overlap refusal answers before any
+		// config write, and a refused change saves nothing.
 		f := newOfficeConfigFixture(t)
 		before := f.configBytes(t)
 		entry := officeAllowancePattern(f.root)
-		_, _, _, err := f.api.prepareConfigJSONLocked(func(m map[string]any) error {
+		f.api.configMu.Lock()
+		err := f.api.updateConfigJSONLocked(func(m map[string]any) error {
 			return officeAllowWriteMutate(m, entry)
 		})
-		require.Error(t, err, "T-87: the pairing candidate builder must refuse the overlap before any write")
+		f.api.configMu.Unlock()
+		require.Error(t, err, "T-87: the pairing write must refuse the overlap before any write")
 		assert.Equal(t, officepreview.ConfigEntryRefusal("tools.allow_write_paths", entry, "LibreOffice", f.root), err.Error())
-		assert.Equal(t, before, f.configBytes(t))
+		assert.Equal(t, before, f.configBytes(t), "the refused change must leave config.json byte-identical")
 	})
 
 	t.Run("reload_refuses_new_overlap", func(t *testing.T) {
@@ -223,7 +231,7 @@ func TestOfficePreviewConfigEntryInForceAtStartIsAccepted(t *testing.T) {
 		Tools: config.ToolsConfig{AllowWritePaths: []string{entry}},
 	}
 	configPath := filepath.Join(tmpDir, "config.json")
-	require.NoError(t, config.SaveConfig(configPath, cfg), "the in-force entry is persisted before start")
+	require.NoError(t, cfgfile.Save(configPath, cfg), "the in-force entry is persisted before start")
 
 	msgBus := bus.NewMessageBus()
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})

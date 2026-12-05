@@ -43,6 +43,18 @@ type agentLoopRunTurnToolsExecute struct {
 	// composition step; it rides the tool's context as the backstop marker
 	// (tools.WithSkillWriteApproval). Reset for every call.
 	skillWriteKey string
+	// skillTrustOpen marks a Skill load whose trust check is open (C-12):
+	// only a person's trust approval settles it, never Auto-approve or a
+	// standing allowance. Reset for every call.
+	skillTrustOpen bool
+	// skillCard is the skill a Skill load or install_skill card names
+	// (C-9) with its answer-time re-check (C-24); nil otherwise. Reset for
+	// every call.
+	skillCard *skillCard
+	// preparedArgs are the request arguments of an install_skill call
+	// staged before its trust card (C-12 row 8), so the card does not
+	// stage it twice. Reset for every call.
+	preparedArgs map[string]any
 	// shellModePin is the ADR-092 bash mode resolveAskPolicy settled on for
 	// this call; guardAndDispatch pins it on the tool's context so the bash
 	// tool enforces the same decision. Empty for every non-bash call.
@@ -422,7 +434,7 @@ func (ex *agentLoopRunTurnToolsExecute) validateCall(i int, tc providers.ToolCal
 	// denies at filter time is left to the exec-time deny path below
 	// (see toolNotOfferedRefusal).
 	if refusal, notOffered := ex.rx.rr.rq.ri.rf.rt.al.toolNotOfferedRefusal(
-		ex.rx.rr.rq.ri.rf.rt.ts, ex.rx.rr.rq.offeredTools, tc.Name, ex.toolName, ex.rx.rr.rq.filterTimePolicyMap, ex.rx.rr.rq.goalForce, ex.rx.rr.rq.ri.cfg.Tools.Manifest.Compressed,
+		ex.rx.rr.rq.ri.rf.rt.ts, ex.rx.rr.rq.offeredTools, tc.Name, ex.toolName, ex.rx.rr.rq.filterTimePolicyMap, ex.rx.rr.rq.goalForce, ex.rx.rr.rq.ri.rf.rt.ts.manifestCompressed(ex.rx.rr.rq.ri.cfg),
 	); notOffered {
 		logger.WarnCF("agent", "Tool call refused: the tool was not offered in this request",
 			map[string]any{
@@ -770,6 +782,11 @@ func (ex *agentLoopRunTurnToolsExecute) enforceExecutionPolicy(tc providers.Tool
 			}
 		}
 	}
+	if ex.toctouPolicy != "deny" {
+		if refusal := ex.composeSkillLoadPolicy(); refusal != "" {
+			return ex.denySkillLoad(tc, refusal)
+		}
+	}
 	if ex.toctouPolicy == "deny" {
 		if canonical, retired := tools.RetiredToolCanonical(ex.toolName); retired {
 			return ex.refuseRetiredToolName(tc, canonical)
@@ -844,6 +861,11 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	ex.ruleAskSettled = false
 	ex.preApprovalRefusal = nil
 	ex.approvalPin = nil
+	ex.preparedArgs = nil
+	if ex.toolName == "install_skill" {
+		ex.skillCard = nil
+	}
+	ex.stageInstallOnAllow(tc)
 	if ex.toctouPolicy != "ask" {
 		return agentLoopRunTurnToolsExecuteNext
 	}
@@ -861,6 +883,12 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	// §3.4), so it must NOT write a pending placeholder — that would render
 	// an "awaiting approval" card for a call nobody was asked about.
 	ex.autoPin = ex.autoApproveFor()
+	if ex.skillTrustOpen {
+		if ex.autoPin.Run {
+			ex.skillCard.settlePermission() // Auto settles only the permission check (C-12)
+		}
+		ex.autoPin = tools.AutoVerdict{Class: tools.AutoVerdictClassAsks, Reason: "an unapproved skill version needs a person's trust approval"}
+	}
 	rules := bashCommandRuleVerdict(rt.ts, ex.toolName, ex.toolArgs)
 	ruleSettled := rules.settlesPrompt()
 	// §5.7 fix: the standing-grant lookup MUST fingerprint against the same
@@ -885,7 +913,7 @@ func (ex *agentLoopRunTurnToolsExecute) resolveAskPolicy(tc providers.ToolCall) 
 	approved := ex.shellModePin == tools.ShellModeAuto ||
 		ex.autoPin.Run ||
 		ruleSettled ||
-		rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, grantLookupArgs)
+		(!ex.skillTrustOpen && rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, grantLookupArgs))
 	if rules.fullyAllowedSettlesPrompt() {
 		// Review finding #8(c) (LOW): a prompt an operator D3 ALLOW rule
 		// fully settled left no audit trail before this fix —
@@ -950,7 +978,7 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// unconditionally, ahead of any grant consultation at all, so a call a
 	// grant already settles could still flash an "awaiting approval" card
 	// for a human nobody was actually about to ask.
-	if rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, requestArgs) {
+	if !ex.skillTrustOpen && rt.al.checkStandingGrant(rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, requestArgs) {
 		if ex.toolName == "bash" {
 			rt.al.emitShellClassicAskDecisionAudit(rt.ts, ex.toolArgs, decisionKind, true, "")
 		}
@@ -975,7 +1003,7 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 	// rest_tool_registry.go::approvalGrantRecorder mechanism, driven directly
 	// by the wire action.
 	approved, denialReason, _ := rt.al.CheckGrantOrRequestApproval(
-		rt.turnCtx, rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
+		withSkillCard(rt.turnCtx, ex.skillCard), rt.ts.transcriptSessionID, rt.ts.agentID, ex.toolName, tc.ID, rt.ts.turnID, requestArgs,
 	)
 	if ex.toolName == "bash" {
 		// Review finding #8(b) (LOW): the classic ask-policy human decision
@@ -986,7 +1014,33 @@ func (ex *agentLoopRunTurnToolsExecute) requestAskApproval(tc providers.ToolCall
 		ex.ruleAskSettled = ruleAsk
 		return agentLoopRunTurnToolsExecuteNext
 	}
+	ex.discardApprovalPin()
 	return ex.denyAskedCall(tc, denialReason)
+}
+
+// discardApprovalPin lets the tool drop what it prepared for a card that
+// was denied, timed out or refused (install_skill removes its staged copy,
+// C-12 rows 6 and 8). A failure is logged; the call is denied either way.
+func (ex *agentLoopRunTurnToolsExecute) discardApprovalPin() {
+	pin := ex.approvalPin
+	ex.approvalPin = nil
+	if pin == nil {
+		return
+	}
+	rt := ex.rx.rr.rq.ri.rf.rt
+	if rt.ts.agent == nil || rt.ts.agent.Tools == nil {
+		return
+	}
+	tool, ok := rt.ts.agent.Tools.Get(ex.toolName)
+	if !ok {
+		return
+	}
+	if d, ok := tool.(tools.ApprovalPinDiscarder); ok {
+		if err := d.DiscardApprovalPin(pin); err != nil {
+			logger.WarnCF("agent", "approval: prepared state of a denied call was not discarded",
+				map[string]any{"tool": ex.toolName, "agent_id": rt.ts.agentID, "error": err.Error()})
+		}
+	}
 }
 
 // autoDenyHeadlessAsk refuses an ask-policy call in a headless run that no
@@ -1011,6 +1065,14 @@ func (ex *agentLoopRunTurnToolsExecute) autoDenyHeadlessAsk(tc providers.ToolCal
 	}
 	cls, _ := ClassifyDenial(denialReason)
 	denyMsg := denialPayloadJSON(ex.toolName, denialReason, cls)
+	transcriptReason := denialReason
+	if ex.toolName == "Skill" {
+		// C-12: an unattended Skill load that needs a person reads the
+		// plain sentence, as its result and in the transcript.
+		transcriptReason, denyMsg = skillLoadUnattendedResult()
+	}
+	// A call staged before its card drops what it staged (C-12 row 8).
+	ex.discardApprovalPin()
 	// Build optional extra Details for the deny.attempted entry so
 	// both correlated records carry the schedule identity (O-3 / F-13
 	// / issue #342). scheduledJobContextFrom is a no-op read — safe to
@@ -1049,7 +1111,7 @@ func (ex *agentLoopRunTurnToolsExecute) autoDenyHeadlessAsk(tc providers.ToolCal
 	// the audit log. settleAskToolCallTranscript appends when it
 	// finds no placeholder, which is exactly this case.
 	settleAskToolCallTranscript(
-		ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, denialReason)
+		ex.rx.rr.rq.ri.rf.rt.ts, session.ToolCallID(tc.ID), ex.toolName, ex.recordArgs, transcriptReason)
 	// ADR-066 D4: denied results enter through the choke point on the
 	// builtin-failure surface (FR-009); it persists the line itself.
 	if err := ex.admitAndCheckpoint(toolResultAdmission{

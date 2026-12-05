@@ -66,6 +66,15 @@ func TestMaxToolIterationsEnvImport_RefreshNeverOverwritesAdminValue(t *testing.
 	if writeErr := os.WriteFile(path, adminBytes, 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
+	// Settle the C-2 self-heal first (spec line 154: the heal runs inside
+	// every UpdateConfigFile call, recomputed at every load) and compare
+	// against the settled bytes: the refresh load must neither import the
+	// env var nor rewrite the settled document.
+	settleSelfHeal(t, path)
+	settledAdmin, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settled admin seed: %v", err)
+	}
 	cfg, err = LoadConfig(path)
 	if err != nil {
 		t.Fatalf("refresh load: %v", err)
@@ -74,7 +83,7 @@ func TestMaxToolIterationsEnvImport_RefreshNeverOverwritesAdminValue(t *testing.
 		t.Errorf("refresh global = %d, want 50 — the env var must not overwrite the admin value", got)
 	}
 	after, _ := os.ReadFile(path)
-	if string(after) != string(adminBytes) {
+	if string(after) != string(settledAdmin) {
 		t.Errorf("refresh load rewrote config.json:\n%s", after)
 	}
 }
@@ -111,7 +120,7 @@ func TestMaxToolIterationsEnvImport_FreshInstallPersistsMarker(t *testing.T) {
 		t.Fatalf("fresh install in memory: global=%d marker=%v, want 80/true",
 			cfg.Agents.Defaults.MaxToolIterations, cfg.Agents.Defaults.MaxToolIterationsEnvImported)
 	}
-	if saveErr := SaveConfig(path, cfg); saveErr != nil {
+	if saveErr := saveConfigForTest(path, cfg); saveErr != nil {
 		t.Fatalf("first save: %v", saveErr)
 	}
 	d := readDefaultsMap(t, path)

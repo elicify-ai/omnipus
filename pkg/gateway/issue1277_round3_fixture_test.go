@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -60,7 +61,7 @@ func newIssue1277R3Fixture(t *testing.T, mcpOnly bool) *issue1277Fixture {
 				EnvRefs: map[string]string{"TOKEN": issue1277R3Ref}},
 		}
 	}
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	issue1277R3RequireRefBoundary(t, f.cfg, mcpOnly)
 	names, err = f.store.List()
 	require.NoError(t, err)

@@ -19,6 +19,10 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 	// Generic S113 request/refusal probe is appropriate for these non-program
 	// credential endpoints. I3/S127 and the typed writer allowlist independently
 	// guard credential mutations; this row is not a declaration of reachability.
+	// Skills & Tools C-22 row 6 (spec lines 140 and 160; CA ruling Q-B): the
+	// retired /security/skill-trust and /security/tool-policies rows left with
+	// their routes (S-101 pins their 404); /security/permissions is their one
+	// replacement route and writer (spec line 103, merge C-2).
 	const generic = `
 /
 /api/
@@ -78,6 +82,7 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/secrets/
 /api/v1/security/audit-log
 /api/v1/security/exec-proxy-status
+/api/v1/security/permissions
 /api/v1/security/prompt-guard
 /api/v1/security/rate-limits
 /api/v1/security/retention
@@ -85,8 +90,6 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 /api/v1/security/sandbox-config
 /api/v1/security/sandbox-status
 /api/v1/security/session-scope
-/api/v1/security/skill-trust
-/api/v1/security/tool-policies
 /api/v1/sessions
 /api/v1/sessions/
 /api/v1/sessions/all

@@ -55,8 +55,8 @@ func TestLoadConfig_LegacyModelListMigration_NoDuplicateOnRoundTrip(t *testing.T
 		)
 	}
 
-	if err = SaveConfig(path, cfg); err != nil {
-		t.Fatalf("SaveConfig() error: %v", err)
+	if err = saveConfigForTest(path, cfg); err != nil {
+		t.Fatalf("saveConfigForTest() error: %v", err)
 	}
 
 	saved, err := os.ReadFile(path)

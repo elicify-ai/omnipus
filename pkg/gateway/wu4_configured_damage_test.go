@@ -11,6 +11,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -57,7 +58,7 @@ func newWU4P0AConfiguredFixture(t *testing.T, consumer string) (*issue1277Fixtur
 		t.Fatalf("unknown P0-a consumer %q", consumer)
 	}
 	require.NoError(t, f.store.Set(ref, wu4P0AValue))
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	return f, ref
 }
 
@@ -187,7 +188,20 @@ func wu4P0ARequireScopedDamage(t *testing.T, consumer, boundary string) {
 		// error as well as logs, without fixing its private type or wording.
 		nativeLog, logErr := os.ReadFile(logPath)
 		assert.NoError(t, logErr)
-		assert.Contains(t, string(nativeLog), "saving config", "instrument: native log capture must receive the real save")
+		// The capture proof is non-vacuousness, not a save log line: a plain
+		// save logs nothing under the one writer (C-19), while the boundary
+		// work between EnableFileLogging and this cleanup logs plenty — on
+		// the boot and reload boundaries, into the native file. The refresh
+		// boundary reports its scoped error only through the slog capture:
+		// requireSlogRecord above already proves logBuf carries it (and would
+		// fail loudly if a fixture regression silenced it), so there the file
+		// half of the leakage text is legitimately empty and logBuf is the
+		// instrument under test.
+		switch boundary {
+		case "boot", "reload":
+			assert.NotEmpty(t, strings.TrimSpace(string(nativeLog)),
+				"instrument: native log capture received no output; the leakage checks over it would be vacuous")
+		}
 		text := logBuf.String() + string(nativeLog) + "\n" + strings.Join(diagnostics, "\n")
 		for _, secret := range material {
 			assert.NotContains(t, text, secret, "P0-a: logs/errors must not disclose credential or nonce material")
@@ -204,7 +218,15 @@ func wu4P0ARequireScopedDamage(t *testing.T, consumer, boundary string) {
 	wu4P0ARequireReadableSiblings(t, store)
 
 	f.cfg.Gateway.LogLevel = "debug" // A successful update must actually apply an unrelated setting.
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
+	// The save's real signal: the old SaveConfig "saving config" log line is
+	// gone (C-19 one writer; cfgfile.Save is the test-side writer and logs
+	// nothing), so the fixture proves the save landed by reading the stored
+	// file before the boundary runs.
+	storedRaw, storedErr := os.ReadFile(f.configPath)
+	require.NoError(t, storedErr)
+	require.Contains(t, string(storedRaw), `"log_level": "debug"`,
+		"instrument: the fixture save is on disk before the boundary runs")
 	require.NotPanics(t, func() {
 		switch boundary {
 		case "boot":
@@ -265,11 +287,11 @@ func TestWU4P0AHealthyConfiguredConsumersApplyAllBoundaries(t *testing.T) {
 			runtime := f.startRuntimeState(t, cfg, bundle)
 			require.Equal(t, wu4P0AValue, bundle.GetString(ref))
 			f.cfg.Gateway.LogLevel = "debug"
-			require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+			require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 			require.NoError(t, runtime.api.refreshConfigAndRewireServices(f.configPath))
 			require.Equal(t, "debug", runtime.api.agentLoop.GetConfig().Gateway.LogLevel)
 			f.cfg.Gateway.LogLevel = "info"
-			require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+			require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 			candidate, err := config.LoadConfigWithStore(f.configPath, store)
 			require.NoError(t, err)
 			require.NoError(t, executeReload(t.Context(), runtime.api.agentLoop, candidate, &runtime.provider,

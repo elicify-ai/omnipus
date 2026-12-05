@@ -60,7 +60,7 @@ func (s *Store) RemoveSkillGrant(id, name string) (changed bool, err error) {
 		return false, nil
 	}
 	key := skills.SkillKey(name)
-	updated, err := s.inner.Update(id, func(agent *config.AgentConfig) error {
+	updated, err := s.updateRecord(id, func(agent *config.AgentConfig) error {
 		kept := agent.Skills[:0:0]
 		for _, granted := range agent.Skills {
 			if skills.SkillKey(granted) == key {
@@ -82,9 +82,7 @@ func (s *Store) RemoveSkillGrant(id, name string) (changed bool, err error) {
 	if err != nil {
 		return false, fmt.Errorf("agentstore: remove skill grant %q from %q: %w", name, id, err)
 	}
-	if s.notifier != nil {
-		s.notifier.AgentUpserted(id, updated)
-	}
+	s.notifyWritten(id, updated)
 	return changed, nil
 }
 
@@ -104,7 +102,7 @@ func (s *Store) AddSkillBindings(id string, add map[string]string) (map[string]s
 		return map[string]string{}, nil
 	}
 	var added map[string]string
-	updated, err := s.inner.Update(id, func(agent *config.AgentConfig) error {
+	updated, err := s.updateRecord(id, func(agent *config.AgentConfig) error {
 		added = missingBindings(agent, add)
 		if len(added) == 0 {
 			return nil
@@ -120,8 +118,8 @@ func (s *Store) AddSkillBindings(id string, add map[string]string) (map[string]s
 	if err != nil {
 		return nil, fmt.Errorf("agentstore: bind skill grants of %q: %w", id, err)
 	}
-	if len(added) > 0 && s.notifier != nil {
-		s.notifier.AgentUpserted(id, updated)
+	if len(added) > 0 {
+		s.notifyWritten(id, updated)
 	}
 	return added, nil
 }
