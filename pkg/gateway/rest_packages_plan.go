@@ -144,6 +144,10 @@ func (a *restAPI) handlePackageExportPlanCreate(w http.ResponseWriter, r *http.R
 		writePackageErr(w, "export plan", err)
 		return
 	}
+	// size_estimate_bytes: the items' bytes only (CA ruling A, 4 Dec); the
+	// review's capture is admitted through the disk ledger with it.
+	estimate := plan.SizeEstimateBytes()
+	wire.SizeEstimateBytes = &estimate
 	digest, err := a.packageReviewDigest(r.Context(), a.packageActor(r), sel, packageSizeEstimate(wire))
 	if err != nil {
 		writePackageErr(w, "export plan", err)
