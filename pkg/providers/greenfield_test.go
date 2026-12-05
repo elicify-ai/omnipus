@@ -141,16 +141,9 @@ type conversionExemption struct {
 // outlives its use. dropRetiredToolLoadingKeys is deliberately absent: it was
 // removed with the load-time WARN (CA 21:12Z ruling).
 var conversionExemptSites = map[string]conversionExemption{
-	"config/config_file_write.go": {
-		reason: "Skills & Tools C-19 conversion, founder ST-Q4 B, ADR-067 §8d",
-		idents: []string{"retiredRemoved", "stripRetiredToolLoadingKeys"},
-		lits: []string{
-			`"retired tool-loading settings removed from config.json: they were replaced by levels in Skills & Tools"`,
-		},
-	},
 	"config/retired_tool_loading_keys.go": {
-		reason: "Skills & Tools C-19 conversion, founder ST-Q4 B, ADR-067 §8d",
-		idents: []string{"stripRetiredToolLoadingKeys", "removeRetiredToolLoadingLeaves"},
+		reason: "person's-save strip of retired tool-loading keys, CA ruling 2026-12-03 (retired config keys, A), founder Q39 A line 228, ADR-067 §8d",
+		idents: []string{"StripRetiredToolLoadingKeys", "removeRetiredToolLoadingLeaves"},
 	},
 }
 
@@ -545,9 +538,9 @@ func TestGreenfield_ConversionExemptionIsNarrow(t *testing.T) {
 		ident string
 		want  bool
 	}{
-		{name: "sanctioned field in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "retiredRemoved", want: true},
-		{name: "sanctioned call in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "stripRetiredToolLoadingKeys", want: true},
-		{name: "sanctioned function in config/retired_tool_loading_keys.go", root: "../config", rel: "retired_tool_loading_keys.go", ident: "stripRetiredToolLoadingKeys", want: true},
+		{name: "sanctioned field in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "retiredRemoved", want: false},
+		{name: "sanctioned call in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "stripRetiredToolLoadingKeys", want: false},
+		{name: "sanctioned function in config/retired_tool_loading_keys.go", root: "../config", rel: "retired_tool_loading_keys.go", ident: "StripRetiredToolLoadingKeys", want: true},
 		{name: "sanctioned helper in config/retired_tool_loading_keys.go", root: "../config", rel: "retired_tool_loading_keys.go", ident: "removeRetiredToolLoadingLeaves", want: true},
 		{name: "a NEW retired-named identifier in the exempt file is machinery", root: "../config", rel: "config_file_write.go", ident: "providerRetiredShim", want: false},
 		{name: "a NEW retired-named identifier in the other exempt file is machinery", root: "../config", rel: "retired_tool_loading_keys.go", ident: "legacyToolLoader", want: false},
