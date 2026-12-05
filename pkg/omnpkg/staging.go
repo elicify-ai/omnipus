@@ -307,6 +307,12 @@ func (r *StagingRegistry) FinishApply(id string) error {
 // folder (before-images and receipts, base S4, I23); person undo reads it.
 const StagingPrivateDir = "private"
 
+// StagingAgentBaselineName is the agents' undo baseline file at the staging
+// folder root, next to the journal (U2g for the agents; CA ruling 124). It
+// holds revisions, part names and hashes only (BASE-20) and is retained
+// exactly as long as private/ is.
+const StagingAgentBaselineName = "agent-undo-baseline.json"
+
 // RetireFinishedStaging applies the retention rule to the staging folder dir
 // of a finished import (spec B8 D8-14, B8R-30, B8-R3-10; Q139 A). An import
 // that ListUndoableImports would list (committed, with a commit time less
@@ -325,7 +331,8 @@ func RetireFinishedStaging(dir string, now time.Time) (kept bool, err error) {
 	if !listed || j.CommittedAt == nil || !now.Before(j.CommittedAt.UTC().Add(UndoWindow)) {
 		return false, removeStagingFolder(dir)
 	}
-	keep := map[string]bool{JournalName: true, StagingPrivateDir: state != ImportListUndone}
+	notUndone := state != ImportListUndone
+	keep := map[string]bool{JournalName: true, StagingPrivateDir: notUndone, StagingAgentBaselineName: notUndone}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return true, fmt.Errorf("omnpkg: read retained staging folder: %w", err)

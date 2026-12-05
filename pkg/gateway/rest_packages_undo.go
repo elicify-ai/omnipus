@@ -39,10 +39,6 @@ import (
 
 const (
 	packageUndoSuffix = "/undo"
-	// packageAgentBaselineName is the agents' undo baseline in the import's
-	// private folder (U2g for the agents): written after the commit, before
-	// the apply answer; never served.
-	packageAgentBaselineName = "agent-undo-baseline.json"
 )
 
 // packageUndoMu lets one person undo run at a time in this gateway process
@@ -53,15 +49,15 @@ var packageUndoMu sync.Mutex
 // packageAgentBaseline is one agent's undo baseline: its IDs and name for
 // the answer rows and the footprint parts taken after the commit. Parts nil
 // means no baseline (the agent is kept, final_state_not_recorded).
-type packageAgentBaseline struct { // not-wire-format: a file in the import's private folder, never served
+type packageAgentBaseline struct { // not-wire-format: a file at the staging root (omnpkg.StagingAgentBaselineName), never served
 	NewID    string           `json:"new_id"`
 	SourceID string           `json:"source_id"`
 	Name     string           `json:"name"`
 	Parts    omnpkg.UndoParts `json:"parts,omitempty"`
 }
 
-// packageAgentBaselines is the file packageAgentBaselineName.
-type packageAgentBaselines struct { // not-wire-format: a file in the import's private folder, never served
+// packageAgentBaselines is the file omnpkg.StagingAgentBaselineName.
+type packageAgentBaselines struct { // not-wire-format: a file at the staging root, never served
 	Agents []packageAgentBaseline `json:"agents"`
 }
 
@@ -90,16 +86,13 @@ func (p *packageApplyRun) recordUndoBaseline() {
 }
 
 func packageAgentBaselinePath(stagingDir string) string {
-	return filepath.Join(stagingDir, omnpkg.StagingPrivateDir, packageAgentBaselineName)
+	return filepath.Join(stagingDir, omnpkg.StagingAgentBaselineName)
 }
 
 func writePackageAgentBaselines(stagingDir string, b packageAgentBaselines) error {
 	raw, err := json.Marshal(b)
 	if err != nil {
 		return fmt.Errorf("encode the agent undo baseline: %w", err)
-	}
-	if err := os.MkdirAll(filepath.Join(stagingDir, omnpkg.StagingPrivateDir), 0o700); err != nil {
-		return fmt.Errorf("create the private folder: %w", err)
 	}
 	return fileutil.WriteFileAtomicSyncDir(packageAgentBaselinePath(stagingDir), raw, 0o600)
 }
@@ -619,6 +612,9 @@ func (u *packageUndoRun) answer(w http.ResponseWriter) {
 	if len(kept) == 0 { // B8R-30: the private files go after a complete undo
 		if err := os.RemoveAll(filepath.Join(u.dir, omnpkg.StagingPrivateDir)); err != nil {
 			slog.Warn("packages: remove the private folder after the undo; the sweep retries", "staging_id", u.id, "error", err)
+		}
+		if err := os.Remove(packageAgentBaselinePath(u.dir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn("packages: remove the agent undo baseline after the undo; the sweep retries", "staging_id", u.id, "error", err)
 		}
 	}
 	outcome := "undone"
