@@ -8,7 +8,8 @@ package omnpkg
 // written by BE5 only.
 //
 // Export half: the type, Info, the D5-1 path builders, the name patterns,
-// Owned and Collect are built; Check answers not_built until it is built.
+// Catalog, Owned and Collect are built; Check answers not_built until it is
+// built.
 // The kind is registered (init) together with Collect, because a registered
 // kind answering not_built would refuse every review and export that ticks
 // Memory.
@@ -165,7 +166,45 @@ func memoryRef(owner ElementRef) ElementRef {
 	return ElementRef{Type: ElementTypeAgentMemory, ID: refText(owner)}
 }
 
-func (memoryKind) Catalog(Host) ([]CatalogItem, error) { return nil, nil }
+// memoryExcludeEffect is what leaving an owner's memory out means on the
+// other install (CatalogItem.ExcludeEffect, r3 I12).
+const memoryExcludeEffect = "Its saved notes, retrospectives and summaries stay on this install."
+
+// Catalog lists the one named memory child of every owner: every agent of
+// the running config that is not a core agent, then every workspace (CA
+// rulings 83 C-4 and 85: the server names it "Agent memory" or "Shared
+// memory"). An owner with no memory room still has its child: Memory
+// ticked with zero notes is reviewed as "No saved notes" (B5-06).
+func (memoryKind) Catalog(h Host) ([]CatalogItem, error) {
+	var out []CatalogItem
+	seen := map[string]bool{}
+	add := func(owner ElementRef) {
+		ref := refText(memoryRef(owner))
+		if seen[ref] {
+			return
+		}
+		seen[ref] = true
+		out = append(out, CatalogItem{
+			Ref: ref, Kind: ElementTypeAgentMemory, ID: refText(owner), Name: memoryRowName(owner.Type),
+			Exportable: true, Owner: refText(owner), ExcludeEffect: memoryExcludeEffect,
+		})
+	}
+	if cfg := h.RunningConfig(); cfg != nil {
+		for _, a := range cfg.Agents.List {
+			if a.ID != "" && !h.IsCoreAgent(a.ID) {
+				add(ElementRef{Type: ElementTypeAgent, ID: a.ID})
+			}
+		}
+	}
+	list, err := listWorkspacesForExport(h)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range list {
+		add(ElementRef{Type: ElementTypeWorkspace, ID: s.ID})
+	}
+	return out, nil
+}
 
 func (memoryKind) Dependencies(Host, []ElementRef) ([]ElementRef, error) { return nil, nil }
 
