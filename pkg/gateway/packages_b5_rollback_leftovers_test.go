@@ -173,6 +173,19 @@ func b5RollbackPersonRequest(t *testing.T, r *loopRun) packageHTTP {
 	return packageHTTP{Code: w.Code, Body: w.Body.Bytes(), Hdr: w.Header()}
 }
 
+// Journal order is not a wire contract. Select the one fixture item by ref.
+func b5RollbackWireJournalItem(t *testing.T, j omnpkg.JournalFile) omnpkg.JournalItem {
+	t.Helper()
+	var matches []omnpkg.JournalItem
+	for _, it := range j.Items {
+		if it.Ref == loopItemRef {
+			matches = append(matches, it)
+		}
+	}
+	require.Len(t, matches, 1, "fixture item must be uniquely identified by its ref")
+	return matches[0]
+}
+
 func TestB5RollbackPersonAnswerListsUnverified(t *testing.T) {
 	for _, n := range []int{1, 49, 50, 51} {
 		t.Run(fmt.Sprint(n), func(t *testing.T) {
@@ -192,13 +205,15 @@ func TestB5RollbackPersonAnswerListsUnverified(t *testing.T) {
 			var result gen.PackageImportUndoResult
 			require.NoError(t, json.Unmarshal(got.Body, &result))
 			require.Equal(t, r.id, result.StagingId)
-			require.NotNil(t, result.KeptItems)
+			require.NotNil(t, result.KeptItems, "PackageImportUndoResult: kept_items is a required array, not null")
 			require.Empty(t, result.KeptItems, "CA 78: stray file is not a fake kept-item row")
 			var refs []string
 			for _, row := range result.RemovedItems {
 				refs = append(refs, row.Ref)
 			}
-			require.Equal(t, []string{loopItemRef, loopAgentRef}, refs, "actual phase-60 item and agent are undone, newest first")
+			// PackageImportUndoResult.removed_items + CA 89 pin newest first;
+			// base S9/J2 puts this phase-60 fixture after the phase-40 agent.
+			require.Equal(t, []string{loopItemRef, loopAgentRef}, refs, "CA 89 / S9 J2: actual phase-60 item before phase-40 agent, newest first")
 			j := r.journal(t)
 			require.Equal(t, omnpkg.JournalRolledBack, j.State, "not rollback_incomplete")
 			require.Equal(t, omnpkg.UndoPerson, j.UndoPolicy)
@@ -210,16 +225,50 @@ func TestB5RollbackPersonAnswerListsUnverified(t *testing.T) {
 				b5RollbackWireFiles(t, k)
 				j = r.journal(t)
 				require.Equal(t, omnpkg.JournalRolledBack, j.State)
-				require.Equal(t, []string(k.paths), j.Items[0].Unverified, "journal round-trip retains every listed file")
+				item := b5RollbackWireJournalItem(t, j)
+				require.Equal(t, k.paths, item.Unverified, "journal round-trip retains every listed file on the exact fixture ref")
 			}
 		})
 	}
+}
+
+// Optional generated carriers may use one pointer; the wire value must
+// still be exactly a list of strings or an integer (CA 78 / CA 80).
+func b5RollbackCarrierType(typ reflect.Type, name string) bool {
+	if typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if name == "leftovers" {
+		return typ.Kind() == reflect.Slice && typ.Elem().Kind() == reflect.String
+	}
+	if name == "leftover_count" {
+		switch typ.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return true
+		}
+	}
+	return false
 }
 
 // Compile-safe contract obligations while BE4 has not regenerated the
 // carriers. Reflection reads the REAL generated type; no parallel wire type
 // or synthetic successful response is introduced.
 func TestB5RollbackAnswerContractsHaveLeftovers(t *testing.T) {
+	t.Run("type_instrument", func(t *testing.T) {
+		for _, typ := range []reflect.Type{reflect.TypeOf([]string{}), reflect.TypeOf((*[]string)(nil))} {
+			require.True(t, b5RollbackCarrierType(typ, "leftovers"), "instrument accepts string-list carrier: %s", typ)
+		}
+		for _, typ := range []reflect.Type{reflect.TypeOf(""), reflect.TypeOf([]int{}), reflect.TypeOf([1]string{}), reflect.TypeOf((**[]string)(nil))} {
+			require.False(t, b5RollbackCarrierType(typ, "leftovers"), "instrument rejects non-string-list carrier: %s", typ)
+		}
+		for _, typ := range []reflect.Type{reflect.TypeOf(int(0)), reflect.TypeOf((*int64)(nil))} {
+			require.True(t, b5RollbackCarrierType(typ, "leftover_count"), "instrument accepts integer carrier: %s", typ)
+		}
+		for _, typ := range []reflect.Type{reflect.TypeOf(""), reflect.TypeOf(false), reflect.TypeOf(float64(0)), reflect.TypeOf((*float64)(nil))} {
+			require.False(t, b5RollbackCarrierType(typ, "leftover_count"), "instrument rejects non-integer carrier: %s", typ)
+		}
+	})
 	for _, typ := range []reflect.Type{reflect.TypeOf(gen.PackageImportUndoneDetails{}), reflect.TypeOf(gen.PackageImportUndoResult{})} {
 		t.Run(typ.Name(), func(t *testing.T) {
 			control, ok := typ.FieldByName("StagingId")
@@ -231,6 +280,7 @@ func TestB5RollbackAnswerContractsHaveLeftovers(t *testing.T) {
 					t.Fatalf("BLOCKED: BE4 generated %s lacks %s carrier — required by CA 78 / CA 80; no hand-written wire type may stand in for it", typ.Name(), field.jsonName)
 				}
 				require.Equal(t, field.jsonName, strings.Split(f.Tag.Get("json"), ",")[0])
+				require.True(t, b5RollbackCarrierType(f.Type, field.jsonName), "CA 78 / CA 80: %s.%s must be a string list or integer respectively, got %s", typ.Name(), field.goName, f.Type)
 			}
 		})
 	}
