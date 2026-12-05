@@ -122,6 +122,12 @@ export function stampToolCallOffset(
     status: tc.status,
     duration_ms: tc.duration_ms,
     error: tc.error,
+    // R4 (fix round 2): carry the call's saved-record provenance (see
+    // ToolCall.savedAt/savedFromHistory — SPA-internal, never serialized)
+    // through the bake, or a socket-snapshot replay's finish would lose its
+    // saved-time anchor here and read as live.
+    ...(tc.savedAt !== undefined ? { savedAt: tc.savedAt } : {}),
+    ...(tc.savedFromHistory !== undefined ? { savedFromHistory: tc.savedFromHistory } : {}),
     ...(textOffset !== undefined ? { textOffset } : {}),
   }
 }

@@ -102,6 +102,22 @@ export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
   if (isClearContextMarker(message)) {
     return <ClearContextDivider messageId={message.id} content={message.content ?? ''} />
   }
+  // R5 (fix round 2): a saved system row whose record says 'error' renders
+  // as the error notice — the same presentation a live error row gets (its
+  // text plus an exact "Error" label in the error colour) — never as the
+  // neutral grey pill, which would read as an ordinary completed line and
+  // hide the failure at idle. Round 1 B1 made the REST adapter preserve the
+  // saved status; this is its presentation half.
+  if (message.status === 'error') {
+    return (
+      <div data-message-role="system" data-message-id={message.id} className="flex justify-center py-[var(--space-2)]">
+        <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
+          <span>{message.content}</span>
+          <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
+        </div>
+      </div>
+    )
+  }
   return (
     <div
       data-message-role="system"

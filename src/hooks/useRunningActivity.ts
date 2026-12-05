@@ -640,14 +640,19 @@ interface BashSessionState {
    */
   startedAtMs?: number
   /**
-   * B7 (fix round 1): when the session's TERMINAL result was observed from a
-   * saved history row, the timestamp (Unix-ms) of the saved message holding
-   * that result — when the finishing result was saved. Anchors the F-a
-   * five-minute finished window for saved finishes (a result saved more than
-   * five minutes ago never re-shows the pill after a load). Absent for live
-   * finishes, which keep today's first-observation anchor.
+   * R4 (fix round 2, replacing B7's message-timestamp anchor): the anchor for
+   * the F-a five-minute finished window of a TERMINAL result observed from
+   * saved history, read off the call's own per-record provenance (see
+   * ToolCall.savedAt/savedFromHistory in sessions.ts) — three states:
+   *  - a number: the write time of the record holding the finishing result;
+   *    a result saved more than five minutes ago never re-shows the pill.
+   *  - `null`: saved, but the record carries no readable time — anchored as
+   *    ALREADY EXPIRED. Never the wall clock, never a neighbouring record's
+   *    time (a folded narration row's recent timestamp would otherwise
+   *    wrongly hold the pill open).
+   *  - `undefined`: a live finish, which keeps the first-observation anchor.
    */
-  finishedSavedAtMs?: number
+  finishedSavedAtMs?: number | null
 }
 
 /**
@@ -700,7 +705,7 @@ function noteRejectedBashResult(callId: string, sessionId: string | undefined, i
  * `tool_calls` (in message order) with the live flat map's current entries
  * (always the newest, in-flight turn) before calling this function.
  */
-function groupBashSessions(orderedCalls: ToolCall[], savedFinishAtMs?: ReadonlyMap<string, number>): Map<string, BashSessionState> {
+function groupBashSessions(orderedCalls: ToolCall[], savedFinishAtMs?: ReadonlyMap<string, number | null>): Map<string, BashSessionState> {
   const sessions = new Map<string, BashSessionState>()
   for (const tc of orderedCalls) {
     if (!isSessionRelevantBashCall(tc)) continue
@@ -711,9 +716,23 @@ function groupBashSessions(orderedCalls: ToolCall[], savedFinishAtMs?: ReadonlyM
     // running row), a session with no prior state opens as 'unknown' so its
     // row stays visible, and one scrubbed diagnostic fires per call id.
     if (parsedResult?.kind === 'schema-rejected') {
+      // R3 (fix round 2): identity recovery. The result payload's sessionId
+      // (the one field safe to carry out of a rejected payload) speaks
+      // first; when it is absent/empty/non-string, the call's INPUT
+      // session_id — the `session_id` arg every poll/read/kill carries —
+      // recovers the target's identity. Identity only: the row keeps its
+      // last-known state or opens as 'unknown' and NEVER accepts what the
+      // invalid payload claimed (a rejected "done" must not settle a row or
+      // start the finished window). With neither source the row is
+      // call-scoped (`bash-unknown:<call id>`) so separate unidentifiable
+      // calls stay separate rows instead of collapsing into one bucket.
+      const recoveredId =
+        parsedResult.sessionId ??
+        (typeof tc.params.session_id === 'string' && tc.params.session_id ? tc.params.session_id : undefined)
       noteRejectedBashResult(tc.id, parsedResult.sessionId, parsedResult.issues)
-      if (parsedResult.sessionId && !sessions.has(parsedResult.sessionId)) {
-        sessions.set(parsedResult.sessionId, { latestStatus: 'unknown' })
+      const key = recoveredId ?? `bash-unknown:${tc.id}`
+      if (!sessions.has(key)) {
+        sessions.set(key, { latestStatus: 'unknown' })
       }
       continue
     }
@@ -726,10 +745,11 @@ function groupBashSessions(orderedCalls: ToolCall[], savedFinishAtMs?: ReadonlyM
         '(unknown command)'
       : undefined
     const existing = sessions.get(valid.sessionId)
-    // B7: a TERMINAL result observed from a saved history row carries the
-    // saved message's timestamp as the finish anchor (see finishedSavedAtMs).
-    // The forward scan overwrites, so the LAST terminal call's saved time —
-    // the freshest saved view of the finish — wins.
+    // R4: a TERMINAL result observed from a saved history row carries the
+    // finishing call's own saved-record anchor (see finishedSavedAtMs — a
+    // record write time, `null` for saved-without-readable-time, undefined
+    // for live). The forward scan overwrites, so the LAST terminal call's
+    // anchor — the freshest saved view of the finish — wins.
     const savedAt =
       valid.status !== 'running' ? savedFinishAtMs?.get(tc.id) : undefined
     sessions.set(valid.sessionId, {
@@ -851,21 +871,31 @@ export function useRunningActivity(): RunningActivity {
     () => [...messages.flatMap((m) => m.tool_calls ?? []), ...Object.values(toolCalls)],
     [messages, toolCalls],
   )
-  // B7 (fix round 1): call id -> timestamp (Unix-ms) of the SAVED message
-  // holding that call, for calls baked into history-loaded rows only
-  // (historyPosition set — a live turn's baked rows have none and keep the
-  // live first-observation anchor). This is "when the finishing result was
-  // saved", the anchor B7 measures the F-a finished window from.
+  // R4 (fix round 2, replacing round 1 B7's message-timestamp map): call id
+  // -> the call's own saved-record anchor, read off the per-call provenance
+  // fields stamped at the two history-loading sites (sessions.ts::rawToMessage
+  // for REST pages, frames.ts::tool_call_start for socket-snapshot carriers):
+  //  - a number — Date.parse of the call's savedAt (the record's write time);
+  //  - `null` — saved but the record has no readable time (savedFromHistory
+  //    only): the anchor is ALREADY EXPIRED, never the wall clock and never a
+  //    folded neighbour's timestamp;
+  //  - absent — a live call (no history origin): no entry, keeping the
+  //    first-observation anchor.
+  // Reading the CALL's field (not the holding row's timestamp) is what makes
+  // same-turn folding safe: folding keeps call objects, so each call keeps
+  // its OWN record's time even when three records fold into one row.
   const savedFinishAtMs = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const m of messages) {
-      if (m.historyPosition === undefined) continue
-      const at = Date.parse(m.timestamp)
-      if (!Number.isFinite(at)) continue
-      for (const call of m.tool_calls ?? []) map.set(call.id, at)
+    const map = new Map<string, number | null>()
+    for (const call of allToolCalls) {
+      if (call.savedAt !== undefined) {
+        const at = Date.parse(call.savedAt)
+        map.set(call.id, Number.isFinite(at) ? at : null)
+      } else if (call.savedFromHistory) {
+        map.set(call.id, null)
+      }
     }
     return map
-  }, [messages])
+  }, [allToolCalls])
   const bashSessions = useMemo(() => groupBashSessions(allToolCalls, savedFinishAtMs), [allToolCalls, savedFinishAtMs])
 
   const running: ActivityItem[] = []
@@ -976,15 +1006,28 @@ export function useRunningActivity(): RunningActivity {
       clearFinishedAt(sessionId)
       finishedDurationMsMap.delete(sessionId)
       running.push(item)
+    } else if (session.latestStatus === 'unknown') {
+      // R2 (fix round 2): an unresolved session — its only observed result
+      // failed the schema — is open work, NOT a finish. It rides `running`
+      // (the Commands pill and the panel's Background commands section stay
+      // reachable for as long as the row exists) and never takes a
+      // finish-observation stamp or a seat in the finished window:
+      // unreadable status is unresolved, not completed.
+      running.push(item)
     } else {
-      // B7: a finish loaded from saved history anchors its recency stamp at
-      // the saved result's timestamp, not at this page's first observation —
-      // opening an old chat must not read "N finished" for a command that
-      // finished long ago. Live finishes keep the observation stamp.
+      // R4 (was B7): a finish loaded from saved history anchors its recency
+      // stamp at the finishing record's write time, not at this page's first
+      // observation — opening an old chat must not read "N finished" for a
+      // command that finished long ago. A saved finish whose record carries
+      // no readable time (`null`) anchors as ALREADY EXPIRED (0): never the
+      // clock, never a folded neighbour's time — no pill at all. Live
+      // finishes keep the observation stamp. First stamp wins inside
+      // observeFinishedAt (CHECK R2-3: a live stamp is never moved backwards
+      // by a later saved load).
       const time =
-        session.finishedSavedAtMs !== undefined
-          ? observeFinishedAt(sessionId, session.finishedSavedAtMs)
-          : observeFinishedAt(sessionId)
+        session.finishedSavedAtMs === undefined
+          ? observeFinishedAt(sessionId)
+          : observeFinishedAt(sessionId, session.finishedSavedAtMs ?? 0)
       finishedCandidates.push({ item, time, seq: finishedSeq++ })
     }
   }

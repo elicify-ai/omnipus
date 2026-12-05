@@ -19977,6 +19977,11 @@ export interface components {
             entry_id?: string;
             /** @description Original recorded turn ID of the persisted source record (its own TranscriptEntry.TurnID) when nonempty; omitted when that record has no recorded turn, which means unknown. Never filled from the active turn, session state, a neighbouring record or any inference (chat-history paging spec, D1 S11d). */
             turn_id?: string;
+            /**
+             * Format: date-time
+             * @description Time the persisted source record was written (its `TranscriptEntry.Timestamp`). Never filled from another record or the clock.
+             */
+            timestamp?: string;
         };
         /**
          * SubagentStartFrame

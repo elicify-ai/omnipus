@@ -806,6 +806,8 @@ type HistoryEntryOrigin struct {
 	EntryId *string `json:"entry_id,omitempty"`
 	// Same-session occurrence fingerprint; canonical unpadded base64url SHA-256.
 	Position string `json:"position"`
+	// Time the persisted source record was written (its `TranscriptEntry.Timestamp`). Never filled from another record or the clock.
+	Timestamp *string `json:"timestamp,omitempty"`
 	// Original recorded turn ID of the persisted source record (its own TranscriptEntry.TurnID) when nonempty; omitted when that record has no recorded turn, which means unknown. Never filled from the active turn, session state, a neighbouring record or any inference (chat-history paging spec, D1 S11d).
 	TurnId *string `json:"turn_id,omitempty"`
 }
@@ -1233,6 +1235,8 @@ type ReplayErrorFrame struct {
 	// Human-readable error description (the same text previously written to TranscriptEntry.Content). Kept verbatim for backward compat with the existing replay_message rendering path.
 	Message string              `json:"message"`
 	Payload *ReplayErrorPayload `json:"payload,omitempty"`
+	// Hub-assigned per-session sequence number. Present on live publication and its incremental catch-up copies; absent on unsequenced transcript/snapshot projections. Only frames carrying seq advance the session cursor.
+	Seq *int64 `json:"seq,omitempty"`
 	// Session being replayed.
 	SessionId string `json:"session_id"`
 	// ISO-8601 timestamp of the original error event.
