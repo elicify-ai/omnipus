@@ -12,7 +12,7 @@
   "adaptation": "Merged the four source packages into one package, elicify-office (office-preview spec AD-14). The four inspector scripts (scripts/inspect_docx.py, inspect_workbook.py, inspect_pptx.py, inspect_pdf.py) and the source repository LICENSE are byte-identical to the source paths at source_commit. SKILL.md (metadata.display_name: Office documents; metadata.category: content_media, Skills & Tools spec C-5), knowledge/*.md and evals/evals.json are Omnipus adaptations: per-format create/edit guidance, one shared verify.md built around preview_document, a merged inspector-contract.md, and the four eval sets merged and re-labelled to elicify-office. source_paths keep the upstream package names.",
   "files": {
     "elicify-office/LICENSE": "11425392cc0cad3b288256ebfd681ff8b06d55f19ab2917acc4c7818feb6dafa",
-    "elicify-office/SKILL.md": "367071a959c54c102326b27a43c1763200bd1f0fc0ca8c2bcbcae38aa28b957c",
+    "elicify-office/SKILL.md": "30ed4263313c3ece4cfee65d59072c57ee3574c308de5b441fed52db6fa7aa46",
     "elicify-office/evals/evals.json": "15bce97600d7681a2759bdf49724f2ea6da7133bd02d6d54aefe105131e36ca0",
     "elicify-office/knowledge/docx-create.md": "7becf08cbf7049a36555415bc84d6b72a8b6f4e8a00d86caf46300bdcaae274f",
     "elicify-office/knowledge/docx-edit.md": "3a54bc6aa02c5610f1c992143e4a6c6ee10eff4f441218b21390b20904550ae4",
