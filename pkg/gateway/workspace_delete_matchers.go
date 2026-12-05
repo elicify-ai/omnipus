@@ -1,7 +1,7 @@
 package gateway
 
-// rest_packages_host_workspace_footprint.go — the matchers of the workspace
-// delete cascade (epic #1094 B6, B6W-19, base U2b/I39). Each predicate says
+// workspace_delete_matchers.go — the matchers of the workspace delete
+// cascade (epic #1094 B6, B6W-19, base U2b/I39). Each predicate says
 // whether one store entry belongs to a workspace; the delete stages and the
 // person-undo footprint both call it, so the footprint covers exactly what
 // the cascade removes. Moving a matcher here never changes a stage.
