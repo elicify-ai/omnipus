@@ -127,7 +127,8 @@ offers Retry.
 **When an agent can change the built-in browser's files**, an Office preview
 is refused, not answered with text only. Before Omnipus starts the browser for
 a picture, and again right before it opens the pages, it checks the folder the
-browser program is in (on macOS, the whole `.app`). If any agent can write to
+browser program is in (on macOS, the whole `.app`, in any letter case such as
+`.APP`). If any agent can write to
 that folder, the preview stops and nothing is started:
 `preview_document: The built-in browser for Office previews is in a folder an agent can write (<access>); disabled until that access is removed.`
 This means: an agent could swap the browser for a program of its own, which

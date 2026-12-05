@@ -285,11 +285,14 @@ func chromeProgramRoots(execPath string) []string {
 }
 
 // chromeBundleRoot is the nearest enclosing ".app" folder of execPath, else
-// the folder execPath is in.
+// the folder execPath is in. The suffix is matched in any letter case: macOS
+// volumes are usually case-insensitive, so "Google Chrome.APP" names the same
+// bundle as "Google Chrome.app", and matching only the lowercase spelling
+// would check the MacOS folder alone and miss its sibling resources.
 func chromeBundleRoot(execPath string) string {
 	dir := filepath.Dir(execPath)
 	for d := dir; ; {
-		if strings.HasSuffix(d, ".app") {
+		if strings.EqualFold(filepath.Ext(d), ".app") {
 			return d
 		}
 		parent := filepath.Dir(d)
