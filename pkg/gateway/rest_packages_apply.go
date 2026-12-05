@@ -72,10 +72,10 @@ func (a *restAPI) handlePackageImportApply(w http.ResponseWriter, r *http.Reques
 	// other method on either shape answers 405.
 	rest, _ := strings.CutPrefix(r.URL.Path, packageApplyPrefix)
 	if !strings.Contains(rest, "/") {
-		// Landing 1 base (I33): GET is the readback getPackageImport; the
-		// interface follow-up answers 501 not_built.
+		// Landing 1 base (I33): GET is the readback getPackageImport
+		// (rest_packages_state.go).
 		if r.Method == http.MethodGet {
-			writePackageError(w, packageErr(omnpkg.CodeNotBuilt), nil)
+			a.handlePackageImportGet(w, rest)
 			return
 		}
 		if r.Method != http.MethodDelete {
