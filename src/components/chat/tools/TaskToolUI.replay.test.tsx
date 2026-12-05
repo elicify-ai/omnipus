@@ -110,7 +110,7 @@ const RESULT_UPDATE_WARN = JSON.stringify({
 
 // r17 §7.10 foreign-trigger refusal tail.
 const FOREIGN_REFUSAL =
-  'Tasks for agents in another workspace start only when their team picks them up there: create it without a trigger, or ask the assignee (or a person) to add the schedule after pickup. Nothing was created.'
+  'A task for another workspace can\'t have a schedule: only that workspace\'s team can schedule it, after they pick it up. Nothing was created.'
 
 type ToolCallWithId = ToolCall & { call_id: string }
 
