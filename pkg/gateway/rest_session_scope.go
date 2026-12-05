@@ -96,7 +96,7 @@ func (a *restAPI) putSessionScope(w http.ResponseWriter, r *http.Request) {
 		ensureMap(m, "session")["dm_scope"] = string(body.DmScope)
 		return nil
 	}); err != nil {
-		slog.Error("rest: update session dm_scope", "error", err)
+		logsafeError("rest: update session dm_scope", "error", err)
 		if writeRequestRefusal(w, err) {
 			return
 		}

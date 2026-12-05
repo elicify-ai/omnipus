@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -2101,13 +2102,18 @@ func (a *restAPI) reconcileOrphanBlockedByEdges() {
 
 // --- Tasks ---
 
-// validateEntityID rejects IDs that contain path separators, "..", or null bytes
-// to prevent path traversal attacks.
+// validateEntityID rejects IDs that contain path separators, "..", or any
+// control character (unicode.IsControl: C0 including NUL, DEL and C1). The
+// path rules stop path traversal; the control-character rule means no id
+// that passes here can carry a line break or tab into a file name, a log
+// record or a reply (Chief Architect ruling 2026-12-03 R8 V1-V7). Every
+// create path that lets a person or an agent choose an id that later comes
+// through here refuses the same characters.
 func validateEntityID(id string) error {
 	if id == "" {
 		return fmt.Errorf("id must not be empty")
 	}
-	if strings.ContainsAny(id, "/\\") || strings.Contains(id, "..") || strings.ContainsRune(id, 0) {
+	if strings.ContainsAny(id, "/\\") || strings.Contains(id, "..") || strings.IndexFunc(id, unicode.IsControl) >= 0 {
 		return fmt.Errorf("invalid id")
 	}
 	return nil
