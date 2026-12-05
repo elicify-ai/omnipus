@@ -164,7 +164,3 @@ func (memoryKind) Owned(Host, ElementRef, []string) ([]ElementRef, error) {
 func (memoryKind) Collect(context.Context, Host, []ElementRef) (KindCapture, error) {
 	return KindCapture{}, newErr(CodeNotBuilt)
 }
-
-func (memoryKind) Check(ManifestElement, *Manifest, PayloadSource) error {
-	return newErr(CodeNotBuilt)
-}
