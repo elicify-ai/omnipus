@@ -103,6 +103,7 @@ func removeRetiredToolLoadingLeaves(sectionKey string, section map[string]any) [
 // (Chief Architect 2026-12-02 §1, kept at 21:15Z) holds for every spelling.
 // No load warning is written (spec line 206).
 func dropToolLoadingKeysFromVariantSections(cfg *Config) error {
+	paths := make([]string, 0, len(cfg.UnknownFields))
 	for key, raw := range cfg.UnknownFields {
 		if !strings.EqualFold(key, "tools") {
 			continue
@@ -116,9 +117,9 @@ func dropToolLoadingKeysFromVariantSections(cfg *Config) error {
 		if section == nil {
 			continue
 		}
-		var paths []string
+		before := len(paths)
 		paths = append(paths, removeRetiredToolLoadingLeaves(key, section)...)
-		if len(paths) == 0 {
+		if len(paths) == before {
 			continue
 		}
 		if len(section) == 0 {
