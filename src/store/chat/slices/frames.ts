@@ -42,7 +42,7 @@ import { refreshRosterAfterAgentMutation } from '../agentMutationRefresh'
 import { handleFirstSendFrame } from './first-send-frames'
 import { findFirstSendMessage } from '../first-send'
 import { bindUnboundQueueItems } from '../queue-target'
-import { appendErrorNotice, handleJudgeConclusionErrorFrame } from './error-notice-frames'
+import { appendErrorNotice, appendSystemErrorNotice, handleJudgeConclusionErrorFrame } from './error-notice-frames'
 import { recordCombinedPart, singlePart } from '../history-parts'
 import { isTokenAfterStop, recordAppliedToken, settleCancelAck } from '../stop-checkpoint'
 
@@ -1877,9 +1877,22 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // (replay-and-status-frames.ts, findLiveCopyOfSavedError). An error frame
             // without client_message_id keeps today's full turn-ending
             // behaviour below.
+            // N5 (fix round 4, founder Q21 A): an uncoded refusal is saved —
+            // and re-delivered — as a system/error record (the task-chat
+            // refusal, ws_task_chat_refusal.go::refuseTaskChat) or shown
+            // from saved history as the centred red notice, so the live row
+            // must be that shape too: appendSystemErrorNotice, not an
+            // assistant refusal bubble that renders unmarked. A coded
+            // message-scoped refusal keeps the assistant error card with its
+            // "Technical details" disclosure. The replay of a later
+            // re-delivery adopts this uncoded system row through
+            // findLiveCopyOfSavedError (role system, status error, no
+            // errorEntryId yet — the live frame carries no entry id).
             if (frameSessionId && frame.client_message_id && !frame.first_message_error) {
               const refusalSid = frameSessionId
-              withBucket(refusalSid, (b) => appendErrorNotice(b, llmError ? translatedMessage : safeMessage, llmError, errorEntryId, errorDetail))
+              withBucket(refusalSid, (b) => llmError
+                ? appendErrorNotice(b, translatedMessage, llmError, errorEntryId, errorDetail)
+                : appendSystemErrorNotice(b, safeMessage, errorEntryId))
               logDiagnostic('chatMessageScopedRefusal', { sessionId: refusalSid })
               break
             }

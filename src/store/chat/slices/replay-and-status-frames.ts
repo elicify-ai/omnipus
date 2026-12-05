@@ -992,10 +992,21 @@ function ownerAgentOf(msgs: ChatMessage[], m: ChatMessage): string | undefined {
 /**
  * #1789: the live error frame carries no entry id, so the bubble it made cannot
  * match a saved entry by id. Find it instead of adding a second copy: same code
- * (or, for an uncoded entry, an uncoded message-scoped notice — architect
- * round-5 F1) and text, in the current turn (after the last user message),
- * same agent, within a few seconds of the saved entry, and not yet stamped with
- * an id. An older replayed error with identical text stays a separate row.
+ * and text, in the current turn (after the last user message), same agent,
+ * within a few seconds of the saved entry, and not yet stamped with an id. An
+ * older replayed error with identical text stays a separate row.
+ *
+ * For an uncoded entry the live row is the centred error notice — N5 (fix
+ * round 4): the C2 branch builds `appendSystemErrorNotice` for uncoded
+ * refusals, so the adoption matches a system/error row (role system, not the
+ * retired assistant `refusalNotice` marker). The saved refusal is written WITH
+ * its agent id (`session_refusal.go::AppendSessionRefusal`) while the live
+ * frame carries none, so an UNKNOWN live owner — a fresh chat with no earlier
+ * agent-bearing row for `ownerAgentOf` to read — still adopts; a KNOWN live
+ * owner must equal the replay's agent. A coded entry keeps the strict rule it
+ * always had: same `errorCode`, and when the frame names an agent the live
+ * card's owner must equal it (an unknown owner never matched and still does
+ * not).
  */
 function findLiveCopyOfSavedError(
   msgs: ChatMessage[], display: string, code: string | undefined,
@@ -1003,11 +1014,14 @@ function findLiveCopyOfSavedError(
 ): ChatMessage | undefined {
   let lastUser = -1
   for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') { lastUser = i; break }
-  return msgs.slice(lastUser + 1).find((m) =>
-    m.status === 'error' && !m.errorEntryId && m.content === display
-    && (code ? m.errorCode === code : !m.errorCode && !!m.refusalNotice)
-    && (!agentId || ownerAgentOf(msgs, m) === agentId)
-    && isSameMoment(m.timestamp, timestamp))
+  return msgs.slice(lastUser + 1).find((m) => {
+    if (m.status !== 'error' || m.errorEntryId || m.content !== display) return false
+    if (code) return m.errorCode === code && (!agentId || ownerAgentOf(msgs, m) === agentId) && isSameMoment(m.timestamp, timestamp)
+    return !m.errorCode && m.role === 'system' && (() => {
+      const owner = ownerAgentOf(msgs, m)
+      return !agentId || !owner || owner === agentId
+    })() && isSameMoment(m.timestamp, timestamp)
+  })
 }
 /** #1789: a live bubble and a saved entry describe one event only if their times are close. */
 const SAME_EVENT_WINDOW_MS = 15_000
