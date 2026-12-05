@@ -232,7 +232,7 @@ Failures outside this connection-retry plan:
 | Failure | What happens |
 |---|---|
 | A wrong or missing key, or no credit (401, 402, 403), without recognised content-policy evidence | The same model is not retried by this connection-retry plan. The next eligible configured fallback is tried; if none can answer, the failure is shown |
-| The provider says the model was not found or is not offered | The next eligible configured fallback is tried. If no backup can answer, the notice asks you to choose a model offered by that provider in the agent's settings |
+| The provider says the model was not found or is not offered | The next eligible configured fallback is tried. If no model can answer, the chat shows the final error from the last model tried. When that error is that the model was not found, the notice asks you to choose a model offered by the provider in the agent's settings |
 | The conversation is too long for the model | Omnipus tries shortening the conversation rather than switching models. If it cannot shorten it further, or the context-retry limit is reached, the request fails |
 | The provider is slow or silent rather than unreachable | Handled by the per-request time limit and the 5-minute silence limit instead, because each such attempt can already take minutes |
 | Part of the reply was already shown when the failure happened | Not retried, so you never see half an answer followed by a second copy |
