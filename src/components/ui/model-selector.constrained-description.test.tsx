@@ -17,7 +17,7 @@
 // model-selector.test.tsx uses (cmdk needs ResizeObserver/scrollIntoView in
 // jsdom; the Radix portal is stubbed so content renders on mount).
 import { describe, expect, it, vi, beforeAll } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import * as React from 'react'
 import { ModelSelector } from './model-selector'
 
@@ -58,6 +58,10 @@ vi.mock('@/components/ui/popover', () => {
   }
 })
 
+// Same trigger finder as model-selector.test.tsx::triggerButton (lines 47–48).
+const triggerButton = () =>
+  screen.getAllByRole('combobox').find((el) => el.tagName === 'BUTTON') as HTMLElement
+
 const FLAT_MODELS = ['claude-3-haiku', 'claude-3-sonnet']
 
 /** The sr-only description paragraph, reached the way the component wires it:
@@ -78,6 +82,7 @@ function description(): string {
 describe('#1492: screen-reader description vs constrainToCatalog', () => {
   it('a constrained picker does not promise the custom-slug option', () => {
     render(<ModelSelector models={FLAT_MODELS} value="" onChange={vi.fn()} constrainToCatalog />)
+    fireEvent.click(triggerButton())
 
     const text = description()
     expect(text, 'the description must still describe search and Enter selection').toMatch(/Search or scroll to pick a model from the list/)
@@ -87,6 +92,7 @@ describe('#1492: screen-reader description vs constrainToCatalog', () => {
 
   it('an unconstrained picker keeps the custom-slug sentence (the row exists there)', () => {
     render(<ModelSelector models={FLAT_MODELS} value="" onChange={vi.fn()} />)
+    fireEvent.click(triggerButton())
 
     expect(description(), 'the escape hatch sentence stays where the "Use …" row is rendered').toMatch(/custom model slug/)
   })
