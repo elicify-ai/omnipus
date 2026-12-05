@@ -73,6 +73,6 @@ func TestCodeQL2051_CredentialCLIRefusesInvalidUTF8NameWithoutWriting(t *testing
 		assert.Equal(t, value, got, "existing entry %q keeps its exact value", key)
 	}
 	t.Run("typed_error_contract", func(t *testing.T) {
-		t.Fatal("BLOCKED: credentials.ErrInvalidName not implemented — required by decisions/2026-12-04-ca-2051-credential-names.md at be99652, Addendum 16:42Z; replace this check with errors.Is when the developer supplies the sentinel")
+		assert.ErrorIs(t, setErr, vault.ErrInvalidName)
 	})
 }
