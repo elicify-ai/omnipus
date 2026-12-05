@@ -137,8 +137,8 @@ func (k baseRecoveryKind) Undo(_ context.Context, h omnpkg.Host, it omnpkg.Journ
 		// The fixture knows r may have been created before its done checkpoint.
 		// Use the existing production collector, never invent a log encoding.
 		if _, err := os.Stat(baseRecoveryPath(h, it.Target+"-r")); err == nil {
-			if err := h.Run().KeepUnverified("r"); err != nil {
-				return err
+			if keepErr := h.Run().KeepUnverified("r"); keepErr != nil {
+				return keepErr
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -217,10 +217,10 @@ func baseRecoveryWrittenCase(t *testing.T, name string) {
 		j.Items = j.Items[:1]
 		j.Items[0].Action, j.Items[0].Identity, j.Items[0].Before = "replace", "", "base-before"
 		files, wantFiles = map[string]string{"one": "edited after E1"}, map[string]string{"one": "exact original\n"}
-		w, err := private.Create("base-before")
-		require.NoError(t, err)
-		_, err = w.Write([]byte("exact original\n"))
-		require.NoError(t, errors.Join(err, w.Close()))
+		w, beforeErr := private.Create("base-before")
+		require.NoError(t, beforeErr)
+		_, beforeErr = w.Write([]byte("exact original\n"))
+		require.NoError(t, errors.Join(beforeErr, w.Close()))
 		wantCalls = []string{"one/10:recover:automatic:guard=false"}
 	case "W4_rolling_back_all_present_is_not_completion":
 		j.State = omnpkg.JournalRollingBack
