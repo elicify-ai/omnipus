@@ -2,8 +2,10 @@
 
 usage: documents-manifest.py <component root> <version> <platform>
 
-  <platform> is "<goos>_<goarch>" (linux_amd64, linux_arm64, darwin_arm64,
-  darwin_amd64), as P8 design §7 agrees.
+  <platform> is "<goos>-<goarch>" (linux-amd64, linux-arm64, darwin-arm64,
+  darwin-amd64): the existing manifest form, component.Platform()
+  (runtime.GOOS + "-" + runtime.GOARCH), which register.go compares against.
+  The release file names keep the underscore (documents_linux_amd64.tar.gz).
 
 Writes <root>/manifest.json in the existing component manifest format
 (pkg/preview/component::Manifest, which the gateway parses strictly):
@@ -29,7 +31,7 @@ import sys
 from pathlib import Path
 
 EXECUTABLE = "bin/python3"
-PLATFORMS = {"linux_amd64", "linux_arm64", "darwin_arm64", "darwin_amd64"}
+PLATFORMS = {"linux-amd64", "linux-arm64", "darwin-arm64", "darwin-amd64"}
 
 
 def fail(message):

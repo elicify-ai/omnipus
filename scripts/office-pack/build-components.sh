@@ -347,7 +347,9 @@ PY
   if [ -z "$version" ]; then
     version="$(git -C "$repo" describe --tags --always --dirty)" || die "cannot name the component version"
   fi
-  "$py" -I "$here/documents-manifest.py" "$docs" "$version" "$key" \
+  # The manifest's platform is the existing hyphen form (component.Platform),
+  # e.g. linux-amd64; the release file name keeps the underscore $key.
+  "$py" -I "$here/documents-manifest.py" "$docs" "$version" "$platform" \
     || die "the documents manifest was not written"
 
   # Smoke on the folder exactly as it ships, read-only so nothing it runs

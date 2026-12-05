@@ -5,7 +5,7 @@
   "files": {
     "bin/python3": "7bc2912270f5063c1f15228aaea5b9aba579a095c1982d12670c743cb68d78cd"
   },
-  "platform": "linux_amd64",
+  "platform": "linux-amd64",
   "schema": 1,
   "trust": "packaged",
   "version": "p8-fixture"

@@ -12,7 +12,7 @@ component resolver accepts, but no real Python:
 
 Regenerate the manifest after changing a file:
 
-    python3 scripts/office-pack/documents-manifest.py tests/p8/fixtures/documents p8-fixture linux_amd64
+    python3 scripts/office-pack/documents-manifest.py tests/p8/fixtures/documents p8-fixture linux-amd64
 
 Copy the folder into a temporary directory before a test changes it: the
 fixture is shared and checked in.
