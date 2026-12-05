@@ -151,7 +151,10 @@ func baseGateReview(t *testing.T) {
 		t.Fatal("BLOCKED: generic review items not implemented — required by spec-base.md:563,811; ExportPlan has no items")
 	}
 	want := []string{"base_gate_root:project", "base_gate_owned:project/note", "base_gate_dep:helper", "base_gate_phase:workflow", "base_gate_plain:server", "base_gate_merge:list"}
-	var got []string
+	got := make([]string, 0, len(plan.Items))
+	if len(plan.Items) == 0 {
+		got = nil
+	}
 	var total int64
 	for _, row := range plan.Items {
 		got = append(got, row.Ref)
@@ -210,7 +213,10 @@ func baseGateExportUpload(t *testing.T) {
 	wantRefs := []string{"base_gate_root:project", "base_gate_owned:project/note", "base_gate_dep:helper", "base_gate_phase:workflow", "base_gate_plain:server", "base_gate_merge:list"}
 	m := up.Manifest
 	require.Equal(t, 3, m.FormatVersion, "BASE-01 format switch; not the retained FormatVersion=2 constant")
-	var refs []string
+	refs := make([]string, 0, len(m.Elements))
+	if len(m.Elements) == 0 {
+		refs = nil
+	}
 	for _, el := range m.Elements {
 		refs = append(refs, el.Ref)
 	}
@@ -224,7 +230,10 @@ func baseGateExportUpload(t *testing.T) {
 	payload, err := omnpkg.OpenDiskPayload(up.PayloadDir, m)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, payload.Close()) }()
-	var wantPaths []string
+	wantPaths := make([]string, 0, len(m.Elements))
+	if len(m.Elements) == 0 {
+		wantPaths = nil
+	}
 	for _, el := range m.Elements {
 		path := "omnipus/base_gate/" + el.Type + "/" + el.SourceID + "/data.txt"
 		wantPaths = append(wantPaths, path)
