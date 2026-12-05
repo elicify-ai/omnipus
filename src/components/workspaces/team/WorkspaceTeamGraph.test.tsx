@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect, beforeAll, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { WorkspaceTeamGraph } from './WorkspaceTeamGraph'
 import {
@@ -28,13 +28,38 @@ import { makeAgent } from '@/test/factories'
 const capturedEdgesCalls = vi.hoisted(
   () => [] as Array<Array<{ source: string; target: string }>>,
 )
+// Every viewport request the canvas makes (wrapping, not replacing, the real
+// React Flow instance — same technique as graph/GraphView.test.tsx). jsdom
+// never measures nodes, so a real fitView() silently does nothing here and
+// the pill's percentage alone cannot show the opening zoom; the requests can.
+const viewportRequests = vi.hoisted(
+  () => [] as Array<{ kind: 'fitView'; minZoom?: number } | { kind: 'setViewport'; zoom: number }>,
+)
+const capturedNodesCalls = vi.hoisted(
+  () => [] as Array<Array<{ id: string; position: { x: number; y: number } }>>,
+)
 vi.mock('@xyflow/react', async () => {
   const actual = await vi.importActual<typeof import('@xyflow/react')>('@xyflow/react')
   return {
     ...actual,
     ReactFlow: (props: React.ComponentProps<typeof actual.ReactFlow>) => {
       capturedEdgesCalls.push((props.edges ?? []) as Array<{ source: string; target: string }>)
+      capturedNodesCalls.push((props.nodes ?? []) as Array<{ id: string; position: { x: number; y: number } }>)
       return <actual.ReactFlow {...props} />
+    },
+    useReactFlow: (...args: Parameters<typeof actual.useReactFlow>) => {
+      const real = actual.useReactFlow(...args)
+      return {
+        ...real,
+        fitView: (options?: Parameters<typeof real.fitView>[0]) => {
+          viewportRequests.push({ kind: 'fitView', minZoom: options?.minZoom })
+          return real.fitView(options)
+        },
+        setViewport: (...vp: Parameters<typeof real.setViewport>) => {
+          viewportRequests.push({ kind: 'setViewport', zoom: vp[0].zoom })
+          return real.setViewport(...vp)
+        },
+      }
     },
   }
 })
@@ -476,5 +501,120 @@ describe('WorkspaceTeamGraph — seeded self-edge reaches React Flow', () => {
     expect(renderedEdges.some((e) => e.source === 'mia' && e.target === 'mia')).toBe(true)
     // And it did not displace the ordinary edge beside it.
     expect(renderedEdges).toHaveLength(2)
+  })
+})
+
+// ── Opening zoom and panel-width layout (#2061 / F05, wireframe row #104) ──
+// The team graph opened at its true fit with no floor: 21-30% in a docked
+// panel, unreadable. It now opens at 80% or more, like the task graph, with
+// the layout wrapped to the panel width; what does not fit is panned to.
+describe('WorkspaceTeamGraph — opens readable in a narrow panel (#2061)', () => {
+  const BIG_AGENTS: Agent[] = [
+    agent('mia', { name: 'Mia' }),
+    agent('jim', { name: 'Jim' }),
+    agent('gp', { name: 'General', type: 'core' }),
+    agent('ana', { name: 'Ana' }),
+    agent('planner', { name: 'Planner', type: 'Subagent' }),
+    agent('explorer', { name: 'Explorer', type: 'Subagent' }),
+    agent('researcher', { name: 'Researcher', type: 'Subagent' }),
+    agent('coder', { name: 'Coder', type: 'subagent_3p' }),
+  ]
+  const BIG_STATE: TeamEditState = {
+    members: BIG_AGENTS.map((a) => a.id),
+    edges: [
+      { from: 'mia', to: 'planner', modes: ['task'] },
+      { from: 'jim', to: 'explorer', modes: ['task'] },
+      { from: 'gp', to: 'researcher', modes: ['direct'] },
+    ],
+    defaultDepth: 3,
+  }
+
+  function withFrame(width: number, height: number, run: () => void) {
+    const prevWidth = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth')!
+    const prevHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight')!
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, value: width })
+    Object.defineProperty(HTMLElement.prototype, 'clientHeight', { configurable: true, value: height })
+    try {
+      run()
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'clientWidth', prevWidth)
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', prevHeight)
+    }
+  }
+
+  function renderBig() {
+    const model = buildTeamGraphModel(BIG_STATE, BIG_AGENTS)
+    return renderGraph({
+      nodes: model.nodes,
+      edges: model.edges,
+      editState: BIG_STATE,
+      workerIds: new Set(['planner', 'explorer', 'researcher', 'coder']),
+    })
+  }
+
+  const readPercent = () =>
+    Number(screen.getByTestId('zoomable-view-percent').textContent?.replace('%', ''))
+
+  // The opening frame is the first viewport request after mount. Its zoom
+  // floor must be 80%: a setViewport at >= 0.8, or a fitView whose minZoom
+  // is >= 0.8. A fitView with no floor is the 21-30% bug.
+  function expectOpeningAtLeast80() {
+    expect(viewportRequests.length).toBeGreaterThan(0)
+    const opening = viewportRequests[0]
+    const floor = opening.kind === 'setViewport' ? opening.zoom : (opening.minZoom ?? 0)
+    expect(floor).toBeGreaterThanOrEqual(0.8)
+  }
+
+  it.each([
+    ['a phone-narrow 360px', 360, 640],
+    ['a docked 480px', 480, 700],
+  ])('opens at 80 percent or more in %s panel, with eight agents', async (_label, width, height) => {
+    viewportRequests.length = 0
+    withFrame(width, height, () => {
+      renderBig()
+    })
+    await waitFor(() => expectOpeningAtLeast80())
+    // And the zoom the user sees agrees with the request.
+    await waitFor(() => expect(readPercent()).toBeGreaterThanOrEqual(80))
+  })
+
+  it('Fit still reaches the true fit below 80%: the floor bounds only the opening', async () => {
+    withFrame(360, 640, () => {
+      renderBig()
+    })
+    viewportRequests.length = 0
+    const user = userEvent.setup()
+    await user.click(screen.getByTestId('zoomable-view-percent'))
+    await user.click(screen.getByTestId('zoomable-view-menu-fit'))
+    const fit = viewportRequests.find((r) => r.kind === 'fitView')
+    expect(fit).toBeDefined()
+    expect((fit as { minZoom?: number }).minZoom ?? 0).toBeLessThan(0.8)
+  })
+
+  it('lays the nodes out to the panel width: one column in a 360px panel, chat agents above workers', async () => {
+    capturedNodesCalls.length = 0
+    withFrame(360, 640, () => {
+      renderBig()
+    })
+    await waitFor(() => {
+      const last = capturedNodesCalls[capturedNodesCalls.length - 1]
+      expect(new Set(last.map((n) => n.position.x)).size).toBe(1)
+    })
+    const last = capturedNodesCalls[capturedNodesCalls.length - 1]
+    const y = (id: string) => last.find((n) => n.id === id)!.position.y
+    const chatYs = ['mia', 'jim', 'gp', 'ana'].map(y)
+    const workerYs = ['planner', 'explorer', 'researcher', 'coder'].map(y)
+    expect(Math.max(...chatYs)).toBeLessThan(Math.min(...workerYs))
+  })
+
+  it('uses more columns when the panel is wider (a 760px panel holds three)', async () => {
+    capturedNodesCalls.length = 0
+    withFrame(760, 700, () => {
+      renderBig()
+    })
+    await waitFor(() => {
+      const last = capturedNodesCalls[capturedNodesCalls.length - 1]
+      expect(new Set(last.map((n) => n.position.x)).size).toBe(3)
+    })
   })
 })

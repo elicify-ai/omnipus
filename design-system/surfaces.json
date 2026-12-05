@@ -6961,6 +6961,10 @@
       "lane": 3
     },
     {
+      "source": "src/components/chat/ChatColumn.tsx",
+      "lane": 3
+    },
+    {
       "source": "src/components/chat/HistoryBoundary.tsx",
       "lane": 3
     },

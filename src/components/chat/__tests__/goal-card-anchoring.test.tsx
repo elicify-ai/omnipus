@@ -608,9 +608,10 @@ describe('SetGoalCardBlock — replay path (VirtualAssistantMessageRow parts loo
       expect(raw).toHaveAttribute('data-tool', 'set_goal')
       expect(raw.querySelectorAll('pre')).toHaveLength(0)
       fireEvent.click(within(raw).getByTestId('tool-call-toggle'))
+      // #2059: replay shows the same result text as live, not its storage envelope.
       expect(Array.from(raw.querySelectorAll('pre'), (node) => node.textContent)).toEqual([
         JSON.stringify(params, null, 2),
-        JSON.stringify(persistedResult, null, 2),
+        persistedResult.text,
       ])
     }
   })

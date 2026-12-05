@@ -7375,6 +7375,11 @@
       "reason": "Vitest test file (exact .test/.spec js|jsx|ts|tsx suffix). Test-only styling debt never ships; verified not imported by any non-test source file (proof + limits: dist/design-system-baseline/cli-lanes/glm-boundary-registry-evidence.md)."
     },
     {
+      "path": "src/components/ui/model-selector.virtual-chosen.test.tsx",
+      "kind": "test",
+      "reason": "Vitest test file (exact .test/.spec js|jsx|ts|tsx suffix), #2062 review round 1: renders ModelSelector directly to test the virtualised catalogue list. Test-only, never ships; no source file imports it (grep for 'virtual-chosen' over src/ finds only the file itself, 2026-12-04)."
+    },
+    {
       "path": "src/components/ui/overlays.stories.tsx",
       "kind": "story",
       "reason": "Storybook story file (exact .stories.js|jsx|ts|tsx suffix). Consumed only by the .storybook/main.ts glob, never by the production import graph (proof + limits: dist/design-system-baseline/cli-lanes/glm-boundary-registry-evidence.md)."
