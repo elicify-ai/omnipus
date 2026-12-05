@@ -138,8 +138,8 @@ func (s *Service) previewOfficeChrome(ctx context.Context, req Request, res *Res
 			Data:        req.Data,
 			MaxLongEdge: MaxLongEdge,
 			Select: func(pageCount int) (int, int, error) {
-				if err := clamp(res, pageCount, req); err != nil {
-					return 0, 0, err
+				if clampErr := clamp(res, pageCount, req); clampErr != nil {
+					return 0, 0, clampErr
 				}
 				return res.First, res.Last, nil
 			},

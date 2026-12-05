@@ -7469,6 +7469,46 @@
       "lane": 4
     },
     {
+      "source": "src/components/library/mark-ask/MarkAsk.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/MarkAskComposer.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/composeAskMessage.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/hitTest.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/limits.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/markAskGate.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/markBridge.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/markHost.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/place.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/mark-ask/submitMarkAsk.ts",
+      "lane": 4
+    },
+    {
       "source": "src/components/library/preview/BasePreview.tsx",
       "lane": 4
     },
@@ -7545,7 +7585,27 @@
       "lane": 4
     },
     {
+      "source": "src/components/library/preview/OfficePreview.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/OfficeRenderFrame.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/PptxPreview.tsx",
+      "lane": 4
+    },
+    {
       "source": "src/components/library/preview/VideoEmbed.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/WordPreview.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/XlsxPreview.tsx",
       "lane": 4
     },
     {
@@ -7554,6 +7614,10 @@
     },
     {
       "source": "src/components/library/preview/embedMountStates.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/fastFormulaParser.ts",
       "lane": 4
     },
     {
@@ -7602,6 +7666,10 @@
     },
     {
       "source": "src/components/library/preview/previewHeaderSlot.tsx",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/testdata/xlsxTestBytes.ts",
       "lane": 4
     },
     {
@@ -7678,6 +7746,26 @@
     },
     {
       "source": "src/components/library/preview/wikilinkNotation.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/xlsxColourRules.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/xlsxFormulaFill.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/xlsxPackageParts.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/xlsxPrepare.ts",
+      "lane": 4
+    },
+    {
+      "source": "src/components/library/preview/xlsxSelection.ts",
       "lane": 4
     },
     {
