@@ -1,0 +1,87 @@
+// #2054 AD-9 / CA 2026-12-05 D1 and the shared formula/colour budget ruling.
+// Real OOXML reader -> preparation -> viewer -> returned cache flag. Only the
+// process clock is controlled. No spy/mock of prepareXlsx or renderXlsxPages.
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { buildXlsxBytes } from '@/components/library/preview/testdata/xlsxTestBytes'
+import { renderXlsxPages } from './xlsx'
+
+function targetForCacheContract(): HTMLElement {
+  const target = document.createElement('div')
+  document.body.appendChild(target)
+  return target
+}
+
+function assertDrawnSheet(target: HTMLElement, value: string): HTMLElement {
+  const pages = Array.from(target.querySelectorAll<HTMLElement>('section[data-office-page]'))
+  expect(pages.map((page) => page.dataset.sheetName), 'instrument: the actual reader/viewer drew the one authored sheet').toEqual(['Values'])
+  const a1 = pages[0].querySelector('[role="gridcell"][data-r="0"][data-c="0"]')
+  expect(a1?.textContent, 'the authored value or formula must reach A1, not a row label or caption').toContain(value)
+  return pages[0]
+}
+
+afterEach(() => {
+  window.dispatchEvent(new Event('pagehide')) // the renderer owns React-root teardown
+  vi.restoreAllMocks()
+  document.body.replaceChildren()
+})
+
+describe('Office cache contract — actual Excel sheet pictures', () => {
+  it('a plain workbook returns a cacheable result after drawing its cells', async () => {
+    const bytes = await buildXlsxBytes({ sheets: [{ name: 'Values', rows: [[7]] }] })
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    const target = targetForCacheContract()
+    expect(await renderXlsxPages(bytes.buffer.slice(0) as ArrayBuffer, target)).toEqual({ notShown: 0, noCache: false })
+    assertDrawnSheet(target, '7')
+    expect(target.querySelectorAll('ul li')).toHaveLength(0)
+  })
+
+  it('a calculated volatile value returns a do-not-cache result', async () => {
+    const bytes = await buildXlsxBytes({ sheets: [{ name: 'Values', rows: [[null]], extraCells: { A1: '<f>RANDBETWEEN(7,7)</f>' } }] })
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    const target = targetForCacheContract()
+    // Equal inclusive random endpoints make the numerical oracle exactly 7.
+    expect(await renderXlsxPages(bytes.buffer.slice(0) as ArrayBuffer, target)).toEqual({ notShown: 0, noCache: true })
+    assertDrawnSheet(target, '7')
+    expect(target.textContent, 'instrument: a result was actually calculated').not.toContain('=RANDBETWEEN(7,7)')
+  })
+
+  it('a saved volatile formula result stays cacheable and keeps the saved value', async () => {
+    const bytes = await buildXlsxBytes({ sheets: [{ name: 'Values', rows: [[null]], extraCells: { A1: '<f>NOW()</f><v>17</v>' } }] })
+    vi.spyOn(performance, 'now').mockReturnValue(0)
+    const target = targetForCacheContract()
+    expect(await renderXlsxPages(bytes.buffer.slice(0) as ArrayBuffer, target)).toEqual({ notShown: 0, noCache: false })
+    assertDrawnSheet(target, '17')
+    expect(target.textContent).not.toContain('=NOW()')
+  })
+
+  it('a formula-budget stop alone prevents caching and visibly leaves formula text', async () => {
+    const bytes = await buildXlsxBytes({ sheets: [{ name: 'Values', rows: [[null]], extraCells: { A1: '<f>2*3</f>' } }] })
+    // Test-controlled elapsed 4000 ms exceeds X-18's 3000 ms budget. No
+    // real sleep and no machine-speed dependence; no colour rules exist.
+    let reads = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => reads++ * 4000)
+    const target = targetForCacheContract()
+    expect(await renderXlsxPages(bytes.buffer.slice(0) as ArrayBuffer, target)).toEqual({ notShown: 1, noCache: true })
+    const page = assertDrawnSheet(target, '=2*3')
+    expect(Array.from(page.querySelectorAll('ul li'), (li) => li.textContent)).toEqual([
+      'Calculation stopped early at row 1 to keep the preview quick. Formulas from there on, including those on any later sheets, show their formula text; Excel shows their results.',
+    ])
+  })
+
+  it('a colour-budget stop alone prevents caching even with no formulas', async () => {
+    const bytes = await buildXlsxBytes({
+      sheets: [{ name: 'Values', rows: [[7]] }],
+      rules: [{ sqref: 'A1', operator: 'greaterThan', formulae: ['0'], priority: 1 }],
+      dxfs: [{ bgColour: 'FFC6EFCE' }],
+    })
+    let reads = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => reads++ * 4000)
+    const target = targetForCacheContract()
+    expect(await renderXlsxPages(bytes.buffer.slice(0) as ArrayBuffer, target)).toEqual({ notShown: 1, noCache: true })
+    const page = assertDrawnSheet(target, '7')
+    expect(Array.from(page.querySelectorAll('ul li'), (li) => li.textContent)).toEqual([
+      'The preview ran out of time while colouring cells, so colour rules are not shown from that point on.',
+    ])
+    // Exact one-line list above proves this is NOT the formula-stop case.
+  })
+})
