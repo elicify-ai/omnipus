@@ -7,15 +7,23 @@
 // sandbox. Replace Mia/worker/Admin ID checks with context-based runtime
 // availability."
 //
-// Three independent layers compose into the per-turn child environment, in
+// Four independent layers compose into the per-turn child environment, in
 // PATH precedence order:
 //
+//  0. The installed packaged document Python (P8 §3.4, decision A of
+//     2026-12-05): its bin folder comes FIRST, ahead of every other layer,
+//     but only while that runtime is in use — selected at start and passing
+//     this call's writer check (packagedWriterCheck). So `python`/`python3`
+//     is the packaged interpreter for every agent; an agent that needs more
+//     packages builds its own environment from it and calls that
+//     environment's interpreter by full path. A rejected or missing runtime
+//     contributes nothing here.
 //  1. Generic prefixes (pkg/environmentsetup.RuntimeEnvPaths — storage's
 //     single path authority, no path discovery duplicated here): the
 //     workspace env subtree (<turn workspace root>/.omnipus/env, conventional
 //     bin/ layout) and the app-managed shared store's published generations,
 //     in storage's deterministic order — workspace first, so an agent's own
-//     install wins over a shared one. Existence-tolerant: a workspace or
+//     install wins over a shared one (both behind layer 0). Existence-tolerant: a workspace or
 //     generation that does not exist simply contributes nothing (the PATH
 //     prepends only existing directories).
 //  2. The optional managed document runtime (read-only shared prefix,
@@ -26,7 +34,8 @@
 //     is loud rather than silent, and an optional Office installation never
 //     blocks unrelated commands (coordinator ruling, 2026-09-18). Its fixed
 //     prefix/manifest is NOT a prerequisite for generic installation success:
-//     a generically installed tool precedes it on PATH and wins.
+//     a generically installed tool precedes this managed bin on PATH and wins
+//     over it (but not over layer 0).
 //  3. The inherited host environment: always the PATH tail, so anything the
 //     composition does not provide falls through to the operator's real
 //     environment (god mode) or the sandbox baseline (non-god mode), exactly
@@ -283,10 +292,11 @@ func documentRuntimeBrokenNotice(reason string) string {
 // host environ; background sandbox: sandboxLimitsEnv; foreground sandbox:
 // nil, which historically means "inherit" and must STAY nil when nothing has
 // to be composed). When doc.ok, documentruntime.ChildEnvironment applies the
-// managed document toolchain over base first. Then the generic runtime paths'
-// bin directories are prepended (storage's deterministic order — workspace
-// before shared), the document prefix sits behind them, and the inherited
-// host PATH survives as the tail.
+// managed document toolchain over base first. The PATH order is then: the
+// packaged document Python's bin (only while that runtime is in use), the
+// generic runtime paths' bin directories (storage's deterministic order —
+// workspace before shared), the managed document bin, and the inherited host
+// PATH as the tail.
 //
 // A nil base with nothing to compose returns nil unchanged — byte-identical
 // to the pre-ADR-090 behavior for a tool with no runtime and no workspace
