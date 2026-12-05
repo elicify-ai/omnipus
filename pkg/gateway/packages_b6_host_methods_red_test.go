@@ -578,3 +578,108 @@ func TestB6HostDeleteCredentialsRuling113(t *testing.T) {
 		assert.Equal(t, generation, afterGeneration) // CA 113 point 4: ordinary deletion cannot advance the protected generation.
 	})
 }
+
+// oracle: BE1 doc comment, accepted by lead 5 Dec.
+// packageHost.UpdateConfig promises that only fn's changed keys are patched;
+// every other key, including stored secrets, stays byte for byte. This is the
+// developer's own doc comment, accepted by the lead; the CA can overrule it.
+func TestB6HostUpdateConfigS2APreservation(t *testing.T) {
+	t.Run("unrelated_change_preserves_stored_secret_and_extra_keys", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		const secret = "https://synthetic.invalid/host-s2a-stored-webhook"
+		const extra = "synthetic-host-s2a-extra-value"
+		var raw map[string]any
+		require.NoError(t, json.Unmarshal(b6HostRead(t, f.api.configPath()), &raw), "G1 fixture: decode actual config")
+		gateway, ok := raw["gateway"].(map[string]any)
+		require.True(t, ok, "G1 fixture: actual gateway object must exist")
+		gateway["host_s2a_extra"] = extra
+		raw["host_s2a_extra"] = map[string]any{"retained": extra, "zero": 0, "disabled": false}
+		raw["channels"] = map[string]any{
+			"google-chat.host-s2a": map[string]any{
+				"type": "google-chat", "enabled": false, "webhook_url": secret, "host_s2a_extra": extra,
+			},
+		}
+		before, err := json.MarshalIndent(raw, "", "  ")
+		require.NoError(t, err, "G1 fixture: use the one writer's existing canonical layout")
+		require.NoError(t, os.WriteFile(f.api.configPath(), before, 0o600), "G1 fixture: persist synthetic secret and extra keys")
+		require.Equal(t, before, b6HostRead(t, f.api.configPath()), "G1 fixture: controls are genuinely on disk")
+
+		var typed config.Config
+		require.NoError(t, json.Unmarshal(before, &typed), "G1 instrument: fixture must also decode as real config")
+		channel := typed.Channels["google-chat.host-s2a"]
+		require.Equal(t, secret, channel.WebhookURL.String(), "G1 instrument: stored value inhabits the real SecureString field")
+		roundTrip, err := json.Marshal(&typed)
+		require.NoError(t, err, "G1 instrument: separate typed round trip must be observable")
+		require.NotContains(t, string(roundTrip), secret, "G1 instrument: whole typed serialization would destroy the stored secret")
+		require.NotContains(t, string(roundTrip), extra, "G1 instrument: whole typed serialization would lose unknown controls")
+
+		// Oracle G1: only this requested leaf may differ. Canonical fixture
+		// formatting avoids inventing preservation of arbitrary whitespace.
+		oldToken := []byte(`"log_level": "warn"`)
+		newToken := []byte(`"log_level": "debug"`)
+		require.Equal(t, 1, bytes.Count(before, oldToken), "G1 fixture: exactly one requested leaf, no ambiguous replacement")
+		want := bytes.Replace(before, oldToken, newToken, 1)
+		calls := 0
+		wr, err := f.host.UpdateConfig(func(cfg *config.Config) error {
+			calls++
+			cfg.Gateway.LogLevel = "debug"
+			return nil
+		})
+		assert.NoError(t, err, "G1 / Host.UpdateConfig: unrelated valid mutation succeeds")
+		assert.Equal(t, 1, calls, "CA113 point 2: one callback, never a retry")
+		assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence, "Host.UpdateConfig: requested save happened")
+		assert.Equal(t, want, b6HostRead(t, f.api.configPath()), "oracle: BE1 doc comment, accepted by lead 5 Dec: only log_level changes; stored secret and every extra key retain their exact bytes")
+	})
+}
+
+// oracle: Host.UpdateConfig and Persistence doc comments (I29, B4 R8):
+// done means the write is on disk; a failed write cannot report done.
+// CA113 point 2 supplies callback count only. None versus unknown for this
+// filesystem fault remains OPEN; this row deliberately does not choose one.
+func TestB6HostUpdateConfigS2AWriteFailure(t *testing.T) {
+	t.Run("failed_atomic_write_never_reports_done", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		path := f.api.configPath()
+		before := b6HostRead(t, path)
+		preserved := filepath.Join(f.api.homePath, "host-s2a-preserved-config.json")
+		marker := filepath.Join(path, "host-s2a-blocker")
+		probe := filepath.Join(f.api.homePath, "host-s2a-rename-control")
+		markerBytes := []byte("synthetic-host-s2a-nonempty-directory")
+		probeBytes := []byte("synthetic-host-s2a-rename-probe")
+		_, statErr := os.Stat(preserved)
+		require.ErrorIs(t, statErr, os.ErrNotExist, "G2 fixture: preserve to a previously absent path, never overwrite")
+		calls := 0
+		faultReady := false
+		wr, err := f.host.UpdateConfig(func(cfg *config.Config) error {
+			calls++
+			cfg.Gateway.LogLevel = "debug"
+			// Read and parse already succeeded. Preserve the original file,
+			// then obstruct only the final file-replacement boundary. No chmod
+			// assumption (the runner may be root), deletion or production seam.
+			require.NoError(t, os.Rename(path, preserved), "G2 fixture: keep the original config bytes")
+			require.NoError(t, os.Mkdir(path, 0o700), "G2 fixture: obstruct the destination with a real directory")
+			require.NoError(t, os.WriteFile(marker, markerBytes, 0o600), "G2 fixture: destination directory must be nonempty")
+			require.NoError(t, os.WriteFile(probe, probeBytes, 0o600), "G2 instrument: real regular-file replacement control")
+			controlErr := os.Rename(probe, path)
+			var controlLink *os.LinkError
+			require.ErrorAs(t, controlErr, &controlLink, "G2 instrument: this filesystem must actually refuse file-over-directory rename")
+			require.Equal(t, "rename", controlLink.Op, "G2 instrument: control fault is at replacement, not setup")
+			require.Equal(t, path, controlLink.New, "G2 instrument: control faults at the same destination")
+			faultReady = true
+			return nil
+		})
+		require.Equal(t, 1, calls, "CA113 point 2: read and parse reached one mutation callback")
+		require.True(t, faultReady, "G2 instrument: callback completed successfully with the write obstruction armed")
+		require.Error(t, err, "Host.UpdateConfig: actual failed write must return an error")
+		var writeLink *os.LinkError
+		if assert.ErrorAs(t, err, &writeLink, "G2 instrument: returned fault must be the real writer's rename failure") {
+			assert.Equal(t, "rename", writeLink.Op, "G2 instrument: failed write, not failed read or parse")
+			assert.Equal(t, path, writeLink.New, "G2 instrument: writer fault belongs to this config destination")
+			assert.NotEqual(t, probe, writeLink.Old, "G2 instrument: Host did not merely return the separate control error")
+		}
+		assert.NotEqual(t, omnpkg.PersistenceDone, wr.Persistence, "oracle: Host.UpdateConfig / Persistence: failed save is never done; none versus unknown is OPEN")
+		assert.Equal(t, before, b6HostRead(t, preserved), "G2 instrument: original file bytes were preserved, not deleted")
+		assert.Equal(t, markerBytes, b6HostRead(t, marker), "G2 instrument: failed write did not replace the nonempty directory")
+		assert.Equal(t, probeBytes, b6HostRead(t, probe), "G2 instrument: failed positive control kept its source file")
+	})
+}
