@@ -94,6 +94,10 @@ func countLogLines(t *testing.T, path string, parts ...string) int {
 // on any agent, it is logged once over several refreshes, and nothing is asked
 // to register it again. A name the source drops is forgotten.
 func TestToolSource_RefusesBuiltinAndReservedNames(t *testing.T) {
+	// The counts below read WARN lines, so the level is pinned for this test.
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.WARN)
+	t.Cleanup(func() { logger.SetLevel(previous) })
 	refreshThrice := func(t *testing.T, al *AgentLoop, names []string, ok tools.Tool) string {
 		t.Helper()
 		logPath := filepath.Join(t.TempDir(), "refused.log")
@@ -295,8 +299,11 @@ func (s *stagedToolSource) Tools() []tools.Tool {
 	return s.old
 }
 
-// Refreshes are serialised: a refresh that fetched an older list cannot
-// overwrite one that started later with a newer list.
+// Refreshes are serialised: the first refresh holds refreshMu while its Tools
+// call runs, so a later refresh waits for it and the newer list wins. The test
+// checks that the lock is held while Tools is blocked; the later refresh may
+// start only after the first has finished, so the final check alone does not
+// prove an overlap.
 func TestToolSource_OlderListNeverOverwritesNewer(t *testing.T) {
 	older := &toolSourceTestTool{name: "ext_old"}
 	newer := &toolSourceTestTool{name: "ext_new"}
@@ -317,18 +324,18 @@ func TestToolSource_OlderListNeverOverwritesNewer(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("first refresh did not call Tools")
 	}
+	// The first refresh holds the serialising lock while its Tools call runs,
+	// so a later refresh waits for it instead of fetching the newer list and
+	// finishing first.
+	if al.toolSrc.refreshMu.TryLock() {
+		al.toolSrc.refreshMu.Unlock()
+		close(source.released)
+		t.Fatal("refreshMu is not held while Tools runs")
+	}
 	go func() {
 		al.refreshToolSource()
 		close(second)
 	}()
-	// The second refresh must wait for the first. Give it time to show it
-	// does not: without serialisation it fetches the newer list and finishes.
-	select {
-	case <-second:
-		close(source.released)
-		t.Fatal("a later refresh finished while an earlier one was still fetching")
-	case <-time.After(300 * time.Millisecond):
-	}
 	close(source.released)
 	for _, done := range []chan struct{}{first, second} {
 		select {
@@ -492,6 +499,13 @@ func (*setterPanicsTool) SetMediaStore(media.MediaStore) { panic("source tool: S
 // not leave the tool registered: the refresh completes, the tool is on no
 // agent, untracked and not refused, and the source's other tools register.
 func TestToolSource_PanicInASetterAfterInsertLeavesNothingRegistered(t *testing.T) {
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.WARN)
+	t.Cleanup(func() { logger.SetLevel(previous) })
+	logPath := filepath.Join(t.TempDir(), "panics.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+
 	bad := &setterPanicsTool{toolSourceTestTool{name: "ext_setter"}}
 	good := &toolSourceTestTool{name: "ext_good"}
 	source := newFakeToolSource(bad, good)
@@ -500,14 +514,48 @@ func TestToolSource_PanicInASetterAfterInsertLeavesNothingRegistered(t *testing.
 	for _, reg := range toolSourceRegistries(t, al) {
 		reg.SetMediaStore(media.NewFileMediaStore())
 	}
-	require.NotPanics(t, al.refreshToolSource)
-	requireToolSourceTool(t, al, good)
-	for id, reg := range toolSourceRegistries(t, al) {
-		_, held := reg.GetIncludingHidden("ext_setter")
-		require.False(t, held, "agent %s holds a tool whose registration panicked", id)
-		require.NotContains(t, al.toolSrc.owned[reg], "ext_setter")
+	for range 3 {
+		require.NotPanics(t, al.refreshToolSource)
+		requireToolSourceTool(t, al, good)
+		for id, reg := range toolSourceRegistries(t, al) {
+			_, held := reg.GetIncludingHidden("ext_setter")
+			require.False(t, held, "agent %s holds a tool whose registration panicked", id)
+			require.NotContains(t, al.toolSrc.owned[reg], "ext_setter")
+		}
+		require.NotContains(t, al.toolSrc.refused, "ext_setter")
 	}
-	require.NotContains(t, al.toolSrc.refused, "ext_setter")
+	logger.DisableFileLogging()
+	require.Equal(t, 1, countLogLines(t, logPath, "panicked while being registered", "ext_setter"),
+		"a tool that keeps panicking is logged once over three refreshes")
+}
+
+// valueSetterPanicsTool is a value tool whose SetMediaStore panics after
+// RegisterMCP inserted it. The engine cannot compare value tools, so only the
+// registry's own rollback takes it out again.
+type valueSetterPanicsTool struct{ toolSourceValueTool }
+
+func (valueSetterPanicsTool) SetMediaStore(media.MediaStore) { panic("source tool: SetMediaStore") }
+
+// A value tool whose setter panics after the insert is not left registered
+// either, on any refresh.
+func TestToolSource_ValueToolWhoseSetterPanicsIsNotLeftRegistered(t *testing.T) {
+	bad := valueSetterPanicsTool{toolSourceValueTool{name: "ext_value_setter"}}
+	good := &toolSourceTestTool{name: "ext_good"}
+	source := newFakeToolSource(bad, good)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	for _, reg := range toolSourceRegistries(t, al) {
+		reg.SetMediaStore(media.NewFileMediaStore())
+	}
+	for range 2 {
+		require.NotPanics(t, al.refreshToolSource)
+		requireToolSourceTool(t, al, good)
+		for id, reg := range toolSourceRegistries(t, al) {
+			_, held := reg.GetIncludingHidden("ext_value_setter")
+			require.False(t, held, "agent %s holds a value tool whose registration panicked", id)
+		}
+	}
+	require.NotContains(t, al.toolSrc.refused, "ext_value_setter")
 }
 
 // Removing an MCP server removes only that server's tools: a source tool that
@@ -617,5 +665,55 @@ func TestToolSource_AssignmentGovernsSourceToolsAcrossRefreshes(t *testing.T) {
 	for id, reg := range toolSourceRegistries(t, al) {
 		require.True(t, offered(reg, bound), "agent %s: the source's tool must return to a bound agent", id)
 		require.False(t, offered(reg, unbound), "agent %s: an agent without the binding must not get it", id)
+	}
+}
+
+// Every recovery logs the panic value's type, never its text, which is the
+// source's data. The five recoveries run here (a tool's Name, a tool's
+// registration, AssignableIDs, Tools and Start), each with a panic whose text
+// must not reach the log.
+func TestToolSource_RecoveriesLogThePanicTypeNotItsText(t *testing.T) {
+	previous := logger.GetLevel()
+	logger.SetLevel(logger.WARN)
+	t.Cleanup(func() { logger.SetLevel(previous) })
+	logPath := filepath.Join(t.TempDir(), "recoveries.log")
+	require.NoError(t, logger.EnableFileLogging(logPath))
+	t.Cleanup(logger.DisableFileLogging)
+
+	nameless := &panicNameTool{toolSourceTestTool{name: "ext_nameless"}}
+	setter := &setterPanicsTool{toolSourceTestTool{name: "ext_setter"}}
+	source := newFakeToolSource(nameless, setter)
+	setToolSourceForTest(t, source)
+	al, _ := newToolSourceTestLoop(t)
+	for _, reg := range toolSourceRegistries(t, al) {
+		reg.SetMediaStore(media.NewFileMediaStore())
+	}
+	al.refreshToolSource() // the Name and the registration recoveries
+	source.setPanic("AssignableIDs")
+	require.Nil(t, ToolSourceAssignableIDs())
+	source.setPanic("Tools")
+	al.refreshToolSource()
+	source.setPanic("Start")
+	al.startToolSource(context.Background())
+	// Start's recovery logs after the source's own deferred close, so wait
+	// for the line itself.
+	require.Eventually(t, func() bool {
+		return countLogLines(t, logPath, "panicked in Start", "panic_type") == 1
+	}, 10*time.Second, 10*time.Millisecond)
+	logger.DisableFileLogging()
+
+	for _, msg := range []string{
+		"panicked in Name", "panicked while being registered", "panicked in AssignableIDs",
+		"panicked in Tools", "panicked in Start",
+	} {
+		require.Equal(t, 1, countLogLines(t, logPath, msg, "panic_type"), "%s must log the panic value's type", msg)
+	}
+	raw, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	for _, text := range []string{
+		"source tool: Name", "source tool: SetMediaStore", "fake source: AssignableIDs",
+		"fake source: Tools", "fake source: Start",
+	} {
+		require.NotContains(t, string(raw), text, "a panic's text must not be logged")
 	}
 }
