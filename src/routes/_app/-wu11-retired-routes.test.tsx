@@ -42,6 +42,9 @@ import type { ReactNode } from 'react'
 const { apiEdges } = vi.hoisted(() => ({
   apiEdges: {
     fetchAppState: vi.fn(),
+    // #1604 per-tab sign-in check: authenticatedBeforeLoad (src/routes/-authenticatedBeforeLoad.ts)
+    // reads .username off the validate answer — without this mock the real call runs and throws.
+    validateToken: vi.fn(async () => ({ username: 'synthetic-owner' })),
     fetchAgents: vi.fn(),
     fetchSessions: vi.fn(),
     fetchWorkspaces: vi.fn(),

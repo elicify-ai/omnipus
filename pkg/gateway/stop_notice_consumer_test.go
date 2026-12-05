@@ -52,6 +52,33 @@ import (
 // stop-outcome producers and asserts the landing-1 contract: the notice
 // reaches its person as a stop_notice centre entry, non-terminal, without a
 // pop-up.
+//
+// W-A (AUDIT-a480cff47.md): the fixture pairing below is input pairing, not a
+// behaviour oracle — with UPDATE_STOP_NOTICE_INPUTS=1 the file is rewritten
+// from whatever the producer emits. The literals in stopNoticeFrozenOutcomes
+// are the anti-circularity oracle: the frozen per-scenario severity, title and
+// body from the BASE release fixture (tests/e2e/fixtures/stop-notice-frames.json
+// at release 53824dc2cf643519297decc309967f4f0ef002d9 — the "as today" record
+// of CA ruling 2026-12-02 12:05Z, decisions/2026-11-30-ca-1604-brief-spec-check.md:59
+// "severity/text/coalesce key as today"), never read from producer output, and
+// asserted in BOTH modes so a regeneration cannot wash out a changed string.
+var stopNoticeFrozenOutcomes = map[string][]struct {
+	Severity string
+	Title    string
+	Body     string
+}{
+	"approved": {{"warning", "Some requests were already approved",
+		"Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run."}},
+	"latch_expired": {{"warning", "Stop did not take effect",
+		"Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again."}},
+	"partial_and_failure": {
+		{"warning", "Stop was incomplete", "stopped 1 of 2; 1 unreachable"},
+		{"error", "Stop could not be completed", "cancel failed: the Stop request could not be completed. Details are in the server log."},
+	},
+	"settlement_failure": {{"error", "Stop could not finish",
+		"Stop could not finish; required storage or notice publication failed. Retry after storage is repaired."}},
+}
+
 func TestStopOutcomes_ReachTheirPersonThroughTheCentre(t *testing.T) {
 	// L5: the SPA fixture is assembled from exactly these producer runs, in
 	// this scenario set. latch_no_session is excluded: it stores and pushes
@@ -169,6 +196,21 @@ func TestStopOutcomes_ReachTheirPersonThroughTheCentre(t *testing.T) {
 				require.NotNil(t, notice.Notification.Target.SessionId)
 				assert.Equal(t, owner, *notice.Notification.Target.SessionId,
 					"the notice opens the chat it concerns")
+				// W-A: the frozen "as today" record — severity and title, and
+				// the body the same ruling fixes ("text as today") — asserted
+				// per frame in BOTH modes, never read from the producer.
+				if frozen, ok := stopNoticeFrozenOutcomes[tc.name]; ok {
+					require.Less(t, i, len(frozen),
+						"stop outcome %q frame %d: more frames than the frozen record describes", tc.name, i)
+					require.NotNil(t, notice.Notification.Body,
+						"stop outcome %q frame %d: the frozen record fixes a non-empty body", tc.name, i)
+					assert.Equal(t, frozen[i].Severity, notice.Notification.Severity,
+						"stop outcome %q frame %d: severity must equal the frozen as-today record", tc.name, i)
+					assert.Equal(t, frozen[i].Title, notice.Notification.Title,
+						"stop outcome %q frame %d: title must equal the frozen as-today record", tc.name, i)
+					assert.Equal(t, frozen[i].Body, *notice.Notification.Body,
+						"stop outcome %q frame %d: body must equal the frozen as-today record", tc.name, i)
+				}
 			}
 
 			// The same notices are durable centre entries for the person who
