@@ -264,7 +264,7 @@ func (s *Service) Preview(ctx context.Context, adm *Admission, req Request) (*Re
 	if OfficeUsesChrome(req.Ext) {
 		// No child program and no scratch folder: the built-in Chrome draws
 		// the pictures, pkg/docextract gives the text (#2054 stage 2).
-		return s.previewOfficeChrome(ctx, req, res)
+		return s.previewOfficeChrome(ctx, req, res, sum)
 	}
 	c, err := newCall(s.cfg.Home, s.gatewayPID, s.gatewayStart)
 	if err != nil {
