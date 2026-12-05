@@ -19,6 +19,21 @@ Mechanism: the port arrives as `sandbox.TurnPolicyInput.EgressProxyPort`, filled
 
 **Accepted limit:** Landlock (and the port-level Seatbelt rule this ADR renders) filters by port, not by host, so the child can reach port P on any host, not only on 127.0.0.1. P is a random high loopback port chosen by the kernel at gateway start, so the extra exposure is negligible. Authority: Chief Architect ruling 2026-11-29, "proxy port on a network-granted bash turn, H-00 / #1044".
 
+## Amended 2026-12-05 — P8: setup proxy parity and one card for an unreadable command
+
+Authority: founder decisions of 2026-12-05 (Q1 keep the setup proxy-port fix; Q3 = A, one card, no rule change), recorded in the P8 design (`omnipus-scratch/mac-p8/DESIGN.md`, rev 3) and implemented on `landing/mac-p8-documents-runtime`. Facts, not new rules: D3, D7/D8 classification and FR-020 are unchanged.
+
+**Note — the 2026-11-29 D8 correction (#1044) also covers `environment_setup`.** Outside God Mode the setup child's connect rules carry the live egress proxy listener's port, as bash's do (`pkg/tools/environment_setup_runner.go::buildSetupLimitsWith` → `sandbox.TurnPolicyInput.EgressProxyPort`). A proxy address that cannot be parsed refuses the start ("setup egress proxy: …"); a nil proxy adds nothing. The proxy's address list is unchanged, so PyPI stays refused by default.
+
+**Note — decision A's "asks exactly once" now also holds with a kernel sandbox enforcing (Q3 = A).** The founder-decision-A revision note above (2026-09-24) says that with a kernel sandbox enforcing, D7's and D8's blind-spot asks run independently (two cards for one unreadable command). That is superseded for Auto with a kernel sandbox enforcing (`pkg/tools/shell_permission_mode.go::enforceShellPermissionMode` → `pkg/tools/shell_blind_preflight.go::enforceBlindPreflight`):
+- A command `ClassifyPathOperations` cannot read shows **one** card of kind `blind_preflight` when its network part needs approval, or one file-only `fs_preflight_blind` card when a running network allowance already covers it.
+- The card is the last app-level gate: D3 deny/ask, the tool policy and the protected-file and command guards run before it (`::blindAppGate`).
+- **Approve Once** stores nothing (single-use proxy token). **Allow for 1 hour / 3 hours / 1 day** stores only the network allowance, per agent, with expiry (`security.ApprovalGrantStore.RecordNetworkGrantFor`); the gateway records nothing itself for this kind (`pkg/gateway/approval_offers.go::shellPreflightKinds`).
+- No path grant, exact-command grant or prefix grant is ever created for an unreadable command, and no-expiry `RecordNetworkGrantWithHosts` is never used.
+- The card's server-built note states the addresses visible in the command and the platform-truthful port reach (`::blindCardNote`); the cards offer no exact-command/prefix choice for any shell pre-flight kind.
+- Audit: one answer emits the escalation and decision events of the checks actually involved, with tool-call id and duration (`::auditBlindAnswer`).
+- The no-kernel-sandbox branch is byte-for-byte unchanged.
+
 > Numbering: this ADR was drafted as ADR-091 and renumbered to ADR-092 on 2026-09-23 (ADR-091 is "A sub-agent is a session steered by another session"). Commits pushed before the rename still say ADR-091.
 
 - **Status:** Proposed (founder-approved decisions incl. UI, 2026-09-23; revised 2026-09-23 after a two-pass spec grill returned BLOCK — see Revision note)
