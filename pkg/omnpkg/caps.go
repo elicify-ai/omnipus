@@ -1,6 +1,7 @@
 package omnpkg
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -39,7 +40,7 @@ type EntryCap struct {
 // refusal is the package_too_large error for an entry over this cap.
 func (c EntryCap) refusal() *PackageError {
 	if c.Limit == limitFile {
-		return newErr(CodePackageTooLarge, "limit", c.Limit, "type", c.Type)
+		return newErr(CodePackageTooLarge, "limit", c.Limit, "type", c.Type, "limit_bytes", strconv.FormatInt(c.MaxBytes, 10))
 	}
 	return tooLarge(c.Limit)
 }
