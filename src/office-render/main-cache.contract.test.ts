@@ -4,6 +4,7 @@
 // listener registration are observed with call-through spies for assertions
 // and teardown; no production render/preparation module is mocked.
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act } from '@testing-library/react'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { buildXlsxBytes } from '@/components/library/preview/testdata/xlsxTestBytes'
@@ -52,10 +53,16 @@ describe('Office cache contract — actual rendered message at the browser edge'
         expect(post.mock.calls, 'instrument: the real module evaluated and announced readiness').toEqual([
           [{ source, type: 'ready' }, '*'],
         ])
-        window.dispatchEvent(new MessageEvent('message', {
-          source: window.parent,
-          data: { source, type: 'render', format: tc.format, bytes },
-        }))
+        await act(async () => {
+          window.dispatchEvent(new MessageEvent('message', {
+            source: window.parent,
+            data: { source, type: 'render', format: tc.format, bytes },
+          }))
+          // main starts the real format-specific imports in its listener.
+          // Settle those imports before polling the exact outcome, rather
+          // than racing module loading against the unchanged assertion timer.
+          await vi.dynamicImportSettled()
+        })
         await vi.waitFor(() => expect(post.mock.calls, 'D1: no dropped flag, failure shortcut or duplicate rendered report').toEqual([
           [{ source, type: 'ready' }, '*'],
           [{ source, type: 'rendered', notShown: 0, noCache: tc.noCache }, '*'],
@@ -72,7 +79,7 @@ describe('Office cache contract — actual rendered message at the browser edge'
       } finally {
         // Real renderer teardown first, then detach listeners registered by
         // this module load so the next fresh host cannot process this file.
-        window.dispatchEvent(new Event('pagehide'))
+        await act(async () => { window.dispatchEvent(new Event('pagehide')) })
         for (const [type, listener, options] of add.mock.calls) {
           window.removeEventListener(type, listener, options)
         }
