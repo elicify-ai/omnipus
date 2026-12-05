@@ -866,7 +866,10 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 				"description": "Due date/time in RFC 3339 format (optional)",
 			},
 			"trigger": triggerParameter("When the task runs (optional). Omit it, or send manual, for no schedule: " +
-				"the task runs only when someone starts it, and in your current workspace it begins in Next. " +
+				"in your current workspace the task begins in Next and the task executor starts it automatically, with no one " +
+				"starting it, once its blocked_by tasks are done, its plan, if any, is running, and the assignee's run_task " +
+				"policy is not ask. For a different workspace " +
+				"it begins in that workspace's Inbox, not started, and waits for its team. " +
 				"A once or recurring schedule makes the task begin in Inbox and wait there for its first occurrence."),
 			"parent_task_id": map[string]any{
 				"type":        "string",
