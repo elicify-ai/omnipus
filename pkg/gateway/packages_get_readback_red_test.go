@@ -263,7 +263,7 @@ func TestPackageGetReadback_CommittedResultMissingSourceID(t *testing.T) {
 		require.True(t, ok, "CA95: result.created[%d] must not carry a missing/null source_id", index)
 		require.NotEqual(t, "", sourceID, "CA95: no error body may carry result.created[%d] with an empty source_id", index)
 	}
-	if got.Code == http.StatusNotImplemented && root["code"] == "not_built" {
+	if got.Code == http.StatusNotImplemented {
 		t.Fatal("BLOCKED: GET readback not implemented — required by CA ruling 95; HTTP 501 not_built satisfies 5xx but cannot distinguish missing agent_source_ids rejection until BE1's GET exists")
 	}
 }
