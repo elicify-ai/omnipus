@@ -33,10 +33,16 @@ import (
 // errPackageNotBuilt is the answer of a Host method that is not built yet.
 var errPackageNotBuilt = &omnpkg.PackageError{Code: omnpkg.CodeNotBuilt}
 
-// packageHost is omnpkg.Host over the running gateway. actor is the audit
-// actor of the request ("" at boot).
+// packageHost is omnpkg.Host over the running gateway, or at boot over the
+// boot deps (newBootPackageHost). actor is the audit actor of the request
+// ("" at boot).
+//
+// Transition: a request Host still carries a and derives its deps from it
+// (deps); d is set by newBootPackageHost. a goes when the test fixtures that
+// build packageHost{a: ...} move to the constructors.
 type packageHost struct {
 	a     *restAPI
+	d     packageHostDeps
 	actor string
 	run   *omnpkg.RunContext
 	// checkpoint persists the import journal with the loop's current items
@@ -53,15 +59,33 @@ func (a *restAPI) newPackageHost(actor string, run *omnpkg.RunContext) *packageH
 	return &packageHost{a: a, actor: actor, run: run}
 }
 
+// deps is d when set (boot), else the runtime deps of a.
+func (h *packageHost) deps() packageHostDeps {
+	if h.d.config != nil {
+		return h.d
+	}
+	return runtimeDeps(h.a)
+}
+
 // Home is the gateway's data directory ($OMNIPUS_HOME).
-func (h *packageHost) Home() string  { return h.a.homePath }
+func (h *packageHost) Home() string  { return h.deps().home }
 func (h *packageHost) Actor() string { return h.actor }
 
-// RunningConfig is the agent loop's live config object; it never reads
-// config.json (ADR D-E4 layer 1).
-func (h *packageHost) RunningConfig() *config.Config { return h.a.agentLoop.GetConfig() }
+// RunningConfig is the running config object (the agent loop's, or at boot
+// the boot config); it never reads config.json (ADR D-E4 layer 1).
+func (h *packageHost) RunningConfig() *config.Config { return h.deps().runningConfig() }
 
-// UpdateConfig changes the config through the gateway's one config writer
+// UpdateConfig changes the config through the deps' one config writer: the
+// gateway's (packageUpdateConfig) or at boot bootConfigWriter.
+func (h *packageHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
+	w := h.deps().configWriter
+	if w == nil {
+		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errors.New("update config: no config writer")
+	}
+	return w(fn)
+}
+
+// packageUpdateConfig is the running gateway's config writer for the Host
 // (safeUpdateConfigJSON under configMu). fn changes a typed copy decoded
 // from config.json; only the keys fn changed are written back into the raw
 // file, so every other key (stored secrets included) stays byte for byte
@@ -69,11 +93,11 @@ func (h *packageHost) RunningConfig() *config.Config { return h.a.agentLoop.GetC
 // in-memory refresh after the save failed (that error is returned too);
 // none when fn or any step before the write failed; unknown when the write
 // itself failed and config.json no longer has its old bytes.
-func (h *packageHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
+func (a *restAPI) packageUpdateConfig(fn func(*config.Config) error) (omnpkg.WriteResult, error) {
 	var before []byte
 	beforeWrite := false
-	err := h.a.safeUpdateConfigJSON(func(raw map[string]any) error {
-		b, rerr := os.ReadFile(h.a.configPath())
+	err := a.safeUpdateConfigJSON(func(raw map[string]any) error {
+		b, rerr := os.ReadFile(a.configPath())
 		if rerr != nil {
 			beforeWrite = true
 			return fmt.Errorf("read config: %w", rerr)
@@ -95,7 +119,7 @@ func (h *packageHost) UpdateConfig(fn func(*config.Config) error) (omnpkg.WriteR
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, err
 	}
 	// The refusal checks or the atomic write failed: compare the file.
-	if now, rerr := os.ReadFile(h.a.configPath()); rerr == nil && bytes.Equal(now, before) {
+	if now, rerr := os.ReadFile(a.configPath()); rerr == nil && bytes.Equal(now, before) {
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, err
 	}
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceUnknown}, err
@@ -177,13 +201,18 @@ const packageMCPReconcileTimeout = 20 * time.Second
 // removed. A server that fails to connect is not an error of the pass; it
 // shows as that server's live status. The error is the pass's own failure
 // (timeout, discovery misconfiguration).
+//
+// At boot (no mcp in the deps) it does nothing and returns nil (CA, ruling
+// 110 kept): no MCP server runs yet, and MCP starts later from the config
+// the recovery left (AgentLoop.Run).
 func (h *packageHost) ReconcileMCP() error {
-	if h.a.agentLoop == nil {
-		return fmt.Errorf("reconcile mcp: no running agent loop")
+	reconcile := h.deps().mcp
+	if reconcile == nil {
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), packageMCPReconcileTimeout)
 	defer cancel()
-	if err := h.a.agentLoop.ReconcileMCP(ctx); err != nil {
+	if err := reconcile(ctx); err != nil {
 		return fmt.Errorf("reconcile mcp: %w", err)
 	}
 	return nil
@@ -197,7 +226,7 @@ var errPackageNoCredentialStore = errors.New("package host: no credential store"
 // (Store.List), never a value. The result is a set; its order is not
 // promised (CA ruling 113).
 func (h *packageHost) CredentialNames() ([]string, error) {
-	store := h.a.credStore
+	store := h.deps().creds
 	if store == nil {
 		return nil, errPackageNoCredentialStore
 	}
@@ -221,7 +250,7 @@ func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, err
 	if len(names) == 0 {
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, nil
 	}
-	store := h.a.credStore
+	store := h.deps().creds
 	if store == nil {
 		return omnpkg.WriteResult{Persistence: omnpkg.PersistenceNone}, errPackageNoCredentialStore
 	}
@@ -256,10 +285,7 @@ func (h *packageHost) DeleteCredentials(names []string) (omnpkg.WriteResult, err
 // and never resolves a value. On any error it answers in use with the
 // error, so a failed check never frees a credential.
 func (h *packageHost) CredentialInUse(name string) (bool, error) {
-	if h.a == nil || h.a.agentLoop == nil {
-		return true, errors.New("credential in use: no running config")
-	}
-	cfg := h.a.agentLoop.GetConfig()
+	cfg := h.deps().runningConfig()
 	if cfg == nil {
 		return true, errors.New("credential in use: no running config")
 	}
@@ -272,12 +298,22 @@ func (h *packageHost) CredentialInUse(name string) (bool, error) {
 
 // AgentRecord and AgentHomeDir are the landed export rules: they delegate to
 // packageExportSource, never a copy (a bad or unknown ID is agent_not_found).
+// At boot they answer ErrNeedsRunningGateway until the export rules take a
+// home and a config instead of the running gateway (BE2's extract).
 func (h *packageHost) AgentRecord(id string) ([]byte, error) {
-	return (&packageExportSource{a: h.a}).AgentRecord(id)
+	d := h.deps()
+	if d.api == nil && d.config != nil {
+		return nil, omnpkg.ErrNeedsRunningGateway
+	}
+	return (&packageExportSource{a: d.api}).AgentRecord(id)
 }
 
 func (h *packageHost) AgentHomeDir(id string) (string, error) {
-	return (&packageExportSource{a: h.a}).AgentHomeDir(id)
+	d := h.deps()
+	if d.api == nil && d.config != nil {
+		return "", omnpkg.ErrNeedsRunningGateway
+	}
+	return (&packageExportSource{a: d.api}).AgentHomeDir(id)
 }
 
 // IsBuiltinSkill reports a skill shipped in this binary (skills.IsBuiltin,
@@ -285,9 +321,15 @@ func (h *packageHost) AgentHomeDir(id string) (string, error) {
 func (h *packageHost) IsBuiltinSkill(slug string) bool { return skills.IsBuiltin(slug) }
 
 // IsCoreAgent is the landed export rule (B6 r4 RQ1): it delegates to
-// packageExportSource.IsCoreAgent, never a copy.
+// packageExportSource.IsCoreAgent, never a copy. At boot, until the rule
+// takes a config (BE2's extract), every ID counts as core, so nothing is
+// treated as removable.
 func (h *packageHost) IsCoreAgent(id string) bool {
-	return (&packageExportSource{a: h.a}).IsCoreAgent(id)
+	d := h.deps()
+	if d.api == nil && d.config != nil {
+		return true
+	}
+	return (&packageExportSource{a: d.api}).IsCoreAgent(id)
 }
 
 // RemoveSkillGrants removes slug from every stored agent's grants through
@@ -297,7 +339,7 @@ func (h *packageHost) IsCoreAgent(id string) bool {
 // held the grant and nothing failed, or when it failed before any write;
 // unknown when some records were written and others failed.
 func (h *packageHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error) {
-	editor := newDeleteGrantEditor(h.a.homePath)
+	editor := newDeleteGrantEditor(h.deps().home)
 	err := editor.RemoveGrant(slug)
 	changed := len(editor.agentsChanged(slug)) > 0
 	switch {
@@ -309,8 +351,9 @@ func (h *packageHost) RemoveSkillGrants(slug string) (omnpkg.WriteResult, error)
 	return omnpkg.WriteResult{Persistence: omnpkg.PersistenceUnknown}, err
 }
 
-// Run returns the facts of this request; never nil (r3 I1). Interface
-// commit: an empty run.
+// Run returns the facts of this request, or at boot the one RunContext of
+// the deps; never nil (r3 I1). A request Host without a run answers an empty
+// one.
 func (h *packageHost) Run() *omnpkg.RunContext {
 	if h.run == nil {
 		return &omnpkg.RunContext{}
@@ -320,16 +363,20 @@ func (h *packageHost) Run() *omnpkg.RunContext {
 
 // Checkpoint persists the journal with the current state of every item of
 // the run, it included: a kind's Write changes its own item in place, so the
-// journal the loop writes already carries it (S8 W2). Outside an apply it
-// answers not_built.
+// journal the loop writes already carries it (S8 W2). With a journal folder
+// in the deps (start-up recovery) it replaces the journal item with the same
+// ref and phase by it (journalCheckpoint). Otherwise it answers not_built.
 func (h *packageHost) Checkpoint(it *omnpkg.JournalItem) error {
-	if h.checkpoint == nil {
-		return errPackageNotBuilt
+	if h.checkpoint != nil {
+		return h.checkpoint()
 	}
-	return h.checkpoint()
+	if dir := h.deps().journalDir; dir != "" {
+		return journalCheckpoint(dir, it)
+	}
+	return errPackageNotBuilt
 }
 
 // Workspaces returns the workspace services (rest_packages_host_workspace.go).
 func (h *packageHost) Workspaces() omnpkg.WorkspaceAccess {
-	return &packageWorkspaceAccess{a: h.a, actor: h.actor}
+	return &packageWorkspaceAccess{a: h.a, d: h.d, actor: h.actor}
 }

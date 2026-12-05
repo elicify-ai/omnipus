@@ -758,7 +758,8 @@ func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
 	// Agent package imports (epic #1094 FR-062): finish or roll back any
 	// import a previous run left unfinished, BEFORE the first roster load, so
 	// nothing loads or lists a half-imported agent. Never fatal.
-	bootRecoverImports(context.Background(), rc.homePath, rc.cfg, nil)
+	bootRecoverImports(context.Background(), rc.homePath, rc.cfg, nil,
+		withBootConfigPath(rc.configPath), withBootCredentials(rc.credStore))
 	// Export and review run folders a previous run left (DLJ-2). Never fatal.
 	bootWipeExports(rc.homePath)
 

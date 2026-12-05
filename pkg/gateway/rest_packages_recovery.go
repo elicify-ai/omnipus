@@ -23,6 +23,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 )
@@ -38,10 +39,25 @@ import (
 // through the one shared session store of home (agent.SharedSessionStoreFor),
 // opened on first need before the roster and HTTP (B2A-16; Chief Architect
 // ruling option (a)).
+//
+// The undo of an item that may be live runs through one boot Host per
+// journal (newBootPackageHost, CA rulings 110, 116) over cfg, the boot
+// config object, which its config writer changes together with config.json.
+// opts name the config file (default home/config.json) and the credential
+// store (default none).
 func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
-	auditWrite packageRecoveryAuditWrite,
+	auditWrite packageRecoveryAuditWrite, opts ...bootRecoveryOption,
 ) {
-	recoverImportsWith(ctx, home, cfg, auditWrite, func() (systools.AgentSessionStore, error) {
+	deps := packageHostDeps{
+		home:       home,
+		configPath: filepath.Join(home, "config.json"),
+		config:     func() *config.Config { return cfg },
+	}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	deps.configWriter = bootConfigWriter(deps.configPath, cfg)
+	recoverImportsWith(ctx, home, cfg, deps, auditWrite, func() (systools.AgentSessionStore, error) {
 		store, err := agent.SharedSessionStoreFor(cfg)
 		if err != nil {
 			return nil, err
@@ -50,13 +66,27 @@ func bootRecoverImports(ctx context.Context, home string, cfg *config.Config,
 	})
 }
 
-// recoverImportsWith is bootRecoverImports with the session store the removal
-// of a published agent uses.
+// bootRecoveryOption names a boot store of bootRecoverImports.
+type bootRecoveryOption func(*packageHostDeps)
+
+// withBootConfigPath names the config file the boot config was loaded from.
+func withBootConfigPath(path string) bootRecoveryOption {
+	return func(d *packageHostDeps) { d.configPath = path }
+}
+
+// withBootCredentials names the unlocked boot credential store.
+func withBootCredentials(store *credentials.Store) bootRecoveryOption {
+	return func(d *packageHostDeps) { d.creds = store }
+}
+
+// recoverImportsWith is bootRecoverImports with the Host deps of the undo
+// (without journal folder and run, which HostFor adds per journal) and the
+// session store the removal of a published agent uses.
 func recoverImportsWith(ctx context.Context, home string, cfg *config.Config,
-	auditWrite packageRecoveryAuditWrite,
+	hostDeps packageHostDeps, auditWrite packageRecoveryAuditWrite,
 	sessions func() (systools.AgentSessionStore, error),
 ) {
-	ops := &packageRecoveryOps{home: home, cfg: cfg, auditWrite: auditWrite, sessions: sessions}
+	ops := &packageRecoveryOps{home: home, cfg: cfg, hostDeps: hostDeps, auditWrite: auditWrite, sessions: sessions}
 	defer ops.close()
 	rep := omnpkg.RecoverImports(ctx, filepath.Join(home, "backups", ".staging"), ops)
 	for _, err := range rep.Errors {
@@ -82,7 +112,7 @@ func (a *restAPI) recoverImportsBeforeRoster(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	recoverImportsWith(ctx, a.homePath, a.agentLoop.GetConfig(), func(agentID string, fields map[string]any) error {
+	recoverImportsWith(ctx, a.homePath, a.agentLoop.GetConfig(), runtimeDeps(a), func(agentID string, fields map[string]any) error {
 		return a.packageAuditDetails("recovery", "", agentID, fields)
 	}, func() (systools.AgentSessionStore, error) {
 		if store := a.deleteCascadeStore(); store != nil {
@@ -105,13 +135,26 @@ func (a *restAPI) bootImportsThenRoster(ctx context.Context) ([]string, error) {
 // packageRecoveryOps is omnpkg.RecoveryOps over the agent store, the shared
 // workspace join/leave and the audit log.
 type packageRecoveryOps struct {
-	home       string
-	cfg        *config.Config
+	home string
+	cfg  *config.Config
+	// hostDeps are the deps of the Host HostFor builds per journal.
+	hostDeps   packageHostDeps
 	auditWrite packageRecoveryAuditWrite
 	logger     *audit.Logger // opened on first use when auditWrite is nil and audit is on
 	// sessions returns the one shared session store, for removing an agent an
 	// unfinished import already published (B2A-16).
 	sessions func() (systools.AgentSessionStore, error)
+}
+
+var _ omnpkg.RecoveryHosts = (*packageRecoveryOps)(nil)
+
+// HostFor is the Host for the undo of the journal in dir (CA ruling 116):
+// the Host deps of o with dir as the journal folder and one new RunContext.
+func (o *packageRecoveryOps) HostFor(dir string) omnpkg.Host {
+	deps := o.hostDeps
+	deps.journalDir = dir
+	deps.run = &omnpkg.RunContext{}
+	return newBootPackageHost(deps)
 }
 
 func (o *packageRecoveryOps) store() *agentstore.Store { return agentstore.New(o.home) }

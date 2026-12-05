@@ -48,6 +48,17 @@ type PublishedRemover interface {
 	RemovePublished(agentID string) error
 }
 
+// RecoveryHosts is the store edge that gives start-up recovery one Host per
+// journal (CA ruling 116): HostFor(dir) is the Host for the undo of the
+// unfinished import whose staging folder is dir; its Checkpoint writes that
+// folder's journal and its Run is that import's one RunContext. The
+// gateway's RecoveryOps implements it. Operations that do not are used as
+// the Host themselves when they implement Host (test fakes); otherwise an
+// item that may be live fails the recovery and is kept for the next start.
+type RecoveryHosts interface {
+	HostFor(dir string) Host
+}
+
 // ImportedFilesRemover is the store edge that undoes an agent an unfinished
 // import of slice B2 published and that is already deleted again: its record
 // is gone and no pending record is left (the live undo's delete cascade
@@ -269,7 +280,7 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 		}
 	}
 	if len(errs) > 0 {
-		h, ok := ops.(Host)
+		h, ok := recoveryHost(ops, dir)
 		if !ok {
 			fail(errors.Join(errs...))
 			return
@@ -281,6 +292,20 @@ func recoverItems(ctx context.Context, dir, stagingID string, j *JournalFile, op
 	}
 	finishJournal(dir, stagingID, *j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
 	rep.RolledBack = append(rep.RolledBack, stagingID)
+}
+
+// recoveryHost is the Host for the undo of the journal in dir: the ops'
+// HostFor when they implement RecoveryHosts, else the ops themselves when
+// they implement Host.
+func recoveryHost(ops RecoveryOps, dir string) (Host, bool) {
+	if rh, ok := ops.(RecoveryHosts); ok {
+		if h := rh.HostFor(dir); h != nil {
+			return h, true
+		}
+		return nil, false
+	}
+	h, ok := ops.(Host)
+	return h, ok
 }
 
 // undoItems undoes the items of j that may still be live through their
