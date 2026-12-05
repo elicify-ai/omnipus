@@ -253,7 +253,7 @@ var packageMessages = map[string]string{
 	omnpkg.CodeCoreAgentNotExportable:     "built-in agents cannot be exported",
 	omnpkg.CodeAgentFileUnreadable:        "an agent file could not be read safely",
 	omnpkg.CodeAgentPromptMissing:         "the agent has no prompt",
-	omnpkg.CodeExportSelectionInvalid:     "this selection cannot be exported; change what is chosen and try again. Reason",
+	omnpkg.CodeExportSelectionInvalid:     "select 1 to 50 different agents to export",
 	omnpkg.CodeExportTooLarge:             "the bundle would be larger than 64 MB; export fewer agents at a time",
 	omnpkg.CodeStagingNotFound:            "the staged import was not found or has expired; upload the package again",
 	omnpkg.CodeTooManyStagedImports:       "too many staged imports; apply or wait for one to expire",
