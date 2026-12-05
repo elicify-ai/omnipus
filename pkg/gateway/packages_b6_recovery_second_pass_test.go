@@ -91,6 +91,8 @@ func (b6RecoveryProbeKind) Undo(_ context.Context, h omnpkg.Host, it omnpkg.Jour
 	case "other-error":
 		stepErr = errors.New("b6 persistent inverse failure")
 		result = stepErr.Error()
+	case "first-pass-terminal":
+		// CA119.1 control: settled in pass 1, so pass 2 must not retry it.
 	default:
 		return fmt.Errorf("unexpected b6 recovery target %q", it.Target)
 	}
@@ -104,11 +106,16 @@ func (b6RecoveryProbeKind) Undo(_ context.Context, h omnpkg.Host, it omnpkg.Jour
 	return errors.Join(stepErr, writeErr, f.Close())
 }
 
+// not-wire-format: actual startup observations, never a response substitute.
+type b6RecoveryObservation struct {
+	home, operatorLog string
+}
+
 // oracle: CA119 (including its accepted audit-entry cost for still-failing
 // journals), amended B6 RQ2/B6T-12 and BASE J3. The second pass is invoked ONLY
 // by setupAndStartServices, not manually by this test. The occupied listener
 // fails prepareListener: moving recovery below it loses the second attempts.
-func b6ObserveRecoveryBeforeListener(t *testing.T) {
+func b6ObserveRecoveryBeforeListener(t *testing.T) b6RecoveryObservation {
 	t.Helper()
 	usePackageSeams(t)
 	home := t.TempDir()
@@ -125,10 +132,11 @@ func b6ObserveRecoveryBeforeListener(t *testing.T) {
 		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: address.Port},
 		Sandbox: config.OmnipusSandboxConfig{AuditLog: true}, // oracle: CA119 real-audit prerequisite; type-name-only repair.
 		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{Home: home, DefaultModel: config.DefaultModel{Model: "test-model"}, MaxTokens: 4096},
+			Defaults: config.AgentDefaults{Home: filepath.Join(home, "workspace"), DefaultModel: config.DefaultModel{Model: "test-model"}, MaxTokens: 4096},
 			List:     []config.AgentConfig{{ID: "b6-recovery-agent", Name: "Recovery control", Type: "custom"}},
 		},
 	}
+	require.NoError(t, os.MkdirAll(cfg.Agents.Defaults.Home, 0o700), "instrument: production-shaped workspace home for the shared auditor")
 	seedAgentEntities(t, home, cfg.Agents.List)
 	b6SeedRecoveryPassJournals(t, home)
 	capture := b6CaptureRecoveryLog(t)
@@ -140,6 +148,8 @@ func b6ObserveRecoveryBeforeListener(t *testing.T) {
 	}
 	require.Equal(t, []map[string]string{{"op": omnpkg.RunOpRecover, "result": "needs_running_gateway"}}, b6RecoveryCalls(t, home, "needs-services"), "instrument: genuine running-gateway error from the real API-nil Host on pass 1")
 	require.Equal(t, []map[string]string{{"op": omnpkg.RunOpRecover, "result": "b6 persistent inverse failure"}}, b6RecoveryCalls(t, home, "other-error"), "instrument: a different, persistent error, exactly one initial attempt")
+	require.Equal(t, []map[string]string{{"op": omnpkg.RunOpRecover, "result": "recovered"}}, b6RecoveryCalls(t, home, "first-pass-terminal"), "instrument: terminal control really completed in pass 1")
+	require.NoDirExists(t, filepath.Join(home, "backups", ".staging", "b6-first-pass-terminal"), "instrument: pass-1 terminal control was retired by real recovery")
 	messageBus := bus.NewMessageBus()
 	loop := mustAgentLoop(t, cfg, messageBus, &restMockProvider{}) // Fake paid transport, never called.
 	require.NotNil(t, loop.AuditLogger(), "instrument: runtime recovery must have the real audit sink enabled")
@@ -164,13 +174,14 @@ func b6ObserveRecoveryBeforeListener(t *testing.T) {
 	assert.Equal(t, omnpkg.ItemStateWritten, j.Items[0].State, "J3: failed inverse is not falsely checkpointed undone")
 	b6RequirePassTwoLog(t, capture())
 	b6RequirePassTwoAudit(t, home)
+	return b6RecoveryObservation{home: home, operatorLog: capture()}
 }
 
 // oracle: immutable input journals from CA119's two error classes; only actual
 // recovery/ImportLoop may change state or retire either import.
 func b6SeedRecoveryPassJournals(t *testing.T, home string) {
 	t.Helper()
-	for _, target := range []string{"needs-services", "other-error"} {
+	for _, target := range []string{"needs-services", "other-error", "first-pass-terminal"} {
 		dir := filepath.Join(home, "backups", ".staging", "b6-"+target)
 		require.NoError(t, omnpkg.WriteJournal(dir, omnpkg.JournalFile{
 			Version: omnpkg.JournalVersionItems, State: omnpkg.JournalStarted,

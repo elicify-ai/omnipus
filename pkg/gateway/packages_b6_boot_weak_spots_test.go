@@ -1,6 +1,9 @@
 package gateway
 
 import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -51,26 +54,72 @@ func TestB6BootNilRunReusesConstructorContext(t *testing.T) {
 // including non-gateway errors, is retried once and only once in this start.
 func TestB6BootRecoveryOtherErrorStaysIncompleteAfterTwoAttempts(t *testing.T) {
 	t.Log("oracle: CA119.3 + amended RQ2: other-error journal remains rollback_incomplete after exactly two attempts")
-	t.Fatal("BLOCKED: production startup pass-2 recovery hookup not implemented at 41df160e6 — required by CA119.3/B6 RQ2: drive one real start, count two failing attempts for a non-ErrNeedsRunningGateway journal, reopen it as rollback_incomplete before listener; BE1 hookup needed")
+	observed := b6ObserveRecoveryBeforeListener(t)
+	require.Equal(t, []map[string]string{
+		{"op": omnpkg.RunOpRecover, "result": "b6 persistent inverse failure"},
+		{"op": omnpkg.RunOpRecover, "result": "b6 persistent inverse failure"},
+	}, b6RecoveryCalls(t, observed.home, "other-error"), "CA119.3: non-gateway inverse failed exactly twice in one real start")
+	j, err := omnpkg.ReadJournal(filepath.Join(observed.home, "backups", ".staging", "b6-other-error"))
+	require.NoError(t, err, "CA119.3: reopen the real journal after recovery and before any listener can accept requests")
+	require.Equal(t, omnpkg.JournalRollbackIncomplete, j.State, "CA119.3: two failures never falsely settle the import")
+	require.Len(t, j.Items, 1, "instrument: the still-failing inverse is the only item")
+	require.Equal(t, omnpkg.ItemStateWritten, j.Items[0].State, "J3: failed inverse is not checkpointed undone")
 }
 
 // oracle: CA119 condition 1: the one startup calls recovery exactly twice,
 // never loops until success and never retries a settled journal in pass 2.
 func TestB6BootRecoveryExactlyOneExtraPassNeverLoops(t *testing.T) {
 	t.Log("oracle: CA119.1 + amended RQ2: exactly one extra recovery pass, never an unbounded retry loop")
-	t.Fatal("BLOCKED: production startup pass-2 recovery hookup not implemented at 41df160e6 — required by CA119.1/B6 RQ2: observe real recovery attempts through listener bind and require exactly two for a still-failing journal and one for a pass-1 terminal control; BE1 hookup needed")
+	observed := b6ObserveRecoveryBeforeListener(t)
+	require.Equal(t, []map[string]string{
+		{"op": omnpkg.RunOpRecover, "result": "b6 persistent inverse failure"},
+		{"op": omnpkg.RunOpRecover, "result": "b6 persistent inverse failure"},
+	}, b6RecoveryCalls(t, observed.home, "other-error"), "CA119.1: exactly one extra attempt, neither missing nor looping until success")
+	require.Equal(t, []map[string]string{{"op": omnpkg.RunOpRecover, "result": "recovered"}},
+		b6RecoveryCalls(t, observed.home, "first-pass-terminal"), "CA119.1: settled pass-1 control is never retried during pass 2")
+	require.NoDirExists(t, filepath.Join(observed.home, "backups", ".staging", "b6-first-pass-terminal"), "J3: terminal control stays retired")
 }
 
 // oracle: CA119 condition 2: one start is distinguishable from two starts in
 // the operator log. A source-token match or test-authored log is not proof.
 func TestB6BootRecoverySecondPassLogSaysPass2(t *testing.T) {
 	t.Log("oracle: CA119.2: second-pass recovery's real operator log explicitly says pass 2")
-	t.Fatal("BLOCKED: production startup pass-2 recovery/log hookup not implemented at 41df160e6 — required by CA119.2/B6 RQ2: capture the real second-pass log during one startup and assert pass 2; BE1 hookup needed")
+	observed := b6ObserveRecoveryBeforeListener(t)
+	summaryPasses, failurePasses := []any{}, []any{}
+	for _, line := range strings.Split(strings.TrimSpace(observed.operatorLog), "\n") {
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "instrument: parse the actual operator log")
+		if entry["msg"] == "packages: start-up recovery" {
+			summaryPasses = append(summaryPasses, entry["pass"])
+		}
+		if diagnostic, ok := entry["error"].(string); ok && strings.Contains(diagnostic, "b6 persistent inverse failure") {
+			failurePasses = append(failurePasses, entry["pass"])
+		}
+	}
+	require.Equal(t, []any{float64(1), float64(2)}, summaryPasses, "CA119.2: exactly two actual recovery summaries identify this start's numeric passes")
+	require.Equal(t, []any{float64(1), float64(2)}, failurePasses, "CA119.2: the still-failing inverse diagnostic independently identifies numeric pass 2")
 }
 
 // oracle: CA119 condition 2: audit identifies pass 2 independently of the
 // operator log; a log label alone cannot satisfy the audit requirement.
 func TestB6BootRecoverySecondPassAuditSaysPass2(t *testing.T) {
 	t.Log("oracle: CA119.2: second-pass recovery's real persisted audit entry explicitly says pass 2")
-	t.Fatal("BLOCKED: production startup pass-2 recovery/audit hookup not implemented at 41df160e6 — required by CA119.2/B6 RQ2: reopen the real audit after one startup and assert its second-pass entry says pass 2; BE1 hookup needed")
+	observed := b6ObserveRecoveryBeforeListener(t)
+	outcomes := map[string]string{}
+	for _, entry := range b2RecoveryAudit(t, observed.home) {
+		if entry.Details["pass"] != float64(2) {
+			continue
+		}
+		require.Equal(t, float64(2), entry.Details["pass"], "CA119.2: persisted pass is numeric, never a string label")
+		id, ok := entry.Details["staging_id"].(string)
+		require.True(t, ok, "CA119.2: persisted audit identifies the journal")
+		outcome, ok := entry.Details["outcome"].(string)
+		require.True(t, ok, "CA119 addenda: settled and still-failing outcomes are explicit")
+		require.NotContains(t, outcomes, id, "CA119.2: only one pass-2 audit entry per touched journal")
+		outcomes[id] = outcome
+	}
+	require.Equal(t, map[string]string{
+		"b6-needs-services": string(omnpkg.JournalRolledBack),
+		"b6-other-error":    string(omnpkg.JournalRollbackIncomplete),
+	}, outcomes, "CA119.2: actual persisted pass-2 entries cover both recovery outcomes, not a log-only claim")
 }

@@ -447,7 +447,7 @@ type undoAddonUnverifiedSetup struct {
 // whose later apply step fails after those additions. Never return wire results
 // or replace the route/loop. Ruling 122 assigns the remaining test binding to
 // the test author, not to the already-built KeepUnverified production API.
-var undoAddonBuildUnverified func(t *testing.T, automatic bool, paths []string) undoAddonUnverifiedSetup
+var undoAddonBuildUnverified = undoAddonRealUnverified
 
 func undoAddonUnverified(t *testing.T, automatic bool, count int) (undoAddonUnverifiedSetup, []string) {
 	t.Helper()
@@ -456,7 +456,7 @@ func undoAddonUnverified(t *testing.T, automatic bool, count int) (undoAddonUnve
 	}
 	paths := make([]string, count)
 	for i := range paths {
-		paths[i] = fmt.Sprintf("memories/unverified-%03d.md", i)
+		paths[i] = fmt.Sprintf("work/unverified-%03d.md", i)
 	}
 	s := undoAddonBuildUnverified(t, automatic, paths)
 	require.NotNil(t, s.f, "fixture must return the actual gateway/import")
@@ -505,6 +505,7 @@ func undoAddonLeftovers(t *testing.T, doc map[string]any, ref string, paths []st
 
 func undoAddonStraysRemain(t *testing.T, s undoAddonUnverifiedSetup, paths []string) {
 	t.Helper()
+	require.NoFileExists(t, filepath.Join(s.room, "work", undoAddonVerifiedWorkName), "instrument: the real work-files inverse removed its independently verified control")
 	for _, path := range paths {
 		require.Equal(t, undoAddonStrayBytes, string(fileBytes(t, filepath.Join(s.room, filepath.FromSlash(path)))), "unverified file retained byte-for-byte")
 	}
