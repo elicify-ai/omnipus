@@ -1,0 +1,12 @@
+{
+  "component": "documents",
+  "executable": "bin/python3",
+  "file_list_sha256": "5715f6b7021c1bcefdaf44751bda6a0126e5ede63f764c0c671cd8460cce2f76",
+  "files": {
+    "bin/python3": "7bc2912270f5063c1f15228aaea5b9aba579a095c1982d12670c743cb68d78cd"
+  },
+  "platform": "linux_amd64",
+  "schema": 1,
+  "trust": "packaged",
+  "version": "p8-fixture"
+}
