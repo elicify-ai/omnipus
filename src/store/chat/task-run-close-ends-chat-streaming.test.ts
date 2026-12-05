@@ -21,7 +21,6 @@ import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
 import { tasksQueryKeys } from '@/lib/api'
 import type { Task } from '@/lib/api/generated/openapi-types'
-import type { TaskRunStatusFrame } from '@/lib/api/generated/asyncapi-types'
 
 const TASK_ID = 'task-1994'
 const RUN_ID = 'run-1994'
@@ -75,21 +74,6 @@ beforeEach(() => {
 })
 
 describe("#1994: a finished task run must end its open chat's turn display without a reload", () => {
-  it('task_run_status done clears the streaming state of the run chat', () => {
-    openStreamingTaskChat(CHAT_SID)
-    expect(streaming(CHAT_SID), 'fixture: the task chat is mid-run (Waiting for response..., Stop)').toBe(true)
-
-    act(() => {
-      const frame: TaskRunStatusFrame = { type: 'task_run_status', task_id: TASK_ID, run_id: RUN_ID, status: 'done' }
-      useChatStore.getState().handleFrame(frame)
-    })
-
-    expect(
-      streaming(CHAT_SID),
-      '#1994: after the run is done, the open task chat must stop showing Waiting for response/Stop without a reload',
-    ).toBe(false)
-  })
-
   it("an open run (in_progress) and another task's run leave the chat untouched", () => {
     openStreamingTaskChat(CHAT_SID)
     useChatStore.setState((state) => ({

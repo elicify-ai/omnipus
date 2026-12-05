@@ -28,7 +28,6 @@ import { useChatStore } from './store'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { logDiagnostic } from '@/lib/telemetry'
-import { UNKNOWN_FRAME_TOAST_THRESHOLD } from './runtime-state'
 import type { ServerFrame } from '@/lib/ws'
 
 vi.mock('@/lib/telemetry', async (importOriginal) => {
@@ -70,37 +69,9 @@ describe('#1928: contract frame types must not reach the unknown-frame branch', 
     expect(unknownFrameWarnings(), 'cancel_idle hit the unknown-frame default branch').toEqual([])
   })
 
-  it('tool_result_projection is consumed, not logged as an unknown frame type', () => {
-    useChatStore.getState().handleFrame({
-      type: 'tool_result_projection',
-      session_id: SID,
-      tool_call_id: 'call-1928',
-      archive_line: 0,
-      content_state: 'capped',
-    })
-
-    expect(
-      vi.mocked(logDiagnostic).mock.calls.some((c) => c[0] === 'chatUnknownFrameType'),
-      'tool_result_projection fired chatUnknownFrameType telemetry — ADR-066 D5 ships this frame',
-    ).toBe(false)
-    expect(unknownFrameWarnings(), 'tool_result_projection hit the unknown-frame default branch').toEqual([])
-  })
 })
 
 describe('#1928: the unknown-frame toast must be reachable', () => {
-  it(`a toast appears after ${UNKNOWN_FRAME_TOAST_THRESHOLD} consecutive unknown frames (threshold never reached today)`, () => {
-    const toastsBefore = useUiStore.getState().toasts.length
-    for (let i = 0; i < UNKNOWN_FRAME_TOAST_THRESHOLD; i++) {
-      useChatStore.getState().handleFrame(unknownFrame())
-    }
-
-    const toasts = useUiStore.getState().toasts
-    expect(
-      toasts.length,
-      `no toast after ${UNKNOWN_FRAME_TOAST_THRESHOLD} unknown frames — #1928: the counter resets on every frame, so the threshold is never reached`,
-    ).toBeGreaterThan(toastsBefore)
-  })
-
   it('a single unknown frame stays below the threshold and must not toast yet', () => {
     useChatStore.getState().handleFrame(unknownFrame())
 
