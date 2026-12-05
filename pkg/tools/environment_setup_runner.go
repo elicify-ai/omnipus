@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/preview/component"
@@ -42,6 +43,14 @@ import (
 // Phase-1 stub (P8 WP-1): the signature only; it stores nothing and changes
 // no behaviour. The per-start check lands in WP-1 phase 2.
 func (t *EnvironmentSetupTool) SetDocumentWriters(w func() []component.WriteRoot) {}
+
+// SetDocumentRuntime makes the versioned document toolchain (and, when
+// selected, the packaged document Python) reachable from the setup child,
+// mirroring ExecTool.SetDocumentRuntime (P8 design §7.1 addendum, fit note 3).
+//
+// Phase-1 stub (P8 WP-1): the signature only; it stores nothing and changes
+// no behaviour. The PATH entry and read+execute rule land in WP-1 phase 2.
+func (t *EnvironmentSetupTool) SetDocumentRuntime(layout documentruntime.Layout) {}
 
 // startPlan is everything the session machinery needs to start one install.
 // area ownership transfers to the completion goroutine on a successful start:
