@@ -577,6 +577,8 @@ func TestGreenfield_ConversionExemptionIsNarrow(t *testing.T) {
 	}{
 		{name: "sanctioned field in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "retiredRemoved", want: false},
 		{name: "sanctioned call in config/config_file_write.go", root: "../config", rel: "config_file_write.go", ident: "stripRetiredToolLoadingKeys", want: false},
+		{name: "the capitalised StripRetiredToolLoadingKeys in config/config_file_write.go is machinery — no row lists it there", root: "../config", rel: "config_file_write.go", ident: "StripRetiredToolLoadingKeys", want: false},
+		{name: "the capitalised StripRetiredToolLoadingKeys in config/channel_order.go is machinery — no row lists it there", root: "../config", rel: "channel_order.go", ident: "StripRetiredToolLoadingKeys", want: false},
 		{name: "sanctioned function in config/retired_tool_loading_keys.go", root: "../config", rel: "retired_tool_loading_keys.go", ident: "StripRetiredToolLoadingKeys", want: true},
 		{name: "sanctioned helper in config/retired_tool_loading_keys.go", root: "../config", rel: "retired_tool_loading_keys.go", ident: "removeRetiredToolLoadingLeaves", want: true},
 		{name: "a NEW retired-named identifier in the exempt file is machinery", root: "../config", rel: "config_file_write.go", ident: "providerRetiredShim", want: false},
