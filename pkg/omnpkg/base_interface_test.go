@@ -202,6 +202,7 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"DeleteWorkspace func(context.Context, string, string, []string, *omnpkg.UndoGuard) (omnpkg.WorkspaceDeleteOutcome, error)", // B6 D6-12 manifest, I41 guard
 			"JoinWorkspaceTeam func(context.Context, string, string, string) (omnpkg.WriteResult, error)",                               // B6 D6-11, RB-4, W9
 			"WorkspaceCreated func(context.Context, string) error",
+			"WorkspaceFootprint func(context.Context, string, []string) (omnpkg.UndoParts, error)", // CA ruling 111
 		), methodSet(t, reflect.TypeOf((*omnpkg.WorkspaceAccess)(nil)).Elem()), "B6 R3, BE4 report 1")
 		require.Equal(t, sorted("NotFound bool", "TasksRemoved int", "ChatsRemoved int"),
 			fieldSet(t, reflect.TypeOf(omnpkg.WorkspaceDeleteOutcome{})))
