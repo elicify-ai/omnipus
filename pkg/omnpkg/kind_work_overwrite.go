@@ -38,6 +38,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -158,6 +159,32 @@ func workItemRel(base, rel string) string {
 		return rel
 	}
 	return strings.TrimPrefix(rel, base+"/")
+}
+
+// workOverwritePathMax is the longest overwrite path, in characters,
+// relative to the item's folder (contract PackageItemRow.overwrites
+// maxLength; CA ruling 118 (b)).
+const workOverwritePathMax = 512
+
+// reasonOverwritePathTooLong is details.reason of a Replace refused because
+// a colliding path is longer than workOverwritePathMax (CA ruling 118 (b)).
+const reasonOverwritePathTooLong = "overwrite_path_too_long"
+
+// checkOverwritePaths refuses a Replace item whose overwrite list holds a
+// path longer than 512 characters, before any write (CA ruling 118 (b)):
+// invalid_element with the item ref; the path itself is never in the error.
+func checkOverwritePaths(ref, base string, list []workOverwrite) error {
+	long := 0
+	for _, o := range list {
+		if utf8.RuneCountInString(workItemRel(base, o.rel)) > workOverwritePathMax {
+			long++
+		}
+	}
+	if long == 0 {
+		return nil
+	}
+	return invalidElement(ManifestElement{Ref: ref}, reasonOverwritePathTooLong,
+		strconv.Itoa(long)+" files to replace have a path longer than "+strconv.Itoa(workOverwritePathMax)+" characters")
 }
 
 func overwriteRels(list []workOverwrite) []string {
@@ -319,8 +346,14 @@ func replaceFile(work *os.Root, identity string, f workFile, payload PayloadSour
 // and nothing is written.
 func prepareReplace(h Host, it *JournalItem, wsRoot *os.Root, set workSet) (map[string]bool, bool, error) {
 	list, same, err := checkOverwrites(wsRoot, set, it)
-	if err != nil || !same {
+	if err != nil {
 		return nil, false, err
+	}
+	if err = checkOverwritePaths(it.Ref, set.base, list); err != nil {
+		return nil, false, err // checked again at apply (CA ruling 118 (b))
+	}
+	if !same {
+		return nil, false, nil
 	}
 	over := make(map[string]bool, len(list))
 	for _, o := range list {

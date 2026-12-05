@@ -464,6 +464,9 @@ func planWorkItem(h Host, el ManifestElement, set workSet, row ItemRow) (Journal
 		if over, err = planOverwrites(h.Home(), target, set); err != nil {
 			return JournalItem{}, ItemRow{}, err
 		}
+		if err = checkOverwritePaths(ref, set.base, over); err != nil {
+			return JournalItem{}, ItemRow{}, err
+		}
 	}
 	it := JournalItem{
 		Ref: ref, Kind: el.Type, Target: target, Action: action, State: ItemStatePlanned,
