@@ -1,0 +1,15 @@
+35e934e791295239c6095ad899e677d1ffe169f0
+{
+  "positive_witness_accepted": true,
+  "negative_receipts_rejected": [
+    "zero-collection",
+    "missing-child",
+    "skipped-child",
+    "extra-root",
+    "masked-nonzero",
+    "failed-child",
+    "duplicate",
+    "no-package-result"
+  ],
+  "product_mutants": 0
+}

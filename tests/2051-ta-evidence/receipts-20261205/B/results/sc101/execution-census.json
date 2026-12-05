@@ -1,0 +1,29 @@
+{
+  "kind": "sc101",
+  "mode": "execution",
+  "raw_exit": 0,
+  "titles": [
+    "UXH-1 US-1 AC1 and FR-103: Omnipus tools lists every tool exactly once and no group is named by a raw core or system key"
+  ],
+  "collected": 1,
+  "executed": 1,
+  "errors": [],
+  "product_C_pass_claimed": false,
+  "statuses": [
+    "passed"
+  ],
+  "versions": [
+    {
+      "candidate": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+      "served": {
+        "version": "0.0.0-dev",
+        "build_sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85"
+      },
+      "browserName": "chromium",
+      "binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+      "note": "Setup/version identity only. Product PASS requires the actual row assertions."
+    }
+  ],
+  "execution_errors": [],
+  "valid": true
+}

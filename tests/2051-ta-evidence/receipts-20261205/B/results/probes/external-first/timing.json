@@ -1,0 +1,82 @@
+{
+  "scenario": "external-first",
+  "requestedTabOrder": [
+    "External tools"
+  ],
+  "probeBinaryCandidate": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "testSourceCommit": "35e934e791295239c6095ad899e677d1ffe169f0",
+  "requestedIntervalMs": 500,
+  "observationBudgetMs": 60000,
+  "existingCExpectationTimeoutMs": 15000,
+  "productPassClaimed": false,
+  "navigations": [
+    {
+      "tab": "External tools",
+      "cold": true,
+      "startedAt": "2026-12-05T12:48:51.965Z",
+      "samples": [
+        {
+          "tick": 0,
+          "beganMs": 1.5468019999998432,
+          "elapsedMs": 31.62268700000004,
+          "utc": "2026-12-05T12:48:51.997Z",
+          "navigationInProgress": true,
+          "error": "Error: page.evaluate: Execution context was destroyed, most likely because of a navigation"
+        },
+        {
+          "tick": 1,
+          "beganMs": 499.26562699999977,
+          "elapsedMs": 521.8059659999999,
+          "utc": "2026-12-05T12:48:52.487Z",
+          "url": "http://localhost:39639/#/skills",
+          "width": 390,
+          "height": 844,
+          "coarse": true,
+          "touch": 1,
+          "root": "14px",
+          "h1": [],
+          "firstVisibleTitleBeforeH1": null,
+          "firstExactTitleElementBeforeH1": null
+        },
+        {
+          "tick": 2,
+          "beganMs": 999.2346539999999,
+          "elapsedMs": 1176.0837119999997,
+          "utc": "2026-12-05T12:48:53.141Z",
+          "url": "http://localhost:39639/#/skills",
+          "width": 390,
+          "height": 844,
+          "coarse": true,
+          "touch": 1,
+          "root": "14px",
+          "h1": [
+            {
+              "tag": "h1",
+              "role": null,
+              "outerHTML": "<h1 class=\"font-[family-name:var(--type-page-title-family)] text-[length:var(--type-page-title-size)] font-[var(--type-page-title-weight)] leading-[var(--type-page-title-line-height)] tracking-[var(--type-page-title-letter-spacing)] text-[var(--color-secondary)]\">Skills &amp; Tools</h1>",
+              "display": "block",
+              "visibility": "visible",
+              "visible": true,
+              "rect": {
+                "x": 76,
+                "y": 24,
+                "width": 165,
+                "height": 26.25
+              }
+            }
+          ],
+          "firstVisibleTitleBeforeH1": null,
+          "firstExactTitleElementBeforeH1": null
+        }
+      ],
+      "timeToH1Ms": 1176.0837119999997,
+      "firstVisibleTitleBeforeH1": null,
+      "navigationError": null,
+      "navigationCompletedMs": 181.3603519999997,
+      "tabSelected": true,
+      "h1VisibleWhenFirstObserved": true,
+      "observedAfterBudget": false,
+      "observationEndedMs": 1176.4044719999993
+    }
+  ]
+}

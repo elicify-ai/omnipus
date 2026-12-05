@@ -1,0 +1,12 @@
+35e934e791295239c6095ad899e677d1ffe169f0
+tests/2051-ta-evidence/receipts-20261205/B/cold-heading.spec.mjs: OK
+tests/2051-ta-evidence/receipts-20261205/B/probes.config.mjs: OK
+tests/2051-ta-evidence/receipts-20261205/B/sc101.config.mjs: OK
+tests/2051-ta-evidence/receipts-20261205/B/go-census.py: OK
+tests/2051-ta-evidence/receipts-20261205/B/browser-census.py: OK
+tests/2051-ta-evidence/receipts-20261205/B/check-inputs.py: OK
+tests/2051-ta-evidence/receipts-20261205/B/run.sh: OK
+tests/2051-ta-evidence/receipts-20261205/B/client.sh: OK
+tests/2051-ta-evidence/receipts-20261205/B/requirements.json: OK
+tests/2051-ta-evidence/receipts-20261205/B/source.sha256: OK
+tests/2051-ta-evidence/receipts-20261205/B/pod-receipt.json: OK

@@ -1,0 +1,144 @@
+{
+  "checked_at": "2026-12-05T12:51:26.450457+00:00",
+  "exit": 0,
+  "source_sha": "35e934e791295239c6095ad899e677d1ffe169f0",
+  "B_commit": "8c6f21fb94af0b37ebffc62de241a5b539e47087",
+  "attempt1_admission_only_exit": 75,
+  "attempt2_client_job_exit": 0,
+  "runner": "runner-a",
+  "go": [
+    {
+      "repetition": 1,
+      "raw_exit": 0,
+      "started": 5,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "repetition": 2,
+      "raw_exit": 0,
+      "started": 5,
+      "passed": 5,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "browser": [
+    {
+      "scope": "probes",
+      "collected": 2,
+      "executed": 2,
+      "raw_exit": 0,
+      "passed": 2,
+      "failed": 0,
+      "skipped": 0,
+      "retries": 0
+    },
+    {
+      "scope": "sc101",
+      "collected": 1,
+      "executed": 1,
+      "raw_exit": 0,
+      "passed": 1,
+      "failed": 0,
+      "skipped": 0,
+      "retries": 0
+    }
+  ],
+  "heading_observations": [
+    {
+      "scenario": "external-first",
+      "tab": "External tools",
+      "cold": true,
+      "first_h1_ms": 1176.0837119999997,
+      "navigation_completed_ms": 181.3603519999997,
+      "first_pre_h1_title_element": null,
+      "default_root": "14px",
+      "actual_poll_samples": [
+        31.62268700000004,
+        521.8059659999999,
+        1176.0837119999997
+      ]
+    },
+    {
+      "scenario": "skills-tools-external",
+      "tab": "Skills",
+      "cold": true,
+      "first_h1_ms": 1051.7576979999994,
+      "navigation_completed_ms": 118.81059900000037,
+      "first_pre_h1_title_element": null,
+      "default_root": "14px",
+      "actual_poll_samples": [
+        11.974190000000817,
+        527.2834400000011,
+        1051.7576979999994
+      ]
+    },
+    {
+      "scenario": "skills-tools-external",
+      "tab": "Omnipus tools",
+      "cold": false,
+      "first_h1_ms": 9.017097999998441,
+      "navigation_completed_ms": 4.145434000000023,
+      "first_pre_h1_title_element": null,
+      "default_root": "14px",
+      "actual_poll_samples": [
+        9.017097999998441
+      ]
+    },
+    {
+      "scenario": "skills-tools-external",
+      "tab": "External tools",
+      "cold": false,
+      "first_h1_ms": 9.124547000001257,
+      "navigation_completed_ms": 5.369274000000587,
+      "first_pre_h1_title_element": null,
+      "default_root": "14px",
+      "actual_poll_samples": [
+        9.124547000001257
+      ]
+    }
+  ],
+  "actual_native_version_receipts": [
+    {
+      "candidate": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+      "served": {
+        "version": "0.0.0-dev",
+        "build_sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85"
+      },
+      "browserName": "chromium",
+      "binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+      "note": "Setup/version identity only. Product PASS requires the actual row assertions."
+    },
+    {
+      "candidate": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+      "served": {
+        "version": "0.0.0-dev",
+        "build_sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85"
+      },
+      "browserName": "chromium",
+      "binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+      "note": "Setup/version identity only. Product PASS requires the actual row assertions."
+    },
+    {
+      "candidate": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+      "served": {
+        "version": "0.0.0-dev",
+        "build_sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85"
+      },
+      "browserName": "chromium",
+      "binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+      "note": "Setup/version identity only. Product PASS requires the actual row assertions."
+    }
+  ],
+  "source_hashes_before_after": 15676,
+  "harness_hashes_before_after_exit": 0,
+  "typecheck_raw_exit": 0,
+  "C_body_and_shared_fixture_helper_unchanged": true,
+  "C_overlap_product_status": "still red/unresolved, not run in this combined job",
+  "production_mutants": 0,
+  "failability": "unproven; deferred to independent CHECK",
+  "no_current_product_slowness_over_15s_observed": true,
+  "prior_C_failure_cause": "Unknown; original pod-slot versus present runner environment differs"
+}

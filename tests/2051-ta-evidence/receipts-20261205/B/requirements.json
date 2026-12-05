@@ -1,0 +1,9 @@
+{
+  "sha": "35e934e791295239c6095ad899e677d1ffe169f0",
+  "B_commit": "8c6f21fb94af0b37ebffc62de241a5b539e47087",
+  "source_count": 15676,
+  "manifest_sha256": "b44c566cf7576171e758e419c1bc6bf15c32d214fe56d6c838cef10d3ccdf8db",
+  "native_sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "native_binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+  "runner_git_commands": 0
+}

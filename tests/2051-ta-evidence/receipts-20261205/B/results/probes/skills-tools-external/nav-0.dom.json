@@ -1,0 +1,26 @@
+{
+  "url": "http://localhost:35997/#/skills",
+  "width": 390,
+  "height": 844,
+  "coarse": true,
+  "touch": 1,
+  "root": "14px",
+  "h1": [
+    {
+      "tag": "h1",
+      "role": null,
+      "outerHTML": "<h1 class=\"font-[family-name:var(--type-page-title-family)] text-[length:var(--type-page-title-size)] font-[var(--type-page-title-weight)] leading-[var(--type-page-title-line-height)] tracking-[var(--type-page-title-letter-spacing)] text-[var(--color-secondary)]\">Skills &amp; Tools</h1>",
+      "display": "block",
+      "visibility": "visible",
+      "visible": true,
+      "rect": {
+        "x": 76,
+        "y": 24,
+        "width": 152.1875,
+        "height": 52.5
+      }
+    }
+  ],
+  "firstVisibleTitleBeforeH1": null,
+  "firstExactTitleElementBeforeH1": null
+}

@@ -1,0 +1,16 @@
+{
+  "checked_at": "2026-12-05T12:26:39.413161+00:00",
+  "attempt": 1,
+  "raw_client_exit": 75,
+  "client_log": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/client.log",
+  "key_output": [
+    "dispatcher POST /v1/jobs/7f70c96b59cdfa3a03fa2cb33d9a84f4/finish answered 409",
+    "no runner within 10 min; running locally on slot 1",
+    "refusing: pod-slot fallback"
+  ],
+  "summary_created": false,
+  "product_commands_executed": 0,
+  "tests_red_or_green": "neither; no product execution",
+  "guard_preserved": true,
+  "cap_override": false
+}

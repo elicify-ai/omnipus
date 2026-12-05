@@ -1,0 +1,16 @@
+{
+  "checked_at": "2026-12-05T13:00:14.529386+00:00",
+  "staged_B_evidence_files": 138,
+  "bytes": 2105527,
+  "source_whitespace_exit": 0,
+  "raw_evidence_whitespace_exit": 2,
+  "note": "Original generated command/log whitespace remains raw; no receipt or assertion rewritten.",
+  "literal_secret_screen_matches": 0,
+  "temporary_homes_keys_cookies_binaries_in_commit": false,
+  "actual_client_job_exit": 0,
+  "B_failability": "deferred to independent CHECK",
+  "C_original_exits": [
+    1,
+    1
+  ]
+}

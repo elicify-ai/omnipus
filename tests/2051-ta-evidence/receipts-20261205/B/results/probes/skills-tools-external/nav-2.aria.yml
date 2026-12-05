@@ -1,0 +1,58 @@
+- link "Skip to content":
+  - /url: "#main-content"
+- main:
+  - button "Show sidebar":
+    - img
+  - heading "Skills & Tools" [level=1]
+  - paragraph: What agents may run, and what the model sees about each tool and skill.
+  - button "New skill"
+  - tablist:
+    - tab "Skills 1"
+    - tab "External tools (MCP) 5"
+    - tab "Omnipus tools 120" [selected]
+  - tabpanel "Omnipus tools 120":
+    - paragraph:
+      - link "Open Settings":
+        - /url: "#/settings?tab=protection"
+      - text: to change Auto-approve and God Mode.
+    - searchbox "Search tools"
+    - button "Permission filter": Permission
+    - button "What the model sees"
+    - button "Agents 6"
+    - button "Browser 18"
+    - button "Channels 7"
+    - button "Communication 16"
+    - button "Delegation 2"
+    - button "Files 11"
+    - button "Mcp 3"
+    - button "Memory 12"
+    - button "Platform 7"
+    - button "Providers 4"
+    - button "Shell 1"
+    - button "Skills 6"
+    - button "Tasks 18"
+    - button "Tool discovery 1"
+    - button "Web & Search 3"
+    - button "Workspaces 5"
+  - status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status
+- status

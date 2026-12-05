@@ -1,0 +1,1 @@
+collect probes /workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/probes.config.mjs /workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/cold-heading.spec.mjs 

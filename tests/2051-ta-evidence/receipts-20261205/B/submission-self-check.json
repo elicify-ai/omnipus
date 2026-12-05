@@ -1,0 +1,15 @@
+{
+  "checked_at": "2026-12-05T12:13:10.301013+00:00",
+  "exit": 0,
+  "tracked_clean": true,
+  "old_tests_C_fixture_helper_unchanged": true,
+  "only_A_two_lines_added_to_browser_file": true,
+  "go_format_clean": true,
+  "syntax_commands_exit": 0,
+  "receipt_instruments_exit": 0,
+  "remote_guard_second_line": true,
+  "runner_cleanup_last_line": true,
+  "no_runner_git": true,
+  "product_mutants": 0,
+  "product_results": "pending"
+}

@@ -1,0 +1,217 @@
+{
+  "config": {
+    "argv": [
+      "/home/dev/.local/share/mise/installs/node/22.23.5/bin/node",
+      "/workspace/scratch/2051-ta-next/node_modules/@playwright/test/cli.js",
+      "test",
+      "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/cold-heading.spec.mjs",
+      "--config=/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/probes.config.mjs",
+      "--workers=1",
+      "--retries=0"
+    ],
+    "configFile": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/probes.config.mjs",
+    "rootDir": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B",
+    "failOnFlakyTests": false,
+    "forbidOnly": false,
+    "fullyParallel": false,
+    "globalSetup": null,
+    "globalTeardown": null,
+    "globalTimeout": 0,
+    "grep": {},
+    "grepInvert": null,
+    "maxFailures": 0,
+    "metadata": {
+      "actualWorkers": 1
+    },
+    "preserveOutput": "always",
+    "projects": [
+      {
+        "outputDir": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/results/probes/browser",
+        "repeatEach": 1,
+        "retries": 0,
+        "metadata": {
+          "actualWorkers": 1
+        },
+        "id": "",
+        "name": "",
+        "testDir": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B",
+        "testIgnore": [],
+        "testMatch": [
+          "cold-heading.spec.mjs"
+        ],
+        "timeout": 240000
+      }
+    ],
+    "quiet": false,
+    "reporter": [
+      [
+        "list",
+        null
+      ],
+      [
+        "json",
+        {
+          "outputFile": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/results/probes/playwright.json"
+        }
+      ]
+    ],
+    "reportSlowTests": {
+      "max": 5,
+      "threshold": 300000
+    },
+    "shard": null,
+    "tags": [],
+    "updateSnapshots": "missing",
+    "updateSourceMethod": "patch",
+    "version": "1.61.1",
+    "workers": 1,
+    "webServer": null
+  },
+  "suites": [
+    {
+      "title": "cold-heading.spec.mjs",
+      "file": "cold-heading.spec.mjs",
+      "column": 0,
+      "line": 0,
+      "specs": [
+        {
+          "title": "heading timing diagnostic: external-first",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 240000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 6321,
+                  "errors": [],
+                  "stdout": [
+                    {
+                      "text": "HEADING_SAMPLE external-first nav=0 tab=External tools elapsed_ms=31.6 h1=navigation title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_SAMPLE external-first nav=0 tab=External tools elapsed_ms=521.8 h1=0 title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_SAMPLE external-first nav=0 tab=External tools elapsed_ms=1176.1 h1=1 title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_TIME external-first nav=0 cold=true time_to_h1_ms=1176.1 default_root=14px visible=true\n"
+                    }
+                  ],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-05T12:48:46.896Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "F24-exact-version-setup-only",
+                      "contentType": "application/json",
+                      "body": "eyJjYW5kaWRhdGUiOiJiYWMzNjNhOTFlMDFiMjY0MWZjN2Y0NDYwOGIwYzkwYmJlM2FlZDg1Iiwic2VydmVkIjp7InZlcnNpb24iOiIwLjAuMC1kZXYiLCJidWlsZF9zaGEiOiJiYWMzNjNhOTFlMDFiMjY0MWZjN2Y0NDYwOGIwYzkwYmJlM2FlZDg1In0sImJyb3dzZXJOYW1lIjoiY2hyb21pdW0iLCJiaW5hcnlfc2hhMjU2IjoiMTI2NjczODM5NDM2NmZkMWJkZDM4OGMxOTgyOGZjNmJjY2UzMmI5NTVkOTY5YWQ4YjU0ODhlZDg3MjE0MzI2NiIsIm5vdGUiOiJTZXR1cC92ZXJzaW9uIGlkZW50aXR5IG9ubHkuIFByb2R1Y3QgUEFTUyByZXF1aXJlcyB0aGUgYWN0dWFsIHJvdyBhc3NlcnRpb25zLiJ9"
+                    },
+                    {
+                      "name": "heading-timing-external-first",
+                      "contentType": "application/json",
+                      "body": "eyJzY2VuYXJpbyI6ImV4dGVybmFsLWZpcnN0IiwicmVxdWVzdGVkVGFiT3JkZXIiOlsiRXh0ZXJuYWwgdG9vbHMiXSwicHJvYmVCaW5hcnlDYW5kaWRhdGUiOiJiYWMzNjNhOTFlMDFiMjY0MWZjN2Y0NDYwOGIwYzkwYmJlM2FlZDg1IiwidGVzdFNvdXJjZUNvbW1pdCI6IjM1ZTkzNGU3OTEyOTUyMzljNjA5NWFkODk5ZTY3N2QxZmZlMTY5ZjAiLCJyZXF1ZXN0ZWRJbnRlcnZhbE1zIjo1MDAsIm9ic2VydmF0aW9uQnVkZ2V0TXMiOjYwMDAwLCJleGlzdGluZ0NFeHBlY3RhdGlvblRpbWVvdXRNcyI6MTUwMDAsInByb2R1Y3RQYXNzQ2xhaW1lZCI6ZmFsc2UsIm5hdmlnYXRpb25zIjpbeyJ0YWIiOiJFeHRlcm5hbCB0b29scyIsImNvbGQiOnRydWUsInN0YXJ0ZWRBdCI6IjIwMjYtMTItMDVUMTI6NDg6NTEuOTY1WiIsInNhbXBsZXMiOlt7InRpY2siOjAsImJlZ2FuTXMiOjEuNTQ2ODAxOTk5OTk5ODQzMiwiZWxhcHNlZE1zIjozMS42MjI2ODcwMDAwMDAwNCwidXRjIjoiMjAyNi0xMi0wNVQxMjo0ODo1MS45OTdaIiwibmF2aWdhdGlvbkluUHJvZ3Jlc3MiOnRydWUsImVycm9yIjoiRXJyb3I6IHBhZ2UuZXZhbHVhdGU6IEV4ZWN1dGlvbiBjb250ZXh0IHdhcyBkZXN0cm95ZWQsIG1vc3QgbGlrZWx5IGJlY2F1c2Ugb2YgYSBuYXZpZ2F0aW9uIn0seyJ0aWNrIjoxLCJiZWdhbk1zIjo0OTkuMjY1NjI2OTk5OTk5NzcsImVsYXBzZWRNcyI6NTIxLjgwNTk2NTk5OTk5OTksInV0YyI6IjIwMjYtMTItMDVUMTI6NDg6NTIuNDg3WiIsInVybCI6Imh0dHA6Ly9sb2NhbGhvc3Q6Mzk2MzkvIy9za2lsbHMiLCJ3aWR0aCI6MzkwLCJoZWlnaHQiOjg0NCwiY29hcnNlIjp0cnVlLCJ0b3VjaCI6MSwicm9vdCI6IjE0cHgiLCJoMSI6W10sImZpcnN0VmlzaWJsZVRpdGxlQmVmb3JlSDEiOm51bGwsImZpcnN0RXhhY3RUaXRsZUVsZW1lbnRCZWZvcmVIMSI6bnVsbH0seyJ0aWNrIjoyLCJiZWdhbk1zIjo5OTkuMjM0NjUzOTk5OTk5OSwiZWxhcHNlZE1zIjoxMTc2LjA4MzcxMTk5OTk5OTcsInV0YyI6IjIwMjYtMTItMDVUMTI6NDg6NTMuMTQxWiIsInVybCI6Imh0dHA6Ly9sb2NhbGhvc3Q6Mzk2MzkvIy9za2lsbHMiLCJ3aWR0aCI6MzkwLCJoZWlnaHQiOjg0NCwiY29hcnNlIjp0cnVlLCJ0b3VjaCI6MSwicm9vdCI6IjE0cHgiLCJoMSI6W3sidGFnIjoiaDEiLCJyb2xlIjpudWxsLCJvdXRlckhUTUwiOiI8aDEgY2xhc3M9XCJmb250LVtmYW1pbHktbmFtZTp2YXIoLS10eXBlLXBhZ2UtdGl0bGUtZmFtaWx5KV0gdGV4dC1bbGVuZ3RoOnZhcigtLXR5cGUtcGFnZS10aXRsZS1zaXplKV0gZm9udC1bdmFyKC0tdHlwZS1wYWdlLXRpdGxlLXdlaWdodCldIGxlYWRpbmctW3ZhcigtLXR5cGUtcGFnZS10aXRsZS1saW5lLWhlaWdodCldIHRyYWNraW5nLVt2YXIoLS10eXBlLXBhZ2UtdGl0bGUtbGV0dGVyLXNwYWNpbmcpXSB0ZXh0LVt2YXIoLS1jb2xvci1zZWNvbmRhcnkpXVwiPlNraWxscyAmYW1wOyBUb29sczwvaDE+IiwiZGlzcGxheSI6ImJsb2NrIiwidmlzaWJpbGl0eSI6InZpc2libGUiLCJ2aXNpYmxlIjp0cnVlLCJyZWN0Ijp7IngiOjc2LCJ5IjoyNCwid2lkdGgiOjE2NSwiaGVpZ2h0IjoyNi4yNX19XSwiZmlyc3RWaXNpYmxlVGl0bGVCZWZvcmVIMSI6bnVsbCwiZmlyc3RFeGFjdFRpdGxlRWxlbWVudEJlZm9yZUgxIjpudWxsfV0sInRpbWVUb0gxTXMiOjExNzYuMDgzNzExOTk5OTk5NywiZmlyc3RWaXNpYmxlVGl0bGVCZWZvcmVIMSI6bnVsbCwibmF2aWdhdGlvbkVycm9yIjpudWxsLCJuYXZpZ2F0aW9uQ29tcGxldGVkTXMiOjE4MS4zNjAzNTE5OTk5OTk3LCJ0YWJTZWxlY3RlZCI6dHJ1ZSwiaDFWaXNpYmxlV2hlbkZpcnN0T2JzZXJ2ZWQiOnRydWUsIm9ic2VydmVkQWZ0ZXJCdWRnZXQiOmZhbHNlLCJvYnNlcnZhdGlvbkVuZGVkTXMiOjExNzYuNDA0NDcxOTk5OTk5M31dfQ=="
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "cce7e0c82e880e97b6db-df9fa42969285d8b91f7",
+          "file": "cold-heading.spec.mjs",
+          "line": 51,
+          "column": 3
+        },
+        {
+          "title": "heading timing diagnostic: skills-tools-external",
+          "ok": true,
+          "tags": [],
+          "tests": [
+            {
+              "timeout": 240000,
+              "annotations": [],
+              "expectedStatus": "passed",
+              "projectId": "",
+              "projectName": "",
+              "results": [
+                {
+                  "workerIndex": 0,
+                  "parallelIndex": 0,
+                  "status": "passed",
+                  "duration": 4491,
+                  "errors": [],
+                  "stdout": [
+                    {
+                      "text": "HEADING_SAMPLE skills-tools-external nav=0 tab=Skills elapsed_ms=12.0 h1=navigation title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_SAMPLE skills-tools-external nav=0 tab=Skills elapsed_ms=527.3 h1=0 title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_SAMPLE skills-tools-external nav=0 tab=Skills elapsed_ms=1051.8 h1=1 title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_TIME skills-tools-external nav=0 cold=true time_to_h1_ms=1051.8 default_root=14px visible=true\n"
+                    },
+                    {
+                      "text": "HEADING_SAMPLE skills-tools-external nav=1 tab=Omnipus tools elapsed_ms=9.0 h1=1 title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_TIME skills-tools-external nav=1 cold=false time_to_h1_ms=9.0 default_root=14px visible=true\n"
+                    },
+                    {
+                      "text": "HEADING_SAMPLE skills-tools-external nav=2 tab=External tools elapsed_ms=9.1 h1=1 title_carrier=none\n"
+                    },
+                    {
+                      "text": "HEADING_TIME skills-tools-external nav=2 cold=false time_to_h1_ms=9.1 default_root=14px visible=true\n"
+                    }
+                  ],
+                  "stderr": [],
+                  "retry": 0,
+                  "startTime": "2026-12-05T12:48:53.671Z",
+                  "annotations": [],
+                  "attachments": [
+                    {
+                      "name": "F24-exact-version-setup-only",
+                      "contentType": "application/json",
+                      "body": "eyJjYW5kaWRhdGUiOiJiYWMzNjNhOTFlMDFiMjY0MWZjN2Y0NDYwOGIwYzkwYmJlM2FlZDg1Iiwic2VydmVkIjp7InZlcnNpb24iOiIwLjAuMC1kZXYiLCJidWlsZF9zaGEiOiJiYWMzNjNhOTFlMDFiMjY0MWZjN2Y0NDYwOGIwYzkwYmJlM2FlZDg1In0sImJyb3dzZXJOYW1lIjoiY2hyb21pdW0iLCJiaW5hcnlfc2hhMjU2IjoiMTI2NjczODM5NDM2NmZkMWJkZDM4OGMxOTgyOGZjNmJjY2UzMmI5NTVkOTY5YWQ4YjU0ODhlZDg3MjE0MzI2NiIsIm5vdGUiOiJTZXR1cC92ZXJzaW9uIGlkZW50aXR5IG9ubHkuIFByb2R1Y3QgUEFTUyByZXF1aXJlcyB0aGUgYWN0dWFsIHJvdyBhc3NlcnRpb25zLiJ9"
+                    },
+                    {
+                      "name": "heading-timing-skills-tools-external",
+                      "contentType": "application/json",
+                      "body": "eyJzY2VuYXJpbyI6InNraWxscy10b29scy1leHRlcm5hbCIsInJlcXVlc3RlZFRhYk9yZGVyIjpbIlNraWxscyIsIk9tbmlwdXMgdG9vbHMiLCJFeHRlcm5hbCB0b29scyJdLCJwcm9iZUJpbmFyeUNhbmRpZGF0ZSI6ImJhYzM2M2E5MWUwMWIyNjQxZmM3ZjQ0NjA4YjBjOTBiYmUzYWVkODUiLCJ0ZXN0U291cmNlQ29tbWl0IjoiMzVlOTM0ZTc5MTI5NTIzOWM2MDk1YWQ4OTllNjc3ZDFmZmUxNjlmMCIsInJlcXVlc3RlZEludGVydmFsTXMiOjUwMCwib2JzZXJ2YXRpb25CdWRnZXRNcyI6NjAwMDAsImV4aXN0aW5nQ0V4cGVjdGF0aW9uVGltZW91dE1zIjoxNTAwMCwicHJvZHVjdFBhc3NDbGFpbWVkIjpmYWxzZSwibmF2aWdhdGlvbnMiOlt7InRhYiI6IlNraWxscyIsImNvbGQiOnRydWUsInN0YXJ0ZWRBdCI6IjIwMjYtMTItMDVUMTI6NDg6NTYuMzI1WiIsInNhbXBsZXMiOlt7InRpY2siOjAsImJlZ2FuTXMiOjAuOTUxOTAxMDAwMDAwMzYxOCwiZWxhcHNlZE1zIjoxMS45NzQxOTAwMDAwMDA4MTcsInV0YyI6IjIwMjYtMTItMDVUMTI6NDg6NTYuMzM3WiIsIm5hdmlnYXRpb25JblByb2dyZXNzIjp0cnVlLCJlcnJvciI6IkVycm9yOiBwYWdlLmV2YWx1YXRlOiBFeGVjdXRpb24gY29udGV4dCB3YXMgZGVzdHJveWVkLCBtb3N0IGxpa2VseSBiZWNhdXNlIG9mIGEgbmF2aWdhdGlvbiJ9LHsidGljayI6MSwiYmVnYW5NcyI6NDk5LjcxNzIzNzAwMDAwMDc1LCJlbGFwc2VkTXMiOjUyNy4yODM0NDAwMDAwMDExLCJ1dGMiOiIyMDI2LTEyLTA1VDEyOjQ4OjU2Ljg1MloiLCJ1cmwiOiJodHRwOi8vbG9jYWxob3N0OjM1OTk3LyMvc2tpbGxzIiwid2lkdGgiOjM5MCwiaGVpZ2h0Ijo4NDQsImNvYXJzZSI6dHJ1ZSwidG91Y2giOjEsInJvb3QiOiIxNHB4IiwiaDEiOltdLCJmaXJzdFZpc2libGVUaXRsZUJlZm9yZUgxIjpudWxsLCJmaXJzdEV4YWN0VGl0bGVFbGVtZW50QmVmb3JlSDEiOm51bGx9LHsidGljayI6MiwiYmVnYW5NcyI6OTk5Ljk2NDc5Mzk5OTk5OTUsImVsYXBzZWRNcyI6MTA1MS43NTc2OTc5OTk5OTk0LCJ1dGMiOiIyMDI2LTEyLTA1VDEyOjQ4OjU3LjM3NloiLCJ1cmwiOiJodHRwOi8vbG9jYWxob3N0OjM1OTk3LyMvc2tpbGxzIiwid2lkdGgiOjM5MCwiaGVpZ2h0Ijo4NDQsImNvYXJzZSI6dHJ1ZSwidG91Y2giOjEsInJvb3QiOiIxNHB4IiwiaDEiOlt7InRhZyI6ImgxIiwicm9sZSI6bnVsbCwib3V0ZXJIVE1MIjoiPGgxIGNsYXNzPVwiZm9udC1bZmFtaWx5LW5hbWU6dmFyKC0tdHlwZS1wYWdlLXRpdGxlLWZhbWlseSldIHRleHQtW2xlbmd0aDp2YXIoLS10eXBlLXBhZ2UtdGl0bGUtc2l6ZSldIGZvbnQtW3ZhcigtLXR5cGUtcGFnZS10aXRsZS13ZWlnaHQpXSBsZWFkaW5nLVt2YXIoLS10eXBlLXBhZ2UtdGl0bGUtbGluZS1oZWlnaHQpXSB0cmFja2luZy1bdmFyKC0tdHlwZS1wYWdlLXRpdGxlLWxldHRlci1zcGFjaW5nKV0gdGV4dC1bdmFyKC0tY29sb3Itc2Vjb25kYXJ5KV1cIj5Ta2lsbHMgJmFtcDsgVG9vbHM8L2gxPiIsImRpc3BsYXkiOiJibG9jayIsInZpc2liaWxpdHkiOiJ2aXNpYmxlIiwidmlzaWJsZSI6dHJ1ZSwicmVjdCI6eyJ4Ijo3NiwieSI6MjQsIndpZHRoIjoxNTIuMTg3NSwiaGVpZ2h0Ijo1Mi41fX1dLCJmaXJzdFZpc2libGVUaXRsZUJlZm9yZUgxIjpudWxsLCJmaXJzdEV4YWN0VGl0bGVFbGVtZW50QmVmb3JlSDEiOm51bGx9XSwidGltZVRvSDFNcyI6MTA1MS43NTc2OTc5OTk5OTk0LCJmaXJzdFZpc2libGVUaXRsZUJlZm9yZUgxIjpudWxsLCJuYXZpZ2F0aW9uRXJyb3IiOm51bGwsIm5hdmlnYXRpb25Db21wbGV0ZWRNcyI6MTE4LjgxMDU5OTAwMDAwMDM3LCJ0YWJTZWxlY3RlZCI6dHJ1ZSwiaDFWaXNpYmxlV2hlbkZpcnN0T2JzZXJ2ZWQiOnRydWUsIm9ic2VydmVkQWZ0ZXJCdWRnZXQiOmZhbHNlLCJvYnNlcnZhdGlvbkVuZGVkTXMiOjEwNTIuMDcwMjY3OTk5OTk5NX0seyJ0YWIiOiJPbW5pcHVzIHRvb2xzIiwiY29sZCI6ZmFsc2UsInN0YXJ0ZWRBdCI6IjIwMjYtMTItMDVUMTI6NDg6NTcuNzQ0WiIsInNhbXBsZXMiOlt7InRpY2siOjAsImJlZ2FuTXMiOjEuMDgwNTExMDAwMDAwMTE1LCJlbGFwc2VkTXMiOjkuMDE3MDk3OTk5OTk4NDQxLCJ1dGMiOiIyMDI2LTEyLTA1VDEyOjQ4OjU3Ljc1M1oiLCJ1cmwiOiJodHRwOi8vbG9jYWxob3N0OjM1OTk3LyMvc2tpbGxzIiwid2lkdGgiOjM5MCwiaGVpZ2h0Ijo4NDQsImNvYXJzZSI6dHJ1ZSwidG91Y2giOjEsInJvb3QiOiIxNHB4IiwiaDEiOlt7InRhZyI6ImgxIiwicm9sZSI6bnVsbCwib3V0ZXJIVE1MIjoiPGgxIGNsYXNzPVwiZm9udC1bZmFtaWx5LW5hbWU6dmFyKC0tdHlwZS1wYWdlLXRpdGxlLWZhbWlseSldIHRleHQtW2xlbmd0aDp2YXIoLS10eXBlLXBhZ2UtdGl0bGUtc2l6ZSldIGZvbnQtW3ZhcigtLXR5cGUtcGFnZS10aXRsZS13ZWlnaHQpXSBsZWFkaW5nLVt2YXIoLS10eXBlLXBhZ2UtdGl0bGUtbGluZS1oZWlnaHQpXSB0cmFja2luZy1bdmFyKC0tdHlwZS1wYWdlLXRpdGxlLWxldHRlci1zcGFjaW5nKV0gdGV4dC1bdmFyKC0tY29sb3Itc2Vjb25kYXJ5KV1cIj5Ta2lsbHMgJmFtcDsgVG9vbHM8L2gxPiIsImRpc3BsYXkiOiJibG9jayIsInZpc2liaWxpdHkiOiJ2aXNpYmxlIiwidmlzaWJsZSI6dHJ1ZSwicmVjdCI6eyJ4Ijo3NiwieSI6MjQsIndpZHRoIjoxNjUsImhlaWdodCI6MjYuMjV9fV0sImZpcnN0VmlzaWJsZVRpdGxlQmVmb3JlSDEiOm51bGwsImZpcnN0RXhhY3RUaXRsZUVsZW1lbnRCZWZvcmVIMSI6bnVsbH1dLCJ0aW1lVG9IMU1zIjo5LjAxNzA5Nzk5OTk5ODQ0MSwiZmlyc3RWaXNpYmxlVGl0bGVCZWZvcmVIMSI6bnVsbCwibmF2aWdhdGlvbkVycm9yIjpudWxsLCJuYXZpZ2F0aW9uQ29tcGxldGVkTXMiOjQuMTQ1NDM0MDAwMDAwMDIzLCJ0YWJTZWxlY3RlZCI6dHJ1ZSwiaDFWaXNpYmxlV2hlbkZpcnN0T2JzZXJ2ZWQiOnRydWUsIm9ic2VydmVkQWZ0ZXJCdWRnZXQiOmZhbHNlLCJvYnNlcnZhdGlvbkVuZGVkTXMiOjkuMzIxOTI3OTk5OTk5Mzg5fSx7InRhYiI6IkV4dGVybmFsIHRvb2xzIiwiY29sZCI6ZmFsc2UsInN0YXJ0ZWRBdCI6IjIwMjYtMTItMDVUMTI6NDg6NTcuOTAwWiIsInNhbXBsZXMiOlt7InRpY2siOjAsImJlZ2FuTXMiOjEuMDAxMjQwMDAwMDAxNDE2OCwiZWxhcHNlZE1zIjo5LjEyNDU0NzAwMDAwMTI1NywidXRjIjoiMjAyNi0xMi0wNVQxMjo0ODo1Ny45MDlaIiwidXJsIjoiaHR0cDovL2xvY2FsaG9zdDozNTk5Ny8jL3NraWxscyIsIndpZHRoIjozOTAsImhlaWdodCI6ODQ0LCJjb2Fyc2UiOnRydWUsInRvdWNoIjoxLCJyb290IjoiMTRweCIsImgxIjpbeyJ0YWciOiJoMSIsInJvbGUiOm51bGwsIm91dGVySFRNTCI6IjxoMSBjbGFzcz1cImZvbnQtW2ZhbWlseS1uYW1lOnZhcigtLXR5cGUtcGFnZS10aXRsZS1mYW1pbHkpXSB0ZXh0LVtsZW5ndGg6dmFyKC0tdHlwZS1wYWdlLXRpdGxlLXNpemUpXSBmb250LVt2YXIoLS10eXBlLXBhZ2UtdGl0bGUtd2VpZ2h0KV0gbGVhZGluZy1bdmFyKC0tdHlwZS1wYWdlLXRpdGxlLWxpbmUtaGVpZ2h0KV0gdHJhY2tpbmctW3ZhcigtLXR5cGUtcGFnZS10aXRsZS1sZXR0ZXItc3BhY2luZyldIHRleHQtW3ZhcigtLWNvbG9yLXNlY29uZGFyeSldXCI+U2tpbGxzICZhbXA7IFRvb2xzPC9oMT4iLCJkaXNwbGF5IjoiYmxvY2siLCJ2aXNpYmlsaXR5IjoidmlzaWJsZSIsInZpc2libGUiOnRydWUsInJlY3QiOnsieCI6NzYsInkiOjI0LCJ3aWR0aCI6MTY1LCJoZWlnaHQiOjI2LjI1fX1dLCJmaXJzdFZpc2libGVUaXRsZUJlZm9yZUgxIjpudWxsLCJmaXJzdEV4YWN0VGl0bGVFbGVtZW50QmVmb3JlSDEiOm51bGx9XSwidGltZVRvSDFNcyI6OS4xMjQ1NDcwMDAwMDEyNTcsImZpcnN0VmlzaWJsZVRpdGxlQmVmb3JlSDEiOm51bGwsIm5hdmlnYXRpb25FcnJvciI6bnVsbCwibmF2aWdhdGlvbkNvbXBsZXRlZE1zIjo1LjM2OTI3NDAwMDAwMDU4NywidGFiU2VsZWN0ZWQiOnRydWUsImgxVmlzaWJsZVdoZW5GaXJzdE9ic2VydmVkIjp0cnVlLCJvYnNlcnZlZEFmdGVyQnVkZ2V0IjpmYWxzZSwib2JzZXJ2YXRpb25FbmRlZE1zIjo5LjQwMDA2NzAwMDAwMDQ5fV19"
+                    }
+                  ]
+                }
+              ],
+              "status": "expected"
+            }
+          ],
+          "id": "cce7e0c82e880e97b6db-68c5feacc421ac08a138",
+          "file": "cold-heading.spec.mjs",
+          "line": 51,
+          "column": 3
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-12-05T12:48:45.787Z",
+    "duration": 12453.201,
+    "expected": 2,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "raw_exit": 0,
+  "valid": true,
+  "expected": [
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/instrument_raw_record_reader_sees_a_stored_Skill_allow",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/editable_control_accepts_the_same_skills-only_envelope",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/judge_has_no_Skill_override_and_refuses_a_skill-permission_write",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/plansupervisor_has_no_Skill_override_and_refuses_a_skill-permission_write"
+  ],
+  "started": [
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/instrument_raw_record_reader_sees_a_stored_Skill_allow",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/editable_control_accepts_the_same_skills-only_envelope",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/judge_has_no_Skill_override_and_refuses_a_skill-permission_write",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/plansupervisor_has_no_Skill_override_and_refuses_a_skill-permission_write"
+  ],
+  "passed": [
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/instrument_raw_record_reader_sees_a_stored_Skill_allow",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/editable_control_accepts_the_same_skills-only_envelope",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/judge_has_no_Skill_override_and_refuses_a_skill-permission_write",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy/plansupervisor_has_no_Skill_override_and_refuses_a_skill-permission_write",
+    "TestLockedSystemAgents_SkillOverridesReadOnlyAndNoSkillToolPolicy"
+  ],
+  "failed": [],
+  "skipped": [],
+  "package_passes": 1,
+  "package_failures": 0,
+  "errors": [],
+  "log": "/workspace/scratch/2051-ta-next/tests/2051-ta-evidence/receipts-20261205/B/results/GO_2.log"
+}

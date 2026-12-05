@@ -1,0 +1,36 @@
+{
+  "sha": "35e934e791295239c6095ad899e677d1ffe169f0",
+  "B_commit": "8c6f21fb94af0b37ebffc62de241a5b539e47087",
+  "source_count": 15676,
+  "manifest_sha256": "b44c566cf7576171e758e419c1bc6bf15c32d214fe56d6c838cef10d3ccdf8db",
+  "native_sha": "bac363a91e01b2641fc7f44608b0c90bbe3aed85",
+  "native_binary_sha256": "1266738394366fd1bdd388c19828fc6bcce32b955d969ad8b5488ed872143266",
+  "runner_git_commands": 0,
+  "recorded_at": "2026-12-05T12:10:27.092446+00:00",
+  "recorded_on": "pod before submitting remote job",
+  "tracked_clean": true,
+  "pins": [
+    {
+      "path": "pkg/gateway/locked_system_agent_skill_policy_test.go",
+      "blob": "d7068579647d43bd3a0ea12f9a52423468067599",
+      "sha256": "b27ac9362d2b84da0211147929987d389e2629e605b424f1f81bf81f100837fd"
+    },
+    {
+      "path": "tests/e2e/skills-tools.spec.ts",
+      "blob": "ed076535140690330fb191f1cbc73b2e5c5b46de",
+      "sha256": "0c5e0321287ac7a87f6b1b9588533029cfd26fe7ff71f2d15651bfb5d0b55ed3"
+    },
+    {
+      "path": "tests/e2e/fixtures/skills-tools-native.ts",
+      "blob": "a6629aa2b8ee5e38885f7e9ab60f810ee942d156",
+      "sha256": "ff5aeb671289e3ea609a3a2a575a0df9dbd6b0ce5cd5f671c0ac49b38ccb75bc"
+    },
+    {
+      "path": "tests/e2e/helpers/fr070-touch-targets.ts",
+      "blob": "814348186af5ab2ea3658a4fb5c4b0255964fefa",
+      "sha256": "33b95474c96a3a92ae2240ba0b7e23fcc3bb0b1e84fafbdb7986052120b70fec"
+    }
+  ],
+  "native_to_test_source_diff": "A\tpkg/gateway/locked_system_agent_skill_policy_test.go\nM\ttests/e2e/skills-tools.spec.ts\n",
+  "commit_identities_and_empty_trailers_verified": true
+}

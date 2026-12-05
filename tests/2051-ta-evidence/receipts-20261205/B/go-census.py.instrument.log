@@ -1,0 +1,14 @@
+{
+  "positive_witness_accepted": true,
+  "negative_receipts_rejected": [
+    "zero-collection",
+    "missing-child",
+    "skipped-child",
+    "extra-root",
+    "masked-nonzero",
+    "failed-child",
+    "duplicate",
+    "no-package-result"
+  ],
+  "product_mutants": 0
+}

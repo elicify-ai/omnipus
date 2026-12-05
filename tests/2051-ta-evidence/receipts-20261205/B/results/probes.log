@@ -1,0 +1,20 @@
+35e934e791295239c6095ad899e677d1ffe169f0
+
+Running 2 tests using 1 worker
+
+HEADING_SAMPLE external-first nav=0 tab=External tools elapsed_ms=31.6 h1=navigation title_carrier=none
+HEADING_SAMPLE external-first nav=0 tab=External tools elapsed_ms=521.8 h1=0 title_carrier=none
+HEADING_SAMPLE external-first nav=0 tab=External tools elapsed_ms=1176.1 h1=1 title_carrier=none
+HEADING_TIME external-first nav=0 cold=true time_to_h1_ms=1176.1 default_root=14px visible=true
+  ✓  1 tests/2051-ta-evidence/receipts-20261205/B/cold-heading.spec.mjs:51:3 › heading timing diagnostic: external-first (6.3s)
+HEADING_SAMPLE skills-tools-external nav=0 tab=Skills elapsed_ms=12.0 h1=navigation title_carrier=none
+HEADING_SAMPLE skills-tools-external nav=0 tab=Skills elapsed_ms=527.3 h1=0 title_carrier=none
+HEADING_SAMPLE skills-tools-external nav=0 tab=Skills elapsed_ms=1051.8 h1=1 title_carrier=none
+HEADING_TIME skills-tools-external nav=0 cold=true time_to_h1_ms=1051.8 default_root=14px visible=true
+HEADING_SAMPLE skills-tools-external nav=1 tab=Omnipus tools elapsed_ms=9.0 h1=1 title_carrier=none
+HEADING_TIME skills-tools-external nav=1 cold=false time_to_h1_ms=9.0 default_root=14px visible=true
+HEADING_SAMPLE skills-tools-external nav=2 tab=External tools elapsed_ms=9.1 h1=1 title_carrier=none
+HEADING_TIME skills-tools-external nav=2 cold=false time_to_h1_ms=9.1 default_root=14px visible=true
+  ✓  2 tests/2051-ta-evidence/receipts-20261205/B/cold-heading.spec.mjs:51:3 › heading timing diagnostic: skills-tools-external (4.5s)
+
+  2 passed (12.5s)

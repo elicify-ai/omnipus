@@ -1,0 +1,1 @@
+{"positive_collection_witness": true, "rejected": ["zero-collection", "no-execution-or-version", "masked-nonzero"], "product_mutants": 0}

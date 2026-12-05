@@ -1,0 +1,13 @@
+{
+  "kind": "sc101",
+  "mode": "collection",
+  "raw_exit": 0,
+  "titles": [
+    "UXH-1 US-1 AC1 and FR-103: Omnipus tools lists every tool exactly once and no group is named by a raw core or system key"
+  ],
+  "collected": 1,
+  "executed": 0,
+  "errors": [],
+  "product_C_pass_claimed": false,
+  "valid": true
+}

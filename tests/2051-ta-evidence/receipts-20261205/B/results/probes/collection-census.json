@@ -1,0 +1,14 @@
+{
+  "kind": "probes",
+  "mode": "collection",
+  "raw_exit": 0,
+  "titles": [
+    "heading timing diagnostic: external-first",
+    "heading timing diagnostic: skills-tools-external"
+  ],
+  "collected": 2,
+  "executed": 0,
+  "errors": [],
+  "product_C_pass_claimed": false,
+  "valid": true
+}
