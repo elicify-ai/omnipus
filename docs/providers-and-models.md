@@ -103,6 +103,24 @@ Editing a custom endpoint's model names keeps its saved base URL and protocol; y
 
 When Omnipus configures a provider with `configure_provider`, it checks the saved entry straight away: the configured endpoint (your own address if you set one, otherwise the catalog's) is asked for its model list over that provider's protocol, with the saved key. A local provider such as Ollama is checked without a key. The result is `working` when the list comes back and `saved but not working` with the reason otherwise — a refused key, an unreachable address, or a protocol that has no model list. A passing check does not prove that a particular model runs, that you have quota, or that the model supports tools.
 
+### The key check when you save a key in Settings
+
+Saving an API key in **Settings → Providers**, the **Test** button, and the key step of onboarding (in the web app and in the CLI wizard) check the key with a very small chat request (usually one; if the provider says the model is not found, Omnipus tries up to two more models, or first asks the provider for its model list). The request goes to the same address, in the same format, that your chats use: an `anthropic`-protocol provider (Anthropic, MiniMax and other providers whose catalog entry uses that protocol, and a custom endpoint saved with `anthropic`) is asked at `/v1/messages` with the key in the `x-api-key` header; Amazon Bedrock is checked through its own Converse request; every other provider is asked at `/chat/completions` with the key sent as a bearer key (and in the `X-Api-Key` header), as before. A provider saved with one of its other listed protocols is checked over that protocol, also when you only change its key later.
+
+When you add a built-in provider without choosing a model, Omnipus checks the key with, and saves, a real model from that provider's catalog entry (the first recommended chat model, or the first catalog chat model that supports tools when none is recommended). Before, it saved and checked the placeholder model `default`, which no provider offers. A provider whose catalog entry lists no model at all (a custom endpoint, for example) still saves the placeholder `default`; the key check never sends that placeholder as the model, and picks its test model the usual way instead.
+
+The main results:
+
+| Result | When | What happens |
+|---|---|---|
+| The key works | The provider accepted the request, or answered a bad request without naming the key as the problem | Saved, no warning |
+| `The API key was rejected by <provider>…` | The provider said the key is wrong or revoked. This now also covers Google's and xAI's way of saying so, which used to be read as a working key | Not saved |
+| `<provider> answered, but the address or model was not found. Check the address and the model name. …` | The provider was reached but answered "not found" (HTTP 404, 405, 410 or 422) — a wrong address or a model the provider does not offer, including a model a local server such as Ollama has not pulled | Saved with this warning |
+| `Couldn't reach <provider> to check the key — check your internet connection. …` | No answer at all (no connection, time-out), the provider was busy or failing (rate limit, server error), or its answer could not be read | Saved with this warning |
+| `Couldn't reach <provider> — the local server doesn't seem to be running. …` | The same for a provider on this computer (`localhost`) that did not answer | Saved with this warning |
+
+Before this change, a provider that answered "not found" was reported as an internet problem, or for a local server as "not running".
+
 `configure_provider` also has a dry run (`dry_run`): it checks the provider id, the key's shape and the address's shape, saves nothing and contacts nobody.
 
 `list_models` lists models through each configured provider's saved endpoint the same way. Asking it for a provider that is not configured is an error that says so, instead of an empty list. `list_providers` shows each provider's effective endpoint (`api_base`), protocol and the name of its saved key reference (`api_key_ref`, never the key), and `test_provider` accepts every provider `list_providers` shows.

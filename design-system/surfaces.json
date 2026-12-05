@@ -1124,40 +1124,6 @@
       }
     },
     {
-      "id": "landing",
-      "kind": "route",
-      "source": "src/routes/landing.tsx",
-      "symbol": "Route",
-      "lane": 7,
-      "verification": [
-        {
-          "checkId": "surface:landing:unit",
-          "file": "tests/design-system/surfaces/landing.test.tsx",
-          "test": "landing surface contract",
-          "status": "planned",
-          "kind": "unit"
-        },
-        {
-          "checkId": "surface:landing:browser",
-          "file": "tests/design-system/surface-inventory.spec.ts",
-          "test": "landing surface browser contract",
-          "status": "planned",
-          "kind": "browser"
-        },
-        {
-          "checkId": "surface:landing:reflow",
-          "kind": "reflow",
-          "file": "tests/design-system/surface-inventory.spec.ts",
-          "test": "landing surface reflow contract",
-          "status": "planned"
-        }
-      ],
-      "entry": {
-        "type": "route",
-        "path": "/landing"
-      }
-    },
-    {
       "id": "login",
       "kind": "route",
       "source": "src/routes/login.tsx",
@@ -8752,10 +8718,6 @@
     },
     {
       "source": "src/routes/authValidation.ts",
-      "lane": 7
-    },
-    {
-      "source": "src/routes/landing.tsx",
       "lane": 7
     },
     {
