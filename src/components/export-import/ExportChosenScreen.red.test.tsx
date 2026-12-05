@@ -354,6 +354,8 @@ describe('#1094 step-4 Chosen screen — independent decision-derived RED', () =
     }
     expect(within(chosenList()).getAllByText('Agent memory', { exact: true })).toHaveLength(2)
     expect(within(chosenList()).queryByText('Atlas decoy', { exact: true })).not.toBeInTheDocument()
+    expect(chosenList(), 'An unrelated catalog item must not appear as a part, included or left out')
+      .not.toHaveTextContent(/Atlas decoy/)
     expect(within(chosenList()).queryByText('Unrelated memory', { exact: true })).not.toBeInTheDocument()
     expect(screen.queryByText(/\b\d+ items? (?:go|goes) into the file\b/), 'File totals are unknown until a server review answers').not.toBeInTheDocument()
     const request = await exportRequest()
