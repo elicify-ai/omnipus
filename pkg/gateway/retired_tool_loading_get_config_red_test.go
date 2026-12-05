@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,12 +47,13 @@ func TestGetConfig_RetiredToolLoadingSectionNotServed_FileUntouched(t *testing.T
 	manifestSection := `{"manifest":{"compressed":false}}`
 	cases := []struct {
 		name      string
+		spelling  string
 		toolsSeed string
 	}{
-		{"lower-case tools", `"tools":` + manifestSection},
-		{"Tools case variant", `"Tools":` + manifestSection},
-		{"TOOLS case variant", `"TOOLS":` + manifestSection},
-		{"tools and TOOLS both", `"tools":` + manifestSection + `,"TOOLS":` + manifestSection},
+		{"lower-case tools", "tools", `"tools":` + manifestSection},
+		{"Tools case variant", "Tools", `"Tools":` + manifestSection},
+		{"TOOLS case variant", "TOOLS", `"TOOLS":` + manifestSection},
+		{"tools and TOOLS both", "tools", `"tools":` + manifestSection + `,"TOOLS":` + manifestSection},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,11 +70,13 @@ func TestGetConfig_RetiredToolLoadingSectionNotServed_FileUntouched(t *testing.T
 			require.NoError(t, loadErr, "the old instance's file must load: %s", tc.name)
 
 			// Half 2, bracket 1: the start itself must not remove the section
-			// from the file.
+			// from the file. CA 2d29d4e: the oracle is the retired keys, not
+			// the whole file — the starting levels the self-heal persists are
+			// existing behaviour outside #2051.
 			afterLoad, readErr := os.ReadFile(path)
 			require.NoError(t, readErr)
-			require.Equal(t, before, afterLoad,
-				"the start must not remove the retired tool-loading section from config.json — founder Q39 A (spec line 230: a stored one is not removed by any start) via the CA addendum 5 Dec (decisions/2026-12-03-ca-1963-retired-keys.md, b5e0de9): the drop is in-memory only, and the start path must never write the in-memory config back")
+			requireRetiredSectionHeld(t, afterLoad, tc.spelling,
+				"after the start")
 
 			// The API serves that loaded config, with its home at the same dir.
 			msgBus := bus.NewMessageBus()
@@ -94,12 +98,32 @@ func TestGetConfig_RetiredToolLoadingSectionNotServed_FileUntouched(t *testing.T
 				"GET /config must not serve the retired tools.manifest.compressed section while config.json still holds it (CA addendum 5 Dec, b5e0de9; CA 2026-12-02 §1 with its 21:15Z note: the section is dropped on load, in memory, in every spelling the file uses) — spelling under test: %s; body: %s",
 				tc.name, rtlShort(body))
 
-			// Half 2, bracket 2: the file STILL holds the section byte for
-			// byte after the start AND the GET.
+			// Half 2, bracket 2: the file STILL holds the retired keys after
+			// the start AND the GET (CA 2d29d4e).
 			afterGet, readErr := os.ReadFile(path)
 			require.NoError(t, readErr)
-			require.Equal(t, before, afterGet,
-				"config.json must still hold the retired tool-loading section byte for byte after the start and the GET — founder Q39 A (spec line 230) via the CA addendum 5 Dec (b5e0de9): no start may write the dropped in-memory config back to the file")
+			requireRetiredSectionHeld(t, afterGet, tc.spelling,
+				"after the start and the GET")
 		})
 	}
+}
+
+// requireRetiredSectionHeld is the file half per CA 2d29d4e: the retired keys
+// must still be present with their exact original value — it goes red if the
+// section or key is lost, or if the stored value changes, at either bracket.
+func requireRetiredSectionHeld(t *testing.T, raw []byte, spelling, when string) {
+	t.Helper()
+	var doc map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &doc), "%s: config.json must stay parseable JSON", when)
+	sectionRaw, ok := doc[spelling]
+	require.True(t, ok, "%s: config.json must still hold the retired section under %q — founder Q39 A (spec line 228/230: a stored one is not removed by any start) per CA 2d29d4e; the in-memory drop must never become a file removal", when, spelling)
+	var section map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(sectionRaw, &section), "%s: the %q section must stay a JSON object", when, spelling)
+	manifestRaw, ok := section["manifest"]
+	require.True(t, ok, "%s: the %q section must still hold its manifest key — CA 2d29d4e", when, spelling)
+	var manifest map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(manifestRaw, &manifest), "%s: the %q manifest must stay a JSON object", when, spelling)
+	compressedRaw, ok := manifest["compressed"]
+	require.True(t, ok, "%s: tools.%s.manifest.compressed must still be present — CA 2d29d4e: present with its exact original value", when, spelling)
+	require.Equal(t, "false", string(compressedRaw), "%s: tools.%s.manifest.compressed must keep its exact original value false — CA 2d29d4e", when, spelling)
 }
