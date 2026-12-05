@@ -75,23 +75,27 @@ func TestOfficeChromeProgramCheck_UsesOneSharedStartCheck(t *testing.T) {
 			ad4AddStartSource(t, graph, packagePath, file)
 		}
 	}
-	child := ad4Module + "pkg/preview:protocolProgram.run"
+	// CA D2 (2026-12-05): the child check may remain upstream of run.
+	// Compare its existing pre-start path with Chrome, without prescribing
+	// relocation; runtime rows, not this graph, establish before-start order.
+	child := ad4Module + "pkg/preview:Service.rendererComponent"
 	chrome := ad4Module + "pkg/tools/browser:OfficeRenderer.RenderOffice"
-	require.Contains(t, graph, child, "instrument: the actual child-program launch entry must be found")
+	require.Contains(t, graph, child, "instrument: the existing child-renderer pre-start check entry must be found")
 	require.Contains(t, graph, chrome, "instrument: the production Office Chrome entry must be found")
 	require.Contains(t, graph, ad4Module+"pkg/preview/component:FirstOverlap", "instrument: the existing writer predicate must be found")
 	childChecks := graph.reachableChecks(child, map[string]bool{})
 	chromeChecks := graph.reachableChecks(chrome, map[string]bool{})
-	if len(childChecks) == 0 || len(chromeChecks) == 0 {
-		t.Fatal("BLOCKED: one shared start-time writer exclusion reached by both the child renderer and Office Chrome is not implemented — required by #2054 AD-4 shape 1 (founder Q1 A)")
+	require.NotEmpty(t, childChecks, "instrument: the existing child-renderer path must reach a writer predicate")
+	if len(chromeChecks) == 0 {
+		t.Fatal("BLOCKED: Office Chrome does not reach the existing child-renderer writer exclusion — required by #2054 AD-4 shape 1 (founder Q1 A, CA D2)")
 	}
 	require.Equal(t, childChecks, chromeChecks, "AD-4 shape 1: Chrome and the child renderer must reach the SAME exclusion helper, not copied checks")
 	require.Len(t, childChecks, 1, "AD-4 shape 1: exactly one shared function owns the start-time writer predicate")
 	for helper, calls := range childChecks {
 		require.Equal(t, 1, calls, "AD-4: %s must call the writer predicate once", helper)
-		// Count at the shared step, not across the whole Office call: the
-		// version probe and pipe launch are separate executable starts.
-		require.Equal(t, 1, graph.checkPaths(helper, map[string]bool{}), "AD-4: the shared start step has one syntactic exclusion call, including its callees")
+		// Count at the shared function, not across the whole Office call:
+		// the version probe and pipe launch are separate executable starts.
+		require.Equal(t, 1, graph.checkPaths(helper, map[string]bool{}), "AD-4: the shared check function has one syntactic exclusion call, including its callees")
 	}
 }
 
