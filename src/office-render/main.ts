@@ -33,7 +33,14 @@ let started = false
  *  scroll, so each page's position is a position in the document. */
 const captureMode = window.parent === window
 
-async function render(format: OfficeRenderFormat, bytes: ArrayBuffer, target: HTMLElement): Promise<number> {
+/** The "rendered" report: the not-shown count and, for Excel, whether the
+ *  pictures show values of this moment only (protocol.ts, noCache). */
+interface Drawn {
+  notShown: number
+  noCache: boolean
+}
+
+async function render(format: OfficeRenderFormat, bytes: ArrayBuffer, target: HTMLElement): Promise<Drawn> {
   // Excel reaches the host page only for the agent's page capture; in the
   // Library it is drawn in the page and marked through excelSelection, so no
   // marking host is installed here.
@@ -46,13 +53,13 @@ async function render(format: OfficeRenderFormat, bytes: ArrayBuffer, target: HT
     const notShown = await renderDocx(bytes, target)
     fitWidth(target)
     installMarkHost({ format: 'docx', root: target })
-    return notShown
+    return { notShown, noCache: false }
   }
   const { renderPptx } = await import('./pptx')
   const { viewer, notShown } = await renderPptx(bytes, target, { mountAll: captureMode })
   installMarkHost({ format: 'pptx', root: target, presentation: () => viewer.presentationData })
   window.addEventListener('pagehide', () => viewer.destroy(), { once: true })
-  return notShown
+  return { notShown, noCache: false }
 }
 
 /** Word pages have a fixed paper width; on a narrow frame the whole document
@@ -99,7 +106,7 @@ window.addEventListener('message', (event: MessageEvent) => {
   root.dataset.format = request.format
   if (captureMode) root.dataset.mode = 'capture'
   render(request.format, request.bytes, root)
-    .then((notShown) => post({ source: OFFICE_RENDER_SOURCE, type: 'rendered', notShown }))
+    .then(({ notShown, noCache }) => post({ source: OFFICE_RENDER_SOURCE, type: 'rendered', notShown, noCache }))
     .catch((err: unknown) => {
       // Kept for the frame's own console (developer tools); the parent shows
       // its fixed sentence and Try again.

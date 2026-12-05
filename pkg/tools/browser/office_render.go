@@ -46,6 +46,9 @@ import (
 //     policy), so nothing reaches the network; any other origin is refused.
 //   - Messages: the page posts {source: "omnipus-office-render", type:
 //     "ready"} to its parent once it listens, then "rendered" or "failed".
+//     "rendered" carries noCache: true when the pictures show values of that
+//     moment (Excel volatile functions or a stopped time budget); the result
+//     is then marked NoCache and never kept in the page cache (AD-9).
 //     Opened as a top-level tab its parent is itself, so a recorder installed
 //     before the page's own scripts sees every message.
 //   - Input: {source: "omnipus-office-render", type: "render", format:
@@ -100,13 +103,13 @@ const officeRenderViewportW, officeRenderViewportH = 1600, 1200
 // officeRenderRecorder runs before the page's own scripts and records the
 // protocol messages the page posts to its parent (itself, in a tab).
 const officeRenderRecorder = `(() => {
-  const st = { ready: false, outcome: "" };
+  const st = { ready: false, outcome: "", noCache: false };
   Object.defineProperty(window, "__omnipusOfficeRender", { value: st });
   window.addEventListener("message", (e) => {
     const d = e.data;
     if (!d || typeof d !== "object" || d.source !== "omnipus-office-render") return;
     if (d.type === "ready") st.ready = true;
-    else if (d.type === "rendered" || d.type === "failed") st.outcome = d.type;
+    else if (d.type === "rendered" || d.type === "failed") { st.outcome = d.type; st.noCache = d.noCache === true; }
   });
 })()`
 
@@ -283,7 +286,8 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 	if err := postOfficeBytes(tab, req, format); err != nil {
 		return nil, fmt.Errorf("the file could not be handed to the render page: %w", err)
 	}
-	if err := waitOfficeState(waitCtx, true); err != nil {
+	noCache, err := waitOfficeOutcome(waitCtx)
+	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -304,7 +308,7 @@ func (r *OfficeRenderer) render(ctx context.Context, tab context.Context, req pr
 	if err != nil {
 		return nil, err
 	}
-	out := &preview.OfficeRenderResult{PageCount: len(shots), Approximate: approximate}
+	out := &preview.OfficeRenderResult{PageCount: len(shots), Approximate: approximate, NoCache: noCache}
 	for n := first; n <= last; n++ {
 		shot := shots[n-1]
 		clip := shot.clip
@@ -393,20 +397,35 @@ func (w *officeResponse) Write(p []byte) (int, error) {
 // "failed" report carries no reason by design (the page never sends text
 // from the file).
 func waitOfficeState(ctx context.Context, outcome bool) error {
-	const expr = `(() => { const s = window.__omnipusOfficeRender; return s ? [String(s.ready), s.outcome] : ["false", ""]; })()`
+	_, err := pollOfficeState(ctx, outcome)
+	return err
+}
+
+// waitOfficeOutcome waits for the page's "rendered" report and returns its
+// noCache flag (true: never keep these pictures, AD-9).
+func waitOfficeOutcome(ctx context.Context) (noCache bool, err error) {
+	return pollOfficeState(ctx, true)
+}
+
+func pollOfficeState(ctx context.Context, outcome bool) (noCache bool, err error) {
+	const expr = `(() => { const s = window.__omnipusOfficeRender; return s ? [String(s.ready), s.outcome, String(s.noCache === true)] : ["false", "", "false"]; })()`
 	for {
 		var state []string
-		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &state)); err == nil && len(state) == 2 {
+		// A third field is the "rendered" report's noCache flag; a state
+		// without it reports no flag, which is the page's own default.
+		if err := chromedp.Run(ctx, chromedp.Evaluate(expr, &state)); err == nil && len(state) >= 2 {
 			switch {
 			case state[1] == "failed":
-				return errors.New("the render page could not draw the file")
-			case outcome && state[1] == "rendered", !outcome && state[0] == "true":
-				return nil
+				return false, errors.New("the render page could not draw the file")
+			case outcome && state[1] == "rendered":
+				return len(state) >= 3 && state[2] == "true", nil
+			case !outcome && state[0] == "true":
+				return false, nil
 			}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the render page did not finish within %s", officeRenderReadyTimeout)
+			return false, fmt.Errorf("the render page did not finish within %s", officeRenderReadyTimeout)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
