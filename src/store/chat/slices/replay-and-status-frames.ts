@@ -53,7 +53,7 @@ import { sawReplayMessageThisTurn } from '../runtime-state'
 import { applyMessageArray, bakeToolCallsByOwner, stampToolCallOffset } from '../session'
 import { insertHistoryMessageId } from '../cursor'
 import { applyMediaFrame } from './media-frames'
-import { appendErrorNotice } from './error-notice-frames'
+import { appendSystemErrorNotice } from './error-notice-frames'
 import type { ChatMessage, ChatStore, PositionedToolCall, RateLimitEventData, SessionChatState } from '../types'
 import { recordCombinedPart } from '../history-parts'
 
@@ -1061,8 +1061,12 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
               // notice, such as the refusal of one task-chat message — never a
               // turn's end. It stays its own row: it never relabels, empties or
               // closes the assistant answer before it, and its entry id dedups
-              // a re-replay.
-              if (!replayLlmError) return appendErrorNotice(b, replayDisplay, undefined, replayEntryId, undefined)
+              // a re-replay. N4 (fix round 3): the row carries the record's
+              // persisted shape — role "system", status "error" — so live,
+              // socket-snapshot reload and REST history all draw the same
+              // centred error notice through one renderer, not an unmarked
+              // assistant bubble.
+              if (!replayLlmError) return appendSystemErrorNotice(b, replayDisplay, replayEntryId)
             }
             // Coalesce into the trailing streaming assistant bubble when
             // one exists. The live path closes the bubble via the C8 union
