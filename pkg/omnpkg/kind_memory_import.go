@@ -881,7 +881,11 @@ func memoryWriteOne(h Host, it *JournalItem, w *memoryWriteRun, f memoryFile, pa
 
 // memoryRefuse makes a refused exclusive create durable (B5-14): the links so
 // far in their done chunk first, then one chunk "refused:<temp name>"; the
-// item is refused only when nothing was added; then the step fails.
+// item is refused only when nothing was added; then the step fails. A
+// refused item is never undone (undoable), so its occupied name is listed
+// here, room-relative in Unverified and saved by the same checkpoint, with
+// the undo path's rules (CA ruling 131, B5-14); an applying item's name is
+// listed by its Undo through KeepUnverified.
 func memoryRefuse(h Host, it *JournalItem, w *memoryWriteRun, f memoryFile) error {
 	if err := w.flush(); err != nil {
 		return err
@@ -890,7 +894,17 @@ func memoryRefuse(h Host, it *JournalItem, w *memoryWriteRun, f memoryFile) erro
 		return err
 	}
 	if w.total == 0 {
+		if _, err := unverifiedEntryBase(*it); err != nil {
+			return fmt.Errorf("omnpkg: %s: list refused name %s: %w", it.Ref, f.tmp, err)
+		}
+		if !safeUnverifiedPath(f.tmp) {
+			return fmt.Errorf("omnpkg: %s: %w: %q", it.Ref, ErrUnsafeUnverifiedPath, f.tmp)
+		}
 		it.State = ItemStateRefused
+		if n := sort.SearchStrings(it.Unverified, f.tmp); n == len(it.Unverified) || it.Unverified[n] != f.tmp {
+			next := make([]string, 0, len(it.Unverified)+1)
+			it.Unverified = append(append(append(next, it.Unverified[:n]...), f.tmp), it.Unverified[n:]...)
+		}
 	}
 	if err := h.Checkpoint(it); err != nil {
 		return err
