@@ -181,14 +181,29 @@ func (s *packageExportSource) CaptureAgent(id string, read func() error) error {
 // is that folder; any other agent gets agents/<id> under the data
 // directory. The ID is checked the same way AgentRecord checks it (which
 // runs first) and must be a single local path element.
+// errNoAgentHomeConfig is packageAgentHomeDirAt's refusal without a config
+// (CA ruling 117): an internal error, not a wire code.
+var errNoAgentHomeConfig = errors.New("agent home folder: no config to resolve it from")
+
 func (s *packageExportSource) AgentHomeDir(id string) (string, error) {
-	if err := agentstore.ValidateAgentID(id); err != nil {
+	return packageAgentHomeDirAt(s.a.agentLoop.GetConfig(), id)
+}
+
+// packageAgentHomeDirAt is the export rule for an agent's home folder over a
+// config with no running api (CA ruling 115 item 4): the request method and
+// the boot Host both call it. A bad or non-local ID is agent_not_found. A nil
+// cfg is an error, never a default path (CA ruling 117: unlike
+// packageIsCoreAgentIn, a guessed home would read the wrong folder).
+func packageAgentHomeDirAt(cfg *config.Config, id string) (string, error) {
+	if agentstore.ValidateAgentID(id) != nil {
 		return "", packageErr(packageCodeAgentNotFound, "agent_id", id)
 	}
 	if !filepath.IsLocal(id) {
 		return "", packageErr(packageCodeAgentNotFound, "agent_id", id)
 	}
-	cfg := s.a.agentLoop.GetConfig()
+	if cfg == nil {
+		return "", errNoAgentHomeConfig
+	}
 	ac := &config.AgentConfig{ID: id}
 	for i := range cfg.Agents.List {
 		if cfg.Agents.List[i].ID == id {
