@@ -36,6 +36,18 @@ import (
 // restart. They are keyed by loop and session so loops never share entries;
 // an entry leaves the registry when it finishes, whatever the outcome.
 
+// stopRedirectWaitTestHook is a test-only synchronization seam fired just
+// before p.cond.Wait() in the two waits of this file: with "stop" in
+// holdPendingRedirects (a Stop waits out a hand-over in progress) and with
+// "redirect" in pendingRedirect.beginHandoff (a redirect waits for a Stop in
+// flight to report its outcome). It lets a test see that a waiter has reached
+// its wait (#2043 FR-036), without timing. The pendingRedirect mutex is held
+// when it is called, so the hook must only signal (for example a
+// non-blocking channel send): it must never block and never take that lock.
+// It receives the waiter kind only. Always nil in production; set only by
+// tests in this package, which restore it with t.Cleanup.
+var stopRedirectWaitTestHook func(waiter string)
+
 // pendingRedirect is one redirect waiting to start its new turn.
 type pendingRedirect struct {
 	al        *AgentLoop
@@ -160,6 +172,9 @@ func (p *pendingRedirect) beginHandoff() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for p.inFlight > 0 && !p.done {
+		if stopRedirectWaitTestHook != nil {
+			stopRedirectWaitTestHook("redirect")
+		}
 		p.cond.Wait()
 	}
 	if p.stopped || p.done {
@@ -193,6 +208,9 @@ func (al *AgentLoop) holdPendingRedirects(sessionID string) *pendingRedirectStop
 	for _, p := range waiting {
 		p.mu.Lock()
 		for p.handoff && !p.done {
+			if stopRedirectWaitTestHook != nil {
+				stopRedirectWaitTestHook("stop")
+			}
 			p.cond.Wait()
 		}
 		if !p.done {

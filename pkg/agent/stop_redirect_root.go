@@ -156,6 +156,15 @@ func (al *AgentLoop) continueOrdinaryAfterStop(ctx context.Context, msg bus.Inbo
 	al.continueOrdinaryAfterStopPending(ctx, msg, wait, nil)
 }
 
+// stopRedirectHandoffTestHook is a test-only synchronization seam fired in
+// continueOrdinaryAfterStopPending right after a successful beginHandoff and
+// before the hand-over's first write (transcript, capture or routing). It
+// lets a test hold the redirect inside its hand-over window and send a Stop
+// there (#2043 FR-036), without timing. It may block; no lock is held when it
+// is called. It receives the session id only. Always nil in production; set
+// only by tests in this package, which restore it with t.Cleanup.
+var stopRedirectHandoffTestHook func(sessionID string)
+
 // continueOrdinaryAfterStopPending is continueOrdinaryAfterStop for a redirect
 // whose wait is registered as pending: a Stop accepted before the new turn
 // starts drops the instruction, and the chat is told it was not run (#2043
@@ -187,6 +196,9 @@ func (al *AgentLoop) continueOrdinaryAfterStopPending(ctx context.Context, msg b
 			map[string]any{"session_id": msg.SessionID})
 		al.tellRedirectChat(msg, redirectStoppedBeforeRunLine)
 		return
+	}
+	if stopRedirectHandoffTestHook != nil {
+		stopRedirectHandoffTestHook(msg.SessionID)
 	}
 	// A web chat's user messages are recorded by the web intake; this
 	// message does not pass through it, so it is recorded here. Every other
