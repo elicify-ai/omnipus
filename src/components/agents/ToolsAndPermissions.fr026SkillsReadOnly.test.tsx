@@ -144,16 +144,17 @@ async function readsSettled() {
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)) })
 }
 
-// The three FR-024 permission controls of one skill row.
-function rowBadges(row: HTMLElement) {
-  return within(row).getAllByRole('button', { name: /^(Allow|Ask|Deny)$/ })
+// The three FR-024 permission controls of one skill row (typed as buttons so
+// the census can read the native `disabled` property).
+function rowBadges(row: HTMLElement): HTMLButtonElement[] {
+  return within(row).getAllByRole('button', { name: /^(Allow|Ask|Deny)$/ }) as HTMLButtonElement[]
 }
 
 // Census (S-23): every badge, in every skill row of the Skills group, is
 // unusable — natively disabled, or aria-disabled when a stricter global value
 // floors the choice. Each badge carries its own message so a failure names the
 // exact skill and policy that went enabled.
-function expectEveryBadgeReadonly(group: HTMLElement) {
+function expectEveryBadgeReadonly(group: HTMLElement): HTMLButtonElement[] {
   const rows = within(group).getAllByTestId(/^agent-skill-row-/)
   expect(rows.length).toBeGreaterThan(0)
   for (const row of rows) {
