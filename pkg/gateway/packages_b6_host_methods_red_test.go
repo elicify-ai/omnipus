@@ -280,3 +280,87 @@ func TestB6HostDeleteCredentials(t *testing.T) {
 		})
 	}
 }
+
+// Oracle HC:42-47; B4:193,264,585-605; CA 106:395-398: query reference names,
+// including non-MCP consumers, never stored membership or resolved values.
+func TestB6HostCredentialInUse(t *testing.T) {
+	const ref = "host_reference_name"
+	for _, row := range []struct {
+		name   string
+		oracle string
+		set    func(*config.Config)
+		stored bool
+		want   bool
+	}{
+		{"provider", "B4:264 / CA 106:396 provider refs", func(cfg *config.Config) {
+			cfg.Providers = []*config.ModelConfig{{Provider: "host-provider", Model: "host-model", APIKeyRef: ref}}
+		}, false, true},
+		{"channel", "B4:597-600 / CA 106:396 channel refs", func(cfg *config.Config) {
+			cfg.Channels = map[string]config.ChannelInstanceConfig{"host-channel": {Type: "telegram", Enabled: true, TokenRef: ref}}
+		}, false, true},
+		{"mailbox", "B4:597-600 / CA 106:396 mailbox refs", func(cfg *config.Config) {
+			cfg.Mailboxes = config.MailboxesConfig{"host-agent": {"host-workspace": {Enabled: true, WorkspaceID: "host-workspace", PasswordRef: ref}}}
+		}, false, true},
+		{"voice_elevenlabs", "B4:602-605 / CA 106:398 voice via nonChannelRefsFor", func(cfg *config.Config) {
+			cfg.Voice.ElevenLabsAPIKeyRef = ref
+		}, false, true},
+		{"voice_groq", "B4:602-605 / CA 106:398 voice via nonChannelRefsFor", func(cfg *config.Config) {
+			cfg.Voice.GroqAPIKeyRef = ref
+		}, false, true},
+		{"web_search", "B4:602-605 / CA 106:398 web search via nonChannelRefsFor", func(cfg *config.Config) {
+			cfg.Tools.Web.Brave.Enabled = true
+			cfg.Tools.Web.Brave.APIKeyRef = ref
+		}, false, true},
+		{"marketplace_auth_token", "B4:602-605 / CA 106:396 nonChannelRefsFor", func(cfg *config.Config) {
+			cfg.Tools.Skills.Marketplaces = []config.MarketplaceConfig{{Name: "host-market", Type: config.MarketplaceTypeClawHub, Enabled: true, AuthTokenRef: ref}}
+		}, false, true},
+		{"marketplace_token", "B4:602-605 / CA 106:396 nonChannelRefsFor", func(cfg *config.Config) {
+			cfg.Tools.Skills.Marketplaces = []config.MarketplaceConfig{{Name: "host-market", Type: config.MarketplaceTypeGitHub, Enabled: true, TokenRef: ref}}
+		}, false, true},
+		{"mcp_env_ref", "CA 106:396 every MCP EnvRefs value", func(cfg *config.Config) {
+			cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"host-server": {Enabled: true, Type: "stdio", EnvRefs: map[string]string{"TOKEN": ref}}}
+		}, false, true},
+		{"mcp_header_ref", "CA 106:396 every MCP HeaderRefs value", func(cfg *config.Config) {
+			cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"host-server": {Enabled: true, Type: "http", HeaderRefs: map[string]string{"Authorization": ref}}}
+		}, false, true},
+		{"trimmed_reference_name", "CA 106:396 trimmed names", func(cfg *config.Config) {
+			cfg.Voice.GroqAPIKeyRef = "  " + ref + "  "
+		}, false, true},
+		{"unreferenced_and_not_stored", "HC:42-47 / B4:264 exact false control", func(*config.Config) {}, false, false},
+		{"stored_but_unreferenced", "HC:42-47 / B4:264 references, not store membership", func(*config.Config) {}, true, false},
+		{"literal_env_value_is_not_a_reference", "CA 106:397 literal Env values excluded", func(cfg *config.Config) {
+			cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"host-server": {Type: "stdio", Env: map[string]string{"TOKEN": ref}}}
+		}, false, false},
+		{"literal_header_value_is_not_a_reference", "CA 106:397 literal Headers values excluded", func(cfg *config.Config) {
+			cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"host-server": {Type: "http", Headers: map[string]string{"Authorization": ref}}}
+		}, false, false},
+		{"other_reference_name_is_not_a_match", "HC:42-47 name equality, not prefix matching", func(cfg *config.Config) {
+			cfg.Voice.GroqAPIKeyRef = ref + "_other"
+		}, false, false},
+		{"env_variable_name_is_not_the_ref_value", "CA 106:396 EnvRefs values, not keys", func(cfg *config.Config) {
+			cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"host-server": {Type: "stdio", EnvRefs: map[string]string{ref: "other-reference"}}}
+		}, false, false},
+		{"header_name_is_not_the_ref_value", "CA 106:396 HeaderRefs values, not keys", func(cfg *config.Config) {
+			cfg.Tools.MCP.Servers = map[string]config.MCPServerConfig{"host-server": {Type: "http", HeaderRefs: map[string]string{ref: "other-reference"}}}
+		}, false, false},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newB6LiveHostFixture(t)
+			row.set(f.api.agentLoop.GetConfig())
+			storedNames := []string{"host_fixture_control"}
+			if row.stored {
+				require.NoError(t, f.api.credStore.Set(ref, "synthetic-unreferenced-value")) // HC:42-47: a stored-only name must still answer false.
+				storedNames = append(storedNames, ref)
+			}
+			before, err := f.api.credStore.List()
+			require.NoError(t, err)                       // HC:44-45: inspect names only to prove the no-value fixture.
+			require.ElementsMatch(t, storedNames, before) // HC:44-45: true rows reference a name with no stored value; stored-only row is a separate false control.
+			f.api.credStore.Close()
+			_, lockedErr := f.api.credStore.Get(ref)
+			require.ErrorIs(t, lockedErr, credentials.ErrStoreLocked) // HC:44-45: demonstrate that resolving any value is impossible in this real store.
+			used, err := f.host.CredentialInUse(ref)
+			assert.NoError(t, err, "oracle %s", row.oracle)          // HC:42-47: reference-only query succeeds without decrypting a value.
+			assert.Equal(t, row.want, used, "oracle %s", row.oracle) // HC:42-47 / row oracle: exact referenced/unreferenced result, not a no-error-only check.
+		})
+	}
+}
