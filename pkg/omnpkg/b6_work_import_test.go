@@ -134,6 +134,19 @@ func wiDoneMentions(done []string, rel string) bool {
 	return false
 }
 
+// wiUndoLoop keeps the real collector boundary and saves through JSON like the
+// journal; the kind remains real and only the Host storage is a test fixture.
+func wiUndoLoop(t *testing.T, h *fakeHost, k omnpkg.ItemKind, it omnpkg.JournalItem) *omnpkg.ImportLoop {
+	t.Helper()
+	return omnpkg.NewImportLoop(h, []omnpkg.ItemKind{k}, nil, []omnpkg.JournalItem{it}, func(items []omnpkg.JournalItem) error {
+		raw, err := json.Marshal(items)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(h.Home(), "authorM-undo-items.json"), raw, 0o600)
+	})
+}
+
 // D6-10, B6W-12: a new workspace's work files are planned as add in phase 10
 // with the owner's minted target, an Identity for temp names and a safe
 // receipt-log name; the row counts the files.
@@ -399,7 +412,12 @@ func TestB6WorkFilesWrite_OtherWriterDuringImportKeepsTheirs(t *testing.T) {
 				assert.Equal(t, theirs, got, "%s is never replaced", rel)
 				assert.False(t, wiDoneMentions(wiDone(t, h, it), rel), "%s is never recorded", rel)
 			}
-			require.NoError(t, k.Undo(context.Background(), h, it))
+			loop := wiUndoLoop(t, h, k, it)
+			require.Empty(t, loop.Undo(context.Background(), undoAll))
+			require.Equal(t, []string{
+				"unverified_addition:workspace:src1/work/b.md",
+				"unverified_addition:workspace:src1/work/c.md",
+			}, loop.UnverifiedAdditions(), "ruling 123: competitor paths use the owner form")
 			_, ok := wiRead(t, h.Home(), "s1", "a.md")
 			assert.False(t, ok, "the import's own file is removed")
 			for _, rel := range []string{"b.md", "c.md"} {
@@ -454,7 +472,10 @@ func TestB6WorkFilesUndo_RemovesOnlyDoneEntries(t *testing.T) {
 			require.NoError(t, k.Write(context.Background(), h, &it, p))
 			wiPut(t, h.Home(), "s1", "notes/later.md", "person's later file")
 
-			require.NoError(t, k.Undo(context.Background(), h, it))
+			loop := wiUndoLoop(t, h, k, it)
+			require.Empty(t, loop.Undo(context.Background(), undoAll))
+			require.Empty(t, loop.UnverifiedAdditions(),
+				"the competitor existed before Plan: no create was attempted, so there is no unproven addition")
 			got, ok := wiRead(t, h.Home(), "s1", "notes/b.md")
 			require.True(t, ok, "never removed")
 			assert.Equal(t, otherBytes, got)
@@ -472,7 +493,9 @@ func TestB6WorkFilesUndo_RemovesOnlyDoneEntries(t *testing.T) {
 			assert.Equal(t, omnpkg.ItemStateUndone, last.State)
 
 			// Idempotent (W6).
-			require.NoError(t, k.Undo(context.Background(), h, last))
+			restarted := wiUndoLoop(t, h, k, loop.Items()[0])
+			require.Empty(t, restarted.Undo(context.Background(), undoAll), "W6: undo remains idempotent through the loop")
+			require.Equal(t, loop.UnverifiedAdditions(), restarted.UnverifiedAdditions(), "the kept listing survives")
 		})
 	}
 }
@@ -495,13 +518,24 @@ func TestB6WorkFilesUndo_UnrecordedBatchKeptAndReported(t *testing.T) {
 	require.Error(t, k.Write(context.Background(), h, &it, p))
 	h.RunCtx.Private = priv
 
-	require.NoError(t, k.Undo(context.Background(), h, it))
+	loop := wiUndoLoop(t, h, k, it)
+	require.Empty(t, loop.Undo(context.Background(), undoAll))
+	require.Equal(t, []string{
+		"unverified_addition:workspace:src1/work/u1.md",
+		"unverified_addition:workspace:src1/work/u2.md",
+	}, loop.UnverifiedAdditions(), "ruling 123: exact owner-form entries, no content")
 	for _, rel := range []string{"u1.md", "u2.md"} {
 		_, ok := wiRead(t, h.Home(), "s1", rel)
 		assert.True(t, ok, "%s is kept: no done entry proves it is the import's", rel)
 	}
-	last := h.Checkpoints[len(h.Checkpoints)-1]
-	assert.ElementsMatch(t, []string{"u1.md", "u2.md"}, last.Pending, "reported as unverified additions by name")
+	raw, err := os.ReadFile(filepath.Join(h.Home(), "authorM-undo-items.json"))
+	require.NoError(t, err)
+	var saved []omnpkg.JournalItem
+	require.NoError(t, json.Unmarshal(raw, &saved))
+	require.Len(t, saved, 1)
+	assert.ElementsMatch(t, []string{"u1.md", "u2.md"}, saved[0].Unverified,
+		"reported as unverified additions by name in the collector's persisted field (ruling 123)")
+	assert.Equal(t, omnpkg.ItemStateUndone, saved[0].State, "unverified additions do not make the undo incomplete")
 }
 
 // chunkFailPrivate fails Create for names with failPrefix.
