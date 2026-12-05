@@ -206,3 +206,28 @@ func TestB6HostReconcileMCP(t *testing.T) {
 		assert.Empty(t, registry.All())                        // B4:246: all of this isolated server's tools evicted.
 	})
 }
+
+// Oracle HC:37-38; B4:106 (F15); CA 103:377: list stored names, never values; no ordering promise.
+func TestB6HostCredentialNames(t *testing.T) {
+	t.Run("returns_complete_name_set_without_values", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		for name, value := range map[string]string{"host_zulu": "synthetic-zulu-value", "host_alpha": "synthetic-alpha-value"} {
+			require.NoError(t, f.api.credStore.Set(name, value)) // HC:37-38: real encrypted-store inputs, not fake Host answers.
+		}
+		names, err := f.host.CredentialNames()
+		assert.NoError(t, err)                                                                      // HC:37-38: successful enumeration, not not_built.
+		assert.ElementsMatch(t, []string{"host_fixture_control", "host_zulu", "host_alpha"}, names) // HC:37-38: exact complete names, order unspecified.
+		raw, marshalErr := json.Marshal(names)
+		require.NoError(t, marshalErr) // HC:37-38: inspect the actual returned carrier for value leakage.
+		for _, value := range []string{"synthetic-control-value", "synthetic-zulu-value", "synthetic-alpha-value"} {
+			assert.NotContains(t, string(raw), value) // HC:37: no synthetic credential value may appear in the result.
+		}
+	})
+	t.Run("empty_store_has_no_names", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		require.NoError(t, f.api.credStore.Delete("host_fixture_control")) // HC:37-38: a real persisted empty store, not an absent fixture.
+		names, err := f.host.CredentialNames()
+		assert.NoError(t, err)                     // HC:37-38: an empty name set is still a successful list.
+		assert.ElementsMatch(t, []string{}, names) // HC:37-38: exact empty set, without inventing nil-vs-empty wire shape.
+	})
+}
