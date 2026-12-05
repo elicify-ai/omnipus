@@ -20,6 +20,13 @@ const MaskReplacement = "[redacted]"
 
 const maskReplacement = MaskReplacement
 
+// sharedFilterMarker is the marker the shared credential filter
+// (pkg/config/security.go::sensitiveReplacementPairs) writes in place of a
+// registered value. Text that passed that filter before reaching the
+// notification masker carries it; MaskSecretTextOrFailure shows it as
+// maskReplacement (notifications spec §15.1, CA ruling 2026-12-05).
+const sharedFilterMarker = "[FILTERED]"
+
 // maskValueSet is the registered-credential set MaskSecretText reads for its
 // M1 (exact value) and M2 (value split by whitespace) rules. pkg/config
 // publishes it next to the log replacer (SetSensitiveMaskValues), from the
@@ -121,7 +128,8 @@ var (
 //	M5 partial echoes anchored on a known key prefix;
 //	M6 runs of 24 or more [A-Za-z0-9_-] characters mixing letters and digits.
 //
-// Every match becomes "[redacted]". The known limit (D82) is deliberate: a short
+// Every match becomes "[redacted]". Last, the shared credential filter's
+// "[FILTERED]" marker is shown as "[redacted]" too. The known limit (D82) is deliberate: a short
 // fragment with no known prefix and fewer than 24 characters is kept as
 // written, because it cannot be told apart from ordinary text.
 //
@@ -184,6 +192,7 @@ func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 		}
 		return run
 	})
+	s = strings.ReplaceAll(s, sharedFilterMarker, maskReplacement)
 	return s, nil
 }
 

@@ -1453,6 +1453,7 @@ When masking fails (panic, invalid UTF-8 that cannot be repaired), the text is *
 - **M3, `Basic`.** The word after `Basic` is masked when it reads as a credential: it decodes from base64 to printable text containing `:` (a user:password pair), or it contains a digit, `+`, `/` or `=`, or it mixes in an upper-case letter after its first character. Ordinary words ("Basic settings", "Basic Plan") are kept. A whole `Authorization` / `Proxy-Authorization` header value is masked regardless.
 - **Mask before shortening.** A producer that shortens, quotes or reshapes external text (task and plan titles, goal text, approval commands) masks the whole text first, then shortens it; the router masks the final title and body again.
 - **Failure.** When masking fails, the text is dropped and the title uses the no-quote form (`Task failed`, never `Task "" failed`). One ERROR is logged with the entry kind, the id of what it is about (approval, task, plan or goal) and the panic type and stack, never the text (`MaskSecretTextOrFailure`).
+- **2026-12-05, shared filter marker (CA ruling 448b450, U1L-28).** The notification masker (`pkg/logger::MaskSecretTextOrFailure`) maps the shared credential filter's `[FILTERED]` token to `[redacted]`, as an exact-token replace after M1–M6. Text such as a goal text that passed the shared filter (`pkg/config/security.go`) before reaching the masker therefore shows `[redacted]` in a notification. The shared filter itself, logs, chat, tool results and audit keep `[FILTERED]`.
 
 ### 15.2 Recipient file names (round-1 MAJ-007)
 
