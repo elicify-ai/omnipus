@@ -267,7 +267,8 @@ func (h *nativeSkillHarness) unattended(t *testing.T, agentID string, loads bool
 func (h *nativeSkillHarness) combined(t *testing.T, entry *approvalEntry) {
 	t.Helper()
 	snap := h.handler.pendingApprovalSnapshot(entry)
-	assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny"}, snap.OfferedActions)
+	// Q1 ruling (2026-11-22, spec line 3447): cancel is listed whenever the card shows Cancel.
+	assert.Equal(t, []string{"approve_version", "approve_version_allow_for", "deny", "cancel"}, snap.OfferedActions)
 	assert.Equal(t, []string{"1h", "3h", "1d"}, snap.AllowDurations)
 	require.NotNil(t, snap.Skill, "C-9 real skill facts, not a seeded entry")
 	revision, err := skills.NewSkillWriter(filepath.Join(h.api.homePath, "skills")).SkillRevision("notes-helper")
