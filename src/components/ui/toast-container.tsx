@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from 'react'
+import type { CSSProperties, RefObject } from 'react'
 import { X, CheckCircle, Warning, WarningCircle } from '@phosphor-icons/react'
 import { useUiStore } from '@/store/ui'
 import { useSessionStore } from '@/store/session'
@@ -6,6 +8,99 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { NotificationPopups } from '@/components/notifications/NotificationPopups'
 
+/** Viewport inset of the host (Tailwind bottom-4 / right-4 / left-4). */
+const EDGE = 16
+/** The host's normal width cap (Tailwind max-w-sm). */
+const STACK_WIDTH = 384
+/** Narrowest stack still readable beside a dialog (Tailwind w-64). */
+const MIN_SIDE_WIDTH = 256
+/** Open dialog-like surfaces: Radix dialog, sheet, alert dialog, popover. */
+const OPEN_SURFACES = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+
+/** Where the host sits. `default` is the plain bottom-right corner. */
+type Placement =
+  | { kind: 'default' }
+  | { kind: 'side'; side: 'left' | 'right'; width: number }
+  | { kind: 'under' }
+
+function overlaps(a: DOMRect, b: { left: number; right: number; top: number; bottom: number }) {
+  return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+}
+
+/** #1604 L1 UAT: the stack must never cover an open dialog's own controls
+ * (two sticky failure pop-ups sat over the event editor's Cancel, and a
+ * mouse or touch press landed on the pop-up). While an open dialog-like
+ * surface overlaps the stack's corner, the stack moves beside it — right,
+ * else left, narrowed to the free room — so it stays readable and
+ * dismissable. With no room beside it (a phone-width sheet or dialog), the
+ * stack drops under the dialog layer until the dialog closes. A showing
+ * legacy toast keeps the stack on top in that case: #1639 requires a
+ * refused save inside an open editor to stay visible. */
+function computePlacement(host: HTMLElement | null, toastShowing: boolean): Placement {
+  if (!host) return { kind: 'default' }
+  const height = host.offsetHeight
+  if (height === 0) return { kind: 'default' }
+  const vw = document.documentElement.clientWidth
+  const vh = document.documentElement.clientHeight
+  const narrow = vw < 480
+  const right = vw - EDGE
+  const left = narrow ? EDGE : Math.max(EDGE, right - STACK_WIDTH)
+  const corner = { left, right, top: vh - EDGE - height, bottom: vh - EDGE }
+
+  const surfaces = Array.from(document.querySelectorAll<HTMLElement>(OPEN_SURFACES))
+    .filter((el) => !host.contains(el))
+    .map((el) => el.getBoundingClientRect())
+    .filter((rect) => rect.width > 0 && rect.height > 0)
+  if (!surfaces.some((rect) => overlaps(rect, corner))) return { kind: 'default' }
+
+  const freeRight = vw - Math.max(...surfaces.map((rect) => rect.right)) - 2 * EDGE
+  if (freeRight >= MIN_SIDE_WIDTH) return { kind: 'side', side: 'right', width: Math.min(STACK_WIDTH, freeRight) }
+  const freeLeft = Math.min(...surfaces.map((rect) => rect.left)) - 2 * EDGE
+  if (freeLeft >= MIN_SIDE_WIDTH) return { kind: 'side', side: 'left', width: Math.min(STACK_WIDTH, freeLeft) }
+  return toastShowing ? { kind: 'default' } : { kind: 'under' }
+}
+
+function samePlacement(a: Placement, b: Placement) {
+  if (a.kind !== b.kind) return false
+  if (a.kind === 'side' && b.kind === 'side') return a.side === b.side && a.width === b.width
+  return true
+}
+
+/** Re-measures when a dialog opens, closes or finishes sliding in, when the
+ * window resizes, and when the stack itself changes size. */
+function useClearOfOpenDialogs(hostRef: RefObject<HTMLDivElement | null>, toastShowing: boolean): Placement {
+  const [placement, setPlacement] = useState<Placement>({ kind: 'default' })
+  useEffect(() => {
+    let frame = 0
+    const measure = () => {
+      frame = 0
+      const next = computePlacement(hostRef.current, toastShowing)
+      setPlacement((current) => (samePlacement(current, next) ? current : next))
+    }
+    const schedule = () => {
+      if (frame === 0) frame = requestAnimationFrame(measure)
+    }
+    const observer = new MutationObserver(schedule)
+    observer.observe(document.body, { childList: true })
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-state'], subtree: true })
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(schedule)
+    if (hostRef.current) resize?.observe(hostRef.current)
+    window.addEventListener('resize', schedule)
+    document.addEventListener('animationend', schedule, true)
+    document.addEventListener('transitionend', schedule, true)
+    schedule()
+    return () => {
+      if (frame !== 0) cancelAnimationFrame(frame)
+      observer.disconnect()
+      resize?.disconnect()
+      window.removeEventListener('resize', schedule)
+      document.removeEventListener('animationend', schedule, true)
+      document.removeEventListener('transitionend', schedule, true)
+    }
+  }, [hostRef, toastShowing])
+  return placement
+}
+
 // The bottom-right host for legacy toasts and, since notifications #1604, the
 // §10.1 notification pop-ups (NotificationPopups), which are always mounted so
 // a pop-up arriving while no toast shows is not missed.
@@ -13,9 +108,23 @@ export function ToastContainer() {
   const { toasts, removeToast } = useUiStore()
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const visibleToasts = toasts.filter(toast => !toast.sessionId || toast.sessionId === activeSessionId)
+  const hostRef = useRef<HTMLDivElement>(null)
+  const placement = useClearOfOpenDialogs(hostRef, visibleToasts.length > 0)
+  const sideStyle: CSSProperties | undefined = placement.kind === 'side' ? { maxWidth: placement.width } : undefined
 
   return (
-    <div className="fixed bottom-4 right-4 z-[100] flex flex-col gap-[var(--space-2)] max-w-sm w-full pointer-events-none max-[479px]:left-4 max-[479px]:max-w-none max-[479px]:w-auto">
+    <div
+      ref={hostRef}
+      data-placement={placement.kind === 'side' ? `side-${placement.side}` : placement.kind}
+      style={sideStyle}
+      className={cn(
+        'fixed bottom-4 flex flex-col gap-[var(--space-2)] max-w-sm w-full pointer-events-none',
+        placement.kind === 'under' ? 'z-40' : 'z-[100]',
+        placement.kind === 'side'
+          ? placement.side === 'left' ? 'left-4' : 'right-4'
+          : 'right-4 max-[479px]:left-4 max-[479px]:max-w-none max-[479px]:w-auto',
+      )}
+    >
       {visibleToasts.map((toast) => {
         return (
         <div
