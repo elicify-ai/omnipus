@@ -30,6 +30,7 @@ import type { PackageImportList, PackageImportPreview, PackageImportResult, Pack
 import { listPackageImports, undoPackageImport } from '@/lib/api/packages'
 import { EarlierImportsBox } from '../EarlierImportsBox'
 import { ImportConfirmStep } from '../ImportConfirmStep'
+import { ImportFileStep } from '../ImportFileStep'
 import { ImportResultWithUndo } from '../ImportResultUndo'
 import { clearImportRecord, writeImportRecord } from '../importRecord'
 
@@ -397,5 +398,108 @@ it('[CA81 addendum/FR-029] unknown-code apply answer (403 reauth_required) shows
   expect(screen.getByText(serverError, { exact: true }).closest('[role="alert"]'), 'FR-028: the displayed error is an alert').not.toBeNull()
   expectNoPasswordOrReauth()
   expect(onApplied).toHaveBeenCalledTimes(0)
+  expectNoReauthHeader(sent)
+})
+
+// Oracle: CA ruling 128, spec-b1-page-one-agent.md UI text row and test 18
+// (coordination commit 0957e5fe). No code/text in the HTTP body means no known
+// outcome, not a lost connection and not a reason to ask for a password.
+it('[CA128] a bodyless unknown-code 403 keeps apply_sent and shows the status then the outcome-unknown warning without reauth or replay', async () => {
+  const { readImportRecord } = await import('../importRecord')
+  const firstSentence = 'Omnipus answered with an error it did not explain (status 403).'
+  const secondSentence = 'The import may have finished: check the workspace Team before importing again.'
+  const answer = heldAnswer()
+  let phaseAtDispatch: string | undefined
+  const sent = network((request) => {
+    if (request.path === '/api/v1/workspaces?status=active') return json([WORKSPACE])
+    if (request.method === 'POST' && request.path === `${IMPORT_PATH}/apply`) {
+      phaseAtDispatch = readImportRecord()?.phase
+      return answer.promise
+    }
+    // A readback that gives no outcome must not turn this answer into a result.
+    if (request.method === 'GET' && request.path === IMPORT_PATH) return new Response(null, { status: 503 })
+    throw new Error(`Unexpected request: ${request.method} ${request.path}`)
+  })
+  const applyPosts = () => sent.filter(({ method, path }) => method === 'POST' && path === `${IMPORT_PATH}/apply`)
+  const onApplied = vi.fn()
+  writeImportRecord({ staging_id: STAGING_ID, phase: 'previewed' })
+  await show(<ImportConfirmStep stagingId={STAGING_ID} preview={preview('new')} onApplied={onApplied} onBack={vi.fn()} />)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled())
+  expect(applyPosts()).toHaveLength(0)
+  expect(readImportRecord()?.phase, 'positive control: a real previewed record exists').toBe('previewed')
+  expectNoPasswordOrReauth()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+  await waitFor(() => expect(applyPosts()).toHaveLength(1))
+  expect(phaseAtDispatch, 'FR-025a: apply_sent is recorded before the POST leaves').toBe('apply_sent')
+  expect(applyPosts().map(({ body }) => JSON.parse(String(body)))).toEqual([
+    { mode: 'new', workspace_id: WORKSPACE.id, plan_digest: DIGESTS.new },
+  ])
+  expectNoPasswordOrReauth()
+  expectNoReauthHeader(sent)
+
+  await act(async () => { answer.resolve(new Response(null, { status: 403 })) })
+  // Assert the complete specified sentences without imposing a paragraph layout.
+  await waitFor(() => expect(document.body.textContent, 'CA128: an answered bodyless 403 shows the exact status sentence').toContain(firstSentence))
+  const text = document.body.textContent ?? ''
+  expect(text, 'CA128: the outcome warning is unchanged').toContain(secondSentence)
+  expect(text.indexOf(secondSentence), 'CA128: the status sentence precedes the outcome warning').toBeGreaterThan(text.indexOf(firstSentence))
+  expect(text).not.toContain('The connection dropped before Omnipus answered')
+  expect(text).not.toMatch(/password|re[\s-]?auth|type it again/i)
+  expect(screen.getByRole('button', { name: 'Open Team' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Start over' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(readImportRecord()?.phase, 'CA128: an unknown answer cannot reset the record').toBe('apply_sent')
+  expect(onApplied).toHaveBeenCalledTimes(0)
+  expect(applyPosts(), 'CA128: exactly one apply, never automatically re-sent').toHaveLength(1)
+  expect(sent.filter(({ method }) => method !== 'GET').map(({ method, path }) => [method, path])).toEqual([
+    ['POST', `${IMPORT_PATH}/apply`],
+  ])
+  expectNoPasswordOrReauth()
+  expectNoReauthHeader(sent)
+})
+
+it('[CA128] a bodyless unknown-code 503 on upload shows only the status sentence and no import-outcome claim', async () => {
+  const { readImportRecord } = await import('../importRecord')
+  const firstSentence = 'Omnipus answered with an error it did not explain (status 503).'
+  const answer = heldAnswer()
+  const sent = network((request) => {
+    if (request.method === 'POST' && request.path === '/api/v1/packages/import') return answer.promise
+    throw new Error(`Unexpected request: ${request.method} ${request.path}`)
+  })
+  const onUploaded = vi.fn()
+  await show(<ImportFileStep onUploaded={onUploaded} />)
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')
+  expect(input, 'positive control: the real File step renders its input before dispatch').not.toBeNull()
+  const file = new File(['bundle-fixture'], 'unknown-answer.omnpkg', { type: 'application/octet-stream' })
+  expect(sent).toHaveLength(0)
+  expectNoPasswordOrReauth()
+
+  await act(async () => { fireEvent.change(input!, { target: { files: [file] } }) })
+  await waitFor(() => expect(sent.map(({ method, path }) => [method, path])).toEqual([
+    ['POST', '/api/v1/packages/import'],
+  ]))
+  expectNoPasswordOrReauth()
+  expect(onUploaded).toHaveBeenCalledTimes(0)
+
+  await act(async () => { answer.resolve(new Response(null, { status: 503 })) })
+  await waitFor(() => expect(screen.queryByRole('alert')?.textContent ?? null, 'CA128: upload shows exactly the first sentence, with status 503').toBe(firstSentence))
+  expect(screen.getByRole('alert')).toBeVisible()
+  expect(screen.queryAllByRole('alert')).toHaveLength(1)
+  expect(document.body.textContent).not.toContain('The import may have finished')
+  expect(document.body.textContent).not.toContain('The connection dropped before Omnipus answered')
+  expect(screen.queryByRole('button', { name: 'Open Team' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Start over' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Choose a bundle file' })).toBeEnabled()
+  expect(readImportRecord()).toBeNull()
+  expect(onUploaded).toHaveBeenCalledTimes(0)
+  expect(sent.map(({ method, path }) => [method, path]), 'CA128: the upload is sent once, not retried').toEqual([
+    ['POST', '/api/v1/packages/import'],
+  ])
+  expectNoPasswordOrReauth()
   expectNoReauthHeader(sent)
 })
