@@ -105,6 +105,10 @@ formula text; Excel shows their results." The picture of every later sheet
 says: "Calculation stopped early at row N of “Sheet” to keep the preview
 quick, so formulas on this sheet that the file saved no result for show their
 formula text too; Excel shows their results."
+When the workbook has any formula, the result also adds one line, with or
+without pictures: `values as last saved, not recalculated`. The results are
+the ones saved in the file, and the file does not show whether they are out of
+date.
 For a Word file without stored page breaks the pages are cut at page
 proportions, and the result says the page breaks are approximate.
 

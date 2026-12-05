@@ -228,6 +228,8 @@ func (t *PreviewDocumentTool) Execute(ctx context.Context, args map[string]any) 
 	if err != nil {
 		return ErrorResult(previewPrefix + err.Error())
 	}
+	// Excel: the stored-values line on both result paths (#2054 Q5).
+	preview.AddXlsxStaleNote(res, filepath.Base(path), data)
 	auditPath := path
 	if resolved, realErr := src.handle.RealPath(); realErr == nil {
 		auditPath = resolved
