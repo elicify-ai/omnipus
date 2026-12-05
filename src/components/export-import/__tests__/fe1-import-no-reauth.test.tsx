@@ -317,3 +317,77 @@ describe('Import never asks for a password or calls reAuth', () => {
     }])).toThrow(/CA64: no X-Reauth-Token/)
   })
 })
+
+// Oracle: CA 81 addendum, coordination commit 5d1be131, plus
+// export-import-b1-spec.md FR-029 / UI text map and FR-024 / FR-025a
+// (R2-MIN-001): an unknown apply answer shows the server error, is never
+// replayed, and keeps apply_sent. 403 reauth_required is the example, not a
+// special password workflow. This supersedes the apply-side OPEN comment
+// above without changing any baseline line. The injected Undo outcome stays
+// OPEN: the addendum does not prescribe that screen's outcome/state.
+it('[CA81 addendum/FR-029] unknown-code apply answer (403 reauth_required) shows server text without reauth or retry and keeps apply_sent', async () => {
+  const { readImportRecord } = await import('../importRecord')
+  const answer = heldAnswer()
+  // Deliberately neutral and unique: FR-029 requires the response's exact
+  // error value, not any local password/refusal message.
+  const serverError = 'The import could not be completed. Reference: server-canary-81.'
+  let phaseAtDispatch: string | undefined
+  const sent = network((request) => {
+    if (request.path === '/api/v1/workspaces?status=active') return json([WORKSPACE])
+    if (request.path === `${IMPORT_PATH}/preview`) return json(preview('replace'))
+    if (request.path === `${IMPORT_PATH}/apply`) {
+      phaseAtDispatch = readImportRecord()?.phase
+      return answer.promise
+    }
+    throw new Error(`Unexpected request: ${request.method} ${request.path}`)
+  })
+  const applyPosts = () => sent.filter(({ method, path }) => method === 'POST' && path === `${IMPORT_PATH}/apply`)
+  const onApplied = vi.fn()
+  writeImportRecord({ staging_id: STAGING_ID, phase: 'previewed' })
+  await show(<ImportConfirmStep stagingId={STAGING_ID} preview={preview('new')} onApplied={onApplied} onBack={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('radio', { name: /Replace/ }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Import', exact: true })).toBeEnabled())
+  expect(screen.queryByText(serverError)).toBeNull()
+  expect(applyPosts()).toHaveLength(0)
+  expect(readImportRecord()?.phase, 'positive control: a real previewed record exists').toBe('previewed')
+  expectNoPasswordOrReauth()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Import', exact: true }))
+  await waitFor(() => expect(applyPosts()).toHaveLength(1))
+  expect(phaseAtDispatch, 'FR-025a: apply_sent is recorded before the POST leaves').toBe('apply_sent')
+  expect(readImportRecord()?.phase).toBe('apply_sent')
+  expect(applyPosts().map(({ body }) => JSON.parse(String(body)))).toEqual([
+    { mode: 'replace', workspace_id: WORKSPACE.id, plan_digest: DIGESTS.replace },
+  ])
+  expect(onApplied).toHaveBeenCalledTimes(0)
+  expectNoPasswordOrReauth()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expectNoReauthHeader(sent)
+
+  await act(async () => {
+    answer.resolve(new Response(JSON.stringify({ code: 'reauth_required', error: serverError }), {
+      status: 403, headers: { 'Content-Type': 'application/json' },
+    }))
+  })
+  // The exact server canary and retained record are the settlement oracle;
+  // the existing Replace warning cannot satisfy this positive control.
+  await waitFor(() => expect({
+    errorText: screen.queryByText(serverError, { exact: true })?.textContent ?? null,
+    reauthText: screen.queryAllByText(/password|re[\s-]?auth|type it again/i).map((node) => node.textContent),
+    dialogs: screen.queryAllByRole('dialog').length,
+    alertdialogs: screen.queryAllByRole('alertdialog').length,
+    passwordFields: document.querySelectorAll('input[type="password"], input[autocomplete="current-password"], [data-testid="reauth-password-input"]').length,
+    reAuthCalls: [reauth.barrel.mock.calls.length, reauth.source.mock.calls.length],
+    applyPosts: applyPosts().length,
+    recordPhase: readImportRecord()?.phase,
+  }, 'CA81/FR-029: unknown code shows the server text without reauth/replay and preserves apply_sent').toEqual({
+    errorText: serverError, reauthText: [], dialogs: 0, alertdialogs: 0,
+    passwordFields: 0, reAuthCalls: [0, 0], applyPosts: 1, recordPhase: 'apply_sent',
+  }))
+  expect(screen.getByText(serverError, { exact: true })).toBeVisible()
+  expect(screen.getByText(serverError, { exact: true }).closest('[role="alert"]'), 'FR-028: the displayed error is an alert').not.toBeNull()
+  expectNoPasswordOrReauth()
+  expect(onApplied).toHaveBeenCalledTimes(0)
+  expectNoReauthHeader(sent)
+})
