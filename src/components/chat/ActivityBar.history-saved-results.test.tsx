@@ -20,7 +20,7 @@
 // useRunningActivity reads it, and the real ActivityBar renders the pill.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as React from 'react'
-import { act, render, renderHook, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Message } from '@/lib/api/generated/openapi-types'
 import { useChatStore } from '@/store/chat'
@@ -182,7 +182,7 @@ function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
 }
 
-async function reload(rows: readonly unknown[]) {
+async function reload(rows: readonly unknown[], expectedLaunchResult: unknown = LAUNCH.tool_calls[0].result) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(input instanceof Request ? input.url : String(input), 'http://localhost')
     if (url.pathname !== `/api/v1/sessions/${encodeURIComponent(SID)}/messages`) throw new Error(`unexpected request ${url.pathname}`)
@@ -190,7 +190,7 @@ async function reload(rows: readonly unknown[]) {
   }))
   await act(async () => { await useChatStore.getState().loadLatestHistory(SID) })
   const calls = useChatStore.getState().messages.flatMap((message) => message.tool_calls ?? [])
-  expect(calls.find((call) => call.id === LAUNCH.id)?.result, 'instrument: the reload put the saved { text } launch result into the active chat').toEqual(LAUNCH.tool_calls[0].result)
+  expect(calls.find((call) => call.id === LAUNCH.id)?.result, 'instrument: the reload put the saved { text } launch result into the active chat').toEqual(expectedLaunchResult)
 }
 
 function activity() {
@@ -255,6 +255,56 @@ describe('#2059 round 9 -- Activity keeps a background command after a reload', 
       useChatStore.setState({ messages: [], toolCalls: { a: bare(LAUNCH), b: bare(POLL_RUNNING), c: bare(POLL_TIMED_OUT) } as never })
     })
     expect(bashRows(activity().recentlyFinished)).toEqual([{ key: 'b732eade', command: COMMAND, status: 'error' }])
+  })
+})
+
+// P6 F-c: this fixture is constructed from the saved launch above, with
+// D4 T4's real-start field. Its expected age comes only from DECISION-fc.md:
+// browser time T minus server start (T−300 seconds) is five minutes.
+describe('ActivityBar — F-c elapsed time after saved-history reload', () => {
+  beforeEach(() => {
+    // Freeze the clock, but leave dialog/focus scheduling real. No timer
+    // advance should be needed for the elapsed time to be right on arrival.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-05T12:00:00.000Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('shows five minutes immediately after reloading a saved running launch, not a zero restart', async () => {
+    const elapsedSeconds = 5 * 60 // D4 T4: 300 seconds, not the containing message's timestamp.
+    const command = 'sleep 600'
+    const savedLaunch = {
+      ...LAUNCH,
+      tool_calls: [{
+        ...LAUNCH.tool_calls[0],
+        parameters: { ...LAUNCH.tool_calls[0].parameters, command },
+        result: { text: JSON.stringify({ sessionId: 'b732eade', startedAt: Date.now() / 1000 - elapsedSeconds, status: 'running' }) },
+      }],
+    }
+    await reload([REQUEST, TURN_START, savedLaunch], savedLaunch.tool_calls[0].result)
+    const client = makeClient()
+    const view = render(<QueryClientProvider client={client}><ActivityBar /></QueryClientProvider>)
+    try {
+      const pill = screen.getByTestId('activity-pill-commands')
+      expect(pill).toHaveTextContent('1 background command')
+      fireEvent.click(pill)
+      const row = screen.getByTestId('activity-row')
+      expect(row).toHaveAttribute('data-status', 'running')
+      expect(within(row).getByText(command)).toBeInTheDocument()
+
+      // Read the actual rendered duration, not hook data or a mocked
+      // ActivityPanel. Convert the visible unit arithmetically so the
+      // expected value does not come from the duration formatter's code.
+      const label = within(row).getByText(/^\d+(?:\.\d+)?(?:ms|s)$/).textContent!
+      const displayedSeconds = label.endsWith('ms') ? Number(label.slice(0, -2)) / 1000 : Number(label.slice(0, -1))
+      expect(displayedSeconds, `D4 T4: saved startedAt must show five minutes on arrival; rendered ${label}`).toBe(elapsedSeconds)
+    } finally {
+      view.unmount()
+      client.clear()
+    }
   })
 })
 
