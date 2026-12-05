@@ -546,8 +546,11 @@ func TestExportPlanHandler_RequestValidation(t *testing.T) {
 	t.Run("review scopes accept everything and roots; invalid requests remain 400", func(t *testing.T) {
 		t.Run("unknown scope has selection code and reason", func(t *testing.T) {
 			api := packageAPI(t)
-			er := requirePackageStatus(t, callPackagePlanCreate(t, api, `{"scope":"not_a_scope"}`), http.StatusBadRequest, "export_selection_invalid")
-			require.NotEmpty(t, packageDetail(er, "reason"), "CA ruling 126: details.reason is required")
+			b1SeedMainWriter(t, api, specSourceID, "Writer")
+			// CA ruling 129: unknown scope is a field shape error, not a selection refusal.
+			er := requirePackageStatus(t, callPackagePlanCreate(t, api, `{"scope":"not_a_scope","agent_ids":["`+specSourceID+`"]}`), http.StatusBadRequest, "")
+			require.Equal(t, "scope", packageErrField(er), "unknown scope names the exact invalid field")
+			require.NotEqual(t, "export_selection_invalid", packageErrCode(er), "shape errors must not carry the selection refusal code")
 		})
 		t.Run("unknown property and non-JSON remain 400", func(t *testing.T) {
 			api := packageAPI(t)
