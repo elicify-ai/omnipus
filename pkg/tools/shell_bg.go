@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/programs"
@@ -301,9 +302,10 @@ func (t *ExecTool) runBackground(
 		}
 	}()
 
-	resp := ExecResponse{
-		SessionID: sessionID,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
 		Status:    string(StatusRunning),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -496,10 +498,11 @@ func (t *ExecTool) executePoll(ctx context.Context, args map[string]any) *ToolRe
 		return errResult
 	}
 
-	resp := ExecResponse{
-		SessionID: sessionID,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
 		Status:    session.GetStatus(),
-		ExitCode:  session.GetExitCode(),
+		ExitCode:  nilInt(session.GetExitCode()),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -520,10 +523,11 @@ func (t *ExecTool) executeRead(ctx context.Context, args map[string]any) *ToolRe
 
 	output := session.Read()
 
-	resp := ExecResponse{
-		SessionID: sessionID,
-		Output:    output,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
+		Output:    nilString(output),
 		Status:    session.GetStatus(),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -573,10 +577,11 @@ func (t *ExecTool) executeKill(ctx context.Context, args map[string]any) *ToolRe
 
 func (t *ExecTool) sessionActionResult(sessionID string, session *ProcessSession) *ToolResult {
 	status := session.GetStatus()
-	resp := ExecResponse{
-		SessionID: sessionID,
+	resp := generated.BashSessionResult{
+		SessionId: sessionID,
 		Status:    status,
-		ExitCode:  session.GetExitCode(),
+		ExitCode:  nilInt(session.GetExitCode()),
+		StartedAt: &session.StartTime,
 	}
 	data, marshalErr := json.Marshal(resp)
 	if marshalErr != nil {
@@ -588,6 +593,25 @@ func (t *ExecTool) sessionActionResult(sessionID string, session *ProcessSession
 		ForUser: fmt.Sprintf("Session %s %s", sessionID, status),
 		IsError: marshalErr != nil,
 	}
+}
+
+// nilInt and nilString keep the historic omitempty bytes of the old
+// ExecResponse wire shape on generated.BashSessionResult (DECISION-fc.md D2):
+// exit code 0 (running, or a clean exit) and empty drained output stay absent
+// from the JSON, exactly as the previous struct's omitempty tags omitted them,
+// so existing decoders see the same keys as before plus startedAt.
+func nilInt(v int) *int {
+	if v == 0 {
+		return nil
+	}
+	return &v
+}
+
+func nilString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 // startGodFloorChild starts a GOD MODE background child under the floor

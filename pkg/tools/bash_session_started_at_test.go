@@ -66,11 +66,16 @@ func TestBash_BackgroundActionsPreserveStartedAt(t *testing.T) {
 	timer := time.NewTimer(time.Until(time.Unix(after+1, 0)))
 	<-timer.C
 
-	outputs := []struct {
+	outputs := make([]struct {
 		action string
 		result *ToolResult
 		status string
-	}{{"dispatch", dispatch, "running"}}
+	}, 0, 4)
+	outputs = append(outputs, struct {
+		action string
+		result *ToolResult
+		status string
+	}{"dispatch", dispatch, "running"})
 	for _, action := range []string{"poll", "read", "kill"} {
 		result := tool.Execute(ctx, map[string]any{"action": action, "session_id": sessionID})
 		status := "running"
