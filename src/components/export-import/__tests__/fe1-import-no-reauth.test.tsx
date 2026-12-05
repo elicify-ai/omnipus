@@ -401,10 +401,10 @@ it('[CA81 addendum/FR-029] unknown-code apply answer (403 reauth_required) shows
   expectNoReauthHeader(sent)
 })
 
-// Oracle: CA ruling 128, spec-b1-page-one-agent.md UI text row and test 18
-// (coordination commit 0957e5fe). No code/text in the HTTP body means no known
-// outcome, not a lost connection and not a reason to ask for a password.
-it('[CA128] a bodyless unknown-code 403 keeps apply_sent and shows the status then the outcome-unknown warning without reauth or replay', async () => {
+// Oracle: CA rulings 128/132, spec-b1-page-one-agent.md UI text row and test 18.
+// An unrecognised code with no server text means no known outcome; no-code
+// answers instead keep the existing Unknown class (CA132).
+it('[CA128/132] an unknown-code 403 with no error text keeps apply_sent and shows the status then the outcome-unknown warning without reauth or replay', async () => {
   const { readImportRecord } = await import('../importRecord')
   const firstSentence = 'Omnipus answered with an error it did not explain (status 403).'
   const secondSentence = 'The import may have finished: check the workspace Team before importing again.'
@@ -438,9 +438,9 @@ it('[CA128] a bodyless unknown-code 403 keeps apply_sent and shows the status th
   expectNoPasswordOrReauth()
   expectNoReauthHeader(sent)
 
-  await act(async () => { answer.resolve(new Response(null, { status: 403 })) })
+  await act(async () => { answer.resolve(new Response(JSON.stringify({ code: 'not_a_known_code' }), { status: 403, headers: { 'Content-Type': 'application/json' } })) })
   // Assert the complete specified sentences without imposing a paragraph layout.
-  await waitFor(() => expect(document.body.textContent, 'CA128: an answered bodyless 403 shows the exact status sentence').toContain(firstSentence))
+  await waitFor(() => expect(document.body.textContent, 'CA128/132: an unknown-code 403 without error text shows the exact status sentence').toContain(firstSentence))
   const text = document.body.textContent ?? ''
   expect(text, 'CA128: the outcome warning is unchanged').toContain(secondSentence)
   expect(text.indexOf(secondSentence), 'CA128: the status sentence precedes the outcome warning').toBeGreaterThan(text.indexOf(firstSentence))
@@ -463,7 +463,7 @@ it('[CA128] a bodyless unknown-code 403 keeps apply_sent and shows the status th
   expectNoReauthHeader(sent)
 })
 
-it('[CA128] a bodyless unknown-code 503 on upload shows only the status sentence and no import-outcome claim', async () => {
+it('[CA128/132] an unknown-code 503 with empty error text on upload shows only the status sentence and no import-outcome claim', async () => {
   const { readImportRecord } = await import('../importRecord')
   const firstSentence = 'Omnipus answered with an error it did not explain (status 503).'
   const answer = heldAnswer()
@@ -486,7 +486,7 @@ it('[CA128] a bodyless unknown-code 503 on upload shows only the status sentence
   expectNoPasswordOrReauth()
   expect(onUploaded).toHaveBeenCalledTimes(0)
 
-  await act(async () => { answer.resolve(new Response(null, { status: 503 })) })
+  await act(async () => { answer.resolve(new Response(JSON.stringify({ code: 'not_a_known_code', error: '' }), { status: 503, headers: { 'Content-Type': 'application/json' } })) })
   await waitFor(() => expect(screen.queryByRole('alert')?.textContent ?? null, 'CA128: upload shows exactly the first sentence, with status 503').toBe(firstSentence))
   expect(screen.getByRole('alert')).toBeVisible()
   expect(screen.queryAllByRole('alert')).toHaveLength(1)
