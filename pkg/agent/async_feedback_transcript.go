@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/programs"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -23,9 +24,15 @@ import (
 // feedback error notice (persistAsyncToolErrorNotice, S-73). It is written
 // even when the live publish failed, so the result is not lost. A write
 // failure is counted and logged.
-func persistAsyncToolFeedback(ts *turnState, toolCallID, content string, isError bool) {
+//
+// It returns the persisted entry and whether the write succeeded, so the
+// caller can push the SAME entry live (emitAsyncFeedbackChatNotice). The
+// caller must persist first, publish second (#823 BE-DESIGN.md §4.3): a
+// snapshot or reload taken after the live frame always finds the row the
+// frame carried.
+func persistAsyncToolFeedback(ts *turnState, toolCallID, content string, isError bool) (session.TranscriptEntry, bool) {
 	if ts == nil || ts.transcriptStore == nil || ts.transcriptSessionID == "" || content == "" {
-		return
+		return session.TranscriptEntry{}, false
 	}
 	now := time.Now().UTC()
 	status := ""
@@ -50,5 +57,68 @@ func persistAsyncToolFeedback(ts *turnState, toolCallID, content string, isError
 				"tool_call_id": toolCallID,
 				"error":        err.Error(),
 			})
+		return session.TranscriptEntry{}, false
 	}
+	return entry, true
+}
+
+// emitAsyncFeedbackChatNotice pushes a just-persisted async tool feedback
+// entry to a live tab as the exact replay_message system row a reload
+// renders (P6 visual-audit follow-up F-b, #2059). Before this, the "Background
+// session … finished" line reached the transcript only: the webchat outbound
+// fallback (webchatChannel.Send) drops a late completion on a stale
+// streamed flag from the originating turn, and its non-stale fallback
+// delivers assistant-style TokenFrame text — never the system row — so the
+// gray line appeared only after a page reload.
+//
+// The wire shape is the EXISTING replay_message frame (Hard Constraint #8:
+// no new frame or field). The transport is the existing ErrorPayload.ChatNotice
+// event: the gateway's hubError publishes a well-formed notice — role
+// "system", non-empty id, same session — exactly once through the session
+// hub (websocket_forward_hub.go), the same transport reportAsyncNotifyFailure
+// already uses for its post-turn not-woken warning. The frame mirrors
+// replay.go::buildEntryMessage's field selection (Id, Timestamp, AgentId,
+// TurnId, each only when set), so the live row and the reloaded row are one
+// message to the SPA's by-id dedup.
+//
+// Call only from the feedback branch handleAsyncResult already admitted
+// (BoundaryAsyncToolFeedback allowed): the event inherits that decision and
+// never adds a second audience path.
+func emitAsyncFeedbackChatNotice(al *AgentLoop, ts *turnState, entry session.TranscriptEntry) {
+	if al == nil || ts == nil || entry.ID == "" || ts.transcriptSessionID == "" {
+		return
+	}
+	frame := generated.ReplayMessageFrame{
+		Type:      string(generated.WsFrameTypeReplayMessage),
+		SessionId: ts.transcriptSessionID,
+		Role:      entry.Role,
+		Content:   entry.Content,
+		Id:        &entry.ID,
+	}
+	if !entry.Timestamp.IsZero() {
+		stamp := entry.Timestamp.UTC().Format(time.RFC3339Nano)
+		frame.Timestamp = &stamp
+	}
+	if entry.AgentID != "" {
+		agentID := entry.AgentID
+		frame.AgentId = &agentID
+	}
+	if entry.TurnID != "" {
+		turnID := entry.TurnID
+		frame.TurnId = &turnID
+	}
+	al.emitEvent(
+		EventKindError,
+		EventMeta{
+			AgentID:    entry.AgentID,
+			Source:     "async_tool_feedback",
+			SessionKey: ts.transcriptSessionID,
+		},
+		ErrorPayload{
+			Stage:      "async_tool_feedback",
+			Message:    entry.Content,
+			SessionID:  ts.transcriptSessionID,
+			ChatNotice: &frame,
+		},
+	)
 }

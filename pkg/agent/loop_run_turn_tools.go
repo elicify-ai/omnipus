@@ -1340,7 +1340,12 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 			if cfg := ex.rx.rr.rq.ri.rf.rt.al.GetConfig(); cfg != nil {
 				persisted = cfg.FilterSensitiveData(persisted)
 			}
-			persistAsyncToolFeedback(ts, toolCallID, persisted, result.IsError)
+			// F-b (#2059 follow-up): persist FIRST, then push the same entry
+			// live — see emitAsyncFeedbackChatNotice (#823 BE-DESIGN.md §4.3:
+			// a snapshot taken after the frame always finds the row it carried).
+			if entry, written := persistAsyncToolFeedback(ts, toolCallID, persisted, result.IsError); written {
+				emitAsyncFeedbackChatNotice(ex.rx.rr.rq.ri.rf.rt.al, ts, entry)
+			}
 		}
 	}
 
