@@ -153,6 +153,9 @@ func TestPackageGetReadback_UnfinishedUndoNotExpired(t *testing.T) {
 			if journalState == omnpkg.JournalRollingBack {
 				require.Equal(t, gen.PackageImportStateStateApplying, state.State, "state schema: an undo in progress is applying")
 			}
+			if journalState == omnpkg.JournalRollbackIncomplete { // CA ruling 112
+				require.Equal(t, gen.PackageImportStateStateApplying, state.State, "CA ruling 112: interrupted Undo reads as applying") // CA ruling 112
+			} // CA ruling 112
 			requireGetReadbackNoUndoUntil(t, got, state)
 			require.Equal(t, before, fileBytes(t, f.journalPath()), "readback does not resume or complete the unfinished undo")
 			require.Equal(t, image, string(fileBytes(t, private)))
