@@ -145,12 +145,14 @@ func appendWriteRecord(t *testing.T, path string, rec WriteRecord) {
 	if err != nil {
 		t.Fatalf("child start: open the write log: %v", err)
 	}
-	defer file.Close()
 	if _, err := file.Write(append(line, '\n')); err != nil {
 		t.Fatalf("child start: append to the write log: %v", err)
 	}
 	if err := file.Sync(); err != nil {
 		t.Fatalf("child start: sync the write log: %v", err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatalf("child start: close the write log: %v", err)
 	}
 }
 
