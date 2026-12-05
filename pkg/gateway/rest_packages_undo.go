@@ -250,7 +250,7 @@ func (a *restAPI) handlePackageImportUndo(w http.ResponseWriter, r *http.Request
 	}
 	// W7: the decisions are durable with rolling_back before anything is
 	// removed. When that write fails nothing was removed.
-	if err := u.writeJournal(omnpkg.JournalRollingBack, nil); err != nil {
+	if err := u.writeIntent(); err != nil {
 		u.answerNotStarted(w, err)
 		return
 	}
@@ -424,6 +424,20 @@ func (u *packageUndoRun) writeJournal(state omnpkg.JournalState, marks omnpkg.Un
 	return omnpkg.WriteJournal(u.dir, j)
 }
 
+// writeIntent is W7's rolling_back write with the decisions, retried once
+// when it fails (D8-15). No reverse step runs before it succeeded.
+func (u *packageUndoRun) writeIntent() error {
+	err := u.writeJournal(omnpkg.JournalRollingBack, nil)
+	if err == nil {
+		return nil
+	}
+	slog.Warn("packages: rolling_back journal of an undo not written; retrying once", "staging_id", u.id, "error", err)
+	if again := u.writeJournal(omnpkg.JournalRollingBack, nil); again != nil {
+		return errors.Join(err, again)
+	}
+	return nil
+}
+
 // act is the act pass, newest first: the kind items through the engine,
 // then the agents in reverse manifest order. A failed mark or checkpoint
 // write stops it (rollback_incomplete).
@@ -561,7 +575,7 @@ func (u *packageUndoRun) rows() (removed []gen.PackageItemRow, kept []packageKep
 		seen[it.Ref] = true
 		_, src, _ := strings.Cut(it.Ref, ":")
 		if it.State == omnpkg.ItemStateKept {
-			kept = append(kept, packageKeptRow{ref: it.Ref, kind: it.Kind, name: it.Target, reason: it.KeptReason,
+			kept = append(kept, packageKeptRow{ref: it.Ref, kind: it.Kind, name: it.Target, target: it.Target, reason: it.KeptReason,
 				holds: u.heldBy(it.Ref)})
 			continue
 		}
@@ -575,7 +589,7 @@ func (u *packageUndoRun) rows() (removed []gen.PackageItemRow, kept []packageKep
 	for _, g := range u.agents {
 		if g.kept != "" {
 			kept = append(kept, packageKeptRow{ref: g.ref(), kind: omnpkg.ElementTypeAgent, name: g.base.Name,
-				reason: g.kept, holds: g.holds})
+				target: g.base.NewID, reason: g.kept, holds: g.holds})
 		}
 	}
 	if removed == nil {
@@ -585,7 +599,7 @@ func (u *packageUndoRun) rows() (removed []gen.PackageItemRow, kept []packageKep
 }
 
 // packageKeptRow is one kept item before it is put on the wire (internal).
-type packageKeptRow struct{ ref, kind, name, reason, holds string }
+type packageKeptRow struct{ ref, kind, name, target, reason, holds string }
 
 // answer writes the journal, the private folder, the audit entry and the
 // answer of an undo that ran.
@@ -620,6 +634,10 @@ func (u *packageUndoRun) answer(w http.ResponseWriter) {
 		if k.holds != "" {
 			holds := k.holds
 			res.KeptItems[i].Holds = &holds
+		}
+		if k.target != "" {
+			target := k.target
+			res.KeptItems[i].TargetId = &target
 		}
 	}
 	if len(u.warnings) > 0 {
@@ -656,30 +674,40 @@ func (u *packageUndoRun) answerIncomplete(w http.ResponseWriter, removed []gen.P
 	if u.failedRef != "" {
 		details.FailedRef = &u.failedRef
 	}
+	if u.stopped {
+		// A failed mark or checkpoint write stopped the act pass before the
+		// next removal: start-up recovery continues the undo (U2a step 2).
+		deferred := true
+		details.Deferred = &deferred
+	}
 	out := packageUndoneDetails(details)
 	out["removed_items"] = removed
 	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), out)
 }
 
-// answerNotStarted answers a failed rolling_back write: nothing was removed.
-// When the journal on disk already says rolling_back (the rename happened,
-// the sync failed) start-up recovery finishes the undo (L-R, deferred).
+// answerNotStarted answers a rolling_back write that failed twice: nothing
+// was removed (D8-15). The journal as it was read is written back, so the
+// person can press Undo again; when even that fails and the journal on disk
+// says rolling_back, start-up recovery finishes the undo (L-R, deferred).
 func (u *packageUndoRun) answerNotStarted(w http.ResponseWriter, err error) {
 	u.close()
 	slog.Error("packages: rolling_back journal of an undo not written", "staging_id", u.id, "error", err)
-	if j, rerr := omnpkg.ReadJournal(u.dir); rerr == nil && j.State == omnpkg.JournalRollingBack {
-		u.audit("rollback_incomplete", nil, nil, map[string]string{"deferred": "true"})
-		deferred := true
-		writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete),
-			packageUndoneDetails(gen.PackageImportUndoneDetails{StagingId: u.id, Deferred: &deferred}))
-		return
+	details := gen.PackageImportUndoneDetails{StagingId: u.id}
+	extra := map[string]string{"intent": "not_written"}
+	if rerr := omnpkg.WriteJournal(u.dir, u.j); rerr != nil {
+		slog.Error("packages: put the journal back after a failed undo intent", "staging_id", u.id, "error", rerr)
+		if j, jerr := omnpkg.ReadJournal(u.dir); jerr == nil && j.State == omnpkg.JournalRollingBack {
+			deferred := true
+			details.Deferred, extra = &deferred, map[string]string{"deferred": "true"}
+		}
 	}
-	u.refuse(w, err)
+	u.audit("rollback_incomplete", nil, nil, extra)
+	writePackageError(w, packageErr(omnpkg.CodeImportRollbackIncomplete), packageUndoneDetails(details))
 }
 
 // refuse answers an undo that changed nothing, with its audit entry.
 func (u *packageUndoRun) refuse(w http.ResponseWriter, err error) {
-	u.audit("refused", nil, nil, map[string]string{"reason": packageAuditReason(err)})
+	u.audit("refused", nil, nil, map[string]string{"code": packageAuditReason(err)})
 	writePackageErr(w, "undo", err)
 }
 
