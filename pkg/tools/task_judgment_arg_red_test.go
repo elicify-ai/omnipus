@@ -132,6 +132,112 @@ func TestTaskCreate_CriterionJudgment_KindMismatch_RefusedWithTheConflict(t *tes
 		"the refusal must explain the conflict, not misreport judgment as an unknown property (the seen P4 alert)")
 }
 
+// TestTaskCreate_CriterionJudgment_AllContractValues_AcceptedAndKept pins
+// EVERY contract enum value end to end (CHECK finding F1: the pack pinned
+// only `artifact` plus one negative, and the mutant M2a renaming
+// `quantitative` survived it). Oracle:
+// contracts/components/schemas/AcceptanceCriterionInput.yaml — judgment is a
+// closed enum of boolean, quantitative, artifact, OPTIONAL at authoring
+// time; prose accepts any of the three (the server infers it only when
+// omitted). Each value must pass the create_task schema and be kept by the
+// stored criterion.
+func TestTaskCreate_CriterionJudgment_AllContractValues_AcceptedAndKept(t *testing.T) {
+	for _, judgment := range []string{"boolean", "quantitative", "artifact"} {
+		t.Run(judgment, func(t *testing.T) {
+			f := newT8CreateFixture(t)
+			args := judgmentCreateArgs(judgment)
+			require.NoError(t, validateToolArgs(f.tool.Parameters(), args),
+				"judgment %q is in the contract enum — the schema must accept it (AcceptanceCriterionInput.yaml)", judgment)
+			res := f.tool.Execute(WithWorkspaceID(WithAgentID(context.Background(), "jim"), "ws-1"), args)
+			require.False(t, res.IsError, "create_task refused judgment %q: %s", judgment, res.ForLLM)
+			var out struct {
+				TaskID string `json:"task_id"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(res.ForLLM), &out))
+			got, err := f.store.Get(out.TaskID)
+			require.NoError(t, err)
+			require.Len(t, got.Criteria, 1)
+			assert.Equal(t, task.JudgmentKind(judgment), got.Criteria[0].Judgment,
+				"the stored criterion keeps the author's explicit judgment %q (ADR-080 D-TYPES)", judgment)
+		})
+	}
+}
+
+// TestTaskCreate_TaskUpdate_CriterionJudgment_EnumListEqualsTheContract pins
+// the exact enum LIST at all four criteria/dod item schemas (CHECK finding
+// F1: a value rename inside the enum must not survive). Oracle:
+// contracts/components/schemas/AcceptanceCriterionInput.yaml — the enum is
+// exactly, in order, boolean, quantitative, artifact. The tool schema's
+// advertised list must equal it, list for list, at every site the tool
+// advertises a criterion judgment (create_task and update_task, criteria and
+// dod).
+func TestTaskCreate_TaskUpdate_CriterionJudgment_EnumListEqualsTheContract(t *testing.T) {
+	contractEnum := []string{"boolean", "quantitative", "artifact"} // AcceptanceCriterionInput.yaml enum, in file order
+	updateStore, _ := parityStorePair(t)
+	updateTool := NewTaskUpdateTool(updateStore)
+	sites := []struct {
+		name   string
+		params map[string]any
+		path   []string
+	}{
+		{"create_task criteria", (&TaskCreateTool{}).Parameters(), []string{"criteria"}},
+		{"create_task dod", (&TaskCreateTool{}).Parameters(), []string{"dod"}},
+		{"update_task criteria", updateTool.Parameters(), []string{"criteria"}},
+		{"update_task dod", updateTool.Parameters(), []string{"dod"}},
+	}
+	for _, site := range sites {
+		t.Run(site.name, func(t *testing.T) {
+			// CriterionItemsSchema descends params.properties.<array>.items —
+			// the canonical navigation used by criteria_behavior_adr074_test.go.
+			itemsSchema := criterionItemsSchema(t, site.params, site.path...)
+			itemProps, ok := itemsSchema["properties"].(map[string]any)
+			require.True(t, ok, "%s items advertise properties", site.name)
+			judgment, ok := itemProps["judgment"].(map[string]any)
+			require.True(t, ok, "%s item schema advertises judgment (AcceptanceCriterionInput.yaml)", site.name)
+			enumRaw, ok := judgment["enum"].([]string)
+			require.True(t, ok, "the judgment enum is a []string list, got %T", judgment["enum"])
+			assert.Equal(t, contractEnum, enumRaw,
+				"%s judgment enum must equal the contract enum list exactly, in the contract's order (CHECK F1: a renamed value must not survive)", site.name)
+		})
+	}
+}
+
+// TestTaskUpdate_CriterionJudgment_EndToEnd_KeptAndInvalidRefused is CHECK
+// finding F3: update_task's judgment was covered only through the parity
+// mapping test, with no end-to-end update. Oracle:
+// contracts/components/schemas/AcceptanceCriterionInput.yaml (judgment enum;
+// an explicit judgment is kept; a value outside the enum is a 400) — the
+// same contract the create side pins, applied through a real update_task
+// call against a real store.
+func TestTaskUpdate_CriterionJudgment_EndToEnd_KeptAndInvalidRefused(t *testing.T) {
+	t.Run("a criterion updated with a judgment keeps it", func(t *testing.T) {
+		store, _ := parityStorePair(t)
+		tk := parityTask(t, store, "agent-a", "agent-a", "ws-a", task.StatusInbox, false)
+		tool := NewTaskUpdateTool(store)
+		res := t8BudgetExecute(t, tool, map[string]any{"task_id": tk.ID, "criteria": []any{
+			map[string]any{"kind": "prose", "text": "the migration report exists", "judgment": "quantitative"},
+		}})
+		require.False(t, res.IsError, "update_task refused: %s", res.ForLLM)
+		got, err := store.Get(tk.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Criteria, 1)
+		assert.Equal(t, task.JudgmentQuantitative, got.Criteria[0].Judgment,
+			"the stored criterion keeps the author's explicit judgment (ADR-080 D-TYPES; AcceptanceCriterionInput.yaml)")
+	})
+	t.Run("a judgment value outside the enum is refused with a clear reason", func(t *testing.T) {
+		store, _ := parityStorePair(t)
+		tk := parityTask(t, store, "agent-a", "agent-a", "ws-a", task.StatusInbox, false)
+		tool := NewTaskUpdateTool(store)
+		res := t8BudgetExecute(t, tool, map[string]any{"task_id": tk.ID, "criteria": []any{
+			map[string]any{"kind": "prose", "text": "the work is verified", "judgment": "vibes"},
+		}})
+		require.True(t, res.IsError, "judgment \"vibes\" is outside the contract enum — want a refusal, got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "vibes", "the clear refusal names the offending value")
+		assert.NotContains(t, res.ForLLM, "unexpected property",
+			"the refusal must explain the judgment, not misreport it as an unknown property (the seen P4 alert)")
+	})
+}
+
 // TestTaskCreate_CriterionWithoutJudgment_StillAccepted is the control: the
 // contract keeps judgment OPTIONAL at authoring time — a criterion omitting
 // it stays accepted, and the store backfills prose's default boolean. A fix
