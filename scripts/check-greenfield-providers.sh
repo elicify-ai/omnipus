@@ -280,6 +280,17 @@ GENERIC_EXEMPT_LINES = {
     },
 }
 
+# Occurrence cap (founder Q2 A 5 Dec: ONE exact sanctioned call site —
+# Sonnet check G-M1b): entries here are allowed EXACTLY ONCE in their file;
+# a second occurrence, identical text included, is a violation again.
+# Lines not listed here keep the unlimited GENERIC_EXEMPT_LINES semantics,
+# unchanged.
+GENERIC_EXEMPT_LINE_ONCE = {
+    'pkg/config/migration.go': {
+        'if len(StripRetiredToolLoadingKeys(doc)) == 0 {',
+    },
+}
+
 
 def strip_comments(src: str) -> str:
     """Blank out // and /* */ comments, preserving line structure.
@@ -354,11 +365,17 @@ def main() -> int:
                 in_catalog = os.path.normpath(path).startswith(CATALOG_PREFIX)
                 rel = os.path.normpath(path).replace(os.sep, '/')
                 exempt_lines = GENERIC_EXEMPT_LINES.get(rel)
+                once_lines = GENERIC_EXEMPT_LINE_ONCE.get(rel) or {}
+                once_seen = {}
                 for lineno, line in enumerate(strip_comments(src).splitlines(), 1):
                     if not PATTERN.search(line):
                         continue
                     stripped = line.strip()
                     if exempt_lines is not None and stripped in exempt_lines:
+                        if stripped in once_lines:
+                            once_seen[stripped] = once_seen.get(stripped, 0) + 1
+                            if once_seen[stripped] > 1:
+                                print('%s:%d: %s — occurs %d times; the row allows exactly 1 (GENERIC_EXEMPT_LINE_ONCE)' % (path, lineno, stripped, once_seen[stripped]))
                         continue
                     probe = line
                     if in_catalog:

@@ -120,6 +120,10 @@ type conversionExemption struct {
 	reason string
 	idents []string
 	lits   []string
+	// onceIdents are idents also listed in idents that the ruling sanctions at
+	// EXACTLY ONE occurrence in the site file; a second occurrence is
+	// machinery again (founder Q2 A 5 Dec: one exact call site).
+	onceIdents []string
 }
 
 // conversionExemptSites are the ONLY files allowed to carry the Skills & Tools
@@ -146,8 +150,9 @@ var conversionExemptSites = map[string]conversionExemption{
 		idents: []string{"StripRetiredToolLoadingKeys", "removeRetiredToolLoadingLeaves"},
 	},
 	"config/migration.go": {
-		reason: "the row 3 load-time drop's single sanctioned call site, CA ruling A addendum 5 Dec (retired config keys, coordination edd74eb): StripRetiredToolLoadingKeys(doc) drops the retired section from the in-memory config at load, config.json untouched",
-		idents: []string{"StripRetiredToolLoadingKeys"},
+		reason:     "the row 3 load-time drop's single sanctioned call site, CA ruling A addendum 5 Dec (retired config keys, coordination edd74eb): StripRetiredToolLoadingKeys(doc) drops the retired section from the in-memory config at load, config.json untouched",
+		idents:     []string{"StripRetiredToolLoadingKeys"},
+		onceIdents: []string{"StripRetiredToolLoadingKeys"},
 	},
 }
 
@@ -197,6 +202,7 @@ func collectGreenfieldHits(t *testing.T, roots []string) []greenfieldHit {
 			// that actually declares such a function-local type, and only for
 			// the bare identifier `Alias`.
 			jsonIdiom := declaresFuncLocalJSONAliasType(file)
+			onceSeen := map[string]int{}
 
 			ast.Inspect(file, func(n ast.Node) bool {
 				switch v := n.(type) {
@@ -211,6 +217,16 @@ func collectGreenfieldHits(t *testing.T, roots []string) []greenfieldHit {
 						return true
 					}
 					if conversionExemptIdent(root, rel, v.Name) {
+						if conversionExemptOnceIdent(root, rel, v.Name) {
+							onceSeen[v.Name]++
+							if onceSeen[v.Name] > 1 {
+								hits = append(hits, greenfieldHit{
+									pos:  rel + ":" + posLine(fset, v.Pos()),
+									kind: "identifier",
+									text: v.Name + " — once-only sanctioned token, second or later occurrence",
+								})
+							}
+						}
 						return true
 					}
 					hits = append(hits, greenfieldHit{
@@ -448,6 +464,23 @@ func conversionExemptIdent(root, rel, name string) bool {
 	return false
 }
 
+// conversionExemptOnceIdent reports whether name is declared exactly-once in
+// the site's row (founder Q2 A 5 Dec: ONE exact sanctioned call site). The
+// single occurrence stays absorbed by conversionExemptIdent; every occurrence
+// past the first is machinery again and is reported by collectGreenfieldHits.
+func conversionExemptOnceIdent(root, rel, name string) bool {
+	row, ok := conversionExemptSites[greenfieldSiteKey(root, rel)]
+	if !ok {
+		return false
+	}
+	for _, tok := range row.onceIdents {
+		if tok == name {
+			return true
+		}
+	}
+	return false
+}
+
 // conversionExemptLiteral is the §8d literal half: exact byte-for-byte match
 // of a listed literal in a listed file — never token-scoped, so a literal
 // that ADDS a banned word to the sanctioned sentence is still machinery.
@@ -629,6 +662,7 @@ func dropAtLoad(doc map[string]any) map[string]any {
 		t.Fatalf("the sanctioned §8d tokens alone must scan clean end to end, got %d hits: %v", len(hits), hits)
 	}
 
+	cleanSrc := src
 	src += `
 var providerRetiredShim = true
 `
@@ -638,6 +672,22 @@ var providerRetiredShim = true
 	hits := collectGreenfieldHits(t, []string{root})
 	if len(hits) != 1 || hits[0].text != "providerRetiredShim" {
 		t.Fatalf("one added banned token in an exempt file must still trip the guard end to end, got %d hits: %v", len(hits), hits)
+	}
+
+	src = cleanSrc + `
+func dropAtLoadAgain(doc map[string]any) map[string]any {
+	if len(StripRetiredToolLoadingKeys(doc)) == 0 {
+		return doc
+	}
+	return doc
+}
+`
+	if err := os.WriteFile(filepath.Join(root, "migration.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hits = collectGreenfieldHits(t, []string{root})
+	if len(hits) != 1 || !strings.HasPrefix(hits[0].text, "StripRetiredToolLoadingKeys") {
+		t.Fatalf("a SECOND call of the once-only sanctioned token must trip the guard even with identical line text — founder Q2 A allows exactly one occurrence, got %d hits: %v", len(hits), hits)
 	}
 }
 
