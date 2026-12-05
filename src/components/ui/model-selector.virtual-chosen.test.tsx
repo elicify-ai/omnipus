@@ -86,7 +86,11 @@ beforeEach(() => {
   restore.push(() => { Element.prototype.scrollTo = beforeScrollTo })
 })
 
-afterEach(() => {
+afterEach(async () => {
+  // virtual-core's 150 ms isScrollingResetDelay debounce is not cleared by
+  // its scroll-listener cleanup. Let it finish inside act while jsdom exists;
+  // 200 ms covers that default before this file's environment is torn down.
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 200)))
   cleanup()
   while (restore.length) restore.pop()!()
   vi.unstubAllGlobals()
