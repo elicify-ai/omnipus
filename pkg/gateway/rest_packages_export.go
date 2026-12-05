@@ -124,18 +124,34 @@ type packageExportSource struct {
 }
 
 func (s *packageExportSource) AgentRecord(id string) ([]byte, error) {
-	if err := agentstore.ValidateAgentID(id); err != nil {
-		return nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
-	}
-	agent, err := agentstore.New(s.a.homePath).Get(id)
-	if errors.Is(err, entity.ErrNotFound) {
-		return nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
-	}
+	name, rec, err := packageAgentRecordAt(s.a.homePath, id)
 	if err != nil {
 		return nil, err
 	}
-	s.names = append(s.names, agent.Name)
-	return json.Marshal(agent)
+	s.names = append(s.names, name)
+	return rec, nil
+}
+
+// packageAgentRecordAt is the export rule for an agent's stored record under
+// the data directory home, with no running api (CA ruling 115 item 4): a bad
+// or unknown ID is agent_not_found; any other store error is returned as is.
+// It returns the agent's name and its record as JSON.
+func packageAgentRecordAt(home, id string) (name string, record []byte, err error) {
+	if agentstore.ValidateAgentID(id) != nil {
+		return "", nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
+	}
+	agent, err := agentstore.New(home).Get(id)
+	if errors.Is(err, entity.ErrNotFound) {
+		return "", nil, packageErr(packageCodeAgentNotFound, "agent_id", id)
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	record, err = json.Marshal(agent)
+	if err != nil {
+		return "", nil, err
+	}
+	return agent.Name, record, nil
 }
 
 // CaptureAgent runs read under the agent's entity lock
@@ -187,11 +203,22 @@ func (s *packageExportSource) AgentHomeDir(id string) (string, error) {
 // shipped core ID, or a live roster entry of type core or system. Built-in
 // agents are never exported (chief ruling 4).
 func (s *packageExportSource) IsCoreAgent(id string) bool {
+	return packageIsCoreAgentIn(s.a.agentLoop.GetConfig(), id)
+}
+
+// packageIsCoreAgentIn is the one export rule for built-in, system and
+// shipped agents, over a config with no running api (CA ruling 115 item 4):
+// the request method and the boot Host both call it. A nil cfg counts only
+// the shipped core, subagent-tier and system ID checks.
+func packageIsCoreAgentIn(cfg *config.Config, id string) bool {
 	cid := coreagent.CoreAgentID(id)
 	if coreagent.IsCoreAgent(id) || coreagent.IsSubagentTierID(cid) || coreagent.IsSystemAgentID(cid) {
 		return true
 	}
-	for _, ac := range s.a.agentLoop.GetConfig().Agents.List {
+	if cfg == nil {
+		return false
+	}
+	for _, ac := range cfg.Agents.List {
 		if ac.ID == id {
 			return ac.Locked || ac.Type == config.AgentTypeCore || ac.Type == config.AgentTypeSystem
 		}
