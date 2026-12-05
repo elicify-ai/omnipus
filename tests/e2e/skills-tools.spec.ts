@@ -25,6 +25,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, type Locator, type Page } from '@playwright/test'
+import { measureFr070TouchTargets } from './helpers/fr070-touch-targets'
 import * as wire from '../../src/lib/api/generated/schemas'
 import type { McpServerUpdate, PermissionSettingsPatch, SessionCreateRequest, SkillInstallRequest } from '../../src/lib/api/generated/openapi-types'
 import {
@@ -362,11 +363,7 @@ test('S-68 390x844 every tab has card lines, all visible controls meet 44x44, no
         await expect(row.getByText('Permission', { exact: true })).toBeVisible()
         await expect(row.getByText('What the model sees', { exact: true })).toBeVisible()
       }
-      const measurements = await page.locator('main').evaluate((main) => {
-        const controls = Array.from(main.querySelectorAll<HTMLElement>('button, input:not([type=hidden]), select, textarea, a[href], [role=tab], [role=switch], [role=radio], [role=combobox]'))
-          .filter((el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden')
-        return controls.map((el) => ({ label: el.getAttribute('aria-label') ?? el.textContent, width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height }))
-      })
+      const measurements = await page.locator('main').evaluate(measureFr070TouchTargets)
       expect(measurements.length, 'touch-target scanner sees real controls').toBeGreaterThan(0)
       expect(measurements.filter((item) => item.width < 44 || item.height < 44), `${tab}: every target, not a selected sample`).toEqual([])
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
