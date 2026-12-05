@@ -136,6 +136,12 @@ func recoverOne(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Reco
 		}
 	}
 	if len(j.IDs()) == 0 {
+		// spec-base "item-only journals are valid": a version-2 journal of
+		// other kinds names no agent. A journal with neither is corrupt.
+		if j.Version >= 2 && len(j.Items) > 0 {
+			recoverItems(dir, stagingID, j, ops, rep, fail)
+			return
+		}
 		fail(errors.New("journal names no agent"))
 		return
 	}
@@ -213,6 +219,78 @@ func recoverList(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *Rec
 	}
 	finishJournal(dir, stagingID, j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
 	rep.RolledBack = append(rep.RolledBack, stagingID)
+}
+
+// recoverItems settles a version-2 journal that names no agent, only items of
+// other kinds (spec-base J3, W1-W8). Forward completion is allowed only from
+// committing or committed, and only when every item is present (W8, GBR2-03);
+// such an import is closed as done. Every other journal is undone: an item
+// that never had an effect (planned, refused, unchanged) or is already settled
+// backwards (undone, kept) needs no step, so the import is rolled back. An
+// item of a kind this build does not register, or one whose effect started
+// (applying, written, published), fails the recovery: the journal becomes
+// rollback_incomplete and is kept for the next start (J3), because the
+// start-up recovery operations carry no kind inverse yet. Nothing is reported
+// as rolled back while an item may still be live.
+func recoverItems(dir, stagingID string, j JournalFile, ops RecoveryOps, rep *RecoveryReport, fail func(error)) {
+	var errs []error
+	for _, it := range j.Items {
+		if _, ok := KindOf(it.Kind); !ok {
+			errs = append(errs, fmt.Errorf("item %s: kind %q is not registered in this build", it.Ref, it.Kind))
+		}
+	}
+	if len(errs) > 0 {
+		fail(errors.Join(errs...))
+		return
+	}
+	if j.State == JournalCommitting || j.State == JournalCommitted {
+		var missing []string
+		for _, it := range j.Items {
+			if !itemPresent(it.State) {
+				missing = append(missing, it.Ref+" ("+it.State+")")
+			}
+		}
+		if len(missing) > 0 {
+			fail(fmt.Errorf("journal is %s but items are not complete: %s", j.State, strings.Join(missing, ", ")))
+			return
+		}
+		finishJournal(dir, stagingID, j, JournalDone, RecoveryClosedMessage, ops, rep)
+		rep.Finished = append(rep.Finished, stagingID)
+		return
+	}
+	for i := len(j.Items) - 1; i >= 0; i-- {
+		it := j.Items[i]
+		if !itemWithoutLiveEffect(it.State) {
+			errs = append(errs, fmt.Errorf("item %s is %s: start-up undo of an item of kind %s is not built", it.Ref, it.State, it.Kind))
+		}
+	}
+	if len(errs) > 0 {
+		fail(errors.Join(errs...))
+		return
+	}
+	finishJournal(dir, stagingID, j, JournalRolledBack, RecoveryRolledBackMessage, ops, rep)
+	rep.RolledBack = append(rep.RolledBack, stagingID)
+}
+
+// itemPresent reports an item state that counts as complete for forward
+// completion (I5 Present): written, published, or a merge with nothing to add.
+func itemPresent(state string) bool {
+	switch state {
+	case ItemStateWritten, ItemStatePublished, ItemStateUnchanged:
+		return true
+	}
+	return false
+}
+
+// itemWithoutLiveEffect reports an item state that leaves nothing to reverse:
+// never started (planned), refused with no effect, a merge that added
+// nothing, or already settled by an undo (undone, kept by a person undo).
+func itemWithoutLiveEffect(state string) bool {
+	switch state {
+	case ItemStatePlanned, ItemStateRefused, ItemStateUnchanged, ItemStateUndone, ItemStateKept:
+		return true
+	}
+	return false
 }
 
 // recoverLegacy is S1a's start-up recovery of a pre-B2 journal (one agent):
