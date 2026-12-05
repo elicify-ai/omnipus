@@ -71,6 +71,7 @@ type mailPreviewRoutes struct {
 func newMailPreviewRoutes(a *restAPI) *mailPreviewRoutes {
 	routes := &mailPreviewRoutes{api: a, tokens: newMailPreviewTokenStore()}
 	a.mailPreviewTokens.Store(routes.tokens)
+	a.browserSessions()
 	return routes
 }
 
@@ -186,6 +187,10 @@ func (p *mailPreviewRoutes) handleMint(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "could not mint preview token")
 		return
 	}
+	// FR-095: refuse a grant whose browser sign-in ended while it was minted.
+	if p.api.refuseMintOfEndedBrowser(w, r) {
+		return
+	}
 	resp := gen.MailHtmlPreviewTokenResponse{Token: token, ExpiresInSeconds: int(MailPreviewTokenTTL / time.Second)}
 	jsonOK(w, resp)
 }
@@ -238,6 +243,10 @@ func (p *mailPreviewRoutes) handleSignatureMint(w http.ResponseWriter, r *http.R
 		// here is entropy, a genuine server fault.
 		slog.Error("rest: mail signature preview mint failed", "error", merr)
 		jsonErr(w, http.StatusInternalServerError, "could not mint preview token")
+		return
+	}
+	// FR-095: refuse a grant whose browser sign-in ended while it was minted.
+	if p.api.refuseMintOfEndedBrowser(w, r) {
 		return
 	}
 	jsonOK(w, gen.MailSignaturePreviewTokenResponse{Token: token, ExpiresInSeconds: int(MailSignaturePreviewTokenTTL / time.Second)})

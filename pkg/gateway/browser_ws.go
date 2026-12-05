@@ -66,6 +66,11 @@ type browserWSConn struct { // not-wire-format: internal connection bookkeeping,
 	latestWakeCh        chan struct{}
 	latestSlots         [browserLatestKindCount]browserLatestFrame
 	latestNext          int
+	// signInEnded (cap 1) is the close request of an ended browser sign-in
+	// (#1096 FR-084, browserWSConn.closeEndedSignIn), read by writePump
+	// ahead of queued frames; nil on a bare fixture.
+	signInEnded   chan struct{}
+	signInEndOnce sync.Once
 }
 
 func (c *browserWSConn) close() {
@@ -853,11 +858,10 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return conn.SetReadDeadline(time.Now().Add(60 * time.Second))
 	})
 
-	userID, ok := h.authenticate(conn, r)
+	userID, signIn, ok := h.authenticate(conn, r)
 	if !ok {
 		return
 	}
-
 	// Config gate (ADR-038 D6): checked post-auth so an unauthenticated probe
 	// can't learn whether the feature is enabled. Refusal is a browser_status
 	// error frame, not an HTTP status — the SPA already expects to parse WS
@@ -875,11 +879,22 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	wc := &browserWSConn{
-		conn:   conn,
-		sendCh: make(chan browserOutboundFrame, browserWSSendCap),
-		doneCh: make(chan struct{}),
+		conn:        conn,
+		sendCh:      make(chan browserOutboundFrame, browserWSSendCap),
+		doneCh:      make(chan struct{}),
+		signInEnded: make(chan struct{}, 1),
 	}
 	viewerID := uuid.New().String()
+
+	// #1096 FR-084/FR-095: see WSHandler.ServeHTTP. Registered under the
+	// sign-in before the writer starts; a later end asks writePump to send
+	// the error frame and 1008 (readLoop's teardown then detaches the WebRTC
+	// viewer as on any close).
+	unregisterSignIn, admitted := admitBrowserSessionSocket("browser-ws", conn, signIn, wc.closeEndedSignIn)
+	if !admitted {
+		return
+	}
+	defer unregisterSignIn()
 
 	go h.writePump(wc)
 	go h.pingPump(wc)
@@ -910,12 +925,12 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // return "" (not a synthesized identity) — same as chat's wc.userID, which
 // only resolveBearerIdentity's match branch (and now the cookie branch) ever
 // sets.
-func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (string, bool) {
+func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (string, *middleware.BrowserSessionMatch, bool) {
 	cfg := h.agentLoop.GetConfig()
 
-	if user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users); err == nil && user != nil {
+	if m, err := middleware.ResolveBrowserSession(r, cfg.Gateway.Users); err == nil && m != nil {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-		return user.Username, true
+		return m.User.Username, m, true
 	}
 	// SFH-1: surface "cookie present but invalid" (replay/probe/stale
 	// cookie) as a log line — silent for the routine "no cookie at all"
@@ -930,14 +945,14 @@ func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (
 	// ever refuses, never admits, so it widens no auth posture.
 	if refusal, futile := classifyWSAuthRefusal(r, cfg); futile {
 		refuseWSAuth("browser-ws", conn, r, cfg, refusal, nil)
-		return "", false
+		return "", nil, false
 	}
 
 	conn.SetReadDeadline(time.Now().Add(wsAuthFrameDeadline))
 	_, data, err := conn.ReadMessage()
 	if err != nil {
 		refuseWSAuthAfterFailedRead("browser-ws", conn, r, cfg, err)
-		return "", false
+		return "", nil, false
 	}
 
 	var authFrame generated.AuthFrame
@@ -950,14 +965,14 @@ func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (
 			Type:    string(generated.WsFrameTypeError),
 			Message: wsAuthErrBadFirstFrame,
 		})
-		return "", false
+		return "", nil, false
 	}
 
 	rawToken := authFrame.Token
 
 	if user, _, matched := resolveBearerIdentity(cfg, rawToken); matched {
 		conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-		return user.Username, true
+		return user.Username, nil, true
 	}
 
 	if bearerAccountsConfigured(cfg) {
@@ -966,7 +981,7 @@ func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (
 			Message: wsAuthErrInvalidToken,
 		})
 		writeCloseAuthFailed(conn)
-		return "", false
+		return "", nil, false
 	}
 
 	required := os.Getenv("OMNIPUS_BEARER_TOKEN")
@@ -980,14 +995,14 @@ func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (
 			// loudly by classifyWSAuthRefusal above rather than admitted here.
 			// Do not hoist this check ahead of the read.
 			conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-			return "", true
+			return "", nil, true
 		}
 		sendGenWSFrame(conn, generated.ErrorFrame{
 			Type:    string(generated.WsFrameTypeError),
 			Message: wsAuthErrNoUsers,
 		})
 		writeCloseAuthFailed(conn)
-		return "", false
+		return "", nil, false
 	}
 	if subtle.ConstantTimeCompare([]byte(rawToken), []byte(required)) != 1 {
 		sendGenWSFrame(conn, generated.ErrorFrame{
@@ -995,10 +1010,10 @@ func (h *BrowserWSHandler) authenticate(conn *websocket.Conn, r *http.Request) (
 			Message: wsAuthErrInvalidToken,
 		})
 		writeCloseAuthFailed(conn)
-		return "", false
+		return "", nil, false
 	}
 	conn.SetReadDeadline(time.Now().Add(60 * time.Second))
-	return "", true
+	return "", nil, true
 }
 
 // writeCloseAuthFailed sends the WS close control frame used by every
@@ -1021,6 +1036,14 @@ func (h *BrowserWSHandler) writePump(wc *browserWSConn) {
 	defer wc.close()
 	wake := wc.latestWake()
 	for {
+		// #1096 FR-084: an ended sign-in's close request goes out before
+		// any queued frame.
+		select {
+		case <-wc.signInEnded:
+			writeSignInEnded("browser-ws", wc.conn)
+			return
+		default:
+		}
 		var pending browserOutboundFrame
 		select {
 		case payload, ok := <-wc.sendCh:
@@ -1035,6 +1058,9 @@ func (h *BrowserWSHandler) writePump(wc *browserWSConn) {
 				continue
 			}
 		case <-wc.doneCh:
+			return
+		case <-wc.signInEnded:
+			writeSignInEnded("browser-ws", wc.conn)
 			return
 		}
 		// One writer owns every transport write, including keepalive pings. Neither

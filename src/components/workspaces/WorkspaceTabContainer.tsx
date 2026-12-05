@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react'
 import { Outlet, useNavigate, useLocation } from '@tanstack/react-router'
+import { useSignInCheckPending } from '@/lib/authLogout'
 import { useQuery } from '@tanstack/react-query'
 import { fetchWorkspaces, workspacesQueryKeys } from '@/lib/api'
 import type { Workspace } from '@/lib/api'
@@ -71,6 +72,9 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
   const { activeWorkspaceId, setActiveWorkspaceId, setActivePlanId } = useWorkspacesStore()
   const enterWorkspaceChat = useSessionStore((s) => s.enterWorkspaceChat)
   const previousRouteWorkspaceRef = useRef(workspaceId)
+  // #1096 FR-097: while a 401's sign-in recheck runs (or a forced sign-out
+  // is under way) the workspace shows its loading presentation, not an error.
+  const checkingSignIn = useSignInCheckPending()
 
   const {
     data: workspaces = [],
@@ -244,6 +248,8 @@ export function WorkspaceTabContainer({ workspaceId }: WorkspaceTabContainerProp
     archivedWorkspaces.find((w) => w.id === workspaceId)
 
   if (workspaceId === 'inbox') return null
+
+  if (workspacesError && checkingSignIn) return <WorkspaceShellSkeleton />
 
   if (workspacesError) {
     return (

@@ -2417,6 +2417,12 @@ components:
       $ref: ./components/schemas/AgentDependency.yaml
     AgentDependencyList:
       $ref: ./components/schemas/AgentDependencyList.yaml
+    BrowserSession:
+      $ref: ./components/schemas/BrowserSession.yaml
+    BrowserSessionList:
+      $ref: ./components/schemas/BrowserSessionList.yaml
+    BrowserSessionsSignOutOthersResponse:
+      $ref: ./components/schemas/BrowserSessionsSignOutOthersResponse.yaml
   responses:
     400BadRequest:
       description: "Bad request \u2014 missing or invalid field."
@@ -2639,10 +2645,8 @@ paths:
   /auth/logout:
     post:
       operationId: logout
-      summary: Revoke the authenticated user's session
-      description: 'Clears the user''s token_hash and session_token_hash in config.json, then revokes the omnipus-session and __Host-csrf browser cookies. Requires authentication.
-
-        '
+      summary: Sign out this browser (or revoke the presented app token)
+      description: "Ends only the credential that authenticated this request, together with the preview links (Library, mail and attachment) it opened: the browser sign-in when the omnipus-session cookie authenticated it, or the presented app token when a bearer token did. Every other browser sign-in and every other app token keeps working (#1096 Q2 A). Then clears the omnipus-session and __Host-csrf browser cookies. A 500 after a browser sign-in ended means this browser is signed out (cookies cleared, sign-in refused) but the change could not be saved. Requires authentication.\n"
       tags:
       - auth
       security:
@@ -2654,6 +2658,81 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+  /auth/browser-sessions:
+    get:
+      operationId: listBrowserSessions
+      summary: List the browsers signed in to this account (#1096)
+      description: "Lists the live browser sign-ins of the caller's account (unexpired and not ended), at most 10. Only a signed-in person may call it (withAuth + RequirePersonSession): a CLI token, the dev bypass and the legacy env token get 403 person_session_required. A bearer-authenticated request is allowed but marks no row current. A session cookie on a cross-site subresource request is ignored, so such a request gets 401. Never carries a cookie value or its hash. Registered in local and platform auth modes.\n"
+      tags:
+      - auth
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The sign-ins.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserSessionList'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+  /auth/browser-sessions/{id}:
+    delete:
+      operationId: endBrowserSession
+      summary: End one other browser's sign-in (#1096)
+      description: "Ends another browser's sign-in: its next request is refused, its live connections close within 15 seconds and its preview links stop working. App tokens are not touched. 204 means the removal is saved. A cookie-authenticated call needs the double-submit X-CSRF-Token header (403 otherwise); a bearer-authenticated call is CSRF-exempt and never counts as a browser sign-in. Errors: 403 person_session_required or the CSRF refusal; 404 browser_session_not_found, one fixed body for an unknown, malformed, removed or expired id; 409 browser_session_is_current (use POST /auth/logout); a plain 500 when the sign-in is ended and refused but the change could not be saved.\n"
+      tags:
+      - auth
+      security:
+      - BearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+        description: The BrowserSession id. Deliberately unconstrained here so a malformed id reaches the handler and gets the same 404 as an unknown one.
+      responses:
+        '204':
+          description: Ended and its removal saved. Its requests, live connections and preview links stop working. No response body.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+  /auth/browser-sessions/sign-out-others:
+    post:
+      operationId: signOutOtherBrowsers
+      summary: End every browser sign-in except the caller's own (#1096)
+      description: "Ends every other browser sign-in of the account and saves their removal; the caller stays signed in. App tokens are not touched. Needs the double-submit X-CSRF-Token header. Errors: 403 person_session_required or the CSRF refusal; 409 browser_session_required when the request was not authenticated by a browser sign-in (for example it carried a bearer token); a plain 500 when the sign-ins are ended and refused but the change could not be saved.\n"
+      tags:
+      - auth
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The other sign-ins were ended and their removal saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserSessionsSignOutOthersResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '409':
+          $ref: '#/components/responses/409Conflict'
         '500':
           $ref: '#/components/responses/500InternalServerError'
   /auth/validate:
@@ -2681,7 +2760,7 @@ paths:
     post:
       operationId: changePassword
       summary: Change the authenticated user's own password (local mode)
-      description: "Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. Requires authentication. Not registered at all in platform mode.\n"
+      description: "Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. On success every browser sign-in of the account ends, the changing browser included, together with their live connections and preview links, and every app token is revoked (#1096 FR-083; local mode only, the route exists only there). Requires authentication. Not registered at all in platform mode.\n"
       tags:
       - auth
       security:
@@ -6942,7 +7021,7 @@ paths:
         "restart_required", and (b) hot-reloaded keys whose last save did not
         apply since boot, with reason "apply_failed". The restart_required
         key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log,
-        sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope,
+        sandbox.allowed_paths, sandbox.workspace_path_guard,
         gateway.host, gateway.port, gateway.public_url,
         tools.run_in_workspace.warmup_timeout_seconds,
         sandbox.filesystem_model, tools.exec.enable_proxy,

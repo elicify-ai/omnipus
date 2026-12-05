@@ -1,0 +1,14 @@
+title: BrowserSessionsSignOutOthersResponse
+type: object
+description: >
+  Response of POST /auth/browser-sessions/sign-out-others (#1096).
+additionalProperties: false
+required: [ended]
+properties:
+  ended:
+    type: integer
+    minimum: 0
+    maximum: 9
+    description: >
+      Number of other browser sign-ins whose removal this call saved,
+      including ones ended earlier whose removal had not been saved.

@@ -1,0 +1,53 @@
+title: BrowserSession
+type: object
+description: >
+  One browser signed in to the caller's account (#1096). Carries no secret:
+  the id is the non-secret routing prefix of the session cookie, never the
+  cookie value or its hash. label and device_kind are derived from the
+  User-Agent header and are informational only — a client can send any
+  User-Agent.
+additionalProperties: false
+required: [id, label, device_kind, signed_in_at, expires_at, current]
+properties:
+  id:
+    type: string
+    pattern: '^[A-Za-z0-9_-]{16}$'
+    description: >
+      Non-secret sign-in id (96 bits, base64url). Stable for the life of the
+      sign-in. Not proof of anything on its own.
+  label:
+    type: string
+    minLength: 1
+    maxLength: 64
+    description: >
+      Browser and operating system, e.g. "Chrome on macOS". "Unknown browser"
+      when not recognised (Dataset D-16).
+    example: Chrome on macOS
+  device_kind:
+    type: string
+    enum: [desktop, phone, tablet, unknown]
+    description: Picks the row icon only.
+  signed_in_at:
+    type: string
+    format: date-time
+  last_used_at:
+    type: string
+    format: date-time
+    description: >
+      Last use of this sign-in since the gateway last started: its creation
+      (a sign-in made since the start counts as used at that moment) or its
+      latest authenticated request. Kept in memory only (founder Q113 B).
+      Absent when the sign-in was made before the gateway started and has not
+      been used since; such sign-ins are ended first by an 11th sign-in,
+      earliest signed_in_at first (FR-091).
+  expires_at:
+    type: string
+    format: date-time
+    description: >
+      signed_in_at plus the sign-in lifetime (24 hours, SessionCookieMaxAge;
+      founder Q112 A).
+  current:
+    type: boolean
+    description: >
+      True only for the browser sign-in the request itself was authenticated
+      with. Always false for a bearer-authenticated request.

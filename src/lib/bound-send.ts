@@ -30,6 +30,7 @@ import { logDiagnostic } from '@/lib/telemetry'
 import { WsConnection, subscribeConnectionEvents, type SendCapability } from '@/lib/ws'
 import { useConnectionStore } from '@/store/connection'
 import { onSignOut } from '@/store/auth'
+import { registerUnsentCounter, type UnsentCounts } from '@/lib/authLogout'
 import { useSessionStore } from '@/store/session'
 import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -49,6 +50,7 @@ import {
   currentAuthGeneration,
   establishNotStopped,
   getDraft,
+  hasDraftInput,
   hasUnsavedInput,
   isNewChatKey,
   keyOfOrigin,
@@ -746,6 +748,44 @@ if (typeof window !== 'undefined') {
     event.returnValue = ''
   })
 }
+
+/**
+ * What a forced sign-out drops (signed-in-browsers-spec.md FR-097, #1146):
+ * typed text, queued, failed and unsaved messages and not-sent, deleted or
+ * unsaved recovery items are not kept; a message handed over but not yet confirmed
+ * (sending, or an uncertain item) may not have been sent. Counts only, never
+ * text. forceLogout reads this before the sign-out reset below runs.
+ */
+export function countUnsentForSignOut(): UnsentCounts {
+  let notKept = 0
+  let mayNotSent = 0
+  const { drafts, unsent } = useDraftStore.getState()
+  const typedKeys = new Set<string>()
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!hasDraftInput(draft)) continue
+    typedKeys.add(canonical(key))
+    notKept += 1
+  }
+  for (const item of unsent) {
+    if (item.kind === 'uncertain') mayNotSent += 1
+    else if (item.kind === 'deleted' || item.kind === 'new_chat_unsaved') notKept += 1
+    // A not-sent item is also put back into the draft of its chat
+    // (restoreSubmission, putBackTyped); it counts on its own only when no
+    // typed draft holds it.
+    else if (item.kind === 'not_sent' && !typedKeys.has(canonical(item.key))) notKept += 1
+  }
+  for (const session of Object.values(useChatStore.getState().sessionsById)) {
+    for (const message of Object.values(session.messagesById)) {
+      if (message.role !== 'user') continue
+      const status = message.deliveryStatus
+      if (status === 'sending') mayNotSent += 1
+      else if (status === 'queued' || status === 'failed' || status === 'unsaved') notKept += 1
+    }
+  }
+  return { notKept, mayNotSent }
+}
+
+registerUnsentCounter(countUnsentForSignOut)
 
 // Sign-out (4.4.3): drafts, items, records and the pipeline's own maps go together.
 onSignOut(() => {

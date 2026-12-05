@@ -114,10 +114,70 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Revoke the authenticated user's session
-         * @description Clears the user's token_hash and session_token_hash in config.json, then revokes the omnipus-session and __Host-csrf browser cookies. Requires authentication.
+         * Sign out this browser (or revoke the presented app token)
+         * @description Ends only the credential that authenticated this request, together with the preview links (Library, mail and attachment) it opened: the browser sign-in when the omnipus-session cookie authenticated it, or the presented app token when a bearer token did. Every other browser sign-in and every other app token keeps working (#1096 Q2 A). Then clears the omnipus-session and __Host-csrf browser cookies. A 500 after a browser sign-in ended means this browser is signed out (cookies cleared, sign-in refused) but the change could not be saved. Requires authentication.
          */
         post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/browser-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the browsers signed in to this account (#1096)
+         * @description Lists the live browser sign-ins of the caller's account (unexpired and not ended), at most 10. Only a signed-in person may call it (withAuth + RequirePersonSession): a CLI token, the dev bypass and the legacy env token get 403 person_session_required. A bearer-authenticated request is allowed but marks no row current. A session cookie on a cross-site subresource request is ignored, so such a request gets 401. Never carries a cookie value or its hash. Registered in local and platform auth modes.
+         */
+        get: operations["listBrowserSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/browser-sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End one other browser's sign-in (#1096)
+         * @description Ends another browser's sign-in: its next request is refused, its live connections close within 15 seconds and its preview links stop working. App tokens are not touched. 204 means the removal is saved. A cookie-authenticated call needs the double-submit X-CSRF-Token header (403 otherwise); a bearer-authenticated call is CSRF-exempt and never counts as a browser sign-in. Errors: 403 person_session_required or the CSRF refusal; 404 browser_session_not_found, one fixed body for an unknown, malformed, removed or expired id; 409 browser_session_is_current (use POST /auth/logout); a plain 500 when the sign-in is ended and refused but the change could not be saved.
+         */
+        delete: operations["endBrowserSession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/browser-sessions/sign-out-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End every browser sign-in except the caller's own (#1096)
+         * @description Ends every other browser sign-in of the account and saves their removal; the caller stays signed in. App tokens are not touched. Needs the double-submit X-CSRF-Token header. Errors: 403 person_session_required or the CSRF refusal; 409 browser_session_required when the request was not authenticated by a browser sign-in (for example it carried a bearer token); a plain 500 when the sign-ins are ended and refused but the change could not be saved.
+         */
+        post: operations["signOutOtherBrowsers"];
         delete?: never;
         options?: never;
         head?: never;
@@ -155,7 +215,7 @@ export interface paths {
         put?: never;
         /**
          * Change the authenticated user's own password (local mode)
-         * @description Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. Requires authentication. Not registered at all in platform mode.
+         * @description Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. On success every browser sign-in of the account ends, the changing browser included, together with their live connections and preview links, and every app token is revoked (#1096 FR-083; local mode only, the route exists only there). Requires authentication. Not registered at all in platform mode.
          */
         post: operations["changePassword"];
         delete?: never;
@@ -1582,7 +1642,7 @@ export interface paths {
         };
         /**
          * Get pending restart-gated and apply-failed config changes
-         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
+         * @description Returns an array of entries: (a) config keys whose persisted (disk) value differs from the boot-time applied value, with reason "restart_required", and (b) hot-reloaded keys whose last save did not apply since boot, with reason "apply_failed". The restart_required key list (RestartGatedKeys): sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. Hot-reload keys (prompt-injection defense level, rate limits, sandbox.auto_approve) and God Mode never appear as restart_required. An empty array means no restart is needed. For an apply_failed entry, persisted_value is read from config.json at request time; a later successful apply of that key, or a restart, removes the entry.
          */
         get: operations["getPendingRestart"];
         put?: never;
@@ -4593,7 +4653,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path. The signed-in browser routes (/auth/browser-sessions, /auth/browser-sessions/{id}, /auth/browser-sessions/sign-out-others; #1096) and POST /auth/logout use: browser_session_not_found (404, one body for an unknown, malformed, removed or expired id), browser_session_is_current (409, the id is the caller's own browser; use sign out) and browser_session_required (409, the request was not authenticated by a browser sign-in). When a sign-in was ended (and is refused) but the change could not be saved, they answer a plain 500 without a code, body exactly {"error":"Signed out, but the change could not be saved"}.
              * @example csrf_missing
              */
             code?: string;
@@ -11211,7 +11271,7 @@ export interface components {
          */
         PendingRestartEntry: {
             /**
-             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
+             * @description Dotted config key path (e.g. "sandbox.mode", "gateway.port"). Restart-gated keys: sandbox.mode, sandbox.audit_log, sandbox.allowed_paths, sandbox.workspace_path_guard, gateway.host, gateway.port, gateway.public_url, tools.run_in_workspace.warmup_timeout_seconds, sandbox.filesystem_model, tools.exec.enable_proxy, security.platform_auth.issuer, security.platform_auth.client_id, security.platform_auth.instance_id, security.platform_auth.keys. For reason "apply_failed", the key is a hot-reloaded key whose last save did not apply since boot (for example sandbox.prompt_injection_level, a rate limit, or a key named in a saved_not_refreshed answer). God Mode keys never appear.
              * @example sandbox.mode
              */
             key: string;
@@ -20294,6 +20354,56 @@ export interface components {
             dependencies: components["schemas"]["AgentDependency"][];
         };
         /**
+         * BrowserSession
+         * @description One browser signed in to the caller's account (#1096). Carries no secret: the id is the non-secret routing prefix of the session cookie, never the cookie value or its hash. label and device_kind are derived from the User-Agent header and are informational only — a client can send any User-Agent.
+         */
+        BrowserSession: {
+            /** @description Non-secret sign-in id (96 bits, base64url). Stable for the life of the sign-in. Not proof of anything on its own. */
+            id: string;
+            /**
+             * @description Browser and operating system, e.g. "Chrome on macOS". "Unknown browser" when not recognised (Dataset D-16).
+             * @example Chrome on macOS
+             */
+            label: string;
+            /**
+             * @description Picks the row icon only.
+             * @enum {string}
+             */
+            device_kind: "desktop" | "phone" | "tablet" | "unknown";
+            /** Format: date-time */
+            signed_in_at: string;
+            /**
+             * Format: date-time
+             * @description Last use of this sign-in since the gateway last started: its creation (a sign-in made since the start counts as used at that moment) or its latest authenticated request. Kept in memory only (founder Q113 B). Absent when the sign-in was made before the gateway started and has not been used since; such sign-ins are ended first by an 11th sign-in, earliest signed_in_at first (FR-091).
+             */
+            last_used_at?: string;
+            /**
+             * Format: date-time
+             * @description signed_in_at plus the sign-in lifetime (24 hours, SessionCookieMaxAge; founder Q112 A).
+             */
+            expires_at: string;
+            /** @description True only for the browser sign-in the request itself was authenticated with. Always false for a bearer-authenticated request. */
+            current: boolean;
+        };
+        /**
+         * BrowserSessionList
+         * @description The browsers signed in to the caller's account (#1096). Returned by GET /auth/browser-sessions.
+         */
+        BrowserSessionList: {
+            /** @description Every live sign-in. Ended and expired ones are never listed, also when the removal of an ended one could not be saved yet. Never null. Order: the current sign-in first; then the rest by last_used_at, newest first, rows without last_used_at after rows with it; ties by signed_in_at, newest first; full ties by id. */
+            sessions: components["schemas"]["BrowserSession"][];
+            /** @description How many browsers may be signed in at once (founder */
+            max_sessions: number;
+        };
+        /**
+         * BrowserSessionsSignOutOthersResponse
+         * @description Response of POST /auth/browser-sessions/sign-out-others (#1096).
+         */
+        BrowserSessionsSignOutOthersResponse: {
+            /** @description Number of other browser sign-ins whose removal this call saved, including ones ended earlier whose removal had not been saved. */
+            ended: number;
+        };
+        /**
          * StopNote
          * @description The durable, LASTING record of who stopped a session, when, and why (sub-agent control plane ADR D2/D6; `pkg/session/lifecycle_edge.go::StopNote`). Distinct from the in-flight dispatch fence (`LifecycleRecord.stop` / `SessionLifecycleRecord.yaml::stop`), which is cleared the instant the stop it names is carried out — this note is RETAINED on the landed `stopped` record so a direct parent's stopped-child notice, and any later observer, can read who/why/when. Exposed on `Session.yaml::stop_note` only when the session's authoritative lifecycle record has landed `stopped` for its current generation; absent otherwise.
          */
@@ -21172,6 +21282,79 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    listBrowserSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sign-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    endBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The BrowserSession id. Deliberately unconstrained here so a malformed id reaches the handler and gets the same 404 as an unknown one. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended and its removal saved. Its requests, live connections and preview links stop working. No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    signOutOtherBrowsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The other sign-ins were ended and their removal saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionsSignOutOthersResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
             500: components["responses"]["500InternalServerError"];
         };
     };
@@ -32051,3 +32234,6 @@ export type RoomMessageRequest = components["schemas"]["RoomMessageRequest"];
 export type RoomHistoryResponse = components["schemas"]["RoomHistoryResponse"];
 export type AgentDependency = components["schemas"]["AgentDependency"];
 export type AgentDependencyList = components["schemas"]["AgentDependencyList"];
+export type BrowserSession = components["schemas"]["BrowserSession"];
+export type BrowserSessionList = components["schemas"]["BrowserSessionList"];
+export type BrowserSessionsSignOutOthersResponse = components["schemas"]["BrowserSessionsSignOutOthersResponse"];

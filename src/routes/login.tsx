@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { motion } from 'framer-motion'
-import { Eye, EyeSlash, SpinnerGap, ArrowRight, User, Key, Info } from '@phosphor-icons/react'
+import { Eye, EyeSlash, SpinnerGap, ArrowRight, User, Key } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
@@ -9,7 +9,8 @@ import { Label } from '@/components/ui/label'
 import { Wordmark } from '@/components/shared/Wordmark'
 import { login, fetchAppState, isApiError } from '@/lib/api'
 import { useAuthStore } from '@/store/auth'
-import { consumeLogoutReason, LOGOUT_REASON_MESSAGE } from '@/lib/authLogout'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
+import { consumeLoginNotice } from '@/lib/authLogout'
 import { resetTokenValidationCache } from './authValidation'
 import { queryClient } from '@/lib/queryClient'
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
@@ -24,19 +25,16 @@ function LoginScreen() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle')
   const [error, setError] = useState('')
 
-  // D2 fix: explain an INVOLUNTARY logout (forced by a 401/1008, stashed by
-  // forceLogout() — see authLogout.ts). A manual Sidebar "Sign out" never
-  // stashes a reason, so this stays null and no banner renders for that
-  // path (per the D2 spec's "must not show a scary conflict message" rule).
-  // Read via useEffect (not a useState lazy initializer) so React 19
-  // StrictMode's double-invoked effects can't clobber the message: the
-  // second invocation always finds the key already cleared and no-ops
-  // (see consumeLogoutReason's own idempotency doc comment) rather than
-  // overwriting the already-set banner with null.
+  // One notice for how this browser was signed out (#1096 FR-097, FR-104,
+  // FR-105): a forced sign-out with its counts of what was not sent, or a
+  // manual Sign out whose end may not have taken effect. Nothing shows after
+  // a normal visit or a saved manual Sign out. Read in an effect (not a lazy
+  // initializer) so React StrictMode's second run finds the notice already
+  // consumed and keeps the first result.
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null)
   useEffect(() => {
-    const reason = consumeLogoutReason()
-    if (reason) setLogoutNotice(LOGOUT_REASON_MESSAGE[reason])
+    const notice = consumeLoginNotice()
+    if (notice) setLogoutNotice(notice)
   }, [])
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -171,20 +169,9 @@ function LoginScreen() {
         </p>
 
         {logoutNotice && (
-          <div
-            data-testid="logout-notice"
-            role="status"
-            aria-live="polite"
-            className="mb-[var(--space-4)] flex items-start gap-[var(--space-2)] rounded-lg px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)]"
-            style={{
-              backgroundColor: 'color-mix(in srgb, var(--color-accent) 8%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--color-accent) 25%, transparent)',
-              color: 'var(--color-secondary)',
-            }}
-          >
-            <Info size={14} weight="bold" className="mt-[var(--space-0-5)] shrink-0" style={{ color: 'var(--color-accent)' }} />
-            <span>{logoutNotice}</span>
-          </div>
+          <Callout variant="info" data-testid="logout-notice" className="mb-[var(--space-4)]">
+            <CalloutDescription className="text-[var(--color-secondary)]">{logoutNotice}</CalloutDescription>
+          </Callout>
         )}
 
         <form onSubmit={handleSubmit} className="space-y-[var(--space-3)]">

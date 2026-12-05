@@ -67,7 +67,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/library"
 )
 
@@ -257,13 +256,11 @@ func NewPreviewTokenStore(opts ...PreviewTokenStoreOption) *PreviewTokenStore {
 
 // PreviewSessionKey derives the minting session's identity from a request.
 //
-// The gateway has no session-id primitive: a browser caller is identified by
-// the omnipus-session cookie's plaintext value, an API caller by its bearer
-// token (pkg/gateway/rest_auth.go). Either is a live credential, so neither is
-// used as a map key directly — the key is a SHA-256 digest, tagged by source
-// so a cookie value can never collide with a bearer token of the same bytes.
-// Storing the digest means a heap dump or a debug print of the store yields
-// nothing an attacker can replay.
+// A browser caller is identified by the id of the browser sign-in that
+// authenticated the request (#1096, key "browser:<id>"; the id is not a
+// secret), an API caller by a SHA-256 digest of its bearer token, so a heap
+// dump or a debug print of the store yields nothing an attacker can replay.
+// The plaintext cookie is never a key.
 //
 // Returns ok=false when the request carries neither, which Mint refuses: an
 // anonymous grant has no session to revoke when someone logs out.
@@ -275,8 +272,13 @@ func PreviewSessionKey(r *http.Request) (string, bool) {
 	if r == nil {
 		return "", false
 	}
-	if c, err := r.Cookie(middleware.SessionCookieName); err == nil && c != nil && c.Value != "" {
-		return "c:" + digestCredential(c.Value), true
+	// #1096 C-1 "One browser identity": a request a browser sign-in
+	// authenticated is keyed by that sign-in's id, so every way the sign-in
+	// ends revokes its grants (FR-092). A bearer request keeps its own key,
+	// even when it also carries the cookie (FR-081). An unauthenticated
+	// cookie is no identity at all.
+	if m := browserSessionFromContext(r.Context()); m != nil {
+		return browserPreviewKey(m.ID), true
 	}
 	const bearerPrefix = "Bearer "
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, bearerPrefix) {

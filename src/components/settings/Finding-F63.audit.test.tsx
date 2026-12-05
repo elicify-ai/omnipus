@@ -54,7 +54,7 @@ function actionsEscapeScroll(actions: HTMLElement, dialog: HTMLElement) {
   // scrolls.
   const sticky = (node: Element | null) =>
     node !== null && hasToken(node, 'sticky') && Array.from(node.classList).some((c) => /^bottom-/.test(c))
-  return scrollAncestors.some((scroller) => sticky(actions) || sticky(actions.parentElement))
+  return sticky(actions) || sticky(actions.parentElement)
 }
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })

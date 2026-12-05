@@ -575,6 +575,7 @@ func (a *restAPI) withAuthAndBodyLimit(handler http.HandlerFunc, bodyLimit int64
 			slog.Warn("configFromContext returned nil — configSnapshotMiddleware may not be applied")
 			cfg = a.agentLoop.GetConfig()
 		}
+		a.browserSessions() // #1096: the cookie is checked against the sign-in file's store
 		result := checkBearerAuth(r.Context(), w, r, cfg)
 		if !result.Authenticated {
 			return
@@ -590,6 +591,7 @@ func (a *restAPI) withAuthAndBodyLimit(handler http.HandlerFunc, bodyLimit int64
 		}
 		if result.ViaSessionCookie {
 			ctx = context.WithValue(ctx, sessionCookieAuthContextKey{}, true)
+			ctx = withBrowserSession(ctx, result.BrowserSession)
 		}
 		handler(w, r.WithContext(ctx))
 	}
@@ -1040,6 +1042,8 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// on how the caller signed in.
 	rae.cm.RegisterHTTPHandler("/api/v1/auth/validate", rae.a.withAuth(withRateLimit(validateLimiter, rae.a.HandleValidateToken)))
 	rae.cm.RegisterHTTPHandler("/api/v1/auth/logout", rae.a.withAuth(rae.a.HandleLogout))
+	// Signed-in browsers (#1096): list, end one, sign out the others.
+	rae.a.registerBrowserSessionRoutes(rae.cm)
 
 	// Integrations provider-picker — search + voice-input providers (Spec-6
 	// FR-12.1). GET lists; PUT configures.

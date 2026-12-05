@@ -815,6 +815,34 @@ Omnipus does not convert settings stored by an older release when it starts. A m
 - **A settings file that cannot be written.** If Omnipus cannot write `config.json` (for example its folder is not writable or the disk is full), it logs an error naming the file and keeps going with the stored values plus the defaults for missing settings, in memory only. A save made in that state is reported as not saved: "Not saved: the settings file could not be written."
 
 **Edit settings files by hand only while Omnipus is stopped.** This covers `config.json` and the agent files under `entities/agents/`. Omnipus reads and writes them under its own locks, and a hand edit made while any Omnipus process runs can be overwritten or can overwrite a change Omnipus just saved.
+## Signing in on several browsers
+
+One account can stay signed in on up to 10 browsers at once. Signing in on an 11th browser ends the sign-in used longest ago. A sign-in lasts exactly 24 hours; it is never extended. Browsers signed in by a version from before 11 November 2026 sign in once more after the update.
+
+The last use of each browser is kept in memory only, not across a restart. After the server restarts, browsers not used since then are ended first, earliest sign-in first. [Settings → Sign-in](settings.md#sign-in) shows them as "Not used since the server restarted".
+
+### Ending a sign-in
+
+**Sign out** in the account menu ends this browser only. To end another browser, for example a lost phone, open **Settings → Sign-in** and choose **End** on its row, or **Sign out other browsers…** to end every browser except this one. The ended browser is refused at once, and its open live connections close within 15 seconds. Ending a browser also stops the preview links it opened (Library, mail and attachment previews); what it already downloaded cannot be taken back.
+
+When the server cannot save the end of a sign-in, it answers with an error. The ended browser is still refused at once and is no longer listed, and the next successful save removes it for good. If saving keeps failing and the server restarts before any save, that browser can sign in again until its 24 hours have passed.
+
+### When Sign out cannot be confirmed
+
+Sign out waits up to 15 seconds for the server, then always goes to the sign-in screen. If the server answered with an error, the sign-in screen says: "The server answered with an error, so this browser's sign-in may still work. To end it for sure, sign in and choose Sign out other browsers in Settings → Sign-in." If no answer came, it says the same with "No answer was received from the server" at the start. Without an answer, the screen cannot tell whether the sign-out happened, and says so.
+
+### What an ended browser sees
+
+Its next request goes straight to the sign-in screen, with no error page in between. The sign-in screen says "You were signed out of this browser." and counts what was lost, for example "1 message you had not sent was not kept." or "1 message may not have been sent; check the chat before sending it again." Typed text, queued and failed messages are not kept, because the ended browser may be the lost one; only the counts are remembered, never the text. After signing in again, the browser returns to the same place. If the page is reloaded by hand before signing in, in a browser without site storage (for example a private window), the counts and the place are forgotten and the sign-in screen opens the home page.
+
+### Where sign-ins are kept
+
+Sign-ins are kept in their own file, `browser_sessions.json` in the Omnipus home folder, not in `config.json`. Agents cannot read it. Do not delete it to sign browsers out: deleting it can bring back the sign-in from before the update. Use **Sign out other browsers** or change the password instead. App tokens made by signing in through the API (`POST /auth/login`) are capped at 10; the oldest is dropped.
+
+### If a sign-in was stolen
+
+- **Local sign-in:** sign in, choose **Sign out other browsers**, then change the password. A password change ends every sign-in and every app token.
+- **Desktop and hosted (omnipus.ai sign-in):** sign in, choose **Sign out other browsers**, and secure your omnipus.ai account. Changing the omnipus.ai password is not promised to end the sign-ins here.
 
 ## Limits and things to watch
 

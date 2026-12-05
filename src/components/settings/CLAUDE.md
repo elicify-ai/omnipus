@@ -1,9 +1,11 @@
 # Settings (UI)
 
-Settings has twelve sections (Settings redesign #1519,
+Settings has thirteen sections (Settings redesign #1519,
 `docs/internal/specs/settings-redesign-spec.md`): Providers, Memory & recaps,
 System agents, Third-party agents, Limits, Protection, Sandbox & network,
-Keys & secrets, Programs, Gateway, Data & retention and About. Each is one or more
+Keys & secrets, Programs, Sign-in, Gateway, Data & retention and About. Sign-in
+(`SignInSection.tsx`, `docs/internal/specs/signed-in-browsers-spec.md`) acts at
+once and has no Save bar. Each is one or more
 `*Section.tsx` files plus the dialogs/cards they share (`GatewayRestartModal`,
 `ReAuthDialog`, `DefaultModelCard`). The shell `SettingsScreen.tsx` lives in
 `src/components/screens/`. Per the module map, `src/components/providers/`

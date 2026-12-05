@@ -11,17 +11,16 @@
  *     running value ("unknown" when null) and saved value.
  *   - omnipus-voice rules 6/8/12: no raw codes or JSON on a person-facing
  *     line; dynamic parts are real values; plain specific words.
- *   - House responsive idiom (ui/dialog.tsx DialogFooter, SandboxSection,
- *     IntegrationsSection): a row that must stack on a phone carries the
- *     base `flex-col` class, with any wider-row layout restored behind a
- *     responsive prefix (`sm:flex-row`). jsdom cannot measure the 375 px
- *     geometry, so the stacking contract is asserted on the shipped class
- *     tokens — needs visual check at 375 px.
- *
- * Gap flagged for CHECK: the audit says "booleans read as words" but no spec
- * names the exact word pair. The test asserts the two states render as
- * distinct alphabetic words and never as JSON literals; it does not pin
- * "on"/"off" (recommended to the developer, house word for switch states).
+ *   - Main decision 2026-12-04 (1): the stacking re-aim is the wrap OUTCOME —
+ *     the actions sit under the text at 375 px — never the flex-col idiom.
+ *     jsdom cannot measure the wrap, so the shipped wrap contract is pinned
+ *     (the banner allows wrapping and the actions row breaks onto its own
+ *     full-width line at the narrow breakpoint) and the 375 px geometry stays
+ *     a browser check (FE evidence after2-375-f55-banner.png: actions 317 px
+ *     wide below the text).
+ *   - Coordinator F55 decision (steer-2, 3 Dec): booleans print On or Off, an
+ *     empty list prints none, an empty text prints "not set", only null
+ *     prints unknown.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -111,21 +110,67 @@ describe('F55 — the banner never prints raw JSON values', () => {
 })
 
 describe('F55 — the banner stacks on a phone (buttons not beside the notice)', () => {
-  it('the banner (or its actions row) carries a base column-layout class so the notice is not squeezed beside the buttons', async () => {
+  it('the banner lets its content wrap and the actions row breaks onto its own full-width line, so the buttons sit under the text at 375 px (not beside it)', async () => {
+    // Main decision 2026-12-04 (1): pin the wrap OUTCOME's shipped contract,
+    // not the flex-col idiom. The banner must allow wrapping, and the actions
+    // row must carry a full-basis break at the narrow breakpoint — that is
+    // the contract that puts the buttons under the text when the Settings
+    // column is phone-narrow. The measured 375 px outcome stays a browser
+    // check (needs visual check).
     renderBanner([STRING_ENTRY])
-    expect(await screen.findByTestId('settings-restart-banner')).toBeInTheDocument()
-    const actions = document.querySelector('[data-testid="settings-restart-banner"] [data-slot="callout-actions"]')
+    const banner = await screen.findByTestId('settings-restart-banner')
+    const actions = banner.querySelector('[data-slot="callout-actions"]') as HTMLElement | null
     expect(actions, 'banner actions row missing').not.toBeNull()
-    const candidates = [
-      actions as HTMLElement,
-      document.querySelector('[data-testid="settings-restart-banner"]') as HTMLElement,
-    ]
-    const stacksSomewhere = candidates.some((el) =>
-      Array.from(el.classList).some((token) => token.split(':').pop() === 'flex-col'),
-    )
+    const wraps = Array.from(banner.classList).some((token) => token.split(':').pop() === 'flex-wrap')
     expect(
-      stacksSomewhere,
-      'F55: at 375 the notice text and its buttons must stack (a base flex-col on the banner or its actions row); the audit measured a ~90 px squeezed column with buttons beside the text',
+      wraps,
+      'F55: audit — the notice was squeezed into a ~90 px column beside the buttons; the banner must let its rows wrap so the buttons fall under the text when the column is narrow',
     ).toBe(true)
+    const breaksFull = Array.from(actions!.classList).some((token) => token.split(':').pop() === 'basis-full')
+    expect(
+      breaksFull,
+      'F55: audit — the buttons sat beside the notice; at the narrow breakpoint the actions row must take the full width (basis-full) so it wraps onto its own line under the text',
+    ).toBe(true)
+  })
+})
+
+describe('F55 — values read as the decided words (steer-2 F55 decision)', () => {
+  it('a boolean prints On or Off', async () => {
+    const OFF_ENTRY: RestartBannerEntry = { ...BOOLEAN_ENTRY, appliedValue: false, persistedValue: true }
+    const ON_ENTRY: RestartBannerEntry = { ...BOOLEAN_ENTRY, appliedValue: true, persistedValue: false }
+    renderBanner([OFF_ENTRY, ON_ENTRY])
+    await openList()
+    const list = document.getElementById('settings-pending-list')
+    const text = list!.textContent ?? ''
+    expect(text, 'F55 decision: a boolean prints On or Off (running Off, after the restart On)')
+      .toContain('Now: Off. After the restart: On.')
+    expect(text, 'F55 decision: a boolean prints On or Off (running On, after the restart Off)')
+      .toContain('Now: On. After the restart: Off.')
+  })
+
+  it('an empty list prints none (and a non-empty one names its items)', async () => {
+    const NONE_ENTRY: RestartBannerEntry = {
+      key: 'sandbox.allowed_paths', label: 'Allowed paths',
+      appliedValue: [], persistedValue: ['/srv/data'], reason: 'restart_required',
+    }
+    renderBanner([NONE_ENTRY])
+    await openList()
+    const list = document.getElementById('settings-pending-list')
+    const text = list!.textContent ?? ''
+    expect(text, 'F55 decision: an empty list prints none').toContain('Now: none.')
+    expect(text, 'F55 decision: a non-empty list names its items in words').toContain('After the restart: /srv/data.')
+  })
+
+  it('an empty text prints "not set" (and a set text renders verbatim)', async () => {
+    const URL_ENTRY: RestartBannerEntry = {
+      key: 'gateway.public_url', label: 'Public URL',
+      appliedValue: 'https://gw.example.com', persistedValue: '', reason: 'restart_required',
+    }
+    renderBanner([URL_ENTRY])
+    await openList()
+    const list = document.getElementById('settings-pending-list')
+    const text = list!.textContent ?? ''
+    expect(text, 'F55 decision: a cleared text prints "not set", never an empty slot').toContain('After the restart: not set.')
+    expect(text, 'F55 decision: a set text renders verbatim').toContain('Now: https://gw.example.com.')
   })
 })

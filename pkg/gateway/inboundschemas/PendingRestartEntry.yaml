@@ -17,7 +17,7 @@ properties:
     description: >
       Dotted config key path (e.g. "sandbox.mode", "gateway.port").
       Restart-gated keys: sandbox.mode, sandbox.audit_log,
-      sandbox.allowed_paths, sandbox.workspace_path_guard, session.dm_scope,
+      sandbox.allowed_paths, sandbox.workspace_path_guard,
       gateway.host, gateway.port, gateway.public_url,
       tools.run_in_workspace.warmup_timeout_seconds,
       sandbox.filesystem_model, tools.exec.enable_proxy,

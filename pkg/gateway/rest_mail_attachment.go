@@ -198,6 +198,7 @@ type mailAttachmentRoutes struct {
 func newMailAttachmentRoutes(a *restAPI) *mailAttachmentRoutes {
 	routes := &mailAttachmentRoutes{api: a, tokens: newMailAttachmentGrantStore()}
 	a.mailAttachmentTokens.Store(routes.tokens)
+	a.browserSessions()
 	return routes
 }
 
@@ -360,6 +361,10 @@ func (p *mailAttachmentRoutes) handleMint(w http.ResponseWriter, r *http.Request
 		}
 		slog.Error("rest: mail attachment preview mint failed", "error", merr)
 		jsonErr(w, http.StatusInternalServerError, "could not mint preview token")
+		return
+	}
+	// FR-095: refuse a grant whose browser sign-in ended while it was minted.
+	if p.api.refuseMintOfEndedBrowser(w, r) {
 		return
 	}
 	byteURL := mailAttachmentPreviewPrefix + token

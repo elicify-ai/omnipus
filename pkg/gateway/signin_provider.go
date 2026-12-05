@@ -258,7 +258,8 @@ func (h restAPIHost) Auditor() *audit.Logger { return h.a.auditor }
 func (h restAPIHost) CredentialStore() *credentials.Store { return h.a.credStore }
 
 func (h restAPIHost) IssueSession(w http.ResponseWriter, r *http.Request, username string) (string, error) {
-	return middleware.IssueSessionCookie(w, r, username, h.a.safeUpdateConfigJSON)
+	h.a.browserSessions()
+	return middleware.IssueSessionCookie(w, r, username)
 }
 
 func (h restAPIHost) WriteSessionToken(w http.ResponseWriter, r *http.Request, token string) {

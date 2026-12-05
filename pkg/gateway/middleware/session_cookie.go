@@ -9,12 +9,13 @@ package middleware
 //
 // Threat model and contract:
 //
-// 1. The cookie carries the PLAINTEXT session token. The server never sees
-// the cookie value at rest — only the request-scoped value travels through
-// ResolveUserFromCookie. The disk-persisted artifact is a bcrypt hash on
-// UserConfig.SessionTokenHash. This mirrors the existing bearer-token
-// pattern (`UserConfig.TokenHash`) and lets `bcrypt.CompareHashAndPassword`
-// do the constant-time comparison ( corrected in ).
+// 1. The cookie carries "<id>.<secret>" (#1096): a non-secret sign-in id
+// and the PLAINTEXT secret. The server never keeps the cookie value — only
+// the request-scoped value travels through ResolveBrowserSession. The
+// disk-persisted artifact is one entry of the sign-in file
+// ($OMNIPUS_HOME/browser_sessions.json, owned by BrowserSessions) holding
+// bcrypt(secret), up to config.MaxBrowserSessions per account. The id picks
+// the one entry to compare, so a request costs one bcrypt comparison.
 //
 // 2. Cookie attributes:
 // - Name: omnipus-session (un-prefixed; we cannot use __Host- because the
@@ -39,8 +40,8 @@ package middleware
 // the mismatch is logged at a configurable level. The default is "warn"
 // so collisions are visible to operators; tests assert on the message.
 //
-// 4. Logout: the caller (HandleLogout) is responsible for
-// atomically clearing TokenHash AND SessionTokenHash; this middleware
+// 4. Logout: the caller (HandleLogout) ends this browser's sign-in only
+// (BrowserSessions.EndAndSave); this middleware
 // supplies ClearSessionCookie + ClearCSRFCookie so the response also
 // revokes both browser-side cookies.
 //
@@ -160,90 +161,70 @@ func WriteSessionCookie(w http.ResponseWriter, r *http.Request, plaintext string
 	})
 }
 
-// IssueSessionCookie mints a fresh session token, persists bcrypt(token) to
-// the named user's SessionTokenHash via configMutator (which is expected to
-// hold the same mutex as bearer-token issuance — typically
-// safeUpdateConfigJSON), and writes the omnipus-session cookie to w.
+// MintBrowserSession creates a new browser sign-in (#1096 C-1): a fresh id,
+// the 43-character secret MintSessionToken makes, bcrypt over the secret
+// only, the issue time from the sign-in clock, and the label and device kind
+// derived from r's User-Agent (the raw header is not kept). Returns the
+// cookie value "<id>.<secret>" and the entry to store. bcrypt runs here, so
+// callers mint before taking the config lock.
+func MintBrowserSession(r *http.Request) (string, config.BrowserSessionEntry, error) {
+	id, err := config.NewBrowserSessionID()
+	if err != nil {
+		return "", config.BrowserSessionEntry{}, err
+	}
+	secret, hash, err := MintSessionToken()
+	if err != nil {
+		return "", config.BrowserSessionEntry{}, err
+	}
+	ua := ""
+	if r != nil {
+		ua = r.Header.Get("User-Agent")
+	}
+	label, kind := config.DescribeUserAgent(ua)
+	entry := config.BrowserSessionEntry{
+		ID:         id,
+		Hash:       config.BcryptHash(hash),
+		IssuedAt:   FormatSessionIssuedAt(BrowserSessionNow()),
+		Label:      label,
+		DeviceKind: kind,
+	}
+	return config.FormatBrowserSessionCookie(id, secret), entry, nil
+}
+
+// IssueSessionCookie signs the named user in on this browser: it mints a new
+// sign-in (MintBrowserSession), adds it to the user's set through
+// BrowserSessions.Admit (one serialised write of the sign-in file, so
+// concurrent sign-ins never push the set past config.MaxBrowserSessions), and
+// only then writes the omnipus-session cookie "<id>.<secret>" to w.
 //
-// On any error (RNG failure, bcrypt failure, config-write failure, user
-// lookup failure) IssueSessionCookie returns the error and DOES NOT mutate w.
-// Callers MUST surface a 500 in that case.
+// On any error (RNG, bcrypt, config write, user not found) it returns the
+// error and DOES NOT write the cookie. Callers MUST surface a 500 then.
 //
-// Returns the plaintext token so callers may log it at debug or pass it to
-// tests; production callers do not need it after the cookie has been written.
-//
-// The configMutator follows safeUpdateConfigJSON's signature:
-//
-//	configMutator(func(m map[string]any) error)
-//
-// The closure must locate gateway.users[<username>] and set
-// "session_token_hash" to the bcrypt(token) string. If the user is missing
-// from the config the closure must return an error and IssueSessionCookie
-// surfaces it untouched — no cookie is written.
+// Returns the cookie value so a caller can re-send the SAME sign-in later
+// (the desktop claim step, which adds no entry).
 func IssueSessionCookie(
 	w http.ResponseWriter,
 	r *http.Request,
 	username string,
-	configMutator func(func(map[string]any) error) error,
 ) (string, error) {
 	if username == "" {
 		return "", fmt.Errorf("session: username is required")
 	}
-	if configMutator == nil {
-		return "", fmt.Errorf("session: configMutator is required")
-	}
 
-	token, err := generateSessionToken()
+	value, entry, err := MintBrowserSession(r)
 	if err != nil {
 		return "", err
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(token), bcrypt.DefaultCost)
-	if err != nil {
-		return "", fmt.Errorf("session: bcrypt: %w", err)
+
+	// The sign-in joins the set in one serialised write; an eviction it
+	// causes takes effect only once that write is saved (FR-078, C-1).
+	if err := BrowserSessions.Admit(username, entry); err != nil {
+		// The write failed: DO NOT write the cookie. Caller will 500.
+		return "", err
 	}
 
-	// Persist hash (and the issue time, ADR-094 FR-015) via the caller-supplied
-	// mutator. The mutator owns the configMu read-modify-write contract; we
-	// just supply the closure.
-	issuedAt := FormatSessionIssuedAt(time.Now())
-	mutateErr := configMutator(func(m map[string]any) error {
-		gw, ok := m["gateway"].(map[string]any)
-		if !ok {
-			return fmt.Errorf("session: gateway config not found")
-		}
-		usersRaw, ok := gw["users"].([]any)
-		if !ok {
-			return fmt.Errorf("session: gateway.users is not an array")
-		}
-		for _, u := range usersRaw {
-			um, ok := u.(map[string]any)
-			if !ok {
-				continue
-			}
-			if uname, _ := um["username"].(string); uname == username {
-				um["session_token_hash"] = string(hash)
-				um["session_issued_at"] = issuedAt
-				return nil
-			}
-		}
-		return fmt.Errorf("session: user %q not found", username)
-	})
-	if mutateErr != nil {
-		// configMutator failed — DO NOT write the cookie. Caller will 500.
-		return "", mutateErr
-	}
-
-	// Persistence succeeded. Issue the cookie.
-	http.SetCookie(w, &http.Cookie{
-		Name:     SessionCookieName,
-		Value:    token,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   requestIsSecure(r),
-		SameSite: http.SameSiteStrictMode,
-		MaxAge:   SessionCookieMaxAge,
-	})
-	return token, nil
+	WriteSessionCookie(w, r, value)
+	return value, nil
 }
 
 // ErrSessionCookieCrossSiteSubresource is returned by ResolveUserFromCookie
@@ -313,30 +294,45 @@ func IsCrossSiteSubresourceRequest(r *http.Request) bool {
 	return subresource
 }
 
-// ResolveUserFromCookie reads the omnipus-session cookie and bcrypt-compares
-// its plaintext value against each user's SessionTokenHash, returning the
-// matching user or ErrSessionNotFound.
+// ResolveUserFromCookie reads the omnipus-session cookie and returns the
+// account of the live browser sign-in it proves (ResolveBrowserSession), or
+// ErrSessionNotFound.
 //
 // A cookie on a cross-site subresource request is not evaluated at all and
 // yields ErrSessionCookieCrossSiteSubresource, which wraps ErrSessionNotFound
 // (see IsCrossSiteSubresourceRequest for the threat and why nothing legitimate
-// depends on it). The check runs before the bcrypt loop, so such a request
-// also costs no hash comparison.
-//
-// Implementation note: the loop is O(N) in the user count and bcrypt is
-// intentionally slow (~50–100 ms at DefaultCost). For deployments with many
-// users this is acceptable because it runs only on cookie-bearing requests —
-// the typical SPA session generates one cookie lookup per request, and the
-// gateway's user count is bounded (admin + a handful of operators in the
-// open-source target). If user count grows, an indexed lookup can replace
-// the linear scan without changing the public contract.
-//
-// Each iteration calls bcrypt.CompareHashAndPassword which is itself a
-// constant-time compare; the outer loop is NOT constant-time across users
-// (an early match returns earlier). This matches the existing bearer-token
-// pattern at rest_auth.go:243; the threat model treats username enumeration
-// via timing as out of scope (bcrypt's per-attempt cost dominates).
+// depends on it). The check runs before any compare.
 func ResolveUserFromCookie(r *http.Request, users []config.UserConfig) (*config.UserConfig, error) {
+	m, err := ResolveBrowserSession(r, users)
+	if err != nil {
+		return nil, err
+	}
+	return m.User, nil
+}
+
+// BrowserSessionMatch is the browser sign-in a request's cookie proved
+// (#1096): the account, the sign-in id and its fixed expiry.
+type BrowserSessionMatch struct {
+	User      *config.UserConfig
+	ID        string
+	ExpiresAt time.Time
+	Legacy    bool
+}
+
+// ResolveBrowserSession resolves the omnipus-session cookie to one live
+// sign-in of the set (signed-in-browsers spec C-1):
+//
+//   - a cross-site subresource request is refused before any compare
+//     (FR-094), as is a request the planted-cookie guard marked failed;
+//   - "<id>.<secret>" costs one bcrypt compare against that id's entry, an
+//     unprefixed value one compare against the legacy entry only, anything
+//     else none (FR-077);
+//   - a sign-in 24 hours old or older is refused whatever the browser sends
+//     (FR-079), and so is one ended in this process (C-1 "Ending is
+//     ordered"), even if its config write failed.
+//
+// On success the use is recorded in memory (Q113 B).
+func ResolveBrowserSession(r *http.Request, users []config.UserConfig) (*BrowserSessionMatch, error) {
 	if r == nil {
 		return nil, ErrSessionNotFound
 	}
@@ -353,16 +349,47 @@ func ResolveUserFromCookie(r *http.Request, users []config.UserConfig) (*config.
 	if IsCrossSiteSubresourceRequest(r) {
 		return nil, ErrSessionCookieCrossSiteSubresource
 	}
-	for i := range users {
-		user := users[i]
-		if user.SessionTokenHash.IsZero() {
+	m := BrowserSessions.matchValue(cookie.Value, users, BrowserSessionNow)
+	if m == nil {
+		return nil, ErrSessionNotFound
+	}
+	BrowserSessions.Touch(m.ID, BrowserSessionNow())
+	if m.Legacy {
+		// FR-076: the migrated entry has no label of its own; derive it from
+		// the first request's User-Agent (only the label is kept).
+		label, kind := config.DescribeUserAgent(r.Header.Get("User-Agent"))
+		BrowserSessions.SetLabel(m.ID, label, kind)
+	}
+	return m, nil
+}
+
+// matchValue verifies one cookie value against the accounts' sign-in sets
+// with at most one compare (run outside the store lock), then checks expiry
+// (clock read after the compare) and ending. nil when it proves nothing live.
+// An account no longer in users never matches.
+func (b *BrowserSessionStore) matchValue(value string, users []config.UserConfig, now func() time.Time) *BrowserSessionMatch {
+	for _, set := range b.setsFor(users) {
+		if config.BrowserSessionCandidates(set.sessions, value) == 0 {
 			continue
 		}
-		if user.SessionTokenHash.Verify(cookie.Value) == nil {
-			return &user, nil
+		idx := config.MatchBrowserSession(set.sessions, value)
+		if idx < 0 {
+			// The one candidate was compared and failed. FR-077 allows one
+			// compare, so no further account is tried.
+			return nil
 		}
+		e := set.sessions[idx]
+		exp, ok := e.ExpiresAt()
+		if !ok || !now().Before(exp) {
+			return nil
+		}
+		if b.IsEnded(e.ID) {
+			return nil
+		}
+		user := *set.user
+		return &BrowserSessionMatch{User: &user, ID: e.ID, ExpiresAt: exp, Legacy: e.Legacy}
 	}
-	return nil, ErrSessionNotFound
+	return nil
 }
 
 // ClearSessionCookie writes a Set-Cookie header that revokes the session
