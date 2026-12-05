@@ -207,7 +207,7 @@ test('S-61 real missing CONTEXT7_KEY shows cause with Retry and Edit; Retry atte
   // `server <name>: missing secret reference <KEY>`), so the assertion pins the whole
   // `server context7: missing secret reference CONTEXT7_KEY`; the screen never cuts text out of it.
   const notice = group.getByRole('alert')
-  await expect(notice).toContainText('server context7: missing secret reference CONTEXT7_KEY')
+  await expect(notice).toContainText(/server context7: missing secret reference CONTEXT7_KEY\s*Retry\s*Edit$/)
   await expect(notice.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   await expect(notice.getByRole('button', { name: 'Edit', exact: true })).toBeVisible()
   // Retry is that service's Test (architect ruling F6): the native gateway is asked again, and the service still
@@ -219,7 +219,7 @@ test('S-61 real missing CONTEXT7_KEY shows cause with Retry and Edit; Retry atte
   const retry = wire.McpServerTestResponse.parse(await retried.json())
   expect(retry.success).toBe(false)
   expect(retry.message).toContain('CONTEXT7_KEY')
-  await expect(notice).toContainText('server context7: missing secret reference CONTEXT7_KEY')
+  await expect(notice).toContainText(/server context7: missing secret reference CONTEXT7_KEY\s*Retry\s*Edit$/)
   // Edit opens the same Edit window as the header's Edit (architect ruling F6).
   await notice.getByRole('button', { name: 'Edit', exact: true }).click()
   const panel = page.getByTestId('mcp-sheet')
