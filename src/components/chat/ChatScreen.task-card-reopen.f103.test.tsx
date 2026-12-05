@@ -36,9 +36,19 @@
  *    + done) reopened — the same card and link. Proves the fixture and the
  *    store path can produce the expected state at all, so row A's red is
  *    about the stale live map, not about a blind fixture.
- *  - D (F1-04): added in a second commit, after the lead supplies the live
- *    rendering of a denied delete_task (oracle: L133 "the same live and
- *    when you reopen the chat later").
+ *  - D (F1-04): a person's Deny on delete_task. The oracle (docs/tasks.md
+ *    L133) says a refused call "shows a short alert instead of a card", the
+ *    alert "names the action and then gives that reason as it was received"
+ *    (the action word for delete is "delete"; the reason as received is
+ *    "Not run: the approval request was denied."), and — closing sentence —
+ *    "This is the same live and when you reopen the chat later." So the SAME
+ *    denial alert is asserted live, on the REST reopen and on the replay
+ *    reopen, with no task card, no generic badge and no Open tasks link (the
+ *    denial result names no workspace). Live, the gateway drops the
+ *    tool-exec-skipped event on a Deny, so the thread never settles; the
+ *    REST reopen renders a generic "Cancelled" badge — rows D live and
+ *    D REST are RED. The replay row already renders the alert and is the
+ *    control pinning the one conformant path (GREEN today).
  *
  * Fixture style reused from the F1-03 probe 3 harness (real ChatScreen,
  * real OmnipusRuntimeProvider, real chat store, real TaskToolUI; only the
@@ -59,6 +69,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useToolApprovalStore } from '@/store/toolApproval'
 import type {
   DoneFrame,
+  ToolApprovalRequiredFrame,
   ToolCallResultFrame,
   ToolCallStartFrame,
 } from '@/lib/api/generated/asyncapi-types'
@@ -320,6 +331,30 @@ const ASSISTANT_ID = `${SID}_assistant`
 const CREATE_ARGS = { title: 'Weekly report', workspace_id: 'ws_1' }
 const CREATE_RESULT_LIVE = JSON.stringify({ task_id: 'task_1', status: 'inbox', workspace_id: 'ws_9' })
 
+// F1-04: a person's Deny on delete_task. The reason the refusal carries, as
+// it was received — the saved transcript stores it as the settled outcome.
+const DELETE_ARGS = { task_id: 'task_7' }
+const DENIED_TEXT = 'Not run: the approval request was denied.'
+// The alert sentence the oracle specifies: a refused call "shows a short
+// alert instead of a card"; "when a reason came back, the alert names the
+// action and then gives that reason as it was received"; the action word is
+// "delete" (docs/tasks.md L133). The shape is the oracle's; the reason is the
+// fixture input above, verbatim — nothing here is read off the components.
+const DENIED_ALERT = "I couldn't delete the task. Not run: the approval request was denied."
+
+/** The tool_approval_required frame the gateway sends while the ask waits (the prompt's own state). */
+const DENY_APPROVAL: ToolApprovalRequiredFrame = {
+  type: 'tool_approval_required',
+  approval_id: 'ap_f103_deny',
+  tool_call_id: CALL_ID,
+  tool_name: 'delete_task',
+  args: DELETE_ARGS,
+  agent_id: 'agent-1',
+  session_id: SID,
+  turn_id: TURN,
+  expires_in_ms: 600000,
+}
+
 /** The user leaves the chat and comes back — "when you reopen the chat later" (L123). */
 function awayAndBack(): void {
   act(() => {
@@ -413,6 +448,22 @@ function expectSettledCreateCard(): void {
   expect(screen.queryAllByRole('alert')).toEqual([])
 }
 
+/**
+ * The oracle state for a refused delete_task (docs/tasks.md L133): a short
+ * alert instead of a card — naming the action ("delete") and giving the
+ * reason as it was received — and "This is the same live and when you reopen
+ * the chat later." No task card, no generic badge; the denial result names no
+ * workspace, so no Open tasks link.
+ */
+function expectDeniedDeleteAlert(): void {
+  const alerts = screen.getAllByRole('alert')
+  expect(alerts).toHaveLength(1)
+  expect((alerts[0].textContent ?? '').trim()).toBe(DENIED_ALERT)
+  expect(screen.queryAllByTestId('task-tool-card')).toEqual([])
+  expect(screen.queryAllByTestId('tool-call-badge')).toEqual([])
+  expect(screen.queryAllByTestId('task-tool-link-open')).toEqual([])
+}
+
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
   useChatPreferencesStore.getState().setVerboseChatEnabled(false)
@@ -463,4 +514,50 @@ describe('F1-03 — a create card on reopen shows the settled card and its Open 
       expectSettledCreateCard()
     },
   )
+})
+
+describe('F1-04 — a person\'s Deny on delete_task shows the same denial alert live and on every reopen', () => {
+  it('D live: the approval prompt is denied — the thread settles to the denial alert, no card, no badge', async () => {
+    seedSession(streamingTurn(), true)
+    await withVirtualizerMetrics(async () => {
+      await mount()
+      // The gateway records the ask-pending call in the thread (the thread
+      // shows what the turn is waiting on) and the approval prompt appears.
+      sendFrames([startFrame('delete_task', DELETE_ARGS)])
+      act(() => {
+        useToolApprovalStore.getState().enqueue(DENY_APPROVAL)
+      })
+      // The person presses Deny; the resolution is confirmed. The gateway
+      // then drops the tool-exec-skipped event, so NO tool_call_result frame
+      // arrives — the thread never hears the call was refused.
+      act(() => {
+        useToolApprovalStore.getState().markResolved('ap_f103_deny')
+      })
+    })
+    expectDeniedDeleteAlert()
+  })
+
+  it('D REST: reopen with the saved denied delete — the same denial alert, not a generic "Cancelled" badge', async () => {
+    seedSession([], false)
+    await withVirtualizerMetrics(async () => {
+      await mount()
+      // The saved transcript holds the call settled as "denied" with the
+      // outcome reason (the F1-04 trace at 39860fff8).
+      await restReopen(savedEntries('delete_task', DELETE_ARGS, 'denied', DENIED_TEXT))
+    })
+    expectDeniedDeleteAlert()
+  })
+
+  it('D replay (control): the WebSocket replay already renders the denial alert — pin the one conformant path', async () => {
+    seedSession([], false)
+    await withVirtualizerMetrics(async () => {
+      await mount()
+      // On replay the gateway maps the saved "denied" to wire status "error"
+      // and the reason rides along as the result text (F1-04 trace at
+      // 39860fff8) — that mapping is upstream of this boundary; the frame is
+      // what the client receives.
+      wsReopen(savedEntries('delete_task', DELETE_ARGS, 'error', DENIED_TEXT), 'error')
+    })
+    expectDeniedDeleteAlert()
+  })
 })
