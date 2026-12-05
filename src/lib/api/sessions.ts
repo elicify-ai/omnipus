@@ -418,7 +418,15 @@ export interface AssistantMessage extends MessageBase { // not-wire-format: SPA-
 
 export interface SystemMessage extends MessageBase { // not-wire-format: SPA-internal system/banner message.
   role: 'system'
-  status?: 'done'
+  /**
+   * 'done' for informational banners. B1 (fix round 1): 'error' is the saved
+   * completion-error record (a background command's non-zero exit, timeout or
+   * stop, saved with Status "error" and delivered live as a replay_error with
+   * this entry's id) — the cold REST load must keep that identity so it binds
+   * back to the live error row it was delivered as, instead of reloading as a
+   * normal completed banner.
+   */
+  status?: 'done' | 'error'
   tool_calls?: never
 }
 
@@ -801,7 +809,11 @@ function rawToMessage(raw: RawMessage): Message {
       tokens: raw.tokens,
       cost: raw.cost,
       agentId: raw.agent_id || undefined,
-      status: 'done',
+      // B1 (fix round 1): keep the wire's error status — a completion saved
+      // with Status "error" must reload with that identity (it binds to the
+      // live replay_error row carrying this entry id) instead of silently
+      // becoming a completed banner. 'ok' stays 'done' as before.
+      status: raw.status === 'error' ? 'error' : 'done',
       ...(raw.goal_outcome ? { goalOutcome: raw.goal_outcome } : {}),
       // Parent-wake rows are discriminated by the stored subtype, never by
       // their sentence. Cold history has no live-announcement cue.
