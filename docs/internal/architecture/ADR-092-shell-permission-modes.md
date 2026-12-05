@@ -21,7 +21,7 @@ Mechanism: the port arrives as `sandbox.TurnPolicyInput.EgressProxyPort`, filled
 
 ## Amended 2026-12-05 — P8: setup proxy parity and one card for an unreadable command
 
-Authority: founder decisions of 2026-12-05 (Q1 keep the setup proxy-port fix; Q3 = A, one card, no rule change), recorded in the P8 design (`omnipus-scratch/mac-p8/DESIGN.md`, rev 3) and implemented on `landing/mac-p8-documents-runtime`. Facts, not new rules: D3, D7/D8 classification and FR-020 are unchanged.
+Authority: founder decisions of 2026-12-05 (Q1 keep the setup proxy-port fix; Q3 = A, one card, no rule change), implemented on `landing/mac-p8-documents-runtime`. Facts, not new rules: D3, D7/D8 classification and FR-020 are unchanged.
 
 **Note — the 2026-11-29 D8 correction (#1044) also covers `environment_setup`.** Outside God Mode the setup child's connect rules carry the live egress proxy listener's port, as bash's do (`pkg/tools/environment_setup_runner.go::buildSetupLimitsWith` → `sandbox.TurnPolicyInput.EgressProxyPort`). A proxy address that cannot be parsed refuses the start ("setup egress proxy: …"); a nil proxy adds nothing. The proxy's address list is unchanged, so PyPI stays refused by default.
 
