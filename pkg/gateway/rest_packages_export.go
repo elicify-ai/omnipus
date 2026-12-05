@@ -52,9 +52,7 @@ func (a *restAPI) handlePackageExport(w http.ResponseWriter, r *http.Request) {
 		jsonErrField(w, http.StatusBadRequest, packagePlanFieldMsg[field], field)
 		return
 	}
-	withLongOp(longOpOptions{Ceiling: longOpCeilingExport}, func(w http.ResponseWriter, r *http.Request) {
-		a.writeSelectionExport(w, r, sel)
-	})(w, r)
+	a.writeSelectionExport(w, r, sel)
 }
 
 // packageExportSelection maps the export request onto the engine's selection
@@ -142,7 +140,7 @@ func (a *restAPI) writeSelectionExport(w http.ResponseWriter, r *http.Request, s
 	applyPackageDownloadHeaders(w, omnpkg.BundleFileName(src.agentNames(ef.AgentIDs), now))
 	w.Header().Set("Content-Length", strconv.FormatInt(ef.Size, 10))
 	w.WriteHeader(http.StatusOK)
-	if _, err := io.Copy(longOpBody(w, r), f); err != nil {
+	if _, err := io.Copy(w, f); err != nil {
 		slog.Debug("packages: write export body failed", "agent_ids", ef.AgentIDs, "error", err)
 	}
 }
