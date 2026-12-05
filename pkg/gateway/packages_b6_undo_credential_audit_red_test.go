@@ -171,7 +171,9 @@ func newB6UndoAuditFixture(t *testing.T, names []string, kept, state string) (*b
 	item := omnpkg.JournalItem{Ref: "connector:hostaudit", Kind: "connector", Target: "hostaudit", Action: omnpkg.ItemActionAdd,
 		State: state, Phase: omnpkg.PhaseBeforeAgents, Pending: pending}
 	plan := &omnpkg.ImportPlan{Items: []omnpkg.JournalItem{item}}
-	host := &packageHost{a: f.api, actor: "alice", run: &omnpkg.RunContext{Op: omnpkg.RunOpApply, Mode: "new", UndoPolicy: omnpkg.UndoAutomatic, Private: private, Targets: plan}}
+	// oracle: task 3 fixture-only constructor reconciliation; the actor and
+	// every RunContext input and all retained Undo/audit assertions are unchanged.
+	host := f.api.newPackageHost("alice", &omnpkg.RunContext{Op: omnpkg.RunOpApply, Mode: "new", UndoPolicy: omnpkg.UndoAutomatic, Private: private, Targets: plan})
 	f.host = host
 	kinds := &packageKinds{plan: plan, host: host, private: private}
 	run := &packageApplyRun{a: f.api, stagingID: id, stagingDir: dir, actor: "alice", mode: "new", ctx: packageCtx(t), kinds: kinds, jstate: omnpkg.JournalStarted}

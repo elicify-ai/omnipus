@@ -150,10 +150,8 @@ type b6BootMethodFixture struct {
 // Seed the fixed real-store inputs specified in this proposal; no test-authored method implementations.
 func b6NewBootMethodFixture(t *testing.T, method string) *b6BootMethodFixture {
 	t.Helper()
-	switch method {
-	case "AgentRecord", "AgentHomeDir", "IsCoreAgent":
-		t.Fatalf("BLOCKED: boot %s home/config export-rule extraction not implemented — required by CA110/115; BE2 owns the extract", method)
-	}
+	// oracle: task 3 + CA110/115/87: the real boot export methods now exist;
+	// remove only the commissioned prerequisite block, retaining every leaf oracle.
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	cfg := config.DefaultConfig()
@@ -197,6 +195,8 @@ func b6NewBootMethodFixture(t *testing.T, method string) *b6BootMethodFixture {
 		configWriter: bootConfigWriter(configPath, cfg),
 		creds:        store, mcp: nil, journalDir: journalDir, run: run, api: nil,
 	})
+	// oracle: CA110/115: all retained calls use the actual API-nil boot Host.
+	require.Nil(t, host.d.api, "boot fixture must not gain a runtime API dependency: %s", method)
 	return &b6BootMethodFixture{host: host, cfg: cfg, home: home, configPath: configPath, key: key, journalDir: journalDir, run: run}
 }
 
@@ -213,5 +213,6 @@ func b6BootRead(t *testing.T, path string) []byte {
 // /workspace/logs/1094/spec-base.md::J3, not an unstated CA110 recovery counter.
 func TestB6BootRecoverySecondPassBeforeListener(t *testing.T) {
 	t.Log("oracle: B6 RQ2/B6T-12 + BASE J3: retry running-gateway leftovers after services exist and before prepareListener")
-	t.Fatal("BLOCKED: real startup second-pass recovery hookup with the boot Host not implemented — required by B6 RQ2/B6T-12 and BASE J3")
+	// oracle: CA119: real startup, all unfinished journals, one extra pass only.
+	b6ObserveRecoveryBeforeListener(t)
 }
