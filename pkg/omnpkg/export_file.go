@@ -392,9 +392,37 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 		left := slices.Sorted(maps.Keys(byType))
 		return nil, fmt.Errorf("omnpkg: no registered kind captures selected type %q", left[0])
 	}
+	fillAgentRequires(c.elements, rs.Items)
 	orderElements(c.elements, rs.Items)
 	applyExclusions(c, rs.Excluded)
 	return c, nil
+}
+
+// fillAgentRequires gives each agent element the refs of the items it pulled
+// in (B3S-08 skills, B4C-08 connectors: an agent's requires are the bundled
+// items it uses), in the resolved order. Only items a kind captured as an
+// element count, so an item its kind left out (a connector not configured)
+// never becomes a dangling requires; excluded items are never resolved items
+// (S5 R2), and applyExclusions still filters as R5 says.
+func fillAgentRequires(elements []BundleElement, items []ResolvedItem) {
+	captured := make(map[string]bool, len(elements))
+	for _, be := range elements {
+		captured[elementRef(be.Element)] = true
+	}
+	for i := range elements {
+		el := &elements[i].Element
+		if el.Type != ElementTypeAgent {
+			continue
+		}
+		self := elementRef(*el)
+		for _, it := range items {
+			ref := refText(it.Ref)
+			if ref == self || !captured[ref] || !slices.Contains(it.RequiredBy, self) || slices.Contains(el.Requires, ref) {
+				continue
+			}
+			el.Requires = append(el.Requires, ref)
+		}
+	}
 }
 
 // orderElements sorts elements into the resolved item order (agents in B2
