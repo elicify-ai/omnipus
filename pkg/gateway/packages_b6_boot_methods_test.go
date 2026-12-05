@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -16,11 +17,19 @@ import (
 // BASE: /workspace/logs/1094/spec-base.md; B4: /workspace/logs/1094/spec-b4-connectors.md.
 // HC: /workspace/wt/a-1094-worker22-red/pkg/omnpkg/host.go; S6: /workspace/logs/1094/spec-b6-workspace.md.
 // B3: /workspace/logs/1094/spec-b3-skills.md. All expected literals below are seeded fixture inputs.
+// oracle: CA ruling 110 + addendum 2cc3ed4; Host.Home/RunningConfig and the cited contracts for every leaf.
 func TestB6BootHostMethodsWithoutAPI(t *testing.T) {
 	cases := []struct {
 		name string
 		call func(*testing.T, *b6BootMethodFixture)
 	}{
+		{"Home", func(t *testing.T, b *b6BootMethodFixture) {
+			require.Equal(t, b.home, b.host.Home(), "oracle: Host.Home + CA110: use the named boot home, never api")
+		}},
+		{"RunningConfig", func(t *testing.T, b *b6BootMethodFixture) {
+			require.NotNil(t, b.cfg, "fixture must supply a real boot config object")
+			require.Same(t, b.cfg, b.host.RunningConfig(), "oracle: Host.RunningConfig + CA110: the boot config object, not a file reload or api")
+		}},
 		{"UpdateConfig", func(t *testing.T, b *b6BootMethodFixture) {
 			// B4 line 263 / CA line 413: positive fixture control before the boot write.
 			require.Equal(t, 8071, b.cfg.Gateway.Port)
@@ -29,13 +38,13 @@ func TestB6BootHostMethodsWithoutAPI(t *testing.T) {
 			require.Equal(t, omnpkg.PersistenceDone, wr.Persistence) // BASE line 358; HC lines 30–34/79–82.
 			require.Equal(t, 8072, b.cfg.Gateway.Port)               // B4 line 263: same boot object is updated.
 			var disk config.Config
-			require.NoError(t, json.Unmarshal(b6Read(t, b.configPath), &disk)) // B4 line 263: independent persisted read-back.
-			require.Equal(t, 8072, disk.Gateway.Port)                          // B4 line 263: config.json changed too.
+			require.NoError(t, json.Unmarshal(b6BootRead(t, b.configPath), &disk)) // B4 line 263: independent persisted read-back.
+			require.Equal(t, 8072, disk.Gateway.Port)                              // B4 line 263: config.json changed too.
 		}},
 		{"ReconcileMCP", func(t *testing.T, b *b6BootMethodFixture) {
-			before := b6Read(t, b.configPath)
-			require.NoError(t, b.host.ReconcileMCP())         // B4 line 263; CA lines 376/413–414: no loop, no-op.
-			require.Equal(t, before, b6Read(t, b.configPath)) // B4 line 263: no-op does not rewrite config.
+			before := b6BootRead(t, b.configPath)
+			require.NoError(t, b.host.ReconcileMCP())             // B4 line 263; CA lines 376/413–414: no loop, no-op.
+			require.Equal(t, before, b6BootRead(t, b.configPath)) // B4 line 263: no-op does not rewrite config.
 		}},
 		{"CredentialNames", func(t *testing.T, b *b6BootMethodFixture) {
 			names, err := b.host.CredentialNames()
@@ -112,6 +121,7 @@ func TestB6BootHostMethodsWithoutAPI(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Log("oracle: CA ruling 110 + addendum 2cc3ed4; boot method contracts cited by this leaf")
 			b := b6NewBootMethodFixture(t)
 			// CA lines 413–414: an api-nil boot method must not panic; turn a panic into this leaf's failure, never a pass.
 			defer func() {
@@ -140,6 +150,22 @@ type b6BootMethodFixture struct {
 func b6NewBootMethodFixture(t *testing.T) *b6BootMethodFixture {
 	t.Helper()
 	// CA lines 375/413–414 and BASE line 323: do not fake missing construction or checkpoint wiring.
-	t.Fatal("BLOCKED: real api-nil boot-deps Host construction and production checkpoint hookup are unavailable; required by CA 103 and CA 110")
+	t.Fatal("BLOCKED: packageHostDeps/newBootPackageHost with api nil and production checkpoint hookup not implemented — required by CA ruling 110 + addendum 2cc3ed4 and BASE S4")
 	return nil // Unreachable after Fatal; no skip or fabricated success.
+}
+
+// b6BootRead has the same fatal-on-read-error behavior as the old b6Read,
+// without importing a helper from the separate eight-commit delete pack.
+func b6BootRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err, "read real boot config %s", path)
+	return data
+}
+
+// oracle: /workspace/logs/1094/spec-b6-workspace.md::RQ2/B6T-12 and
+// /workspace/logs/1094/spec-base.md::J3, not an unstated CA110 recovery counter.
+func TestB6BootRecoverySecondPassBeforeListener(t *testing.T) {
+	t.Log("oracle: B6 RQ2/B6T-12 + BASE J3: retry running-gateway leftovers after services exist and before prepareListener")
+	t.Fatal("BLOCKED: real startup second-pass recovery hookup with the boot Host not implemented — required by B6 RQ2/B6T-12 and BASE J3")
 }
