@@ -82,6 +82,7 @@ func TestPackageHostReadSide(t *testing.T) {
 
 	t.Run("agent_home_dir_is_under_agents", func(t *testing.T) {
 		api := packageAPI(t)
+		t.Setenv(config.EnvHome, api.homePath) // oracle: CA87 + lead: resolver and fixture share this installation home.
 		h := api.newPackageHost("", nil)
 		dir, err := h.AgentHomeDir("host-read-writer")
 		require.NoError(t, err)

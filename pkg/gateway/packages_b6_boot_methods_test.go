@@ -118,12 +118,18 @@ func TestB6BootHostMethodsWithoutAPI(t *testing.T) {
 			got := b.host.Run()
 			require.NotNil(t, got)       // BASE line 322; CA lines 413–414; HC lines 64–67.
 			require.Equal(t, b.run, got) // BASE lines 322–333; HC lines 64–67: the seeded recovery facts, not an empty run.
+			require.Same(t, b.run, got, "oracle: CA110 + constructor RunContext contract: preserve the constructor's pointer, not an equal copy")
+			require.Same(t, b.run, b.host.Run(), "oracle: constructor RunContext is reused on every Run call")
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("oracle: CA ruling 110 + addendum 2cc3ed4; boot method contracts cited by this leaf")
 			b := b6NewBootMethodFixture(t, tc.name)
+			concrete, ok := b.host.(*packageHost)
+			require.True(t, ok, "oracle: CA110: exercise the real boot Host, not a test implementation")
+			require.Nil(t, concrete.d.api, "oracle: CA110: boot deps contain no running gateway")
+			require.Nil(t, concrete.a, "oracle: CA110: no request gateway hidden in the boot Host")
 			// CA lines 413–414: an api-nil boot method must not panic; turn a panic into this leaf's failure, never a pass.
 			defer func() {
 				if p := recover(); p != nil {

@@ -32,6 +32,10 @@ func TestB6DeleteWorkspaceNeedsRunningGateway(t *testing.T) {
 		t.Log("oracle: CA108/110 + addendum 2cc3ed4; B6 RQ2/B6W-19")
 		f := newB6NeedsRunningFixture(t)
 		bootHost := b6DeleteWorkspaceBootHost(t, f)
+		concrete, ok := bootHost.(*packageHost)
+		require.True(t, ok, "oracle: CA108/110: row 8 must use the actual boot Host")
+		require.Nil(t, concrete.d.api, "oracle: CA110: row 8's boot deps have no API")
+		require.Nil(t, concrete.a, "oracle: CA110: row 8 cannot hide a request API on the Host")
 		before := b6NeedsRunningSnapshot(t, f) // After real boot setup; before DeleteWorkspace.
 		out, err := bootHost.Workspaces().DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
 		// CA108/110: api-nil boot refusal before any stage, no reported removal.
