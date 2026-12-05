@@ -837,8 +837,10 @@ export function useRunningActivity(): RunningActivity {
     // Unlike SubagentSpan, a background session carries no wire-level end
     // time — freeze the elapsed value at the moment it's observed finished
     // (one tick after this would've shown almost the same number anyway),
-    // rather than leaving it undefined. With F-c's anchor the stamp IS the
-    // real start, so the frozen duration is the real run time; a result
+    // rather than leaving it undefined. With F-c's anchor the frozen duration
+    // runs from the real start to when this client observed the finish —
+    // which can be later than the finish itself, since the observing poll or
+    // read result may arrive after the process already exited; a result
     // without startedAt keeps the elapsed-since-first-seen value. Clamped at
     // 0: a future server start (clock skew) must not freeze a negative.
     // The freeze is stored in finishedDurationMsMap so it survives the
