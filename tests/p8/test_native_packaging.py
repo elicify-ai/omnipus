@@ -12,6 +12,7 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -140,6 +141,56 @@ print(json.dumps({'python': str(pathlib.Path(sys.executable).resolve()), 'versio
             source = subprocess.run(common, cwd=ROOT, capture_output=True, text=True, timeout=30)
             self.assertNotEqual(0, source.returncode)
             self.assertIn("no matching distribution", (source.stdout + source.stderr).lower())
+
+
+class P8DocumentsManifestPlatform(unittest.TestCase):
+    """P8 §7 clarification: manifest uses component.Platform(), not archive keys."""
+
+    def test_platform_rejects_underscore_and_writes_existing_hyphen_form(self):
+        writer = ROOT / "scripts/office-pack/documents-manifest.py"
+        self.assertTrue(
+            writer.is_file(),
+            "BLOCKED: documents manifest writer not implemented — required by P8 §7 / T-PK-2 platform clarification",
+        )
+        payload = b"P8 inert executable identity fixture\n"
+        digest = hashlib.sha256(payload).hexdigest()
+        file_list_digest = hashlib.sha256(f"bin/python3 {digest}\n".encode()).hexdigest()
+        # Local runs stay inside this checkout; writer/test code never lives
+        # inside the payload folder supplied to the isolated Python process.
+        with tempfile.TemporaryDirectory(prefix="p8-manifest-platform-", dir=ROOT) as temporary:
+            for platform, expected_exit in (("linux_amd64", 1), ("linux-amd64", 0)):
+                with self.subTest(platform=platform):
+                    root = Path(temporary) / platform
+                    (root / "bin").mkdir(parents=True)
+                    python = root / "bin/python3"
+                    python.write_bytes(payload)
+                    python.chmod(0o755)
+                    proc = subprocess.run(
+                        [sys.executable, "-I", str(writer), str(root), "p8-platform-fixture", platform],
+                        cwd=ROOT, capture_output=True, text=True, timeout=30,
+                    )
+                    self.assertEqual(expected_exit, proc.returncode, f"platform={platform}: {proc.stdout}\n{proc.stderr}")
+                    manifest = root / "manifest.json"
+                    if expected_exit == 1:
+                        self.assertIn("documents-manifest: unknown platform 'linux_amd64'", proc.stderr)
+                        self.assertEqual("", proc.stdout)
+                        self.assertFalse(manifest.exists(), "rejected underscore form must not produce a manifest")
+                        self.assertFalse((root / "manifest.json.tmp").exists(), "rejected platform must not leave partial output")
+                    else:
+                        self.assertEqual("", proc.stderr)
+                        self.assertEqual(
+                            {
+                                "schema": 1,
+                                "component": "documents",
+                                "version": "p8-platform-fixture",
+                                "platform": "linux-amd64",  # component.Platform(), not the archive key.
+                                "executable": "bin/python3",
+                                "files": {"bin/python3": digest},
+                                "file_list_sha256": file_list_digest,
+                                "trust": "packaged",
+                            },
+                            json.loads(manifest.read_text()),
+                        )
 
 
 if __name__ == "__main__":
