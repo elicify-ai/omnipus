@@ -117,9 +117,9 @@ func oplRefusal(t *testing.T, err error, ref, rel string) {
 	assert.Equal(t, ref, pe.Detail["ref"], "O-118-key: item ref, not the path or owner ref")
 	assert.Contains(t, pe.Detail, "detail", "O-118-key: existing invalidElement detail member")
 	assert.Len(t, pe.Detail, 3, "O-118-key: reason/ref/detail shape; detail wording is unspecified")
-	// Marshal the actual error, not a test-built imitation of an HTTP body.
-	// The gateway mapper itself is outside this package-only unit boundary.
-	raw, marshalErr := json.Marshal(pe)
+	// Marshal every actual error value, not the untagged production struct
+	// or an imitation HTTP body. The gateway mapper is outside this boundary.
+	raw, marshalErr := json.Marshal([]any{pe.Code, pe.Field, pe.Detail})
 	require.NoError(t, marshalErr)
 	assert.NotContains(t, string(raw), rel, "O-118-key: no path in serialized error data")
 	assert.NotContains(t, err.Error(), rel, "O-118-key: no path in rendered error or wrapper")
@@ -257,8 +257,8 @@ func TestB6OverwritePathLimitKnowledgeKBJSONNoteIsOrdinaryNote(t *testing.T) {
 	oeWantDisclosure(t, preview, []string{"kb.json"}) // Exact singleton excludes the descriptor.
 }
 
-// Oracle: O-118a. Descriptor-only control: no target-file overwrite and no
-// private before-image; real receipt files are allowed, not a guessed codec.
+// Oracle: O-118a/O-121/O-LEAD-NARROW. Descriptor-only control: no target
+// overwrite or saved copy; separate typed result evidence is allowed.
 func TestB6OverwritePathLimitKnowledgeDescriptorNeverSavedOrListed(t *testing.T) {
 	c := oeNew(t, omnpkg.ElementTypeKnowledge, "replace", nil, nil)
 	descriptor := "omnipus/workspaces/" + wiSrc + "/kb/1.json"
@@ -271,8 +271,12 @@ func TestB6OverwritePathLimitKnowledgeDescriptorNeverSavedOrListed(t *testing.T)
 	assert.Empty(t, it.Before, "O-118a: descriptor has no saved before-image")
 	names, err := private.store.List("")
 	require.NoError(t, err)
+	require.NotEmpty(t, c.payload[descriptor], "instrument: actual descriptor bytes distinguish a private copy")
 	for _, name := range append(append([]string(nil), private.creates...), names...) {
-		assert.True(t, oeReceipt(name, it.Receipts), "O-118a: private file %q must be an actual receipt, never a descriptor copy", name)
+		// O-121: a private file may be typed result evidence, not just a
+		// receipt or saved copy. No record filename or codec is prescribed.
+		assert.NotContains(t, oeRead(t, filepath.Join(private.dir, name)), string(c.payload[descriptor]), "O-118a: private file %q must not contain a saved descriptor copy", name)
 	}
+	assert.Empty(t, wiDone(t, c.h, it), "O-118a/O-121: descriptor-only item owns no done paths, including title/count metadata")
 	oeWantDisclosure(t, row, nil)
 }

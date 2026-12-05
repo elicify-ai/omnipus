@@ -109,7 +109,9 @@ func oeDisclosure(t *testing.T, row omnpkg.ItemRow) ([]string, int) {
 	}
 	require.Equal(t, reflect.TypeOf([]string(nil)), paths.Type(), "O-107: Overwrites []string")
 	require.Equal(t, reflect.TypeOf(int(0)), count.Type(), "O-107: OverwriteCount int")
-	return paths.Interface().([]string), int(count.Int())
+	overwrites, ok := paths.Interface().([]string)
+	require.True(t, ok, "O-107: actual Overwrites value is []string")
+	return overwrites, int(count.Int())
 }
 
 func oeWantDisclosure(t *testing.T, row omnpkg.ItemRow, eligible []string) {
@@ -456,13 +458,15 @@ func TestB6OverwriteSavesBeforeAtomicReplacementAndModes(t *testing.T) {
 					require.NoError(t, statErr)
 					require.True(t, os.SameFile(identities[rel], control), "instrument: original handle names the target")
 				}
-				beforeCloses, doneCreates := 0, 0
+				beforeCloses, doneCreates := map[string]int{}, 0
+				contentsAtClose := map[string]map[string]string{}
 				store.onClose = func(name string) error {
-					if !oeReceipt(name, it.Receipts) {
-						beforeCloses++
-						for rel, body := range old {
-							assert.Equal(t, body, oeRead(t, c.path(rel)), "O-PLAN: old content still at %s when before-image becomes durable", rel)
-						}
+					// O-121/O-LEAD-NARROW: select the named saved copy after
+					// Write; its name may be assigned only after its Close.
+					beforeCloses[name]++
+					contentsAtClose[name] = map[string]string{}
+					for rel := range old {
+						contentsAtClose[name][rel] = oeRead(t, c.path(rel))
 					}
 					return nil
 				}
@@ -489,7 +493,8 @@ func TestB6OverwriteSavesBeforeAtomicReplacementAndModes(t *testing.T) {
 				}}
 				require.NoError(t, c.kind.Write(context.Background(), c.h, &it, payload))
 				require.NotEmpty(t, it.Before, "O-PLAN: every overwrite has a saved old copy")
-				assert.Equal(t, 1, beforeCloses, "O-RECEIPTS: one private before-image file for the item")
+				assert.Equal(t, 1, beforeCloses[it.Before], "O-RECEIPTS/O-121: one Close of the named saved copy; other private records do not count")
+				assert.Equal(t, old, contentsAtClose[it.Before], "O-PLAN: old content still present when the named before-image becomes durable")
 				assert.True(t, store.closed[it.Before], "O-PLAN: named before-image was closed durably")
 				assert.GreaterOrEqual(t, doneCreates, 1, "O-PLAN: successful replacements have done evidence")
 				assert.Equal(t, map[string]bool{"run.sh": true}, reads, "instrument: the replacement payload was actually read")
@@ -551,7 +556,7 @@ func TestB6OverwriteBeforeImageSyncFailureLeavesOriginals(t *testing.T) {
 // Use a local structural interface so an unbuilt method is a loud test failure
 // rather than a compilation error. Do not add a production interface in RED.
 type oeResultReporter interface {
-	Result(context.Context, omnpkg.Host, omnpkg.JournalItem) (omnpkg.ItemRow, []omnpkg.Warning, error)
+	Result(ctx context.Context, h omnpkg.Host, it omnpkg.JournalItem) (omnpkg.ItemRow, []omnpkg.Warning, error)
 }
 
 // Oracle: O-PLAN/O-66/O-CONTRACT. The result names files actually overwritten,
