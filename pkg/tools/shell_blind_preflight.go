@@ -168,7 +168,7 @@ func blindReachSentence() string {
 	if runtime.GOOS == "linux" && sandbox.ProbeLandlockABI() >= 4 {
 		return "Approving lets this command reach any address on TCP destination ports " + ports +
 			", plus Omnipus's local proxy port when one is running. The operating system limits TCP ports, " +
-			"not addresses; UDP ports are not confined. The " + proxyList
+			"not addresses; UDP ports are not confined. The proxy's address list still applies to traffic sent through it."
 	}
 	sentence := "Approving lets this command reach any address on ports " + ports +
 		", plus Omnipus's local proxy port when one is running. The operating system limits ports, not addresses; " +
