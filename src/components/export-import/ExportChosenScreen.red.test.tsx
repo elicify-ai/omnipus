@@ -112,6 +112,7 @@ const PLAN: PackageExportPlan = {
 }
 
 beforeEach(() => {
+  document.cookie = 'csrf=chosen-screen-test; path=/'
   catalog = makeCatalog()
   requests = []
   plans = []
@@ -144,6 +145,8 @@ afterEach(() => {
   client?.clear()
   client = undefined
   vi.unstubAllGlobals()
+  document.cookie = 'csrf=; max-age=0; path=/'
+  document.cookie = '__Host-csrf=; max-age=0; path=/'
   expect(unexpected, 'Search and screen-only edits must not invent endpoints or write install state').toEqual([])
 })
 
@@ -183,7 +186,10 @@ async function commitPicker(dialog: HTMLElement) {
 async function choose(...names: string[]) {
   const dialog = await openPicker()
   for (const name of names) {
-    await user.click(within(dialog).getByRole('checkbox', { name: new RegExp(`^${escaped(name)}(?:\\s|$)`) }))
+    const matches = within(dialog).getByRole('list', { name: 'Matches' })
+    const row = within(matches).getByText(name, { exact: true }).closest('li')
+    if (!row) throw new Error(`Expected catalog match ${name} to occupy its own list row`)
+    await user.click(within(row).getByRole('checkbox', { name: new RegExp(`^${escaped(name)}(?:\\s|$)`) }))
   }
   await commitPicker(dialog)
 }
