@@ -7,9 +7,9 @@ package omnpkg
 // Publish, Undo, Present, CleanOwned, Changed) is kind_memory_import.go,
 // written by BE5 only.
 //
-// Interface step: the type, Info, the D5-1 path builders and the name
-// patterns are final; Owned, Collect and Check answer not_built until the
-// export half is built. The kind is registered (init) together with Collect,
+// Export half in progress: the type, Info, the D5-1 path builders, the name
+// patterns and Owned are final; Collect and Check answer not_built until
+// they are built. The kind is registered (init) together with Collect,
 // because a registered kind answering not_built would refuse every review
 // and export that ticks Memory.
 
@@ -157,8 +157,13 @@ func (memoryKind) Catalog(Host) ([]CatalogItem, error) { return nil, nil }
 
 func (memoryKind) Dependencies(Host, []ElementRef) ([]ElementRef, error) { return nil, nil }
 
-func (memoryKind) Owned(Host, ElementRef, []string) ([]ElementRef, error) {
-	return nil, newErr(CodeNotBuilt)
+// Owned adds the one memory child agent_memory:<owner ref> of an agent or a
+// workspace owner when types has Memory (B5-01); nothing otherwise.
+func (memoryKind) Owned(_ Host, owner ElementRef, types []string) ([]ElementRef, error) {
+	if !hasType(types, IncludeMemory) || (owner.Type != ElementTypeAgent && owner.Type != ElementTypeWorkspace) {
+		return nil, nil
+	}
+	return []ElementRef{memoryRef(owner)}, nil
 }
 
 func (memoryKind) Collect(context.Context, Host, []ElementRef) (KindCapture, error) {
