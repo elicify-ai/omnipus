@@ -329,6 +329,14 @@ type exportCapture struct {
 	leftOut  []LeftOutItem
 	needs    []NeedsSecret
 	agentIDs []string
+	// agentKinds is each captured agent's kind (main, worker,
+	// external_worker), for its review row.
+	agentKinds map[string]string
+	// rows are the review rows the registered kinds wrote in their Collect,
+	// and disclosures their disclosures, in kind order (the review reads
+	// them; the bundle does not).
+	rows        []ItemRow
+	disclosures []PlanDisclosure
 }
 
 // collectExport captures the agents (captureAgents: each under its entity
@@ -343,13 +351,14 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 	if err != nil {
 		return nil, err
 	}
-	c := &exportCapture{}
+	c := &exportCapture{agentKinds: make(map[string]string, len(agents))}
 	if len(agents) > 0 {
 		c.leftOut = bundleWideLeftOut(len(agents), types)
 	}
 	for _, a := range agents {
 		c.elements = append(c.elements, a.element)
 		c.agentIDs = append(c.agentIDs, a.id)
+		c.agentKinds[a.id] = a.kind
 		c.leftOut = append(c.leftOut, a.leftOut...)
 		c.needs = append(c.needs, a.needs...)
 	}
@@ -376,6 +385,8 @@ func collectExport(ctx context.Context, h Host, src ExportSource, rs *ResolvedSe
 		c.elements = append(c.elements, kc.Elements...)
 		c.leftOut = append(c.leftOut, kc.LeftOut...)
 		c.needs = append(c.needs, kc.NeedsSecret...)
+		c.rows = append(c.rows, kc.Rows...)
+		c.disclosures = append(c.disclosures, kc.Disclosures...)
 	}
 	if len(byType) > 0 {
 		left := slices.Sorted(maps.Keys(byType))
@@ -418,6 +429,10 @@ func applyExclusions(c *exportCapture, excluded []ElementRef) {
 	for i := range c.elements {
 		el := &c.elements[i].Element
 		el.Requires = slices.DeleteFunc(slices.Clone(el.Requires), func(r string) bool { return out[r] })
+	}
+	for i := range c.rows {
+		row := &c.rows[i]
+		row.Requires = slices.DeleteFunc(slices.Clone(row.Requires), func(r string) bool { return out[r] })
 	}
 	for _, e := range excluded {
 		c.leftOut = append(c.leftOut, LeftOutItem{

@@ -165,6 +165,7 @@ type AgentLocker interface {
 // stored record are kept here.
 type capturedAgent struct {
 	id, name string
+	kind     string // the review's agent kind (main, worker, external_worker)
 	element  BundleElement
 	leftOut  []LeftOutItem
 	needs    []NeedsSecret
@@ -233,7 +234,7 @@ func captureAgent(h Host, id string, a *exportedAgent) (capturedAgent, error) {
 		files = append(files, bf)
 	}
 	return capturedAgent{
-		id: id, name: a.name, leftOut: own, needs: a.needsSecrets(id),
+		id: id, name: a.name, kind: a.kind, leftOut: own, needs: a.needsSecrets(id),
 		element: BundleElement{
 			Element: ManifestElement{Type: ElementTypeAgent, Schema: AgentSchemaVersion, SourceID: id, Name: a.name},
 			Files:   files,
