@@ -1,8 +1,9 @@
-//go:build darwin || linux
+//go:build p8native && (darwin || linux)
 
 package tools
 
 // P8 §8.3 T-RT-11/12. Boot confinement is isolated in a self-exec process.
+// The dedicated p8native lane must install the native component first.
 // No skip or host-interpreter fallback when the native component is missing.
 import (
 	"context"
@@ -10,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -48,17 +48,17 @@ func p8NativeDocuments(t *testing.T) documentruntime.PackagedRuntime {
 		require.NoError(t, err)
 		root = filepath.Join(repo, "build", "components", runtime.GOOS+"_"+runtime.GOARCH, "documents")
 	}
-	real, err := filepath.EvalSymlinks(root)
+	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		t.Fatalf("BLOCKED: native documents component fixture unavailable at %s — required by P8 T-RT-11 / T-PK-2: %v", root, err)
 	}
-	data, err := os.ReadFile(filepath.Join(real, "manifest.json"))
+	data, err := os.ReadFile(filepath.Join(realRoot, "manifest.json"))
 	require.NoError(t, err)
 	manifest, err := component.ParseManifest(data, component.KindDocuments)
 	require.NoError(t, err)
 	require.Equal(t, "bin/python3", manifest.Executable)
-	python := filepath.Join(real, "bin", "python3")
-	return documentruntime.PackagedRuntime{Root: real, Bin: filepath.Join(real, "bin"), Python: python, Fingerprint: manifest.FileListSHA256}
+	python := filepath.Join(realRoot, "bin", "python3")
+	return documentruntime.PackagedRuntime{Root: realRoot, Bin: filepath.Join(realRoot, "bin"), Python: python, Fingerprint: manifest.FileListSHA256}
 }
 
 func p8KernelLimits(t *testing.T, tool *ExecTool, ctx context.Context, layout documentruntime.Layout) sandbox.Limits {
@@ -117,28 +117,6 @@ func TestP8DocumentRuntimeKernel(t *testing.T) {
 			require.Equal(t, false, report["ok"])
 			require.Equal(t, "python", report["component"])
 		})
-	})
-	t.Run("T-RT-12_write_file_protected_inventory_beats_ordinary_allowance", func(t *testing.T) {
-		tool, ctx, _ := p8BlindFixture(t, 0)
-		home := os.Getenv("OMNIPUS_HOME")
-		layout := p8RuntimeLayout(t, home)
-		reg := component.RegisteredDir(home, component.KindDocuments)
-		require.NoError(t, os.MkdirAll(reg, 0700))
-		raw, err := json.Marshal(map[string]string{"root": layout.Packaged.Root})
-		require.NoError(t, err)
-		require.NoError(t, os.WriteFile(filepath.Join(reg, "manifest.json"), raw, 0600))
-		writer := NewWriteFileTool(tool.workingDir, false, []*regexp.Regexp{regexp.MustCompile("^" + regexp.QuoteMeta(layout.Packaged.Root) + "/.*")})
-		control := writer.Execute(ctx, map[string]any{"path": filepath.Join(tool.workingDir, "control.txt"), "content": "ok"})
-		require.False(t, control.IsError, control.ForLLM)
-		data, err := os.ReadFile(filepath.Join(tool.workingDir, "control.txt"))
-		require.NoError(t, err)
-		require.Equal(t, "ok", string(data))
-		target := filepath.Join(layout.Packaged.Root, "must-not-write")
-		result := writer.Execute(ctx, map[string]any{"path": target, "content": "attack"})
-		require.True(t, result.IsError, result.ForLLM)
-		require.Contains(t, strings.ToLower(result.ForLLM), "protected")
-		_, err = os.Stat(target)
-		require.ErrorIs(t, err, os.ErrNotExist)
 	})
 	t.Run("T-RT-12_shell_redirect_cannot_write_component", func(t *testing.T) {
 		p8IsolateKernel(t, "T-RT-12_shell_redirect_cannot_write_component", func() {

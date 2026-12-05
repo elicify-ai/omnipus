@@ -7,9 +7,15 @@ package tools
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +37,26 @@ type p8NetworkResult struct {
 	Error  string `json:"error"`
 	Status int    `json:"status"`
 	Body   string `json:"body"`
+}
+
+// The local upstream serves the requested PyPI name, not httptest's example.com.
+// Its per-test private key remains in memory; the client trusts only this fixture.
+func p8PyPICertificate(t *testing.T) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		DNSNames: []string{"pypi.org"},
+		IsCA:     true, BasicConstraintsValid: true,
+		KeyUsage:    x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
 
 func p8SetupNetworkChild() {
@@ -133,14 +159,26 @@ func TestP8SetupNetworkKernel(t *testing.T) {
 		}
 	})
 	t.Run("T-PX-6_real_proxy_default_403_custom_success_without_list_mutation", func(t *testing.T) {
-		upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Host != "pypi.org" {
 				t.Errorf("expected original PyPI host, got %q", r.Host)
 			}
 			_, _ = io.WriteString(w, "p8-upstream-success")
 		}))
+		upstream.TLS = &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{p8PyPICertificate(t)}}
+		upstream.StartTLS()
 		defer upstream.Close()
-		transport := upstream.Client().Transport.(*http.Transport).Clone()
+		baseTransport, ok := upstream.Client().Transport.(*http.Transport)
+		require.True(t, ok, "instrument: httptest must supply its real HTTP transport")
+		transport := baseTransport.Clone()
+		require.NotNil(t, transport.TLSClientConfig)
+		require.False(t, transport.TLSClientConfig.InsecureSkipVerify, "the proxy must retain normal certificate verification")
+		require.Empty(t, transport.TLSClientConfig.ServerName, "TLS must verify the requested hostname, not a fixture override")
+		_, err := upstream.Certificate().Verify(x509.VerifyOptions{DNSName: "pypi.org", Roots: transport.TLSClientConfig.RootCAs})
+		require.NoError(t, err, "instrument: the fixture certificate must be trusted for the actual requested hostname")
+		var hostnameError x509.HostnameError
+		require.ErrorAs(t, upstream.Certificate().VerifyHostname("not-pypi.org"), &hostnameError)
+		require.Equal(t, "not-pypi.org", hostnameError.Host, "instrument: an unrelated hostname must still be rejected")
 		transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, network, upstream.Listener.Addr().String())
 		}

@@ -153,8 +153,10 @@ func TestP8BlindPreflight(t *testing.T) {
 		_, refused = tool.enforceShellPermissionMode(ctx, `echo "$HOME"`)
 		require.Nil(t, refused)
 		card := p8OnlyCard(t, human, `echo "$HOME"`, "fs_preflight_blind")
-		require.Contains(t, strings.ToLower(card["note"].(string)), "network is already allowed")
-		require.Contains(t, strings.ToLower(card["note"].(string)), "until", "§5.1 requires an expiry, not a particular date rendering")
+		note, ok := card["note"].(string)
+		require.True(t, ok)
+		require.Contains(t, strings.ToLower(note), "network is already allowed")
+		require.Contains(t, strings.ToLower(note), "until", "§5.1 requires an expiry, not a particular date rendering")
 		human.requests = nil
 		elapsed = 61 * time.Minute
 		_, refused = tool.enforceShellPermissionMode(ctx, `echo "$HOME"`)
@@ -192,8 +194,9 @@ func p8BlindGrantInventoryCases(t *testing.T) {
 	require.True(t, ok)
 	_, ok = instrument.RecordPrefixGrantFor("instrument", "bash", security.ShellPrefixGrant{Binary: "/p8/other-binary", ArgPrefix: "different-prefix"}, time.Hour)
 	require.True(t, ok)
-	var kinds []string
-	for _, grant := range instrument.EndFor(nil, "bash") {
+	ended := instrument.EndFor(nil, "bash")
+	kinds := make([]string, 0, len(ended))
+	for _, grant := range ended {
 		kinds = append(kinds, grant.Kind)
 	}
 	require.ElementsMatch(t, []string{"bash_exact", "shell_family"}, kinds, "instrument must see exact and non-ls prefix grants")
