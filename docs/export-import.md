@@ -1,6 +1,6 @@
 # Export & Import
 
-Move one of your own agents to another Omnipus you run yourself. **Export** saves the agent as a **bundle**, one file ending in `.omnpkg`. **Import** adds the agent from a bundle as a **new** agent in a workspace you choose. Nothing that already exists is changed.
+Move your own agents to another Omnipus you run yourself. **Export** saves 1 to 50 agents as one **bundle**, one file ending in `.omnpkg`. **Import** adds every agent in a bundle as a **new** agent in one workspace you choose. Nothing that already exists is changed.
 
 The page is in the sidebar under **Assets → Export & Import**. It is available in the self-hosted edition only. In any other edition, and while the app has not yet learned which edition it runs, the sidebar entry is hidden and the page says "Export & Import is not available in this edition."
 
@@ -8,29 +8,28 @@ The command line does the same with the same bundle file: see [How to move an ag
 
 ```mermaid
 flowchart LR
-  Page[Export & Import page] --> Choose[Choose agent]
+  Page[Export & Import page] --> Choose[Choose agents]
   Choose --> Review[Review]
   Review --> Download[Download: the bundle file]
   Download -.copy the file.-> File[Choose file on the other install]
   File --> Preview[Preview]
   Preview --> Confirm[Confirm: choose a workspace]
-  Confirm --> Result[Result: the new agent]
+  Confirm --> Result[Result: the new agents]
 ```
 
-## How to export an agent
+## How to export agents
 
 1. Open **Export & Import** and select **Start export**.
-2. **Choose agent.** The list holds only your own agents, sorted by name, each with its kind (Main, Worker or External worker) and description. Type in the filter field to narrow the list. Built-in agents (Omnipus, Mia, Jim, the shipped workers and the internal agents) are on every install and are not listed. Two agents with the same name both appear; the first eight characters of each agent's id tell them apart. A bundle holds one agent in this version.
-3. Select **Review**. Omnipus checks the agent and prepares the review. If the agent cannot be exported (for example it has no prompt, or a file of it cannot be read safely), the reason is shown above **Review** and you stay on this step.
+2. **Choose agents.** The list holds only your own agents, sorted by name, each with a checkbox, its kind (Main, Worker or External worker) and description. Tick 1 to 50 agents; the step shows how many you chose. Type in the filter field to narrow the list. Built-in agents (Omnipus, Mia, Jim, the shipped workers and the internal agents) are on every install and are not listed. Two agents with the same name both appear; the first eight characters of each agent's id tell them apart.
+3. Select **Review**. Omnipus checks every chosen agent and prepares the review. If an agent cannot be exported (for example it has no prompt, or a file of it cannot be read safely), the reason is shown above **Review**, starting with that agent's name, and you stay on this step. Nothing is exported until every chosen agent can be.
 4. **Review** shows what goes into the bundle, as Omnipus measured it:
-   - the agent's name and kind;
-   - each file with a plain label and its size: Settings (`agent.json`), Prompt (`SOUL.md`), Instructions (`AGENT.md`);
-   - the bundle size ("About 3.6 KB");
+   - each agent's name and kind, in name order;
+   - each agent's files with a plain label and size: Settings (`agent.json`), Prompt (`SOUL.md`), Instructions (`AGENT.md`);
    - **Left out**: memory, chats, workspace files, team membership and delegation lines, skills and connector settings, each with the reason;
    - **Enter again after import**: names of secrets the agent needs, such as an external worker's environment overrides (names only, never values);
    - a warning that text you wrote is copied exactly as it is;
    - the fixed statement of what is never included.
-5. Select **Download**. Omnipus checks that the review is still held, creates the bundle and your browser saves it. The step shows "Saved Writer.omnpkg (3.1 KB)." **Download again** saves the same file again without asking Omnipus. **Export another** starts over; **Done** returns to the page.
+5. Select **Download**. Omnipus checks that the review is still held, creates the bundle and your browser saves it. One agent is saved under its own name, for example "Saved Writer.omnpkg (3.1 KB)."; several agents are saved as `omnipus-<number>-agents-<date>.omnpkg`, for example `omnipus-3-agents-2026-12-02.omnpkg`. A bundle over 64 MB is refused before anything is downloaded: export fewer agents at a time. **Download again** saves the same file again without asking Omnipus. **Export another** starts over; **Done** returns to the page.
 
 **Quick Export.** In an agent's edit sheet (open the agent's card on the workspace **Team**, then **Edit**), the **Export** button next to the agent's badges closes the sheet and opens the export with that agent already chosen. Built-in agents have no Export button.
 
@@ -42,18 +41,31 @@ flowchart LR
 
 **Names travel, settings do not.** Skill names and connector names travel inside the agent's settings. Connector settings and secrets do not, and the agent's connector assignments are not restored on import: assign connectors again after import. On the other install, a skill with the same name is used if it is installed there.
 
-## How to import an agent
+## How to import agents
 
 1. Open **Export & Import** and select **Start import**.
 2. **Choose file.** Select **Choose a bundle file** and pick a file that ends in `.omnpkg`. A file over 64 MB is refused in the browser and never sent. Omnipus checks the bundle ("Checking the bundle…"). If it is refused, the reason is shown and you stay on this step.
 3. **Preview** shows:
-   - **Will be added**: the agent and the name it will get. When an agent with that name already exists, the new one is renamed, for example "Writer → Writer (imported)", with the note "renamed: an agent with this name exists; it is not changed";
+   - **Will be added**: every agent in the bundle and the name it will get. When an agent with that name already exists, or an earlier agent in the same bundle gets that name, the new one is renamed, for example "Writer → Writer (imported)", with the note "renamed: an agent with this name exists; it is not changed";
    - **Skipped**: parts of the bundle this version does not import;
    - **Warnings** in plain words, for example skills this install does not have;
    - **Enter again after import**: secret names to type again;
-   - "Can be imported until" a time 30 minutes after the upload.
-4. Select **Continue**. **Confirm** says "Added as new. Existing agents are never changed." Choose the workspace. The default workspace is chosen for you when there is one. With no active workspace the step says "Create a workspace first." and offers no Import.
-5. Select **Import**. The **Result** says, for example, "Writer (imported) was added to Marketing." with any warnings and secrets to enter again. **Open Team** opens the workspace's Team. **Open chat** appears only for a Main agent that is active. **Import another** starts over.
+   - "Can be imported until" a time 30 minutes after the upload;
+   - with more than one agent: "Items are added one after another. While the import runs you may briefly see some of them. If something fails, everything added is removed again automatically."
+4. Select **Continue**. **Confirm** says "Added as new. Existing agents are never changed." Choose the workspace. The default workspace is chosen for you when there is one. With no active workspace the step says "Create a workspace first." and offers no Import. With more than one agent, **Confirm** also shows the loss warning: "If this import fails partway, Omnipus removes every agent it already added, together with chats, task assignments and delegation lines made with them in the meantime. Files you put in an agent's folder are kept."
+5. Select **Import**. All agents go into the one workspace you chose. The **Result** says, for example, "Writer (imported) was added to Marketing." with any warnings and secrets to enter again. **Open Team** opens the workspace's Team. **Open chat** appears only for a Main agent that is active. **Import another** starts over.
+
+### If an import of several agents fails
+
+Omnipus adds the agents one after another. If any step fails before the last agent is added, the whole import is undone automatically, last agent first:
+
+- an agent that was not visible yet is simply removed;
+- an agent that was already visible is deleted the same way as **Delete** on an agent, even if someone used or changed it in the meantime. Chats only that agent took part in are deleted, chats shared with another agent are kept, its task assignments are cleared, and it is taken off every workspace team and every delegation line. Files you put in an agent's folder are kept;
+- an agent someone already deleted counts as removed.
+
+The **Result** then says "The import failed and was undone. Nothing was added." When agents had already been added, it lists each one removed with its work and the counts: chats deleted, chats kept because shared, tasks unassigned, workspaces updated and delegation lines removed. If the undo cannot finish, the result says so; restart Omnipus to finish the clean-up.
+
+If Omnipus stops in the middle of an import, the next start settles it before anything else runs: when every agent had been added, the import is simply finished; otherwise it is undone the same way.
 
 **Activation pending.** If Omnipus saved the agent but could not yet confirm it is running, the result shows the activation message and no chat link. The agent is complete and stored. Wait, or restart Omnipus, before you chat with it. Do not import the file again.
 
@@ -85,7 +97,7 @@ The wizard keeps a small note in this browser tab (never the bundle, a password 
 - Reload on Preview or Confirm while the upload is cancellable (not used yet, or the import was refused before anything changed): the wizard sends one cancel attempt for the upload, and its answer decides the screen. If the cancel ran, the page asks you to choose the file again ("The page was reloaded. Choose the file again."). Any other answer, or no answer, shows "Omnipus could not confirm what happened to this upload…": check the Team before importing again.
 - Reload, Back or Forward while the answer to an import is still awaited or unknown: no cancel is sent and Import is not sent again; the page says the import may have finished. Check the Team of the workspace you chose.
 - Reload on the Result when this tab stored the completed import: the summary is shown again under "Import finished".
-- A Result address without this tab's note (for example opened in another tab): the export and import page is shown.
+- A Result address without this tab's note (for example opened in another tab): the export and import page is shown, once with the note "This link shows an import result only in the tab where the import ran."
 - Reload on Review: the review is read again from Omnipus. A review older than 30 minutes, or one lost when Omnipus restarted, returns you to Choose with "The review expired. Check your choice and review again."
 
 ## How long an upload is kept
@@ -96,14 +108,14 @@ An upload can be imported for 30 minutes. Its temporary files stay on disk until
 
 | Limit | Value |
 |---|---|
-| Agents per bundle | One |
+| Agents per bundle | 1 to 50 |
 | Import mode | Add as new only; nothing existing is changed |
-| Bundle size | 64 MB (256 MB unpacked) |
+| Bundle size | 64 MB on export and import (256 MB unpacked) |
 | Review valid for | 30 minutes |
 | Upload can be imported for | 30 minutes |
 | Uploads waiting at once | Five |
 | Bundles from a newer Omnipus | Refused: update this install first |
-| Prompt and instructions on export | 1 MB each; the agent's settings record is not size-limited on export |
+| Files on export | 1 MB each: prompt, instructions and the agent's settings record |
 | Edition | Self-hosted only |
 
 ## Troubleshooting
@@ -113,6 +125,9 @@ An upload can be imported for 30 minutes. Its temporary files stay on disk until
 | This agent has no prompt, so it cannot be exported. | The agent's prompt is empty. | Write a prompt in the agent's edit sheet, then export. |
 | A file of this agent could not be read safely (SOUL.md). It is over 1 MB. | The prompt or instructions file is too large or not a plain file. | Shorten or fix the file. |
 | This agent no longer exists. | The agent was deleted after the review. | Select **Back to review** and choose another agent. |
+| Choose between 1 and 50 agents. | None, or more than 50 agents, or the same agent twice, was chosen. | Change your choice. |
+| This bundle would be more than the 64 MB an import accepts. Choose fewer agents, or remove large files from their instructions. | The chosen agents together are too large for one bundle. | Export them in smaller groups. |
+| This bundle holds more than 50 agents. This version imports up to 50 agents per bundle. | The file holds more agents than an import allows. | Export fewer agents at a time on the first install. |
 | The export was stopped because the audit log could not be written. Nothing was downloaded. | Omnipus could not record the export. | Check the disk and the audit log, then export again. |
 | This file is not an Omnipus bundle. | The file is not a bundle. | Choose the `.omnpkg` file you exported. |
 | This bundle was made by a newer Omnipus. Update this install to import it. | The bundle format is newer than this install. | Update Omnipus. |

@@ -2529,6 +2529,13 @@
     },
     {
       "ruleId": "spacing/extension-boundary",
+      "path": "src/routes/_app/export-import.tsx",
+      "syntax": "pb-[env(safe-area-inset-bottom,var(--space-0))]",
+      "reason": "Lead read (frontend-lead, B2 gate round 3, F-R2-1): ExportImportContent's page scroll container: the scanner emits this extension-boundary only AFTER validating the fallback term (spacing.mjs::analyzeEnvironmentSpacing runs analyzeSpacingTerm on it and reports a boundary only when that produced no finding), so var(--space-0) is a registered scale value. The inset itself is device-reported at runtime and cannot be on any closed scale, which is why the rule is a boundary rather than debt. Same literal as ProfileScreen and SkillsScreen.",
+      "owner": "safe-area env() with validated closed-scale fallback exception registry"
+    },
+    {
+      "ruleId": "spacing/extension-boundary",
       "path": "src/styles/globals.css",
       "syntax": "padding-right: env(safe-area-inset-right,var(--space-0))",
       "reason": "Lead read (undefined): line 268: the scanner emits this extension-boundary only AFTER validating the fallback term (spacing.mjs::analyzeEnvironmentSpacing runs analyzeSpacingTerm on it and reports a boundary only when that produced no finding), so var(--space-0) is a registered scale value. The inset itself is device-reported at runtime and cannot be on any closed scale, which is why the rule is a boundary rather than debt.",

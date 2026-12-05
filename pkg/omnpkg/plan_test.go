@@ -369,17 +369,34 @@ func TestPlanExport_RefusalsEqualExport(t *testing.T) {
 // download file name.
 func TestPlanExport_SizeMatchesExport(t *testing.T) {
 	now := time.Date(2026, 11, 21, 9, 0, 0, 0, time.UTC)
-	t.Run("D1-1 size within 256 bytes of the export", func(t *testing.T) {
+	t.Run("D1-1 the review's sizes match the exported bundle", func(t *testing.T) {
+		// B2 removed the bundle-wide size_bytes (B2A-02: no plan_digest, no
+		// size_bytes); the sized quantity of a review is per element — its
+		// bytes and per-file sizes. The landed intent (SC-003: the review's
+		// sizes describe the real bundle) is kept on those fields: every
+		// reviewed file is in the bundle at exactly the reviewed length, the
+		// bundle carries no other file, and an element's bytes is its files'
+		// sum.
 		src := newFakeSource()
 		src.withAgent(t, testSourceID, d1MainRecord(testSourceID, "Writer", nil), d1Soul2k, d1AgentMD50)
 		plan := planAt(t, src, testSourceID, now)
+		require.Len(t, plan.Elements, 1, "one element for the one agent")
+		el := plan.Elements[0]
+		var reviewed int64
+		for _, f := range el.Files {
+			reviewed += f.Size
+		}
+		require.Equal(t, el.Bytes, reviewed, "element bytes is its files' sizes")
 		var out bytes.Buffer
 		require.NoError(t, omnpkg.Export(testCtx(t), src, omnpkg.Selection{AgentIDs: []string{testSourceID}}, &out))
-		delta := plan.SizeBytes - int64(out.Len())
-		if delta < 0 {
-			delta = -delta
+		_, payload, err := omnpkg.ReadPackage(bytes.NewReader(out.Bytes()))
+		require.NoError(t, err)
+		require.Len(t, payload, len(el.Files), "the bundle carries exactly the reviewed files")
+		for _, f := range el.Files {
+			require.EqualValues(t, f.Size, len(payload[f.Path]), "the reviewed size of %s is the bundle's", f.Path)
 		}
-		require.LessOrEqual(t, delta, int64(256), "|plan size_bytes − exported length| ≤ 256 (SC-003)")
+		require.EqualValues(t, len(d1Soul2k), len(payload[soulPath(testSourceID)]),
+			"the fixture's SOUL bytes are what the review sized")
 	})
 
 	t.Run("D1-17 and D1-18 download names follow the export rule", func(t *testing.T) {

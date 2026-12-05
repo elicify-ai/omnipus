@@ -7909,6 +7909,7 @@ func (e PackageImportPreviewManifestFormat) Valid() bool {
 
 // Defines values for PackageImportPreviewManifestScope.
 const (
+	PackageImportPreviewManifestScopeAgents    PackageImportPreviewManifestScope = "agents"
 	PackageImportPreviewManifestScopeCustom    PackageImportPreviewManifestScope = "custom"
 	PackageImportPreviewManifestScopeSystem    PackageImportPreviewManifestScope = "system"
 	PackageImportPreviewManifestScopeWorkspace PackageImportPreviewManifestScope = "workspace"
@@ -7917,6 +7918,8 @@ const (
 // Valid indicates whether the value is a known member of the PackageImportPreviewManifestScope enum.
 func (e PackageImportPreviewManifestScope) Valid() bool {
 	switch e {
+	case PackageImportPreviewManifestScopeAgents:
+		return true
 	case PackageImportPreviewManifestScopeCustom:
 		return true
 	case PackageImportPreviewManifestScopeSystem:
@@ -7984,6 +7987,7 @@ func (e PackageManifestFormat) Valid() bool {
 
 // Defines values for PackageManifestScope.
 const (
+	PackageManifestScopeAgents    PackageManifestScope = "agents"
 	PackageManifestScopeCustom    PackageManifestScope = "custom"
 	PackageManifestScopeSystem    PackageManifestScope = "system"
 	PackageManifestScopeWorkspace PackageManifestScope = "workspace"
@@ -7992,6 +7996,8 @@ const (
 // Valid indicates whether the value is a known member of the PackageManifestScope enum.
 func (e PackageManifestScope) Valid() bool {
 	switch e {
+	case PackageManifestScopeAgents:
+		return true
 	case PackageManifestScopeCustom:
 		return true
 	case PackageManifestScopeSystem:
@@ -18937,7 +18943,7 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid, agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents, element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details.failed_step C1 or C2, details.leftovers, details.agent_id, details.staging_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 50 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over 64 MiB), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 50 agents; details.count, details.limit "50"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id). GET /library/{workspace_id}/office-pdf uses: office_preview_not_set_up (503), office_preview_unsupported_type (415), office_preview_too_large (413), office_preview_timed_out (504) and office_preview_failed (422); no message carries a path.
 	Code *string `json:"code,omitempty"`
 
 	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
@@ -23419,7 +23425,7 @@ type OperationResult struct {
 // OperationResultValidationOutcome Classified result of the key probe. "valid" — the key was accepted by the upstream provider. "invalid_key" — the upstream confirmed the key is wrong or revoked; this is the only outcome that blocks a save. "no_credit" — the key is valid but the account has insufficient credit or quota. "unreachable" — the upstream could not be reached (transport error, timeout, 5xx, 404, pre-auth 429); transient. "restricted" — the key works but the request was blocked by a region or permission policy on the provider side.
 type OperationResultValidationOutcome string
 
-// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slice B1. It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
+// PackageExportPlan The export review ("plan") of POST /api/v1/packages/export/plan (201) and GET /api/v1/packages/export/plan/{plan_id} (200), epic #1094 slices B1 and B2 (1 to 50 agents). It says what a bundle exported now would contain and leave out, using the same capture, cleaning and refusals as the export itself. It is held in memory for 30 minutes (expires_at = created_at + 30 minutes) and never carries a removed value: names only. The export itself is not bound to the review.
 type PackageExportPlan struct {
 	// CreatedAt When the review was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
@@ -23433,7 +23439,7 @@ type PackageExportPlan struct {
 		Message string `json:"message"`
 	} `json:"disclosures"`
 
-	// Elements The reviewed elements (exactly one agent in B1).
+	// Elements The reviewed elements, one per agent (1 to 50), ordered by name with letter case ignored, then source ID.
 	Elements []struct {
 		// Bytes Sum of the element's file sizes in bytes.
 		Bytes int64 `json:"bytes"`
@@ -23463,10 +23469,10 @@ type PackageExportPlan struct {
 	// ExpiresAt created_at plus 30 minutes; the review is readable while now is before it.
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// FileName The download file name the export will use (same rule as the export's Content-Disposition).
+	// FileName The download file name the export will use (same rule as the export's Content-Disposition): for one agent its safe name plus .omnpkg, for several omnipus-<N>-agents-<YYYY-MM-DD>.omnpkg with the review's UTC date.
 	FileName string `json:"file_name"`
 
-	// LeftOut What does not travel, and why, in a fixed order. type and reason are open strings because later slices add values. B1 types: skill, connector, agent_memory, session, work_files, team, agent_setting. B1 reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored.
+	// LeftOut What does not travel, and why, in a fixed order: the bundle-wide rows first (agent_memory, session, work_files, team; no source_id), then each agent's rows in element order (skill, connector, agent_setting; with source_id). type and reason are open strings because later slices add values. Types: skill, connector, agent_memory, session, work_files, team, agent_setting. Reasons: type_not_exportable, host_path, secret_value, not_carried, not_restored.
 	LeftOut []struct {
 		// Items Names concerned (skill names, connector IDs, environment variable names). Never values.
 		Items *[]string `json:"items,omitempty"`
@@ -23477,11 +23483,14 @@ type PackageExportPlan struct {
 		// Reason Why it is left out.
 		Reason string `json:"reason"`
 
+		// SourceId The agent the row is about (its source ID); absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
 		// Type What is left out.
 		Type string `json:"type"`
 	} `json:"left_out"`
 
-	// NeedsSecrets Secrets the importer must enter again (same item shape as the manifest's needs_secrets; names only).
+	// NeedsSecrets Secrets the importer must enter again, every agent's rows in element order (same item shape as the manifest's needs_secrets; names only).
 	NeedsSecrets []struct {
 		// Kind Kind of secret.
 		Kind string `json:"kind"`
@@ -23498,9 +23507,6 @@ type PackageExportPlan struct {
 
 	// Scope Echo of the request's scope.
 	Scope PackageExportPlanScope `json:"scope"`
-
-	// SizeBytes Byte length of the bundle as it would be built at review time.
-	SizeBytes int64 `json:"size_bytes"`
 }
 
 // PackageExportPlanElementsKind Agent kind.
@@ -23509,9 +23515,9 @@ type PackageExportPlanElementsKind string
 // PackageExportPlanScope Echo of the request's scope.
 type PackageExportPlanScope string
 
-// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slice B1). B1 accepts scope "agents" and exactly one agent ID; any other count is refused by the server with 400 export_selection_invalid (not by this schema), so later slices can add several agents and other scopes without breaking this shape.
+// PackageExportPlanRequest Request body of POST /api/v1/packages/export/plan (the export review, epic #1094 slices B1 and B2). Scope "agents" with 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused by the server with 400 export_selection_invalid (not by this schema).
 type PackageExportPlanRequest struct {
-	// AgentIds IDs of the agents to review (exactly one in B1).
+	// AgentIds IDs of the agents to review (1 to 50, distinct).
 	AgentIds []string `json:"agent_ids"`
 
 	// Scope What to review. B1 knows only "agents".
@@ -23521,9 +23527,9 @@ type PackageExportPlanRequest struct {
 // PackageExportPlanRequestScope What to review. B1 knows only "agents".
 type PackageExportPlanRequestScope string
 
-// PackageExportRequest Request body of POST /api/v1/packages/export. S1 accepts exactly one agent ID; any other count is refused with 400 export_selection_invalid.
+// PackageExportRequest Request body of POST /api/v1/packages/export. 1 to 50 distinct agent IDs; no ID, more than 50 or the same ID twice is refused with 400 export_selection_invalid.
 type PackageExportRequest struct {
-	// AgentIds IDs of the agents to export (exactly one in S1).
+	// AgentIds IDs of the agents to export (1 to 50, distinct).
 	AgentIds []string `json:"agent_ids"`
 }
 
@@ -23544,7 +23550,7 @@ type PackageImportPreview struct {
 	// ExpiresAt When the staged upload expires (ready time + 30 minutes).
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+	// Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
 	Manifest PackageImportPreview_Manifest `json:"manifest"`
 
 	// NeedsSecrets Secrets an external worker needs entered again after the import (environment variable names, never values).
@@ -23589,7 +23595,7 @@ type PackageImportPreview struct {
 		Message string `json:"message"`
 	} `json:"warnings"`
 
-	// WillAdd The elements New mode would add, with their proposed (provisional) names.
+	// WillAdd The elements New mode would add (1 to 50 agents, manifest order), with their proposed (provisional) names, allocated against the live names and the earlier names in the same bundle.
 	WillAdd []struct {
 		// ProposedName The name the element would get now (a suffix is added on a name clash).
 		ProposedName string `json:"proposed_name"`
@@ -23610,6 +23616,9 @@ type PackageImportPreview struct {
 
 // PackageImportPreview_Manifest_Elements_Item defines model for PackageImportPreview.Manifest.Elements.Item.
 type PackageImportPreview_Manifest_Elements_Item struct {
+	// Bytes Sum of the sizes of the element's files in bytes (format 2).
+	Bytes *int64 `json:"bytes,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
@@ -23630,10 +23639,20 @@ type PackageImportPreview_Manifest_Elements_Item struct {
 // PackageImportPreviewManifestFormat Always "omnpkg".
 type PackageImportPreviewManifestFormat string
 
-// PackageImportPreviewManifestScope What the package was made from; S1 writes custom.
+// PackageImportPreviewManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 type PackageImportPreviewManifestScope string
 
-// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+// PackageImportPreview_Manifest_Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+type PackageImportPreview_Manifest_Selection struct {
+	// AgentIds The selected agents' source IDs.
+	AgentIds *[]string `json:"agent_ids,omitempty"`
+
+	// Scope The selection scope (agents).
+	Scope                *string                `json:"scope,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageImportPreview_Manifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
 type PackageImportPreview_Manifest struct {
 	// Counts Number of elements per element type.
 	Counts map[string]int `json:"counts"`
@@ -23641,7 +23660,7 @@ type PackageImportPreview_Manifest struct {
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (S1 exports exactly one agent).
+	// Elements The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID).
 	Elements []PackageImportPreview_Manifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23656,11 +23675,29 @@ type PackageImportPreview_Manifest struct {
 	// Format Always "omnpkg".
 	Format PackageImportPreviewManifestFormat `json:"format"`
 
-	// FormatVersion Package format version; S1 writes 1.
+	// FormatVersion Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
 	IncludesSessions bool `json:"includes_sessions"`
+
+	// LeftOut Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values.
+	LeftOut *[]struct {
+		// Items Names concerned. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English explanation. Never contains a value.
+		Message string `json:"message"`
+
+		// Reason Why it is left out.
+		Reason string `json:"reason"`
+
+		// SourceId The agent the row is about; absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
+		// Type What is left out.
+		Type string `json:"type"`
+	} `json:"left_out,omitempty"`
 
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
@@ -23674,12 +23711,39 @@ type PackageImportPreview_Manifest struct {
 		UsedBy string `json:"used_by"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from; S1 writes custom.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 	Scope PackageImportPreviewManifestScope `json:"scope"`
+
+	// Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+	Selection *PackageImportPreview_Manifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
 	SourceBuild          string                 `json:"source_build"`
 	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageImportRemovedAgent One row of removed_with_work in the 500 details of an undone multi-agent import (epic #1094 slice B2, B2A-18 to B2A-21): an agent the import had already published and the undo removed, with the counts of the work made with it in the meantime that went with it (the agent delete cascade's counters). IDs, names and counts only; never chat content.
+type PackageImportRemovedAgent struct {
+	// DelegationLinesRemoved Delegation lines to or from the agent that were removed.
+	DelegationLinesRemoved int `json:"delegation_lines_removed"`
+
+	// Name The removed agent's name as it was imported.
+	Name string `json:"name"`
+
+	// NewId The removed agent's ID on this install.
+	NewId string `json:"new_id"`
+
+	// SessionsDeleted Chats of the agent that were deleted.
+	SessionsDeleted int `json:"sessions_deleted"`
+
+	// SessionsKeptShared Shared chats the agent took part in, kept for the other agents.
+	SessionsKeptShared int `json:"sessions_kept_shared"`
+
+	// TasksUnassigned Tasks that were assigned to the agent and are now unassigned.
+	TasksUnassigned int `json:"tasks_unassigned"`
+
+	// WorkspacesUpdated Workspaces whose team list was updated.
+	WorkspacesUpdated int `json:"workspaces_updated"`
 }
 
 // PackageImportResult Response of POST /api/v1/packages/import/{staging_id}/apply (200): the import is committed. activation "active" means the live agent list confirmed the new agent; "pending" means it is stored and complete but the live list has not confirmed it yet (restart the gateway, or wait and check the agent list). A pending activation is never a partial import (FR-036, FR-041).
@@ -23690,7 +23754,7 @@ type PackageImportResult struct {
 	// ActivationMessage Plain-language guidance when activation is pending.
 	ActivationMessage *string `json:"activation_message,omitempty"`
 
-	// Created The elements the import created.
+	// Created The elements the import created, one row per added agent in manifest order.
 	Created []struct {
 		// Name The final name, including any clash suffix.
 		Name string `json:"name"`
@@ -23745,7 +23809,26 @@ type PackageImportResultActivation string
 // PackageImportResultMode The mode that was applied (new in S1).
 type PackageImportResultMode string
 
-// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005).
+// PackageImportUndoneDetails details of the 500 answers import_rolled_back and import_rollback_incomplete of POST /api/v1/packages/import/{staging_id}/apply (epic #1094 slices S1a and B2). The import failed partway and Omnipus undid it: every agent the import had added is removed again, newest first, together with the work made with it in the meantime. import_rolled_back means nothing is left; import_rollback_incomplete means some items could not be removed and are named in leftovers (failed_step and agent_id say where the undo stopped). The staged upload stays until it expires or is cancelled.
+type PackageImportUndoneDetails struct {
+	// AgentId The new ID of the agent the failure is about, when it is about one.
+	AgentId *string `json:"agent_id,omitempty"`
+
+	// FailedStep import_rollback_incomplete only. The undo step that failed: C1 (leave the workspace team) or C2 (remove the pending agent) for the agent whose step failed, or remove for an agent that was already published.
+	FailedStep *string `json:"failed_step,omitempty"`
+
+	// Leftovers import_rollback_incomplete only. What could not be removed: team_entry, delegation_edges, pending_record or agent_folder (names, never values).
+	Leftovers *[]string `json:"leftovers,omitempty"`
+
+	// RemovedWithWork The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet.
+	RemovedWithWork *[]PackageImportRemovedAgent `json:"removed_with_work,omitempty"`
+
+	// StagingId The staged upload the import was applied from.
+	StagingId            string                 `json:"staging_id"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
+
+// PackageManifest The manifest of an .omnpkg package: the first entry (manifest.json) of the zstd-compressed tar, and the `manifest` field of PackageImportPreview. Readers refuse a higher format_version (package_too_new) and a higher agent element schema (element_schema_too_new), and ignore unknown properties (export-import S1 spec, FR-001 to FR-005). Format 2 (slice B2) carries 1 to 50 agents, scope "agents", a byte total per element and the optional left_out and selection; it writes no ref, owner or requires (B3 adds them and raises the format number).
 type PackageManifest struct {
 	// Counts Number of elements per element type.
 	Counts map[string]int `json:"counts"`
@@ -23753,7 +23836,7 @@ type PackageManifest struct {
 	// CreatedAt When the package was made (UTC).
 	CreatedAt time.Time `json:"created_at"`
 
-	// Elements The elements in the package (S1 exports exactly one agent).
+	// Elements The elements in the package (1 to 50 agents, ordered by name with letter case ignored, then source ID).
 	Elements []PackageManifest_Elements_Item `json:"elements"`
 
 	// Files Every payload entry (all entries except manifest.json) with its SHA-256 and size.
@@ -23768,11 +23851,29 @@ type PackageManifest struct {
 	// Format Always "omnpkg".
 	Format PackageManifestFormat `json:"format"`
 
-	// FormatVersion Package format version; S1 writes 1.
+	// FormatVersion Package format version, 1 or 2; B2 writes 2. Readers accept 1 and 2 and refuse a higher one (package_too_new).
 	FormatVersion int `json:"format_version"`
 
 	// IncludesSessions Whether the package carries chat sessions; S1 writes false.
 	IncludesSessions bool `json:"includes_sessions"`
+
+	// LeftOut Format 2: what the bundle does not carry and why (the export review's rows: bundle-wide rows first, then per-agent rows with source_id). Names only, never values.
+	LeftOut *[]struct {
+		// Items Names concerned. Never values.
+		Items *[]string `json:"items,omitempty"`
+
+		// Message Plain-English explanation. Never contains a value.
+		Message string `json:"message"`
+
+		// Reason Why it is left out.
+		Reason string `json:"reason"`
+
+		// SourceId The agent the row is about; absent on bundle-wide rows.
+		SourceId *string `json:"source_id,omitempty"`
+
+		// Type What is left out.
+		Type string `json:"type"`
+	} `json:"left_out,omitempty"`
 
 	// NeedsSecrets Secrets the importer must enter again (S1a writes none).
 	NeedsSecrets []struct {
@@ -23786,8 +23887,11 @@ type PackageManifest struct {
 		UsedBy string `json:"used_by"`
 	} `json:"needs_secrets"`
 
-	// Scope What the package was made from; S1 writes custom.
+	// Scope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 	Scope PackageManifestScope `json:"scope"`
+
+	// Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+	Selection *PackageManifest_Selection `json:"selection,omitempty"`
 
 	// SourceBuild Version of the Omnipus build that made the package.
 	SourceBuild          string                 `json:"source_build"`
@@ -23796,6 +23900,9 @@ type PackageManifest struct {
 
 // PackageManifest_Elements_Item defines model for PackageManifest.elements.Item.
 type PackageManifest_Elements_Item struct {
+	// Bytes Sum of the sizes of the element's files in bytes (format 2).
+	Bytes *int64 `json:"bytes,omitempty"`
+
 	// Files Package paths this element owns; every path is listed in `files`.
 	Files []string `json:"files"`
 
@@ -23816,8 +23923,18 @@ type PackageManifest_Elements_Item struct {
 // PackageManifestFormat Always "omnpkg".
 type PackageManifestFormat string
 
-// PackageManifestScope What the package was made from; S1 writes custom.
+// PackageManifestScope What the package was made from. Format 1 wrote custom, which readers read as agents; format 2 writes agents.
 type PackageManifestScope string
+
+// PackageManifest_Selection Format 2: what was selected for export, written as scope and agent_ids (in element order). Readers ignore it.
+type PackageManifest_Selection struct {
+	// AgentIds The selected agents' source IDs.
+	AgentIds *[]string `json:"agent_ids,omitempty"`
+
+	// Scope The selection scope (agents).
+	Scope                *string                `json:"scope,omitempty"`
+	AdditionalProperties map[string]interface{} `json:"-"`
+}
 
 // PendingRestartEntry A single config key that has been written to disk but not yet in force — either a restart-gated key whose saved value differs from the running value (reason "restart_required"), or a hot-reloaded key whose last save did not apply since boot (reason "apply_failed"). Returned in the array from GET /api/v1/config/pending-restart.
 type PendingRestartEntry struct {
@@ -32922,6 +33039,14 @@ func (a *PackageImportPreview_Manifest_Elements_Item) UnmarshalJSON(b []byte) er
 		return err
 	}
 
+	if raw, found := object["bytes"]; found {
+		err = json.Unmarshal(raw, &a.Bytes)
+		if err != nil {
+			return fmt.Errorf("error reading 'bytes': %w", err)
+		}
+		delete(object, "bytes")
+	}
+
 	if raw, found := object["files"]; found {
 		err = json.Unmarshal(raw, &a.Files)
 		if err != nil {
@@ -32981,6 +33106,13 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Bytes != nil {
+		object["bytes"], err = json.Marshal(a.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'bytes': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -33006,6 +33138,89 @@ func (a PackageImportPreview_Manifest_Elements_Item) MarshalJSON() ([]byte, erro
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageImportPreview_Manifest_Selection. Returns the specified
+// element and whether it was found
+func (a PackageImportPreview_Manifest_Selection) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageImportPreview_Manifest_Selection
+func (a *PackageImportPreview_Manifest_Selection) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageImportPreview_Manifest_Selection to handle AdditionalProperties
+func (a *PackageImportPreview_Manifest_Selection) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_ids"]; found {
+		err = json.Unmarshal(raw, &a.AgentIds)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_ids': %w", err)
+		}
+		delete(object, "agent_ids")
+	}
+
+	if raw, found := object["scope"]; found {
+		err = json.Unmarshal(raw, &a.Scope)
+		if err != nil {
+			return fmt.Errorf("error reading 'scope': %w", err)
+		}
+		delete(object, "scope")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageImportPreview_Manifest_Selection to handle AdditionalProperties
+func (a PackageImportPreview_Manifest_Selection) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentIds != nil {
+		object["agent_ids"], err = json.Marshal(a.AgentIds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_ids': %w", err)
+		}
+	}
+
+	if a.Scope != nil {
+		object["scope"], err = json.Marshal(a.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -33098,6 +33313,14 @@ func (a *PackageImportPreview_Manifest) UnmarshalJSON(b []byte) error {
 		delete(object, "includes_sessions")
 	}
 
+	if raw, found := object["left_out"]; found {
+		err = json.Unmarshal(raw, &a.LeftOut)
+		if err != nil {
+			return fmt.Errorf("error reading 'left_out': %w", err)
+		}
+		delete(object, "left_out")
+	}
+
 	if raw, found := object["needs_secrets"]; found {
 		err = json.Unmarshal(raw, &a.NeedsSecrets)
 		if err != nil {
@@ -33112,6 +33335,14 @@ func (a *PackageImportPreview_Manifest) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["selection"]; found {
+		err = json.Unmarshal(raw, &a.Selection)
+		if err != nil {
+			return fmt.Errorf("error reading 'selection': %w", err)
+		}
+		delete(object, "selection")
 	}
 
 	if raw, found := object["source_build"]; found {
@@ -33182,6 +33413,13 @@ func (a PackageImportPreview_Manifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'includes_sessions': %w", err)
 	}
 
+	if a.LeftOut != nil {
+		object["left_out"], err = json.Marshal(a.LeftOut)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'left_out': %w", err)
+		}
+	}
+
 	if a.NeedsSecrets != nil {
 		object["needs_secrets"], err = json.Marshal(a.NeedsSecrets)
 		if err != nil {
@@ -33194,9 +33432,142 @@ func (a PackageImportPreview_Manifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'scope': %w", err)
 	}
 
+	if a.Selection != nil {
+		object["selection"], err = json.Marshal(a.Selection)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'selection': %w", err)
+		}
+	}
+
 	object["source_build"], err = json.Marshal(a.SourceBuild)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'source_build': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageImportUndoneDetails. Returns the specified
+// element and whether it was found
+func (a PackageImportUndoneDetails) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageImportUndoneDetails
+func (a *PackageImportUndoneDetails) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageImportUndoneDetails to handle AdditionalProperties
+func (a *PackageImportUndoneDetails) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_id"]; found {
+		err = json.Unmarshal(raw, &a.AgentId)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_id': %w", err)
+		}
+		delete(object, "agent_id")
+	}
+
+	if raw, found := object["failed_step"]; found {
+		err = json.Unmarshal(raw, &a.FailedStep)
+		if err != nil {
+			return fmt.Errorf("error reading 'failed_step': %w", err)
+		}
+		delete(object, "failed_step")
+	}
+
+	if raw, found := object["leftovers"]; found {
+		err = json.Unmarshal(raw, &a.Leftovers)
+		if err != nil {
+			return fmt.Errorf("error reading 'leftovers': %w", err)
+		}
+		delete(object, "leftovers")
+	}
+
+	if raw, found := object["removed_with_work"]; found {
+		err = json.Unmarshal(raw, &a.RemovedWithWork)
+		if err != nil {
+			return fmt.Errorf("error reading 'removed_with_work': %w", err)
+		}
+		delete(object, "removed_with_work")
+	}
+
+	if raw, found := object["staging_id"]; found {
+		err = json.Unmarshal(raw, &a.StagingId)
+		if err != nil {
+			return fmt.Errorf("error reading 'staging_id': %w", err)
+		}
+		delete(object, "staging_id")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageImportUndoneDetails to handle AdditionalProperties
+func (a PackageImportUndoneDetails) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentId != nil {
+		object["agent_id"], err = json.Marshal(a.AgentId)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_id': %w", err)
+		}
+	}
+
+	if a.FailedStep != nil {
+		object["failed_step"], err = json.Marshal(a.FailedStep)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'failed_step': %w", err)
+		}
+	}
+
+	if a.Leftovers != nil {
+		object["leftovers"], err = json.Marshal(a.Leftovers)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'leftovers': %w", err)
+		}
+	}
+
+	if a.RemovedWithWork != nil {
+		object["removed_with_work"], err = json.Marshal(a.RemovedWithWork)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'removed_with_work': %w", err)
+		}
+	}
+
+	object["staging_id"], err = json.Marshal(a.StagingId)
+	if err != nil {
+		return nil, fmt.Errorf("error marshaling 'staging_id': %w", err)
 	}
 
 	for fieldName, field := range a.AdditionalProperties {
@@ -33289,6 +33660,14 @@ func (a *PackageManifest) UnmarshalJSON(b []byte) error {
 		delete(object, "includes_sessions")
 	}
 
+	if raw, found := object["left_out"]; found {
+		err = json.Unmarshal(raw, &a.LeftOut)
+		if err != nil {
+			return fmt.Errorf("error reading 'left_out': %w", err)
+		}
+		delete(object, "left_out")
+	}
+
 	if raw, found := object["needs_secrets"]; found {
 		err = json.Unmarshal(raw, &a.NeedsSecrets)
 		if err != nil {
@@ -33303,6 +33682,14 @@ func (a *PackageManifest) UnmarshalJSON(b []byte) error {
 			return fmt.Errorf("error reading 'scope': %w", err)
 		}
 		delete(object, "scope")
+	}
+
+	if raw, found := object["selection"]; found {
+		err = json.Unmarshal(raw, &a.Selection)
+		if err != nil {
+			return fmt.Errorf("error reading 'selection': %w", err)
+		}
+		delete(object, "selection")
 	}
 
 	if raw, found := object["source_build"]; found {
@@ -33373,6 +33760,13 @@ func (a PackageManifest) MarshalJSON() ([]byte, error) {
 		return nil, fmt.Errorf("error marshaling 'includes_sessions': %w", err)
 	}
 
+	if a.LeftOut != nil {
+		object["left_out"], err = json.Marshal(a.LeftOut)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'left_out': %w", err)
+		}
+	}
+
 	if a.NeedsSecrets != nil {
 		object["needs_secrets"], err = json.Marshal(a.NeedsSecrets)
 		if err != nil {
@@ -33383,6 +33777,13 @@ func (a PackageManifest) MarshalJSON() ([]byte, error) {
 	object["scope"], err = json.Marshal(a.Scope)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+	}
+
+	if a.Selection != nil {
+		object["selection"], err = json.Marshal(a.Selection)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'selection': %w", err)
+		}
 	}
 
 	object["source_build"], err = json.Marshal(a.SourceBuild)
@@ -33422,6 +33823,14 @@ func (a *PackageManifest_Elements_Item) UnmarshalJSON(b []byte) error {
 	err := json.Unmarshal(b, &object)
 	if err != nil {
 		return err
+	}
+
+	if raw, found := object["bytes"]; found {
+		err = json.Unmarshal(raw, &a.Bytes)
+		if err != nil {
+			return fmt.Errorf("error reading 'bytes': %w", err)
+		}
+		delete(object, "bytes")
 	}
 
 	if raw, found := object["files"]; found {
@@ -33483,6 +33892,13 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	var err error
 	object := make(map[string]json.RawMessage)
 
+	if a.Bytes != nil {
+		object["bytes"], err = json.Marshal(a.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'bytes': %w", err)
+		}
+	}
+
 	if a.Files != nil {
 		object["files"], err = json.Marshal(a.Files)
 		if err != nil {
@@ -33508,6 +33924,89 @@ func (a PackageManifest_Elements_Item) MarshalJSON() ([]byte, error) {
 	object["type"], err = json.Marshal(a.Type)
 	if err != nil {
 		return nil, fmt.Errorf("error marshaling 'type': %w", err)
+	}
+
+	for fieldName, field := range a.AdditionalProperties {
+		object[fieldName], err = json.Marshal(field)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling '%s': %w", fieldName, err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// Getter for additional properties for PackageManifest_Selection. Returns the specified
+// element and whether it was found
+func (a PackageManifest_Selection) Get(fieldName string) (value interface{}, found bool) {
+	if a.AdditionalProperties != nil {
+		value, found = a.AdditionalProperties[fieldName]
+	}
+	return
+}
+
+// Setter for additional properties for PackageManifest_Selection
+func (a *PackageManifest_Selection) Set(fieldName string, value interface{}) {
+	if a.AdditionalProperties == nil {
+		a.AdditionalProperties = make(map[string]interface{})
+	}
+	a.AdditionalProperties[fieldName] = value
+}
+
+// Override default JSON handling for PackageManifest_Selection to handle AdditionalProperties
+func (a *PackageManifest_Selection) UnmarshalJSON(b []byte) error {
+	object := make(map[string]json.RawMessage)
+	err := json.Unmarshal(b, &object)
+	if err != nil {
+		return err
+	}
+
+	if raw, found := object["agent_ids"]; found {
+		err = json.Unmarshal(raw, &a.AgentIds)
+		if err != nil {
+			return fmt.Errorf("error reading 'agent_ids': %w", err)
+		}
+		delete(object, "agent_ids")
+	}
+
+	if raw, found := object["scope"]; found {
+		err = json.Unmarshal(raw, &a.Scope)
+		if err != nil {
+			return fmt.Errorf("error reading 'scope': %w", err)
+		}
+		delete(object, "scope")
+	}
+
+	if len(object) != 0 {
+		a.AdditionalProperties = make(map[string]interface{})
+		for fieldName, fieldBuf := range object {
+			var fieldVal interface{}
+			err := json.Unmarshal(fieldBuf, &fieldVal)
+			if err != nil {
+				return fmt.Errorf("error unmarshaling field %s: %w", fieldName, err)
+			}
+			a.AdditionalProperties[fieldName] = fieldVal
+		}
+	}
+	return nil
+}
+
+// Override default JSON handling for PackageManifest_Selection to handle AdditionalProperties
+func (a PackageManifest_Selection) MarshalJSON() ([]byte, error) {
+	var err error
+	object := make(map[string]json.RawMessage)
+
+	if a.AgentIds != nil {
+		object["agent_ids"], err = json.Marshal(a.AgentIds)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'agent_ids': %w", err)
+		}
+	}
+
+	if a.Scope != nil {
+		object["scope"], err = json.Marshal(a.Scope)
+		if err != nil {
+			return nil, fmt.Errorf("error marshaling 'scope': %w", err)
+		}
 	}
 
 	for fieldName, field := range a.AdditionalProperties {

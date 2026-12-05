@@ -705,6 +705,9 @@ export function McpServerModal({ open, onOpenChange, initialServer }: McpServerM
         cancelLabel="Use a network address instead"
         confirmLabel="I understand, continue"
         emphasis="cancel"
+        // V-7: the two long button labels clip inside the kit's 448px box at
+        // sm+; a wider box keeps both labels whole.
+        size="wide"
         onConfirm={handleConfirmStdio}
       />
     </>

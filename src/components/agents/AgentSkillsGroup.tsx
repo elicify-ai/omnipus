@@ -46,11 +46,11 @@ export function AgentSkillsGroup({ agentId, skills, overrides, godMode, disabled
           const lockId = `skill-lock-${skill.key}`
           const omnipusAskId = `skill-omnipus-ask-${skill.key}`
           return (
-            <div key={skill.key} data-testid={`agent-skill-row-${skill.key}`} className="flex items-center justify-between gap-[var(--space-2)] py-[var(--space-1)]">
-              <span className="min-w-0 flex-1 truncate font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)]" title={skill.key}>
+            <div key={skill.key} data-testid={`agent-skill-row-${skill.key}`} className="flex flex-wrap items-center justify-between gap-[var(--space-2)] py-[var(--space-1)]">
+              <span className="min-w-[8rem] flex-1 truncate font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)]" title={skill.key}>
                 {skill.display_name || skill.name}
               </span>
-              <div className="flex shrink-0 items-center gap-[var(--space-1)]">
+              <div className="ml-auto flex flex-wrap items-center gap-[var(--space-1)]">
                 {POLICIES.map((policy) => {
                   const locked = RANK[policy] < RANK[global]
                   const omnipusAsk = isOmnipus && policy === 'ask'
@@ -59,13 +59,25 @@ export function AgentSkillsGroup({ agentId, skills, overrides, godMode, disabled
                       key={policy}
                       policy={policy}
                       active={shown === policy}
-                      disabled={disabled || locked || omnipusAsk}
+                      disabled={disabled || omnipusAsk}
+                      lockedReason={locked && !omnipusAsk ? lockSentence(global) : undefined}
                       describedBy={omnipusAsk ? omnipusAskId : locked ? lockId : undefined}
                       onClick={() => onChange(skill.key, policy)}
                     />
                   )
                 })}
                 {global !== 'allow' && <span id={lockId} className="sr-only">{lockSentence(global)}</span>}
+                {global !== 'allow' && (
+                  // Spec line 976: a locked row links to that skill's row on
+                  // Skills & Tools, through the hash route (src/main.tsx).
+                  <a
+                    href={`/#/skills?skill=${encodeURIComponent(skill.key)}`}
+                    data-inline-touch=""
+                    className="relative text-[length:var(--type-caption-size)] text-[var(--color-accent)] underline-offset-2 hover:underline"
+                  >
+                    Change the global setting
+                  </a>
+                )}
                 {isOmnipus && <span id={omnipusAskId} className="sr-only">{OMNIPUS_NO_ASK_SENTENCE}</span>}
               </div>
             </div>

@@ -34,9 +34,13 @@ const (
 
 // UnfinishedImport names a kept orphan staging for the unfinished_import_found
 // warning (FR-044): agent ID and staging folder.
+//
+// AgentIDs lists every agent the journal names (B2A-15); AgentID is the first
+// of them (the one agent of a pre-B2 or one-agent journal).
 type UnfinishedImport struct {
 	StagingID string
 	AgentID   string
+	AgentIDs  []string
 }
 
 type stagingEntry struct {
@@ -401,7 +405,12 @@ func (r *StagingRegistry) scanOrphansLocked() map[string]UnfinishedImport {
 		j, jerr := ReadJournal(dir)
 		switch {
 		case jerr == nil && !j.State.Terminal():
-			kept[id] = UnfinishedImport{StagingID: id, AgentID: j.AgentID}
+			ids := j.IDs()
+			first := ""
+			if len(ids) > 0 {
+				first = ids[0]
+			}
+			kept[id] = UnfinishedImport{StagingID: id, AgentID: first, AgentIDs: ids}
 		case jerr == nil || errors.Is(jerr, fs.ErrNotExist):
 			_ = os.RemoveAll(dir) // retried by the next sweep when it fails
 		default:

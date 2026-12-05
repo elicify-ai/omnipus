@@ -92,12 +92,15 @@ func skillUsableWithoutCard(agentID, key string, d SkillDecision) bool {
 // may read and run this turn (E6/E7): outcome allowed, or an Ask settled by
 // standing consent. A home with no skill values on either side (no
 // sandbox.skill_policies: not upgraded yet) keeps the grant-only rule. An unreadable decision leaves the folder
-// out (fail closed) and is logged.
-func filterLoadableByOutcome(home, agentID string, settings config.PersistedSkillSettings, agentSkills *config.AgentSkillsCfg, granted []string) []string {
+// out (fail closed) and is logged. The second result lists the installed
+// granted skills left out by their decision (deny, or an Ask not settled),
+// for the refusal sentence that names the setting (V-6).
+func filterLoadableByOutcome(home, agentID string, settings config.PersistedSkillSettings, agentSkills *config.AgentSkillsCfg, granted []string) ([]string, []refusedSkill) {
 	if settings.Policies == nil && (agentSkills == nil || len(agentSkills.Policies) == 0) {
-		return granted
+		return granted, nil
 	}
 	var out []string
+	var refused []refusedSkill
 	for _, slug := range granted {
 		d, err := InstalledSkillDecision(home, settings, agentSkills, slug, true)
 		if errors.Is(err, skills.ErrNotFound) {
@@ -110,7 +113,16 @@ func filterLoadableByOutcome(home, agentID string, settings config.PersistedSkil
 		}
 		if skillUsableWithoutCard(agentID, config.NormalizeSkillKey(slug), d) {
 			out = append(out, slug)
+			continue
 		}
+		refused = append(refused, refusedSkill{slug: slug, decision: d})
 	}
-	return out
+	return out, refused
+}
+
+// refusedSkill is one granted installed skill this agent may not use this
+// turn, with the decision that refused it.
+type refusedSkill struct {
+	slug     string
+	decision SkillDecision
 }

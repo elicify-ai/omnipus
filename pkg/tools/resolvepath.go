@@ -1028,6 +1028,12 @@ func (rp *resolvePath) protectedPathDenial(realAbs string) error {
 	if !fspolicy.IsCarveOut(realAbs, rp.policy) {
 		return nil
 	}
+	// V-6: a refused installed skill folder names the setting that refuses
+	// it. The predicate above already refused the path; the gate only words
+	// the refusal.
+	if gate, gated := fspolicy.InstalledSkillGateFor(realAbs, rp.policy); gated {
+		return &installedSkillGateError{gate: gate}
+	}
 	return ErrCarveOut
 }
 
@@ -1639,6 +1645,7 @@ func ResolveTurnFSPolicy(ctx context.Context, agentHome string, restrict bool, g
 		auth := resolveTurnSkillAuthority(policy.HomeGuard.Home, ToolAgentID(ctx))
 		policy.HomeGuard.SkillFolders = auth.folders
 		policy.HomeGuard.SkillsReadAll = auth.readAll
+		policy.HomeGuard.InstalledSkillGates = auth.gates
 		// C-25: project skill folders under the reachable mounts.
 		policy.HomeGuard.ProjectSkillGates = projectSkillGates(policy.HomeGuard.Home, ToolAgentID(ctx), mountWorkspaceID, policy.AllowedRoots)
 		warnAppLevelOnlyGates(ToolTurnID(ctx), policy.HomeGuard.ProjectSkillGates)
