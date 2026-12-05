@@ -1321,30 +1321,55 @@ func (ex *agentLoopRunTurnToolsExecute) handleAsyncResult(
 			if allowSuppressedErrorFeedback {
 				outboundSessionID = ts.transcriptSessionID
 			}
-			outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer outCancel()
-			if pubErr := ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
-				Channel:   ts.channel,
-				ChatID:    ts.chatID,
-				SessionID: outboundSessionID,
-				Content:   userContent,
-			}); pubErr != nil {
-				logger.WarnCF("agent", "Async tool ForUser content failed to publish",
-					map[string]any{
-						"tool":    toolName,
-						"channel": ex.rx.rr.rq.ri.rf.rt.ts.channel,
-						"error":   pubErr.Error(),
-					})
-			}
 			persisted := userContent
 			if cfg := ex.rx.rr.rq.ri.rf.rt.al.GetConfig(); cfg != nil {
 				persisted = cfg.FilterSensitiveData(persisted)
 			}
-			// F-b (#2059 follow-up): persist FIRST, then push the same entry
-			// live — see emitAsyncFeedbackChatNotice (#823 BE-DESIGN.md §4.3:
-			// a snapshot taken after the frame always finds the row it carried).
-			if entry, written := persistAsyncToolFeedback(ts, toolCallID, persisted, result.IsError); written {
+			publishOutbound := func(liveNotice, fallback bool) {
+				outCtx, outCancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer outCancel()
+				if pubErr := ex.rx.rr.rq.ri.rf.rt.al.bus.PublishOutbound(outCtx, bus.OutboundMessage{
+					Channel:                 ts.channel,
+					ChatID:                  ts.chatID,
+					SessionID:               outboundSessionID,
+					Content:                 userContent,
+					AsyncFeedbackLiveNotice: liveNotice,
+					AsyncFeedbackFallback:   fallback,
+				}); pubErr != nil {
+					logger.WarnCF("agent", "Async tool ForUser content failed to publish",
+						map[string]any{
+							"tool":    toolName,
+							"channel": ex.rx.rr.rq.ri.rf.rt.ts.channel,
+							"error":   pubErr.Error(),
+						})
+				}
+			}
+			// P6 fix round 1 (B2/B3): persist FIRST, then choose the delivery
+			// shape from the outcome — see emitAsyncFeedbackChatNotice (#823
+			// BE-DESIGN.md §4.3: a snapshot taken after the frame always finds
+			// the row it carried).
+			entry, persistErr := persistAsyncToolFeedback(ts, toolCallID, persisted, result.IsError)
+			switch {
+			case persistErr != nil:
+				// B3 (fix round 1): the row was NOT saved, so nothing may claim
+				// it live; the ordinary outbound text is the completion's only
+				// delivery and webchat must show it even past a stale streamed
+				// flag. The persistence failure itself is the ONE diagnostic,
+				// logged at ERROR severity with session/call context and the
+				// actual cause by persistAsyncToolFeedback.
+				publishOutbound(false, true)
+			case entry.ID != "":
+				// F-b (#2059 follow-up) + B1/B2: push the saved entry live
+				// (replay_error for status "error", replay_message otherwise),
+				// then publish the ordinary outbound flagged so webchat consumes
+				// the stale streamed flag WITHOUT delivering the same text
+				// again; other channels deliver it unchanged.
 				emitAsyncFeedbackChatNotice(ex.rx.rr.rq.ri.rf.rt.al, ts, entry)
+				publishOutbound(true, false)
+			default:
+				// Degenerate skip (nothing to persist into): today's ordinary
+				// outbound, no live row, no suppression.
+				publishOutbound(false, false)
 			}
 		}
 	}

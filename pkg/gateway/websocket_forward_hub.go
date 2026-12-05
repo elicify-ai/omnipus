@@ -380,6 +380,15 @@ func (h *WSHandler) hubError(evt agent.Event) {
 		h.hubPublishFrame(p.SessionID, string(generated.WsFrameTypeReplayMessage), *notice, nil)
 		return
 	}
+	// P6 fix round 1 (B1): an async completion saved with status "error" is
+	// delivered live as the SAME replay_error frame a reload renders for the
+	// entry (entry_id = the saved entry's id) — same exactly-once hub route
+	// as the ChatNotice above.
+	if errNotice := p.ErrorNotice; errNotice != nil && p.SessionID != "" && errNotice.SessionId == p.SessionID &&
+		errNotice.Type == string(generated.WsFrameTypeReplayError) && errNotice.EntryId != "" {
+		h.hubPublishFrame(p.SessionID, string(generated.WsFrameTypeReplayError), *errNotice, nil)
+		return
+	}
 	errSID := p.SessionID
 	if errSID == "" {
 		errSID = h.hubResolveSessionIDForChat(p.ChatID)

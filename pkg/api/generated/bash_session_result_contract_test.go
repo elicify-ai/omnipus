@@ -62,6 +62,9 @@ func TestContract_BashSessionResult(t *testing.T) {
 		{"fractional_start", map[string]any{"sessionId": "s", "status": "running", "startedAt": 1.5}, "/properties/startedAt/type"},
 		{"string_start", map[string]any{"sessionId": "s", "status": "running", "startedAt": "1800000000"}, "/properties/startedAt/type"},
 		{"null_start", map[string]any{"sessionId": "s", "status": "running", "startedAt": nil}, "/properties/startedAt/type"},
+		// Fix round 1, CHECK C6: integer is not number or numeric string.
+		{"fractional_exit_code", map[string]any{"sessionId": "s", "status": "done", "exitCode": 1.5}, "/properties/exitCode/type"},
+		{"string_exit_code", map[string]any{"sessionId": "s", "status": "done", "exitCode": "1"}, "/properties/exitCode/type"},
 		{"reserved_error_key", map[string]any{"sessionId": "s", "status": "running", "error": "failure"}, "/additionalProperties"},
 		{"unknown_key", map[string]any{"sessionId": "s", "status": "running", "unknown": true}, "/additionalProperties"},
 		{"unused_sessions_key", map[string]any{"sessionId": "s", "status": "running", "sessions": []any{}}, "/additionalProperties"},

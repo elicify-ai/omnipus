@@ -720,7 +720,13 @@ type SubTurnOrphanPayload struct {
 // WS path surfaces it, behind Verbose Chat (operator Q2).
 type ErrorPayload struct {
 	// ChatNotice is internal; only this already-saved generated replay reaches viewers.
-	ChatNotice    *generated.ReplayMessageFrame `json:"-"`
+	ChatNotice *generated.ReplayMessageFrame `json:"-"`
+	// ErrorNotice is internal (P6 fix round 1, B1): the already-saved
+	// generated replay_error frame for a completion whose persisted transcript
+	// entry carries status "error", so a live tab is delivered exactly what a
+	// reload renders for the same entry (entry_id = the saved entry's id).
+	// Handled by the gateway's hubError like ChatNotice; never a wire payload.
+	ErrorNotice   *generated.ReplayErrorFrame `json:"-"`
 	Stage         string
 	Code          string
 	Message       string

@@ -207,6 +207,24 @@ type OutboundMessage struct {
 	// In-process only: this is not a gateway/SPA wire field.
 	ProgressNotice bool `json:"-"`
 
+	// AsyncFeedbackLiveNotice marks an async tool feedback completion (a
+	// background bash session finishing) whose text was already persisted to
+	// the transcript and delivered live as a system replay row. Webchat must
+	// consume the chat's streamed-flag bookkeeping exactly as an ordinary
+	// completion Send would, but must not ALSO deliver the text as
+	// assistant-style token/done (P6 fix round 1, B2). Other channels
+	// deliver the content unchanged. In-process only: this is not a
+	// gateway/SPA wire field.
+	AsyncFeedbackLiveNotice bool `json:"-"`
+
+	// AsyncFeedbackFallback marks an async tool feedback completion whose
+	// transcript persistence FAILED: this ordinary outbound text is the
+	// completion's only delivery, so webchat must deliver it even past a
+	// stale streamed flag, consuming the flag as usual (P6 fix round 1, B3).
+	// Other channels deliver the content unchanged. In-process only: this is
+	// not a gateway/SPA wire field.
+	AsyncFeedbackFallback bool `json:"-"`
+
 	// Operation is the send class of channels-spec-r8 FR-040/FR-043: "" for
 	// system producers, OperationChecked when the send tool already applied
 	// ADR-065's ownership rule to a non-start send, and OperationStart for a
