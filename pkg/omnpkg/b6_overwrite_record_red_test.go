@@ -204,7 +204,8 @@ func TestB6OverwriteRecordMissingRecordErrorsWithoutUndo(t *testing.T) {
 func TestB6OverwriteRecordDoneContainsOnlyOwnedPaths(t *testing.T) {
 	oreModes(t, func(t *testing.T, kind, mode string) {
 		c := oreNew(t, kind, mode, 1)
-		disk, _ := oeDirStore(t, filepath.Join(t.TempDir(), "private"))
+		private := filepath.Join(t.TempDir(), "private")
+		disk, closeDisk := oeDirStore(t, private)
 		c.h.RunCtx.Private = disk
 		it, _ := c.plan(t, false)
 		require.NoError(t, c.kind.Write(context.Background(), c.h, &it, c.payload))
@@ -215,15 +216,29 @@ func TestB6OverwriteRecordDoneContainsOnlyOwnedPaths(t *testing.T) {
 		}
 		var paths []string
 		for _, entry := range done {
-			// Existing file-kind codec is documented in kind_work_import.go:
-			// f<TAB>sha256<TAB>work-relative-path, consumed by the real Undo.
+			// Keep the exact tag/hash/path shape. The real Undo below checks
+			// the operation's meaning without prescribing a tag's spelling.
 			parts := strings.SplitN(entry, "\t", 3)
 			require.Len(t, parts, 3, "O-121: title/count metadata is not a done-path entry")
-			assert.Equal(t, "f", parts[0], "O-D6-12: only actual files in this flat-file fixture")
 			require.Contains(t, want, parts[2], "O-121: a kept path or title/count is never deletion authority")
 			assert.Equal(t, wiSHA([]byte(c.payload[wiPkg(parts[2])])), parts[1], "O-D6-12: hash of actual owned file bytes")
 			paths = append(paths, parts[2])
 		}
 		assert.ElementsMatch(t, want, paths, "O-121: exact done paths, no extra title/count/kept entries")
+
+		require.Equal(t, "actual imported addition", oeRead(t, c.path("added.md")), "instrument: Undo has a real owned addition")
+		writtenCollision := "person's bytes\x00\r\n"
+		if mode == omnpkg.ItemActionReplace {
+			writtenCollision = "incoming overwrite"
+		}
+		require.Equal(t, writtenCollision, oeRead(t, c.path("same-0.md")), "instrument: Replace wrote new bytes; Merge kept old bytes")
+		it = oeRoundTrip(t, it)
+		h := oreReopen(t, c, private, closeDisk)
+		// O-U1: /workspace/logs/1094/spec-base.md, automatic inverse rules.
+		require.Equal(t, omnpkg.UndoAutomatic, h.RunCtx.UndoPolicy, "instrument: real automatic Undo, not person's guarded Undo")
+		require.NoError(t, c.kind.Undo(context.Background(), h, it), "O-U1/O-D6-12: consume the actual done evidence")
+		_, err := os.Lstat(c.path("added.md"))
+		assert.ErrorIs(t, err, os.ErrNotExist, "O-U1: Undo removes its own addition")
+		assert.Equal(t, "person's bytes\x00\r\n", oeRead(t, c.path("same-0.md")), "O-U1/O-121: Replace restores and Merge retains the exact original bytes")
 	})
 }
