@@ -47,6 +47,15 @@ func newB6LiveHostFixture(t *testing.T) *b6LiveHostFixture {
 	return &b6LiveHostFixture{api: api, host: &packageHost{a: api, actor: "alice"}, key: key}
 }
 
+// HC:30-34,59-61: inspect the actual persisted artifact; read failure must stay fatal.
+// Local to this file so BE1 does not need the separate DeleteWorkspace RED pack.
+func b6HostRead(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err, "read fixture %s", path) // Same read/error assertion as the original b6Read helper; no changed oracle.
+	return data
+}
+
 func b6LiveDiskConfig(t *testing.T, f *b6LiveHostFixture) *config.Config {
 	t.Helper()
 	raw, err := os.ReadFile(f.api.configPath())
@@ -83,7 +92,7 @@ func TestB6HostUpdateConfig(t *testing.T) {
 	})
 	t.Run("refused_fn_leaves_config_unchanged", func(t *testing.T) {
 		f := newB6LiveHostFixture(t)
-		beforeDisk := b6Read(t, f.api.configPath())
+		beforeDisk := b6HostRead(t, f.api.configPath())
 		beforeLive, err := json.Marshal(f.api.agentLoop.GetConfig())
 		require.NoError(t, err) // HC:30-34 / B4:178: capture unchanged-state control before refusal.
 		refused := errors.New("synthetic mutation refusal")
@@ -91,9 +100,9 @@ func TestB6HostUpdateConfig(t *testing.T) {
 			cfg.Gateway.LogLevel = "debug"
 			return refused
 		})
-		assert.ErrorIs(t, err, refused)                            // B4:178 / HC:30-34: closure refusal is surfaced, not swallowed or replaced by not_built.
-		assert.Equal(t, omnpkg.PersistenceNone, wr.Persistence)    // HC:33 / B4:178: refusal writes nothing.
-		assert.Equal(t, beforeDisk, b6Read(t, f.api.configPath())) // B4:178: exact file bytes unchanged.
+		assert.ErrorIs(t, err, refused)                                // B4:178 / HC:30-34: closure refusal is surfaced, not swallowed or replaced by not_built.
+		assert.Equal(t, omnpkg.PersistenceNone, wr.Persistence)        // HC:33 / B4:178: refusal writes nothing.
+		assert.Equal(t, beforeDisk, b6HostRead(t, f.api.configPath())) // B4:178: exact file bytes unchanged.
 		afterLive, marshalErr := json.Marshal(f.api.agentLoop.GetConfig())
 		require.NoError(t, marshalErr)                          // HC:30-34 / B4:178: inspect the actual live state.
 		assert.JSONEq(t, string(beforeLive), string(afterLive)) // B4:178: mutation returning an error must not leak into live config.
@@ -131,7 +140,7 @@ func TestB6HostRemoveSkillGrants(t *testing.T) {
 		require.Equal(t, original, *stored) // HC:59-61: nonvacuous grants and unrelated-field controls.
 	}
 	controlPath := filepath.Join(f.api.homePath, "entities", "agents", "host-grant-control.json")
-	controlBefore := b6Read(t, controlPath)
+	controlBefore := b6HostRead(t, controlPath)
 	wr, err := f.host.RemoveSkillGrants(slug)
 	assert.NoError(t, err)                                  // HC:59-61: real existing delete editor must run, not not_built.
 	assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence) // HC:60,73-82: changed grant records actually persisted.
@@ -147,7 +156,7 @@ func TestB6HostRemoveSkillGrants(t *testing.T) {
 		require.NoError(t, readErr)                         // HC:59-61: reopen the real store, not a cached roster or fake Host.
 		assert.Equal(t, want, *stored, "agent %s", want.ID) // HC:59-61 / existing editor: exact remainder, including binding generations and other fields.
 	}
-	assert.Equal(t, controlBefore, b6Read(t, controlPath)) // Existing editor: an agent without this key is not written.
+	assert.Equal(t, controlBefore, b6HostRead(t, controlPath)) // Existing editor: an agent without this key is not written.
 }
 
 // HC:35-36: real network-edge MCP server, real loop/manager/registry, real Host.
