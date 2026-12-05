@@ -459,3 +459,122 @@ func TestB6HostUpdateConfigRuling113(t *testing.T) {
 		assert.JSONEq(t, string(beforeLive), string(afterLive)) // CA 113 point 2: no mutation escaped to live config.
 	})
 }
+
+// Oracle CA ruling 113 point 4: inspect actual persisted absence and retained values.
+// This helper reopens the encrypted file; it does not substitute for Host or Store.
+func b6Ruling113CredentialRemainder(t *testing.T, f *b6LiveHostFixture, names []string, values map[string]string) {
+	t.Helper()
+	reopened := credentials.NewStore(filepath.Join(f.api.homePath, "credentials.json"))
+	require.NoError(t, reopened.UnlockWithKey(f.key)) // CA 113 point 4: actual on-disk result, using only the synthetic key.
+	t.Cleanup(reopened.Close)
+	actual, err := reopened.List()
+	require.NoError(t, err)                // CA 113 point 4: a persisted membership read must succeed.
+	assert.ElementsMatch(t, names, actual) // CA 113 point 4: exact requested absence, no unrelated removal.
+	for _, name := range names {
+		value, readErr := reopened.Get(name)
+		require.NoError(t, readErr)                                                    // CA 113 point 4 / HC DeleteCredentials: unaffected values remain readable.
+		assert.Equal(t, values[name], value, "retained synthetic credential %s", name) // CA 113 point 4: preserve untouched values, not just names.
+	}
+}
+
+// Oracle CA ruling 113 point 4, including the 09:27Z correction: a nonempty
+// request is done whenever every named credential is absent, even on a repeat.
+func TestB6HostDeleteCredentialsRuling113(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		remove    []string
+		remaining []string
+		repeat    bool
+	}{
+		{"missing_only_is_done", []string{"host_rule_missing"}, []string{"host_fixture_control", "host_rule_delete"}, false},
+		{"existing_and_missing_are_done", []string{"host_rule_missing", "host_rule_delete"}, []string{"host_fixture_control"}, false},
+		{"duplicate_name_removed_once", []string{"host_rule_delete", "host_rule_delete", "host_rule_delete"}, []string{"host_fixture_control"}, false},
+		{"repeated_removal_is_done", []string{"host_rule_delete"}, []string{"host_fixture_control"}, true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newB6LiveHostFixture(t)
+			values := map[string]string{"host_fixture_control": "synthetic-control-value", "host_rule_delete": "synthetic-ruling113-delete"}
+			require.NoError(t, f.api.credStore.Set("host_rule_delete", values["host_rule_delete"])) // CA 113 point 4: genuine existing-key control.
+			before, err := f.api.credStore.List()
+			require.NoError(t, err)                                                                // CA 113 point 4: prove the real store is readable before the Host call.
+			require.ElementsMatch(t, []string{"host_fixture_control", "host_rule_delete"}, before) // CA 113 point 4: exact existing and missing input classes.
+			_, missingErr := f.api.credStore.Get("host_rule_missing")
+			var missing *credentials.NotFoundError
+			require.ErrorAs(t, missingErr, &missing)            // CA 113 point 4: the named missing credential is truly absent, not a locked-store fault.
+			require.Equal(t, "host_rule_missing", missing.Name) // CA 113 point 4: exact missing-name positive control.
+			wr, err := f.host.DeleteCredentials(row.remove)
+			assert.NoError(t, err)                                  // CA 113 point 4: absent and repeated names never cause a removal error.
+			assert.Equal(t, omnpkg.PersistenceDone, wr.Persistence) // CA 113 point 4 correction: every nonempty satisfied absence request is done.
+			b6Ruling113CredentialRemainder(t, f, row.remaining, values)
+			if row.repeat {
+				again, repeatErr := f.host.DeleteCredentials(row.remove)
+				assert.NoError(t, repeatErr)                               // CA 113 point 4: idempotent retry after actual first removal.
+				assert.Equal(t, omnpkg.PersistenceDone, again.Persistence) // CA 113 point 4 correction: removing no further entry still answers done.
+				b6Ruling113CredentialRemainder(t, f, row.remaining, values)
+			}
+		})
+	}
+	for _, row := range []struct {
+		name  string
+		names []string
+	}{
+		{"nil_list_writes_nothing", nil},
+		{"empty_list_writes_nothing", []string{}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newB6LiveHostFixture(t)
+			path := filepath.Join(f.api.homePath, "credentials.json")
+			beforeSeed, err := os.Stat(path)
+			require.NoError(t, err)                                                                        // CA 113 point 4: actual credential-file identity before a real control write.
+			require.NoError(t, f.api.credStore.Set("host_empty_write_control", "synthetic-empty-control")) // CA 113 point 4: instrument-positive real atomic store write.
+			before, err := os.Stat(path)
+			require.NoError(t, err)                           // CA 113 point 4: record file identity after the control write.
+			require.False(t, os.SameFile(beforeSeed, before)) // CA 113 point 4 instrument: this observation can detect a real atomic rewrite.
+			beforeBytes := b6HostRead(t, path)
+			wr, err := f.host.DeleteCredentials(row.names)
+			assert.NoError(t, err)                                  // CA 113 point 4: empty input is a successful no-op.
+			assert.Equal(t, omnpkg.PersistenceNone, wr.Persistence) // CA 113 point 4: only the empty list answers none.
+			assert.Equal(t, beforeBytes, b6HostRead(t, path))       // CA 113 point 4: exact stored content remains unchanged.
+			after, statErr := os.Stat(path)
+			require.NoError(t, statErr)                        // CA 113 point 4: the real backing file still exists.
+			assert.True(t, os.SameFile(before, after))         // CA 113 point 4: no atomic replacement, unlike the proven control write.
+			assert.Equal(t, before.ModTime(), after.ModTime()) // CA 113 point 4: no timestamp-visible in-place write either.
+			b6Ruling113CredentialRemainder(t, f, []string{"host_fixture_control", "host_empty_write_control"}, map[string]string{
+				"host_fixture_control": "synthetic-control-value", "host_empty_write_control": "synthetic-empty-control",
+			})
+		})
+	}
+	t.Run("program_owned_name_keeps_existing_error", func(t *testing.T) {
+		f := newB6LiveHostFixture(t)
+		const reference = "program.host_ruling113"
+		const value = "synthetic-program-ruling113-value"
+		generation, err := f.api.credStore.CommitProgramCredential(reference, value, nil)
+		require.NoError(t, err) // CA 113 point 4 / current program-scoped API: genuine program-owned entry, never fake metadata.
+		originalValue, originalGeneration, readErr := credentials.ReadProgramCredential(f.api.credStore, reference)
+		require.NoError(t, readErr)                      // CA 113 point 4: program-scoped read proves the real ownership/binding fixture.
+		require.Equal(t, value, originalValue)           // CA 113 point 4: synthetic value exists before refusal.
+		require.Equal(t, generation, originalGeneration) // CA 113 point 4: capture the published generation.
+		controlErr := f.api.credStore.Delete(reference)
+		require.ErrorIs(t, controlErr, credentials.ErrProgramOwned) // CA 113 point 4: ordinary Delete still refuses this actual owned entry.
+		var controlOwned *credentials.ProgramOwnedError
+		require.ErrorAs(t, controlErr, &controlOwned)       // CA 113 point 4: current concrete refusal is the independently read code-path contract.
+		require.Equal(t, reference, controlOwned.Reference) // CA 113 point 4: current error names the protected reference.
+		before := b6HostRead(t, filepath.Join(f.api.homePath, "credentials.json"))
+		wr, err := f.host.DeleteCredentials([]string{reference})
+		assert.ErrorIs(t, err, credentials.ErrProgramOwned) // CA 113 point 4: Host must preserve today's guarded refusal, not not_built.
+		var owned *credentials.ProgramOwnedError
+		if assert.ErrorAs(t, err, &owned) { // CA 113 point 4: retain the existing typed error, with wrapping allowed.
+			assert.Equal(t, reference, owned.Reference)                                                               // CA 113 point 4: the returned error names this entry.
+			assert.Equal(t, "credentials: \"program.host_ruling113\" is owned by a connected program", owned.Error()) // CA 113 point 4 / ProgramOwnedError.Error: unchanged precise refusal.
+		}
+		assert.Equal(t, omnpkg.PersistenceNone, wr.Persistence)                                   // HC DeleteCredentials: the refused single-name operation persisted no deletion.
+		assert.Equal(t, before, b6HostRead(t, filepath.Join(f.api.homePath, "credentials.json"))) // CA 113 point 4: program-owned entry is not changed by ordinary removal.
+		reopened := credentials.NewStore(filepath.Join(f.api.homePath, "credentials.json"))
+		require.NoError(t, reopened.UnlockWithKey(f.key)) // CA 113 point 4: independently inspect the actual retained file.
+		t.Cleanup(reopened.Close)
+		afterValue, afterGeneration, afterErr := credentials.ReadProgramCredential(reopened, reference)
+		require.NoError(t, afterErr)                 // CA 113 point 4: program-owned token and binding remain valid.
+		assert.Equal(t, value, afterValue)           // CA 113 point 4: no collateral value mutation.
+		assert.Equal(t, generation, afterGeneration) // CA 113 point 4: ordinary deletion cannot advance the protected generation.
+	})
+}
