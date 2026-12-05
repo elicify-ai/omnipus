@@ -16,16 +16,23 @@
 // `GET /agents/{id}/activity-runs`, polled, and show even when this chat spawned
 // nothing. A failed poll is surfaced (toast plus stale rows), never silent.
 //
-// Elapsed time: neither SubagentSpan nor ToolCall carries a start timestamp
-// on the wire or in store state today, and this hook must NOT add one to
-// those shared types (they're relied on elsewhere). Instead, the first time
-// an item is observed in the running set, its key is stamped with
-// Date.now() in firstSeenAtMap; durationMs for a running item is recomputed
-// from that stamp on every 1Hz tick — the same setInterval-based ticking
-// pattern RateLimitIndicator.tsx uses for its countdown, reused here so the
-// elapsed-time display stays live without polling the server. The stamp is
-// deleted once the item leaves the running set so a later re-run of the
-// same key (new span/call with a reused id, however unlikely) starts fresh.
+// Elapsed time: SubagentSpan carries no start timestamp on the wire, so agent
+// spans are timed from first observation — the first time an item is seen in
+// the running set, its key is stamped with Date.now() in firstSeenAtMap and
+// durationMs is recomputed from that stamp on every 1Hz tick (the same
+// interval-based pattern RateLimitIndicator.tsx uses). The stamp is deleted
+// once the item leaves the running set so a later re-run of the same key
+// starts fresh.
+//
+// Background bash commands are different since F-c (DECISION-fc.md): their
+// result payload is the contract-governed `BashSessionResult` (asyncapi),
+// which carries `startedAt` (Unix seconds, ProcessSession.StartTime). When a
+// session's result carries it, the timer is anchored to the REAL start —
+// overwritten onto the stamp map even if a poll-only view had already stamped
+// first-seen — so the elapsed display is correct on the first render and
+// survives a reload (the saved { text } envelope carries the field verbatim).
+// A result without `startedAt` (saved before the field existed) keeps the
+// first-seen behaviour, including its reload restart.
 //
 // The stamp map is a MODULE-LEVEL singleton, not a per-mount useRef: this
 // hook lives inside ActivityBar, which is mounted inside ChatScreen — a
@@ -49,6 +56,11 @@ import { fetchAgentActivityRuns, fetchAgents } from '@/lib/api'
 import { savedResultText } from '@/lib/savedToolResult'
 import type { Agent, ToolCall } from '@/lib/api'
 import type { AgentActivityRun } from '@/lib/api/generated/openapi-types'
+// F-c (DECISION-fc.md D3): the bash tool's background-session result payload is
+// contract-governed (contracts/asyncapi.yaml `BashSessionResult`) — the runtime
+// Zod schema for validation and the generated type as the reader's return.
+import { BashSessionResult as BashSessionResultSchema } from '@/lib/api/generated/ws-schemas'
+import type { BashSessionResult } from '@/lib/api/generated/asyncapi-types'
 
 export type ActivityStatus = 'running' | 'success' | 'error' | 'cancelled' | 'interrupted' | 'timeout' | 'parked'
 
@@ -312,6 +324,19 @@ function observeFinishedAt(key: string): number {
   return now
 }
 
+/**
+ * key -> the FROZEN durationMs of a finished background bash session (ms).
+ * Module-level singleton, same rationale as the maps above. The first render
+ * that observes the session finished computes the frozen value from its
+ * stamp (real start since F-c, else elapsed-since-first-seen) and stores it
+ * here, because `trackDurationMs` deletes the stamp when an item leaves the
+ * running set — without this map every later render would recompute
+ * `undefined` and the finished row's duration would blank after one 1Hz
+ * tick. Cleared when the same session id is seen running again, so a re-run
+ * freezes fresh. Never persisted beyond the page's JS runtime.
+ */
+const finishedDurationMsMap = new Map<string, number>()
+
 /** Clears `key`'s finished-observation stamp — called whenever `key` is seen
  * running again, so a subsequent finish is stamped fresh rather than reusing
  * a stale time from a previous finish. */
@@ -422,16 +447,28 @@ function resolveSpanAgentId(span: SubagentSpan): string | undefined {
  * observation; the final duration for a finished item. Shared by the
  * agent-span and bash-call loops below (see file header for why elapsed
  * time is tracked here rather than carried on the wire).
+ *
+ * F-c: `knownStartMs` is the bash session's wire-anchored real start
+ * (`startedAt * 1000`). When running and the anchor is a finite number, it
+ * OVERWRITES the stamp — fixing a stamp a poll-only view took earlier once
+ * the dispatch's saved page loads — and the elapsed time reads from it
+ * (clamped at 0 for clock skew). Without an anchor, behaviour is exactly as
+ * before: first-seen stamp, first render reads 0. Agent spans pass nothing.
  */
 function trackDurationMs(
   key: string,
   isRunning: boolean,
   finishedDurationMs: number | undefined,
   firstSeenAtMap: Map<string, number>,
+  knownStartMs?: number,
 ): number | undefined {
   if (!isRunning) {
     firstSeenAtMap.delete(key)
     return finishedDurationMs
+  }
+  if (knownStartMs !== undefined && Number.isFinite(knownStartMs)) {
+    firstSeenAtMap.set(key, knownStartMs)
+    return Math.max(0, Date.now() - knownStartMs)
   }
   if (firstSeenAtMap.get(key) === undefined) {
     firstSeenAtMap.set(key, Date.now())
@@ -440,8 +477,11 @@ function trackDurationMs(
 }
 
 /**
- * A background `bash` session's status payload, parsed out of a `bash`
- * tool_call's `result` field.
+ * A background `bash` session's status payload, validated out of a `bash`
+ * tool_call's `result` field against the contract schema (F-c,
+ * DECISION-fc.md D3: contracts/asyncapi.yaml `BashSessionResult`, generated
+ * Zod in `@/lib/api/generated/ws-schemas`; the hand-written reader this
+ * replaces was an HC#8 gap).
  *
  * The call's own `tc.status` ("did this tool_call finish executing") is NOT
  * the same thing as the background session's own liveness — for a
@@ -449,29 +489,21 @@ function trackDurationMs(
  * immediately with `tc.status === 'success'` (dispatching to the background
  * is a fast, synchronous operation from the call's point of view); it is
  * never `'running'` for more than a brief instant. The real "is the session
- * still running" signal lives inside the call's RESULT payload instead —
- * a JSON-encoded `pkg/tools/types.go` `ExecResponse`, emitted identically by
- * the dispatch (`executeRun`'s `runBackground` branch), `executePoll`,
- * `executeRead`, and `executeKill` in `pkg/tools/shell.go`.
+ * still running" signal lives inside the call's RESULT payload instead,
+ * emitted identically by the dispatch, poll, read and kill writers in
+ * `pkg/tools/shell_bg.go` (as the generated `BashSessionResult`).
  *
  * IMPORTANT — verified against the Go source, do not "correct" this back
  * without re-checking: the session-id field in this JSON payload is
- * `sessionId` (camelCase, from `ExecResponse`'s `json:"sessionId,omitempty"`
- * struct tag), NOT `session_id`. The snake_case `session_id` name is only
- * ever the tool's INPUT arg key for poll/read/kill
+ * `sessionId` (camelCase), NOT `session_id`. The snake_case `session_id`
+ * name is only ever the tool's INPUT arg key for poll/read/kill
  * (`args["session_id"]` in `ExecTool.getSessionArg`) — it never appears in a
- * result payload. Grepping `pkg/tools/*.go` confirms `"session_id"` only
- * shows up as an arg key / log field, never as a JSON output field.
+ * result payload.
  */
-interface ParsedBashSessionResult {
-  sessionId: string
-  status: string
-}
-
 /**
- * Parses a bash tool_call's `result` as a background-session status
- * payload. `result` is typed `unknown` on the wire (`ToolCall.result` in
- * `@/lib/api`) but arrives as the JSON-encoded `ForLLM` string in practice
+ * Validates a bash tool_call's `result` as a `BashSessionResult`. `result`
+ * is typed `unknown` on the wire (`ToolCall.result` in `@/lib/api`) but
+ * arrives as the JSON-encoded `ForLLM` string in practice
  * (`pkg/agent/loop.go`'s `ToolExecEndPayload.Result: contentForLLM`);
  * tolerate an already-parsed object too, mirroring the same
  * string-or-object tolerance `BrowserNavigate.tsx`/`BrowserTool.tsx` use for
@@ -479,14 +511,16 @@ interface ParsedBashSessionResult {
  *
  * A reloaded result is the saved `{ text }` envelope
  * (pkg/agent/tool_result_transcript.go::projectRecordedResult); its text is
- * what the live frame carried, so it is read the same way (#2059).
+ * what the live frame carried, so it is read the same way (#2059) — which is
+ * also why a schema field survives a reload.
  *
  * Never throws: returns null (skip this call for session-tracking purposes)
- * on anything that isn't valid JSON, isn't an object, or is missing a
- * non-empty `sessionId`/`status` string — per spec, a malformed or
- * unparseable result must be silently skipped, not guessed at.
+ * on anything that isn't valid JSON, isn't an object, or fails the
+ * `BashSessionResult` schema (the Zod is `.strict()`, so an unknown extra
+ * key also skips — no producer emits one, and contract drift is T1/T2's job
+ * to catch in CI, not this reader's to guess around).
  */
-function parseBashSessionResult(saved: unknown): ParsedBashSessionResult | null {
+function parseBashSessionResult(saved: unknown): BashSessionResult | null {
   const result = savedResultText(saved)
   let parsed: unknown
   if (typeof result === 'string') {
@@ -500,12 +534,8 @@ function parseBashSessionResult(saved: unknown): ParsedBashSessionResult | null 
   } else {
     return null
   }
-  if (!parsed || typeof parsed !== 'object') return null
-  const sessionId = (parsed as Record<string, unknown>).sessionId
-  const status = (parsed as Record<string, unknown>).status
-  if (typeof sessionId !== 'string' || sessionId.length === 0) return null
-  if (typeof status !== 'string' || status.length === 0) return null
-  return { sessionId, status }
+  const validated = BashSessionResultSchema.safeParse(parsed)
+  return validated.success ? validated.data : null
 }
 
 /**
@@ -565,6 +595,15 @@ interface BashSessionState {
   latestStatus: string
   /** Only the dispatch call carries the actual command text — poll/read/kill calls only carry session_id+action. */
   command?: string
+  /**
+   * F-c: the session's real start, from the payload's `startedAt` (Unix
+   * seconds → ms), used as the elapsed-time anchor. Optional: results saved
+   * before the field existed carry none and keep the first-seen fallback.
+   * Carried forward like `command` — whichever call carries it (dispatch,
+   * poll, read or kill) anchors the session; a poll-only first view is
+   * re-anchored once the dispatch's saved page loads.
+   */
+  startedAtMs?: number
 }
 
 /**
@@ -605,6 +644,8 @@ function groupBashSessions(orderedCalls: ToolCall[]): Map<string, BashSessionSta
     sessions.set(parsedResult.sessionId, {
       latestStatus: parsedResult.status,
       command: command ?? existing?.command,
+      startedAtMs:
+        parsedResult.startedAt !== undefined ? parsedResult.startedAt * 1000 : existing?.startedAtMs,
     })
   }
   return sessions
@@ -793,13 +834,28 @@ export function useRunningActivity(): RunningActivity {
 
   for (const [sessionId, session] of bashSessions) {
     const isRunning = session.latestStatus === 'running'
-    // Unlike SubagentSpan, a background session carries no wire-level total
-    // duration — freeze the elapsed-since-first-seen value at the moment
-    // it's observed finished (one tick after this would've shown almost the
-    // same number anyway), rather than leaving it undefined.
+    // Unlike SubagentSpan, a background session carries no wire-level end
+    // time — freeze the elapsed value at the moment it's observed finished
+    // (one tick after this would've shown almost the same number anyway),
+    // rather than leaving it undefined. With F-c's anchor the stamp IS the
+    // real start, so the frozen duration is the real run time; a result
+    // without startedAt keeps the elapsed-since-first-seen value. Clamped at
+    // 0: a future server start (clock skew) must not freeze a negative.
+    // The freeze is stored in finishedDurationMsMap so it survives the
+    // renders AFTER trackDurationMs deletes the stamp; a session already
+    // finished when the page loads (no stamp, no freeze) still shows no
+    // duration, as today.
     const priorStamp = firstSeenAtMap.get(sessionId)
-    const finishedDurationMs = !isRunning && priorStamp !== undefined ? Date.now() - priorStamp : undefined
-    const durationMs = trackDurationMs(sessionId, isRunning, finishedDurationMs, firstSeenAtMap)
+    let finishedDurationMs: number | undefined
+    if (!isRunning) {
+      if (priorStamp !== undefined) {
+        finishedDurationMs = Math.max(0, Date.now() - priorStamp)
+        finishedDurationMsMap.set(sessionId, finishedDurationMs)
+      } else {
+        finishedDurationMs = finishedDurationMsMap.get(sessionId)
+      }
+    }
+    const durationMs = trackDurationMs(sessionId, isRunning, finishedDurationMs, firstSeenAtMap, session.startedAtMs)
     const item: BashActivityItem = {
       kind: 'bash',
       key: sessionId,
@@ -809,6 +865,7 @@ export function useRunningActivity(): RunningActivity {
     }
     if (isRunning) {
       clearFinishedAt(sessionId)
+      finishedDurationMsMap.delete(sessionId)
       running.push(item)
     } else {
       finishedCandidates.push({ item, time: observeFinishedAt(sessionId), seq: finishedSeq++ })
