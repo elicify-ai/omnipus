@@ -232,7 +232,11 @@ func TestB5MemoryCheck_SummariesAreOnlyForWorkspaces(t *testing.T) {
 
 // Oracle: B5-04/B5-11, DB5-1 #6. Grammar and 1/128-character ID boundaries.
 func TestB5MemoryCheck_NoteNamesFollowTheSpecifiedPattern(t *testing.T) {
-	rows := []struct {
+	rows := make([]struct {
+		name, filename, id string
+		valid              bool
+	}, 0, 12)
+	rows = append(rows, []struct {
 		name, filename, id string
 		valid              bool
 	}{
@@ -245,7 +249,7 @@ func TestB5MemoryCheck_NoteNamesFollowTheSpecifiedPattern(t *testing.T) {
 		{"dot_in_id", "n.1.md", "n.1", false},
 		{"non_ascii", "nñ.md", "nñ", false},
 		{"wrong_suffix", "n1.txt", "n1", false},
-	}
+	}...)
 	for _, n := range []int{127, 128, 129} { // max-1, max, max+1 from B5-04
 		id := strings.Repeat("a", n)
 		rows = append(rows, struct {
@@ -268,7 +272,11 @@ func TestB5MemoryCheck_NoteNamesFollowTheSpecifiedPattern(t *testing.T) {
 
 // Oracle: B5-04/B5-11, DB5-1 #8: stem length 1..200 before _retro.md.
 func TestB5MemoryCheck_RetrospectiveNamesFollowTheSpecifiedPattern(t *testing.T) {
-	rows := []struct {
+	rows := make([]struct {
+		name, filename string
+		valid          bool
+	}, 0, 10)
+	rows = append(rows, []struct {
 		name, filename string
 		valid          bool
 	}{
@@ -279,7 +287,7 @@ func TestB5MemoryCheck_RetrospectiveNamesFollowTheSpecifiedPattern(t *testing.T)
 		{"invalid_first_character", "-a_retro.md", false},
 		{"space", "a b_retro.md", false},
 		{"wrong_suffix", "a.md", false},
-	}
+	}...)
 	for _, n := range []int{199, 200, 201} { // max-1, max, max+1 from B5-04
 		rows = append(rows, struct {
 			name, filename string
@@ -477,7 +485,7 @@ func TestB5MemoryCheck_ReaderEnforcesTheMemoryFileCap(t *testing.T) {
 // open on each attempt. This deterministically makes the copy attempt unstable;
 // it does not replace ReadStableIn or rely on racing a background writer.
 // The seam covers instability between inspection/open, not a mid-consume torn read.
-func b5CheckChangingCapture(t *testing.T, ownerType, rel string, changes int, sameSize bool) (omnpkg.KindCapture, error, int, string) {
+func b5CheckChangingCapture(t *testing.T, ownerType, rel string, changes int, sameSize bool) (omnpkg.KindCapture, int, string, error) {
 	t.Helper()
 	h, owner, room := b5RowsHost(t, ownerType, "w1")
 	if ownerType == "workspace" {
@@ -514,7 +522,7 @@ func b5CheckChangingCapture(t *testing.T, ownerType, rel string, changes int, sa
 	}))
 	ref := omnpkg.ElementRef{Type: "agent_memory", ID: owner.Type + ":" + owner.ID}
 	got, err := b5CheckKind(t).Collect(context.Background(), h, []omnpkg.ElementRef{ref})
-	return got, err, calls, after
+	return got, calls, after, err
 }
 
 // Oracle: B5-25/B5-G04/DB5-1 #18: one change retries once and captures new bytes.
@@ -526,7 +534,7 @@ func TestB5MemoryCapture_OneChangeRetriesAndCopiesTheStableVersion(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Oracle:", b5CheckOracle, "B5-25 B5-G04 DB5-1 #18")
-			got, err, attempts, want := b5CheckChangingCapture(t, tc.owner, tc.rel, 1, false)
+			got, attempts, want, err := b5CheckChangingCapture(t, tc.owner, tc.rel, 1, false)
 			require.NoError(t, err, "one unstable attempt must be retried, not refused or omitted")
 			assert.Equal(t, 2, attempts, "one initial attempt and one retry, not an unbounded loop")
 			require.Len(t, got.Elements, 1, "a once-changing file still travels")
@@ -558,7 +566,7 @@ func TestB5MemoryCapture_SecondChangeRefusesExportAndNamesTheFile(t *testing.T) 
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Log("Oracle:", b5CheckOracle, "B5-25 B5-G04 DB5-1 #18")
-			_, err, attempts, _ := b5CheckChangingCapture(t, tc.owner, tc.rel, 2, tc.sameSize)
+			_, attempts, _, err := b5CheckChangingCapture(t, tc.owner, tc.rel, 2, tc.sameSize)
 			b5CheckRefusal(t, err, "memory_not_exportable", map[string]string{
 				"owner": tc.owner + ":w1", "file": tc.rel, "reason": "changed_while_reading",
 			})
