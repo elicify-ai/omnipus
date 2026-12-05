@@ -23,10 +23,19 @@
  *      check, so nothing is shown.
  *
  * Unit boundary: REAL — openNotificationTarget, useUiStore (real toasts via
- * the real ToastContainer host), WorkspaceTasksTab with its real
- * useNotificationTaskFocus and TaskDetailSlideOver. MOCKED — only the network
- * boundary (@/lib/api fetch fns, the boundary the app's other tests use);
- * query keys and the error helpers stay the real ones (importOriginal).
+ * the REAL ToastContainer host, rendered through the REAL AppShell — PM
+ * option A in REAIM-toast-import.md, 03:37:54Z; the toast host itself is
+ * never mocked), WorkspaceTasksTab with its real useNotificationTaskFocus
+ * and TaskDetailSlideOver. MOCKED — only the network boundary (@/lib/api
+ * fetch fns, the boundary the app's other tests use; query keys and the
+ * error helpers stay the real ones via importOriginal), plus the AppShell
+ * wide-tree neutralizations AppShell.editorHost.test.tsx uses (same stand-in
+ * list, minus its toast-container stub): NotificationPanel, MediaLightbox,
+ * SearchModal, OmnipusRuntimeProvider (passthrough), useVersionCheck,
+ * WorkspaceTeamGraph (inert — this file's router Outlet stub renders null),
+ * sessionCoreSeam (safe no-op stubs), WorkspaceTabContainer's
+ * useActiveWorkspace (wired to a workspace fixture), and the router's
+ * Outlet/useRouter/useNavigate/useLocation/Link.
  * WorkspaceGraphTab is stubbed (a plan selection switches the tab to the
  * graph view; React Flow does not drive in jsdom) — the same child-view stub
  * convention WorkspaceTasksTab.test.tsx uses for PlansFilterBand.
@@ -40,15 +49,18 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { useNavigate } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
 
-import type { Plan, Task, WorkspaceDelegation } from '@/lib/api'
+import type { AppState, NotificationList } from '@/lib/api/generated/openapi-types'
+import type { Plan, Task, Workspace, WorkspaceDelegation } from '@/lib/api'
 import {
   ApiError,
   fetchTasks, fetchTask, fetchPlans, fetchPlan, fetchAgents, fetchWorkspaces, fetchWorkspaceDelegation,
-  fetchTaskEvidence, fetchTaskVerdicts, fetchSubtasks,
+  fetchTaskEvidence, fetchTaskVerdicts, fetchSubtasks, fetchAppState, fetchNotifications, fetchSessions, fetchGodMode,
 } from '@/lib/api'
 import { openNotificationTarget } from '@/components/notifications/notificationTargets'
-import { ToastContainer } from '@/components/ui/toast-container'
+import { AppShell } from '@/components/layout/AppShell'
+import { useActiveWorkspace } from '@/components/workspaces/WorkspaceTabContainer'
 import { useUiStore } from '@/store/ui'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { WorkspaceTasksTab } from './WorkspaceTasksTab'
@@ -60,6 +72,69 @@ type Navigate = ReturnType<typeof useNavigate>
 if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = function () {}
 }
+// AppShell's real sidebar tree needs the jsdom shims AppShell.editorHost
+// .test.tsx installs (same three, verbatim shape).
+if (typeof window !== 'undefined' && !window.matchMedia) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }),
+  })
+}
+if (typeof HTMLElement !== 'undefined') {
+  HTMLElement.prototype.hasPointerCapture = () => false
+}
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}
+
+// ── AppShell wide-tree neutralization (AppShell.editorHost.test.tsx's stand-in
+// list, MINUS its toast-container stub — the toast host must stay real; that is
+// the whole point of the PM's option A). The shell's route Outlet renders null:
+// this file mounts WorkspaceTasksTab directly and mounts the shell only as the
+// carrier of the real toast host.
+vi.mock('@/components/layout/NotificationPanel', () => ({ NotificationPanel: () => null }))
+vi.mock('@/components/chat/MediaLightbox', () => ({ MediaLightbox: () => null }))
+vi.mock('@/components/search/SearchModal', () => ({ SearchModal: () => null }))
+vi.mock('@/components/chat/OmnipusRuntimeProvider', () => ({
+  OmnipusRuntimeProvider: ({ children }: { children?: ReactNode }) => children ?? null,
+}))
+vi.mock('@/hooks/useVersionCheck', () => ({ useVersionCheck: vi.fn() }))
+// Inert here (the Outlet stub renders nothing that renders the graph); kept in
+// the recipe for parity with AppShell.editorHost.test.tsx.
+vi.mock('@/components/workspaces/team/WorkspaceTeamGraph', () => ({
+  WorkspaceTeamGraph: () => null,
+}))
+vi.mock('@/lib/nav/sessionCoreSeam', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/lib/nav/sessionCoreSeam')>(),
+  mainSessionIdOfMember: () => undefined,
+  isMainSession: () => false,
+  sessionAttention: () => 'off' as const,
+  attachAckFields: () => ({}),
+  attentionBoundOfFrame: () => undefined,
+}))
+vi.mock('@/components/workspaces/WorkspaceTabContainer', () => ({
+  useActiveWorkspace: vi.fn(),
+}))
+vi.mock('@tanstack/react-router', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@tanstack/react-router')>()
+  return {
+    ...actual,
+    Outlet: () => null,
+    useRouter: () => ({ navigate: vi.fn() }),
+    useNavigate: () => vi.fn(),
+    useLocation: () => ({ pathname: '/' }),
+    Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
+  }
+})
 
 // A plan selection flips the Tasks tab into the graph view (WorkspaceTasksTab
 // handleSelectPlan → setView('graph')); the real graph view pulls in React
@@ -71,7 +146,9 @@ vi.mock('./WorkspaceGraphTab', () => ({
 
 // Network boundary only: every @/lib/api fn the mounted surface can call
 // (the tab, its detail slide-over and panel — see TaskDetailPanel.title.test
-// .tsx for the panel's full list). Query keys, isApiError and the message
+// .tsx for the panel's full list — plus the shell's own fetches, the same set
+// AppShell.editorHost.test.tsx mocks: fetchAppState, fetchNotifications,
+// fetchSessions, fetchGodMode). Query keys, isApiError and the message
 // mappers fall through to the real implementation, so the cache keys are the
 // production ones and a produced ApiError is a real one.
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -88,12 +165,10 @@ vi.mock('@/lib/api', async (importOriginal) => {
     fetchTaskEvidence: vi.fn(),
     fetchTaskVerdicts: vi.fn(),
     fetchSubtasks: vi.fn(),
-    updateTask: vi.fn(),
-    deleteTask: vi.fn(),
-    deletePlan: vi.fn(),
-    setTaskTodos: vi.fn(),
-    setTaskDependencies: vi.fn(),
-    stopTaskGoalLoop: vi.fn(),
+    fetchAppState: vi.fn(),
+    fetchNotifications: vi.fn(),
+    fetchSessions: vi.fn(),
+    fetchGodMode: vi.fn(),
   }
 })
 
@@ -151,6 +226,33 @@ function makeDelegation(): WorkspaceDelegation {
   }
 }
 
+// AppShell's real sidebar needs one workspace and a healthy app state — the
+// same fixtures AppShell.editorHost.test.tsx resolves (values copied, ids
+// pointed at this file's WS).
+const APP_STATE_OK: AppState = {
+  onboarding_complete: true,
+  dev_mode_bypass: false,
+  identity: { mode: 'local', edition: 'core', signed_in: false, blocked_reason: 'signed_out' },
+}
+const NOTIFICATIONS_EMPTY: NotificationList = { items: [], unread_count: 0, revision: 0 }
+
+function shellWorkspace(): Workspace {
+  return {
+    id: WS,
+    name: 'Alpha',
+    is_default: false,
+    status: 'active',
+    pinned: false,
+    pin_order: 0,
+    task_count: 0,
+    revision: '0'.repeat(64),
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-01T00:00:00Z',
+    core_team: [],
+    member_configs: {},
+  }
+}
+
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
 }
@@ -159,8 +261,11 @@ function renderTasksPanelWithToastHost() {
   return render(
     <QueryClientProvider client={makeClient()}>
       <WorkspaceTasksTab workspaceId={WS} />
-      {/* The real toast host: whatever the app tells the person appears here. */}
-      <ToastContainer />
+      {/* The REAL app shell carries the REAL toast host (AppShell.tsx renders
+          <ToastContainer />; never mocked here — PM option A,
+          REAIM-toast-import.md). Whatever the app tells the person appears
+          there. */}
+      <AppShell />
     </QueryClientProvider>,
   )
 }
@@ -178,12 +283,18 @@ beforeEach(() => {
   vi.mocked(fetchPlan).mockRejectedValue(new ApiError(404, 'Plan not found.'))
   vi.mocked(fetchAgents).mockResolvedValue([])
   vi.mocked(fetchSubtasks).mockResolvedValue([])
-  vi.mocked(fetchWorkspaces).mockResolvedValue([])
+  vi.mocked(fetchWorkspaces).mockResolvedValue([shellWorkspace()])
   vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(makeDelegation())
   vi.mocked(fetchTaskEvidence).mockResolvedValue([])
   vi.mocked(fetchTaskVerdicts).mockResolvedValue([])
+  // The shell's own fetches (AppShell.editorHost.test.tsx's same resolutions).
+  vi.mocked(fetchAppState).mockResolvedValue(APP_STATE_OK)
+  vi.mocked(fetchNotifications).mockResolvedValue(NOTIFICATIONS_EMPTY)
+  vi.mocked(fetchSessions).mockResolvedValue([])
+  vi.mocked(fetchGodMode).mockResolvedValue({ enabled: false, available: false, supported: true, persisted: false })
+  vi.mocked(useActiveWorkspace).mockReturnValue(shellWorkspace())
   useUiStore.setState({ toasts: [], notificationTaskFocus: null })
-  useWorkspacesStore.setState({ activePlanId: null, activeTags: [] })
+  useWorkspacesStore.setState({ activeWorkspaceId: WS, activePlanId: null, activeTags: [] })
 })
 
 describe('a notification target whose object was deleted (TEAM-B-02d)', () => {
