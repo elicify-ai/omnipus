@@ -8,8 +8,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/config"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +21,7 @@ func TestSettingsSweepS01SetConfigRefusesEnvironmentLogLevel(t *testing.T) {
 			deps, path := newTestDepsWithRealSave(t)
 			cfg := deps.GetCfg()
 			cfg.Gateway.LogLevel = "info"
-			require.NoError(t, config.SaveConfig(path, cfg))
+			require.NoError(t, cfgfile.Save(path, cfg))
 			before, err := os.ReadFile(path)
 			require.NoError(t, err)
 			liveBefore, err := json.Marshal(deps.GetCfg())

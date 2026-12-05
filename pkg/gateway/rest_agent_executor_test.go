@@ -113,6 +113,10 @@ func buildExecutorTestAPI(t *testing.T) *restAPI {
 			List: []config.AgentConfig{testAgent},
 		},
 	}
+	// C-21 (#1963): no seed stores a per-agent `Skill` value, so the harness
+	// ceiling carries the fixed `Skill: allow` row the real boot adds (see
+	// coverFixedSkillRow); the seeded per-agent map above covers every other tool.
+	coverFixedSkillRow(cfg)
 	al := mustAgentLoop(t, cfg, bus.NewMessageBus(), &restMockProvider{})
 
 	// ADR-054: persist a matching entity record so "test-agent" survives the

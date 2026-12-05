@@ -13,6 +13,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +24,7 @@ func TestWU3ProviderSettingsEditInvalidatesConfirmedToolRevision(t *testing.T) {
 	installEmbeddedCatalog(t, api)
 	require.NoError(t, api.agentLoop.MutateConfig(func(cfg *config.Config) error {
 		cfg.Providers = []*config.ModelConfig{{Provider: "ollama", Model: "fixture-model", APIBase: "http://127.0.0.1:1/original/v1"}}
-		return config.SaveConfig(api.configPath(), cfg)
+		return cfgfile.Save(api.configPath(), cfg)
 	}))
 	listed := wu3RegisteredTool(t, api, "list_providers").Execute(context.Background(), nil)
 	var projection map[string]any
@@ -55,7 +56,7 @@ func TestWU3ChannelSettingsBindingEditInvalidatesOldToolRevision(t *testing.T) {
 	require.NoError(t, workspace.SaveRecord(api.homePath, workspace.Workspace{ID: "sales", Name: "Sales", Status: "active", CoreTeam: []string{"mia", "jim"}}))
 	require.NoError(t, api.agentLoop.MutateConfig(func(cfg *config.Config) error {
 		cfg.Channels = map[string]config.ChannelInstanceConfig{"telegram": {Type: "telegram", Enabled: false, WorkspaceID: "sales", Identity: &config.ChannelIdentity{Kind: "agent", ID: "mia"}}}
-		return config.SaveConfig(api.configPath(), cfg)
+		return cfgfile.Save(api.configPath(), cfg)
 	}))
 	listed := wu3RegisteredTool(t, api, "list_channels").Execute(context.Background(), nil)
 	var projection map[string]any

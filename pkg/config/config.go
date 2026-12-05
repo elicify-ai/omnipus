@@ -25,7 +25,6 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	"github.com/elicify-ai/omnipus/pkg"
-	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -503,8 +502,8 @@ type AgentsConfig struct {
 	// ever re-inject the roster into config.json, no matter how populated
 	// this field is at the time of the call. Before this fix, the field's
 	// ordinary `json:"list,omitempty"` tag meant ANY config.json write
-	// (e.g. a bare `system.config.set gateway.log_level`, or
-	// SaveConfigLocked) re-serialized the ENTIRE live roster back into
+	// (e.g. a bare `system.config.set gateway.log_level`, or a struct-based
+	// save) re-serialized the ENTIRE live roster back into
 	// config.json, silently degrading ADR-054's headline guarantee
 	// ("config.json no longer carries the roster") from a structural
 	// property into a best-effort self-healing loop.
@@ -718,6 +717,17 @@ type AgentType string
 type AgentToolsCfg struct {
 	Builtin AgentBuiltinToolsCfg `json:"builtin,omitempty"`
 	MCP     AgentMCPToolsCfg     `json:"mcp,omitempty"`
+	// Skills holds the agent's sparse per-skill overrides (Skills & Tools
+	// C-4). nil = none stored; every writer that does not name skills keeps
+	// the stored value (C-21).
+	Skills *AgentSkillsCfg `json:"skills,omitempty"`
+}
+
+// AgentSkillsCfg is the agent's own skill permissions: sparse overrides
+// keyed by C-23 skill key, only ever tightening below the global value at
+// run time (strictest wins). No backfill (Hard Constraint 6).
+type AgentSkillsCfg struct {
+	Policies map[string]ToolPolicy `json:"policies"`
 }
 
 // ToolPolicy defines the access policy for a tool on a specific agent.
@@ -1926,45 +1936,6 @@ type ToolsConfig struct {
 	// not rename the JSON tag or existing deployments will silently lose their
 	// duration bounds on next restart.
 	ServeWorkspace ServeWorkspaceConfig `json:"serve_workspace,omitempty" yaml:"-"`
-
-	// Manifest controls the tool-manifest optimization (v0.1.0). When
-	// Compressed is true (the default), only the high-frequency "full" tools
-	// plus ToolSearch are sent as callable defs each turn; all other
-	// allowed tools appear in a compact manifest block in the system context
-	// and are made callable on demand via ToolSearch. When false, every tool is
-	// sent as a full callable def every turn (legacy behavior; backward-compat
-	// kill-switch).
-	Manifest ManifestConfig `json:"manifest" yaml:"manifest,omitempty"`
-}
-
-// ManifestConfig holds settings for the tool-manifest optimization.
-// Maps to config.json: tools.manifest.*
-type ManifestConfig struct {
-	// Compressed controls whether the manifest optimization is active.
-	// Default: true (enabled). When false, every tool is sent full (legacy behavior).
-	// Controlled at runtime via PUT /api/v1/performance (tools_on_demand field).
-	Compressed bool `json:"compressed" yaml:"compressed,omitempty"`
-
-	// PreviewAllLazy reverts ADR-071 D3's three-tier visibility split: when
-	// true, tools.ToolManifestVisibility returns ManifestPreviewed for EVERY
-	// ManifestLazy tool, restoring the pre-D3 behavior where the whole lazy
-	// catalog (Tier 2 + Tier 3) appears as preview lines in the compressed
-	// manifest block. Default: false (the three-tier split — 17 always-listed,
-	// 8 previewed, 63 search-only — is active on a fresh install and on every
-	// upgrade). It does NOT revert User Story 1's permission filtering of
-	// ToolSearch results, nor the per-(agent,session) scoping of the loaded-
-	// tool set (ADR-071 §4.6) — those hold regardless of this flag.
-	//
-	// This is a stored-configuration dial, not an environment variable and
-	// not a settings-screen control, read live inside ToolManifestVisibility
-	// on every turn (no restart needed to flip it). It is explicitly
-	// time-boxed (FR-043): it exists only to survive the operator observation
-	// window for the omnipus_toolsearch_zero_result_total and
-	// omnipus_toolsearch_no_followup_total detection counters
-	// (pkg/gateway/metrics.go) — once those counters have produced enough
-	// data to validate the split or motivate a widened Tier 2, this field
-	// MUST be deleted in the same change that acts on that data.
-	PreviewAllLazy bool `json:"preview_all_lazy,omitempty" yaml:"preview_all_lazy,omitempty"`
 }
 
 // RunInWorkspaceConfig holds dev-mode configuration for the web_serve tool.
@@ -2397,10 +2368,6 @@ type SearchCacheConfig struct {
 type MCPServerConfig struct {
 	// Enabled indicates whether this MCP server is active
 	Enabled bool `json:"enabled"`
-	// Deferred controls whether this server's tools are registered as hidden (deferred/discovery mode).
-	// When nil, the global Discovery.Enabled setting applies.
-	// When explicitly set to true or false, it overrides the global setting for this server only.
-	Deferred *bool `json:"deferred,omitempty"`
 	// Command is the executable to run (e.g., "npx", "python", "/path/to/server")
 	Command string `json:"command"`
 	// Args are the arguments to pass to the command
@@ -2570,8 +2537,7 @@ func freshInstallConfig() (*Config, error) {
 func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealWriteHook) (*Config, error) {
 	logger.Debugf("loading config from %s", path)
 
-	data, err := os.ReadFile(path)
-	if err != nil {
+	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			logger.WarnF("config file not found, using default config", map[string]any{"path": path})
 			return freshInstallConfig()
@@ -2579,7 +2545,43 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		logger.Errorf("failed to read config file: %v", err)
 		return nil, err
 	}
+	data, err := loadConfigBytes(path, onSelfHeal)
+	if err != nil {
+		return nil, err
+	}
+	return decodeConfigData(data, path, onSelfHeal)
+}
 
+// DecodeDocument decodes a config.json document the way the load decodes
+// the stored file: the same decoders, defaults, normalisation and checks.
+// It is pure: no file access, no lock, no repair write and no load warning
+// (Skills & Tools C-19 named operations), so a change callback may call it
+// on the document read inside the writer lock.
+func DecodeDocument(m map[string]any) (*Config, error) {
+	data, err := json.Marshal(m)
+	if err != nil {
+		return nil, fmt.Errorf("config: encode document: %w", err)
+	}
+	return decodeConfigData(data, "", nil)
+}
+
+// DecodeConfigView decodes stored config.json bytes (a ConfigWrite.Bytes)
+// into the config the turns use, as DecodeDocument does. path names the
+// file the bytes came from; it is not read. It takes no lock and writes
+// nothing.
+func DecodeConfigView(path string, stored []byte) (*Config, error) {
+	if _, err := decodeConfigObject(stored); err != nil {
+		return nil, err
+	}
+	return decodeConfigData(stored, "", nil)
+}
+
+// decodeConfigData is the load's decode of the stored data. path ""
+// is the pure decode (DecodeDocument): the load-time repairs change only the
+// decoded config, never the file, and the boot-only work and load warnings
+// are skipped.
+func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*Config, error) {
+	var err error
 	// First, try to detect config version by reading the version field.
 	// A POINTER so an absent "version" key is distinguishable from an
 	// explicit "version": 0 — the two need different errors (a missing field
@@ -2613,11 +2615,25 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 		if err != nil {
 			return nil, err
 		}
+		// C-3 (CA ruling Q-A): an unrecognised stored trust or permission
+		// value reads as deny, with one Error line per value per load. The
+		// file is never rewritten for it.
+		normalizeSandboxPermissions(&cfg.Sandbox, path)
 		// Remove unsupported SearXNG settings and roles from the persisted
 		// file before later load-time repairs read it again. A failed rewrite
-		// is a visible load error, not an in-memory-only correction.
-		if err := scrubSearXNGConfig(cfg, path, data, onSelfHeal); err != nil {
-			return nil, err
+		// is a visible load error, not an in-memory-only correction. The
+		// file is rewritten only when the loaded document holds a SearXNG
+		// setting: a config.json that could not be written at this start
+		// (C-19 "A file that cannot be written") is not written again for
+		// a removal it does not need.
+		out, _, scrubErr := scrubSearXNGBytes(cfg, data)
+		if scrubErr != nil {
+			return nil, scrubErr
+		}
+		if out != nil && path != "" {
+			if err := scrubSearXNGConfig(cfg, path, onSelfHeal); err != nil {
+				return nil, err
+			}
 		}
 
 	default:
@@ -2726,7 +2742,9 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// omnipus-system-agent FR-120 / K17: there is no default agent. A
 	// leftover agents.defaults.default_agent_id is ignored, with a warning on
 	// every load and reload, never migrated.
-	warnIgnoredDefaultAgentKey(data)
+	if path != "" {
+		warnIgnoredDefaultAgentKey(data)
+	}
 
 	// ADR-029 FR-029/OBS-001: enforce the two-representation rule. A channel
 	// instance that carries BOTH a bound representation (WorkspaceID + Identity)
@@ -2761,7 +2779,9 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	// package doc for why a destructive self-heal here is unsafe (it would
 	// race a second account's own in-flight login). Runs on every load,
 	// all config versions.
-	warnAboutExtraUsers(cfg.Gateway.Users)
+	if path != "" {
+		warnAboutExtraUsers(cfg.Gateway.Users)
+	}
 
 	// Auto-detect gateway.public_url from $DEVPOD_PREVIEW_URL when unset — see
 	// seedPublicURLFromEnv for the full rationale (Constraint #1 / ADR-044).
@@ -2783,7 +2803,6 @@ func loadConfigInternal(path string, store CredentialStore, onSelfHeal SelfHealW
 	if err := validateBootConfig(cfg); err != nil {
 		return nil, err
 	}
-
 	return cfg, nil
 }
 
@@ -2825,44 +2844,6 @@ func (c *Config) migrateChannelConfigs() {
 			c.Channels[id] = inst
 		}
 	}
-}
-
-func SaveConfig(path string, cfg *Config) error {
-	if cfg.Version < CurrentVersion {
-		cfg.Version = CurrentVersion
-	}
-
-	// Verify the target directory already exists. SaveConfig is a "save to an
-	// existing location" operation — it does not provision new directory trees.
-	// Callers that need to create a new config path must ensure the directory
-	// exists first (e.g., the first-run gateway path via os.MkdirAll).
-	dir := filepath.Dir(path)
-	if _, statErr := os.Stat(dir); errors.Is(statErr, os.ErrNotExist) {
-		return fmt.Errorf("failed to create directory: directory does not exist: %s", dir)
-	}
-
-	// Filter out virtual models before serializing to config file
-	nonVirtualModels := make([]*ModelConfig, 0, len(cfg.Providers))
-	for _, m := range cfg.Providers {
-		if !m.isVirtual {
-			nonVirtualModels = append(nonVirtualModels, m)
-		}
-	}
-	// Temporarily replace ModelList with filtered version for serialization
-	originalModelList := cfg.Providers
-	cfg.Providers = nonVirtualModels
-
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	// Restore original ModelList after serialization regardless of outcome.
-	cfg.Providers = originalModelList
-	if err != nil {
-		return err
-	}
-	logger.Infof("saving config to %s", path)
-	if err := fileutil.WriteFileAtomic(path, data, 0o600); err != nil {
-		return err
-	}
-	return nil
 }
 
 func (c *Config) AgentHomeBasePath() string {

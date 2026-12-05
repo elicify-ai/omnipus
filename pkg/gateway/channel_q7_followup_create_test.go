@@ -33,6 +33,8 @@ func TestQ7FollowupS4_RegisteredCreateRefusesAllowButAcceptsAskAndDeny(t *testin
 					body["tool_policy_changes"] = map[string]any{"set": map[string]string{"set_channel_outbound": policy}}
 				} else {
 					full := fullBuiltinPolicyMap("deny") // Complete input scaffolding, not the expected verdict.
+					// C-21: `Skill` has no per-agent permission; a complete map leaves it out.
+					delete(full, "Skill")
 					full["set_channel_outbound"] = policy
 					body["tools_cfg"] = map[string]any{"builtin": map[string]any{"policies": full}}
 				}

@@ -121,6 +121,10 @@ func newTerminalMessageWSHandler(
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, provider)
 	al.RegisterTool(probe)
+	// Skills & Tools C-6, D7 row 9: the registered stub is outside the static
+	// catalog, so the fixture's levels gain it at Full — this row's subject is
+	// the terminal message's delivery, not discovery.
+	offerToolLevels(al.GetConfig(), terminalMessageToolName)
 	inst, ok := al.GetRegistry().GetAgent("mia")
 	require.True(t, ok, "fixture: chat target must exist")
 	inst.StoreToolPolicy(&tools.ToolPolicyCfg{

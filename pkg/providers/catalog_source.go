@@ -119,6 +119,25 @@ func APIBaseFor(providerID string) string {
 	return p.API
 }
 
+// CatalogEndpoint resolves the (protocol, base URL) pair a catalog row serves
+// for a selected protocol — the same pair the chat runtime dials (endpointFor):
+// the row's primary for an empty protocol, else the matching `protocols[]`
+// entry. ok is false for an id the catalog does not know, an unsupported row,
+// or a protocol the row does not offer; the caller then keeps what it has.
+// The key check uses it so a row saved with a secondary protocol is probed at
+// that protocol's own address (issue #2029).
+func CatalogEndpoint(providerID string, protocol catalog.Protocol) (catalog.Endpoint, bool) {
+	row, ok := CatalogProvider(providerID)
+	if !ok {
+		return catalog.Endpoint{}, false
+	}
+	ep, err := endpointFor(row, protocol)
+	if err != nil {
+		return catalog.Endpoint{}, false
+	}
+	return ep, true
+}
+
 // endpointFor resolves the (protocol, base URL) pair a config selects on a
 // catalog row: the row's primary when the config names no protocol, else the
 // matching entry of the row's `protocols[]` (FR-013, A-8).

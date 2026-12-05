@@ -95,6 +95,8 @@ func TestSteeringCeilingDrain(t *testing.T) {
 			require.Equal(t, tc.limit, inst.MaxIterations, "test the resolved per-agent value, not a manually edited instance")
 			tool := &ceilingDrainTool{entered: make(chan struct{}), release: make(chan struct{})}
 			al.RegisterTool(tool)
+			// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+			offerToolLevels(al.GetConfig(), tool.Name())
 			inst.StoreToolPolicy(&tools.ToolPolicyCfg{Policies: map[string]config.ToolPolicy{"echo_tool": "allow"}})
 			store := al.GetSessionStore()
 			meta, err := store.NewSession(session.SessionTypeChat, "webchat", agentID)

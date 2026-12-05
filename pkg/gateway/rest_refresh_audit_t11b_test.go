@@ -15,6 +15,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -37,7 +38,7 @@ func t11bGateAuditFilter(t *testing.T, api *restAPI, enabled bool) {
 		cfg.Tools.FilterSensitiveData = enabled
 		cfg.Tools.Web.Tavily.APIKeyRef, cfg.Tools.Web.Tavily.Enabled = oldRef, false
 		cfg.Tools.Web.Exa.APIKeyRef, cfg.Tools.Web.Exa.Enabled = newRef, false
-		return config.SaveConfig(api.configPath(), cfg)
+		return cfgfile.Save(api.configPath(), cfg)
 	}))
 	require.NoError(t, api.refreshConfigAndRewireServices(api.configPath()))
 	t.Cleanup(func() { api.agentLoop.GetConfig().RegisterSensitiveValues(nil) })

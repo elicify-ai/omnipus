@@ -262,14 +262,16 @@ func TestHistory_StoreErrorOtherThanNotFoundStillFails(t *testing.T) {
 	store := newTestFileMediaStore(t)
 	fixture.h.agentLoop.SetMediaStore(store)
 	// A workspace ref resolved with no caller workspace is ErrWorkspaceContextRequired,
-	// not ErrNotFound (pkg/media/resolve.go). The page must stay a visible storage failure.
+	// not ErrNotFound (pkg/media/resolve.go). The failure surfaces during frame
+	// preparation, so it is a projection-layer fault (#2094): the page stays a
+	// visible 500 failure, with the could-not-load copy — not a storage copy.
 	chatLinksSendFileEntry(t, fixture.store, fixture.sid, "fault-row", "call-fault",
 		media.WorkspaceRefPrefix+"W/gone", "gone.md", "text/markdown", "file")
 	api := pagingAPIForAttach(fixture)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+fixture.sid+"/messages", nil)
 	api.serveSessionHistory(rec, req.WithContext(context.Background()), fixture.sid)
-	const want = `{"error":"This session could not be read because session storage failed. Check disk space and permissions, then retry. Details are in the server log."}` + "\n"
+	const want = `{"error":"` + historyUnavailableCopy + `"}` + "\n"
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != want {
 		t.Fatalf("store error page = %d %s, want 500 %s", rec.Code, rec.Body.String(), want)
 	}
@@ -915,7 +917,7 @@ func TestHistory_RegistryPermissionErrorIsNotAMissingFile(t *testing.T) {
 	// see a real path, and this phase's media registry stays out of the
 	// fixture's home, as the helper would have arranged itself.
 	t.Setenv("OMNIPUS_HOME", t.TempDir())
-	sentFileExpectVisibleStoreFailure(t, loaded, ref, "perm-turn", "perm-msg", "perm-viewer")
+	sentFileExpectVisibleProjectionFailure(t, loaded, ref, "perm-turn", "perm-msg", "perm-viewer")
 
 	// Control: a file that is actually gone is still skipped, on REST and attach.
 	controlHome := t.TempDir()
@@ -942,7 +944,7 @@ func TestHistory_RegistryPermissionErrorIsNotAMissingFile(t *testing.T) {
 	sentFileExpectSkippedMissingRef(t, skipped, goneRef)
 }
 
-func sentFileExpectVisibleStoreFailure(t *testing.T, store *media.FileMediaStore, ref, turn, msg, viewer string) {
+func sentFileExpectVisibleProjectionFailure(t *testing.T, store *media.FileMediaStore, ref, turn, msg, viewer string) {
 	t.Helper()
 	fixture := newAttachFixture(t, turn, msg)
 	fixture.h.agentLoop.SetMediaStore(store)
@@ -956,11 +958,12 @@ func sentFileExpectVisibleStoreFailure(t *testing.T, store *media.FileMediaStore
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/sessions/"+fixture.sid+"/messages", nil)
 	api.serveSessionHistory(rec, req.WithContext(context.Background()), fixture.sid)
 	// The visible failure is the documented one, not merely a non-200: a
-	// permission-caused projection failure returns the fixed sanitized storage
-	// copy (docs/troubleshooting.md; same contract the store-error test pins).
-	const wantBody = `{"error":"This session could not be read because session storage failed. Check disk space and permissions, then retry. Details are in the server log."}` + "\n"
+	// permission-caused media projection failure is a projection-layer fault
+	// (#2094), so it returns the fixed sanitized could-not-load copy
+	// (docs/troubleshooting.md; same contract the store-error test pins).
+	const wantBody = `{"error":"` + historyUnavailableCopy + `"}` + "\n"
 	if rec.Code != http.StatusInternalServerError || rec.Body.String() != wantBody {
-		t.Errorf("history page = %d %s, want the documented storage failure 500 %q", rec.Code, rec.Body.String(), wantBody)
+		t.Errorf("history page = %d %s, want the documented projection failure 500 %q", rec.Code, rec.Body.String(), wantBody)
 	}
 	conn := fixture.newConn(viewer)
 	fixture.h.handleAttachSession(context.Background(), viewer, fixture.sid, nil, conn)
@@ -986,7 +989,7 @@ func sentFileExpectVisibleStoreFailure(t *testing.T, store *media.FileMediaStore
 			require.NotNil(t, state.HistoryState.Reason)
 			require.Contains(t, []string{"index_missing", "index_inconsistent", "catchup_limit", "storage_error", "projection_error"}, *state.HistoryState.Reason, "reason is sanitized wire vocabulary, never a free-text cause")
 			require.NotNil(t, state.HistoryState.Message)
-			require.Equal(t, "This session could not be read because session storage failed. Check disk space and permissions, then retry. Details are in the server log.", *state.HistoryState.Message)
+			require.Equal(t, historyUnavailableCopy, *state.HistoryState.Message)
 			require.NotNil(t, state.PendingApprovals, "authorized current controls remain a real array")
 		case "catch_up_complete":
 			completeCount++

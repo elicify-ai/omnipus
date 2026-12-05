@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -18,7 +19,7 @@ func TestIssue1277_HealthySecretReloadAppliesUnrelatedChange(t *testing.T) {
 	cfg, bundle, _ := f.boot(t)
 	api, svc, msgBus, provider := f.startRuntime(t, cfg, bundle)
 	f.cfg.Gateway.LogLevel = "debug"
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	candidate, err := config.LoadConfigWithStore(f.configPath, f.store)
 	require.NoError(t, err)
 	require.NoError(t, executeReload(context.Background(), api.agentLoop, candidate, &provider, svc, msgBus, false))

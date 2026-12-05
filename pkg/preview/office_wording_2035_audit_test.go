@@ -56,7 +56,7 @@ const (
 	// New sentences (§4 "New" column, verbatim).
 	wordingN5       = `Office preview is not set up. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>".`
 	wordingN2       = `Office preview is not installed. Ask the person to re-run the Omnipus installer, or to run "omnipus office register <folder>". PDF preview works without it.`
-	wordingN3Office = `Office preview is not installed. Re-run the Omnipus installer (without --without-office), or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.`
+	wordingN3Office = `Office preview is not installed. Re-run the Omnipus installer, or register LibreOffice with "omnipus office register <folder>". PDF preview works without it.` // item 3 without "(without --without-office)": founder, 5 Dec 2026, Q3
 	wordingN1b      = "This document could not be displayed."
 	// Item 1c's office sentence carries a <N> the viewer computes from its
 	// own clock constant, so the audit pins the two spec-fixed fragments.

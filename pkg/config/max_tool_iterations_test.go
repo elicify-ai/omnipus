@@ -114,7 +114,17 @@ func TestMaxToolIterationsGlobal_SavedStates(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path, before := writeMaxToolIterConfig(t, tc.fragment)
+			path, _ := writeMaxToolIterConfig(t, tc.fragment)
+			// Settle the C-2 self-heal first (spec line 154: the heal runs
+			// inside every UpdateConfigFile call, recomputed at every load),
+			// so the byte-identity assertion below measures this feature's
+			// load — the saved-state handling — against a settled document
+			// rather than measuring the heal's own load write.
+			settleSelfHeal(t, path)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read settled seed: %v", err)
+			}
 			cfg, err := LoadConfig(path)
 			if err != nil {
 				t.Fatalf("LoadConfig must never refuse over the limit value: %v", err)
@@ -183,7 +193,18 @@ func TestMaxToolIterationsEnvImport_Dataset(t *testing.T) {
 				t.Setenv(MaxToolIterationsEnvVar, "")
 				os.Unsetenv(MaxToolIterationsEnvVar)
 			}
-			path, before := writeMaxToolIterConfig(t, `"max_tool_iterations": 200`)
+			path, _ := writeMaxToolIterConfig(t, `"max_tool_iterations": 200`)
+			// Settle the C-2 self-heal first (spec line 154): the heal may
+			// write on an unhealed seed, which would both break the
+			// "untouched" rows and fire the hook for the heal's write ahead
+			// of the import's. Settled, the import write (rows 1-6) is the
+			// only write the load performs, so the hook-bytes assertion is
+			// exact.
+			settleSelfHeal(t, path)
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read settled seed: %v", err)
+			}
 			var healed []byte
 			cfg, err := LoadConfigWithStoreAndSelfHealHook(path, nil, func(b []byte) { healed = b })
 			if err != nil {
@@ -222,8 +243,16 @@ func TestMaxToolIterationsEnvImport_Dataset(t *testing.T) {
 // AS-2), and the file is not rewritten.
 func TestMaxToolIterationsEnvImport_IgnoredAfterMarker(t *testing.T) {
 	t.Setenv(MaxToolIterationsEnvVar, "80")
-	path, before := writeMaxToolIterConfig(t,
+	path, _ := writeMaxToolIterConfig(t,
 		`"max_tool_iterations": 150, "max_tool_iterations_env_imported": true`)
+	// Settle the C-2 self-heal first (spec line 154) so the byte-identity
+	// assertion measures the env import's load behaviour against a settled
+	// document, not the heal's own load write.
+	settleSelfHeal(t, path)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read settled seed: %v", err)
+	}
 	cfg, err := LoadConfig(path)
 	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)

@@ -98,6 +98,7 @@ type AgentLoop struct {
 	mediaStore       media.MediaStore
 	cmdRegistry      *commands.Registry
 	mcp              mcpRuntime
+	toolSrc          toolSourceState
 	hookRuntime      hookRuntime
 	steering         *steeringQueue
 	mu               sync.RWMutex
@@ -620,7 +621,7 @@ type AgentLoop struct {
 	channelSessionIdx sync.Map
 
 	// loadedTools tracks which lazy tools have been on-demand loaded by the
-	// manifest optimization (cfg.Tools.Manifest.Compressed) for each
+	// tool levels (Skills & Tools C-6) for each
 	// (agent, session) bucket. Key: manifestBucketKey(agentID, transcriptID,
 	// sessionKey) — ADR-071 D3 §4.6 narrowed this from a session-only key so
 	// the key stays per-agent. Value: map[string]bool (tool
@@ -900,6 +901,7 @@ func (al *AgentLoop) Run(ctx context.Context) error {
 	if err := al.ensureMCPInitialized(runCtx); err != nil {
 		return err
 	}
+	al.startToolSource(runCtx)
 
 	for {
 		select {

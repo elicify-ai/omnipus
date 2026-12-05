@@ -87,7 +87,7 @@ func TestConfig_ExplicitBrowserEvaluateFalseSurvivesSaveRoundTrip(t *testing.T) 
 	off := false
 	cfg.Sandbox.BrowserEvaluateEnabled = &off
 
-	if err := SaveConfig(path, cfg); err != nil {
+	if err := saveConfigForTest(path, cfg); err != nil {
 		t.Fatalf("SaveConfig: %v", err)
 	}
 

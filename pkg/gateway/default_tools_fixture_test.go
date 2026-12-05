@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -147,7 +148,7 @@ func defaultToolsCreateTool(t *testing.T, api *restAPI, kind string) *config.Age
 	deps := &systools.Deps{
 		Home: api.homePath, ConfigPath: api.configPath(),
 		GetCfg: api.agentLoop.GetConfig, MutateConfig: api.agentLoop.MutateConfig,
-		SaveConfigLocked: func(cfg *config.Config) error { return config.SaveConfig(api.configPath(), cfg) },
+		UpdateConfigLocked: cfgfile.UpdateLocked(api.configPath(), api.agentLoop.GetConfig),
 	}
 	args := map[string]any{
 		"agent_type": kind, "name": "Default Tool Subject", "description": "Checks default policies.", "model": "scripted-model",

@@ -7,13 +7,13 @@
 #
 # Usage:
 #   curl -sSL https://raw.githubusercontent.com/elicify-ai/omnipus/main/scripts/install.sh | sh
-#   curl -sSL .../install.sh | sh -s -- --without-office
+#   curl -sSL .../install.sh | sh -s -- --without-pdf-renderer
 #
 # Options:
-#   --without-office         do not install LibreOffice for Office previews
 #   --without-pdf-renderer   do not install the PDF page renderer
 #   A re-run follows the choice: an opted-out component that an earlier run
-#   installed is removed.
+#   installed is removed. LibreOffice is always installed (there is no
+#   --without-office any more; an unknown option stops the installer).
 #
 # Environment overrides:
 #   OMNIPUS_VERSION           tag to install (default: latest GitHub Release)
@@ -82,6 +82,8 @@ INSTALL_DIR="${OMNIPUS_INSTALL_DIR:-/usr/local/bin}"
 VERSION="${OMNIPUS_VERSION:-}"
 EXPLICIT_URL="${OMNIPUS_INSTALL_URL:-}"
 BASE_OVERRIDE="${OMNIPUS_INSTALL_BASE_URL:-}"
+# No option turns LibreOffice off; only OMNIPUS_INSTALL_URL (binary archive
+# only) sets WITH_OFFICE=0 below.
 WITH_OFFICE=1
 WITH_RENDERER=1
 
@@ -102,9 +104,8 @@ require() {
 
 for arg in "$@"; do
   case "$arg" in
-    --without-office) WITH_OFFICE=0 ;;
     --without-pdf-renderer) WITH_RENDERER=0 ;;
-    *) err "unknown option '$arg' (supported: --without-office, --without-pdf-renderer)" ;;
+    *) err "unknown option '$arg' (supported: --without-pdf-renderer)" ;;
   esac
 done
 
@@ -249,7 +250,7 @@ fetch_component() { # <name> <label>
   [ -f "$STAGED/manifest.json" ] || err "$1 is not an Omnipus component (no manifest.json) — refusing to install it"
 }
 if [ "$WITH_OFFICE" -eq 1 ]; then
-  fetch_component "$OFFICE_NAME" "LibreOffice for Office previews; skip with --without-office"
+  fetch_component "$OFFICE_NAME" "LibreOffice for Office previews"
 fi
 if [ "$WITH_RENDERER" -eq 1 ]; then
   fetch_component "$RENDERER_NAME" "PDF page renderer; skip with --without-pdf-renderer"
@@ -530,18 +531,19 @@ if [ "$OS" = "Linux" ] && { [ -d "$CHROMIUM_DIR" ] || [ -d "$SHARE_CHROMIUM" ]; 
   fi
 fi
 
-# ── LibreOffice's Linux host shared libraries (office-preview spec §10) ─────
-# The system packages the official LibreOffice build needs to start (the
-# deb/rpm packages depend on the same list). The block below is a verbatim
-# copy of scripts/office-pack/libreoffice-host-libs.env — this script is
-# fetched on its own, so it cannot read that file; CI's
+# ── The System Library list: Chrome's host libraries and fonts ────────────
+# The system packages Chrome-for-Testing needs to start, plus fonts (the
+# deb/rpm packages depend on the same list; LibreOffice is not on it,
+# founder 5 Dec 2026). The block below is a verbatim copy of
+# scripts/office-pack/libreoffice-host-libs.env — this script is fetched
+# on its own, so it cannot read that file; CI's
 # scripts/check-office-host-libs-sync.sh fails when the two differ. Entries
 # with "|" are package-name alternatives across distribution releases (e.g.
 # Ubuntu 24.04's t64 names): the first one apt knows is installed.
 # BEGIN libreoffice-host-libs
-OFFICE_DEB_LIBS="libx11-6 libx11-xcb1 libxext6 libxinerama1 libcairo2 libcups2t64|libcups2 libdbus-1-3 libfontconfig1 libfreetype6 libglib2.0-0t64|libglib2.0-0 libnss3 libnspr4"
+OFFICE_DEB_LIBS="libasound2t64|libasound2 libatk1.0-0t64|libatk1.0-0 libatk-bridge2.0-0t64|libatk-bridge2.0-0 libatspi2.0-0t64|libatspi2.0-0 libcairo2 libcups2t64|libcups2 libdbus-1-3 libexpat1 libgbm1 libglib2.0-0t64|libglib2.0-0 libnspr4 libnss3 libpango-1.0-0 libudev1 libx11-6 libxcb1 libxcomposite1 libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2"
 OFFICE_DEB_RECOMMENDS="fonts-liberation"
-OFFICE_RPM_LIBS="libX11 libX11-xcb libXext libXinerama cairo cups-libs dbus-libs fontconfig freetype glib2 nss nspr"
+OFFICE_RPM_LIBS="alsa-lib atk at-spi2-atk at-spi2-core cairo cups-libs dbus-libs expat mesa-libgbm glib2 nspr nss pango systemd-libs libX11 libxcb libXcomposite libXdamage libXext libXfixes libxkbcommon libXrandr"
 OFFICE_RPM_RECOMMENDS="liberation-fonts"
 # END libreoffice-host-libs
 if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
@@ -568,12 +570,12 @@ if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
         for alt in $(printf '%s' "$entry" | tr '|' ' '); do
           if apt-cache show "$alt" >/dev/null 2>&1; then pick="$alt"; break; fi
         done
-        [ -n "$pick" ] || err "none of $entry is available from apt — LibreOffice needs it (or re-run with --without-office)"
+        [ -n "$pick" ] || err "none of $entry is available from apt — Chrome needs it for Office pictures and the live browser"
         set -- "$@" "$pick"
       done
-      info "installing LibreOffice host libraries: $*"
+      info "installing system libraries: $*"
       run_root apt-get install -y --no-install-recommends "$@" \
-        || err "failed to install LibreOffice host libraries (try: sudo apt-get install $*, or re-run with --without-office)"
+        || err "failed to install system libraries (try: sudo apt-get install $*)"
     fi
   elif command -v dnf >/dev/null 2>&1; then
     set --
@@ -581,12 +583,12 @@ if [ "$OS" = "Linux" ] && [ "$WITH_OFFICE" -eq 1 ]; then
       rpm -q "$lib" >/dev/null 2>&1 || set -- "$@" "$lib"
     done
     if [ "$#" -gt 0 ]; then
-      info "installing LibreOffice host libraries: $*"
+      info "installing system libraries: $*"
       run_root dnf install -y "$@" \
-        || err "failed to install LibreOffice host libraries (try: sudo dnf install $*, or re-run with --without-office)"
+        || err "failed to install system libraries (try: sudo dnf install $*)"
     fi
   else
-    info "(note: neither apt-get nor dnf detected — LibreOffice's host libraries must be installed manually for Office previews)"
+    info "(note: neither apt-get nor dnf detected — the system libraries Chrome needs must be installed manually)"
   fi
 fi
 

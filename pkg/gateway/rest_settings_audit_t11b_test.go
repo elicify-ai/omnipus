@@ -13,6 +13,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -55,7 +56,7 @@ func TestSettingsThirdPartyAgents_PresetChangeAuditFollowsFilterSwitch(t *testin
 				cfg.Tools.Web.Tavily.Enabled = false
 				cfg.Tools.Web.Exa.APIKeyRef = newRef
 				cfg.Tools.Web.Exa.Enabled = false
-				return config.SaveConfig(api.configPath(), cfg)
+				return cfgfile.Save(api.configPath(), cfg)
 			}))
 			require.NoError(t, api.refreshConfigAndRewireServices(api.configPath()))
 			oldPreset := "--api-key " + oldSecret + " --model t11b-old-model"

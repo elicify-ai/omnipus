@@ -42,11 +42,19 @@ import { registerOwningChatCapture } from '@/lib/owning-chat-capture'
 import { createForNewChat, resetNewChatCreations } from '@/lib/new-chat-creation'
 import { runningTurnId } from '@/lib/running-turn-id'
 import {
+  ASKS_IN_TWO_WORKSPACES_TEXT,
+  forgetAllAssertedWorkspaceSends,
+  forgetAssertedWorkspaceMessage,
+  forgetAssertedWorkspaceSend,
+  noteAssertedWorkspaceSend,
+} from '@/lib/asserted-workspace-refusal'
+import {
   NO_CHAT_KEY,
   addUnsentItem,
   canonical,
   clearNotStopped,
   currentAuthGeneration,
+  draftNamesTwoWorkspaces,
   establishNotStopped,
   getDraft,
   hasUnsavedInput,
@@ -64,6 +72,7 @@ import {
   settleItemsSentAgain,
   updateDraft,
   useDraftStore,
+  withRecoveredAsk,
   type CommandRecord,
   type DraftFile,
   type LibraryPick,
@@ -110,6 +119,11 @@ export interface SubmissionInputs { // not-wire-format: what a send path freezes
   clientMessageId?: string
   model?: ModelChoice
   workflowStart?: MessageFrame['workflow_start']
+  /** A workspace the send asserts to the server (Mark & ask: the file's
+   *  workspace, founder Q3 A). When given, it is the frame's
+   *  metadata.workspace_id instead of the chat's own, and the server's
+   *  workspace check decides a mismatch. Absent = unchanged behaviour. */
+  assertedWorkspaceId?: string
 }
 
 export interface Submission extends Readonly<SubmissionInputs> { // not-wire-format: a frozen submission
@@ -146,7 +160,7 @@ export function modelChoiceNow(): ModelChoice | undefined {
 }
 
 /** Capture of the open chat for a composer path: the open key's own inputs. */
-export function captureForOpenKey(path: string, key: string, inputs: Pick<SubmissionInputs, 'text' | 'files' | 'libraryPicks'>, navigationSensitive = true): Submission {
+export function captureForOpenKey(path: string, key: string, inputs: Pick<SubmissionInputs, 'text' | 'files' | 'libraryPicks' | 'assertedWorkspaceId'>, navigationSensitive = true): Submission {
   const newChat = isNewChatKey(key) && canonical(key) === key ? useDraftStore.getState().newChats[key] : undefined
   const session = useSessionStore.getState()
   return captureSubmission(path, {
@@ -173,7 +187,20 @@ export function submitDraft(path = 'Composer Send'): boolean {
   }
   const draft = getDraft(key)
   if (draft.text.trim() === '' && draft.files.length === 0) return false
-  const submission = captureForOpenKey(path, key, { text: draft.text, files: draft.files, libraryPicks: draft.libraryPicks })
+  // Recovered Mark & ask text still asserts its file's workspace (CA ruling
+  // a) while its File line is in the box; asks naming two workspaces cannot
+  // go out as one message, so the box stays as it is.
+  if (draftNamesTwoWorkspaces(draft)) {
+    logDiagnostic('boundSendTwoWorkspaces', { path })
+    useUiStore.getState().addToast({ message: ASKS_IN_TWO_WORKSPACES_TEXT, variant: 'error' })
+    return false
+  }
+  const submission = captureForOpenKey(path, key, {
+    text: draft.text,
+    files: draft.files,
+    libraryPicks: draft.libraryPicks,
+    ...(draft.assertedWorkspaceId ? { assertedWorkspaceId: draft.assertedWorkspaceId } : {}),
+  })
   updateDraft(key, (current) => ({ ...current, text: '', files: [], libraryPicks: [], recovery: undefined }))
   mirrorOpenDraft('submit-clear')
   void sendBound(submission)
@@ -181,7 +208,7 @@ export function submitDraft(path = 'Composer Send'): boolean {
 }
 
 /** A send pinned to a saved chat by its caller (4.6.1 non-navigation rows, e.g. the browser annotation). */
-export function sendToChat(path: string, pinned: { text: string; sessionId: string; agentId: string; workspaceId: string | null; files: DraftFile[]; model?: ModelChoice }): Promise<void> {
+export function sendToChat(path: string, pinned: { text: string; sessionId: string; agentId: string; workspaceId: string | null; files: DraftFile[]; model?: ModelChoice; assertedWorkspaceId?: string }): Promise<void> {
   return sendBound(captureSubmission(path, {
     text: pinned.text,
     files: pinned.files,
@@ -192,6 +219,7 @@ export function sendToChat(path: string, pinned: { text: string; sessionId: stri
     target: pinned.sessionId,
     navigationSensitive: false,
     ...(pinned.model ? { model: pinned.model } : {}),
+    ...(pinned.assertedWorkspaceId !== undefined ? { assertedWorkspaceId: pinned.assertedWorkspaceId } : {}),
   }))
 }
 
@@ -253,15 +281,16 @@ export function currentSendCapability(): SendState {
 function restoreSubmission(sub: Submission, reason: string | null, files?: DraftFile[]): void {
   const key = keyOfOrigin(sub.origin)
   const input = { text: sub.text, files: files ?? [...sub.files], libraryPicks: [...sub.libraryPicks] }
-  restoreIntoDraft(key, input, reason)
+  restoreIntoDraft(key, { ...input, ...(sub.assertedWorkspaceId ? { assertedWorkspaceId: sub.assertedWorkspaceId } : {}) }, reason)
   addUnsentItem({ kind: 'not_sent', key, ...input, reason, agentId: sub.agentId, workspaceId: sub.workspaceId })
   if (canonical(key) === openDraftKey()) mirrorOpenDraft('restore')
 }
 
 /** Unsupported mode: the input stays in its draft, with no recovery line (4.10). */
-function keepInDraft(key: string, text: string, files: DraftFile[] = [], picks: LibraryPick[] = []): void {
+function keepInDraft(key: string, text: string, files: DraftFile[] = [], picks: LibraryPick[] = [], assertedWorkspaceId?: string): void {
   updateDraft(key, (draft) => ({
     ...draft,
+    ...withRecoveredAsk(draft, text, assertedWorkspaceId),
     text: mergeRestoredText(text, draft.text),
     files: [...files, ...draft.files.filter((have) => !files.some((f) => f.id === have.id))],
     libraryPicks: [...picks, ...draft.libraryPicks.filter((have) => !picks.some((p) => p.ref === have.ref))],
@@ -288,6 +317,8 @@ function localCheck(sub: Submission): boolean {
  * awaited, the whole pipeline run synchronously in the caller's step.
  */
 export function sendBound(sub: Submission): Promise<void> {
+  // A new send to a chat ends any earlier asserted send's claim on a refusal.
+  if (sub.target) forgetAssertedWorkspaceSend(sub.target)
   if (!localCheck(sub)) {
     logDiagnostic('boundSendLocalCheckRefused', { path: sub.path, originKind: sub.origin.kind })
     restoreSubmission(sub, SEND_TEXT.pageError)
@@ -315,7 +346,7 @@ function passGate(sub: Submission): boolean {
   const state = currentSendCapability()
   if (state === 'supported') return true
   if (state === 'unsupported') {
-    keepInDraft(keyOfOrigin(sub.origin), sub.text, [...sub.files], [...sub.libraryPicks])
+    keepInDraft(keyOfOrigin(sub.origin), sub.text, [...sub.files], [...sub.libraryPicks], sub.assertedWorkspaceId)
     return false
   }
   const queued = useChatStore.getState().enqueueOutboundMessage(sub.text, {
@@ -422,6 +453,10 @@ function deliver(sub: Submission, target: string | null, files: DraftFile[]): vo
   }
   const bound = target === sub.target ? sub : Object.freeze({ ...sub, target })
   sentMessages.set(sub.clientMessageId, { submission: bound, files })
+  // Past every local gate: the chat store now sends it, at once or, while
+  // the chat's turn runs, from its queue afterwards. Either way the record
+  // waits for the server's answer to this message.
+  if (target && sub.assertedWorkspaceId) noteAssertedWorkspaceSend(target, sub.clientMessageId)
   useChatStore.getState().sendMessage(sub.text, {
     submission: bound,
     clientMessageId: sub.clientMessageId,
@@ -694,16 +729,25 @@ export function observeBoundSendFrame(frame: ServerFrame): void {
       if (frame.session_id) dropUnreconciled(frame.session_id)
       return
     case 'done':
-      if (frame.session_id) clearNotStopped(frame.session_id)
+      if (frame.session_id) {
+        clearNotStopped(frame.session_id)
+        forgetAssertedWorkspaceSend(frame.session_id)
+      }
       return
     case 'message_status':
       // 4.4.3 "accepted send -> submission dropped": the server took the
       // message past its binding check, so no refusal can follow. A failed
       // status keeps the submission: Retry still needs its stored identity.
-      if (frame.state !== 'failed') sentMessages.delete(frame.client_message_id)
+      if (frame.state !== 'failed') {
+        sentMessages.delete(frame.client_message_id)
+        forgetAssertedWorkspaceMessage(frame.client_message_id)
+      }
       return
     case 'session_started':
-      if (frame.client_message_id) sentMessages.delete(frame.client_message_id)
+      if (frame.client_message_id) {
+        sentMessages.delete(frame.client_message_id)
+        forgetAssertedWorkspaceMessage(frame.client_message_id)
+      }
       return
     case 'error': {
       if (!frame.session_id) return
@@ -758,6 +802,7 @@ export function resetBoundSendForSignOut(): void {
   chains.clear()
   resetNewChatCreations()
   sentMessages.clear()
+  forgetAllAssertedWorkspaceSends()
 }
 
 /** The open chat's typed text, written by a non-composer writer (slash adapter). */

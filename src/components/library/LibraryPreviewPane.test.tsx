@@ -87,6 +87,20 @@ vi.mock('./preview/LibraryPdfPreview', () => ({
   },
 }))
 
+// The office kind goes through OfficePreview (#2054 stage 1, dac145252), which
+// picks the viewer per format (Word / PowerPoint / Excel renderers, or the
+// LibreOffice office-pdf path). Mocked at its module boundary like PDF.js
+// above: this file pins the PANE's wiring — the office kind reaches
+// OfficePreview with the pane's workspace, entry and download handler — and
+// OfficePreview's own per-format choice is pinned in preview/OfficePreview*.test.tsx.
+const officeProps = vi.fn()
+vi.mock('./preview/OfficePreview', () => ({
+  OfficePreview: (props: { workspaceId: string; entry: LibraryEntry; onDownload: (entry: LibraryEntry) => void }) => {
+    officeProps(props)
+    return <div data-testid="library-office-preview" />
+  },
+}))
+
 import { fetchLibraryContent, fetchLibraryContentVersioned, putLibraryContent, mintLibraryPreviewToken } from '@/lib/api'
 import { LibraryPreviewPane } from './LibraryPreviewPane'
 import type { MintLibraryPreviewToken } from './LibraryPreviewPane'
@@ -752,11 +766,12 @@ const KIND_CASES: Record<LibraryPreviewKind, KindCase> = {
     entry: makeEntry({ name: 'archive.zip', path: 'archive.zip', mime: 'application/zip', is_text_editable: false }),
     surfaceTestId: 'library-download-card',
   },
-  // Epic #2034 (spec §5.2, T-14): the office kind mounts the SAME pdf viewer
-  // surface (through source="office-pdf", asserted in the describe below).
+  // Epic #2034 (spec §5.2, T-14), #2054 stage 1: the office kind mounts
+  // OfficePreview, which picks the per-format viewer (asserted in the
+  // describe below).
   office: {
     entry: makeEntry({ name: 'report.docx', path: 'reports/report.docx', is_text_editable: false }),
-    surfaceTestId: 'library-pdf-preview',
+    surfaceTestId: 'library-office-preview',
   },
 }
 
@@ -792,23 +807,27 @@ describe('LibraryPreviewPane — every preview kind mounts a surface', () => {
 })
 
 // ---------------------------------------------------------------------------
-// Epic #2034 — the office kind mounts the PDF viewer (spec §5.2, T-14; S-1)
+// Epic #2034 / #2054 — the office kind mounts OfficePreview (spec §5.2, T-14; S-1)
 // ---------------------------------------------------------------------------
 
-describe('LibraryPreviewPane — the office kind (epic #2034, T-14)', () => {
-  it('mounts LibraryPdfPreview with the office source for an office entry, never the download card', async () => {
-    // Dies on: the office kind not existing — today a .docx classifies 'other'
-    // and this pane renders the download card instead of the viewer (US-1's
-    // exact complaint), so pdfProps is never called with the office entry.
+describe('LibraryPreviewPane — the office kind (epic #2034, T-14; #2054 stage 1)', () => {
+  it('mounts OfficePreview with the pane’s workspace, entry and download handler, never the download card', async () => {
+    // Dies on: the office kind not existing — a .docx would classify 'other'
+    // and this pane would render the download card instead of the viewer
+    // (US-1's exact complaint) — and on the pane dropping or swapping any of
+    // the three props OfficePreview needs to fetch and offer the file.
     const entry = makeEntry({ name: 'report.docx', path: 'reports/report.docx', is_text_editable: false })
-    renderPane(entry)
+    const onDownload = vi.fn()
+    renderPane(entry, { onDownload })
 
-    await screen.findByTestId('library-pdf-preview')
+    await screen.findByTestId('library-office-preview')
     expect(
-      pdfProps,
-      'the office kind must mount LibraryPdfPreview (FR-016) — it was never called with the office entry',
-    ).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1', source: 'office-pdf' }))
+      officeProps,
+      'the office kind must mount OfficePreview — it was never called with the office entry',
+    ).toHaveBeenCalledWith({ workspaceId: 'ws-1', entry, onDownload })
     expect(screen.queryByTestId('library-download-card')).toBeNull()
+    // The pane does not pick a viewer itself any more; OfficePreview does.
+    expect(pdfProps).not.toHaveBeenCalled()
   })
 
   it('fetches no file content for the office kind — the viewer fetches its own bytes (needsContent unchanged)', async () => {
@@ -818,7 +837,7 @@ describe('LibraryPreviewPane — the office kind (epic #2034, T-14)', () => {
     mockedFetchContent.mockRejectedValue(new Error('office must not fetch file content'))
     renderPane(makeEntry({ name: 'report.docx', path: 'reports/report.docx', is_text_editable: false }))
 
-    await screen.findByTestId('library-pdf-preview')
+    await screen.findByTestId('library-office-preview')
     await act(async () => {
       await Promise.resolve()
     })

@@ -85,23 +85,32 @@ async function stubMcpServersRest(page: import('@playwright/test').Page): Promis
   })
 }
 
-// ── Helper: navigate to /#/skills → MCP Servers tab ──────────────────────────
+// ── Helper: navigate to /#/skills → External tools (MCP) tab ──────────────────
+// Re-aimed for the Skills & Tools landing (#1963): the MCP management surface
+// this spec always drove at /#/skills kept every selector that matters
+// (data-testid="mcp-sheet", mode-local, the "Add MCP Server" heading, the
+// "This runs a program on your server" alert dialog — all unchanged in
+// McpServerModal.tsx), but its tab is now named "External tools (MCP)"
+// (Skills & Tools spec US-6 tab order, FR-001; S-45 counts) and its add
+// trigger reads "Add service". The old tab name and button label are gone.
 
 /**
- * Navigate to /#/skills and activate the "MCP Servers" tab.
- * Returns the Add Server button locator so callers can interact with it.
+ * Navigate to /#/skills and activate the "External tools (MCP)" tab.
+ * Returns the Add service button locator so callers can interact with it.
  */
 async function gotoMcpServersTab(page: import('@playwright/test').Page) {
   await page.goto(`${BASE_URL}/#/skills`)
   await expect(page).toHaveURL(/skills/, { timeout: 10_000 })
 
-  // Click the "MCP Servers" tab. The tab trigger text is "MCP Servers".
-  const mcpTab = page.locator('button[role="tab"]', { hasText: /MCP Servers/i })
+  // Click the "External tools (MCP)" tab. The tab trigger text is
+  // "External tools (MCP)" (the count span may be absent while the tools
+  // query loads, so only the fixed words are matched).
+  const mcpTab = page.locator('button[role="tab"]', { hasText: /External tools \(MCP\)/i })
   await expect(mcpTab).toBeVisible({ timeout: 15_000 })
   await mcpTab.click()
 
-  // Wait for the tab panel to become active and the Add Server button to appear.
-  const addServerBtn = page.getByRole('button', { name: /Add Server/i })
+  // Wait for the tab panel to become active and the Add service button to appear.
+  const addServerBtn = page.getByRole('button', { name: /Add service/i })
   await expect(addServerBtn).toBeVisible({ timeout: 10_000 })
 
   return addServerBtn
@@ -117,7 +126,7 @@ async function gotoMcpServersTab(page: import('@playwright/test').Page) {
 // Traces to: E2E-7 / AC1
 
 test(
-  'Add Server button opens the slide-out Sheet (data-testid="mcp-sheet", not a Dialog)',
+  'Add service button opens the slide-out Sheet (data-testid="mcp-sheet", not a Dialog)',
   async ({ page }) => {
     // Register REST stubs BEFORE navigation.
     await stubMcpServersRest(page)
@@ -200,7 +209,7 @@ test(
 // Traces to: E2E-7 / AC1 (ESC dismisses, focus restored on close)
 
 test(
-  'ESC dismisses the Sheet and restores focus to the Add Server button',
+  'ESC dismisses the Sheet and restores focus to the Add service button',
   async ({ page }) => {
     await stubMcpServersRest(page)
 
@@ -325,12 +334,13 @@ test(
     await page.goto(`${BASE_URL}/#/skills`)
     await expect(page).toHaveURL(/skills/, { timeout: 10_000 })
 
-    // Click the "MCP Servers" tab.
-    const mcpTab = page.locator('button[role="tab"]', { hasText: /MCP Servers/i })
+    // Click the "External tools (MCP)" tab (Skills & Tools #1963 re-aim; see
+    // gotoMcpServersTab above for the naming rationale).
+    const mcpTab = page.locator('button[role="tab"]', { hasText: /External tools \(MCP\)/i })
     await expect(mcpTab).toBeVisible({ timeout: 15_000 })
     await mcpTab.click()
 
-    const addServerBtn = page.getByRole('button', { name: /Add Server/i })
+    const addServerBtn = page.getByRole('button', { name: /Add service/i })
     await expect(addServerBtn).toBeVisible({ timeout: 10_000 })
 
     // ── Unique server name for this test run.
@@ -367,8 +377,8 @@ test(
     await expect(sheet).not.toBeVisible({ timeout: 10_000 })
 
     // ── Step 3: Attempt to add a DUPLICATE server with the same name.
-    // Click "Add Server" again.
-    const addServerBtn2 = page.getByRole('button', { name: /Add Server/i })
+    // Click "Add service" again. The button was renamed; /Add Server/i matches nothing.
+    const addServerBtn2 = page.getByRole('button', { name: /Add service/i })
     await expect(addServerBtn2).toBeVisible({ timeout: 10_000 })
     await addServerBtn2.click()
 

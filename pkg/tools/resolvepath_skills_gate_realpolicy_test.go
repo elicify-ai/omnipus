@@ -27,6 +27,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 )
 
 // realTurnPolicy builds an agent-home-rooted turn policy through the real
@@ -78,7 +79,7 @@ func realTurnPolicy(t *testing.T, home, grant string, editor bool) fspolicy.FSPo
 	require.NoError(t, agentstore.New(home).Create(agent.ID, &agent))
 	cfg := config.DefaultConfig()
 	cfg.Agents.List = []config.AgentConfig{agent}
-	require.NoError(t, config.SaveConfig(filepath.Join(home, "config.json"), cfg))
+	require.NoError(t, cfgfile.Save(filepath.Join(home, "config.json"), cfg))
 	policy, err = ResolveTurnFSPolicy(WithAgentID(context.Background(), "self"), agentHome, true)
 	require.NoError(t, err)
 	value := reflect.ValueOf(policy.HomeGuard)

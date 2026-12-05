@@ -7,6 +7,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,7 +65,7 @@ func TestIssue1277_MCPOnlyMissingEntryDegradesOnlyThatServer(t *testing.T) {
 		Enabled: true, Type: "http", URL: f.cfg.Tools.MCP.Servers[issue1277R3Server].URL,
 		EnvRefs: map[string]string{"TOKEN": issue1277R3MissingRef},
 	}
-	require.NoError(t, config.SaveConfig(f.configPath, f.cfg))
+	require.NoError(t, cfgfile.Save(f.configPath, f.cfg))
 	_, missingErr := f.store.Get(issue1277R3MissingRef)
 	var missing *credentials.NotFoundError
 	require.ErrorAs(t, missingErr, &missing)

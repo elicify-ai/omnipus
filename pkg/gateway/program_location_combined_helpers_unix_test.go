@@ -18,6 +18,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/thirdpartycli"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 	"github.com/elicify-ai/omnipus/tests/fixtures/t11combined"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -43,7 +44,7 @@ func t11cSetConfig(t *testing.T, f *t8SettingsFixture, change func(*config.Confi
 	t.Helper()
 	require.NoError(t, f.api.agentLoop.MutateConfig(func(cfg *config.Config) error {
 		change(cfg)
-		return config.SaveConfig(f.api.configPath(), cfg)
+		return cfgfile.Save(f.api.configPath(), cfg)
 	}))
 }
 

@@ -59,9 +59,13 @@ properties:
       - renderer_damaged
       - renderer_failed
       - storage_failed
+      - browser_missing
     description: >
       Present iff outcome is "unavailable". renderer_missing: the PDF renderer
       component is not installed (no Retry; the card explains how to install).
+      browser_missing: no usable built-in Chrome (ADR-052) on this machine, so
+      an Office file (.docx, .xlsx, .pptx) could not be drawn as page pictures;
+      the model received text only (no Retry; same shape as renderer_missing).
       renderer_damaged: the installed renderer failed its integrity check.
       renderer_failed: the renderer ran and failed (crash, limit, protocol
       error). storage_failed: pages rendered but they could not be kept —

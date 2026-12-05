@@ -121,6 +121,8 @@ func TestProcessTaskDirect_UnattendedAskTool_AutoDeniedAtOnce_ZeroApproverCalls(
 
 	stub := &dangerousStubTool{}
 	mia.Tools.Register(stub)
+	// Skills & Tools C-6 (D7 row 9): offered on turn 1, not a discovery subject.
+	offerToolLevels(al.GetConfig(), stub.Name())
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"dangerous_tool": "ask"},
 	})
@@ -205,6 +207,7 @@ func TestProcessTaskDirect_UnattendedAllowedTool_StillRuns(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	mia.Tools.Register(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 	mia.StoreToolPolicy(&tools.ToolPolicyCfg{
 		Policies: map[string]config.ToolPolicy{"dangerous_tool": "allow"},
 	})
@@ -236,6 +239,7 @@ func TestProcessDirect_ChatTurn_AskTool_AsksExactlyOnce(t *testing.T) {
 
 	stub := &dangerousStubTool{}
 	al.RegisterTool(stub)
+	offerToolLevels(al.GetConfig(), stub.Name())
 
 	defaultAgent := al.GetRegistry().primaryChatAgentForTest()
 	require.NotNil(t, defaultAgent, "expected a default agent from the single-entry Agents.List")

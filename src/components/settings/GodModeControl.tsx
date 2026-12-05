@@ -284,7 +284,9 @@ export function GodModeControl({ focusOnMount = false }: { focusOnMount?: boolea
             : 'border-[var(--color-error)]/30 bg-[var(--color-surface-1)]',
         ].join(' ')}
       >
-        <div className="flex items-start justify-between gap-[var(--space-3)]">
+        {/* F56: below md the button goes under the text, so the text keeps a
+            readable column instead of a narrow strip beside the button. */}
+        <div className="flex flex-col md:flex-row items-start justify-between gap-[var(--space-3)]">
           <div className="min-w-0 space-y-[var(--space-1)]">
             <div className="flex items-center gap-[var(--space-2)]">
               <Warning
