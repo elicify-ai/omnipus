@@ -39,7 +39,8 @@ func b6ApprovedWorkspaceParts(t *testing.T, f *b6DeleteFixture) omnpkg.UndoParts
 		t.Fatal("BLOCKED: workspace kind does not implement omnpkg.ChangeChecker; cannot obtain the real whole-cascade Approved parts for a late instructions-only edit — required by spec-b6-workspace.md:191,481,534")
 	}
 	item := omnpkg.JournalItem{Ref: "workspace:" + f.id, Kind: "workspace", Target: f.id, Identity: f.id, Action: "add", State: omnpkg.ItemStateWritten, Phase: 60}
-	h := &packageHost{a: f.api, actor: "alice"}
+	// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+	h := f.api.newPackageHost("alice", nil)
 	_, _, parts, err := checker.Changed(context.Background(), h, item)
 	// I38, spec-base.md line 63; D6-12, spec-b6-workspace.md line 191: obtain actual live parts, not a hardcoded revision formula.
 	require.NoError(t, err)
@@ -76,7 +77,8 @@ func TestB6DeleteWorkspaceChangedSinceApproval(t *testing.T) {
 	}}
 	// CA ruling 108 Q1, /workspace/omnipus-coordination/decisions/2026-12-03-ca-1094-b3-b5-rulings.md line 405:
 	// keep the BEFORE-edit combined revision with the person guard; never refresh it to bypass the ruling.
-	_, err = (&packageWorkspaceAccess{a: f.api, actor: "alice"}).DeleteWorkspace(context.Background(), f.id, f.combinedRev, f.manifest, guard)
+	// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+	_, err = f.api.newPackageHost("alice", nil).Workspaces().DeleteWorkspace(context.Background(), f.id, f.combinedRev, f.manifest, guard)
 	// R108 Q1 line 405; /workspace/logs/1094/spec-b6-workspace.md lines 481, 534:
 	// an instructions-only late edit is specifically ErrChangedSinceApproval, not a generic revision mismatch.
 	assert.ErrorIs(t, err, omnpkg.ErrChangedSinceApproval)

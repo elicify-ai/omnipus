@@ -18,7 +18,8 @@ func TestB6BootReconcileMCPNoAPIIsNoOp(t *testing.T) {
 	concrete, ok := any(h).(*packageHost)
 	require.True(t, ok, "exercise the real production boot constructor")
 	require.Nil(t, concrete.d.api, "no running API in boot deps")
-	require.Nil(t, concrete.a, "no legacy request API on boot Host")
+	// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+	require.Nil(t, concrete.d.api, "no legacy request API on boot Host")
 	require.Nil(t, concrete.d.mcp, "fixture represents boot before MCP starts")
 	require.NotPanics(t, func() {
 		require.NoError(t, h.ReconcileMCP(), "CA110: missing boot MCP pass is a successful no-op")

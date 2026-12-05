@@ -133,7 +133,8 @@ func TestB6DeleteWorkspace(t *testing.T) {
 		t.Run(fmt.Sprintf("FullDeleteVerifiedByID/%d_tasks_and_mains", count), func(t *testing.T) {
 			f := newB6DeleteFixture(t, count)
 			before := b6ControlSnapshot(t, f)
-			out, err := (&packageWorkspaceAccess{a: f.api, actor: "alice"}).DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
+			// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+			out, err := f.api.newPackageHost("alice", nil).Workspaces().DeleteWorkspace(context.Background(), f.id, "", f.manifest, nil)
 			// B6W-19, spec-b6-workspace.md line 235: a successful full delete returns real removed counts.
 			assert.NoError(t, err)
 			// B6W-19, spec-b6-workspace.md line 235: this target existed, unlike a resumed absent-record call.
@@ -174,7 +175,8 @@ func TestB6DeleteWorkspaceRecordGoneResumesManifest(t *testing.T) {
 		return oldRemove(path)
 	}
 	t.Cleanup(func() { removeAllFn = oldRemove })
-	w := &packageWorkspaceAccess{a: f.api, actor: "alice"}
+	// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+	w := f.api.newPackageHost("alice", nil).Workspaces()
 	_, err = w.DeleteWorkspace(context.Background(), f.id, "", manifest, nil)
 	// RQ2, spec-b6-workspace.md line 166: an unverifiable remaining stage is a typed incomplete result.
 	assert.ErrorIs(t, err, omnpkg.ErrWorkspaceCleanupIncomplete)

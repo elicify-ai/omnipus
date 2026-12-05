@@ -28,7 +28,8 @@ func TestB6DeleteWorkspaceManifestCredentialExactKeys(t *testing.T) {
 	b6Write(t, f.api.configPath(), raw)
 	manifest := append(append([]string(nil), f.manifest...), "mailbox:"+historical)
 	original := append([]string(nil), manifest...)
-	_, err = (&packageWorkspaceAccess{a: f.api, actor: "alice"}).DeleteWorkspace(context.Background(), f.id, "", manifest, nil)
+	// oracle: lead brief / BE1 a->d (field a removed from packageHost and packageWorkspaceAccess, BE1 production commit follows); existing behavior oracle retained.
+	_, err = f.api.newPackageHost("alice", nil).Workspaces().DeleteWorkspace(context.Background(), f.id, "", manifest, nil)
 	// B6W-19, spec-b6-workspace.md line 235: all exact manifest keys are removed, even without config entries.
 	assert.NoError(t, err)
 	store := credentials.NewStore(filepath.Join(f.api.homePath, "credentials.json"))
