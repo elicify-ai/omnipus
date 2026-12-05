@@ -66,8 +66,9 @@ const (
 	// memoryCountKept is the counts key of "kept as they are here" (the same
 	// key as the work-files row; CA to confirm).
 	memoryCountKept = "kept_yours"
-	// memoryUnverifiedPrefix marks a Pending entry the loop reports as
-	// unverified_addition (lead, 4 Dec).
+	// memoryUnverifiedPrefix marks a Pending entry of a memory item whose
+	// receipts could not be read (B5-RM-03(3)); kept unproven temporaries go
+	// through h.Run().KeepUnverified instead (CA ruling 123).
 	memoryUnverifiedPrefix = "unverified:"
 	// memoryNotAFolder and memoryNotAFile are the part hashes of a room entry
 	// that is no regular file (never equal to a SHA-256).
@@ -1050,7 +1051,7 @@ func memoryOwnerParts(h Host, ownerType, target string) (UndoParts, error) {
 type memoryUndoSet struct {
 	owned      map[string]string // part name → room rel of finals this import made
 	tmps       []string          // temporary names covered by a done entry or the same-file rule
-	unverified []string          // kept and listed (L-W, the refused name)
+	unverified []string          // kept and listed through KeepUnverified (L-W, the refused name; room-relative)
 }
 
 // memoryEvidence sorts the planned files by evidence (B5-RM-03): a done entry
@@ -1085,7 +1086,7 @@ func memoryEvidence(room *os.Root, ownerType, target string, files []memoryFile,
 		}
 		if refused > 0 && f.n >= refused {
 			if f.n == refused && tmpReg {
-				set.unverified = append(set.unverified, memoryUnverifiedPrefix+f.tmp)
+				set.unverified = append(set.unverified, f.tmp)
 			}
 			continue
 		}
@@ -1100,7 +1101,7 @@ func memoryEvidence(room *os.Root, ownerType, target string, files []memoryFile,
 			set.owned[memoryPartName(ownerType, target, f.rel)] = f.rel
 			set.tmps = append(set.tmps, f.tmp)
 		} else {
-			set.unverified = append(set.unverified, memoryUnverifiedPrefix+f.tmp)
+			set.unverified = append(set.unverified, f.tmp)
 		}
 	}
 	return set, nil
@@ -1185,8 +1186,11 @@ func memoryGuardedRemove(room *os.Root, g *UndoGuard, rels map[string]string, li
 // Undo is the one undo of a memory item, live and at start-up (B5-18(b, c),
 // B5-RM-03, B5-28(b, c), W6): it removes by evidence only, under person undo
 // through the guard, then the empty folders the import created, and
-// checkpoints undone with the unproven names in Pending. An added owner's
-// whole room is removed by CleanOwned (J2), never by a name here.
+// checkpoints undone. Each unproven temporary is kept and reported through
+// h.Run().KeepUnverified before anything is removed (CA rulings 78, 123):
+// the memory ref agent_memory:<owner ref> has no "/", so its entry is
+// unverified_addition:agent_memory:<owner ref>/<room path>. An added
+// owner's whole room is removed by CleanOwned (J2), never by a name here.
 func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	if it.State == ItemStateUndone || it.State == ItemStateKept {
 		return nil
@@ -1199,12 +1203,12 @@ func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	if err != nil {
 		return err
 	}
-	finish := func(unverified []string) error {
-		it.State, it.Pending = ItemStateUndone, unverified
+	finish := func() error {
+		it.State, it.Pending = ItemStateUndone, nil
 		return h.Checkpoint(&it)
 	}
 	if len(files) == 0 {
-		return finish(nil)
+		return finish()
 	}
 	done, err := h.Run().Receipts(&it).Completed()
 	if err != nil {
@@ -1226,13 +1230,36 @@ func (memoryKind) Undo(_ context.Context, h Host, it JournalItem) error {
 	if err != nil {
 		return err
 	}
+	if err := memoryKeepUnverified(h, &it, set.unverified); err != nil {
+		return err
+	}
 	if err := memoryRemoveOwned(h, room, set); err != nil {
 		return err
 	}
 	if err := memoryRemoveOwnDirs(h, &it, owner.Type, target); err != nil {
 		return fmt.Errorf("omnpkg: %s: %w", it.Ref, err)
 	}
-	return finish(set.unverified)
+	return finish()
+}
+
+// memoryKeepUnverified reports each unproven temporary through
+// h.Run().KeepUnverified (CA rulings 78, 123), which saves it on the loop's
+// item at once, and mirrors the path into the kind's own copy (sorted,
+// without repeats, as the loop keeps it), so a later h.Checkpoint(it) of
+// that copy writes the same list and never drops a saved path.
+func memoryKeepUnverified(h Host, it *JournalItem, paths []string) error {
+	for _, p := range paths {
+		if err := h.Run().KeepUnverified(p); err != nil {
+			return fmt.Errorf("omnpkg: %s: keep unverified %s: %w", it.Ref, p, err)
+		}
+		n := sort.SearchStrings(it.Unverified, p)
+		if n < len(it.Unverified) && it.Unverified[n] == p {
+			continue
+		}
+		next := make([]string, 0, len(it.Unverified)+1)
+		it.Unverified = append(append(append(next, it.Unverified[:n]...), p), it.Unverified[n:]...)
+	}
+	return nil
 }
 
 // memoryRemoveOwned removes the proven finals (guarded under person undo)
