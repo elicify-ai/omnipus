@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build p8native && darwin
 
 package tools
 

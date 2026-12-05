@@ -186,19 +186,15 @@ func TestEnforceShellPermissionMode_WithSandbox_BareExitStatusDoesNotBlindEscala
 // run time — so this shape must keep failing closed, not silently pass a
 // mismatched classification through.
 //
-// callCount is 2, not 1: with a kernel sandbox enforcing, D7's and D8's
-// blind-spot postures are independent and both fire for one unparseable
-// command — TestEnforceShellPermissionMode_NoKernelSandbox_BlindCommandEscalates's
-// own doc comment names this exact "doubled blind-spot posture" as the
-// documented with-sandbox behaviour (only the no-sandbox gate collapses the
-// two into one ask; this test is the with-sandbox path, so that collapse
-// does not apply). This test's job is narrower: proving `$?` glued to a
-// path still counts as unparseable at all, not the ask-count contract.
+// P8 §5.1 / T-BC-1 combines the enforcing D7/D8 blind checks into exactly
+// one card. A glued `$?` must still escalate: one ask, never zero. The
+// combined-card rule replaces the historical doubled blind-spot posture;
+// it does not make this command parseable or exempt it from approval.
 func TestEnforceShellPermissionMode_WithSandbox_ExitStatusGluedToPathStillBlindEscalates(t *testing.T) {
 	tool, ctx, requester, _ := permTestFixture(t, ShellModeAuto, true)
 
 	perm, result := tool.enforceShellPermissionMode(ctx, "cat /etc/passwd$?")
 	require.Nil(t, result, "an APPROVED escalation must not refuse the command")
 	require.NotNil(t, perm)
-	assert.Equal(t, 2, requester.callCount(), "$? glued onto a larger token must still ask on both D7 and D8 — only a bare, standalone $? is exempt")
+	assert.Equal(t, 1, requester.callCount(), "$? glued onto a larger token must still ask exactly once in the combined preflight — only a bare, standalone $? is exempt")
 }
