@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/elicify-ai/omnipus/pkg/agenthome"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -158,10 +159,12 @@ func (s *packageExportSource) CaptureAgent(id string, read func() error) error {
 	return err
 }
 
-// AgentHomeDir is the agent's folder under the data directory. The ID is
-// checked the same way AgentRecord checks it (which runs first), and must be
-// a single local path element, so it can never name a folder outside
-// agents/.
+// AgentHomeDir is the folder the running agent uses (CA ruling 87): the
+// runtime's own rule, agenthome.Resolve over the agent's entry in the
+// running config and the agent defaults. A custom home (AgentConfig.Home)
+// is that folder; any other agent gets agents/<id> under the data
+// directory. The ID is checked the same way AgentRecord checks it (which
+// runs first) and must be a single local path element.
 func (s *packageExportSource) AgentHomeDir(id string) (string, error) {
 	if err := agentstore.ValidateAgentID(id); err != nil {
 		return "", packageErr(packageCodeAgentNotFound, "agent_id", id)
@@ -169,7 +172,15 @@ func (s *packageExportSource) AgentHomeDir(id string) (string, error) {
 	if !filepath.IsLocal(id) {
 		return "", packageErr(packageCodeAgentNotFound, "agent_id", id)
 	}
-	return filepath.Join(s.a.homePath, "agents", id), nil
+	cfg := s.a.agentLoop.GetConfig()
+	ac := &config.AgentConfig{ID: id}
+	for i := range cfg.Agents.List {
+		if cfg.Agents.List[i].ID == id {
+			ac = &cfg.Agents.List[i]
+			break
+		}
+	}
+	return agenthome.Resolve(ac, &cfg.Agents.Defaults), nil
 }
 
 // IsCoreAgent reports built-in, system and shipped agents (Dataset D4): a
