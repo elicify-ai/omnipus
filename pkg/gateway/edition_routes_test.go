@@ -29,11 +29,12 @@ func setEditionRoutesForTest(t *testing.T, builders ...func(Host) []ProviderRout
 	t.Cleanup(func() { editionRouteBuilders = saved })
 }
 
-// fakeEditionMux records registrations and matches a path the way the
-// gateway's mux does: an exact pattern first, then the longest subtree
+// fakeEditionMux records registrations, in order, and matches a path the way
+// the gateway's mux does: an exact pattern first, then the longest subtree
 // prefix.
 type fakeEditionMux struct {
 	handlers map[string]http.Handler
+	order    []string
 }
 
 func newFakeEditionMux(engine ...string) *fakeEditionMux {
@@ -46,6 +47,7 @@ func newFakeEditionMux(engine ...string) *fakeEditionMux {
 
 func (m *fakeEditionMux) RegisterHTTPHandler(pattern string, handler http.Handler) {
 	m.handlers[pattern] = handler
+	m.order = append(m.order, pattern)
 }
 
 func (m *fakeEditionMux) match(path string) http.Handler {
@@ -98,8 +100,7 @@ func TestRegisterEditionRoutes_NilPanicsAndCallsAppendInOrder(t *testing.T) {
 	api := newAuthModeTestAPI(t)
 	mux := newFakeEditionMux()
 	api.registerEditionRoutes(mux)
-	assert.Contains(t, mux.handlers, "/api/v1/edition-test/first")
-	assert.Contains(t, mux.handlers, "/api/v1/edition-test/second")
+	assert.Equal(t, []string{"/api/v1/edition-test/first", "/api/v1/edition-test/second"}, mux.order)
 }
 
 // With nothing registered (this repository), the route table is unchanged.
@@ -142,7 +143,8 @@ func TestRegisterEditionRoutes_RefusesUnsafeRoutes(t *testing.T) {
 		routes []ProviderRoute
 	}{
 		{"outside /api/v1/", nil, []ProviderRoute{{Path: "/edition-test", Handler: okHandler}}},
-		{"the /api/v1/ root itself", nil, []ProviderRoute{{Path: "/api/v1", Handler: okHandler}}},
+		{"/api/v1 without its slash", nil, []ProviderRoute{{Path: "/api/v1", Handler: okHandler}}},
+		{"the /api/v1/ subtree itself", nil, []ProviderRoute{{Path: "/api/v1/", Handler: okHandler}}},
 		{"no handler", nil, []ProviderRoute{{Path: "/api/v1/edition-test/x"}}},
 		{"CSRF-exempt", nil, []ProviderRoute{{Path: "/api/v1/edition-test/x", Handler: okHandler, CSRFExempt: true}}},
 		{"an engine path", []string{"/api/v1/state"}, []ProviderRoute{{Path: "/api/v1/state", Handler: okHandler}}},

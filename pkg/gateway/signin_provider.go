@@ -212,8 +212,8 @@ var editionRouteBuilders []func(Host) []ProviderRoute
 // for a sign-in provider's route, so ProviderRouteRequireSession refuses a
 // caller with no signed-in session. Edition routes are registered in every
 // auth mode. Registration panics at boot, rather than serving a route that
-// could shadow or weaken the engine's own, when a route's path is not under
-// /api/v1/, is already served by a registered route (the engine's, exactly or
+// could shadow or weaken the engine's own, when a route's path is not below
+// /api/v1/ (that path itself is refused), is already served by a registered route (the engine's, exactly or
 // under one of its prefixes, or an earlier edition route), has no handler, or
 // sets CSRFExempt: edition routes always keep the engine's CSRF protection.
 //

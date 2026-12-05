@@ -10,9 +10,12 @@ import (
 	"strings"
 )
 
-// editionRoutePrefix is where every edition route must live, so an edition
-// route can never take a path the engine registers after it (the /api/
-// catch-all and the SPA root) or a channel webhook path.
+// editionRoutePrefix is where every edition route must live, strictly below
+// it: "/api/v1/" itself is refused, because as a subtree pattern it would
+// take every otherwise unmatched /api/v1/ request from the /api/ JSON 404
+// catch-all. An edition route therefore stays inside its own
+// /api/v1/<segment> namespace, away from the SPA root and the channel
+// webhook paths.
 const editionRoutePrefix = "/api/v1/"
 
 // editionRouteRegistrar is the main mux as registerEditionRoutes needs it:
@@ -37,8 +40,8 @@ func (a *restAPI) registerEditionRoutes(cm editionRouteRegistrar) {
 	for _, build := range editionRouteBuilders {
 		for _, rt := range build(h) {
 			switch {
-			case !strings.HasPrefix(rt.Path, editionRoutePrefix):
-				panic(fmt.Sprintf("gateway: edition route %q is not under %s", rt.Path, editionRoutePrefix))
+			case !strings.HasPrefix(rt.Path, editionRoutePrefix) || rt.Path == editionRoutePrefix:
+				panic(fmt.Sprintf("gateway: edition route %q is not below %s", rt.Path, editionRoutePrefix))
 			case rt.Handler == nil:
 				panic(fmt.Sprintf("gateway: edition route %q has no handler", rt.Path))
 			case rt.CSRFExempt:
