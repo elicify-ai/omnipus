@@ -97,7 +97,7 @@ func TestUnrecognisedValue_LogsOncePerFileAndKey(t *testing.T) {
 
 		const loads = 4 // reads, not loads of the running config: the 10 s SPA poll shape
 		for i := 0; i < loads; i++ {
-			_, err := config.LoadConfig(path)
+			_, err = config.LoadConfig(path)
 			require.NoError(t, err, "C-3: the load goes on with the value stored in it")
 		}
 

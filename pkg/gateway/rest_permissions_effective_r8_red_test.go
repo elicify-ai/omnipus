@@ -164,15 +164,15 @@ func TestPermissionsPatch_UnstoredKeyAtItsEnforcedValueIsANoOp(t *testing.T) {
 	// Control (CA ruling V-1 A): a real change is written and audited as
 	// today. The requested value differs from what GET returned, so the save
 	// is a change.
-	real := r8DifferentValidValue(string(enforcedValue))
+	changed := r8DifferentValidValue(string(enforcedValue))
 	entriesBefore := len(readAuditEntries(t, auditDir, audit.EventSecuritySettingChange))
-	w = patchPermissions(t, api, routes, `{"policies":{"send_email":"` + real + `"}}`)
+	w = patchPermissions(t, api, routes, `{"policies":{"send_email":"`+changed+`"}}`)
 	require.Equal(t, http.StatusOK, w.Code, "body: %s", w.Body.String())
 	afterReal, err := os.ReadFile(configPath)
 	require.NoError(t, err)
 	assert.False(t, bytes.Equal(before, afterReal), "control: a real change writes the file")
 	stored := r8StoredToolPolicies(t, configPath)
-	require.Equal(t, real, stored["send_email"], "control: the changed value is stored under sandbox.tool_policies.send_email")
+	require.Equal(t, changed, stored["send_email"], "control: the changed value is stored under sandbox.tool_policies.send_email")
 	entries = readAuditEntries(t, auditDir, audit.EventSecuritySettingChange)
 	require.Len(t, entries, entriesBefore+1, "control: one EmitSecuritySettingChange per changed key (spec line 150)")
 	last := entries[len(entries)-1]

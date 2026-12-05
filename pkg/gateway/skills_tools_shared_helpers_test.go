@@ -26,12 +26,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// legacySkillTrustPath is the retired /security/skill-trust route
-// (moved from the tagged legacy_security_endpoints_retired_red_test.go, whose
-// own table keeps using it; the untagged security_permissions_red_test.go
-// asserts the 404 against the same string).
-const legacySkillTrustPath = "/api/v1/security/skill-trust"
-
 // postToolApprovalRaw is the shared POST /api/v1/tool-approvals/{id} helper
 // (moved from the tagged skill_approval_actions_red_test.go; used by
 // untagged rest_tool_registry_test.go and tool_approval_prefix_grant_test.go).

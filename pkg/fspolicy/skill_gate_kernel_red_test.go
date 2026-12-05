@@ -70,7 +70,8 @@ func newProjectGateFixture(t *testing.T) projectGateFixture {
 	require.NoError(t, err)
 	var document map[string]any
 	require.NoError(t, json.Unmarshal(raw, &document))
-	sb := document["sandbox"].(map[string]any)
+	sb, ok := document["sandbox"].(map[string]any)
+	require.True(t, ok, "the stored config.json carries a sandbox section")
 	sb["skill_policies"] = map[string]string{"project:w1/notes": "deny"}
 	sb["skill_trust"] = "allow" // Isolate permission from the independent trust check.
 	raw, err = json.Marshal(document)

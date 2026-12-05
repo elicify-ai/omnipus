@@ -46,9 +46,9 @@ func r8H1LabelledCopy(t *testing.T) (root, copiedPath string) {
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "notes-helper"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "notes-helper", "SKILL.md"), []byte(r8H1Skill), 0o600))
 	_, err := skills.ApplyChange(root, skills.ChangeRequest{
-		Kind:  skills.KindCreate,
-		Slug:  "notes-helper",
-		To:    "notes-helper-copy",
+		Kind:   skills.KindCreate,
+		Slug:   "notes-helper",
+		To:     "notes-helper-copy",
 		Expect: skills.Expectation{Absent: true},
 	})
 	require.NoError(t, err, "the copy is created through the real pipeline")
@@ -109,9 +109,9 @@ func TestCopyOfH1LabelledSkill_MetadataSourceControl(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "report-helper"), 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "report-helper", "SKILL.md"), []byte(source), 0o600))
 	_, err := skills.ApplyChange(root, skills.ChangeRequest{
-		Kind:  skills.KindCreate,
-		Slug:  "report-helper",
-		To:    "report-personal",
+		Kind:   skills.KindCreate,
+		Slug:   "report-helper",
+		To:     "report-personal",
 		Expect: skills.Expectation{Absent: true},
 	})
 	require.NoError(t, err)

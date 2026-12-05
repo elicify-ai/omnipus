@@ -74,7 +74,7 @@ it('T5-3 — the real Protection moved-permissions Skills & Tools link has its o
   const notice = await screen.findByTestId('protection-moved-permissions')
   const link = within(notice).getByRole('link', { name: 'Skills & Tools' })
   expect(link.tagName, 'guidance is still a real anchor').toBe('A')
-  expect(link).toHaveAttribute('href', '/skills')
+  expect(link).toHaveAttribute('href', '/#/skills')
   expect(t.writes()).toEqual([])
   const contract = inlineTouchU5(await compiledCssU5([link]), link)
   console.info(`T5-3 Protection moved-permissions link: ${JSON.stringify(contract)}`)

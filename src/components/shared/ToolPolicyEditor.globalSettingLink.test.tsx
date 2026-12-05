@@ -19,7 +19,7 @@
 // restrictive …" (ToolPolicyEditor.tsx::lockTitle), and the row's link is
 // "Global: Ask" pointing at /#/settings — neither S-127 sentence nor the
 // "Change the global setting" link exists.
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { RegistryTool } from '@/lib/api'
@@ -51,11 +51,54 @@ const tools: RegistryTool[] = [
 function mountEditor(
   value: { policies: Record<string, 'allow' | 'ask' | 'deny'> },
   globalPolicies: { policies: Record<string, 'allow' | 'ask' | 'deny'> },
+  onChange: (next: { policies: Record<string, 'allow' | 'ask' | 'deny'> }) => void = () => {},
 ) {
   const view = render(
-    <ToolPolicyEditor tools={tools} value={value} globalPolicies={globalPolicies} onChange={() => {}} />,
+    <ToolPolicyEditor tools={tools} value={value} globalPolicies={globalPolicies} onChange={onChange} />,
   )
   return view
+}
+
+// CA V-4 (decisions/2026-12-04-ca-2051-v4-locked-badge.md) on spec line 1031
+// (cited as 1029 in the R8 list — same sentence): a locked badge is
+// `aria-disabled`, stays focusable, and activation (click, Enter, Space)
+// changes nothing. At unit scope the observable of "no policy change, no
+// request" is `onChange` never being called; requests do not exist in the
+// editor's unit harness (fetch is mocked at the network edge). Clicking the
+// badge opens its reason tooltip — that is not a policy change and is judged
+// separately by the tooltip assertions that follow each call.
+async function expectLockedFocusable(
+  user: ReturnType<typeof userEvent.setup>,
+  control: HTMLElement,
+  onChange: ReturnType<typeof vi.fn>,
+  when: string,
+) {
+  expect(control, `${when}: the locked control carries aria-disabled="true" (spec line 1031, CA V-4)`)
+    .toHaveAttribute('aria-disabled', 'true')
+  control.focus()
+  expect(document.activeElement, `${when}: the locked control can take focus (spec line 1031, CA V-4)`)
+    .toBe(control)
+  await user.click(control)
+  expect(onChange, `${when}: a click on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  await user.keyboard('{Enter}')
+  expect(onChange, `${when}: Enter on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  await user.keyboard(' ')
+  expect(onChange, `${when}: Space on the locked control changes nothing (CA V-4)`).not.toHaveBeenCalled()
+  // OPEN state (spec line 1031): while the reason is open, the trigger is
+  // described by the open tooltip's content id BESIDE the sr-only sentence
+  // span — the open half of "referenced by aria-describedby".
+  const openTips = screen.queryAllByRole('tooltip').filter((tip) => {
+    const s = tip.getAttribute('data-state')
+    return s === 'instant-open' || s === 'delayed-open'
+  })
+  expect(openTips.length, `${when}: the reason tooltip is open (spec line 1031)`).toBe(1)
+  expect((control.getAttribute('aria-describedby') ?? '').split(/\s+/),
+    `${when}: the open tooltip is referenced by aria-describedby (spec line 1031)`)
+    .toEqual(expect.arrayContaining([openTips[0].id]))
+  // Dismiss the reason so the caller's assertions read the CLOSED state they
+  // were written for; Escape is not an activation leg and changes no value.
+  await user.keyboard('{Escape}')
+  expect(onChange, `${when}: dismissing the reason tooltip changes nothing (CA V-4)`).not.toHaveBeenCalled()
 }
 
 // The category groups start collapsed (ToolPolicyEditor's per-category
@@ -74,36 +117,42 @@ async function expandCategories() {
 
 describe('ToolPolicyEditor — S-127 tooltips and the global-setting link (order 62)', () => {
   it('S-127: the bash Allow badge under a global Ask carries the Ask sentence', async () => {
-    mountEditor({ policies: { bash: 'allow' } }, { policies: { bash: 'ask' } })
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    mountEditor({ policies: { bash: 'allow' } }, { policies: { bash: 'ask' } }, onChange)
     await expandCategories()
 
     const row = screen.getByTestId('tool-row-bash')
     const allow = within(row).getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    await expectLockedFocusable(user, allow, onChange, 'S-127: the bash Allow under a global Ask')
     expect(allow).toHaveAccessibleDescription(
       'The global setting is Ask. Set it to Allow on Skills & Tools first.',
     )
   })
 
   it('S-127: the send_email Allow badge under a global Deny carries the Deny sentence', async () => {
-    mountEditor({ policies: { send_email: 'allow' } }, { policies: { send_email: 'deny' } })
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    mountEditor({ policies: { send_email: 'allow' } }, { policies: { send_email: 'deny' } }, onChange)
     await expandCategories()
 
     const row = screen.getByTestId('tool-row-send_email')
     const allow = within(row).getByRole('button', { name: /^allow$/i })
-    expect(allow).toBeDisabled()
+    await expectLockedFocusable(user, allow, onChange, 'S-127: the send_email Allow under a global Deny')
     expect(allow).toHaveAccessibleDescription(
       'The global setting is Deny. Change it on Skills & Tools first.',
     )
   })
 
   it('S-127: the send_email Ask badge is disabled too, with the Deny sentence', async () => {
-    mountEditor({ policies: { send_email: 'ask' } }, { policies: { send_email: 'deny' } })
+    const user = userEvent.setup()
+    const onChange = vi.fn()
+    mountEditor({ policies: { send_email: 'ask' } }, { policies: { send_email: 'deny' } }, onChange)
     await expandCategories()
 
     const row = screen.getByTestId('tool-row-send_email')
     const ask = within(row).getByRole('button', { name: /^ask$/i })
-    expect(ask).toBeDisabled()
+    await expectLockedFocusable(user, ask, onChange, 'S-127: the send_email Ask under a global Deny')
     expect(ask).toHaveAccessibleDescription(
       'The global setting is Deny. Change it on Skills & Tools first.',
     )

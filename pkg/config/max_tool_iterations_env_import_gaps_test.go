@@ -127,7 +127,8 @@ func TestEnvImport_PreservesEveryOtherKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(mtiEnvVar, "80")
-	if _, err := LoadConfig(p); err != nil {
+	_, err = LoadConfig(p)
+	if err != nil {
 		t.Fatalf("LoadConfig: %v", err)
 	}
 	after, err := os.ReadFile(p)

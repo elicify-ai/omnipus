@@ -14,13 +14,16 @@ package gateway
 // seeds the roster, the built-in skills and the heal), the recognised baseline is saved through the real PATCH
 // route, and Mia is granted the unverified skill notes-helper (a custom skill with no install record, C-5) and the
 // verified built-in plan. The row then stores its one unrecognised value by hand, in the file the spec names, and
-// the folder is started again. In that live start:
-//   - the real loader of the file (config.LoadConfig for config.json, the agent store for Mia's record) is called
-//     twice, and each call is judged alone: no error ("the load goes on"), exactly the lines the row lists, each at
-//     level Error, each the sentence of the spec with the absolute file path and the key path, none carrying the
-//     stored text;
-//   - the start's own loads are checked for the same lines, presence only: S-135 counts per load, and one start may
-//     load a file more than once, so a restart-level count would be a number the spec does not give;
+// the folder is started again. The line the spec fixes is written ONCE PER PROCESS per file and key path (row 76;
+// the Dataset D3 preamble's definition, CA 71b4284; the stale "1 line per load" row wording is superseded and is
+// not used), so in that live start:
+//   - the start itself is the process's FIRST load of the file that finds the value: it is judged to write the
+//     row's sentence EXACTLY ONCE, at level Error, with the absolute file path and the key path, and no other
+//     sentence of the family (urvAssertBoot);
+//   - every later load in the same process (the direct config.LoadConfig after the boot, then the real loader of
+//     the file — config.LoadConfig for config.json, the agent store for Mia's record — called twice) is judged
+//     alone to go on without error and to write NO line (urvCheckLoads); any later line for the same file and
+//     key path turns the test red;
 //   - the value is read on the screen route (GET /security/permissions), on GET /agents/{id}/tools and through the
 //     real get_agent tool, and decided on for real: a real new chat of Mia (or Jim) in which the model asks the
 //     Skill tool to load a skill, the real install route, and the tool definitions each request carries;
@@ -47,6 +50,15 @@ package gateway
 // (control, D3#5, D3#6). Every red is class (a) product defect against the frozen spec: no family
 // log line exists anywhere, deny-expected reads return ask, allow or the stored word verbatim, and
 // decisions follow the wrong reading. Saved failing run: ta/multi/U140/T1-urv.log.
+//
+// RE-AIM 2026-12-04 (S-135 CI red on f1359339, job-145288523842): after 1cb83ffb7 (ST-11
+// once-per-process logging) the count shape changed, and the old helpers still judged the stale
+// per-load shape — urvStart's pre-boot direct LoadConfig consumed the process's one line (proof
+// run U141: /workspace/logs/skills-tools-1519f/s135-ta/U141-proof-s135a.log — PRELOAD markers
+// around the ERR line at logger.go:564, BOOT-WRITES=0, exit 1), the boot asserted Positive
+// against 0, and both checker loads expected the row's sentence against []. The helpers are
+// re-aimed to the once-per-process oracle: the boot is the process's first load and expects the
+// sentence exactly once (Equal 1); every later load, the direct call included, expects none.
 
 import (
 	"bytes"
@@ -254,12 +266,14 @@ type urvSession struct {
 
 type urvMark struct{ file, slog int }
 
-// urvStart starts the folder again. config.LoadConfig is called first on its own, so that a load which fails
-// shows as the product's answer to the stored value (S-135: the load goes on) before the start dies on it.
+// urvStart starts the folder again. The judged start is the process's FIRST load of config.json that finds
+// the stored value (row 76: the Error line is written once per process per file and key path), so no load may
+// precede the boot — the previous direct config.LoadConfig before nsBootWith consumed that one line (it went to
+// the console only, before the file sink and the slog capture exist; the proven cause of this test's red since
+// 1cb83ffb7, proof run U141). The direct call after the boot still proves the load goes on with the value
+// stored in it (S-135); as a later load it writes no line, which urvCheckLoads judges.
 func urvStart(t *testing.T, h *upgradefix.Home) *urvSession {
 	t.Helper()
-	_, err := config.LoadConfig(h.Path(urvConfig))
-	assert.NoError(t, err, "S-135: the load of config.json goes on with the value stored in it")
 	model := &slvModel{}
 	before := len(upgradefix.ReadLogFile(t, uwLogFile(h.Dir)))
 	st := nsBootWith(t, h.Dir, model)
@@ -267,6 +281,8 @@ func urvStart(t *testing.T, h *upgradefix.Home) *urvSession {
 	s := &urvSession{t: t, h: h, st: st, model: model, fileBefore: before}
 	_, s.planText = slvSkillFacts(t, urvBuiltin)
 	s.boot = s.since(urvMark{file: before})
+	_, err := config.LoadConfig(h.Path(urvConfig))
+	assert.NoError(t, err, "S-135: the load of config.json goes on with the value stored in it")
 	return s
 }
 
@@ -340,35 +356,38 @@ func urvAssertNoStoredText(t *testing.T, got []urvLine, h *upgradefix.Home, want
 	}
 }
 
-// urvAssertLines is the judgment of one load: exactly the sentences of the row, once each, at level Error.
-func urvAssertLines(t *testing.T, got []urvLine, h *upgradefix.Home, want []urvStored, label, dump string) {
+// urvAssertLines is the judgment of one load after the process's first: the load goes on and writes no line
+// for the file and key path — row 76: "a second load in the same process logs none". The once-per-process
+// reading supersedes the stale "1 line per load" row wording (spec :2779; CA 71b4284). Any line that does
+// appear still gets the Error-level judgment before the count fails it.
+func urvAssertLines(t *testing.T, got []urvLine, label, dump string) {
 	t.Helper()
-	sentences := make([]string, 0, len(got))
 	for _, l := range got {
-		sentences = append(sentences, urvSentenceOf(l))
 		assert.Equal(t, "error", l.level, "S-135: %s: the line is written at level Error: %s", label, l.raw)
 	}
-	sort.Strings(sentences)
-	assert.Equal(t, urvSentences(h, want), sentences,
-		"S-135: %s: exactly one line per unrecognised value, with the file path and the key path\n%s", label, dump)
-	urvAssertNoStoredText(t, got, h, want, label)
+	assert.Empty(t, got,
+		"S-135: %s: a load after the process's first is allowed no line for this file and key path (row 76: a second load in the same process logs none)\n%s", label, dump)
 }
 
-// urvCheckLoads calls the real loader twice in the live start and judges each call on its own;
-// per load the line count is the same for every load until the value is saved (S-135).
-func urvCheckLoads(s *urvSession, load func() error, want []urvStored, what string) {
+// urvCheckLoads calls the real loader twice in the live start and judges each call on its own. Both are loads
+// after the process's first (the judged start itself): the load goes on, and neither writes a line — row 76:
+// "a second load in the same process logs none" (the Dataset D3 preamble's once-per-process definition, CA
+// 71b4284). Any later line for the same file and key path turns this red.
+func urvCheckLoads(s *urvSession, load func() error, what string) {
 	s.t.Helper()
 	for i := 1; i <= 2; i++ {
 		m := s.mark()
 		err := load()
 		label := fmt.Sprintf("%s, load %d", what, i)
 		assert.NoError(s.t, err, "S-135: %s: the load goes on", label)
-		urvAssertLines(s.t, s.since(m), s.h, want, label, s.dump(m))
+		urvAssertLines(s.t, s.since(m), label, s.dump(m))
 	}
 }
 
-// urvAssertBoot judges the lines the start itself wrote: every sentence of the row at least once, no other
-// sentence of the family, each at level Error.
+// urvAssertBoot judges the lines the start itself wrote: the start is the process's first load of the file and
+// key path, so each sentence of the row appears EXACTLY ONCE (row 76: once per process; a second line for the
+// same file and key in the same process is a product defect, and a start with no line at all fails the Equal),
+// no other sentence of the family, each at level Error.
 func urvAssertBoot(s *urvSession, want []urvStored, label string) {
 	s.t.Helper()
 	wanted := urvSentences(s.h, want)
@@ -380,7 +399,8 @@ func urvAssertBoot(s *urvSession, want []urvStored, label string) {
 		assert.Equal(s.t, "error", l.level, "S-135 %s: the line of the start is at level Error: %s", label, l.raw)
 	}
 	for _, sentence := range wanted {
-		assert.Positive(s.t, seen[sentence], "S-135 %s: the start writes the line for this value at least once: %s\n%s",
+		assert.Equal(s.t, 1, seen[sentence], "S-135 %s: the start is the process's first load of this file and key, "+
+			"so it writes the line exactly once (row 76: once per process): %s\n%s",
 			label, sentence, s.dump(urvMark{file: s.fileBefore}))
 	}
 	urvAssertNoStoredText(s.t, s.boot, s.h, want, label+" (start)")
@@ -676,8 +696,8 @@ func urvRowControl(t *testing.T) {
 	before := urvSnapshot(t, h, urvConfig, urvRecord)
 	s := urvStart(t, h)
 	urvAssertBoot(s, nil, label)
-	urvCheckLoads(s, s.loadConfig, nil, label+" config")
-	urvCheckLoads(s, s.loadRecord, nil, label+" record")
+	urvCheckLoads(s, s.loadConfig, label+" config")
+	urvCheckLoads(s, s.loadRecord, label+" record")
 	scr := s.screen()
 	require.Equal(t, gen.ToolPolicyAllow, scr.SkillTrust, "instrument: the baseline trust is allow")
 	require.Equal(t, gen.ToolPolicyAllow, scr.SkillPolicies[urvBuiltin], "instrument: the baseline permission of %s is allow", urvBuiltin)
@@ -738,7 +758,7 @@ func urvRowTrust(t *testing.T, label, stored string, godMode bool) {
 		require.True(t, agent.GodModeActive(s.st.rc.agentLoop.GetConfig()), "instrument: God Mode is on in this start (row 13)")
 	}
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadConfig, want, label+" config")
+	urvCheckLoads(s, s.loadConfig, label+" config")
 	assert.Equal(t, gen.ToolPolicyDeny, s.screen().SkillTrust, "S-135 %s: GET /security/permissions reads trust as deny", label)
 	urvTrustDecisions(s, label, true)
 	urvAssertUnchanged(t, h, before, label)
@@ -758,7 +778,7 @@ func urvRowTrustAsk(t *testing.T, label string, present bool) {
 	before := urvSnapshot(t, h, urvConfig)
 	s := urvStart(t, h)
 	urvAssertBoot(s, nil, label)
-	urvCheckLoads(s, s.loadConfig, nil, label+" config")
+	urvCheckLoads(s, s.loadConfig, label+" config")
 	assert.Equal(t, gen.ToolPolicyAsk, s.screen().SkillTrust, "S-135 %s: GET /security/permissions reads trust as ask", label)
 	w := s.install()
 	assert.Equal(t, http.StatusConflict, w.Code, "S-135 %s: an unverified install without review is refused with 409 under Ask: %s", label, w.Body.String())
@@ -780,7 +800,7 @@ func urvRowGlobalSkill(t *testing.T) {
 	before := urvSnapshot(t, h, urvConfig)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadConfig, want, label+" config")
+	urvCheckLoads(s, s.loadConfig, label+" config")
 	assert.Equal(t, gen.ToolPolicyDeny, s.screen().SkillPolicies[urvBuiltin], "S-135 %s: GET /security/permissions reads %s as deny", label, urvBuiltin)
 	for _, id := range []string{urvAgent, urvOther} {
 		entry, ok := urvSkillEntry(s.t, s.agentToolsBody(id), urvBuiltin)
@@ -804,7 +824,7 @@ func urvRowGlobalTool(t *testing.T) {
 	before := urvSnapshot(t, h, urvConfig)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadConfig, want, label+" config")
+	urvCheckLoads(s, s.loadConfig, label+" config")
 	assert.Equal(t, gen.ToolPolicyDeny, s.screen().Policies[urvMail], "S-135 %s: GET /security/permissions reads %s as deny", label, urvMail)
 	for _, id := range []string{urvAgent, urvOther} {
 		urvAssertToolDeny(s, id, urvMail, label)
@@ -822,7 +842,7 @@ func urvRowAgentSkill(t *testing.T) {
 	before := urvSnapshot(t, h, urvRecord)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadRecord, want, label+" record")
+	urvCheckLoads(s, s.loadRecord, label+" record")
 	entry, ok := urvSkillEntry(s.t, s.agentToolsBody(urvAgent), urvBuiltin)
 	if assert.True(t, ok, "S-135 %s: GET /agents/mia/tools lists %s", label, urvBuiltin) {
 		assert.Equal(t, "deny", urvConfigured(entry), "S-135 %s: Mia's own value reads deny (configured)", label)
@@ -850,7 +870,7 @@ func urvRowAgentTool(t *testing.T) {
 	before := urvSnapshot(t, h, urvRecord)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadRecord, want, label+" record")
+	urvCheckLoads(s, s.loadRecord, label+" record")
 	configured, _, ok := urvToolRow(s.agentTools(urvAgent), urvMail)
 	if assert.True(t, ok, "S-135 %s: GET /agents/mia/tools lists %s", label, urvMail) {
 		assert.Equal(t, "deny", configured, "S-135 %s: Mia's own value reads deny (configured)", label)
@@ -878,7 +898,7 @@ func urvRowTwoValues(t *testing.T) {
 	before := urvSnapshot(t, h, urvConfig)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadConfig, want, label+" config")
+	urvCheckLoads(s, s.loadConfig, label+" config")
 	scr := s.screen()
 	assert.Equal(t, gen.ToolPolicyDeny, scr.SkillTrust, "S-135 %s: GET /security/permissions reads trust as deny", label)
 	assert.Equal(t, gen.ToolPolicyDeny, scr.SkillPolicies[urvBuiltin], "S-135 %s: GET /security/permissions reads %s as deny", label, urvBuiltin)
@@ -895,7 +915,7 @@ func urvRowRepair(t *testing.T) {
 	urvStore(t, h, want...)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadConfig, want, label+" config, before the save")
+	urvCheckLoads(s, s.loadConfig, label+" config, before the save")
 	auditDir := attachTestAuditor(t, s.st.api)
 	w := nsPatch(s.st.api, `{"skill_trust":"deny"}`)
 	assert.Equal(t, http.StatusOK, w.Code, "S-135 %s: saving trust deny answers 200: %s", label, w.Body.String())
@@ -912,7 +932,7 @@ func urvRowRepair(t *testing.T) {
 		raw, _ := json.Marshal(changes[0])
 		assert.NotContains(t, string(raw), "warn_unverified", "S-135 %s: the audit entry never carries the stored text", label)
 	}
-	urvCheckLoads(s, s.loadConfig, nil, label+" config, after the save")
+	urvCheckLoads(s, s.loadConfig, label+" config, after the save")
 	assert.Equal(t, gen.ToolPolicyDeny, s.screen().SkillTrust, "S-135 %s: GET /security/permissions reads deny after the save", label)
 }
 
@@ -926,7 +946,7 @@ func urvRowSkillToolGlobal(t *testing.T) {
 	before := urvSnapshot(t, h, urvConfig)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadConfig, want, label+" config")
+	urvCheckLoads(s, s.loadConfig, label+" config")
 	assert.Equal(t, gen.ToolPolicyDeny, s.screen().Policies[urvSkillTol], "S-135 %s: GET /security/permissions reads Skill as deny", label)
 	for _, id := range []string{urvAgent, urvOther} {
 		urvAssertToolDeny(s, id, urvSkillTol, label)
@@ -937,7 +957,7 @@ func urvRowSkillToolGlobal(t *testing.T) {
 	w := nsPatch(s.st.api, `{"policies":{"`+urvSkillTol+`":"allow"}}`)
 	assert.Equal(t, http.StatusOK, w.Code, "S-135 %s: saving Skill allow is accepted: %s", label, w.Body.String())
 	assert.Equal(t, "allow", upgradefix.Path(h.JSON(t, urvConfig), "sandbox", "tool_policies", urvSkillTol), "S-135 %s: the save wrote allow", label)
-	urvCheckLoads(s, s.loadConfig, nil, label+" config, after the save")
+	urvCheckLoads(s, s.loadConfig, label+" config, after the save")
 }
 
 // urvRowSkillToolAgent is D3 row 19, second case: in Mia's own tool values only allow is recognised for Skill, so
@@ -951,7 +971,7 @@ func urvRowSkillToolAgent(t *testing.T) {
 	before := urvSnapshot(t, h, urvRecord)
 	s := urvStart(t, h)
 	urvAssertBoot(s, want, label)
-	urvCheckLoads(s, s.loadRecord, want, label+" record")
+	urvCheckLoads(s, s.loadRecord, label+" record")
 	urvAssertToolDeny(s, urvAgent, urvSkillTol, label)
 	urvAssertOffered(s, urvOther, urvSkillTol, true, label)
 	mia := s.loadSkill(urvAgent, urvBuiltin)
@@ -962,7 +982,7 @@ func urvRowSkillToolAgent(t *testing.T) {
 	urvEdit(t, h, urvRecord, func(doc map[string]any) {
 		upgradefix.Delete(doc, "tools", "builtin", "policies", urvSkillTol)
 	})
-	urvCheckLoads(s, s.loadRecord, nil, label+" record, member removed")
+	urvCheckLoads(s, s.loadRecord, label+" record, member removed")
 }
 
 func TestUnknownStoredPermission_ReadsAsDeny(t *testing.T) {
