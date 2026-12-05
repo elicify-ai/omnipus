@@ -512,10 +512,12 @@ checks the folder's fingerprints before using it, and does not use it at all
 while any agent has write access to that folder.
 
 When Omnipus starts and finds the document runtime damaged, or in a folder an
-agent can write, it does not use it, and says why both in its log and in the
-result of every `bash` command and `environment_setup` run, for example
-"Document Python is damaged (…); disabled". A runtime that is simply not
-installed gives no such message.
+agent can write, it does not use it, and says why in its log and in the
+normal results of `bash` commands and of `environment_setup` starts and
+completions, for example "Document Python is damaged (…); disabled". A call
+refused before those results (for example by a command rule) returns only its
+own refusal reason. A runtime that is simply not installed gives no such
+message.
 
 While the document runtime is in use, its folder comes first on the command
 path of every agent's `bash` commands and `environment_setup` runs: `python3`
