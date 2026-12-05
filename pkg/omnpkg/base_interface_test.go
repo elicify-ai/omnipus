@@ -346,6 +346,9 @@ func TestBaseInterfaceShape(t *testing.T) {
 			"Counts map[string]int", "Details []string", "RequiredBy []string",
 			"Requires []string", "SecretNames []string", "AddressCheck bool", "OpenTarget string",
 			"ExcludeEffect string", // r3 I12
+			// Oracle corrected, CA ruling 107.
+			"Overwrites []string",
+			"OverwriteCount int",
 		), fieldSet(t, reflect.TypeOf(omnpkg.ItemRow{})))
 		require.Equal(t, sorted(
 			"Ref string", "Kind string", "ID string", "Name string", "Exportable bool",
