@@ -201,6 +201,14 @@ func (r *OfficeRenderer) RenderOffice(ctx context.Context, req preview.OfficeRen
 		}
 		return nil, &preview.BrowserMissingError{Detail: err.Error()}
 	}
+	// Pin one absolute program: a bare exec_path such as "chrome" was checked
+	// as the file in the working folder, but launched as-is the system would
+	// search PATH and could run a different, unchecked file. The absolute path
+	// is what the check below covers and exactly what is launched.
+	execPath, err = filepath.Abs(execPath)
+	if err != nil {
+		return nil, &preview.BrowserMissingError{Detail: fmt.Sprintf("browser path: %v", err)}
+	}
 
 	profile, err := officeRenderProfileDir(bc.ProfileDir)
 	if err != nil {

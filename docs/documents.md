@@ -124,6 +124,26 @@ Office previews are always text only, with the same card. If the browser is
 there but drawing fails, the card says "… rendering the pages failed" and
 offers Retry.
 
+**When an agent can change the built-in browser's files**, an Office preview
+is refused, not answered with text only. Before Omnipus starts the browser for
+a picture, and again right before it opens the pages, it checks the folder the
+browser program is in (on macOS, the whole `.app`). If any agent can write to
+that folder, the preview stops and nothing is started:
+`preview_document: The built-in browser for Office previews is in a folder an agent can write (<access>); disabled until that access is removed.`
+This means: an agent could swap the browser for a program of its own, which
+would then run with Omnipus's own rights instead of the agent's limits. A
+missing browser only costs the pictures, so it still gives the text; a browser
+an agent can change is not used at all, and this call gives no text either.
+The agent can still read the text with `read_file`. To recover, remove the
+access named in the message (for example the mount, the
+`tools.allow_write_paths` or `sandbox.allowed_paths` entry, or the write access
+approved for a chat), or point `tools.browser.exec_path` at a Chrome in a
+folder no agent can write, then ask the agent to preview the file again. When
+`tools.browser.exec_path` is a bare name such as `chrome`, Omnipus checks and
+starts the file of that name in its own working folder; it does not search
+`PATH` for it. What "a folder an agent can write" covers, and what these checks
+do not cover, is listed under [What previews need](#what-previews-need).
+
 Within one turn, preview content shares a media budget: 64 MiB per turn,
 256 MiB across all chats at once, and 32 MiB per request to the model. When a
 newer preview needs the room, the oldest previews of the turn are dropped
@@ -396,6 +416,12 @@ a copy yourself.
   not stopped); and links inside the component's own folder that point to a
   folder an agent can write. Nothing stops a running preview when access
   appears: because new access is refused, there is nothing to stop it for.
+  For the built-in browser that draws Office pictures, the checks also do not
+  cover: access or a link that changes in the short moment between the last
+  check and the browser's start; links inside the browser's own folder that
+  point to another folder an agent can write; and changes an agent made to the
+  browser's files earlier, while it still had access (removing the access does
+  not undo them, so reinstall the browser if you are unsure).
 
 ### Limits and isolation
 
