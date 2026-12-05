@@ -1,3 +1,5 @@
+//go:build goolm && stdjson
+
 package gateway
 
 // #2051 lane A log-site rows (spec sections 2 and 3). Every row's oracle is the spec's
